@@ -137,7 +137,10 @@ describe("recorded conversation model settings", () => {
     expect(after(said("Set effort level to high (this session only): Comprehensive implementation with extensive testing and documentation · Ultracode on"))).toEqual({ ...before, reasoning_effort: "high" });
     expect(after({ type: "system", subtype: "local_command", commandRun: { command: "model", args: "" }, content: "<local-command-stdout>Set model to `Fable 5.1` and saved as your default for new sessions</local-command-stdout>" }))
       .toEqual({ ...before, model: "claude-fable-5-1" });
+    // 2.1.354: no level stands after it, so the one set before must not read as in force
+    expect(after(said("Set effort level to high (this session only): Comprehensive"), said("Effort level set to auto"))).toEqual({ ...before, reasoning_effort: null });
     for (const unchanged of [
+      said("Ultracode on (this session only): dynamic workflows on every task. Effort stays medium."),
       said("Kept model as `Sonnet 5`"),
       said("Model 'opus xhigh' not found"),
       said("Set effort level to ultracode (this session only): xhigh + dynamic workflow orchestration"),

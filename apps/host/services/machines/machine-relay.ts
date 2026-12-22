@@ -160,12 +160,16 @@ export class MachineRelay {
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
     if (typeof message !== "object" || message === null || Array.isArray(message)) return raw;
-    if (message.type === "snapshot" && remoteSnapshot(message.snapshot) === null) return null;
     if (message.type === "pty-data" && message.writes !== undefined && parseWriteStamp(message.writes) === null) {
       const { writes: _notStamp, ...bytes } = message;
       return JSON.stringify(bytes);
     }
     let marked = false;
+    if (message.type === "snapshot") {
+      const snapshot = remoteSnapshot(message.snapshot);
+      if (snapshot === null) return null;
+      if (snapshot !== message.snapshot) { message = { ...message, snapshot }; marked = true; }
+    }
     if (message.type === "features" || message.type === "snapshot") {
       for (const feature of vouched) {
         if (!message.features?.includes(feature)) continue;

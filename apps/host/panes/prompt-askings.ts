@@ -5,6 +5,7 @@ import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { type ParsedPrompt, parsedByPublicPrompt } from "../dialogs/shared.ts";
 import type { QueueFront } from "../agents/codex/codex-queue.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { cardParts, forgetCards, noteCard } from "./card-parts.ts";
 import { chatSent, heldCandidates, hookHeard } from "./command-sends.ts";
 
 /**
@@ -76,10 +77,12 @@ export function asked(paneId: string, prompt: InteractivePrompt | null, turns: n
   if (parsed?.claudeAsk) identity.push(JSON.stringify([parsed.checkedOptionIndices, parsed.claudeAsk, parsed.steps]));
   if (selection !== undefined) identity.push(selection);
   prompt.id = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 12);
+  if (parsed) noteCard(paneId, prompt.id, () => cardParts(parsed, { asking: asking?.n, conversation: selection }));
   return prompt;
 }
 
 export function askingEnded(paneId: string): void {
+  copilotDialogSeen.delete(paneId);
   const asking = askings.get(paneId);
   if (asking) { asking.content = null; asking.answered = undefined; }
 }
@@ -99,10 +102,11 @@ export function askingAnswered(paneId: string, asking: Asking | undefined, parse
 
 /** On replacement no pane ID keeps an asking; on an exit only that pane loses it. */
 export function forgetPromptAsking(paneId?: string): void {
-  if (paneId !== undefined) { askings.delete(paneId); return; }
+  forgetCards(paneId);
+  if (paneId !== undefined) { askings.delete(paneId); copilotDialogSeen.delete(paneId); return; }
   promptEpoch++;
   for (const cache of [askings, heldCandidates, chatSent, hookHeard, fallbackLogged, queueFronts, appliedClaudeReads,
-    answersUnderWay, answerTurns, formsAnswered, trustsAnswered, openCodeClosed, queueRollouts, agyAskSeen]) cache.clear();
+    answersUnderWay, answerTurns, formsAnswered, trustsAnswered, openCodeClosed, queueRollouts, agyAskSeen, copilotDialogSeen]) cache.clear();
   defaultOpenCodeState = new OpenCodePromptState(); ompLookups = new Map();
 }
 
@@ -205,6 +209,9 @@ export const QUEUE_ROLLOUT_MS = 15_000;
 
 /** when each pane's unread Antigravity question was first seen */
 export const agyAskSeen = new Map<string, number>();
+
+/** what each pane's Copilot dialog says, and when it was first seen (performance.now) */
+export const copilotDialogSeen = new Map<string, { dialog: string; at: number }>();
 
 export type OmpLookups = Map<string, { path: string; open: OmoAsks; failures: number }>;
 export let ompLookups: OmpLookups = new Map();

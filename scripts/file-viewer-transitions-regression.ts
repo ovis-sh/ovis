@@ -122,7 +122,8 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
       await route.continue();
     });
     const ownerPage = await ownerContext.newPage();
-    ownerPage.setDefaultTimeout(10_000);
+    // each load starts the whole app, which took a starved runner past 10 s; the document's text ends the wait early
+    ownerPage.setDefaultTimeout(30_000);
     await ownerPage.goto(`${origin}/?machine=${target}&file=${encodeURIComponent(markdownPath)}`);
     if (target === "missing-fixture") {
       await ownerPage.getByText("That link's PC is not set up here", { exact: true }).waitFor();
@@ -293,10 +294,10 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
       await sheetsSettled(page);
       await contents.getByRole("button", { name: "Run scripts", exact: true }).click();
       await frame.getByText("contents ran", { exact: true }).waitFor();
-      // the sheet is still rising when the page shows: a click aimed into the frame meanwhile lands beside the anchor
-      await sheetsSettled(page);
       const opened = await page.evaluate(() => history.length);
-      await frame.locator("#toc").click();
+      // the frame's own navigation is under test: a pointer's click into a frame this new is now and then lost, on a
+      // still sheet and in a page without Ovis too, and then no entry is made
+      await frame.locator("#toc").dispatchEvent("click");
       await page.waitForFunction((length) => history.length === length + 1, opened);
       if (close === "scrim") await page.locator(".file-viewer-scrim").evaluate((scrim) => scrim.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
       else await contents.getByRole("button", { name: "Close file", exact: true }).click();

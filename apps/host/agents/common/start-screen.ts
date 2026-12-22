@@ -22,13 +22,16 @@ function lastMatch(lines: string[], pattern: RegExp): RegExpExecArray | null {
   return null;
 }
 
-/** `▝▜██████▀  Haiku 5.5 · Claude Max`, the line under `Claude Code v…`. */
+/**
+ * `▝▜██████▀  Haiku 5.5 · Claude Max`, the line under `Claude Code v…`. It names the effort only where one was picked
+ * (`Opus 5.6 with high effort · Claude Max`), and Claude redraws it as `/model` and `/effort` change either (2.1.354).
+ */
 function claudeScreen(lines: string[]): Screen {
   const title = lastMatch(lines, /Claude Code v\d/u);
   if (!title) return NOTHING;
-  const named = new RegExp(`(?:^|\\s)(${CLAUDE_FAMILY}) (${VERSION})(?:\\.(0|${VERSION}))? · `, "iu").exec(lines[lines.indexOf(title.input) + 1] ?? "");
+  const named = new RegExp(`(?:^|\\s)(${CLAUDE_FAMILY}) (${VERSION})(?:\\.(0|${VERSION}))?(?: with (${EFFORT}) effort)? · `, "iu").exec(lines[lines.lastIndexOf(title.input) + 1] ?? "");
   if (!named) return NOTHING;
-  return { model: `claude-${named[1]!.toLowerCase()}-${named[2]}${named[3] === undefined ? "" : `-${named[3]}`}`, reasoning_effort: null };
+  return { model: `claude-${named[1]!.toLowerCase()}-${named[2]}${named[3] === undefined ? "" : `-${named[3]}`}`, reasoning_effort: named[4] ?? null };
 }
 
 /** A prompt line of Codex's: one sent (`›`), or its composer, which it marks `»` at Ultra reasoning effort (0.164 on, its `prompt_glyph`). */

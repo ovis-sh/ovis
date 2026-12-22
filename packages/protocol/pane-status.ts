@@ -6,6 +6,12 @@ export type PaneStatusMessage = Extract<ServerMessage, { type: "pane-status" }>;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const count = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+/** Whether a pane's plan or context reads as the wire types give it; null, which clears one, does too. */
+export const readablePlan = (plan: unknown): boolean =>
+  plan == null || (record(plan) && count(plan.done) && count(plan.total) && (plan.current === null || typeof plan.current === "string"));
+export const readableContext = (context: unknown): boolean =>
+  context == null || (record(context) && count(context.used) && (context.window === null || count(context.window)));
+
 /** Known fields on both snapshots and deltas. Deltas also use null to clear a plan or context. */
 export function validStatusDetails(row: Record<string, unknown>): boolean {
   const { finish_id, changed_at, background_tasks, background_wait, turn_failed, finish_alert, core_status_time, plan, context } = row;
@@ -16,8 +22,8 @@ export function validStatusDetails(row: Record<string, unknown>): boolean {
     && (turn_failed === undefined || typeof turn_failed === "boolean")
     && (finish_alert === undefined || typeof finish_alert === "string")
     && (core_status_time === undefined || (record(core_status_time) && typeof core_status_time.state === "string" && count(core_status_time.status_ms)))
-    && (plan == null || (record(plan) && count(plan.done) && count(plan.total) && (plan.current === null || typeof plan.current === "string")))
-    && (context == null || (record(context) && count(context.used) && (context.window === null || count(context.window))));
+    && readablePlan(plan)
+    && readableContext(context);
 }
 
 /** Older bridges omit the epoch and counter. Future status words must survive the wire. */

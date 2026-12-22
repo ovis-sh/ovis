@@ -7,12 +7,14 @@ import { agentPickerOwnsScreen, parseFallbackPrompt } from "../dialogs/fallback.
 import { registry } from "../dialogs/registry.ts";
 import { listenAsHerdr } from "./prompt-socket.fixture.ts";
 import { handlePromptRequest } from "./prompt.ts";
+import { forgetPromptAsking } from "./prompt-askings.ts";
+import * as herdr from "../herdr/client.ts";
 import * as recordCards from "./record-cards.ts";
 import * as agy from "./agy-selection.ts";
 
 // `front`: the pane's foreground process when it is the terminal's first program (pid 4100, its own group's leader)
 // `automatic`: per key or text write, whether it was asked as automatic input (no person's draft for herdr-core)
-interface Pane { agent: string; screen: string; sent: string[]; automatic: boolean[]; front?: string[]; onRead?: () => void }
+interface Pane { agent: string; screen: string; sent: string[]; automatic: boolean[]; front?: string[]; onRead?: (() => void) | undefined }
 
 async function withPane(agent: string, status: string, screen: string, run: (pane: Pane) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "herdr-fallback-answer-"));
@@ -298,6 +300,334 @@ test.each([
     expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Enter") })).toEqual({ status: 409, code: "prompt_changed" });
     expect(pane.sent).toEqual([]);
   });
+});
+
+// Copilot 1.0.121 writes other tips beside its logo than 1.0.109 did, and adds "! … awaiting approval" to its transcript a
+// moment after the dialog (recorded): none of it is what the person decides on, which is the dialog's own box (#5524)
+const APPROVALS = [
+  ["an edit", "copilot-1.0.121-approve-edit"],
+  ["a command", "copilot-1.0.121-approve-command"],
+  ["a path outside the project", "copilot-1.0.121-approve-path"],
+] as const;
+
+/** `screen` with Copilot's logo in its other look, as it blinks: four rows changed. */
+function blinked(screen: string): string {
+  const looks: [string, string][] = [["╭─╮╭─╮", "╭──╮╭╮"], ["╰─╯╰─╯", "╰──╯╰╯"], ["█ ▘▝ █", "██ ▘▝▐"], [" ▔▔▔▔", "  ▔▔▔"]];
+  const turned = looks.reduce((shown, [one, other]) => shown.includes(one) ? shown.replace(one, other) : shown.replace(other, one), screen);
+  expect(turned.split("\n").filter((line, index) => line !== screen.split("\n")[index]).length).toBe(4);
+  return turned;
+}
+
+test.each(APPROVALS)("takes the answer to Copilot 1.0.121's approval of %s, read as its dialog came up, while its logo is drawn again", async (_what, name) => {
+  const [before, after] = [recorded(`${name}-a`), recorded(`${name}-b`).replace("█ ╴╶ █", "█ ▘▝ █")] as const;
+  await withPane("copilot", "blocked", before, async (pane) => {
+    // the rows Copilot adds above its dialog come right after the first read
+    pane.onRead = () => { pane.onRead = () => { pane.screen = after; }; };
+    const prompt = (await card())!;
+    pane.onRead = undefined;
+    pane.screen = blinked(after);
+    expect(await card()).toEqual(prompt);
+    // and once more between the answer's own read and its key
+    let reads = 0;
+    pane.onRead = () => { pane.screen = ++reads % 2 === 0 ? after : blinked(after); };
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(pane.sent).toEqual(["text:1"]);
+  });
+});
+
+// on a busy PC the row of the call that asks was seen over 400 ms after its dialog (1.0.121): a card made without it was refused
+test("waits for the row of the call a Copilot approval is about, though it comes late", async () => {
+  const [before, after] = [recorded("copilot-1.0.121-approve-command-a"), recorded("copilot-1.0.121-approve-command-b")];
+  expect([before, after].map((screen) => screen.includes("· awaiting approval"))).toEqual([false, true]);
+  await withPane("copilot", "blocked", before, async (pane) => {
+    forgetPromptAsking("p_1");
+    let from: number | undefined;
+    pane.onRead = () => { from ??= performance.now(); if (performance.now() - from > 350) pane.screen = after; };
+    const prompt = (await card())!;
+    pane.onRead = undefined;
+    pane.screen = after;
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["text:1"]);
+  });
+});
+
+// a call made beside the one that asks has a mark that turns ten times a second as long as the dialog waits
+test("takes the answer to a Copilot approval while the mark of a tool beside it turns", async () => {
+  const screen = recorded("copilot-1.0.121-approve-parallel");
+  const turned = (mark: string) => screen.replace("◉ Searched", `${mark} Searched`);
+  await withPane("copilot", "blocked", screen, async (pane) => {
+    const prompt = (await card())!;
+    let reads = 0;
+    pane.onRead = () => { pane.screen = turned(["◎", "○", "●", "◉"][reads++ % 4]!); };
+    expect((await card())!.id).toBe(prompt.id);
+    expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
+    pane.onRead = undefined;
+    pane.screen = turned("◎").replace("**/*.txt", "**/*.key");
+    expect((await card())!.id).not.toBe(prompt.id);
+  });
+});
+
+// the same command asked once more, its first run answered in the terminal: only the screen above the dialog tells
+test("refuses the card of a Copilot command once the same command is asked again, with no other sign between the two", async () => {
+  const first = recorded("copilot-1.0.121-approve-command-b");
+  const row = " ! Create the output file · awaiting approval\n";
+  const again = first.replace(`${row}\n`, ` ● Create the output file\n${row}`);
+  expect(again.split("\n").length).toBe(first.split("\n").length);
+  await withPane("copilot", "blocked", first, async (pane) => {
+    const prompt = (await card())!;
+    pane.screen = again;
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") })).toEqual({ status: 409, code: "prompt_changed" });
+    expect(pane.sent).toEqual([]);
+    const next = (await card())!;
+    expect(next).toEqual({ ...prompt, id: next.id });
+    expect(await answer(next.id, { option_index: labels(next).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+  });
+});
+
+test("shows Copilot's dialog on its approval card, and none of the screen above it", async () => {
+  await withPane("copilot", "blocked", recorded("copilot-1.0.121-approve-edit-a"), async () => {
+    const prompt = (await card())!;
+    expect(prompt.question).toMatch(/^Do you want to edit \/home\/me\/w+\/work\/seed\.txt\?$/);
+    expect(prompt.body!.split("\n").map((line) => line.replace(/^\/home\/me\/w+\/work$/, "<folder>").replaceAll("\u00a0", " "))).toEqual([
+      "Edit file", "seed.txt +1 -1", "<folder>", "1     one", "2 -   alpha", "2 +   beta", "3     two", "4",
+    ]);
+  });
+});
+
+test.each([
+  ["while it was up", 0],
+  ["during the wait for its rows", 3],
+])("shows Copilot's dialog in time where the PC's clock was set back %s", async (_when, at) => {
+  await withPane("copilot", "blocked", recorded("copilot-1.0.121-approve-edit-a"), async (pane) => {
+    const now = Date.now;
+    let back = 0, reads = 0;
+    using _clock = spyOn(Date, "now").mockImplementation(() => now() - back);
+    const prompt = (await card())!;
+    if (at > 0) forgetPromptAsking("p_1");
+    // set right again after a while, so that a wait for the old time ends too
+    pane.onRead = () => { reads++; if (reads >= at) back = reads > 20 ? 0 : 60_000; };
+    if (at === 0) back = 60_000;
+    expect((await card())!.question).toBe(prompt.question);
+    expect(reads).toBeLessThan(20);
+  });
+});
+
+/** `screen` with the words of its first two options exchanged, each row as wide as before. */
+const swapped = (screen: string, one: string, two: string): string => screen
+  .replace(`1. ${one}${" ".repeat(two.length - one.length)}`, `1. ${two}`).replace(`  2. ${two}`, `  2. ${one}${" ".repeat(two.length - one.length)}`);
+
+test.each([
+  ["the file", "edit", (screen: string) => screen.replaceAll("seed.txt", "lead.txt")],
+  ["the folder", "edit", (screen: string) => screen.replaceAll("/work", "/rork")],
+  ["a line of the diff", "edit", (screen: string) => screen.replace("beta", "zeta")],
+  ["the diff's line counts", "edit", (screen: string) => screen.replace("+1 -1", "+2 -1")],
+  ["the question", "edit", (screen: string) => screen.replace("Do you want to edit", "Do you want to drop")],
+  ["the title", "edit", (screen: string) => screen.replace("Edit file", "Move file")],
+  ["the command", "command", (screen: string) => screen.replace("echo hello > out.txt", "echo hello > all.txt")],
+  ["one space in the command", "command", (screen: string) => screen.replace("echo hello > out.txt ", "echo  hello > out.txt")],
+  ["the path", "path", (screen: string) => screen.replace("/etc/hostname  ", "/etc/hostkeys  ")],
+  ["the order of the options", "path", (screen: string) => swapped(screen, "Yes", "Yes, and remember this path for this session")],
+  ["an option's words", "path", (screen: string) => screen.replace("read files in the listed", "edit files in the listed")],
+  ["the row under the cursor", "command", (screen: string) => screen.replace("❯ 1. Yes", "  1. Yes").replace("  2. No", "❯ 2. No")],
+] as const)("still refuses a Copilot 1.0.121 approval once %s changed", async (_what, kind, change) => {
+  const after = recorded(`copilot-1.0.121-approve-${kind}-b`).replace("█ ╴╶ █", "█ ▘▝ █");
+  const before = blinked(after);
+  expect(change(after)).not.toBe(after);
+  expect(change(after).split("\n").map((line) => line.trimEnd().length)).toEqual(after.split("\n").map((line) => line.trimEnd().length));
+  // each changed dialog is a new one, waited for until it is drawn whole: the clock runs ahead with each read
+  const now = performance.now.bind(performance);
+  let ahead = 0;
+  using _clock = spyOn(performance, "now").mockImplementation(() => now() + ahead);
+  await withPane("copilot", "blocked", before, async (pane) => {
+    // at each read of the answer in turn, up to the last one before its key; the change after that comes too late
+    let refused = 0;
+    for (let at = 1; ; at++) {
+      pane.screen = before;
+      pane.onRead = () => { ahead += 250; };
+      const prompt = (await card())!;
+      let reads = 0;
+      pane.onRead = () => { ahead += 250; if (++reads === at) pane.screen = change(after); };
+      const result = await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") });
+      if (reads < at) { expect(result.status).toBe(200); break; }
+      expect(result).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual([]);
+      refused++;
+    }
+    expect(refused).toBeGreaterThanOrEqual(2);
+    expect(pane.sent).toEqual(["text:1"]);
+  });
+});
+
+// a line of the file that reads like something Copilot redraws is still the file's
+test.each([["a timer", "○ Working on it      12s", "○ Working on it      13s"], ["the logo", "██ ▘▝▐  │", "█ ▘▝ █  │"]])(
+  "reads a changed line as written that looks like %s inside Copilot's dialog", (_what, from, to) => {
+    const screen = recorded("copilot-1.0.121-approve-edit-a");
+    const row = screen.split("\n").find((line) => line.includes("alpha"))!;
+    const id = (line: string) => parseFallbackPrompt("copilot", screen.replace(row, `│ ${line}${" ".repeat(row.length - line.length - 3)}│`)).id;
+    expect(id(from)).not.toBe(id(to));
+  });
+
+// its question's panel is read the same way: the clock its row gets after some seconds, beside a scrollbar once the
+// transcript is as long as the pane, and the turning mark of a call beside it are above the panel
+test("keeps the card of Copilot 1.0.121's question while its logo, its clock and the mark of a call beside it are drawn again", () => {
+  const id = (shown: string) => parseFallbackPrompt("copilot", shown).id;
+  const screen = recorded("copilot-1.0.121-ask-default");
+  const timed = (clock: string) => blinked(screen).replace(/(○ Asking user.*) {4}┃$/m, `$1 ${clock} ┃`);
+  expect(timed("14s").split("\n").filter((line, index) => line !== screen.split("\n")[index]).length).toBe(5);
+  expect([id(timed("14s")), id(timed("15s"))]).toEqual([id(screen), id(screen)]);
+  expect(id(timed("15s").replace("Pick a color", "Pick a shade"))).not.toBe(id(screen));
+  const beside = recorded("copilot-1.0.121-ask-parallel");
+  expect(["●", "◎", "○"].map((mark) => id(beside.replace("◉ List", `${mark} List`)))).toEqual(Array.from({ length: 3 }, () => id(beside)));
+  expect(id(beside.replace("searched once", "searched 9 ×"))).not.toBe(id(beside));
+  expect(parseFallbackPrompt("copilot", beside).body).toBe("Copilot needs information.\nPick a color\nColor:\n❯ Red\nBlue\nOther (type your answer)");
+  // in the panel, a mark is the choice's own
+  const choice = (mark: string) => beside.replace("   Blue", `   ${mark} Blue`);
+  expect(id(choice("●"))).not.toBe(id(choice("○")));
+});
+
+// where the box is not the whole of what is asked, or not known to be, everything on the screen counts, read as before
+const EDIT = recorded("copilot-1.0.121-approve-edit-a");
+test.each([
+  ["scrolls, as it is taller than the pane", recorded("copilot-1.0.121-approve-long-edit"), "Gists"],
+  ["ends with a hint not known", EDIT.replace("esc to cancel", "esc to  close"), "❯ Run the command"],
+  ["shows nothing over its question", EDIT.split("\n").filter((line) => !/│ (?:seed\.txt|\/home|\d )/.test(line)).join("\n"), "❯ Run the command"],
+  ["has a row under it", `${EDIT.trimEnd()}\n Enter to confirm\n`, "❯ Run the command"],
+] as const)("shows the whole screen's card for a Copilot dialog that %s", (_what, screen, elsewhere) => {
+  expect(screen).not.toBe(EDIT);
+  const read = parseFallbackPrompt("copilot", screen);
+  expect(`${read.question}\n${read.body}`).toContain(elsewhere);
+  expect(parseFallbackPrompt("copilot", screen.replace(elsewhere, elsewhere.toUpperCase())).id).not.toBe(read.id);
+});
+
+// the wait for a new dialog's rows is time in which the pane can go to something else: a card made then would name Copilot
+// over another program's words
+/** the first of the wait's own reads: the two before it find the dialog, new to a pane that forgot the last test's */
+const WAITING = 3;
+const MENU = "Deploy to production?\n❯ 1. Yes\n  2. No\n\nEnter to select · Esc to cancel\n";
+test.each([
+  ["another program's menu", MENU],
+  ["the shell Copilot exited to", `${EDIT.trimEnd()}\n$ \n`],
+  ["another dialog of Copilot's", recorded("copilot-1.0.121-approve-command-b")],
+])("shows no card where %s took the place of Copilot's dialog before it was drawn whole", async (_what, screen) => {
+  await withPane("copilot", "blocked", EDIT, async (pane) => {
+    forgetPromptAsking("p_1");
+    let reads = 0;
+    pane.onRead = () => { if (++reads === WAITING) pane.screen = screen; };
+    expect(await card()).toBeNull();
+    // read before herdr names the pane's new agent, it is still a card of Copilot's, refused once herdr does
+    const { id } = (await card())!;
+    pane.agent = "aider";
+    expect(await answer(id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+    expect(pane.sent).toEqual([]);
+  });
+});
+
+test("shows no card where the pane exited while Copilot's dialog was waited for, though the screen is the same", async () => {
+  await withPane("copilot", "blocked", EDIT, async (pane) => {
+    forgetPromptAsking("p_1");
+    let reads = 0;
+    pane.onRead = () => { if (++reads === WAITING) forgetPromptAsking("p_1"); };
+    expect(await card()).toBeNull();
+    expect((await card())!.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+  });
+});
+
+// herdr calls Copilot idle, or nothing, while it asks for the folder's trust at its start: the prompt watch, or the page's
+// own look, reads the pane while an answer is on its way
+test.each(["idle", "unknown"])("takes the answer to Copilot's folder trust at status %s while the pane is looked at again", async (status) => {
+  await withPane("copilot", status, recorded("copilot-1.0.109-trust-logo-a"), async (pane) => {
+    forgetPromptAsking("p_1");
+    const prompt = (await card())!;
+    let reads = 0, looked: ReturnType<typeof card> | undefined;
+    pane.onRead = () => { if (++reads === 2) looked = card(); };
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("No (Esc)") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["text:3"]);
+    await looked;
+  });
+});
+
+/** how many times the pane is read for a card: more than twice where a dialog is waited for */
+async function readsForCard(pane: Pane): Promise<number> {
+  let reads = 0;
+  pane.onRead = () => { reads++; };
+  expect(await card()).not.toBeNull();
+  pane.onRead = undefined;
+  return reads;
+}
+
+test("waits for Copilot's folder trust once each time it is up", async () => {
+  const trust = recorded("copilot-1.0.109-trust-logo-a");
+  await withPane("copilot", "idle", trust, async (pane) => {
+    forgetPromptAsking("p_1");
+    expect(await readsForCard(pane)).toBeGreaterThan(2);
+    expect(await readsForCard(pane)).toBeLessThan(3);
+    // answered in the terminal, then started again in the same folder: with the shell looked at in between, or not named
+    pane.screen = "$ \n";
+    expect(await card()).toBeNull();
+    pane.screen = trust;
+    expect(await readsForCard(pane)).toBeGreaterThan(2);
+    pane.agent = "";
+    expect(await card()).toBeNull();
+    pane.agent = "copilot";
+    expect(await readsForCard(pane)).toBeGreaterThan(2);
+  });
+});
+
+test("waits for the rows over a second Copilot approval that says what the one just answered said", async () => {
+  const [before, after] = [recorded("copilot-1.0.121-approve-command-a"), recorded("copilot-1.0.121-approve-command-b")];
+  const now = performance.now.bind(performance);
+  let ahead = 0;
+  using _clock = spyOn(performance, "now").mockImplementation(() => now() + ahead);
+  await withPane("copilot", "blocked", after, async (pane) => {
+    const first = (await card())!;
+    ahead = 5_000;
+    expect(await answer(first.id, { option_index: labels(first).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    pane.screen = before;
+    let reads = 0;
+    pane.onRead = () => { if (++reads === WAITING) pane.screen = after; };
+    const second = (await card())!;
+    pane.screen = after;
+    expect(second.id).not.toBe(first.id);
+    expect(await answer(second.id, { option_index: labels(second).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["text:1", "text:1"]);
+  });
+});
+
+// a read of a busy Herdr 1 took 100 ms (#5524): with no card then, the page looks again only two seconds later
+test("makes Copilot's card from the last screen read, in time, where a read during the wait hangs", async () => {
+  await withPane("copilot", "blocked", EDIT, async () => {
+    forgetPromptAsking("p_1");
+    const read = herdr.paneRead;
+    const hung = Promise.withResolvers<void>();
+    let reads = 0;
+    using _slow = spyOn(herdr, "paneRead").mockImplementation(async (options) => { if (++reads === WAITING + 1) await hung.promise; return await read(options); });
+    const from = performance.now();
+    const looked = card();
+    const shown = await Promise.race([looked, Bun.sleep(2_000).then(() => null)]);
+    expect(performance.now() - from).toBeLessThan(1_000);
+    hung.resolve();
+    expect(shown?.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+    // and no card where the pane went to something else while the read hung
+    forgetPromptAsking("p_1");
+    reads = 0;
+    const again = Promise.withResolvers<void>();
+    using _hangs = spyOn(herdr, "paneRead").mockImplementation(async (options) => {
+      if (++reads === WAITING + 1) { forgetPromptAsking("p_1"); await again.promise; }
+      return await read(options);
+    });
+    expect(await card()).toBeNull();
+    again.resolve();
+  });
+});
+
+// a box taller than the pane is answered from what it shows: no row of it may be taken for the banner, whose drawing is left out
+test.each([["a line of the diff", /^│ \d +  .*│$/m], ["the path", /^│ \/home.*│$/m]])("tells two Copilot dialogs taller than the pane apart by a drawing in %s", (_what, at) => {
+  const tall = EDIT.replace("to navigate · enter", "to navigate · pgup/pgdn to scroll · enter");
+  const row = at.exec(tall)![0];
+  const id = (drawing: string) => parseFallbackPrompt("copilot", tall.replace(row, `│ ${`${drawing}  │  /deploy — ship it`.padEnd(row.length - 4)} │`)).id;
+  expect(tall).not.toBe(EDIT);
+  expect(id("██ ▘▝▐")).not.toBe(id("█ ▘▝ █"));
 });
 
 test("reads drawing glyphs outside Copilot's banner logo as written", () => {
