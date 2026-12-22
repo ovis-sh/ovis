@@ -58,3 +58,6 @@ export function collieMessage(words: string, agent: string, t: Translate): strin
   const role = `${t("You are the Collie of this project. Split the work, hand each part to an agent in its own worktree or tab, and check what comes back. Ask me only what I have to decide.")} ${t("Ask me before you delete anything that loses work, deploy or spend money.")}${ASK_AGENTS[agent] === "work" ? ` ${t("When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.")}` : ""}`;
   return words.trim() === "" ? role : `${role}\n\n${words.trim()}`;
 }
+
+/** The most that goes before the person's words: a draft keeps when another agent is picked. */
+export const collieLead = (t: Translate): number => Math.max(...TASK_AGENTS.map((agent) => collieMessage("x", agent, t).length)) - 1;

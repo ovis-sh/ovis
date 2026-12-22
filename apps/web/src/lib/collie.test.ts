@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { MAX_FIRST_MESSAGE_CHARS } from "../../../../packages/protocol/launch-rules.ts";
+import { TASK_AGENTS } from "../../../../packages/protocol/native-task.ts";
 import type { SessionSnapshot, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import { adjacentTabPane, numberedTabPane } from "./adjacentTarget.ts";
-import { cardsNote, collieMessage, collieOffer, collieTabs, shownCollies } from "./collie.ts";
+import { cardsNote, collieLead, collieMessage, collieOffer, collieTabs, shownCollies } from "./collie.ts";
 import type { Translate } from "./i18n.ts";
 import { PaneLenses } from "./paneLens.ts";
 import { tabsToBulkClose } from "./tabBulkClose.ts";
@@ -136,6 +138,12 @@ it("tells the agent what a Collie does before the person's own words, and to ask
   // only an agent whose question cards work is told of them
   expect(told("Fix the login", "claude")).toMatch(/spend money\. When you ask me, use an Ovis question card, .*\n\nFix the login$/);
   for (const agent of ["codex", "agy", "pi"]) expect(told("Fix the login", agent)).not.toContain("card");
+});
+
+it("leaves room for what goes before the longest words, whichever agent is picked after they were typed", () => {
+  const plain = ((text: string) => text) as Translate;
+  const words = "x".repeat(MAX_FIRST_MESSAGE_CHARS - collieLead(plain));
+  expect(Math.max(...TASK_AGENTS.map((agent) => collieMessage(words, agent, plain).length))).toBe(MAX_FIRST_MESSAGE_CHARS);
 });
 
 it("says which agents ask without cards: Codex cannot, and the others are not tested", () => {

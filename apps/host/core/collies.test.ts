@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import * as coreRuntime from "../herdr-core/runtime.ts";
 import * as herdr from "../herdr/client.ts";
 import { createServer } from "../index.ts";
@@ -37,22 +37,26 @@ const roster = (): SessionSnapshot => ({
   panes: tabs.map((tab) => ({ pane_id: tab.pane, terminal_id: tab.terminal, workspace_id: tab.workspace, agent: tab.pid === null ? null : tab.agent ?? "claude" })),
 }) as unknown as SessionSnapshot;
 
-/** An Ovis server on this PC: another one from the same folder is what a restart starts. */
-const server = (stateDir: string | undefined = dir) => new CollieBook(collieFile(stateDir), { ...runtime, launched: (paneId) => launchedAgent(runtime, paneId, 4, 1) });
 const runtime = {
   roster: async () => roster(),
-  front: async (pane: { pane_id: string }): Promise<Front | undefined> => {
+  front: async (pane: Pick<HerdrPane, "pane_id">): Promise<Front | undefined> => {
     if (before.length > 0) return before.shift();
     const pid = tabs.find((tab) => tab.pane === pane.pane_id)?.pid ?? null;
     return silent ? undefined : { pids: pid === null ? [] : [pid, pid + 1000], agent: pid, job: null };
   },
+  gone: (pid: number) => !tabs.some((tab) => tab.pid === pid),
 };
+const bookOf = (stateDir: string | undefined, said: typeof runtime = runtime) => new CollieBook(collieFile(stateDir), { ...said, launched: (paneId) => launchedAgent(said, paneId, 4, 1) });
+/** An Ovis server on this PC: another one from the same folder is what a restart starts. */
+const server = () => bookOf(dir);
 
 let made = 0;
-const start = (workspace: string, agent_started = true) => async () => {
+const start = (workspace: string, agent_started = true) => async (started: (paneId: string) => Promise<void>) => {
   made += 1;
-  tabs.push({ pane: `p${made}`, terminal: `t${made}`, workspace, pid: agent_started ? 100 + made : null });
-  return { pane_id: `p${made}`, agent_started };
+  const pane = `p${made}`;
+  tabs.push({ pane, terminal: `t${made}`, workspace, pid: agent_started ? 100 + made : null });
+  if (agent_started) await started(pane);
+  return { pane_id: pane, agent_started };
 };
 const shown = async (book: CollieBook) => (await book.marked(roster())).collies;
 const last = () => tabs.at(-1)!;
@@ -117,6 +121,31 @@ it("starts one agent for two devices that call at once", async () => {
   expect(tabs).toHaveLength(1);
 });
 
+it("is one of each project where the first worktree appears in the middle of a call", async () => {
+  const repo = { w1: { repo_key: "/r/.git", is_linked_worktree: false }, w2: { repo_key: "/r/.git", is_linked_worktree: true } };
+  // the next read of the roster is the last one from before the worktree
+  let read = (): SessionSnapshot => roster();
+  const book = bookOf(undefined, { ...runtime, roster: async () => read() });
+  await book.call("w1", start("w1"));
+  read = () => { const before = roster(); repos = repo; return before; };
+  await expect(book.call("w1", start("w1"))).rejects.toMatchObject({ code: "collie_exists" });
+  expect(tabs).toHaveLength(1);
+
+  // called in the repository while it had none, and in the worktree as that agent is still starting
+  repos = {};
+  tabs = [];
+  const other = bookOf(undefined);
+  const starting = Promise.withResolvers<void>();
+  const opened = Promise.withResolvers<void>();
+  const first = other.call("w1", async (...given) => { starting.resolve(); await opened.promise; return start("w1")(...given); });
+  await starting.promise;
+  repos = repo;
+  await expect(other.call("w2", start("w2"))).rejects.toMatchObject({ code: "collie_exists" });
+  opened.resolve();
+  await first;
+  expect(tabs).toHaveLength(1);
+});
+
 it("keeps nothing of an agent that did not start, and leaves the project free", async () => {
   const book = server();
   await book.call("w1", start("w1", false));
@@ -169,6 +198,16 @@ it("leaves the Collie as it was while the runtime does not say what runs", async
   expect(await shown(book)).toEqual([]);
 });
 
+it("ends with its process where the runtime names none at all, as for a terminal a Codex just left", async () => {
+  const book = server();
+  await book.call("w1", start("w1"));
+  silent = true;
+  last().pid = null;
+  expect(await shown(book)).toEqual([]);
+  await book.call("w1", start("w1"));
+  expect(tabs).toHaveLength(2);
+});
+
 it("shows one of a project whose other Collie was moved into it", async () => {
   const book = server();
   await book.call("w1", start("w1"));
@@ -192,7 +231,7 @@ it("keeps the file a newer Ovis wrote, and a copy of one that cannot be read", a
 });
 
 it("keeps them in memory without a state folder", async () => {
-  const book = new CollieBook(collieFile(undefined), { roster: async () => roster(), front: async () => ({ pids: [1], agent: 1, job: null }), launched: async (paneId) => ({ roster: roster(), pane: roster().panes.find(({ pane_id }) => pane_id === paneId)!, pid: 1 }) });
+  const book = new CollieBook(collieFile(undefined), { roster: async () => roster(), front: async () => ({ pids: [1], agent: 1, job: null }), launched: async (paneId) => ({ roster: roster(), pane: roster().panes.find(({ pane_id }) => pane_id === paneId)!, pid: 1 }), gone: () => false });
   await book.call("w1", start("w1"));
   expect(await shown(book)).toEqual([last().pane]);
 });

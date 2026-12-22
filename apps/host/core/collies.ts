@@ -10,7 +10,7 @@ interface Collie extends CollieRow { inFront: boolean }
 export type Roster = Pick<SessionSnapshot, "panes" | "workspaces">;
 export interface Runtime {
   roster(): Promise<Roster>;
-  /** every snapshot waits for this one; undefined (it failed, or was late) leaves a Collie as it was */
+  /** every snapshot waits for this one; undefined (it failed, was late or named none) leaves a Collie whose process runs as it was */
   front(pane: HerdrPane): Promise<Front | undefined>;
 }
 /** The process a launch started, with the roster its pane was found in. */
@@ -33,11 +33,13 @@ export class CollieExists extends Error {
  */
 export class CollieBook {
   private collies: Collie[];
-  private readonly starting = new Set<string>();
+  private readonly calls = new Set<{ readonly workspaceId: string }>();
 
   constructor(private readonly kept: { readonly rows: readonly CollieRow[]; save(rows: readonly CollieRow[]): void }, private readonly runtime: Runtime & {
     /** launchedAgent; null: no look found it */
     launched(paneId: string): Promise<Launched | null>;
+    /** the PC runs no process of this number: said also where the runtime names none in front */
+    gone(pid: number): boolean;
   }) {
     this.collies = kept.rows.map((row) => ({ ...row, inFront: true }));
   }
@@ -46,24 +48,25 @@ export class CollieBook {
   readonly marked = async (snapshot: SessionSnapshot): Promise<SessionSnapshot> => ({ ...snapshot, collies: await this.panesOf(snapshot) });
 
   /**
-   * Runs `launch` as the call of this workspace's Collie, unless its project has one or gets one now. The roster is read
-   * once the project is taken: one read before could miss the Collie another device called while it was on its way.
+   * Runs `launch` as the call of this workspace's Collie, unless its project has one or gets one now. `launch` says in
+   * which pane its agent started as soon as it has: later on, another one can be in front there. Projects are compared in
+   * one roster, as the first worktree gives a workspace another project. It is read once this call and those before it are
+   * noted: one read before could miss the Collie another device called while it was on its way.
    */
-  async call<T extends { pane_id: string; agent_started: boolean }>(workspaceId: string, launch: () => Promise<T>): Promise<T> {
-    const first = await this.runtime.roster();
-    const project = projectIn(first, workspaceId);
-    if (this.starting.has(project)) throw new CollieExists();
-    this.starting.add(project);
+  async call<T>(workspaceId: string, launch: (started: (paneId: string) => Promise<void>) => Promise<T>): Promise<T> {
+    const call = { workspaceId };
+    const ahead = [...this.calls];
+    this.calls.add(call);
     try {
       const earlier = [...this.collies];
       const roster = await this.runtime.roster();
+      const project = projectIn(roster, workspaceId);
       const live = await this.panesOf(roster);
-      if (roster.panes.some((pane) => live.includes(pane.pane_id) && projectIn(roster, pane.workspace_id) === project)) throw new CollieExists();
-      const result = await launch();
-      if (result.agent_started) await this.keep(result.pane_id, earlier);
-      return result;
+      if (ahead.some((other) => projectIn(roster, other.workspaceId) === project)
+        || roster.panes.some((pane) => live.includes(pane.pane_id) && projectIn(roster, pane.workspace_id) === project)) throw new CollieExists();
+      return await launch((paneId) => this.keep(paneId, earlier));
     } finally {
-      this.starting.delete(project);
+      this.calls.delete(call);
     }
   }
 
@@ -98,6 +101,7 @@ export class CollieBook {
   private async inFront(collie: Collie, pane: HerdrPane): Promise<boolean> {
     const front = await this.runtime.front(pane);
     if (front) collie.inFront = front.pids.includes(collie.pid);
+    else if (this.runtime.gone(collie.pid)) collie.inFront = false;
     return collie.inFront;
   }
 }

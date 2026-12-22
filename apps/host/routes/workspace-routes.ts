@@ -369,14 +369,14 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter.
     if (payload.agent) bunServer.timeout(request, 75);
     try {
-      const open = () => agents.open({
+      const open = (started?: (paneId: string) => Promise<void>) => agents.open({
         ...(inWorkspace ? { workspaceId: payload.workspace_id as string } : {}),
         ...(cwd === undefined || cwd === null ? {} : { cwd }),
         ...(typeof payload.label === "string" ? { label: payload.label } : {}),
         ...(payload.env === undefined ? {} : { env: payload.env as Record<string, string> }),
       }, agent, typeof payload.first_message !== "string" ? undefined : {
         text: payload.first_message, requester, ask: askFirstMessage, queue: queueFirstMessage,
-      });
+      }, started);
       const result = collie && collies ? await collies.call(payload.workspace_id as string, open) : await open();
       // Let the page select the new pane immediately, without waiting for the collector's debounce.
       broadcastAll({ type: "session-changed" });
