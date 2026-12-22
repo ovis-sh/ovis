@@ -16,8 +16,12 @@ function recordClaudeSession(sessionId = crypto.randomUUID()) {
 // suggestion, and takes it out on Enter or Ctrl+Enter. Without a screen file the box goes to the terminal, below what is there.
 function echoClaudePaste(screenFile) {
   const fs = require("node:fs");
-  const start = "\\x1b[200~", end = "\\x1b[201~", rule = "─".repeat(60);
-  const box = text => [rule, "❯ " + text, rule].join("\\r\\n");
+  const start = "\\x1b[200~", end = "\\x1b[201~";
+  const box = text => {
+    // Claude writes up to two columns short of its rule
+    const rule = "─".repeat(Math.max(60, ...text.split("\\r\\n").map(row => row.length + 4)));
+    return [rule, "❯ " + text, rule].join("\\r\\n");
+  };
   let input = "", folded = 0, echoed = null;
   const show = text => {
     if (!screenFile) return void process.stdout.write("\\r\\n" + box(text) + "\\r\\n");
