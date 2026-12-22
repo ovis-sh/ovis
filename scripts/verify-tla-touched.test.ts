@@ -4,7 +4,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
 import { changedSince, modelReads, touchedModels } from "./verify-tla-touched.ts";
-import { loadTsMutants, TLA_TS_MODELS } from "./verify-tla.ts";
+import { loadTsModels } from "./verify-tla-models.ts";
 
 const write = (root: string, files: Readonly<Record<string, string>>): void => {
   for (const [file, text] of Object.entries(files)) {
@@ -13,7 +13,10 @@ const write = (root: string, files: Readonly<Record<string, string>>): void => {
   }
 };
 
-const MODELS = [{ name: "one", file: "formal/one.tla.ts" }, { name: "two", file: "formal/two.tla.ts" }] as const;
+const MODELS = [
+  { name: "one", file: "formal/one.tla.ts", data: "formal/one.model.json" },
+  { name: "two", file: "formal/two.tla.ts", data: "formal/two.model.json" },
+] as const;
 const TREE = {
   "formal/one.tla.ts": 'import { one } from "../app/one.ts";\nimport type { Kind } from "../app/kinds.ts";\n// moved here from "../app/gone.ts"\nexport const act = (kind: Kind): void => { one(kind); };\n',
   "formal/two.tla.ts": 'import { two } from "../app/two.ts";\nexport const act = (): void => { two(); };\n',
@@ -25,12 +28,11 @@ const TREE = {
 };
 
 describe("the models a pull request needs", () => {
-  it("finds what every registered model reads, its target and each mutant's among it", () => {
-    const mutants = loadTsMutants();
-    for (const { file, target } of Object.values(TLA_TS_MODELS)) {
+  it("finds what every model reads, its target among it", () => {
+    for (const { file, target } of loadTsModels()) {
       const reads = modelReads(file);
       expect(reads, `${file} imports a workspace by name or a missing file, so every pull request runs it`).not.toBeNull();
-      for (const read of [target, ...mutants[file]!.map((mutant) => mutant.target)]) expect([...reads!]).toContain(read);
+      expect([...reads!]).toContain(target);
     }
   });
 
@@ -38,6 +40,7 @@ describe("the models a pull request needs", () => {
     write(root, TREE);
     const names = (...changed: string[]): string[] => touchedModels(MODELS, changed, root).models.map(({ name }) => name);
     expect(names("formal/one.tla.ts")).toEqual(["one"]);
+    expect(names("formal/two.model.json")).toEqual(["two"]);
     expect(names("app/one.ts")).toEqual(["one"]);
     expect(names("app/shared.ts")).toEqual(["one"]);
     expect(names("app/kinds.ts")).toEqual(["one"]);
@@ -48,7 +51,7 @@ describe("the models a pull request needs", () => {
   it("runs every model where what changed is not known, or may change them all", () => withTempDir("tla-touched-", (root) => {
     write(root, TREE);
     for (const changed of [null, []]) expect(touchedModels(MODELS, changed, root).models).toEqual(MODELS);
-    for (const shared of ["formal/mutants.json", "formal/bounds.ts", "formal/three.tla.ts", "scripts/verify-tla.ts", "scripts/verify-tla-ts-worker.mjs", ".claude/tla-tools/bun.lock",
+    for (const shared of ["formal/bounds.ts", "formal/three.tla.ts", "formal/three.model.json", "scripts/verify-tla.ts", "scripts/verify-tla-models.ts", "scripts/verify-tla-ts-worker.mjs", ".claude/tla-tools/bun.lock",
       "bun.lock", "bunfig.toml", "package.json", "apps/web/package.json", "patches/one@1.0.0.patch", "tsconfig.json", "packages/mux/tsconfig.bun.json"]) {
       expect(touchedModels(MODELS, ["README.md", shared], root)).toEqual({ models: MODELS, why: `${shared} changed, so every model runs` });
     }
@@ -64,9 +67,9 @@ describe("the models a pull request needs", () => {
     write(root, TREE);
     const [one, two] = [MODELS[0], { ...MODELS[1], slow: true as const }];
     const run = (changed: readonly string[] | null) => touchedModels([one, two], changed, root);
-    expect(run(["app/two.ts"]).models).toEqual([two]);
+    for (const own of ["app/two.ts", "formal/two.tla.ts", "formal/two.model.json"]) expect(run([own]).models).toEqual([two]);
     expect(run(["app/one.ts"]).models).toEqual([one]);
-    for (const changed of [null, [], ["bun.lock"], ["formal/mutants.json", "app/two.ts"]]) expect(run(changed).models).toEqual([one]);
+    for (const changed of [null, [], ["bun.lock"], ["formal/bounds.ts", "app/two.ts"]]) expect(run(changed).models).toEqual([one]);
     expect(run(["bun.lock"]).why).toBe("bun.lock changed, so every model but the slow ones runs");
   }));
 
