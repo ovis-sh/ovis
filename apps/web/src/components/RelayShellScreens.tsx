@@ -15,7 +15,7 @@ import { pcRow } from "../lib/relay/pcRow.ts";
 import { AccountSignIn, CheckPcsButton, PcStatusLine } from "./AccountPcs.tsx";
 import { JoinWait } from "./JoinWait.tsx";
 import { KeyId } from "./KeyId.tsx";
-import { relayFailureText, reachFailure } from "./relayFailureText.ts";
+import { notReadyText, relayFailureText, reachFailure } from "./relayFailureText.ts";
 import type { RelayShellProps } from "./RelayShell.tsx";
 import { SheepMascot } from "./SheepMascot.tsx";
 import { EnrollmentStatus } from "./EnrollmentStatus.tsx";
@@ -207,7 +207,7 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
       {state.kind === "connecting" && !state.pairing && (
         <>
           <h1 className={TITLE_CLASS}>{t("Connecting to {name}…", { name: pc })}</h1>
-          {state.waiting === true || state.hold !== undefined ? <JoinWait pc={pc} retryAt={state.unseenRetryAt} /> : <div className={WAIT_CLASS}><div className="boot-spinner" aria-hidden="true" /></div>}
+          {state.waiting === true || state.hold !== undefined || state.notReady !== undefined ? <JoinWait pc={pc} retryAt={state.unseenRetryAt} why={state.notReady && notReadyText(t, state.notReady, pc)} /> : <div className={WAIT_CLASS}><div className="boot-spinner" aria-hidden="true" /></div>}
           <div className={ACTIONS_CLASS}><button type="button" className="btn" onClick={onCancel}>{t("Cancel")}</button></div>
         </>
       )}
@@ -250,10 +250,11 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
       )}
       {state.kind === "app-outdated" && (
         <>
-          <h1 className={TITLE_CLASS}>{t("Update the app")}</h1>
-          <p className={COPY_CLASS}>{t("{name} needs a newer version of this app.", { name: pc })}</p>
+          <h1 className={TITLE_CLASS}>{state.platform === null ? t("This page is out of date") : t("Update the app")}</h1>
+          <p className={COPY_CLASS}>{state.platform === null ? t("{name} runs a newer Ovis than this page. Reload the page to get the newest one.", { name: pc }) : t("{name} needs a newer version of this app.", { name: pc })}</p>
           <div className={ACTIONS_CLASS}>
-            {state.platform !== null && <ExternalLink kind="link" className="btn btn-primary" href={STORE_PAGES[state.platform]}>{t("Open the store")}</ExternalLink>}
+            {state.platform === null ? <button type="button" className="btn btn-primary" onClick={onRetry}>{t("Reload the page")}</button>
+              : <ExternalLink kind="link" className="btn btn-primary" href={STORE_PAGES[state.platform]}>{t("Open the store")}</ExternalLink>}
             {back ?? <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("Back")}</button>}
           </div>
         </>

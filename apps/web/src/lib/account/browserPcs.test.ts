@@ -13,8 +13,10 @@ import { pagePcDeps } from "../relay/pagePcDeps.ts";
 import { browserCandidates, browserPcOpen, migrateLegacyRelayPcs, resetLegacyRelayMigration, useBrowserTrees } from "./browserPcs.ts";
 import { indexedDeviceStore, type ShellDeviceStore } from "../relay/device.ts";
 import { MemoryDeviceStore } from "../relay/device.fixture.ts";
+import { failureOf } from "../relay/shellState.ts";
 import { fakeIndexedDB } from "../indexedDB.fake.ts";
-import { AccountOpenUnsupportedError } from "../../../../../packages/mux/relay-channel.ts";
+import { AccountOpenUnsupportedError, withServer } from "../../../../../packages/mux/relay-channel.ts";
+import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
 import { toBase64Url } from "../../../../../packages/crypto/base64url.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
@@ -281,9 +283,11 @@ async function fallbackPc(store: ShellDeviceStore) {
   const openedTransports: Array<{ label: string; closed: boolean; onClosed: ReturnType<typeof Promise.withResolvers<void>>; requests: string[] }> = [];
   const connected = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
   const attempts: Array<{ accountOpensAll: boolean | undefined; label: string | undefined }> = [];
-  const opener = browserPcOpen(accountStore, (async (_offer: unknown, options?: { accountOpensAll?: boolean; label?: string }) => {
+  const opener = browserPcOpen(accountStore, (async (_offer: unknown, options?: { accountOpensAll?: boolean; label?: string; store?: ShellDeviceStore }) => {
     attempts.push({ accountOpensAll: options?.accountOpensAll, label: options?.label });
     if (options?.accountOpensAll) throw new AccountOpenUnsupportedError();
+    // a device the PC does not know gets its WELCOME and no further (openRelayChannel)
+    if (await options?.store?.get(serverId) === undefined) throw withServer(new MuxProtocolError("auth_failed", "Pair this device first"), { version: "0.5.18", relayProtocol: 1 });
     const record = { label: options?.label ?? "", closed: false, onClosed: Promise.withResolvers<void>(), requests: [] as string[] };
     openedTransports.push(record);
     return {
@@ -361,6 +365,8 @@ it("tries a saved pairing after account refusal, replacing and removing it immed
     await pc.expectDisconnected();
     await expect(others.openingTransport(route)).rejects.toBeInstanceOf(AccountOpenUnsupportedError);
     expect(await others.openingTransport(route)).toBeUndefined();
+    // with no pairing left to open it by, its row says why the account did not (#7322)
+    expect(others.failures().get(pc.serverId)).toBe("not-in-account");
   } finally { others.dispose(); }
 });
 
@@ -526,4 +532,17 @@ it("closes and refuses an active saved-fallback transport across visible windows
     await pageA.close();
     resetLegacyRelayMigration();
   }
+});
+
+it.each([
+  ["auth_failed", "not-added-yet"], ["not_listed", "not-added-yet"], ["auth_revoked", "revoked"],
+] as const)("an account PC that answers the account key with %s reads %s", async (code, said) => {
+  const { serverId, serverPublicKey } = server();
+  const store = memoryAccountStore();
+  await store.set("session", { service: "https://account.ovis.sh", account: "acct", sign_in_id: "signin", provider: "github", access_token: "a", refresh_token: "r", expires_at: Date.now() + 60_000 });
+  await store.set("signin_key", { account: "acct", sign_in_id: "signin", key: await newKey(), no: 1 });
+  const open = browserPcOpen(store, async () => { throw new MuxProtocolError(code, ""); }, new MemoryDeviceStore());
+  const pc = { server_id: serverId, name: "Desk", relay: "wss://relay.ovis.sh", browser: { account: "acct", signInId: "signin", serverPublicKey } };
+  const error = await open(serverId, new AbortController().signal, () => undefined, pc).then(() => null, (refusal: unknown) => refusal);
+  expect(failureOf(error, { code: false, paired: true })).toBe(said);
 });

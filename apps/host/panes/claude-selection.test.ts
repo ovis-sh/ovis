@@ -8,7 +8,7 @@ import type { ApprovalHub } from "../approvals/hub.ts";
 import * as pi from "../agents/pi/pi.ts";
 import * as herdr from "../herdr/client.ts";
 import { claudeQueue } from "../core/claude-queue.fake.ts";
-import { parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
+import { approvalDialog, parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
 import { answerPrompt } from "./prompt-answer.ts";
 import { claudesWithNoSession } from "./prompt.answers.fixture.ts";
 import { recentProcessTable } from "../agents/common/agent-processes.ts";
@@ -172,6 +172,20 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       rmSync(path(moved));
       expect(await claudeTranscriptPath(pane, [root])).toBe(path(original));
       expect((await foregroundChoice(pane))?.value).toBe(moved);
+    });
+
+    it("still says which config directory the pane's Claude runs in, which names its account", async () => {
+      const store = async () => {
+        let dir: string | undefined;
+        await claudeTranscriptPath(pane, [root], undefined, undefined, undefined, undefined, found => { dir = found; });
+        return dir;
+      };
+      expect(await store()).toBe(root);
+      list();
+      expect(await store()).toBe(root);
+      rmSync(path(moved));
+      rmSync(path(original));
+      await expect(claudeTranscriptPath(pane, [root])).rejects.toMatchObject({ name: "ConversationNotStarted", configDir: root });
     });
 
     it("holds a message queued before the move, neither lost, doubled nor sent to where the pane went", async () => {
@@ -389,6 +403,53 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(await target.confirm()).toBe(true);
     });
 
+    describe("beside a record that Claude is just writing, in place", () => {
+      /** Another Claude, in a pane of its own. */
+      const other = () => {
+        const it = live();
+        record(it, { kind: "interactive", sessionId: next });
+        return it;
+      };
+      /** Empties the record of `who`; `write` makes it whole again. */
+      const emptied = (who: number) => {
+        const file = join(root, "sessions", `${who}.json`), whole = readFileSync(file, "utf8");
+        writeFileSync(file, "");
+        return { write: () => writeFileSync(file, whole) };
+      };
+
+      it.each([["the job's worker", () => pid], ["another pane's Claude", other]] as const)("lets the write go, and keeps the conversation, when it is that of %s", async (_whose, who) => {
+        const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+        const { write } = emptied(who());
+        const pause = spyOn(Bun, "sleep").mockImplementationOnce(async () => write());
+        expect(await target.confirm(async () => true)).toBe(true);
+        expect(pause).toHaveBeenCalledTimes(1);
+        expect([target.current(), target.selected(), target.rewritten()]).toEqual([true, true, false]);
+      });
+
+      it("proves nothing with records that stay empty, and waits twice in all for however many", async () => {
+        const all = [other(), other(), other()].map(emptied);
+        const waiting: (() => void)[] = [];
+        let pauses = 0;
+        spyOn(Bun, "sleep").mockImplementation(() => new Promise<void>(go => {
+          // each pause ends once every record waits in it
+          if (waiting.push(go) < all.length) return;
+          pauses++;
+          for (const one of waiting.splice(0)) one();
+        }));
+        expect(await foregroundChoice(pane)).toBeNull();
+        expect([pauses, waiting.length]).toEqual([2, 0]);
+        for (const { write } of all) write();
+        expect((await foregroundChoice(pane))?.value).toBe(moved);
+      });
+
+      it("does not wait for one that a Claude which is gone left behind", async () => {
+        writeFileSync(join(root, "sessions", "5999999.json"), "");
+        const pause = spyOn(Bun, "sleep");
+        expect((await foregroundChoice(pane))?.value).toBe(moved);
+        expect(pause).not.toHaveBeenCalled();
+      });
+    });
+
     it("proves no conversation for a message that came before anyone looked", async () => {
       expect((await foregroundChoice(pane))?.value).toBe(moved);
       expect(await claudeGenerationAt(pane, Date.now() + 60_000)).toBeUndefined();
@@ -486,13 +547,19 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(queue.refusal()).toBe("pending_target_changed");
     });
 
-    it("has no conversation proven by a record written again after it was opened, and before it is read", async () => {
+    it.each([
+      // read again, it has the time of the new one
+      ["once", (reads: number) => { if (reads === 1) rewritten(next); }],
+      // each time another size, by the real clock: only the guard tells
+      ["at every read", (reads: number) => { select(next); appendFileSync(record(), " ".repeat(reads)); }],
+    ] as const)("has no conversation proven by a record written again after it was opened and before it is read, %s", async (_what, write) => {
       later();
       const read = claudeSessions.claudeForegroundSession;
+      let reads = 0;
       spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce((front, home, capture) =>
-        read(front, home, (unchanged, writtenAt) => { capture?.(unchanged, writtenAt); select(next); }));
+        read(front, home, (unchanged, writtenAt) => { capture?.(unchanged, writtenAt); write(++reads); }));
       expect(await claudeGenerationAt(pane, Date.now())).toBeUndefined();
-      // the read did name the new one, with the time of the old
+      // the read did name the new one
       expect(claudeGeneration(pane, next)).toBeString();
     });
 
@@ -783,6 +850,26 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       child.kill();
       await child.exited;
     }
+  });
+
+  // Claude writes its record in place: it empties the file, then writes it
+  describe.each([["before what was opened is read", true], ["after an empty one was read", false]] as const)("with a record that Claude writes %s", (_when, opened) => {
+    it.each([["the same conversation", original, true], ["another conversation", next, false]] as const)("lets the write go only to %s", async (_what, sessionId, passes) => {
+      const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+      writeFileSync(join(root, "sessions", `${front.pid}.json`), "");
+      if (opened) {
+        const read = claudeSessions.claudeForegroundSession;
+        let written = false;
+        spyOn(claudeSessions, "claudeForegroundSession").mockImplementation((processes, home, capture, strict) =>
+          read(processes, home, capture && ((...guard) => {
+            capture(...guard);
+            if (!written) select(sessionId);
+            written = true;
+          }), strict));
+      } else spyOn(Bun, "sleep").mockImplementationOnce(async () => select(sessionId));
+      expect(await target.confirm(async () => true)).toBe(passes);
+      expect([target.current(), target.selected(), target.rewritten()]).toEqual([passes, passes, false]);
+    });
   });
 
   it.each(["same", "different"])("rejects the same approval on a replacement foreground PID with the %s session", async session => {
@@ -1088,6 +1175,129 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       approvals.settle(pane, current.id, null);
       expect(await reply).toBe("{}");
     }
+  });
+
+  const askOther = (send: ReturnType<typeof launch>["send"]) => send({ session_id: original, permission_mode: "default",
+    hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "echo other" } });
+
+  it.each(["arrives", "leaves", "arrives and leaves"].flatMap(change => [[change, "looked at again"], [change, "not looked at"]] as const))(
+    "gives an answer to its request when another one, not in its dialog, %s meanwhile, unless the screen is %s", async (change, screen) => {
+    const { approvals, held, second, ask, send } = launch();
+    const looked = screen === "looked at again";
+    const first = ask(original);
+    await held;
+    let reply: ReturnType<typeof askOther> | undefined;
+    if (change === "leaves") {
+      reply = askOther(send);
+      await second;
+    }
+    const card = approvals.shown(pane, { command });
+    if (card?.command !== command) throw new Error("Missing first approval");
+    const read = await pauseRead(pane);
+    const answer = approvals.answer(pane, { command }, card.id, "allow", looked ? async () => true : undefined);
+    await read.started;
+    if (change !== "leaves") {
+      reply = askOther(send);
+      await second;
+    }
+    const beside = approvals.held(pane).find(request => request.command === "echo other")!;
+    if (change !== "arrives") approvals.settle(pane, beside.id, null);
+    read.release();
+    expect(await answer).toBe(looked);
+    const told = JSON.parse(await first ?? "null") as { hookSpecificOutput?: { decision: { behavior: string } } };
+    expect(told.hookSpecificOutput?.decision.behavior).toBe(looked ? "allow" : undefined);
+    // the other request got none of it
+    if (change === "arrives") {
+      expect(approvals.held(pane).map(({ id }) => id)).toEqual([beside.id]);
+      approvals.settle(pane, beside.id, null);
+    }
+    expect(await reply).toBe("{}");
+  });
+
+  // a card's answer looks at the screen again only where this PC runs the Claude (claudePaneTarget)
+  it.each(["this PC", "another PC"])("answers a card while another request arrives only where its route looks at the screen again (%s)", async where => {
+    const prior = process.env["OVIS_HC_MACHINE"];
+    if (where === "another PC") process.env["OVIS_HC_MACHINE"] = "lab";
+    try {
+      const { approvals, held, second, ask, send } = launch();
+      const first = ask(original);
+      await held;
+      // the dashed rules show the command whole
+      const writes = await screenPermission(pane, { initial: ["─".repeat(80), " Bash command", " Say it", "╌".repeat(80), ` ${command}`, "╌".repeat(80),
+        " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel · Tab to amend"].join("\n") });
+      const { prompt } = await readPrompt(pane);
+      expect(approvalDialog(prompt)).toEqual({ command });
+      const card = withHeldPermission(pane, prompt, approvals);
+      if (!card?.id.includes(".")) throw new Error("Expected a hook-bound card");
+      const answer = approvals.answer.bind(approvals);
+      let reply: ReturnType<typeof askOther> | undefined;
+      spyOn(approvals, "answer").mockImplementation(async (...args) => {
+        expect(args[4] !== undefined).toBe(where === "this PC");
+        const read = await pauseRead(pane);
+        const given = answer(...args);
+        await read.started;
+        reply = askOther(send);
+        await second;
+        read.release();
+        return await given;
+      });
+      const response = await answerPrompt({ signal: new AbortController().signal },
+        { pane_id: pane, prompt_id: card.id, option_index: 0 }, { approvals });
+      expect(response.status).toBe(where === "this PC" ? 200 : 409);
+      expect(await first).toContain(where === "this PC" ? "allow" : "{}");
+      expect(writes).toEqual([]);
+      expect(approvals.held(pane).map(request => request.command)).toEqual(["echo other"]);
+      approvals.stop();
+      expect(await reply).toBe("{}");
+    } finally {
+      if (prior === undefined) delete process.env["OVIS_HC_MACHINE"];
+      else process.env["OVIS_HC_MACHINE"] = prior;
+    }
+  });
+
+  it.each(["same words", "same words, asked meanwhile", "clipped"])("gives no decision when a request its dialog may show leaves while the answer is checked (%s)", async kind => {
+    const { approvals, held, second, ask, send } = launch();
+    const meanwhile = kind === "same words, asked meanwhile";
+    const one = kind === "clipped" ? askOther(send) : ask(original);
+    await held;
+    let other: ReturnType<typeof ask> | undefined;
+    if (!meanwhile) {
+      other = ask(original);
+      await second;
+    }
+    const dialog = { command: kind === "clipped" ? null : command };
+    const card = approvals.shown(pane, dialog);
+    if (!card) throw new Error("Missing approval");
+    const read = await pauseRead(pane);
+    const answer = approvals.answer(pane, dialog, card.id, "allow", async () => true);
+    await read.started;
+    if (meanwhile) {
+      other = ask(original);
+      await second;
+    }
+    const leaves = approvals.held(pane).find(request => request.id !== card.id);
+    if (!leaves) throw new Error("Missing the other approval");
+    approvals.settle(pane, leaves.id, null);
+    read.release();
+    expect(await answer).toBe(false);
+    expect([await one, await other]).toEqual(["{}", "{}"]);
+  });
+
+  it.each(["answered twice", "withdrawn"])("gives at most one decision, and none to a request that is gone (%s while its answer is checked)", async state => {
+    const { approvals, held, ask } = launch();
+    const reply = ask(original);
+    await held;
+    const card = approvals.shown(pane, { command });
+    if (!card) throw new Error("Missing approval");
+    const read = await pauseRead(pane);
+    const allow = approvals.answer(pane, { command }, card.id, "allow");
+    await read.started;
+    const deny = state === "answered twice" ? approvals.answer(pane, { command }, card.id, "deny") : approvals.settle(pane, card.id, null) && false;
+    read.release();
+    const given = await Promise.all([allow, deny]);
+    expect(given.filter(Boolean)).toHaveLength(state === "answered twice" ? 1 : 0);
+    const told = JSON.parse(await reply ?? "null") as { hookSpecificOutput?: { decision: { behavior: string } } };
+    expect(told.hookSpecificOutput?.decision.behavior).toBe(given[0] ? "allow" : given[1] ? "deny" : undefined);
   });
 
   it.each(["branch from a third session", "selected vs displayed branch"])("%s", async scenario => {

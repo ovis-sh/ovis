@@ -6,6 +6,7 @@ import { checkQueueEditor, type QueueAgent } from "../../../packages/protocol/su
 import { openCodeFlagVersion, openCodeInstalledVersion } from "../agents/opencode/opencode-service.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
+import { codexColumnsOf } from "../dialogs/codex-side-chat.ts";
 import { hermesInputLine } from "../dialogs/hermes.ts";
 import { ompComposerPromptRow } from "../dialogs/omp.ts";
 import { findLastIndex } from "../dialogs/shared.ts";
@@ -149,6 +150,18 @@ const OMP_EMPTY_HINT = /^\s*⇧⇥ to change thinking effort$/u;
 /** omp, OpenCode and Copilot show the end of a tall box with no sign of the rows above it; a lower box shows all its text. */
 const TALL_BOX_ROWS = 4;
 
+/** Codex's prompt mark (`»` at Ultra effort, `!` for a shell command), and its sign for rows out of sight above the box. */
+const CODEX_BOX_TOP = /^[›»!](?: |$)/u;
+const CODEX_BOX_CUT = /\s*↑$/u;
+/** What Codex draws in an empty box, without its blanks. */
+const CODEX_HINTS: ReadonlySet<string> = new Set(["AskCodextodoanything", "Askafollow-upquestion"]);
+/**
+ * The last row of the screen while the box is empty, and only then: a draft takes these words away, one of blanks too
+ * (recorded: 0.164 to 0.179). So it knows a hint in other words, or cut off by a narrow pane, with no colours to go by.
+ * Not for a shell command, whose label may share the row, nor with nothing under the box: the last row is then the box's.
+ */
+const CODEX_EMPTY_ROW = /^ {2}(?:← for agents|\? for s)/u;
+
 /**
  * The box of each agent that queues with a key of its own, in the style it draws by default (recorded: Pi 1.4.0, omp
  * 18.14.0, OpenCode 2.2.2, Copilot 1.0.109 in both frames). None: another style, or something drawn over the box or under
@@ -184,19 +197,40 @@ const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
   },
 };
 
-const queueBoxes = (agent: string | null, screen: string): DrawnBox[] =>
-  (agent !== null && Object.hasOwn(QUEUE_BOXES, agent) ? QUEUE_BOXES[agent] : undefined)?.(screen.trimEnd().split(/\r?\n/u).map(line => line.trimEnd())) ?? [];
+/** Those, and the box of an agent that takes a paste as keys (keyed-paste.ts; Codex 0.179.0, recorded on Windows). */
+const ALL_BOXES: typeof QUEUE_BOXES = {
+  ...QUEUE_BOXES,
+  codex: (screen) => {
+    // the main one where a Side Chat has another beside it
+    const rows = codexColumnsOf(screen.join("\n")).main.trimEnd().split("\n");
+    const top = findLastIndex(rows, line => CODEX_BOX_TOP.test(line));
+    if (top < 0) return [];
+    const text = [rows[top]!.replace(/^[›»]/u, ""), ...rows.slice(top + 1)];
+    // under the box is a blank row or a rule, then the status line; a low pane, or one without that line, has neither
+    const under = findLastIndex(text, (line, i) => i > 0 && (line === "" || rule.test(line)));
+    const boxes = under < 0 ? [text] : [text.slice(0, under), text];
+    const saysEmpty = under === 1 && !rows[top]!.startsWith("!") && CODEX_EMPTY_ROW.test(text.at(-1)!);
+    if (saysEmpty || CODEX_HINTS.has(inkOf(boxes[0]!.join("")))) return [{ rows: [], cut: false }];
+    return boxes.flatMap((box) => CODEX_BOX_CUT.test(box[0]!)
+      ? [{ rows: box, cut: false }, { rows: [box[0]!.replace(CODEX_BOX_CUT, ""), ...box.slice(1)], cut: true }] : [{ rows: box, cut: false }]);
+  },
+};
+
+const queueBoxes = (agent: string | null, screen: string, boxes = ALL_BOXES): DrawnBox[] =>
+  (agent !== null && Object.hasOwn(boxes, agent) ? boxes[agent] : undefined)?.(screen.trimEnd().split(/\r?\n/u).map(line => line.trimEnd())) ?? [];
 
 const rowCount = (text: string): number => text.split("\n").length;
 const lineFeeds = (text: string): string => text.replace(/\r\n?/gu, "\n");
 /** What an agent keeps of a pasted text; `tab` is what a tab becomes. */
 const typedPart = (text: string, tab: string): string => lineFeeds(text).replace(/\t/gu, tab).replace(/[^\n\P{Cc}\x7f-\x9f]/gu, "");
+const PICTURE_PATH = /^\S[^\n]*\.(?:png|jpe?g|gif|webp|bmp|tiff?|ico|avif|heic|heif)["']?$/iu;
 /**
  * The sign each agent draws for a paste too long to show, were the paste `sent`. The number in the sign has to be the
- * agent's own count of our text: another client's paste of another length is not ours. omp alone has a sign without a count,
- * its icon and `#1` (18.14.0 draws that one; the other is in its text): a paste put in the place of ours is not seen there,
- * nor is one of our own length in the others. Read from the code of Pi 1.4.0, omp 18.14.0, OpenCode 2.2.2 and Copilot
- * 1.0.109, and checked against what they draw.
+ * agent's own count of our text: another client's paste of another length is not ours. omp has a sign without a count,
+ * its icon and `#1` (18.14.0 draws that one; the other is in its text), and so has Codex for a message that is the path of
+ * a picture alone: a paste put in the place of ours is not seen there, nor is one of our own length in the others. Read
+ * from the code of Pi 1.4.0, omp 18.14.0, OpenCode 2.2.2, Copilot 1.0.109 and Codex 0.179.0, and checked against what
+ * they draw.
  */
 const PASTE_SIGNS: Readonly<Record<string, (sent: string) => RegExp>> = {
   pi: (sent) => {
@@ -213,14 +247,24 @@ const PASTE_SIGNS: Readonly<Record<string, (sent: string) => RegExp>> = {
     // over 20 KB it goes to a file, and the sign has its size
     return new RegExp(`^\\[(?:Paste #\\d+ - ${rowCount(kept.replace(/\n$/u, ""))} lines|Saved pasted content to workspace \\(${(Buffer.byteLength(kept) / 1024).toFixed(1).replace(".", "\\.")} KB\\) id=\\d+)\\]$`, "u");
   },
+  codex: (sent) => {
+    const characters = Array.from(lineFeeds(sent)).length;
+    // numbered when the box has another one of that length
+    if (characters > 1000) return new RegExp(`^\\[Pasted Content ${characters} chars\\](?: #\\d+)?$`, "u");
+    return PICTURE_PATH.test(sent.trim()) ? /^\[Image #\d+\]$/u : /(?!)/u;
+  },
 };
 /** A sign's rows as one line, without what only changes how a character looks. */
 const signOf = (rows: string[]): string => rows.join(" ").replace(/[\ufe0e\ufe0f]/gu, "").replace(/\s+/gu, " ").trim();
 /** Compared without blanks: where an agent breaks its rows and what it draws for a tab are its own. */
 const inkOf = (text: string): string => text.normalize("NFC").replace(/[\s\p{Cc}\p{Cf}\ufe0e\ufe0f]/gu, "");
 
+/** Of an agent that queues with a key of its own where it takes a paste: the look before that key asks for the box this found. */
 export const queueBoxEmpty = (agent: string | null, screen: string): boolean =>
-  queueBoxes(agent, screen).some(({ rows }) => inkOf(rows.join("")) === "");
+  queueBoxes(agent, screen, QUEUE_BOXES).some(({ rows }) => inkOf(rows.join("")) === "");
+
+/** Whether the box shows the hint its agent draws in an empty one, and nothing else. */
+export const boxShowsHint = (agent: string | null, screen: string): boolean => queueBoxes(agent, screen)[0]?.rows.length === 0;
 
 /**
  * Whether the box holds `sent`, our paste, and nothing else. Of a box taller than its room only the last rows show: a
@@ -232,4 +276,47 @@ export function queueBoxHolds(agent: string | null, screen: string, sent: string
     const shown = inkOf(rows.join(""));
     return shown === ours || PASTE_SIGNS[agent!]!(sent).test(signOf(rows)) || (cut && shown !== "" && ours.endsWith(shown));
   });
+}
+
+const inkIn = (box: DrawnBox | undefined): string => inkOf(box?.rows.join("") ?? "");
+
+/**
+ * Whether the box ends with `sent`, typed behind what it held on the screen `before`. One that shows what it did before does
+ * not: a draft may end with the same words. The rows under the box are left out: a status line may end with a short text too.
+ */
+export function queueBoxEnds(agent: string | null, before: string, screen: string, sent: string): boolean {
+  const ours = inkOf(sent), was = queueBoxes(agent, before), boxes = queueBoxes(agent, screen);
+  return boxes.filter(({ rows }) => rows.length === boxes[0]!.rows.length).some((box) => {
+    const shown = inkIn(box), sign = signOf(box.rows);
+    // the same reading of the box from before: with the sign of its hidden rows, or without
+    if (shown === inkIn(was.find(({ cut }) => cut === box.cut) ?? was[0])) return false;
+    return shown.endsWith(ours) || (box.cut && shown !== "" && ours.endsWith(shown)) || PASTE_SIGNS[agent!]!(sent).test(sign.slice(sign.lastIndexOf("[")));
+  });
+}
+
+/** Whether the box holds what it did on the screen `before` with `sent` behind it, or `sent` alone, and nothing else. */
+export const queueBoxAdds = (agent: string | null, before: string, screen: string, sent: string): boolean =>
+  queueBoxHolds(agent, screen, sent) || queueBoxes(agent, before).some((box) => queueBoxHolds(agent, screen, inkIn(box) + sent));
+
+/** Whether the box hides rows over the ones it shows. It holds a text then: an empty one has one row. */
+export const queueBoxCut = (agent: string | null, screen: string): boolean => queueBoxes(agent, screen).some(({ cut }) => cut);
+
+/**
+ * Whether the box still starts with all it held on the screen `held`, right before the Enter. One that shows what it did
+ * `before` our text came does not: that is the hint of an empty box, which may start with the same letters.
+ */
+export function queueBoxKeeps(agent: string | null, before: string, held: string, screen: string): boolean {
+  const [first, had, now] = [before, held, screen].map((text) => inkIn(queueBoxes(agent, text)[0])) as [string, string, string];
+  return now !== first && now.startsWith(had);
+}
+
+/** What a box that held our paste alone shows now: that, our paste with something typed after it, or neither. */
+export function queueBoxShows(agent: string | null, screen: string, sent: string): "ours" | "more" | "other" {
+  if (queueBoxHolds(agent, screen, sent)) return "ours";
+  const ours = inkOf(sent);
+  return queueBoxes(agent, screen).some(({ rows, cut }) => {
+    const sign = signOf(rows), first = inkOf(rows[0] ?? "");
+    return inkOf(rows.join("")).startsWith(ours) || PASTE_SIGNS[agent!]!(sent).test(sign.slice(0, sign.indexOf("]") + 1))
+      || (cut && first !== "" && ours.includes(first));
+  }) ? "more" : "other";
 }

@@ -10,6 +10,7 @@ import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, st
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import { darwinProcess } from "../../platform/darwin-process.ts";
+import { statWords } from "../../platform/linux-process.ts";
 import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { exitedUnreaped } from "../../platform/process-owner.ts";
@@ -237,12 +238,18 @@ export async function processRead(pid: number, argv: readonly string[], home: st
   return read;
 }
 
+/**
+ * The config dir a Claude process's transcripts are looked for in, null for the default one. `onProven`: the one its
+ * environment or PID record proves, which names its account. The two can differ on macOS, where the lookup reads the
+ * flattened `ps` line (configDirInPsLine). Not called where the server's own dir stands in, nor where two are exported.
+ */
 export async function processClaudeConfigDir(
   pid: number,
   argv: readonly string[] = [],
   home = userHome(),
   platform: string = process.platform,
   table: () => Promise<ProcessRow[]> = recentProcessTable,
+  onProven?: (dir: string) => void,
 ): Promise<string | null> {
   const read = await processRead(pid, argv, home, platform, table);
   if (read.source.state === "ambiguous") throw new AmbiguousClaudeStore(pid);
@@ -251,10 +258,14 @@ export async function processClaudeConfigDir(
     const paneHome = normalize(read.home ?? home);
     const store = join(paneHome, ".claude");
     try {
-      if (await trustedClaudeHomeAncestors(paneHome) && await ownedClaudeDirectory(paneHome) && await ownedClaudeStore(store)) return store;
+      if (await trustedClaudeHomeAncestors(paneHome) && await ownedClaudeDirectory(paneHome) && await ownedClaudeStore(store)) {
+        onProven?.(store);
+        return store;
+      }
     } catch { /* an unverified pane store falls back to the server's configured store */ }
     return defaultClaudeConfigDir(home);
   }
+  if ((read.source.state === "override" || read.source.state === "store") && read.source.dir !== "") onProven?.(read.source.dir);
   return read.legacy;
 }
 
@@ -415,8 +426,7 @@ export async function claudeProcessSession(
 async function sameStart(pid: number, procStart: string, platform: string, table: () => Promise<ProcessRow[]>): Promise<boolean> {
   if (platform === "linux") {
     if (!/^\d+$/.test(procStart)) return false;
-    const processStat = await readFile(`/proc/${pid}/stat`, "utf8");
-    return processStat.slice(processStat.lastIndexOf(") ") + 2).split(" ")[19] === procStart;
+    return statWords(await readFile(`/proc/${pid}/stat`, "utf8"))?.[19] === procStart;
   }
   if (platform === "win32") {
     const started = fileTimeMs(procStart);
@@ -473,7 +483,7 @@ export async function claudeProcessRecord(
     const path = join(configDir, "sessions", `${pid}.json`);
     let text: string | null;
     try {
-      text = await readSmallFile(path, 16 * 1024, capture);
+      text = await readPidRecord(path, capture);
     } catch (error) {
       if (unreadable === "throw" && !absent(error)) throw new UnreadableClaudeRecord(path, { cause: error });
       throw error;
@@ -523,6 +533,25 @@ export async function readSmallFile(path: string, max: number, capture?: RecordG
     }
     return bytes.subarray(0, length).toString("utf8");
   } finally { await file.close(); }
+}
+
+const wholeJson = (text: string): boolean => { try { JSON.parse(text); return true; } catch { return false; } };
+
+/**
+ * A PID record's text (readSmallFile). Claude writes it in place, several times a turn, so a read can find it empty or cut
+ * off, or open it empty and read it whole: in 130 writes of a real Claude for 0.1 ms, once for 1.2 ms. A record that is no
+ * whole JSON, or was written since it was opened and so is not what `capture`'s guard stands for, is read again, twice at
+ * most. Each read gives `capture` its own guard in the place of the one before.
+ */
+async function readPidRecord(path: string, capture?: RecordGuard): Promise<string | null> {
+  let unchanged = () => true;
+  const read = () => readSmallFile(path, 16 * 1024, capture && ((same, writtenAt) => { unchanged = same; capture(same, writtenAt); }));
+  let text = await read();
+  for (let again = 1; again <= 2 && text !== null && !(wholeJson(text) && unchanged()); again++) {
+    await Bun.sleep(3);
+    text = await read();
+  }
+  return text;
 }
 
 /** Text Claude takes for the start of an id, never for part of a name. */
@@ -738,9 +767,9 @@ async function jsonFiles(folder: string): Promise<string[]> {
 }
 
 /** A small file's text with the check that it is still the file read; null for one gone since its folder was listed. */
-async function guardedFile(path: string): Promise<{ text: string | null; unchanged: () => boolean } | null> {
+async function guardedFile(path: string, read = (at: string, capture: RecordGuard) => readSmallFile(at, 16 * 1024, capture)): Promise<{ text: string | null; unchanged: () => boolean } | null> {
   let unchanged = () => false;
-  try { return { text: await readSmallFile(path, 16 * 1024, (check) => { unchanged = check; }), unchanged: () => unchanged() }; } catch (error) { if (absent(error)) return null; throw error; }
+  try { return { text: await read(path, (check) => { unchanged = check; }), unchanged: () => unchanged() }; } catch (error) { if (absent(error)) return null; throw error; }
 }
 
 /**
@@ -796,14 +825,18 @@ async function attachedTerminals(configDir: string, pid: number): Promise<Attach
   };
 }
 
-/** The live background workers that run `job` or are watched. Rejects on a live process's record that cannot be read: it may be such a one. */
+/**
+ * The live background workers that run `job` or are watched. Rejects on a live process's record that cannot be read: it may be
+ * such a one. The records are read side by side, so those that Claude is just writing (readPidRecord) cost the list two pauses
+ * of 3 ms in all, however many they are.
+ */
 async function jobWorkers(configDir: string, job: string): Promise<JobWorker[]> {
   const folder = join(configDir, "sessions");
   const workers = await Promise.all((await jsonFiles(folder)).map(async (name): Promise<JobWorker | null> => {
     const pid = Number(name.slice(0, -5));
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !processAlive(pid)) return null;
     try {
-      const file = await guardedFile(join(folder, name));
+      const file = await guardedFile(join(folder, name), readPidRecord);
       if (file === null) return null;
       const record = processRecord(file.text ?? "", pid, "bg");
       if (record === null || (record.unwatched && record.jobId !== job)) return null;

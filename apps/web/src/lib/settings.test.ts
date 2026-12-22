@@ -323,7 +323,8 @@ describe("settings saved across app versions", () => {
     ["expandThinking", "ovis:expand-thinking", false, true],
     ["foldWork", "ovis:fold-work", true, false],
     ["foldUpdates", "ovis:fold-updates", false, true],
-    ["filesPanel", "ovis:files-panel", false, true],
+    ["showDelegatedTasks", "ovis:show-delegated-tasks", false, true],
+    ["fileOpen", "ovis:file-open", "split", "popup"],
     ["reuseExternalLinkTab", "ovis:reuse-external-link-tab", false, true],
   ] satisfies SeparateSetting[];
 
@@ -624,9 +625,9 @@ it("accepts only booleans for switches and keeps device choices local", () => {
   const switches = [
     ["device", false, [
       "releasePaneAway", "followHerdrFocus", "codexDrag", "sidebarPeek", "herdrPrefixKeys", "sidebarBackgroundWorkspaces",
-      "composerArtifacts", "composerPasteSend", "expandThinking", "foldUpdates", "keepScreenOn", "terminalKeyboardOnRequest",
+      "composerArtifacts", "composerPasteSend", "expandThinking", "foldUpdates", "showDelegatedTasks", "keepScreenOn", "terminalKeyboardOnRequest",
       "terminalFoldKeyBar", "chatKeyRow", "terminalDoubleTapPaste", "keyBarHaptics", "terminalAttachButton",
-      "suggestionChip", "alertSound", "wrapCode", "filesPanel", "reuseExternalLinkTab",
+      "suggestionChip", "alertSound", "wrapCode", "reuseExternalLinkTab",
     ]],
     ["device", true, ["foldWork", "composerAttachLongPaste", "predictiveEchoUnderline", "paneClipboard", "alertsOn"]],
     ["shared", false, ["showQuickReplies", "showUsage"]],
@@ -662,7 +663,7 @@ it("keeps only supported choices and falls back to each setting's default", () =
     ["usageGlance", "session", ["week"], ["nearest"]],
     ["usageSort", "manual", ["remaining", "used"], ["alphabetical"]],
     ["defaultView", "auto", ["chat", "terminal"], ["split"]],
-    ["fileOpen", "popup", ["panel"], ["tab"]],
+    ["fileOpen", "split", ["popup"], ["tab", "panel"]],
     ["webLinks", "tab", ["panel"], ["popup"]],
     ["markdownStyle", "editorial", ["tinted", "colorful", "plain"], ["Editorial", "classic"]],
     ["workingStyle", "wool", WORKING_STYLES, ["Wool", "pulse"]],
