@@ -67,6 +67,13 @@ describe.each([["Herdr 1", served.HERDR], ["herdr-core", served.HERDR_CORE]] as 
     expect(JSON.stringify({ ...answer, usage_key: undefined })).not.toMatch(/uuid-a|example\.com/);
   });
 
+  it("is never that of a directory only the flattened `ps` line names", async () => {
+    claudeSessions.processDirs.set(`${PANES[1][1]}\0claude`, { read: { source: { state: "override", dir: dir("b") }, legacy: dir("a") }, at: Date.now() });
+    expect(await keys()).toEqual(["claude:uuid-a", "claude:uuid-b"]);
+    write("a");
+    expect(await keys()).toEqual(["claude:uuid-a", "claude:uuid-b"]);
+  });
+
   it("is not known where the server's store stands in for the pane's, before its first message and after it", async () => {
     const configured = process.env["CLAUDE_CONFIG_DIR"];
     process.env["CLAUDE_CONFIG_DIR"] = dir("a");

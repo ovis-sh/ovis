@@ -133,8 +133,8 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
   if (processes.length > 1) throw new ConversationUnavailable("no_session_id");
   const only = processes.length === 1 ? processes[0] : undefined;
   let processDir: string | null = null;
-  // the pane's store could not be verified and the server's stands in
-  let fallback = false;
+  // the config dir proven to be the pane's own, which names its account: processDir can be another one's
+  let store: string | undefined;
   // the folder under projects/ the process's CLAUDE_CODE_PROJECT_DIR_NAME names, read with its store
   let projectName: string | null = null;
   try {
@@ -142,11 +142,12 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
     // one reported (#3931). herdr-core names the leader alone, and an empty jobClaude may be two Claudes: no hint there
     if (only) {
       const argv = only.argv ?? [only.argv0 ?? only.name ?? ""];
-      processDir = await processClaudeConfigDir(only.pid, argv, home, undefined, undefined, () => { fallback = true; });
+      processDir = await processClaudeConfigDir(only.pid, argv, home, undefined, undefined, (dir) => { store = dir; });
       projectName = await processClaudeProjectName(only.pid, argv, home);
     } else if (processes.length === 0 && capabilities().foreground === "job") {
       const hinted = await hintedClaudeSource(facts?.foreground_processes ?? []);
       processDir = hinted?.legacy ?? null;
+      store = processDir ?? undefined;
       projectName = hinted?.source.state === "override" ? hinted.source.project ?? null : null;
     }
   } catch (error) {
@@ -155,7 +156,6 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
     throw error;
   }
   const configDir = processDir || defaultClaudeConfigDir(home);
-  const store = processDir && !fallback ? processDir : undefined;
   const attach = only ? await claudeAttachSession(configDir, only.pid, only.argv) : null;
   if (only) onProcess?.(only.pid, attach !== null);
   // the session the process's own PID record names, also beside the hook's: a /branch can leave the hook's behind (#2020);

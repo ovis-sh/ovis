@@ -1417,16 +1417,17 @@ describe("a Claude process's store source", () => {
     expect(await processClaudeConfigDir(pid, [], home)).not.toBe(join(paneHome, ".claude"));
   });
 
-  it("says when the server's store stands in for a pane store it could not verify", async () => {
-    const pid = 4_190_001;
+  it("proves no store where the server's stands in for a pane store it could not verify, nor where two are exported", async () => {
     const home = tempDir();
-    claudeSessions.processDirs.set(`${pid}\0claude`, { read: { source: { state: "absent" }, legacy: null, home: join(home, "missing-pane-home") }, at: Date.now() });
-    try {
-      let fallbacks = 0;
-      await processClaudeConfigDir(pid, ["claude"], home, "linux", undefined, () => { fallbacks++; });
-      expect(fallbacks).toBe(1);
-    } finally {
-      claudeSessions.processDirs.delete(`${pid}\0claude`);
+    const reads: claudeSessions.SourceRead[] = [
+      { source: { state: "absent" }, legacy: null, home: join(home, "missing-pane-home") },
+      await claudeSessions.environSource(`CLAUDE_CONFIG_DIR=${home}\0CLAUDE_CONFIG_DIR=${tempDir()}\0`),
+    ];
+    for (const read of reads) {
+      claudeSessions.processDirs.set("4190001\0claude", { read, at: Date.now() });
+      const proven: string[] = [];
+      expect(await processClaudeConfigDir(4_190_001, ["claude"], home, "linux", undefined, (dir) => { proven.push(dir); })).not.toBeNull();
+      expect(proven).toEqual([]);
     }
   });
 
@@ -1490,6 +1491,17 @@ describe("a Claude process's store source", () => {
     // NOTE="example CLAUDE_CONFIG_DIR=<store>", which `ps -E` prints as if it were an export: nothing exported
     expect(await read(`PATH=/usr/bin\0NOTE=example CLAUDE_CONFIG_DIR=${store}\0HOME=${home}`)).toEqual({ state: "absent" });
     expect(await read(null)).toEqual({ state: "unreadable" });
+  });
+
+  it("macOS proves the store the kernel names, never one that `ps` shows inside another value", async () => {
+    const [store, other, home] = [tempDir(), tempDir(), tempDir()];
+    using _environment = spyOn(darwinProcess, "environment").mockReturnValue(`CLAUDE_CONFIG_DIR=${store}\0NOTE=example CLAUDE_CONFIG_DIR=${other}\0HOME=${home}`);
+    using _spawned = spyOn(Bun, "spawn").mockImplementation((() => ({ stdout: new Response(`claude CLAUDE_CONFIG_DIR=${store} NOTE=example CLAUDE_CONFIG_DIR=${other} HOME=${home}\n`).body, exited: Promise.resolve(0), kill: () => {} })) as unknown as typeof Bun.spawn);
+    forgetClaudeSessions();
+    const proven: string[] = [];
+    // the transcript is still looked for where `ps` says
+    expect(await processClaudeConfigDir(4242, ["claude"], home, "darwin", undefined, (dir) => { proven.push(dir); })).toBe(other);
+    expect(proven).toEqual([store]);
   });
 
   it.skipIf(process.platform !== "linux")("herdr's launch source is the environment of the server on its socket", async () => {
