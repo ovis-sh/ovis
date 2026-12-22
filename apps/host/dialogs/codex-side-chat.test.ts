@@ -85,6 +85,10 @@ describe("Codex with a Side Chat open", () => {
     }
   });
 
+  it("says neither for a screen without a box, as while Codex draws it again", () => {
+    for (const screen of ["", "\n\n", "• an answer\n\n  model · ~/work"]) expect(codexChatInFront(screen)).toBeNull();
+  });
+
   it("says main for a Codex without a side chat and for an answer that quotes one", () => {
     const footer = "  ← for agents · Side from main thread · ^/ to switch · ^c to archive";
     for (const screen of ["› Ask Codex to do anything\n\n  model · ~/work\n  ← for agents · ? for shortcuts",
@@ -97,7 +101,9 @@ describe("Codex with a Side Chat open", () => {
     const asked = layouts.filter(({ name }) => name.endsWith(": asked to archive"));
     expect(asked).toHaveLength(4);
     for (const { name, screen } of layouts) expect([name, codexOwnScreenOpen(screen)]).toEqual([name, name.endsWith(": asked to archive")]);
-    const quoted = asked.find(({ name }) => name === "herdr-core, 90 columns: asked to archive")!.screen + "\n  ← for agents · ? for shortcuts";
-    expect(codexOwnScreenOpen(quoted)).toBe(false);
+    // an answer that quotes it, over a box with hints, with its shortcuts shown, or with text, over which Codex draws no hints
+    const { screen } = asked.find(({ name }) => name === "herdr-core, 90 columns: asked to archive")!;
+    for (const quoted of [`${screen}\n  ← for agents · ? for shortcuts`, `${screen}\n  ? / esc close`,
+      screen.replace("› Ask a follow-up question", "› a message"), screen.replace("› Ask a follow-up question", "! dir")]) expect(codexOwnScreenOpen(quoted)).toBe(false);
   });
 });
