@@ -374,10 +374,19 @@ A task can end without a report. Its `reason` says what the host saw:
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
 | `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
+| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. |
 | `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
 None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
 is unknown. A worker can still report after its turn ended, which clears the reason.
+
+The host looks whether a worker's process still runs each time its pane is not at work, and every ten seconds from then on.
+Once that process has ended, the person has 30 seconds to start the agent again in that tab. The same conversation in a new
+process keeps the task. It then waits at its prompt, which ends nothing: the task goes on with the next turn there, or reads
+`task_turn_unknown` after ten minutes without one. The report of a new process can be refused (`task_target_changed`): its
+result is then in its reply. For Antigravity the host cannot tell which conversation a new process
+shows, so any Antigravity started there keeps the task open the same way. A worker on another PC, or one whose process the
+host cannot read, is never called gone.
 
 The report can say `completed`, `blocked` or `failed`. It accompanies the turn state, even
 when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks the
@@ -639,7 +648,8 @@ The task's `state` follows that send's own task receipt: `sent`, `accepted`, `wo
 `cancelled`, `released` or `unknown`. Codex names its turn, so its task ends as the turn does. Claude Code, Pi and Antigravity
 name none: their task follows the pane's status, and ends `unknown` when that turn is over. Read the target's
 conversation for the result. `waiting` means the target asks its person something. A task left without a change
-ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks.
+ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks, and so does
+an agent whose process ended in its open pane and was not started again within 30 seconds.
 
 Only Codex, Claude Code, Antigravity and Pi take a task: their plain Chat text can be bound to one conversation. Any other pane
 (OpenCode or a shell), or one with no confirmed conversation, is refused before anything is sent
