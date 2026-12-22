@@ -58,6 +58,7 @@ export const TLA_TS_DIR = "formal";
 export type TlaTsModelName =
   | "typing-lease"
   | "pending-turn-gate"
+  | "claude-redraw"
   | "check-slots"
   | "delegations"
   | "ws-submit-probe"
@@ -71,7 +72,11 @@ export type TlaTsModelName =
   | "mirror-scheduler"
   | "pane-wait-list"
   | "card-waits"
-  | "task-receipts";
+  | "task-receipts"
+  | "status-collector"
+  | "hc-connection"
+  | "account-list"
+  | "leftover-bridges";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -83,6 +88,12 @@ export interface TlaTsModel {
 
 /** Registered formal models, ordered heaviest-first so snake partitioning balances Node worker shards. */
 export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
+  "account-list": {
+    name: "account-list",
+    file: "formal/account-list.tla.ts",
+    target: "apps/web/src/lib/account/accountList.ts",
+    slow: true,
+  },
   "relay-resume-table": {
     name: "relay-resume-table",
     file: "formal/relay-resume-table.tla.ts",
@@ -100,6 +111,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     file: "formal/pending-turn-gate.tla.ts",
     target: "apps/host/panes/pending-input.ts",
   },
+  "claude-redraw": {
+    name: "claude-redraw",
+    file: "formal/claude-redraw.tla.ts",
+    target: "apps/host/core/claude-redraw.ts",
+  },
   "pane-wait-list": {
     name: "pane-wait-list",
     file: "formal/pane-wait-list.tla.ts",
@@ -109,6 +125,12 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "card-waits",
     file: "formal/card-waits.tla.ts",
     target: "apps/host/panes/card-waits.ts",
+  },
+  "leftover-bridges": {
+    name: "leftover-bridges",
+    file: "formal/leftover-bridges.tla.ts",
+    target: "apps/host/services/machines/leftover-bridges.ts",
+    slow: true,
   },
   "relay-resume-attempt": {
     name: "relay-resume-attempt",
@@ -149,6 +171,18 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "output-window",
     file: "formal/output-window.tla.ts",
     target: "apps/host/terminal/output-window.ts",
+  },
+  "status-collector": {
+    name: "status-collector",
+    file: "formal/status-collector.tla.ts",
+    target: "apps/host/herdr-host/collector.ts",
+    slow: true,
+  },
+  "hc-connection": {
+    name: "hc-connection",
+    file: "formal/hc-connection.tla.ts",
+    target: "packages/hc/connection.ts",
+    slow: true,
   },
   delegations: {
     name: "delegations",
