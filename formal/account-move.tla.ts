@@ -16,7 +16,6 @@
  *   - an ask hears "aborted" only of a PC that is not in the destination, "moved" only of one that switched, and
  *     "pending" or "sign in" only of a move that was under way.
  * - `aMoveGoesOn`: while a journal stands, a request is under way or a retry is set, so the server finishes by itself.
- * - `thePassIsOfTheAccountThePcIsIn`: with no move under way, the relay pass kept is the one of the PC's account.
  *
  * Bounds (`BOUNDS`): one move and one retry, at any moment after it is set, and each variant crosses what can fall
  * between one another: two Cancels and a lost answer (`cancels`); the window's admit, its poll and a Cancel (`polls`); a
@@ -25,8 +24,9 @@
  * destination (`relists`); a new relay identity and a Cancel (`identity`).
  * `journal` stands for `MoveJournalFile`, `relay` for `RelayService` and `mailbox` for `AccountMailbox`, by what each says
  * it does. Left out: the sibling folder, a journal that cannot be read, another Ovis on the same folder, how long a retry
- * waits, an account service that is off, and a leave still on its way as the PC is added to that account again
- * (account-move.contract.test.ts has the files and the restarts).
+ * waits, an account service that is off, a leave still on its way as the PC is added to that account again
+ * (account-move.contract.test.ts has the files and the restarts), and the relay pass on disk: the switch brings it, and
+ * apps/host/relay/pass.ts asks for a new one where the PC stopped before it was kept (pass.test.ts).
  *
  * Traceability: `apps/host/account/account-move.ts`
  */
@@ -64,7 +64,6 @@ let binding: { readonly account: Account; readonly bind_id: string; readonly lis
 let journal: MoveJournal | null = null;
 let notice: { readonly id: string; readonly from: string; readonly answer: AccountMoveAborted } | null = null;
 let switched = false;
-let pass: Account | null = "a";
 let named: Account = "a";
 /** the account whose rows the PC holds as that account's */
 let rows: Account | null = "a";
@@ -102,8 +101,6 @@ function portsOf(process: Process): MovePorts {
     } });
   });
   let brought: string | null = null;
-  /** The pass becomes one of the account the PC is in: the one the move brought, or one asked for now. */
-  const accountChanged = (): void => { write(() => { pass = binding?.account ?? pass; }); };
   return {
     newId: () => "m1",
     switched: () => {},
@@ -145,7 +142,6 @@ function portsOf(process: Process): MovePorts {
         if (next.listing_id !== lastNamed) violation ??= "the PC switched to a listing that was not the one admitted";
         write(() => { binding = { account: "b", bind_id: "b1", listing_id: next.listing_id }; switched = true; });
         if (brought !== "b") violation ??= "the switch asked for a second pass";
-        accountChanged();
       },
       settleMovedRows: ({ from }) => {
         if (rows !== from) return;
@@ -157,7 +153,6 @@ function portsOf(process: Process): MovePorts {
       publicFields: () => ({ server_id: identity, public_key: "key", relay: "relay" }),
       currentIdentity: me,
       switchWithPass: (_answer, account, change) => { brought = account; try { change(); } finally { brought = null; } },
-      accountChanged,
       savedRelayAccount: () => named,
       setRelayAccount: (account) => { write(() => { named = account as Account; }); return true; },
     },
@@ -304,7 +299,6 @@ export const addedAgain = (): void => {
   if (!running.alive || binding !== null || requests.some(({ what }) => what === "leave") || identity !== "s1" || !spend("returns")) return;
   listedInA = true;
   binding = { account: "a", bind_id: "a2" };
-  pass = "a";
   named = "a";
   rows = "a";
 };
@@ -318,4 +312,3 @@ export const newIdentity = (): void => {
 
 export const nothingWrongWasDone = (): boolean => violation === null;
 export const aMoveGoesOn = (): boolean => !running.alive || journal === null || requests.length > 0 || retries.length > 0;
-export const thePassIsOfTheAccountThePcIsIn = (): boolean => !running.alive || journal !== null || binding === null || pass === binding.account;

@@ -262,26 +262,22 @@ export class AccountMove {
     }
     if (changed === "pending") return pending;
     if (changed !== "switched") return this.abort(intent, changed);
-    return this.finish(intent, identity, true);
+    return this.finish(intent, identity);
   }
 
   /**
    * After the switch: the destination's add is completed (its receipt is kept and sent again by the mailbox, whatever
    * it answers), then the old account is left, asked again until it answers 204. Only then does the journal go.
    * A PC the destination dropped since may have been added to the old account again: its listing and rows there are of
-   * that new add, so it neither leaves nor carries them. `switchedNow`: this very attempt made the switch.
+   * that new add, so it neither leaves nor carries them.
    */
-  private async finish(intent: MoveJournal, identity: RelayIdentity, switchedNow = false): Promise<MoveOutcome> {
+  private async finish(intent: MoveJournal, identity: RelayIdentity): Promise<MoveOutcome> {
     const { relay, mailbox, devices } = this.ports;
     const isBack = () => devices.standingAccountBinding()?.account === intent.from.account;
     if (!isBack()) devices.settleMovedRows({ from: intent.from.account, at: intent.started_at });
     const binding = devices.standingAccountBinding();
     if (binding?.account === intent.into) {
-      if (relay.savedRelayAccount() !== intent.into) {
-        relay.setRelayAccount(intent.into, intent.provider ?? null);
-        // the PC stopped between the switch and this name: the pass kept may still be the old account's
-        if (!switchedNow) relay.accountChanged();
-      }
+      if (relay.savedRelayAccount() !== intent.into) relay.setRelayAccount(intent.into, intent.provider ?? null);
       if (binding.listing_id !== undefined) await mailbox.complete(intent.into, binding.listing_id);
     }
     if (this.stopped || relay.currentIdentity()?.server_id !== identity.server_id) return pending;

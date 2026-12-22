@@ -378,7 +378,8 @@ test("a move given up after its switch could not be written leaves the PC the re
   expect(f.passAccount()).toBe(FROM);
 });
 
-test("a PC stopped right after the switch reached its disk has the destination's relay pass once it runs again", async () => {
+/** A move whose PC stopped as the switch reached its disk, before the pass did; `runs` starts Ovis on that folder again. */
+async function stoppedAtTheSwitch() {
   const f = await fixture({ relayPass: true });
   f.pc.app.context.services.relay.accountChanged();
   await f.passFor(FROM);
@@ -396,11 +397,32 @@ test("a PC stopped right after the switch reached its disk has the destination's
   } finally { stop.mockRestore(); }
   expect(stopped).toBe(true);
   expect(PcAccountState.open(f.pc.stateDir).binding()?.account).toBe(INTO);
-  const relay = new RelayService({ stateDir: f.pc.stateDir, relay: "wss://relay.test", app: GLOBAL_APP, connect: () => idleSocket(),
-    accountService: service, ovisRelays: ["wss://relay.test"], accountFetch: f.accountFetch });
-  cleanups.push(() => relay.shutdown());
-  reopen(f.pc, { relay });
+  expect(f.passAccount()).toBe(FROM);
+  const runs = () => {
+    const relay = new RelayService({ stateDir: f.pc.stateDir, relay: "wss://relay.test", app: GLOBAL_APP, connect: () => idleSocket(),
+      accountService: service, ovisRelays: ["wss://relay.test"], accountFetch: f.accountFetch });
+    cleanups.push(() => relay.shutdown());
+    return reopen(f.pc, { relay });
+  };
+  return { ...f, runs };
+}
+
+test("a PC stopped right after the switch reached its disk has the destination's relay pass once it runs again", async () => {
+  const f = await stoppedAtTheSwitch();
+  f.runs();
   await journalGone(f.pc.stateDir);
+  await f.passFor(INTO);
+});
+
+test("a PC stopped again before its new account's relay pass came asks for it as it next starts", async () => {
+  const f = await stoppedAtTheSwitch();
+  f.faults.pass = true;
+  const again = f.runs();
+  await journalGone(f.pc.stateDir);
+  await again.stop();
+  expect(f.passAccount()).toBe(FROM);
+  f.faults.pass = false;
+  f.runs();
   await f.passFor(INTO);
 });
 

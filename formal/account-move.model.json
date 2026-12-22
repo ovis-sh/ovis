@@ -26,12 +26,6 @@
       "breaks": "nothingWrongWasDone"
     },
     {
-      "name": "a-stop-after-the-switch-keeps-the-old-pass",
-      "before": "        if (!switchedNow) relay.accountChanged();\n",
-      "after": "",
-      "breaks": "thePassIsOfTheAccountThePcIsIn"
-    },
-    {
       "name": "the-account-the-pc-is-back-in-is-left",
       "before": "if (!isBack()) await mailbox.leaveMovedAccount",
       "after": "await mailbox.leaveMovedAccount",
