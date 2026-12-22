@@ -11,7 +11,7 @@ import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
 import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } from "../../../packages/protocol/protocol.ts";
-import { CollieExists, FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
+import { type CollieCall, CollieExists, FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
 import { createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
@@ -368,16 +368,20 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (collie && !collies) return badRequest("invalid_collie", "a Collie is called only on the PC that runs Ovis");
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter.
     if (payload.agent) bunServer.timeout(request, 75);
+    let call: CollieCall | undefined;
     try {
-      const open = (started?: (paneId: string) => Promise<void>) => agents.open({
+      if (collie && collies && agent) {
+        call = await collies.call(payload.workspace_id as string);
+        agents.onStart(agent, call.started);
+      }
+      const result = await agents.open({
         ...(inWorkspace ? { workspaceId: payload.workspace_id as string } : {}),
         ...(cwd === undefined || cwd === null ? {} : { cwd }),
         ...(typeof payload.label === "string" ? { label: payload.label } : {}),
         ...(payload.env === undefined ? {} : { env: payload.env as Record<string, string> }),
       }, agent, typeof payload.first_message !== "string" ? undefined : {
         text: payload.first_message, requester, ask: askFirstMessage, queue: queueFirstMessage,
-      }, started);
-      const result = collie && collies ? await collies.call(payload.workspace_id as string, open) : await open();
+      });
       // Let the page select the new pane immediately, without waiting for the collector's debounce.
       broadcastAll({ type: "session-changed" });
       return payload.agent ? jsonResponse(result, 200, wordedHeaders()) : jsonResponse(result);
@@ -387,6 +391,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         return jsonResponse({ error: { code: error.code, message: error.message }, first_message: error.receipt }, 409, wordedHeaders());
       }
       return errorResponse(error);
+    } finally {
+      call?.end();
     }
   }
 

@@ -6,7 +6,7 @@ export { DelegationRefused, type DelegationBook } from "./delegations.ts";
 export { agentOf, pinTarget } from "./delegation-target.ts";
 export { NativeTaskError } from "./native-tasks.ts";
 export { JobError } from "./machine-jobs.ts";
-export { CollieExists } from "./collies.ts";
+export { type CollieCall, CollieExists } from "./collies.ts";
 export { CODEX_FIRST_PROMPT, codexVersionRefusal, confirmedTargets, targetRefusals } from "./session-targets.ts";
 export { workspaceFolder, resumeTimedOut, type HistoryFault, type PaneProcesses, type StoreOptions } from "./session-history.ts";
 export { serverPorts, StoppedSessions } from "./stopped-sessions.ts";

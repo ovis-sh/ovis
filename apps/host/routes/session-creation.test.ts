@@ -5,6 +5,7 @@ import type { SharedPreferences } from "../../../packages/protocol/preferences.t
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { AgentController, SessionManager } from "../core/index.ts";
 import * as herdr from "../herdr/client.ts";
+import * as launcher from "../panes/agent-launch.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
 import { CollieBook } from "../core/collies.ts";
 
@@ -44,24 +45,40 @@ it("returns the accepted first-message receipt without an obsolete pane after a 
   expect(result).toMatchObject({ error: { code: "first_message_interrupted" }, first_message: { id: "accepted" } });
 });
 
-it.each([1, 2])("calls the agent it started the Collie, never one that took its place as the first message was queued (process %d)", async (later) => {
+/** Calls the Collie of a workspace whose agent starts as process 1, and gives way to `later` as its first message is queued. */
+function collieFixture(later: number) {
   const sessions = new SessionManager(() => "live");
   const agents = new AgentController({}, sessions);
-  using _create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
-  using _launch = spyOn(agents, "launch").mockResolvedValue({ agent_started: true });
   let front = 1;
   const roster = { workspaces: [{ workspace_id: "w" }], panes: [{ pane_id: "p", terminal_id: "t", workspace_id: "w", agent: "agy" }] } as unknown as SessionSnapshot;
   const collies = new CollieBook({ rows: [], save() {} }, { roster: async () => roster, front: async () => ({ pids: [front], launched: front }), gone: () => false });
   const path = "/api/tab/create";
   const url = new URL(path, "http://test.invalid");
   const body = { workspace_id: "w", agent: { kind: "agy" }, first_message: "hello", collie: true };
-  const response = await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify(body) }), url, path, { timeout() {} }, {
+  const call = async () => (await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify(body) }), url, path, { timeout() {} }, {
     sessions, agents, collies, broadcastAll() {},
     askFirstMessage: () => ({ at() {}, end() {} }),
     queueFirstMessage: async (_pane, text) => { front = later; return { id: "m", text, request_id: 1, state: "queued", created_at: "" }; },
-  }, () => { throw new Error("unused"); });
-  expect(response?.status).toBe(200);
-  expect((await collies.marked(roster)).collies).toEqual(later === 1 ? ["p"] : []);
+  }, () => { throw new Error("unused"); }))?.status;
+  return { sessions, call, shown: async () => (await collies.marked(roster)).collies };
+}
+
+it.each([1, 2])("calls the agent it started the Collie, never one that took its place as the first message was queued (process %d)", async (later) => {
+  const { sessions, call, shown } = collieFixture(later);
+  using _create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+  using _launch = spyOn(launcher, "agentLaunch").mockResolvedValue({ agent_started: true });
+  expect(await call()).toBe(200);
+  expect(await shown()).toEqual(later === 1 ? ["p"] : []);
+});
+
+it("leaves the project free for its Collie where no tab could be opened", async () => {
+  const { sessions, call, shown } = collieFixture(1);
+  using _create = spyOn(sessions, "create").mockRejectedValueOnce(new Error("no tab")).mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+  using _launch = spyOn(launcher, "agentLaunch").mockResolvedValue({ agent_started: true });
+  expect(await call()).not.toBe(200);
+  expect(await shown()).toEqual([]);
+  expect(await call()).toBe(200);
+  expect(await shown()).toEqual(["p"]);
 });
 
 it.each(["created", "launched"])("keeps the checkout details if the runtime changes after the worktree is %s", async step => {
