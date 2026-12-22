@@ -497,14 +497,17 @@ const wholeJson = (text: string): boolean => { try { JSON.parse(text); return tr
 
 /**
  * A PID record's text (readSmallFile). Claude writes it in place, several times a turn, so a read can find it empty or cut
- * off: in 130 writes of a real Claude for 0.1 ms, once for 1.2 ms. Such a record is read again, twice at most, and each read
- * gives `capture` its own guard in the place of the one before.
+ * off, or open it empty and read it whole: in 130 writes of a real Claude for 0.1 ms, once for 1.2 ms. A record that is no
+ * whole JSON, or was written since it was opened and so is not what `capture`'s guard stands for, is read again, twice at
+ * most. Each read gives `capture` its own guard in the place of the one before.
  */
 async function readPidRecord(path: string, capture?: RecordGuard): Promise<string | null> {
-  let text = await readSmallFile(path, 16 * 1024, capture);
-  for (let again = 1; again <= 2 && text !== null && !wholeJson(text); again++) {
+  let unchanged = () => true;
+  const read = () => readSmallFile(path, 16 * 1024, capture && ((same, writtenAt) => { unchanged = same; capture(same, writtenAt); }));
+  let text = await read();
+  for (let again = 1; again <= 2 && text !== null && !(wholeJson(text) && unchanged()); again++) {
     await Bun.sleep(3);
-    text = await readSmallFile(path, 16 * 1024, capture);
+    text = await read();
   }
   return text;
 }

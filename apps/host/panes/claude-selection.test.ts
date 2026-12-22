@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
@@ -175,13 +175,19 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(queue.refusal()).toBe("pending_target_changed");
     });
 
-    it("has no conversation proven by a record written again after it was opened, and before it is read", async () => {
+    it.each([
+      // read again, it has the time of the new one
+      ["once", (reads: number) => { if (reads === 1) rewritten(next); }],
+      // each time another size, by the real clock: only the guard tells
+      ["at every read", (reads: number) => { select(next); appendFileSync(record(), " ".repeat(reads)); }],
+    ] as const)("has no conversation proven by a record written again after it was opened and before it is read, %s", async (_what, write) => {
       later();
       const read = claudeSessions.claudeForegroundSession;
+      let reads = 0;
       spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce((front, home, capture) =>
-        read(front, home, (unchanged, writtenAt) => { capture?.(unchanged, writtenAt); select(next); }));
+        read(front, home, (unchanged, writtenAt) => { capture?.(unchanged, writtenAt); write(++reads); }));
       expect(await claudeGenerationAt(pane, Date.now())).toBeUndefined();
-      // the read did name the new one, with the time of the old
+      // the read did name the new one
       expect(claudeGeneration(pane, next)).toBeString();
     });
 
@@ -474,22 +480,24 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     }
   });
 
-  it.each([["the same conversation", original, true], ["another conversation", next, false]] as const)("reads a record again that Claude is just writing, and lets the write go only to %s", async (_what, sessionId, passes) => {
-    const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
-    const record = join(root, "sessions", `${front.pid}.json`), read = claudeSessions.claudeForegroundSession;
-    writeFileSync(record, "");
-    let writing = true;
-    spyOn(claudeSessions, "claudeForegroundSession").mockImplementation((processes, home, capture, strict) =>
-      read(processes, home, capture && ((...guard) => {
-        capture(...guard);
-        if (!writing) return;
-        writing = false;
-        // a file of its own: the read under way still gets the empty one it opened
-        rmSync(record);
-        select(sessionId);
-      }), strict));
-    expect(await target.confirm(async () => true)).toBe(passes);
-    expect(target.current()).toBe(passes);
+  // Claude writes its record in place: it empties the file, then writes it
+  describe.each([["before what was opened is read", true], ["after an empty one was read", false]] as const)("with a record that Claude writes %s", (_when, opened) => {
+    it.each([["the same conversation", original, true], ["another conversation", next, false]] as const)("lets the write go only to %s", async (_what, sessionId, passes) => {
+      const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+      writeFileSync(join(root, "sessions", `${front.pid}.json`), "");
+      if (opened) {
+        const read = claudeSessions.claudeForegroundSession;
+        let written = false;
+        spyOn(claudeSessions, "claudeForegroundSession").mockImplementation((processes, home, capture, strict) =>
+          read(processes, home, capture && ((...guard) => {
+            capture(...guard);
+            if (!written) select(sessionId);
+            written = true;
+          }), strict));
+      } else spyOn(Bun, "sleep").mockImplementationOnce(async () => select(sessionId));
+      expect(await target.confirm(async () => true)).toBe(passes);
+      expect([target.current(), target.selected(), target.rewritten()]).toEqual([passes, passes, false]);
+    });
   });
 
   it.each(["same", "different"])("rejects the same approval on a replacement foreground PID with the %s session", async session => {

@@ -147,30 +147,48 @@ describe("claudeProcessSession", () => {
     expect(await claudeProcessSession(home, -1)).toBeNull();
   });
 
-  // Claude writes its record in place: a read between the two steps of that finds this much of it
-  for (const [name, length] of [["empty", 0], ["cut off", 40]] as const) {
-    it.skipIf(!NATIVE)(`reads a record again that it found ${name}, and vouches for the last read alone`, async () => {
+  // Claude writes its record in place: it empties the file, then writes it
+  describe.skipIf(!NATIVE)("with a record that Claude is just writing", () => {
+    /** The first `length` characters are there; `write` makes it whole, each time of another size. `opened`: before what was opened is read. */
+    function writing(length: number) {
       const home = nativeRecord();
       const path = join(home, ".claude", "sessions", `${process.pid}.json`);
       const whole = readFileSync(path, "utf8");
-      const opened: (() => boolean)[] = [];
-      const read = (written: boolean) => {
-        writeFileSync(path, whole.slice(0, length));
-        opened.length = 0;
-        return claudeSessions.claudeProcessRecord(home, process.pid, undefined, undefined, undefined, undefined, undefined, (unchanged) => {
-          if (opened.push(unchanged) > 1 || !written) return;
-          // a file of its own: the first read still gets what it opened
-          writeFileSync(`${path}.whole`, whole);
-          renameSync(`${path}.whole`, path);
-        });
+      writeFileSync(path, whole.slice(0, length));
+      const guards: (() => boolean)[] = [];
+      return {
+        write: () => writeFileSync(path, whole + " ".repeat(guards.length)),
+        read: (opened?: (reads: number) => void) => claudeSessions.claudeProcessRecord(home, process.pid, undefined, undefined, undefined, undefined, undefined,
+          (unchanged) => {
+            const reads = guards.push(unchanged);
+            opened?.(reads);
+          }),
+        vouched: () => guards.map((unchanged) => unchanged()),
       };
-      expect((await read(true))?.sessionId).toBe(SESSION);
-      expect(opened.map((unchanged) => unchanged())).toEqual([false, true]);
-      // it stays so
-      expect(await read(false)).toBeNull();
-      expect(opened).toHaveLength(3);
+    }
+
+    it.each([["empty", 0], ["cut off", 40]] as const)("reads it again when it was %s, and vouches for the last read alone", async (_what, length) => {
+      const { read, write, vouched } = writing(length);
+      using _pause = spyOn(Bun, "sleep").mockImplementationOnce(async () => write());
+      expect((await read())?.sessionId).toBe(SESSION);
+      expect(vouched()).toEqual([false, true]);
     });
-  }
+
+    it("reads it again when it was empty as it was opened and whole as it was read", async () => {
+      const { read, write, vouched } = writing(0);
+      expect((await read((reads) => { if (reads === 1) write(); }))?.sessionId).toBe(SESSION);
+      expect(vouched()).toEqual([false, true]);
+    });
+
+    it("reads it three times at most: cut off each time it names nobody, and written each time nothing vouches for it", async () => {
+      const torn = writing(40);
+      expect(await torn.read()).toBeNull();
+      expect(torn.vouched()).toHaveLength(3);
+      const busy = writing(0);
+      expect((await busy.read(busy.write))?.sessionId).toBe(SESSION);
+      expect(busy.vouched()).toEqual([false, false, false]);
+    });
+  });
 
   it.skipIf(!NATIVE)("does not wait on a FIFO or follow a link in the record's place", async () => {
     const home = nativeRecord();
