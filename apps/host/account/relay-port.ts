@@ -8,7 +8,8 @@ import type { RelayIdentity } from "../relay/identity.ts";
 export interface MoveRelay {
   publicFields(): { server_id: string; public_key: string; relay: string; name?: string } | null;
   currentIdentity(): RelayIdentity | undefined;
-  adoptPass(answer: unknown, account: string): void;
+  switchWithPass(answer: unknown, account: string, change: () => void): void;
+  accountChanged(): void;
   savedRelayAccount(): string | null;
   setRelayAccount(account: string, provider?: SignInMethod | null): boolean;
 }
