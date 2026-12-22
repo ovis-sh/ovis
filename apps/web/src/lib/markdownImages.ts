@@ -9,13 +9,14 @@ export type MarkdownImagePreview = { kind: "inline"; url: string; name: string }
   | { kind: "too-large"; size: number; downloadUrl: string } | { kind: "unavailable" };
 
 const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
 /** A Windows drive path as an agent writes it (`B:\dir\a.png`, `B:/dir/a.png`): `B:` is a drive, not a URL scheme. */
 function windowsDrivePath(target: string, decoded = false): string | null {
   let path = target;
   if (!decoded) try { path = decodeURIComponent(target); } catch { /* a raw path may hold a literal % */ }
   // a share or device name (`B:\\x`, `B:/..\\x`) and control characters are never the pane's own file
-  return /[\u0000-\u001f\u007f]/.test(path) || /^[A-Za-z]:[\\/]{2}/.test(path) ? null : path;
+  return CONTROL_CHARACTER.test(path) || /^[A-Za-z]:[\\/]{2}/.test(path) ? null : path;
 }
 
 function localImageTarget(src: string): string | null {
@@ -32,7 +33,7 @@ function localImageTarget(src: string): string | null {
     // The destination is URL-encoded, including literal # and ? in a filename. Decode once.
     try { path = decodeURIComponent(target); } catch { return null; }
   }
-  if (path.startsWith("//") || /^~|^[A-Za-z]:|\\|[\u0000-\u001f\u007f]/.test(path)) return null;
+  if (path.startsWith("//") || /^~|^[A-Za-z]:|\\/.test(path) || CONTROL_CHARACTER.test(path)) return null;
   return path;
 }
 
