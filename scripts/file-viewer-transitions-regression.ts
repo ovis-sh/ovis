@@ -122,7 +122,8 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
       await route.continue();
     });
     const ownerPage = await ownerContext.newPage();
-    ownerPage.setDefaultTimeout(10_000);
+    // each load starts the whole app, which took a starved runner past 10 s; the document's text ends the wait early
+    ownerPage.setDefaultTimeout(30_000);
     await ownerPage.goto(`${origin}/?machine=${target}&file=${encodeURIComponent(markdownPath)}`);
     if (target === "missing-fixture") {
       await ownerPage.getByText("That link's PC is not set up here", { exact: true }).waitFor();

@@ -45,6 +45,8 @@ function stripExpr(expression: ts.Expression): ts.Expression {
 }
 
 function forbiddenDeclarations(source: string, fileName?: string): string[] {
+  // a file that has neither name declares neither: parsing every source took a loaded runner past the test's limit
+  if (!/unrepresentable|TERMINAL_ONLY_COMMANDS/.test(source)) return [];
   const violations: string[] = [];
   const checkBinding = (name: ts.BindingName): void => {
     if (ts.isIdentifier(name)) {
