@@ -1,9 +1,9 @@
 import { expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import * as runtime from "../herdr-core/runtime.ts";
-import { claudeProgram, forgetClaudePath, nativeClaude, onCorePath } from "../agents/claude/claude-program.ts";
+import { claudeProgram, forgetClaudePath, nativeClaude } from "../agents/claude/claude-program.ts";
 import { parseConversationMetadata } from "../panes/conversation-metadata.ts";
 import { ConversationReadPending } from "../agents/common/conversation-shared.ts";
 import { claudeChoices, claudeModelControl, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
@@ -211,57 +211,104 @@ it("asks Claude for its list once a while, and again sooner after it gave none",
   expect(asks).toBe(4);
 });
 
-it("asks Claude for its models by the native install's file when herdr-core's PATH lacks `claude`", async () => {
+/** A home with the native install's file, on a PC taken for a Windows one, and a core whose `where` answers `found`. */
+function nativeInstall() {
   const home = mkdtempSync(join(tmpdir(), "ovis-claude-program-"));
+  const bin = join(home, ".local", "bin"), file = join(bin, "claude.exe");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(file, "", { mode: 0o755 });
+  const ran: string[][] = [];
+  const answers: { found: boolean | null } = { found: false };
+  const core = (): NonNullable<Parameters<typeof claudeProgram>[0]>["core"] & object => ({
+    call: async (_method: string, params: { argv: string[] }) => {
+      ran.push(params.argv);
+      const asked = params.argv[0]!.endsWith("where.exe");
+      if (asked && answers.found === null) throw new Error("the core is gone");
+      return { code: asked && !answers.found ? 1 : 0, timed_out: false, stdout: "" };
+    },
+  }) as never;
+  forgetClaudePath();
+  return {
+    home, bin, file, ran, answers, core,
+    [Symbol.dispose]() { forgetClaudePath(); rmSync(home, { recursive: true, force: true }); },
+  };
+}
+
+it("names the native install's file only where it is a file that runs, below an absolute home, on Windows", () => {
+  using at = nativeInstall();
+  expect(nativeClaude(at.home, "win32")).toBe(at.file);
+  expect(nativeClaude(at.home, "linux")).toBeNull();
+  expect(nativeClaude(at.home, "darwin")).toBeNull();
+  expect(nativeClaude("", "win32")).toBeNull();
+  expect(nativeClaude(relative(process.cwd(), at.home), "win32")).toBeNull();
+  expect(nativeClaude(join(at.home, "none"), "win32")).toBeNull();
+  if (process.platform !== "win32") {
+    chmodSync(at.file, 0o644);
+    expect(nativeClaude(at.home, "win32")).toBeNull();
+  }
+  rmSync(at.file);
+  mkdirSync(at.file);
+  expect(nativeClaude(at.home, "win32")).toBeNull();
+});
+
+it("starts Claude by its name where the core's PATH has it, and by the native install's file where it does not", async () => {
+  using at = nativeInstall();
+  const core = at.core();
+  const program = () => claudeProgram({ platform: "win32", home: at.home, core });
+  expect(await program()).toBe(at.file);
+  // `$PATH:` alone: `where claude` would look in the folder it runs in first
+  expect(at.ran).toEqual([[expect.stringMatching(/System32.where\.exe$/), "$PATH:claude"]]);
+  // kept for a while, for the core it was asked of
+  at.answers.found = true;
+  expect(await program()).toBe(at.file);
+  expect(await claudeProgram({ platform: "win32", home: at.home, core: at.core() })).toBeNull();
+  expect(at.ran).toHaveLength(2);
+  forgetClaudePath();
+  expect(await program()).toBeNull();
+  // another machine of the core, and Linux or macOS, ask nothing
+  forgetClaudePath();
+  at.answers.found = false;
+  expect(await claudeProgram({ platform: "linux", home: at.home, core })).toBeNull();
+  using _machine = spyOn(runtime, "hcMachine").mockReturnValue({ name: "lab", id: "lab-id" });
+  expect(await program()).toBeNull();
+  expect(at.ran).toHaveLength(3);
+});
+
+it("looks on its own PATH where the core gives no answer, never in a relative entry of it, and asks the core again next time", async () => {
+  using at = nativeInstall();
+  const core = at.core();
+  const program = () => claudeProgram({ platform: "win32", home: at.home, core });
+  const own = join(at.home, "own");
+  mkdirSync(own);
+  for (const name of ["claude", "claude.cmd"]) writeFileSync(join(own, name), "", { mode: 0o755 });
+  at.answers.found = null;
+  const path = process.env["PATH"];
   try {
-    mkdirSync(join(home, ".local", "bin"), { recursive: true });
-    writeFileSync(join(home, ".local", "bin", "claude.exe"), "");
-    const file = join(home, ".local", "bin", "claude.exe");
-    const answers = { found: false };
-    const options = { platform: "win32", home, onPath: async () => answers.found };
-    expect(nativeClaude(home, "win32")).toBe(file);
-    expect(nativeClaude(home, "linux")).toBeNull();
-    expect(await claudeProgram(options)).toBe(file);
-    answers.found = true;
-    expect(await claudeProgram(options)).toBeNull();
-    // an install with no file, and another machine of the core
-    expect(await claudeProgram({ ...options, home: join(home, "none"), onPath: async () => false })).toBeNull();
-    const machine = spyOn(runtime, "hcMachine").mockReturnValue({ name: "lab", id: "lab-id" });
-    try { expect(await claudeProgram({ ...options, onPath: async () => false })).toBeNull(); } finally { machine.mockRestore(); }
-    // a pane's shell has the login shell's PATH too, which the core's may lack; `claude -p` has only the core's
-    const login = join(home, "login bin");
-    mkdirSync(login);
-    for (const name of ["claude", "claude.cmd"]) writeFileSync(join(login, name), "", { mode: 0o755 });
-    const probed = { ...options, onPath: async () => false, loginPath: async () => login };
-    expect(await claudeProgram({ ...probed, pane: true })).toBeNull();
-    expect(await claudeProgram(probed)).toBe(file);
-    expect(await claudeProgram({ ...probed, pane: true, loginPath: async () => undefined })).toBe(file);
-    // another core than the one this server is on is asked through its own connection
-    const other: string[][] = [];
-    const destination = { call: async (_method: string, params: { argv: string[] }) => { other.push(params.argv); return { code: 1, timed_out: false, stdout: "" }; } };
-    expect(await onCorePath("win32", destination as unknown as Parameters<typeof onCorePath>[1])).toBeFalse();
-    expect(other).toEqual([["where.exe", "claude"]]);
-    // askClaude goes through herdr-core's machine.exec with that file as the program (and `claude` where the core finds it)
-    const ran: string[][] = [];
-    let found = false;
-    const core = { call: async (_method: string, params: { argv: string[] }) => { ran.push(params.argv); return { code: params.argv[0] === "where.exe" || params.argv[0] === "/bin/sh" ? (found ? 0 : 1) : 0, timed_out: false, stdout: "" }; } };
-    const connection = spyOn(runtime, "coreConnection").mockReturnValue(core as unknown as ReturnType<typeof runtime.coreConnection>);
-    const local = spyOn(runtime, "hcMachine").mockReturnValue(null);
-    const saved = { HOME: process.env["HOME"], USERPROFILE: process.env["USERPROFILE"] };
-    process.env["HOME"] = home; process.env["USERPROFILE"] = home;
-    const native = join(home, ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude");
-    writeFileSync(native, "");
-    try {
-      forgetClaudePath();
-      await claudeModelList(Date.now() + 100 * 60_000, undefined);
-      expect(ran.at(-1)![0]).toBe(native);
-      found = true;
-      forgetClaudePath();
-      await claudeModelList(Date.now() + 200 * 60_000, undefined);
-      expect(ran.at(-1)![0]).toBe("claude");
-    } finally {
-      for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-      local.mockRestore(); connection.mockRestore(); forgetClaudePath();
-    }
-  } finally { rmSync(home, { recursive: true, force: true }); }
+    process.env["PATH"] = own;
+    expect(await program()).toBeNull();
+    process.env["PATH"] = ["", relative(process.cwd(), own)].join(delimiter);
+    expect(await program()).toBe(at.file);
+    expect(at.ran).toHaveLength(2);
+  } finally { if (path === undefined) delete process.env["PATH"]; else process.env["PATH"] = path; }
+});
+
+it("asks Claude for its models by that same program", async () => {
+  using at = nativeInstall();
+  using _core = spyOn(runtime, "coreConnection").mockReturnValue(at.core() as unknown as ReturnType<typeof runtime.coreConnection>);
+  using _local = spyOn(runtime, "hcMachine").mockReturnValue(null);
+  const saved = { HOME: process.env["HOME"], USERPROFILE: process.env["USERPROFILE"] };
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  process.env["HOME"] = at.home; process.env["USERPROFILE"] = at.home;
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  try {
+    await claudeModelList(Date.now() + 100 * 60_000, undefined);
+    expect(at.ran.at(-1)![0]).toBe(at.file);
+    at.answers.found = true;
+    forgetClaudePath();
+    await claudeModelList(Date.now() + 200 * 60_000, undefined);
+    expect(at.ran.at(-1)![0]).toBe("claude");
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  }
 });

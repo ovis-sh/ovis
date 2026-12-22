@@ -1,81 +1,68 @@
 /**
- * Which program starts Claude Code: its name `claude` wherever the PATH a pane's shell has finds it (an npm global or any other
- * install wins), else the native installer's own file, `<home>/.local/bin/claude(.exe)`, which that PATH often lacks on Windows.
- * The one place both the launch (agent-launch.ts) and Ovis's own `claude -p` (pane-models/claude-model.ts) read it from.
+ * Which program starts Claude Code on Windows: its name `claude` wherever herdr-core's PATH finds it (an npm global or any
+ * other install wins), else the native installer's own file, `<home>\\.local\\bin\\claude.exe`, whose folder that PATH often
+ * lacks. Linux and macOS always start the name: a pane's shell there can have a `claude` (nvm, a function) that no look from
+ * here finds. The one place the launch (agent-launch.ts), a move (runtime-move-service.ts) and Ovis's own `claude -p`
+ * (pane-models/claude-model.ts) read it from.
  */
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
-import { coreConnection, hcEnv, hcMachine } from "../../herdr-core/runtime.ts";
-import { userTerminalEnv } from "../../herdr-core/terminal-env.ts";
+import { coreConnection, hcMachine } from "../../herdr-core/runtime.ts";
+import { isExecutableFile } from "../../platform/login-shell.ts";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
+
+type Core = Pick<HcConnection, "call">;
 
 /** how long what herdr-core said about its PATH is kept: an install or a PATH change shows within it */
 const KEPT_MS = 60_000;
 
-/** The native installer's file for `home`, where it exists; null elsewhere. */
-export function nativeClaude(home: string = userHome() || homedir(), platform: string = process.platform, exists: (path: string) => boolean = existsSync): string | null {
-  if (home === "") return null;
-  const file = join(home, ".local", "bin", platform === "win32" ? "claude.exe" : "claude");
-  return exists(file) ? file : null;
+/** The native installer's file for `home`, where it is a file that can be run; null elsewhere, and on Linux and macOS. */
+export function nativeClaude(home: string = userHome() || homedir(), platform: string = process.platform): string | null {
+  if (platform !== "win32" || !isAbsolute(home)) return null;
+  const file = join(home, ".local", "bin", "claude.exe");
+  return isExecutableFile(file) ? file : null;
 }
 
 /**
- * Whether `claude` is on the PATH of herdr-core: asked of the core itself (`where` or `command -v`), as Ovis's own PATH may
- * differ. `core`: the one asked, by default the one this server is on. Null where the core did not answer.
+ * Whether `claude` is on the PATH of `core`, asked of the core itself, as Ovis's own PATH may differ. Null where it did not
+ * answer. `$PATH:` keeps `where` from looking in the folder it runs in first.
  */
-export async function onCorePath(platform: string = process.platform, core?: Pick<HcConnection, "call">): Promise<boolean | null> {
-  const argv = platform === "win32" ? ["where.exe", "claude"] : ["/bin/sh", "-c", "command -v claude"];
-  const ran = await Promise.resolve().then(() => (core ?? coreConnection()).call("machine.exec", { argv, cwd: userHome() || homedir(), timeout: 5 }, 10_000)).catch(() => null);
+async function onCorePath(core: Core): Promise<boolean | null> {
+  const where = join(process.env["SystemRoot"] || process.env["windir"] || "C:\\Windows", "System32", "where.exe");
+  const ran = await Promise.resolve().then(() => core.call("machine.exec", { argv: [where, "$PATH:claude"], cwd: userHome() || homedir(), timeout: 5 }, 10_000)).catch(() => null);
   return ran && !ran.timed_out ? ran.code === 0 : null;
 }
 
-export interface ClaudeProgramOptions {
-  platform?: string;
-  home?: string;
-  exists?: (path: string) => boolean;
-  /** whether `claude` is on the PATH the command runs with; null where that is not known */
-  onPath?: () => Promise<boolean | null>;
-  /** the command is typed into a pane's shell, whose PATH also has the login shell's folders (terminal-env.ts forCore) */
-  pane?: boolean;
-  /** the PATH of the login shell; undefined where none is read (Windows) */
-  loginPath?: () => Promise<string | undefined>;
+/** Whether `claude` is on this server's own PATH. A relative or empty entry names whatever folder it runs in: never looked in. */
+function onOwnPath(): boolean {
+  const path = (process.env["PATH"] ?? "").split(delimiter).filter((entry) => isAbsolute(entry)).join(delimiter);
+  return path !== "" && Bun.which("claude", { PATH: path }) !== null;
 }
 
-const userLoginPath = async (): Promise<string | undefined> => (await userTerminalEnv(hcEnv() ?? process.env).catch(() => undefined))?.["PATH"];
+let kept: { at: number; core: Core; found: Promise<boolean | null> } | null = null;
 
-let kept: { at: number; platform: string; found: Promise<boolean | null> } | null = null;
+/** onCorePath, asked at most once per KEPT_MS of one core. No answer is not kept: the next start asks again. */
+function keptOnCorePath(core: Core): Promise<boolean | null> {
+  if (kept !== null && kept.core === core && Date.now() - kept.at < KEPT_MS) return kept.found;
+  const entry = { at: Date.now(), core, found: onCorePath(core) };
+  kept = entry;
+  void entry.found.then((found) => { if (found === null && kept === entry) kept = null; });
+  return entry.found;
+}
 
 /**
- * The native installer's file to start Claude Code with, or null to start it by its name. Null whenever the name is found
- * on the PATH it will run with, where the file does not exist, and for another machine of the core (its home is not this PC's).
+ * The native installer's file to start Claude Code with, or null to start it by its name: where `claude` is on the PATH of
+ * `core` (by default the one this server is on), where there is no such file, and for another machine of the core (its home
+ * is not this PC's).
  */
-export async function claudeProgram(options: ClaudeProgramOptions = {}): Promise<string | null> {
+export async function claudeProgram(options: { platform?: string; home?: string; core?: Core } = {}): Promise<string | null> {
   if (hcMachine() !== null) return null;
-  const platform = options.platform ?? process.platform;
-  const file = nativeClaude(options.home, platform, options.exists);
+  const file = nativeClaude(options.home, options.platform);
   if (file === null) return null;
-  let found: boolean | null;
-  if (options.onPath) found = await options.onPath();
-  else {
-    const now = Date.now();
-    if (kept === null || kept.platform !== platform || now - kept.at >= KEPT_MS) kept = { at: now, platform, found: onCorePath(platform) };
-    found = await kept.found;
-  }
   // the core gave no answer: this server's own PATH is the next best
-  if (found === null) found = Bun.which("claude") !== null;
-  if (!found && options.pane) {
-    const path = await (options.loginPath ?? userLoginPath)();
-    found = path !== undefined && path !== "" && Bun.which("claude", { PATH: path }) !== null;
-  }
-  return found ? null : file;
+  return await keptOnCorePath(options.core ?? coreConnection()) ?? onOwnPath() ? null : file;
 }
 
 /** Forgets what herdr-core said about its PATH (tests). */
 export function forgetClaudePath(): void { kept = null; }
-
-/** Whether Claude Code is installed here: on a PATH, or by the native installer. */
-export function claudeInstalled(onPath: boolean, options: Pick<ClaudeProgramOptions, "platform" | "home" | "exists"> = {}): boolean {
-  return onPath || (hcMachine() === null && nativeClaude(options.home, options.platform, options.exists) !== null);
-}
