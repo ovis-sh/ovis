@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -578,6 +579,27 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     await expect(cancelled.start(ask("unused"))).rejects.toThrow("Connection cancelled");
     expect(cancelled["dir"]).toBe("");
   });
+
+  it("removes the folder once ssh has ended when ssh deleted a file under the first removal (#6519)", async () => {
+    const { ssh, ask } = fixture();
+    await ssh.start(ask("unused"));
+    const dir = ssh["dir"];
+    const ended = ssh["master"]!.exited;
+    const remove = fs.rmSync;
+    let removals = 0;
+    // what macOS does: the walk meets a control socket the ending master has just deleted, and `force` hides that it stopped
+    using _rm = spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (path !== dir) return remove(path, options);
+      if (++removals === 1) for (const name of readdirSync(dir)) remove(join(dir, name), options);
+      else remove(path, options);
+    });
+    ssh.close();
+    expect(existsSync(dir)).toBe(true);
+    await ended;
+    for (let tries = 0; existsSync(dir) && tries < 100; tries++) await Bun.sleep(10);
+    expect(existsSync(dir)).toBe(false);
+    expect(removals).toBe(2);
+  }, 5_000);
 });
 
 describe("sweeping connection folders an earlier server left", () => {

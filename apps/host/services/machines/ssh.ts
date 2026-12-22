@@ -1066,13 +1066,12 @@ export class SshConnection {
     this.typed.clear(); this.answers.clear();
     this.unsettled.clear();
     if (dir) {
-      try { rmSync(dir, { recursive: true, force: true }); }
-      catch {
-        // On Windows, a killed ssh tunnel can still hold its stderr file open briefly until exit.
-        void Promise.allSettled(killed.map((proc) => proc.exited)).then(() => {
-          try { rmSync(dir, { recursive: true, force: true }); } catch {}
-        });
-      }
+      const remove = () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} };
+      // at once, as this server may end next
+      remove();
+      // An ssh that is still ending can leave it there: one on macOS deletes its own control socket under this removal,
+      // which `force` then ends early without an error, and one on Windows holds its stderr file open until it exits.
+      if (existsSync(dir)) void Promise.allSettled(killed.map((proc) => proc.exited)).then(remove);
     }
   }
 }
