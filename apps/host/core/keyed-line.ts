@@ -6,6 +6,14 @@ import { inputLedger } from "../terminal/input-ledger.ts";
 import { hostTakesKeys, KeyedPaste, takesKeys } from "./keyed-paste.ts";
 import { queueBoxEnds } from "./native-queue.ts";
 
+/**
+ * The longest line the terminal's input line types raw; a longer one goes to the pane's agent as its prompt.
+ * Typed raw, a line reaches the program in pty-sized reads, and Claude Code took each full one for a paste of
+ * its own and dropped it before the Enter came: only the tail was sent (#1174). Lines of about 400 characters
+ * still arrived whole; 200 (at most 600 bytes) stays well under the smallest read seen, 1,022 bytes.
+ */
+export const TYPED_LINE_MAX = 200;
+
 const BOX_READ_MS = 2_000;
 const unsent = (): HerdrError => new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
 
