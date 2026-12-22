@@ -270,6 +270,8 @@ export function useScrollFollow({
       // before it reports the scroll (3.9), and that later shrink did not move the view
       scrollEventHeight.current = node.scrollHeight;
       if (strokeHold.current === "scroll") settleLater();
+      // a scrollbar press opens the window before its direction is known: one that moves down is not a move up
+      if (node.scrollTop > lastScrollTop.current && (scrollbarPress.current !== null || scrollbarInputAt.current !== -Infinity)) closeUpward();
       // a view kept inside a transcript that got shorter went up too, but only to its end
       if (upwardScroll.current && node.scrollTop < lastScrollTop.current
         && node.scrollHeight - node.clientHeight - node.scrollTop > READER_ALLOWANCE_PX) { openUpward(); wentUp = true; }

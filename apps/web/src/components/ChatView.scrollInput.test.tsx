@@ -570,7 +570,7 @@ test("Jump to latest ends the scroll up before it: rows measured shorter on the 
   const later = performance.now() + 1_000;
   using _clock = spyOn(performance, "now").mockImplementation(() => later);
   await act(async () => { scroll(); });
-  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop -= 190; scroll(); });
+  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop = 1022; scroll(); });
   await runFrames();
   expect(scroller.scrollTop).toBe(1041);
   expect(jumps()).toHaveLength(0);
@@ -599,13 +599,67 @@ test.each(["nothing", ...UPWARD] as const)("a chat at its end follows it when th
   const later = performance.now() + 1_000;
   using _clock = spyOn(performance, "now").mockImplementation(() => later);
   // layout left the view above the shorter transcript's end
-  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop -= 190; scroll(); });
+  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop = 1022; scroll(); });
   await runFrames();
   expect(scroller.scrollTop).toBe(1041);
   expect(jumps()).toHaveLength(0);
   await act(async () => { scroller.scrollHeight += 300; measure(400); });
   await runFrames();
   if (input === "nothing" || input === "PageUp" || input.startsWith("scrollbar")) expect(scroller.scrollTop).toBe(1341);
+  expect(jumps()).toHaveLength(0);
+});
+
+// no scrollend: Safari before 26.2 has none, and a held thumb ends its scroll only at the release
+const scrolledTo = (top: number) => { scroller.scrollTop = top; box().dispatchEvent(new page.window.Event("scroll") as unknown as Event); };
+/** Ways back to the end with the scrollbar. The list hands a scroll on a frame late: `frame` lets it, `ms` after the press began. */
+const backToTheEnd = {
+  "its thumb dragged down": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 200); scrolledTo(1242); });
+    await frame(200);
+    await act(async () => { pointer("pointerup", 350); });
+  },
+  "its thumb dragged down and let go at once": async () => {
+    await act(async () => { pointer("pointerdown", 200); scrolledTo(1242); pointer("pointerup", 350); });
+  },
+  "a press on its track below the thumb": async () => {
+    await act(async () => { pointer("pointerdown", 380); pointer("pointerup", 380); });
+    await act(async () => { scrolledTo(1242); });
+  },
+  "its thumb dragged up and down again": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 200); scrolledTo(700); });
+    await frame(900);
+    await act(async () => { scrolledTo(600); });
+    await frame(1_000);
+    await act(async () => { scrolledTo(1242); });
+    await frame(1_100);
+    await act(async () => { pointer("pointerup", 350); });
+  },
+  "its thumb dragged up and down again and let go at once": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 200); scrolledTo(700); });
+    await frame(1_000);
+    await act(async () => { scrolledTo(1242); pointer("pointerup", 350); });
+  },
+} as const;
+
+test.each(Object.keys(backToTheEnd) as (keyof typeof backToTheEnd)[])("a chat taken back to its end by the scrollbar, %s, follows it when the rows get shorter right after", async (way) => {
+  const windows = inputWindows();
+  await atVirtualEnd(`back-to-end-${way}`, true);
+  await act(async () => { upwardInputs.wheel(); scrolledTo(842); });
+  await runFrames();
+  await act(async () => { for (const end of windows.splice(0)) end(); });
+  await runFrames();
+  expect(jumps()).toHaveLength(1);
+  const pressed = performance.now() + 1_000;
+  let now = pressed;
+  using _clock = spyOn(performance, "now").mockImplementation(() => now);
+  await backToTheEnd[way](async (ms) => { now = pressed + ms; await runFrames(); });
+  await runFrames();
+  expect(jumps()).toHaveLength(0);
+  now += 100;
+  // layout left the view above the shorter transcript's end
+  await act(async () => { scroller.scrollHeight -= 201; scrolledTo(1022); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1041);
   expect(jumps()).toHaveLength(0);
 });
 
