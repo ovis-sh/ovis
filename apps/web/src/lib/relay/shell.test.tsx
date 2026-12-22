@@ -118,6 +118,8 @@ describe("the hosted shell's front page", () => {
     last().onPair();
     await until(() => reading, "revocation lookup");
     last().onCancel();
+    await drain();
+    expect(last().state.kind).toBe("empty");
     const count = rendered.length;
     held.resolve(undefined);
     await drain();
@@ -424,9 +426,10 @@ describe("the hosted shell's front page", () => {
       await until(() => reads === 2, "the press's read");
       expect(last().state).toEqual({ kind: "confirm", offer, account: "checking", pressed: "unlisted" });
       last().onCancel();
-      expect(paths).toEqual(["/"]);
+      await until(() => last().state.kind === "empty", "Your PCs");
       held.resolve(Response.json({ pcs: [] }));
       await drain();
+      expect(paths).toEqual([]);
       expect(attempts).toBe(0);
       expect(rendered.map((element) => shellProps(element).state.kind)).not.toContain("connecting");
     });
@@ -1737,9 +1740,10 @@ describe("the hosted shell's front page", () => {
       expect(last().state).toMatchObject({ kind: "connecting", waiting: true, hold: { reason: "catching_up" } });
       expect(opens).toBe(1);
       last().onCancel();
+      await until(() => last().state.kind === "list", "Your PCs");
       jest.advanceTimersByTime(30_000);
       await drain();
-      expect(went).toEqual(["/"]);
+      expect(went).toEqual([]);
       expect(opens).toBe(1);
       expect(await store.get(server_id)).toMatchObject({ device_id: "paired", private_key: saved.private_key });
     });
@@ -2509,6 +2513,7 @@ describe("the hosted shell's front page", () => {
     last().onPair();
     await began.promise;
     last().onCancel();
+    await drain();
     const count = rendered.length;
     result.resolve(opened);
     await until(() => closed, "the cancelled transport to close");

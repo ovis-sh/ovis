@@ -81,3 +81,36 @@ test("Back and Forward between the list and the PC goToShell opened draw the pag
   await page.locator('body[data-path="/"]').waitFor({ timeout: 3000 });
   expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe("/#my-pcs");
 }, 20000);
+
+// shell.tsx toFront: Cancel while goToShell's page load is on its way
+test("a page load goToShell began ends where the person goes back to the list, and nothing of it is left behind", async () => {
+  const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  let loads = 0;
+  await page.route("https://fixture.test/**", async (route) => {
+    if (route.request().url().endsWith("/route.js")) return route.fulfill({ contentType: "text/javascript", body: js });
+    if (++loads > 1) { asked.resolve(); await answer.promise; }
+    return route.fulfill({ contentType: "text/html", body: `<script type="module">
+        import {goToShell, issueLaunch, returnToList, shellRoute} from '/route.js';
+        let pending = {};
+        const store = { update: async (_key, change) => { pending = change(pending); } };
+        window.leave = async () => { await issueLaunch(store, { launchedPc: 'pc' }); goToShell('/s/pc/', false); };
+        window.back = async () => { window.stop(); returnToList(store); await 0; return { pending, route: shellRoute() }; };
+        document.body.dataset.path = location.pathname;
+      </script>` }).catch(() => {});
+  });
+  await page.goto("https://fixture.test/");
+  await page.locator('body[data-path="/"]').waitFor({ timeout: 3000 });
+  // from inside the page: Playwright's own calls wait for a page load that is on its way
+  const back = page.evaluate(async () => {
+    const at = window as unknown as { leave(): Promise<void>; back(): Promise<unknown> };
+    await at.leave();
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    return await at.back();
+  });
+  await asked.promise;
+  expect(await back).toEqual({ pending: {}, route: { visited: true } });
+  answer.resolve();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => [location.pathname, document.body.dataset["path"], typeof (window as { leave?: unknown }).leave])).toEqual(["/", "/", "function"]);
+  expect(loads).toBe(2);
+}, 15000);

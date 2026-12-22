@@ -26,7 +26,7 @@ const HOLD_RETRY_MAX_MS = 30_000;
  * what is forgotten or kept, and the failure screen. Over the shell's ports (ShellPorts).
  */
 export function createShellFailure(p: ShellPorts) {
-  const { navigate } = p;
+  const { replace } = p;
   const accountOpenAgain = async (attempt: Attempt, tries: number): Promise<void> => {
     // the attempt begins with this read, not with the open after it (NetworkRetry)
     p.began();
@@ -180,10 +180,12 @@ export function createShellFailure(p: ShellPorts) {
     const mismatch = error instanceof ServerIdentityChangedError && error.saved !== undefined && error.offered !== undefined
       ? keyMismatch(attempt.offer.server_id, [{ key: error.saved, from: "saved" }, { key: error.offered, from: "link" }]) : null;
     if (p.launchedHere && attempt.paired && attempt.fresh !== true && p.app === null && failure === "pc-offline" && error instanceof RelayPcOfflineError && refused === undefined && !p.launchStays() && p.entries === 0) {
-      if (await issueLaunch(p.decisions, { resume: true }, () => p.last === attempt && p.entries === 0 && !p.launchStays())) {
-        p.cancelAttempt(); p.left = true; keepLaunchTried([...launchTried(), attempt.offer.server_id]); navigate("/"); return;
-      }
+      const goesOn = await issueLaunch(p.decisions, { resume: true }, () => p.last === attempt && p.entries === 0 && !p.launchStays());
       if (p.last !== attempt) return;
+      if (goesOn) {
+        // in place of this page: Back to a PC that is off would only connect to it again
+        p.cancelAttempt(); p.left = true; keepLaunchTried([...launchTried(), attempt.offer.server_id]); replace("/"); return;
+      }
     }
     const finalFailure = (refused === undefined ? null : refusalOf(refused)) ?? failure;
     if (finalFailure === "relay-unreachable" && attempt.paired && !attempt.fresh) {

@@ -25,6 +25,7 @@ import android.widget.TextView;
 import android.webkit.CookieManager;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
+import android.webkit.ValueCallback;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -213,6 +214,13 @@ public class MainActivity extends BridgeActivity {
             // a press while the step back an earlier press took is still landing is that same press (BackRacesTest): a
             // second step would pass the page meant, or, landing on a first page still loading, leave the app
             if (stepAt >= 0 && (now - stepAt < STEP_COALESCE_MS || (!stepLanded && now - stepAt < STEP_WAIT_MS))) return;
+            if (PCStore.sameOrigin(view.getUrl(), BuildConfig.APP_ORIGIN)) askBack(view, () -> step(view));
+            else step(view);
+        }
+
+        /** Back once the page had nothing of its own for it (askBack). */
+        private void step(WebView view) {
+            long now = SystemClock.uptimeMillis();
             // a press while the page goes elsewhere (Add a PC opening) and before that has an entry: stays on the page,
             // whose entry is often the first, with nothing behind it that would keep Back in the app. Only once a page
             // is on screen: a freshly launched page still leaves the app on Back
@@ -260,6 +268,34 @@ public class MainActivity extends BridgeActivity {
             setEnabled(true);
         }
     };
+
+    /**
+     * The hosted shell's own Back, said before any other (apps/web/src/lib/nativeApp.ts, APP_BACK_EVENT): while it tries
+     * to reach a PC it goes to Your PCs, which no entry of the history holds. "true" where it took the press.
+     */
+    private static final String BACK_SCRIPT = "!window.dispatchEvent(new Event('ovis-back',{cancelable:true}))";
+    /** How long Back waits for the page's word: a page too busy to say it cannot hold Back. */
+    private static final long BACK_ANSWER_MS = 300;
+    /** Whether a press waits for the page's word: another one until then is that same press. */
+    private boolean askingBack;
+
+    private void askBack(WebView view, Runnable otherwise) {
+        if (askingBack) return;
+        askingBack = true;
+        ValueCallback<String> answer = new ValueCallback<String>() {
+            private boolean done;
+
+            @Override
+            public void onReceiveValue(String taken) {
+                if (done) return;
+                done = true;
+                askingBack = false;
+                if (!"true".equals(taken) && !leaving && !isDestroyed()) otherwise.run();
+            }
+        };
+        view.evaluateJavascript(BACK_SCRIPT, answer);
+        view.postDelayed(() -> answer.onReceiveValue(null), BACK_ANSWER_MS);
+    }
 
     /** Presses this soon after a step back are that step's, whether or not it has landed yet. */
     private static final long STEP_COALESCE_MS = 300;
