@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { bunFloor } from "../packages/protocol/bun-requirement.ts";
 import { HC_UPDATE_FIRST, HC_UPDATE_REQUIRED, MIN_HC_VERSION } from "../packages/protocol/hc-version.ts";
 import { bunAsset, BUNS, bunSum, download, exitCode, FIRST_FLOOR, NoAnswer, npmUnreachable, refusalsDue, run, TimedOut, unanswered, verdictOf } from "./source-upgrade-probe.ts";
-import { relativeImports } from "./source-scan.ts";
+import { parseWorkflow, root } from "./shell-workflow-rules.ts";
+import { outsidePaths } from "./workflow-paths.test-helpers.ts";
 
 const sentence = "Ovis 0.5.19 needs Bun 1.5 or newer; this PC has 1.4.2. Run `bun upgrade` on the PC, then press Update and restart.";
 const ran = "/home/u/.bun/bin/bun --bun run failed: $ bun scripts/typecheck.ts\n";
@@ -143,28 +144,31 @@ describe("a command the probe runs", () => {
     expect(performance.now() - since).toBeLessThan(15_000);
   });
 
-  it("gives its output, or its last words with the code it ended with", async () => {
+  it("gives its output, or the last words of both its streams with the code it ended with", async () => {
     expect(await run(["sh", "-c", "echo a; echo b >&2"])).toBe("a");
     await expect(run(["sh", "-c", "echo why >&2; exit 4"])).rejects.toThrow("exited with 4: why");
+    // a failure of its own on one stream is not hidden by npm's on the other
+    const both = await run(["sh", "-c", "echo 'error: postinstall script exited with 1'; echo 'error: ConnectionRefused downloading tarball ms@2.0.0' >&2; exit 1"]).catch((error: unknown) => error);
+    expect((both as Error).message).toEndWith("exited with 1: error: ConnectionRefused downloading tarball ms@2.0.0\nerror: postinstall script exited with 1");
+    expect(unanswered((both as Error).message)).toBe(false);
     await expect(run(["/nowhere/at-all"])).rejects.toThrow("ENOENT");
   });
 });
 
-describe("the pull requests that run the probe", () => {
-  const root = join(import.meta.dir, "..");
+describe("the pull requests that run the probes", () => {
   // imported, and yet nothing an update does depends on them
   const LEFT_OUT: Record<string, string> = {
-    "packages/protocol/protocol.ts": "the type check step reads the default port in it",
+    "apps/host/herdr/client.ts": "where herdr's socket is: the probes run without herdr",
+    "packages/protocol/protocol.ts": "the default port alone: the probes name one",
     "scripts/no-heavy-here.ts": "keeps the probe off a maintainer's own PC",
     "scripts/pc-row-convention.ts": "a check of the source that an update leaves out",
+    "scripts/pty-sidecar.ts": "which file the PTY host is: an install goes on without one",
     "scripts/test-hc.ts": "stops the probe's own cores, with --hc",
   };
 
-  it("are the ones that change a file which the probe, or what the old updater runs of the new version, imports", () => {
-    const { on } = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/upgrade-probe.yml"), "utf8")) as { on: { pull_request: { paths: string[] } } };
-    const paths = on.pull_request.paths.map((pattern) => new Bun.Glob(pattern));
-    const runs = ["scripts/source-upgrade-probe.ts", "scripts/typecheck.ts", "scripts/bun-floor.ts"];
-    const files = new Set([...runs, ...runs.flatMap((file) => relativeImports(file, readFileSync(join(root, file), "utf8")).map(({ target }) => target))]);
-    expect([...files].filter((file) => !paths.some((path) => path.match(file))).sort()).toEqual(Object.keys(LEFT_OUT));
+  it("are the ones that change a file which a probe, what the old updater runs of the new version, or its start imports", () => {
+    const runs = ["scripts/source-upgrade-probe.ts", "scripts/upgrade-probe.ts", "scripts/server-install.ts", "scripts/typecheck.ts", "scripts/bun-floor.ts",
+      "apps/host/managed.ts", "apps/host/launch-plan.ts", "apps/host/supervisor.ts"];
+    expect(outsidePaths(parseWorkflow(join(root, ".github/workflows/upgrade-probe.yml")), runs)).toEqual(Object.keys(LEFT_OUT));
   });
 });

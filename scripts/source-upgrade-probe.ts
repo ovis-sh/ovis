@@ -12,7 +12,7 @@
  *
  *   INSTALLED  the old updater switched to the candidate, and the candidate's server and page answer
  *   TOLD       the candidate does not run on this PC: the app says so in its one sentence, and the old version still serves
- *   NO ANSWER  GitHub or npm did not answer in time: nothing is known about the update, so run it again
+ *   NO ANSWER  GitHub or npm did not answer, or the update's install hung: nothing is known about the update, so run it again
  *   NOT RUN    the probe itself could not run
  *   FAILED     anything else, with the text the app shows
  *
@@ -75,7 +75,7 @@ export const BUNS: Readonly<Record<string, Readonly<Record<string, string>>>> = 
   },
 };
 const TOKEN = "source-upgrade-probe";
-/** half of the CI job's own limit, which upgrade-probe.ts shares: a run that hangs still ends with what it was doing */
+/** a third of the CI jobs' own limit, which upgrade-probe.ts shares: a run that hangs still ends with what it was doing */
 const BUDGET_S = 600;
 const DOWNLOAD_S = 90;
 /** for a step that fetches packages: it takes seconds when npm answers */
@@ -86,7 +86,7 @@ const within = (seconds: number): number => Math.max(1, Math.min(seconds * 1000,
 const root = resolve(import.meta.dir, "..");
 export type Verdict = "INSTALLED" | "TOLD" | "FAILED" | "NO ANSWER" | "NOT RUN";
 
-/** GitHub or npm did not answer: nothing is known about the update. */
+/** GitHub or npm did not answer, or an install hung: nothing is known about the update. */
 export class NoAnswer extends Error {}
 
 export const exitCode = (verdicts: readonly Verdict[]): number =>
@@ -142,7 +142,7 @@ export function bunSum(version: string, asset: string): string {
 
 export class TimedOut extends Error {}
 
-/** Its output, or an error with its last lines. One that is not done in time is killed with everything it started. */
+/** Its output, or an error with the last lines of both its streams. One that is not done in time is killed with everything it started. */
 export async function run(argv: string[], { cwd = root, env = process.env, seconds = 60 }: { cwd?: string; env?: Record<string, string | undefined>; seconds?: number } = {}): Promise<string> {
   const limit = within(seconds);
   const child = spawn(argv[0]!, argv.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -152,7 +152,7 @@ export async function run(argv: string[], { cwd = root, env = process.env, secon
   const timer = setTimeout(() => { late = true; try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } }, limit);
   try {
     const code = await new Promise<number | null>((done, fail) => { child.once("error", fail).once("close", done); });
-    const said = err.trim().slice(-4000) || out.trim().slice(-4000);
+    const said = [err, out].map((text) => text.trim().slice(-4000)).filter(Boolean).join("\n");
     if (late) throw new TimedOut(`${argv.join(" ")} was not done within ${limit / 1000} s${said === "" ? "" : `: ${said}`}`);
     if (code !== 0) throw new Error(`${argv.join(" ")} exited with ${code}: ${said}`);
     return out.trim();
@@ -161,13 +161,13 @@ export async function run(argv: string[], { cwd = root, env = process.env, secon
 const git = (...args: string[]) => run(["git", ...args]);
 
 /**
- * `run` for a command that fetches packages: npm or crates.io not answering is not its failure. One that fails runs once
- * more, since a transfer that broke may read as anything (Bun 1.4.0: `Fail extracting tarball`).
+ * `run` for a command of the probe's own that fetches packages: npm not answering is not its failure. One that fails runs
+ * once more, since a transfer that broke may read as anything (Bun 1.4.0: `Fail extracting tarball`).
  */
 async function fetching(argv: string[], options: { cwd: string; env: Record<string, string | undefined> }): Promise<void> {
   const attempt = () => run(argv, { ...options, seconds: PACKAGES_S });
   try { await attempt().catch((error: unknown) => { if (error instanceof TimedOut) throw error; return attempt(); }); }
-  catch (error) { throw error instanceof TimedOut || unanswered((error as Error).message) ? new NoAnswer((error as Error).message) : error; }
+  catch (error) { throw unanswered((error as Error).message) ? new NoAnswer((error as Error).message) : error; }
 }
 
 export async function download(url: string, seconds = DOWNLOAD_S, pauseMs?: number): Promise<Uint8Array> {
@@ -314,8 +314,7 @@ async function probe(bunVersion: string, plan: Plan): Promise<{ verdict: Verdict
       const now = await status();
       if (now?.step && now.step !== step) { say(`  ${((Date.now() - since) / 1000).toFixed(0)} s: ${step = now.step}`); fetchingSince = Date.now(); }
       if (step === "dependencies" && now?.phase !== "error" && Date.now() - fetchingSince > within(PACKAGES_S)) {
-        const late = `the update's bun install was not done after ${Math.round((Date.now() - fetchingSince) / 1000)} s`;
-        throw await npmAnswers() ? new Error(`${late}, and npm answers`) : new NoAnswer(late);
+        throw new NoAnswer(`the install did not end in ${Math.round((Date.now() - fetchingSince) / 1000)} s; run it again; if it hangs twice, the update itself is the cause`);
       }
       if (now?.phase === "error" && now.error) return now;
       return now?.current_revision === candidate.revision && now.phase === "idle" ? now : null;
@@ -350,8 +349,6 @@ async function probe(bunVersion: string, plan: Plan): Promise<{ verdict: Verdict
     if (core !== null) await stopTestCores(core.bin, [{ env: core.env, pids }]);
   }
 }
-
-const npmAnswers = (): Promise<boolean> => fetch("https://registry.npmjs.org/-/ping", { signal: AbortSignal.timeout(10_000) }).then((response) => response.ok, () => false);
 
 const notRun = (error: unknown): Verdict => (error instanceof NoAnswer ? "NO ANSWER" : "NOT RUN");
 /** npm not answering is a line for every package */
@@ -389,7 +386,7 @@ async function main(argv: string[]): Promise<number> {
       catch (error) { return { bun, verdict: notRun(error), said: firstLines(error) }; }
     }));
     for (const { bun, verdict, said } of results) console.log(`${verdict}  Bun ${bun}: ${said}`);
-    if (results.some(({ verdict }) => verdict === "NO ANSWER")) console.log("NO ANSWER: GitHub or npm did not answer, which says nothing about the update. Run it again.");
+    if (results.some(({ verdict }) => verdict === "NO ANSWER")) console.log("NO ANSWER: nothing is known about the update yet. Run it again.");
     return exitCode(results.map(({ verdict }) => verdict));
   } finally {
     rmSync(work, { recursive: true, force: true });
