@@ -138,6 +138,8 @@ recover any settings you changed.
 
 On Windows, Ovis cannot confirm which conversation a local Codex terminal shows, so
 `sessions.list()` gives it no target. Its row has `targetRefusal.code` `platform_unsupported`.
+An Antigravity terminal on Windows has the same code: Chat can read its conversation there, but
+Ovis cannot confirm where a message would go.
 On Linux and macOS the code is `codex_target_off` on herdr-core without
 [`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell), and `codex_first_prompt` on Herdr until Codex has had its
 first prompt with Herdr's Codex integration installed.
@@ -304,6 +306,20 @@ const latest = await pc.tasks.wait(task.id, { waitMs: 60000 })
 console.log(latest.state, latest.report)
 ```
 
+In a shell, one command waits for any number of tasks:
+
+```sh
+ovis sdk follow TASK_ID ANOTHER_TASK_ID
+```
+
+It returns when one of them reports, ends, or shows a prompt it has not named yet, with one short text per task and the
+next step. It has no time limit unless you pass `--timeout <seconds>`. It keeps nothing, so a run that was cut off is only run
+again. The command it prints for the next wait has a mark on each ID that was told (`ID:mark`), so a prompt that is still
+open does not end the next wait at once. A plain ID is always told again, never missed.
+
+While Ovis restarts the command goes on trying for two minutes, or for its `--timeout`. Then it says that Ovis restarted, and the next run follows
+those workers by their panes: until a report, a prompt, a rest without a report, or an agent that is gone.
+
 Keep the key before starting. If the reply is lost, submit the identical request with the same
 key to the same host using the same identity. A different request with that key is refused.
 `tasks.list()` and `tasks.read(id)` recover past tasks. Both the source pane and the new tab run on
@@ -374,10 +390,20 @@ A task can end without a report. Its `reason` says what the host saw:
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
 | `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
+| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. |
 | `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
 None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
 is unknown. A worker can still report after its turn ended, which clears the reason.
+
+The host looks whether a worker's process still runs each time its pane is not at work, and every ten seconds from then on.
+Once that process has ended, the person has 30 seconds to start the agent again in that tab. The same conversation in a new
+process keeps the task. It then waits at its prompt, which ends nothing: the task goes on with the next turn there, or reads
+`task_turn_unknown` after ten minutes without one. The report of a new process can be refused (`task_target_changed`): its
+result is then in its reply. For Antigravity the host cannot tell which conversation a new process shows. One started there
+is not called gone, but its turns do not end the task: it reads `task_turn_unknown` ten minutes after the old process ended,
+or at the end of a turn that runs longer. A worker on another PC, or one whose process the host cannot read, is never called
+gone.
 
 The report can say `completed`, `blocked` or `failed`. It accompanies the turn state, even
 when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks the
@@ -639,7 +665,8 @@ The task's `state` follows that send's own task receipt: `sent`, `accepted`, `wo
 `cancelled`, `released` or `unknown`. Codex names its turn, so its task ends as the turn does. Claude Code, Pi and Antigravity
 name none: their task follows the pane's status, and ends `unknown` when that turn is over. Read the target's
 conversation for the result. `waiting` means the target asks its person something. A task left without a change
-ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks.
+ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks, and so does
+an agent whose process ended in its open pane and was not started again within 30 seconds.
 
 Only Codex, Claude Code, Antigravity and Pi take a task: their plain Chat text can be bound to one conversation. Any other pane
 (OpenCode or a shell), or one with no confirmed conversation, is refused before anything is sent
@@ -656,8 +683,8 @@ text in the target's input box: the task then ends `unknown`.
 A delegated task restricts no input to either pane: a person, another agent or a script may still type, answer or
 send there. Only the delegator's pane (`by`) or a person's page may cancel a task (`delegation_not_delegator`); the
 SDK names itself to the host with the `x-ovis-client` header, and `from` and `by` are panes the caller names
-itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat show the task as a card with
-Cancel until it is over. A task is made and cancelled only on the PC both panes run on: a machine-scoped client
+itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat list the task, with
+Cancel until it is over, once the person turned on **Settings → Chat → Show delegated tasks** (off by default). A task is made and cancelled only on the PC both panes run on: a machine-scoped client
 (`createNativeClient(..., machineId)`) reads another PC's tasks, and its delegate and cancel are refused
 (`delegation_remote_unsupported`), also when another PC passes them on. Right before a task is recorded or cancelled
 the host checks the caller's access again (a device revoked or made watch only meanwhile changes nothing:

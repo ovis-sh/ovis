@@ -33,6 +33,8 @@ export { ADMISSION_WAIT_MS, LINK_RETRY_MAX_MS } from "./enrollOwned.ts";
 export { FRESH_KEY_WAIT_MS } from "./accountRefresh.ts";
 
 const DIRECTORY_REFRESH_MS = 60_000;
+/** A read of the account's PCs that got no answer ends as a failed one: a page waits less (ACCOUNT_READ_WAIT_MS), and its Try again asks anew only once this one ended. */
+const DIRECTORY_READ_MS = 20_000;
 /**
  * `consent`: whose account the pairing was confirmed for. `signal`: the pairing in front of the person was cancelled.
  * From then on the enrollment sends nothing more to the PC or the account service and writes nothing: every step
@@ -145,7 +147,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   // property of `state` reads or writes the variable here at the moment the read uses it
   const refreshPorts: RefreshPorts = {
     store: { list: () => store.list() }, enabled: accountService !== null,
-    session: () => account.session(), listPcs: (session) => account.forSignIn(session).listPcs(),
+    session: () => account.session(), listPcs: (session) => account.forSignIn(session).listPcs(AbortSignal.timeout(DIRECTORY_READ_MS)),
     signInKey: () => accountStore.get("signin_key"), accountKey: () => accountStore.key(),
     sendQueuedAdds: (signedIn) => sendQueuedAdds({ service: account, store: accountStore, account: signedIn }),
     view: { active: () => view.active(), outdated: () => view.outdated() }, changed, cancelRegistration,
@@ -723,16 +725,6 @@ export function createAccountController(mount: RelayShellMount, view: {
 
   /** The sign-in stored now, read for nothing but to tell whether it is the one a confirm before a reload named (shell.tsx). */
   const stored = async (): Promise<AccountSession | undefined> => accountService === null ? undefined : await account.session().catch(() => undefined);
-  /**
-   * One-shot, cancellable directory lookup for a saved-PC relay hint: forwards `signal` straight to `listPcs(signal)`
-   * without occupying the controller's `reading` slot so a stalled hint lookup never blocks Retry or refresh.
-   */
-  const lookupDirectory = async (signal: AbortSignal): Promise<readonly DirectoryPc[]> => {
-    if (accountService === null || signal.aborted) return [];
-    const session = await account.session();
-    if (session === undefined || signal.aborted) return [];
-    return account.forSignIn(session).listPcs(signal);
-  };
   /** The providers the account service offers now (`GET /v1/providers`), read once; the build's list when it does not answer. */
   let answer: Promise<{ readonly providers: readonly AccountProvider[]; readonly listed: readonly AccountProvider[] }> | undefined;
   const answered = () => answer ??= accountService === null ? Promise.resolve({ providers, listed: providers })
@@ -742,7 +734,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   const listedNow = (): Promise<readonly AccountProvider[]> => answered().then((said) => said.listed);
   return { dispose, get state() { return accountView; }, get directory() { return directory; },
     get openKey() { return accountView?.kind === "signed-in" && listedFor?.epoch === generation ? listedFor.openKey : null; },
-     get signedInAs() { return accountView?.kind === "signed-in" ? shownFor : undefined; }, /** a tapped ring of the account is answered on this page (account/doorbell.ts) */ get ringing() { return ringing; }, enabled: accountService !== null, providers, offered: offeredNow, listed: listedNow, load, refresh, refreshNow, redraw, reread, lookupDirectory, stored, signIn, signInAgain, signOut, leave, deleteAccount, signOutEverywhere, freshSignIn, prepare, enroll, cancelEnrollment, armRefresh,
+     get signedInAs() { return accountView?.kind === "signed-in" ? shownFor : undefined; }, /** a tapped ring of the account is answered on this page (account/doorbell.ts) */ get ringing() { return ringing; }, enabled: accountService !== null, providers, offered: offeredNow, listed: listedNow, load, refresh, refreshNow, redraw, reread, stored, signIn, signInAgain, signOut, leave, deleteAccount, signOutEverywhere, freshSignIn, prepare, enroll, cancelEnrollment, armRefresh,
     methods: methods.methods, addMethod: (provider: AccountProvider, shown: AccountSession, pc?: string) => methods.addMethod(provider, shown, pc === undefined ? undefined : { pc }), removeMethod: methods.removeMethod, signInAgainForMethod: methods.signInAgain,
     get methodsChange() { return methods.last; } };
 }
