@@ -5,7 +5,7 @@
  * components/HighlightedCode.tsx, components/RepoDiffViewer.tsx, components/RepoChanges.tsx,
  * components/RepoDiff.tsx, lib/repoDiff.ts, lib/diffLineNotes.ts, components/WebPanel.tsx,
  * components/PullRequestPanel.tsx, lib/pullRequest.ts, components/MarkdownOutline.tsx, components/DocPanel.tsx,
- * components/PanelFiles.tsx, lib/usePanelFiles.ts.
+ * components/PanelFiles.tsx, components/PanelListView.tsx, lib/usePanelFiles.ts.
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const FILES_KO: Record<string, string> = {
@@ -30,7 +30,8 @@ export const FILES_KO: Record<string, string> = {
   "No readable file at this path.": "이 경로에 읽을 수 있는 파일이 없습니다.",
   "No file at this path. It may have been moved or deleted.": "이 경로에 파일이 없습니다. 옮겨졌거나 삭제됐을 수 있습니다.",
   "Close {name}": "{name} 닫기",
-  "Close documents": "문서 닫기",
+  "Close all": "모두 닫기",
+  "List options": "목록 옵션",
   "Documents beside {name}": "{name} 옆 문서",
   "Scripts in this page are off.": "이 페이지의 스크립트는 꺼져 있습니다.",
   "Run scripts": "스크립트 실행",

@@ -69,7 +69,9 @@ export function MarkdownOutline({ id, entries, scroller, drawer, toggle, onClose
   useEffect(() => {
     if (!drawer) return;
     const onPointer = (event: PointerEvent): void => {
-      const target = event.target as Node;
+      const target = event.target as Element;
+      // a tab's menu holds the outline's own entry, which opens and closes it
+      if (target.closest("[role=menu]")) return;
       if (!list.current?.contains(target) && !toggle.current?.contains(target)) onClose(false);
     };
     const onKey = (event: KeyboardEvent): void => {

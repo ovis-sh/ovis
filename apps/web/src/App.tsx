@@ -2,7 +2,7 @@ import { RosterContext, useRosterMachines, useRosterOptionalPane } from "./lib/r
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
 import { Activity, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Bell, CircleHelp, FolderOpen, GitPullRequest, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
+import { Bell, CircleHelp, FileDiff, FolderOpen, GitPullRequest, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
 import { authenticate, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
@@ -590,6 +590,17 @@ export function App() {
   const foldPane = isSheetWidth && paneGroup.length > 1;
   const groupItems = openGroupItems(moreGroup?.kind ?? null, isSheetWidth, findGroup, paneGroup);
   useGroupClosedWhenEmpty(moreMenu, groupItems.length === 0);
+  // the Files button opens the pane's own list beside it; where no panel can stand there (a zoomed tab) it opens Files
+  const listPane = listsOn && selectedPane !== null && !paneZoomed(selectedMachineId, selectedPane.pane_id) ? selectedPane : null;
+  const listOpen = listPane !== null && panelLists.of(selectedMachineId, listPane) !== null;
+  const toggleFiles = (): void => {
+    if (listPane !== null) {
+      if (!listOpen) actions.counted?.("files", "button");
+      panelLists.show(selectedMachineId, listPane, listOpen ? null : "files");
+      if (listOpen) requestAnimationFrame(() => focusPaneInput(document, listPane.pane_id));
+    } else { actions.counted?.("files", "button"); revealFiles(); }
+  };
+  const openChanges = (): void => { if (listPane !== null) panelLists.show(selectedMachineId, listPane, "changes"); else revealFiles("changes"); };
   const moreItems = ({ waiting, openNext }: SessionSummary): RowMenuItem[] => [
     // a phone's way to another PC (relay step 1): the hosted app's Add a PC, or the phone app's own screens
     // on a phone only, as the approved flow draws it: a desktop adds a PC from Settings → Devices and PCs
@@ -598,7 +609,8 @@ export function App() {
     { id: "palette", label: t("Search panes and actions"), icon: Search, ...(paletteKeys ? { hint: paletteKeys } : {}), run: () => openPalette() },
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && !wideScreen ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
-    ...(!wideScreen && settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
+    ...(selectedPane && wideScreen ? [{ id: "changes", label: t("Changes"), icon: FileDiff, run: openChanges }] : []),
+    ...(settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
@@ -745,16 +757,6 @@ export function App() {
   }
   if (locked) return <AccessGate reason={lockReason} initialCode={pairCode} consumePairCode={consumePairCode} pairingUnconfirmed={pairingUnconfirmed} onPaired={onPaired} onUnlocked={unlock} />;
 
-  // the folder button opens the pane's own list beside it; where no panel can stand there (a zoomed tab) it opens Files
-  const listPane = listsOn && selectedPane !== null && !paneZoomed(selectedMachineId, selectedPane.pane_id) ? selectedPane : null;
-  const listOpen = listPane !== null && panelLists.of(selectedMachineId, listPane) !== null;
-  const toggleFiles = (): void => {
-    if (listPane !== null) {
-      if (!listOpen) actions.counted?.("files", "button");
-      panelLists.show(selectedMachineId, listPane, listOpen ? null : "files");
-      if (listOpen) requestAnimationFrame(() => focusPaneInput(document, listPane.pane_id));
-    } else { actions.counted?.("files", "button"); revealFiles(); }
-  };
   const filesDialog = filesOpen && selectedPane && (
     <LazyFilesHost viewing={viewing !== null || diffViewing !== null} onClose={() => setFilesOpen(false)} resetKey={`${selectedMachineId}:${selectedPane.pane_id}`}>
       <FilesDialog key={filesTab} first={filesTab} asked={filesAsked} phoneBackOwned pullRequestTab={settings.showPullRequests}
@@ -790,8 +792,7 @@ export function App() {
         toggleMore={toggleMore} closeMore={closeMore} moreGroup={moreGroup} closeMoreGroup={closeMoreGroup} groupItems={groupItems}
         moreItems={moreItems} chatShown={chatShown} preloadFiles={preloadFiles} phoneTabRow={phoneTabRow} workspaceTabCount={workspaceTabCount}
         stripInHeader={stripInHeader} statusBarShown={statusBarShown} showWaiting={showWaiting} moreBase={moreBase}
-        moreCrumbGoal={moreCrumbGoal} filesBeside={listPane !== null ? listOpen : undefined} toggleFiles={toggleFiles} onOpenChanges={listsOn ? () => revealFiles("changes") : undefined}
-        onOpenPullRequests={settings.showPullRequests && selectedMachine?.state === "connected" ? () => setPrOverviewOpen(true) : undefined} />
+        moreCrumbGoal={moreCrumbGoal} filesBeside={listPane !== null ? listOpen : undefined} toggleFiles={toggleFiles} />
 
       <PanePressContext.Provider value={pressPane}>
       <PaneOpenContext.Provider value={onRosterOpen}>
@@ -852,7 +853,7 @@ export function App() {
           setTerminalPeek={setTerminalPeek} endPeek={endPeek} autoSelected={autoSelected} takesKeyboard={takesKeyboard} noPane={noPane} wideScreen={wideScreen} viewPicks={viewPicks} split={split}
           lastKeyAtRef={lastKeyAtRef} paneDragging={paneDragging} paneAreaRef={paneAreaRef} tabDrag={tabDrag} paneControls={paneControls} findRequest={findRequest}
           searchRequest={searchRequest} requestSearch={requestSearch} searchable={searchable} renameRequest={renameRequest} clearRenameRequest={clearRenameRequest}
-          closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openFile} docPanels={filePanelAvailable} docLists={listsOn} fileEditable={fileEditable} setConnected={setConnected}
+          closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openFile} openDiff={openDiff} showPullRequests={settings.showPullRequests} docPanels={filePanelAvailable} docLists={listsOn} fileEditable={fileEditable} setConnected={setConnected}
           setConnectedBefore={setConnectedBefore} paneLost={paneLost} setOutputStopped={setOutputStopped} setReportedBy={setReportedBy}
           handleServerMessage={handleServerMessage} picks={picks} selectPane={selectPane} selectedPane={selectedPane} selectedWorkspace={selectedWorkspace}
           targetHerdr={targetHerdr} selectedTitle={selectedTitle} tabPanelLabel={tabPanelLabel} terminalAttach={terminalAttach} lenses={lenses} view={view}

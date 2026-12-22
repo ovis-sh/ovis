@@ -151,8 +151,10 @@ export async function uiComposerStart(m: UiShared, s: UiSetup, a: UiDesktopPage)
     await page.locator(".header-more-button").click();
     await page.locator('.row-menu [role="menuitem"]').first().waitFor();
     assert.equal(await page.locator('.row-menu [role="menuitem"]', { hasText: "Browse files" }).count(), 0, "Files left the More menu on a computer");
+    assert.equal(await page.locator('.row-menu [role="menuitem"]', { hasText: "Changes" }).count(), 1, "and the pane's changes are in it");
     await page.keyboard.press("Escape");
     await page.locator(".row-menu").waitFor({ state: "detached" });
+    assert.equal(await filesButton.innerText(), "Files", "the button says its name");
     await filesButton.click();
     const files = page.locator(".doc-panel-list-column:not([hidden])");
     await files.waitFor();

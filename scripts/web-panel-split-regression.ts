@@ -15,6 +15,7 @@ import type { Locator, Page } from "playwright-core";
 import { tabCreate } from "../apps/host/herdr/client.ts";
 import { BROWSER_PANELS_PATH, type BrowserPanel, type BrowserPanelList, type BrowserPanelOpened } from "../packages/protocol/browser-panel.ts";
 import type { MachineRoster } from "../packages/protocol/machines.ts";
+import { closeDocuments } from "./doc-panel.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 
 const DEV_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dev server</title></head>
@@ -192,13 +193,13 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
     await second.close();
     console.log("PASS a page opened in one window shows in the other at once");
 
-    // another device: a browser with a storage of its own, while the first still has the page in its layout
+    // another device: a browser with a storage of its own, whose files open in a popup, while the first still has the page in its layout
     const fresh: { changes: string[] } = { changes: [] };
     const watched = (other: Page): Promise<void> => {
       fresh.changes = panelChangesOf(other, live.origin);
       return Promise.resolve();
     };
-    await live.openPage({ width: 1440, height: 900, settings, url, waitForLive: true, timeoutMs: 20_000, checkErrors: "a browser that never showed it", beforeGoto: watched }, async ({ page: other }) => {
+    await live.openPage({ width: 1440, height: 900, settings, storage: { "ovis:file-open": JSON.stringify("popup") }, url, waitForLive: true, timeoutMs: 20_000, checkErrors: "a browser that never showed it", beforeGoto: watched }, async ({ page: other }) => {
       const [panel] = await kept();
       assert.ok(panel);
       await heading(other).waitFor();
@@ -211,8 +212,7 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
       console.log("PASS a browser that never showed the page places it beside its pane from what the server keeps, and asks for nothing");
 
       const gone = answered(other, "DELETE");
-      await docs(other).getByRole("button", { name: "Close documents", exact: true }).click();
-      await docs(other).waitFor({ state: "detached" });
+      await closeDocuments(docs(other));
       assert.equal((await gone).status(), 200);
       assert.deepEqual(await kept(), []);
 
@@ -241,8 +241,7 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
         await heading(other).waitFor();
         await asked;
         const told = answered(other, "DELETE");
-        await docs(other).getByRole("button", { name: "Close documents", exact: true }).click();
-        await docs(other).waitFor({ state: "detached" });
+        await closeDocuments(docs(other));
         await told;
       }
       assert.deepEqual(await kept(), []);

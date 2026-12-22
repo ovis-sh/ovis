@@ -5,7 +5,7 @@
  * components/HighlightedCode.tsx, components/RepoDiffViewer.tsx, components/RepoChanges.tsx,
  * components/RepoDiff.tsx, lib/repoDiff.ts, lib/diffLineNotes.ts, components/WebPanel.tsx,
  * components/PullRequestPanel.tsx, lib/pullRequest.ts, components/MarkdownOutline.tsx, components/DocPanel.tsx,
- * components/PanelFiles.tsx, lib/usePanelFiles.ts.
+ * components/PanelFiles.tsx, components/PanelListView.tsx, lib/usePanelFiles.ts.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const FILES_JA: Record<string, string> = {
@@ -30,7 +30,8 @@ export const FILES_JA: Record<string, string> = {
   "No readable file at this path.": "このパスに読み取り可能なファイルはありません。",
   "No file at this path. It may have been moved or deleted.": "このパスにファイルがありません。移動または削除された可能性があります。",
   "Close {name}": "{name} を閉じる",
-  "Close documents": "ドキュメントを閉じる",
+  "Close all": "すべて閉じる",
+  "List options": "一覧のオプション",
   "Documents beside {name}": "{name} の横のドキュメント",
   "Scripts in this page are off.": "このページのスクリプトはオフです。",
   "Run scripts": "スクリプトを実行",

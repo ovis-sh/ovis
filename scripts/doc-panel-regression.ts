@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { Locator, Page, WebSocketRoute } from "playwright-core";
 import { herdrRpc, paneSplit } from "../apps/host/herdr/client.ts";
 import { waitUntil } from "./browser-page.ts";
+import { runMoreItem } from "./header-more.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 
 process.env["OVIS_MACHINE_EVENTS_WS"] = "0";
@@ -36,12 +37,15 @@ const popup = (page: Page): Locator => page.locator(".modal.file-viewer");
 const stored = (page: Page, key: string): Promise<string | null> => page.evaluate((name) => localStorage.getItem(name), key);
 const back = (page: Page): Promise<void> => page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
 
-/** Files itself, on its Changes: with this setting the folder button opens the pane's own list. */
-async function openFiles(page: Page): Promise<Locator> {
-  await page.locator(".header-changes-button").click();
-  const files = page.getByRole("dialog", { name: "Files", exact: true });
-  await files.waitFor();
-  return files;
+/** The pane's changes in its own list, which the header's menu opens. */
+async function openChange(page: Page, name: string): Promise<void> {
+  await runMoreItem(page, "Changes");
+  await panel(page).locator(".doc-panel-list-column:not([hidden]) .repo-change").filter({ hasText: name }).click();
+}
+/** What is pressed in the menu of the document in front. */
+async function fromMenu(page: Page, name: string): Promise<void> {
+  await panel(page).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
 async function reloaded(page: Page): Promise<void> {
@@ -142,20 +146,17 @@ await withLiveBrowser({
     assert.deepEqual(await tabs(page), ["guide.md", "other.md"], "a file that has a tab comes to the front in it");
     console.log("PASS the next file from the pane, and a link inside a document, each join as a tab, and an open one comes to the front");
 
-    let files = await openFiles(page);
-    await files.getByRole("button", { name: "Browse", exact: true }).click();
-    await files.getByRole("button", { name: "notes.txt", exact: false }).click();
-    await files.waitFor({ state: "detached" });
+    await page.locator(".header-files-button").click();
+    await panel(page).getByRole("treeitem", { name: "notes.txt", exact: true }).click();
     await panel(page).getByText("Plain notes for the release.", { exact: true }).waitFor();
-    assert.deepEqual(await tabs(page), ["guide.md", "other.md", "notes.txt"], "a file opened from Files takes a tab of its own");
-    files = await openFiles(page);
-    await files.locator(".repo-change").filter({ hasText: "app.ts" }).click();
-    await files.waitFor({ state: "detached" });
+    assert.deepEqual(await tabs(page), ["guide.md", "other.md", "notes.txt"], "a file pressed in the list takes a tab of its own");
+    await openChange(page, "app.ts");
     await panel(page).locator(".repo-diff-pane").getByText("step3 = 30", { exact: false }).first().waitFor();
     assert.deepEqual(await tabs(page), ["guide.md", "other.md", "notes.txt", "app.ts"], "a change takes a tab of its own");
+    assert.equal(await panel(page).locator(".doc-panel-list-column:not([hidden])").count(), 0, "and the list goes with it");
     assert.equal(await page.locator(".modal.repo-diff-viewer").count(), 0, "the diff is drawn in the panel, not in a dialog");
     await live.shot(page, "doc-panel-diff-tab.png");
-    console.log("PASS a file opened from Files and a change each take a tab of their own in the same panel");
+    console.log("PASS a file and a change pressed in the list each take a tab of their own in the same panel");
 
     await chatLink(page, "picture").click();
     await panel(page).locator("img.file-viewer-media").waitFor();
@@ -217,7 +218,7 @@ await withLiveBrowser({
     await page.locator('.view-switch .lens-option.is-terminal[aria-pressed="true"]').waitFor();
     await live.shot(page, "doc-panel-beside-terminal.png");
     closes.length = 0;
-    await panel(page).getByRole("button", { name: "Close documents", exact: true }).click();
+    await fromMenu(page, "Close all");
     await panel(page).waitFor({ state: "detached" });
     await page.waitForFunction(({ id, was }) => (document.querySelector(`.pane-frame[data-layout-pane="${id}"]`)?.getBoundingClientRect().width ?? 0) >= was - 1, { id: pane, was: whole.width });
     assert.deepEqual(closes, [], "closing the panel asks the PC to close no pane, tab or workspace and to change no layout");
@@ -252,7 +253,7 @@ await withLiveBrowser({
     console.log("PASS a file moved away while its tab is open says so when the window comes back and after a reload, and reads again once it is back");
 
     rmSync(join(work, "docs", "moved.md"));
-    await panel(page).getByRole("button", { name: "Reload file", exact: true }).click();
+    await fromMenu(page, "Reload file");
     await gone.waitFor();
     assert.equal(await gone.getAttribute("data-failure"), "missing");
     console.log("PASS a deleted file says so on Reload");
@@ -320,17 +321,15 @@ await withLiveBrowser({
       return { overflows: list.scrollWidth > list.clientWidth, frontShown: front.left >= box.left - 1 && front.right <= box.right + 1, at: list.scrollLeft, width: box.width };
     });
     assert.ok(fit.overflows && fit.frontShown && fit.at > 0, `the tabs do not fit, and the one in front is scrolled into view: ${JSON.stringify(fit)}`);
-    assert.equal(await panel(page).locator('.file-viewer-wide[aria-label="Download"]').isVisible(), false, "the toolbar's own Download has no room");
-    await panel(page).getByRole("button", { name: "More", exact: true }).click();
     const download = page.waitForEvent("download");
-    await page.getByRole("menuitem", { name: "Download", exact: true }).click();
-    assert.equal((await download).suggestedFilename(), "guide.md", "and More still downloads the file");
+    await fromMenu(page, "Download");
+    assert.equal((await download).suggestedFilename(), "guide.md", "the file's menu downloads it");
     await row.hover();
     await page.mouse.wheel(0, -600);
     await page.waitForFunction(({ id, was }) => (document.querySelector(`[data-doc-panel="${id}"] [role="tablist"]`)?.scrollLeft ?? was) < was, { id: pane, was: fit.at });
     await panel(page).getByRole("tab").first().click();
     assert.equal(await frontTab(page), "a-rather-long-name-1.md");
-    await panel(page).getByRole("button", { name: "Close documents", exact: true }).click();
+    await fromMenu(page, "Close all");
     await panel(page).waitFor({ state: "detached" });
     console.log("PASS a panel too narrow for its tabs scrolls them with the wheel and keeps the one in front in view, and More holds the file's actions");
   });
@@ -347,7 +346,7 @@ await withLiveBrowser({
   await live.openPage({ width: 1920, height: 900, settings: split, url, waitForLive: true, timeoutMs: 15_000, checkErrors: "the closing pane" }, async ({ page }) => {
     const beside = (id: string): Locator => page.locator(`.doc-panel[data-doc-panel="${id}"]`);
     await chatLink(page, "guide").waitFor();
-    await (await openFiles(page)).locator(".repo-change").filter({ hasText: "app.ts" }).click();
+    await openChange(page, "app.ts");
     await beside(pane).locator(".repo-diff-pane").getByText("step3 = 30", { exact: false }).first().click();
     await beside(pane).getByRole("button", { name: "Add a note", exact: true }).click();
     await beside(pane).getByRole("textbox", { name: "Note", exact: true }).waitFor();
@@ -359,7 +358,8 @@ await withLiveBrowser({
     assert.equal(await note.inputValue(), "why thirty?");
     assert.ok(await beside(second).getByRole("button", { name: "Add to next message", exact: true }).isDisabled(), "it was not written for this pane");
     assert.equal(await page.evaluate(() => document.activeElement?.matches(".repo-diff-line-note-field")), false, "the note takes no focus where nobody pressed for it");
-    await (await openFiles(page)).locator(".repo-change").filter({ hasText: "app.ts" }).click();
+    await runMoreItem(page, "Changes");
+    await beside(second).locator(".doc-panel-list-column:not([hidden]) .repo-change").filter({ hasText: "app.ts" }).click();
     await page.waitForFunction((id) => document.querySelectorAll(`.doc-panel[data-doc-panel="${id}"] [role="tab"]`).length === 2, second);
     await beside(second).locator('[role="tabpanel"]:not([hidden]) .repo-diff-pane').getByText("step3 = 30", { exact: false }).first().waitFor();
     assert.equal(await note.count(), 0, "the same change opened beside the other pane has no note");

@@ -265,8 +265,11 @@ await withViteFixtureBrowser({
   });
 
   await open(1280, 800, { outline: true, pane: true }, async (page) => {
-    const toggle = page.locator(".file-viewer-toolbar").getByRole("button", { name: "Outline", exact: true });
-    await toggle.click();
+    const toggle = async (): Promise<void> => {
+      await page.locator(".file-viewer-toolbar").getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Outline", exact: true }).click();
+    };
+    await toggle();
     await page.locator(".doc-panel .markdown-outline.is-drawer").waitFor();
     await markedAt(page, 0);
     await shot(page, "outline-beside-pane-1280-dark.png");
@@ -275,7 +278,9 @@ await withViteFixtureBrowser({
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Pane input", "the focus stays in the pane");
     assert.equal(await page.locator(".doc-panel .markdown-outline.is-drawer").count(), 1, "the drawer did not take the pane's Escape");
-    console.log("PASS beside a pane: the toolbar's Outline button opens a drawer over the panel; the pane beside it keeps its Escape");
+    await toggle();
+    await page.locator(".doc-panel .markdown-outline").waitFor({ state: "detached" });
+    console.log("PASS beside a pane: Outline in the file's menu opens a drawer over the panel and closes it; the pane beside it keeps its Escape");
   });
   console.log("markdown outline: browser OK");
 });

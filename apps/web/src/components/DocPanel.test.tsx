@@ -123,18 +123,26 @@ describe("a pane's document panel", () => {
     return doc.kind === "web" ? undefined : doc.path;
   };
 
-  it("draws a tab for each document, with a close of its own once there are several", async () => {
+  const options = (): HTMLElement[] => [...page.window.document.querySelectorAll('[role^="menuitem"]')] as unknown as HTMLElement[];
+  /** the menu of what is in front, and what is pressed in it */
+  const choose = async (label: string): Promise<void> => {
+    await act(async () => { page.one<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[aria-label="More"], .doc-panel-head button[aria-label="More"]').click(); });
+    await flush(() => options().some((item) => item.textContent === label));
+    await act(async () => { options().find((item) => item.textContent === label)!.click(); });
+  };
+
+  it("draws a tab for each document, each with a close of its own, and closes them all from the document's menu", async () => {
     await open("docs/a.md");
     await draw();
     expect(tabs()).toEqual(["a.md"]);
-    expect(button("Close a.md")).toBeNull();
-    expect(button("Close documents")).not.toBeNull();
+    expect(button("Close a.md")).not.toBeNull();
 
     await open("docs/b.md");
     expect(tabs()).toEqual(["a.md", "b.md"]);
     await act(async () => { button("Close b.md")!.click(); });
     expect(tabs()).toEqual(["a.md"]);
-    await act(async () => { button("Close documents")!.click(); });
+    await open("docs/c.md");
+    await choose("Close all");
     expect(page.container.querySelector(".doc-panel")).toBeNull();
     expect(docPanels.of("local", P1)).toBeNull();
   });
@@ -166,8 +174,7 @@ describe("a pane's document panel", () => {
       await draw();
       await flush(() => pathOf(0) === `/w/docs/${name}`);
       if (name.endsWith(".html")) await act(async () => { word("Source")!.click(); });
-      await flush(() => button("Edit file") !== null);
-      await act(async () => { button("Edit file")!.click(); });
+      await choose("Edit file");
       await flush(() => field() !== null);
       await act(async () => {
         Object.getOwnPropertyDescriptor(page.window.HTMLTextAreaElement.prototype, "value")!.set!.call(field(), text);
@@ -202,7 +209,7 @@ describe("a pane's document panel", () => {
     it.each(["a.md", "a.html"])("shows the text again when the closed tab of %s is opened again by its short path", async (name) => {
       await typeInto("mine", name);
       expect(word("Page")).toBeUndefined();
-      await act(async () => { button("Close documents")!.click(); });
+      await act(async () => { button(`Close ${name}`)!.click(); });
       await open(`docs/${name}`);
       await flush(() => pathOf(0) === `/w/docs/${name}`);
       await settle();
@@ -215,7 +222,7 @@ describe("a pane's document panel", () => {
     await open("docs/a.md");
     await draw();
     await flush(() => shownBody().includes("Body of a.md.") && pathOf(0) === "/w/docs/a.md");
-    await act(async () => { button("Reload file")!.click(); });
+    await choose("Reload file");
     await flush(() => stats.length === 2);
     expect(stats).toEqual(["docs/a.md", "/w/docs/a.md"]);
   });
@@ -302,7 +309,7 @@ describe("a pane's document panel", () => {
     await settle();
     expect(tabs()).toEqual(["logo.png"]);
     expect(diffs).toBe(1);
-    await act(async () => { button("Refresh changes")!.click(); });
+    await choose("Refresh changes");
     await flush(() => diffs === 2);
   });
 
@@ -347,14 +354,13 @@ describe("a pane's document panel", () => {
     await draw();
     await flush(() => shownBody().includes("Body of a.md."));
     expect(pages).toEqual([]);
-    expect(button("Reload page")).toBeNull();
+    expect(page.container.querySelector('.doc-panel-head button[aria-label="More"]')).toBeNull();
 
     await act(async () => { page.container.querySelectorAll<HTMLElement>('[role="tab"]')[0]!.click(); });
     expect(pages).toEqual([PAGE]);
-    expect(button("Reload file")).toBeNull();
     const reloads = () => page.one<HTMLElement>("button.page-probe").dataset["reloads"];
     expect(reloads()).toBe("0");
-    await act(async () => { button("Reload page")!.click(); });
+    await choose("Reload page");
     expect(reloads()).toBe("1");
     expect(stats).toEqual(["docs/a.md"]);
   });

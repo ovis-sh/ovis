@@ -91,7 +91,8 @@ await withLiveBrowser({ tempPrefix: "ovis-panel-media-" }, async (live) => {
     await pdf.waitForFunction(() => (document.querySelector("pdf-viewer") as unknown as PdfViewer | null)?.loadState_ === "success");
     await pdf.evaluate(() => { (document.querySelector("pdf-viewer") as unknown as PdfViewer).viewport.goToPage(3); });
     const pdfPage = (): Promise<number> => pdf.evaluate(() => (document.querySelector("pdf-viewer") as unknown as PdfViewer).viewport.getMostVisiblePage());
-    assert.equal(await pdfPage(), 3);
+    // the viewer still settles its own zoom and scroll for a moment
+    await waitUntil(async () => await pdfPage() === 3, "the PDF is at the page it was sent to");
     await live.shot(page, "panel-media-pdf.png");
     await typed(page, "after-the-pdf");
     await tab(page, "shot.png").click();

@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "../apps/host/index.ts";
 import { workspaceCreate, herdrRpc } from "../apps/host/herdr/client.ts";
 import { openSettingsPage } from "./settings-page.ts";
+import { closeDocuments } from "./doc-panel.ts";
 import { drawsNoDroplet } from "./draws-no-droplet.ts";
 import { sheetEntryLeft, sheetsSettled } from "./sheets-settled.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -84,10 +85,7 @@ export async function fileViewerReader(m: FileViewerShared) {
   const textPopup = page.getByRole("dialog", { name: "notes.txt", exact: true });
   /** the panel of the pane in front, and what closes it */
   const panel = page.locator(".doc-panel:not(.is-hidden)");
-  const closePanel = async (): Promise<void> => {
-    await panel.getByRole("button", { name: "Close documents", exact: true }).click();
-    await panel.waitFor({ state: "detached" });
-  };
+  const closePanel = (): Promise<void> => closeDocuments(panel);
   /** Settings > Chat > Open files, read on a load; `null` leaves the default */
   const setFileOpen = async (fileOpen: "popup" | null): Promise<void> => {
     await page.evaluate((fileOpen) => {

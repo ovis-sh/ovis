@@ -10,6 +10,7 @@ import type { Page, WebSocketRoute } from "playwright-core";
 import { tabCreate } from "../apps/host/herdr/client.ts";
 import { BROWSER_PANELS_PATH, type BrowserPanel, type BrowserPanelList, type BrowserPanelOpened } from "../packages/protocol/browser-panel.ts";
 import type { MachineRoster } from "../packages/protocol/machines.ts";
+import { closeDocuments } from "./doc-panel.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 
 const DEV_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dev server</title></head>
@@ -146,8 +147,7 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-kept-" }, async (live) => {
     console.log("PASS a window opened anew shows the panel its tab already has");
 
     const closed = answered(page, "DELETE");
-    await docs(page).getByRole("button", { name: "Close documents", exact: true }).click();
-    await docs(page).waitFor({ state: "detached" });
+    await closeDocuments(docs(page));
     assert.equal((await closed).status(), 200);
     assert.deepEqual(await kept(), [], "its last owner closed it: the server keeps nothing");
     assert.deepEqual(await ask("GET", `${BROWSER_PANELS_PATH}/${closedId}`), { status: 404, code: "browser_panel_closed" });
@@ -163,8 +163,7 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-kept-" }, async (live) => {
       await heading(page).waitFor();
       await opened;
       const ended = answered(page, "DELETE");
-      await docs(page).getByRole("button", { name: "Close documents", exact: true }).click();
-      await docs(page).waitFor({ state: "detached" });
+      await closeDocuments(docs(page));
       await ended;
     }
     assert.deepEqual(await kept(), []);

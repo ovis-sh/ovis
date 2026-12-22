@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Braces, Check, CircleStop, Code, Copy, Download, Ellipsis, ExternalLink as ExternalLinkIcon, FileLock, FileX, Link2, PanelRight, Pencil, TableOfContents, TriangleAlert, X } from "lucide-react";
+import { Braces, Check, CircleStop, Code, Copy, Download, Ellipsis, ExternalLink as ExternalLinkIcon, FileLock, FileX, Link2, PanelRight, Pencil, RotateCw, TableOfContents, TriangleAlert, X } from "lucide-react";
 
 import "./FileViewer.css";
 import { segmentedClasses } from "./ui/segmented.ts";
@@ -16,7 +16,7 @@ import { MarkdownImageContext } from "./Markdown.tsx";
 import { MarkdownOutline, OUTLINE_COLUMN_MIN_PX } from "./MarkdownOutline.tsx";
 import { Button } from "./ui/Button.tsx";
 import { UiDialog } from "./ui/Dialog.tsx";
-import { renderMenuButton, UiMenu, UiMenuTrigger } from "./ui/Menu.tsx";
+import { renderMenuButton, UiMenu, UiMenuSeparator, UiMenuTrigger } from "./ui/Menu.tsx";
 import { cn } from "./ui/cn.ts";
 
 import type { FileInfo } from "../../../../packages/protocol/protocol.ts";
@@ -102,6 +102,9 @@ export interface FileViewerProps {
   onFailure?: (failure: FileFailure) => void;
   /** a new value reads the file again */
   revision?: number;
+  /** a tab's More menu reads its file again, and closes every tab of its panel */
+  onReload?: (() => void) | undefined;
+  onCloseAll?: (() => void) | undefined;
   /** what was found, and the path it was asked for by: the one chosen where several files have the name */
   onKind?: (kind: ViewedKind, path: string) => void;
   /** moves a popup's file beside its pane, where it can stand there */
@@ -164,7 +167,7 @@ function CopyLinkButton({ href, menuItem = false, className, onDone }: { href: s
     onDone?.();
   };
   return menuItem
-    ? <Menu.Item render={renderMenuButton} nativeButton closeOnClick={false} className={MORE_ITEM_CLASS} onClick={() => void copy()}><Link2 aria-hidden="true" />{label}</Menu.Item>
+    ? <Menu.Item render={renderMenuButton} nativeButton closeOnClick={false} className={className} onClick={() => void copy()}><Link2 aria-hidden="true" />{label}</Menu.Item>
     : <button type="button" className={className} aria-label={label} title={label} onClick={() => void copy()}>
       {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
     </button>;
@@ -193,7 +196,7 @@ function selectSource(element: HTMLElement): void {
 
 const failedSave = (error: unknown) => error instanceof FileSaveTooLargeError ? "too-large" : "failed";
 
-export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActive = true, page = false, pane = false, onLocated, onFailure, revision = 0, onKind, onShowBeside, editable = false }: FileViewerProps) {
+export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActive = true, page = false, pane = false, onLocated, onFailure, revision = 0, onReload, onCloseAll, onKind, onShowBeside, editable = false }: FileViewerProps) {
   const t = useT();
   const editTextFiles = useSettingsSelector((settings) => settings.editTextFiles);
   const [editing, setEditing] = useState(false);
@@ -377,10 +380,12 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   // mounts too late to count its arrow keys from it: both are the menu's own here.
   const focusMorePopup = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
-    node.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    node.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true });
   }, []);
+  // what a tab's menu opened takes the keyboard itself (the editor, the outline as a drawer), and the menu's button does not get it back
+  const menuLeft = useRef(false);
   const moveInMore = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')];
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')];
     if (items.length === 0) return;
     const at = items.indexOf(document.activeElement as HTMLElement);
     const to = event.key === "ArrowDown" ? (at + 1) % items.length
@@ -483,8 +488,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       if (result === "saved" || result === "failed" || result === "too-large") note(result);
     });
   };
+  const moreItemClass = pane ? cn(MORE_ITEM_CLASS, "min-h-[var(--control-h)] pointer-coarse:min-h-[var(--touch-target)]") : MORE_ITEM_CLASS;
   const actionClass = pane ? ACTION_PANE_CLASS : ACTION_MODAL_CLASS;
-  const wideActionClass = cn(actionClass, "file-viewer-wide", pane ? "[@container_file-panel_(max-width:480px)]:hidden" : "[@media(max-width:600px)]:hidden");
+  const wideActionClass = cn(actionClass, "file-viewer-wide [@media(max-width:600px)]:hidden");
   const noteClass = cn(NOTE_BASE_CLASS, pane && "px-[var(--space-3)]");
   const noteHintClass = cn(NOTE_HINT_BASE_CLASS, pane && "px-[var(--space-3)]");
   const shownSaveNote = saveNote !== null && saveNote.path === savePath ? saveNote.state : null;
@@ -517,7 +523,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     setOutlineChoice(null);
     if (refocus) outlineToggle.current?.focus();
   }, []);
-  const outlineButton = outlined && <button ref={outlineToggle} type="button" className={cn(actionClass, "file-viewer-outline-toggle aria-expanded:bg-hover aria-expanded:text-accent")} aria-expanded={outlineShown} aria-controls={outlineShown ? outlineId : undefined} aria-label={t("Outline")} title={t("Outline")} onClick={() => setOutlineChoice(!outlineShown)}>
+  const outlineButton = !pane && outlined && <button ref={outlineToggle} type="button" className={cn(actionClass, "file-viewer-outline-toggle aria-expanded:bg-hover aria-expanded:text-accent")} aria-expanded={outlineShown} aria-controls={outlineShown ? outlineId : undefined} aria-label={t("Outline")} title={t("Outline")} onClick={() => setOutlineChoice(!outlineShown)}>
     <TableOfContents aria-hidden="true" />
   </button>;
   /** The wrapper is always there (`display: contents` without an outline), so the body is never remounted, its focus and scroll kept, as an outline comes and goes. */
@@ -690,7 +696,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const newTabHref = relay ? previewUrl : htmlPage && !source ? pageUrl : markdown ? previewUrl : url;
   const newTabSrc = useResourceUrl(newTabHref);
   const rawSrc = relay ? readerHref(machineId, `${shownPath}#L1`) : urlSrc;
-  const fileActions = <>
+  const editButton = canEdit && !editing;
+  // a tab's bar keeps Copy and one menu; a popup and the reader have room for each action and put them in More on a narrow screen
+  const wideActions = !pane && <>
     {!page && onShowBeside && <button type="button" className={actionClass} aria-label={t("Show beside the pane")} title={t("Show beside the pane")} onClick={onShowBeside}><PanelRight aria-hidden="true" /></button>}
     {/* in the installed app's window a new tab would be another app window: Copy link takes their place */}
     {!page && !appWindow && <ExternalLink kind="ovis" referrer className={wideActionClass} href={newTabSrc ?? undefined} aria-label={t("Open in a new tab")} title={t("Open in a new tab")}><ExternalLinkIcon aria-hidden="true" /></ExternalLink>}
@@ -699,9 +707,12 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     {savedHere
       ? <button type="button" className={wideActionClass} onClick={saveHere} disabled={info === null || saveWaits} aria-label={t("Download")} title={t("Download")}><Download aria-hidden="true" /></button>
       : <a className={wideActionClass} href={downloadHref ?? undefined} download={info?.name ?? true} aria-label={t("Download")} title={t("Download")}><Download aria-hidden="true" /></a>}
-    {canEdit && !editing && <button type="button" className={actionClass} aria-label={t("Edit file")} title={t("Edit file")} onClick={() => setEditing(true)}><Pencil aria-hidden="true" /></button>}
+    {editButton && <button type="button" className={actionClass} aria-label={t("Edit file")} title={t("Edit file")} onClick={() => setEditing(true)}><Pencil aria-hidden="true" /></button>}
+  </>;
+  const fileActions = <>
+    {wideActions}
     {copyable && !editing && <CopyFileButton text={loaded.text} sourceRef={sourceRef} onShowSource={showSourceToSelect} className={actionClass} />}
-    <div className={cn("file-viewer-more hidden relative", pane ? "[@container_file-panel_(max-width:480px)]:block" : "[@media(max-width:600px)]:block")} ref={moreRef}>
+    <div className={cn("file-viewer-more relative", !pane && "hidden [@media(max-width:600px)]:block")} ref={moreRef}>
       <UiMenu
         open={moreOpen}
         onOpenChange={(next, details) => {
@@ -712,10 +723,11 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
           setMoreOpen(next);
         }}
       >
-        <UiMenuTrigger className={actionClass} aria-label={t("More")} title={t("More")}>
+        <UiMenuTrigger ref={pane ? outlineToggle : undefined} className={cn(actionClass, "aria-expanded:bg-hover aria-expanded:text-text-strong")} aria-label={t("More")} title={t("More")}>
           <Ellipsis aria-hidden="true" />
         </UiMenuTrigger>
-        <Menu.Portal container={moreRef}>
+        {/* a dialog keeps its menu inside its own focus; a panel would cut one at its edge */}
+        <Menu.Portal container={pane ? undefined : moreRef}>
           <Menu.Positioner
             side="bottom"
             align="end"
@@ -725,31 +737,39 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
           >
             <Menu.Popup
               ref={focusMorePopup}
+              finalFocus={() => { const left = menuLeft.current; menuLeft.current = false; return !left; }}
               onKeyDownCapture={moveInMore}
               className="file-viewer-more-menu flex flex-col min-w-0 w-max max-w-[min(88vw,var(--file-panel-min-w))] p-[var(--space-1)] bg-surface-overlay border border-border-hairline-active rounded-md shadow-menu"
               aria-label={t("More")}
             >
               <p className="file-viewer-more-path m-0 py-[var(--space-1)] px-[var(--space-3)] border-b border-border-hairline text-text-dim font-mono text-meta [overflow-wrap:anywhere] whitespace-normal select-text" title={locationTitle}><span dir="ltr">{locationTitle}</span></p>
+              {pane && editButton && <Menu.Item render={renderMenuButton} nativeButton className={moreItemClass} onClick={() => { menuLeft.current = true; setEditing(true); }}><Pencil aria-hidden="true" />{t("Edit file")}</Menu.Item>}
+              {pane && outlined && <Menu.CheckboxItem render={renderMenuButton} nativeButton closeOnClick checked={outlineShown} className={moreItemClass} onCheckedChange={(next) => { menuLeft.current = next && !outlineColumn; setOutlineChoice(next); }}>
+                <TableOfContents aria-hidden="true" />{t("Outline")}<Menu.CheckboxItemIndicator className="ms-auto inline-flex"><Check aria-hidden="true" /></Menu.CheckboxItemIndicator>
+              </Menu.CheckboxItem>}
+              {onReload && <Menu.Item render={renderMenuButton} nativeButton className={moreItemClass} onClick={onReload}><RotateCw aria-hidden="true" />{t("Reload file")}</Menu.Item>}
+              {pane && <UiMenuSeparator />}
               {!page && !appWindow && (
-                <Menu.Item nativeButton={false} render={<ExternalLink kind="ovis" referrer href={newTabSrc ?? undefined} />} className={MORE_ITEM_CLASS}>
+                <Menu.Item nativeButton={false} render={<ExternalLink kind="ovis" referrer href={newTabSrc ?? undefined} />} className={moreItemClass}>
                   <ExternalLinkIcon aria-hidden="true" />{t("Open in a new tab")}
                 </Menu.Item>
               )}
               {(page || markdown) && !appWindow && (
-                <Menu.Item nativeButton={false} render={<ExternalLink kind="ovis" referrer href={rawSrc ?? undefined} />} className={MORE_ITEM_CLASS}>
+                <Menu.Item nativeButton={false} render={<ExternalLink kind="ovis" referrer href={rawSrc ?? undefined} />} className={moreItemClass}>
                   <Code aria-hidden="true" />{t("Open raw file")}
                 </Menu.Item>
               )}
-              {!page && appWindow && <CopyLinkButton href={newTabHref} menuItem onDone={() => setMoreOpen(false)} />}
+              {!page && appWindow && <CopyLinkButton href={newTabHref} menuItem className={moreItemClass} onDone={() => setMoreOpen(false)} />}
               {savedHere ? (
-                <Menu.Item render={renderMenuButton} nativeButton disabled={info === null || saveWaits} className={MORE_ITEM_CLASS} onClick={saveHere}>
+                <Menu.Item render={renderMenuButton} nativeButton disabled={info === null || saveWaits} className={moreItemClass} onClick={saveHere}>
                   <Download aria-hidden="true" />{t("Download")}
                 </Menu.Item>
               ) : (
-                <Menu.Item nativeButton={false} render={<a href={downloadHref ?? undefined} download={info?.name ?? true} />} className={MORE_ITEM_CLASS}>
+                <Menu.Item nativeButton={false} render={<a href={downloadHref ?? undefined} download={info?.name ?? true} />} className={moreItemClass}>
                   <Download aria-hidden="true" />{t("Download")}
                 </Menu.Item>
               )}
+              {onCloseAll && <><UiMenuSeparator /><Menu.Item render={renderMenuButton} nativeButton className={moreItemClass} onClick={onCloseAll}><X aria-hidden="true" />{t("Close all")}</Menu.Item></>}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
@@ -779,7 +799,6 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       <button type="button" aria-pressed={mode === "preview"} onClick={() => setChosen({ path, mode: "preview" })}>{t("Preview")}</button>
       <button type="button" aria-pressed={mode === "code"} onClick={() => setChosen({ path, mode: "code" })}>{t("Source")}</button>
     </div>}
-    {outlineButton}
     {pageScripts && <button type="button" className={actionClass} aria-label={t("Stop scripts")} title={t("Stop scripts")} onClick={() => runScripts(false)}><CircleStop aria-hidden="true" /></button>}
     {htmlPage && !editing && modes}
     <div className="file-viewer-actions flex items-center flex-none gap-[var(--space-1)]">{fileActions}</div>

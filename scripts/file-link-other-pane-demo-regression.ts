@@ -11,6 +11,7 @@ import type { Locator } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { DEMO_PREFIX, serveDemo } from "./demo-server.ts";
+import { closeDocuments } from "./doc-panel.ts";
 
 const evidence = process.env.UI_EVIDENCE_DIR;
 
@@ -74,10 +75,7 @@ await withDemoBrowser({ tempPrefix: "ovis-file-link-other-pane-demo-", afterTran
     /** The shell pane selected, with README beside it, and nothing beside the chat's pane. */
     const besideShell = async ({ page, shellFrame, shellPane }: Opened, touch = false): Promise<void> => {
       const press = (target: Locator): Promise<void> => touch ? target.tap() : target.click();
-      if (await panelOf(page, chatPane).count() > 0) {
-        await press(panelOf(page, chatPane).getByRole("button", { name: "Close documents", exact: true }));
-        await panelOf(page, chatPane).waitFor({ state: "detached" });
-      }
+      if (await panelOf(page, chatPane).count() > 0) await closeDocuments(panelOf(page, chatPane), press);
       await press(shellFrame.locator(".pane-frame-head"));
       await selected(page, shellPane);
       if (await panelOf(page, shellPane).count() > 0) return;

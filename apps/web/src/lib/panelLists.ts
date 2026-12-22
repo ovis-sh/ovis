@@ -1,13 +1,14 @@
 /**
- * The list that stands open in a pane's document panel (lib/docPanels.ts): its files, for now. A list is this window's
- * own and lives as long as it: what is open in one window opens nothing in another, a reload starts with it shut, and
- * the panel's stored record says nothing of it, so an older Ovis reads and writes that record as it did. It is kept by
- * the pane's terminal, so it goes with a pane herdr moved and never to another terminal that took its ID.
+ * The list that stands open in a pane's document panel (lib/docPanels.ts): its files, its changes, or the pull request
+ * of its branch (components/PanelListView.tsx). A list is this window's own and lives as long as it: what is open in one
+ * window opens nothing in another, a reload starts with it shut, and the panel's stored record says nothing of it, so an
+ * older Ovis reads and writes that record as it did. It is kept by the pane's terminal, so it goes with a pane herdr
+ * moved and never to another terminal that took its ID.
  */
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 
-export type PanelList = "files";
+export type PanelList = "files" | "changes" | "pr";
 type Owner = Pick<HerdrPane, "pane_id" | "terminal_id">;
 
 export class PanelLists {
@@ -35,8 +36,9 @@ export class PanelLists {
       this.open.delete(key);
       this.fresh.delete(key);
     } else {
+      // one list for another is the same list kept open: what holds the keyboard keeps it
+      if (!this.open.has(key)) this.fresh.add(key);
       this.open.set(key, list);
-      this.fresh.add(key);
     }
     this.version += 1;
     for (const listener of [...this.listeners]) listener();

@@ -5,7 +5,7 @@
  * components/HighlightedCode.tsx, components/RepoDiffViewer.tsx, components/RepoChanges.tsx,
  * components/RepoDiff.tsx, lib/repoDiff.ts, lib/diffLineNotes.ts, components/WebPanel.tsx,
  * components/PullRequestPanel.tsx, lib/pullRequest.ts, components/MarkdownOutline.tsx, components/DocPanel.tsx,
- * components/PanelFiles.tsx, lib/usePanelFiles.ts.
+ * components/PanelFiles.tsx, components/PanelListView.tsx, lib/usePanelFiles.ts.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const FILES_ZH: Record<string, string> = {
@@ -30,7 +30,8 @@ export const FILES_ZH: Record<string, string> = {
   "No readable file at this path.": "此路径下没有可读取的文件。",
   "No file at this path. It may have been moved or deleted.": "此路径下没有文件，可能已被移动或删除。",
   "Close {name}": "关闭 {name}",
-  "Close documents": "关闭文档",
+  "Close all": "全部关闭",
+  "List options": "列表选项",
   "Documents beside {name}": "{name} 旁的文档",
   "Scripts in this page are off.": "此页面的脚本已关闭。",
   "Run scripts": "运行脚本",

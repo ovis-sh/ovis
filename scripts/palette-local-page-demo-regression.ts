@@ -4,6 +4,7 @@ import type { Browser } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
+import { closeDocuments } from "./doc-panel.ts";
 
 const EVIDENCE = process.env.UI_EVIDENCE_DIR;
 
@@ -123,12 +124,10 @@ async function run(browser: Browser, origin: string, port: number, width: number
     await search.press("Enter");
     await beside.locator(".web-panel-page").waitFor();
     assert.equal(await page.locator(".web-panel-popup").count(), 0, `${tag}: the next page stands beside the pane`);
-    await beside.getByRole("button", { name: "Close documents", exact: true }).click();
-    await beside.waitFor({ state: "detached" });
+    await closeDocuments(beside);
     await page.setViewportSize({ width, height: 844 });
   } else {
-    await beside.getByRole("button", { name: "Close documents", exact: true }).click();
-    await beside.waitFor({ state: "detached" });
+    await closeDocuments(beside);
   }
   assert.equal(await page.locator(".conn-live").count(), 1, `${tag}: the app stays connected`);
 

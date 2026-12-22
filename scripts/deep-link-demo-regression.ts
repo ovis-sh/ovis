@@ -4,6 +4,7 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { DEMO_FILE_PREVIEW_SCRIPT } from "./demo-file-preview.ts";
+import { closeDocuments } from "./doc-panel.ts";
 import { openMoreGroup } from "./header-more.ts";
 import { partUnits } from "./script-parts.ts";
 
@@ -378,8 +379,7 @@ await withDemoBrowser({ tempPrefix: "herdr-deep-link-demo-", afterTransport: DEM
     await page.reload();
     await beside.locator(".file-viewer").waitFor();
     assert.deepEqual(await beside.getByRole("tab").allTextContents(), ["README.md"], "a reload keeps the one tab");
-    await beside.getByRole("button", { name: "Close documents", exact: true }).click();
-    await beside.waitFor({ state: "detached" });
+    await closeDocuments(beside);
     await page.reload();
     await waitSelected(page, INFRA);
     assert.equal(await beside.count(), 0, "a closed file does not come back with a reload");
