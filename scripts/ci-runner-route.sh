@@ -16,6 +16,9 @@ hosted='"ubuntu-24.04"'
 ours='["self-hosted","ovis-linux"]'
 # ci.yml's jobs of a full run after Detect changes, without the two short ones that end it (scripts/ci-runner-route.test.ts)
 run_jobs=23
+# GitHub drops a queued job after a day and ends a hosted one after six hours (the default timeout-minutes, 360)
+queued_job=86400
+hosted_job=21600
 own_queue=8
 bound=$(command -v timeout || command -v gtimeout || true)
 
@@ -47,16 +50,16 @@ page() {
 # "<hosted> <undecided> <waiting for ours>" of one run: its jobs that run or wait on GitHub's machines (run_jobs at least
 # when its Detect changes ended with nothing after it yet, or its answer lists fewer jobs than it says there are), 1 while
 # it is older than this one and its Detect changes has not ended or no job of it is made (a newer one counts this run
-# itself), and its jobs that wait for our runners. A job "queued" for a day or running for an hour is a stale record. This
-# run's own jobs count for nothing: Detect changes ends before the others start.
+# itself), and its jobs that wait for our runners. A job queued for longer than queued_job or running for longer than hosted_job is a
+# stale record. This run's own jobs count for nothing: Detect changes ends before the others start.
 run_counts() {
   local jobs
   if [[ "$1" == "${GITHUB_RUN_ID:-}" ]]; then echo "0 0 0"; return; fi
   jobs=$(page "runs/$1/jobs?filter=latest&per_page=100") || return 1
-  jq -re --argjson ours "$ours" --argjson run_jobs "$run_jobs" --argjson older "$(( $1 < ${GITHUB_RUN_ID:-0} ))" 'def age(t): if t == null then 0 else now - (t | fromdateiso8601) end;
+  jq -re --argjson ours "$ours" --argjson run_jobs "$run_jobs" --argjson queued_job "$queued_job" --argjson hosted_job "$hosted_job" --argjson older "$(( $1 < ${GITHUB_RUN_ID:-0} ))" 'def age(t): if t == null then 0 else now - (t | fromdateiso8601) end;
     (.jobs | length) as $listed | ((.total_count // 0) > $listed) as $cut
     | ($listed > 0 and all(.jobs[]; (.name | endswith("Detect changes")) and .status == "completed")) as $ended
-    | [.jobs[] | select((.status == "queued" and age(.created_at) < 86400) or (.status == "in_progress" and age(.started_at) < 3600))] as $live
+    | [.jobs[] | select((.status == "queued" and age(.created_at) < $queued_job) or (.status == "in_progress" and age(.started_at) < $hosted_job))] as $live
     | ([$live[] | select((.labels | length) > 0 and (.labels | index("self-hosted")) == null)] | length
         | if $cut or $ended then [., $run_jobs] | max else . end) as $hosted
     | (if $older == 1 and ($cut | not) and ($listed == 0 or any($live[]; .name | endswith("Detect changes"))) then 1 else 0 end) as $undecided
@@ -64,13 +67,15 @@ run_counts() {
     | "\($hosted) \($undecided) \($waiting)"' <<<"$jobs"
 }
 export -f page run_counts
-export ours bound run_jobs REPOSITORY
+export ours bound run_jobs queued_job hosted_job REPOSITORY
 
 # The lists filtered by status can miss a run that started a minute or two ago, so the newest runs are read too.
+# GitHub updates a run when its jobs are made, not when they start: one is stale only after a day in the queue and six
+# hours of work.
 live_runs() {
   local list
   for list in 'status=in_progress&' 'status=queued&' ''; do
-    page "runs?${list}per_page=100" | jq -r '.workflow_runs[] | select((.status == "in_progress" or .status == "queued") and now - (.updated_at | fromdateiso8601) < 86400) | .id' || return 1
+    page "runs?${list}per_page=100" | jq -r --argjson stale "$((queued_job + hosted_job))" '.workflow_runs[] | select((.status == "in_progress" or .status == "queued") and now - (.updated_at | fromdateiso8601) < $stale) | .id' || return 1
   done
 }
 

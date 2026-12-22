@@ -83,12 +83,20 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
   it("counts GitHub's Windows and macOS machines, and no job that holds none of them", () => {
     const held = [...running(21), ...running(2, ["windows-latest"]), ...waiting(3, ["macos-15"])];
-    const free = [...running(12, ours), ...waiting(3, ours), ...running(4, [github], 4000), ...waiting(4, [github], 90_000), ...jobs(4, "completed"), ...jobs(4, "waiting"), ...running(4, [])];
+    const free = [...running(12, ours), ...waiting(3, ours), ...running(4, [github], 7 * 3600), ...waiting(4, [github], 90_000), ...jobs(4, "completed"), ...jobs(4, "waiting"), ...running(4, [])];
     expect(linux({ ...pull, FAKE_GH: actions({ 1: [...held, ...free] }) })).toEqual(ours);
     expect(linux({ ...pull, FAKE_GH: actions({ 1: [...held.slice(1), ...free] }) })).toBe(github);
-    // a run nothing has updated for a day is a stale record, and this run's own Detect changes ends before its jobs start
-    expect(linux({ ...pull, FAKE_GH: actions({ 1: held }, ["in_progress"], 90_000) })).toBe(github);
+    // a run nothing has updated for a day in the queue and six hours of work is a stale record, and this run's own Detect changes ends before its jobs start
+    expect(linux({ ...pull, FAKE_GH: actions({ 1: held }, ["in_progress"], 31 * 3600) })).toBe(github);
     expect(linux({ ...pull, FAKE_GH: actions({ 1: held.slice(1), 500: detecting([github]) }) })).toBe(github);
+  });
+
+  it("counts a hosted job until GitHub's own six hours, in a run last updated before it began to wait", () => {
+    const full = (minutes: number, updatedAgo = 30) => actions({ 1: [...running(25), ...running(1, ["macos-15"], minutes * 60)] }, ["in_progress"], updatedAgo);
+    expect(linux({ ...pull, FAKE_GH: full(75) })).toEqual(ours);
+    expect(linux({ ...pull, FAKE_GH: full(355) })).toEqual(ours);
+    expect(linux({ ...pull, FAKE_GH: full(7 * 60) })).toBe(github);
+    expect(linux({ ...pull, FAKE_GH: full(75, 29 * 3600) })).toEqual(ours);
   });
 
   it("counts the jobs an older run is about to queue, so runs that start together do not all fit", () => {
