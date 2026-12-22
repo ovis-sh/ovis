@@ -20,7 +20,8 @@ import { attachedQueue } from "./pending.fake.ts";
  * without Enter, over a screen that was right again 39 and 74 ms later.
  */
 const PANE = "w:p1";
-const RULE = "─".repeat(60);
+/** Claude writes on 58 of these columns: the message's last word does not fit behind its first row. */
+const RULE = "─".repeat(62);
 const TIP = 'Try "fix lint errors"';
 const FOOTER = "  ⏵⏵ auto mode on (shift+tab to cycle)";
 const COLOURED = `\u001b[33m${FOOTER}\u001b[0m`;
@@ -349,10 +350,9 @@ describe.each(runtimes)("on %s", (name, serve) => {
     ])("stays without Enter once %s during the wait", async (_what, happens) => {
       let box = BARE;
       during("Enter", [() => box]);
-      const sleep = Bun.sleep;
+      // the first pause between two looks: this message waits for nothing else so long
       using _pause = spyOn(Bun, "sleep").mockImplementation(async (ms) => {
         if (box === BARE && ms === REDRAW_POLL_MS) { happens(); box = PASTED; }
-        await sleep(ms);
       });
       expect(await queue()).toBe("submit_changed");
       expect(box).toBe(PASTED);

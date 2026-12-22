@@ -1,11 +1,10 @@
 import { spyOn } from "bun:test";
 import type { HerdrPane, PendingMessage, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import { claudeShowing } from "../agents/claude/claude-box.fake.ts";
 import { selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import * as herdr from "../herdr/client.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
-
-const RULE = "─".repeat(80);
 
 /** One attached writer and a pane whose serialized lane the test can release. */
 export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (step: "paste" | "Enter") => void | string, busy = false) {
@@ -24,7 +23,7 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
     if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "Paste refused");
     writes.push("paste");
     // Claude draws the paste in its box
-    if (given === undefined) screen = [RULE, `❯ ${text.slice("\u001b[200~".length, -"\u001b[201~".length)}`, RULE].join("\n");
+    if (given === undefined) screen = claudeShowing(text);
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _socket, guard, confirm) => {
     screen = beforeWrite?.("Enter") ?? screen;

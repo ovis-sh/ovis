@@ -4,6 +4,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
+import { claudeShowing } from "../agents/claude/claude-box.fake.ts";
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as transcriptClaude from "../agents/claude/transcript-claude.ts";
@@ -1848,6 +1849,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
 
     async function delivering(keys: "a stand-in" | "herdr's own client" = "a stand-in", windows = false) {
       const writes: string[] = [];
+      let screen = "";
       const on: { read?: () => void; paste?: () => void; connect?: () => void; held?: (fresh: boolean) => boolean } = {};
       const asked: boolean[] = [];
       const steps: ("screen" | "processes" | "hold as last read" | "hold read now" | "paste" | "keys")[] = [];
@@ -1866,8 +1868,8 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
       });
       h = await workingClaude(delivery.pending as never, delivery.drainPending);
       spies.push(
-        spyOn(herdr, "paneRead").mockImplementation(async () => { steps.push("screen"); on.read?.(); return { text: "" } as never; }),
-        spyOn(herdr, "paneSendText").mockImplementation(async (_paneId, text) => { steps.push("paste"); writes.push(`paste ${text}`); on.paste?.(); }),
+        spyOn(herdr, "paneRead").mockImplementation(async () => { steps.push("screen"); on.read?.(); return { text: screen } as never; }),
+        spyOn(herdr, "paneSendText").mockImplementation(async (_paneId, text) => { steps.push("paste"); writes.push(`paste ${text}`); screen = claudeShowing(text); on.paste?.(); }),
       );
       if (keys === "a stand-in") {
         spies.push(spyOn(herdr, "paneSendKeys").mockImplementation(async (_paneId, sent, _socket, guard) => {
@@ -1912,7 +1914,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         for (let seen: unknown = null; seen !== lane;) { seen = lane; await lane.catch(() => undefined); await new Promise((resolve) => setTimeout(resolve, 0)); }
       };
       const waiting = () => delivery.pending.list(client, h.pane.pane_id).map((message) => message.state);
-      return { h, delivery, writes, client, submit, flush, on, asked, steps, waiting, results: () => frames.filter((frame) => frame.type === "submit-result") };
+      return { h, delivery, writes, client, submit, flush, on, asked, steps, waiting, cleared: () => { screen = ""; }, results: () => frames.filter((frame) => frame.type === "submit-result") };
     }
     const wakes = (h: Pick<Fixture, "path" | "herdrSays" | "pane">, told: boolean) => {
       fires(h.path);
@@ -2095,6 +2097,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         } else expect(d.waiting()).toEqual(["uncertain"]);
         if (read === 0) {
           rests(d.h, told);
+          d.cleared();
           if (sent === "typed at once") await d.submit(21, "after");
           await d.flush();
           expect(d.writes.slice(1)).toEqual(sent === "typed at once" ? ["paste \u001b[200~after\u001b[201~", "keys Enter"] : []);
@@ -2133,6 +2136,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         const d = await wakeDuringConnect(sent, only, h => wakes(h, told));
         if (sent === "typed at once") {
           rests(d.h, told);
+          d.cleared();
           await d.submit(25, "next", only);
           await d.flush();
           expect(d.writes.slice(1)).toEqual(["paste \u001b[200~next\u001b[201~", "keys Enter"]);
