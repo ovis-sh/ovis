@@ -962,7 +962,7 @@ function runSuiteViaTlc(
   return allOk;
 }
 
-function resolveNodeBinary(): string {
+export function resolveNodeBinary(): string {
   const nodeBin = process.env["OVIS_NODE_BIN"] || Bun.which("node");
   if (!nodeBin) {
     throw new Error(
@@ -1013,7 +1013,10 @@ export function parseWorkerResult(line: string, expectedFile: string | undefined
   return result;
 }
 
-async function runTsWorkerShard(
+/** The worker's exit code when it stops with files left because its memory is full (`scripts/verify-tla-ts-worker.mjs`). */
+const WORKER_IS_FULL = 75;
+
+export async function runTsWorkerShard(
   runs: readonly TsRun[],
   tlaIndexPath: string,
   nodeBin: string,
@@ -1021,6 +1024,24 @@ async function runTsWorkerShard(
   activeProcs: Set<Bun.Subprocess<"ignore", "pipe", "pipe">>,
   full: boolean,
 ): Promise<boolean> {
+  let allOk = true;
+  for (let left = runs; left.length > 0;) {
+    const { ok, received } = await runTsWorkerOnce(left, tlaIndexPath, nodeBin, workerPath, activeProcs, full);
+    allOk &&= ok;
+    left = left.slice(received);
+  }
+  return allOk;
+}
+
+/** One worker over `runs`, in order: all of them, or those before its memory was full, at least one. */
+async function runTsWorkerOnce(
+  runs: readonly TsRun[],
+  tlaIndexPath: string,
+  nodeBin: string,
+  workerPath: string,
+  activeProcs: Set<Bun.Subprocess<"ignore", "pipe", "pipe">>,
+  full: boolean,
+): Promise<{ readonly ok: boolean; readonly received: number }> {
   const proc = Bun.spawn(
     [nodeBin, workerPath, "--tla", tlaIndexPath, "--workers", "1", ...(full ? ["--full"] : []), ...runs.map((run) => run.file)],
     { cwd: repo, stdout: "pipe", stderr: "pipe" },
@@ -1060,16 +1081,17 @@ async function runTsWorkerShard(
       }
     }
     buffer += decoder.decode();
-    if (buffer.trim().length > 0) handleLine(buffer);
 
     const [stderrText, exitCode] = await Promise.all([stderrPromise, proc.exited]);
-    if (exitCode !== 0) {
-      throw new Error(`verify-tla-ts-worker exited with code ${exitCode}:\n${stderrText}`);
+    const stopped = exitCode === WORKER_IS_FULL && received > 0;
+    if (exitCode !== 0 && !stopped) {
+      throw new Error(`verify-tla-ts-worker exited with code ${exitCode} at ${runs[received]?.name ?? "its end"}:\n${stderrText}`);
     }
-    if (received !== runs.length) {
+    if (buffer.trim().length > 0) handleLine(buffer);
+    if (received !== runs.length && !stopped) {
       throw new Error(`verify-tla-ts-worker returned ${received} results for ${runs.length} files.\n${stderrText}`);
     }
-    return allOk;
+    return { ok: allOk, received };
   } finally {
     if (proc.exitCode === null) proc.kill();
     activeProcs.delete(proc);

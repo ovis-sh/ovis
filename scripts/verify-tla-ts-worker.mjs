@@ -9,6 +9,9 @@
  * that model over the target as `formal/mutants.json` breaks it. With `--full` a model without a mutant searches its
  * larger bounds (`formal/bounds.ts`). A changed file lives in a temporary folder of its own: no file of the repository is
  * written.
+ *
+ * `tla` keeps the memory of every model it has checked, and Node ends at 4 GB. So past MEMORY_FULL the worker stops with
+ * exit code 75, and the runner starts another one for the files that are left.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,11 +119,17 @@ function formatTrace(violation, formatValue) {
   });
 }
 
+const MEMORY_FULL = 2 * 1024 ** 3;
+
 async function main() {
   const { tlaIndex, workers, full, files } = parseArgs(process.argv.slice(2));
   const { compile, check, formatValue } = await import(pathToFileURL(resolve(tlaIndex)).href);
 
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
+    if (index > 0 && process.memoryUsage().heapUsed > MEMORY_FULL) {
+      process.exitCode = 75;
+      return;
+    }
     const [model, mutant] = file.split("::");
     const fullPath = resolve(model);
     const compileStart = performance.now();

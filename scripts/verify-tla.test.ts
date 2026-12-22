@@ -18,7 +18,9 @@ import {
   parseCliArgs,
   parseWorkerResult,
   partitionTsRuns,
+  resolveNodeBinary,
   runTsWorker,
+  runTsWorkerShard,
   TLA_SUITES,
   TLA_TOOLS_DIR,
   TLA_TS_MODELS,
@@ -381,6 +383,29 @@ describe("verify-tla helpers", () => {
     const lock = readFileSync(join(repo, TLA_TOOLS_DIR, "bun.lock"), "utf8");
     expect(lock).toContain(`"tla@${version}"`);
   });
+
+  it("goes on in a new worker where one stopped with its memory full, and tells a crash from it", () => withTempDir("ovis-tla-worker-", async (scratch) => {
+    const runs = ["one", "two", "three"].map((name) => ({ name, file: `formal/${name}.tla.ts` }));
+    const result = `{ status: "success", distinctStates: 1, generatedStates: 1, depth: 1, compileMs: 1, checkMs: 1, notes: [], exportCounts: { functions: 1, called: 1 }, violation: null, failure: null }`;
+    const log = join(scratch, "log");
+    const shard = (end: string): Promise<boolean> => {
+      const worker = join(scratch, "worker.mjs");
+      writeFileSync(log, "");
+      writeFileSync(worker, `import { appendFileSync } from "node:fs";
+const files = process.argv.filter((arg) => arg.startsWith("formal/"));
+appendFileSync(${JSON.stringify(log)}, files.length + " ");
+const tell = (file, more) => process.stdout.write(JSON.stringify({ file, ...${result}, ...more }) + "\\n");
+${end}`);
+      return runTsWorkerShard(runs, "unused", resolveNodeBinary(), worker, new Set(), true);
+    };
+    expect(await shard(`tell(files[0]); process.exitCode = files.length > 1 ? 75 : 0;`)).toBe(true);
+    expect(readFileSync(log, "utf8")).toBe("3 2 1 ");
+    expect(await shard(`tell(files[0], files.length === 3 ? { status: "deadlock" } : {}); process.exitCode = files.length > 1 ? 75 : 0;`)).toBe(false);
+    await expect(shard(`process.exitCode = 75;`)).rejects.toThrow("exited with code 75 at one");
+    await expect(shard(`tell(files[0]); process.stdout.write('{"file":"formal/tw'); console.error("out of memory"); process.exitCode = 134;`))
+      .rejects.toThrow(/exited with code 134 at two:\nout of memory/);
+    await expect(shard(`tell(files[0]);`)).rejects.toThrow("returned 1 results for 3 files");
+  }));
 
   it("catches planted invariant violations and rejects skipped exports in .tla.ts models", () => withTempDir("ovis-tla-negative-", (scratch) => {
     const violatedFile = join(scratch, "planted-violation.tla.ts");
