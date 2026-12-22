@@ -241,6 +241,16 @@ describe("a desktop link to a pane the cached roster lacks", () => {
     expect(shown.pane).toBe("t2");
   });
 
+  it("selects no pane for a tapped notification that names only a pane this PC does not have, until this PC itself is picked", async () => {
+    answer("roster");
+    await mount();
+    await act(async () => { take({ machine_id: "local", pane_id: "t99", view: "chat" }); });
+    await act(async () => { await landed; });
+    expect(shown).toEqual({ pane: null, note: "workspace-closed" });
+    await act(async () => { pick("local", null); });
+    expect(shown.pane).toBe("t4");
+  });
+
   it("opens the link's workspace when its hyphenated id comes with no slug, with the pane's note", async () => {
     answer("roster");
     await mount();
