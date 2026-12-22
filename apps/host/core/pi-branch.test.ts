@@ -15,6 +15,7 @@ import { readOmoSnapshot } from "../agents/gjc/gjc-status.ts";
 import { noteReportsAnswered } from "../herdr/report-clock.ts";
 import * as receipts from "../agents/pi/pi-delivery.ts";
 import { piHandoff } from "./pi-handoff.fake.ts";
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import * as client from "../herdr/client.ts";
 import { createPiAskBridge } from "../integrations/pi-ask.ts";
 import { ConversationUnavailable, paneConversation, toolOutput } from "../panes/conversation.ts";
@@ -183,6 +184,25 @@ unix("queues inside Pi with Alt+Enter on a pinned working branch", async () => {
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
     delivery: "queue", queue_agent: "pi", agent_only: true });
   expect(writes).toEqual(["\u001b[200~later\u001b[201~", piFollowUpKey(false, { agentDir: f.root })]);
+});
+
+unix.each([
+  ["Pi's own key", null, PAINTS.kittyEvents, '"\\u001b[13;3u" on the paste'],
+  ["a key the user bound", "shift+enter", PAINTS.kittyEvents, '"\\u001b[13;2u" on the paste'],
+  ["Pi's own key, no keyboard mode asked", null, PAINTS.legacy, '"\\u001b\\r" on the paste'],
+  // no code of its own without a keyboard mode: a plain Enter would send the text into the turn
+  ["a key without sure bytes", "ctrl+enter", PAINTS.legacy, "ctrl+enter by name on a changed box"],
+] as const)("queues inside Pi on herdr-core right after the last check (%s)", async (_, bound, paint, reached) => {
+  const f = await fixture();
+  if (bound !== null) writeFileSync(join(f.root, "keybindings.json"), JSON.stringify({ "app.message.followUp": bound }));
+  const { delivery, owner, frames } = writer([], f.snapshot);
+  const line = "─".repeat(60);
+  spyOn(client, "paneRead").mockResolvedValue({ text: `── ⠙ Working ${line}\n\n${line}\n/tmp\n1.0% / 128k` } as Awaited<ReturnType<typeof client.paneRead>>);
+  using core = holdingCore(f.path, { paint });
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", queue_agent: "pi", agent_only: true });
+  expect(frames.find((frame) => frame.type === "submit-result")).toMatchObject({ ok: true });
+  expect(core.input).toEqual([reached]);
 });
 
 const routes = ["immediate", "queue", "working", "steer"] as const;

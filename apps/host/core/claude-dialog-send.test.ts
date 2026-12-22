@@ -634,7 +634,7 @@ for (const way of ["at once", "from the queue"] as const) {
 /**
  * Send now of a long paste into Claude's turn, on a clock that stands still but for `late` ms after the paste and for what
  * the runtime holds. Like hc 0.1.23, "herdr-core" keeps a key sent by name until nobody has typed into the terminal for 3 s,
- * our paste included. `other`: another client adds an `x` to the box this many ms after the paste.
+ * our paste included, unless it is asked for `direct` (herdr-core/core-wire.test.ts has the bytes). `other`: another client adds an `x` to the box this many ms after the paste.
  */
 async function steerLong(runtime: "herdr" | "herdr-core", scrolled: boolean, { late = 0, other = Infinity } = {}) {
   const { width, sent, rows } = longPaste(scrolled);
@@ -652,8 +652,9 @@ async function steerLong(runtime: "herdr" | "herdr-core", scrolled: boolean, { l
     if (call.method !== "pane.send_text" && call.method !== "pane.send_keys") return;
     const typing = String(call.params["text"] ?? call.params["keys"]);
     if (typing.startsWith("\x1b[200~")) { screen = pasteBox(width, rows); input.push("paste"); pass(late); return; }
-    if (runtime === "herdr-core" && call.method === "pane.send_keys") pass(3_000);
-    input.push(`${call.method} ${JSON.stringify(typing)} on ${screen === pasteBox(width, rows) ? "the paste" : "a changed box"}`);
+    const direct = call.params["direct"] === true ? " direct" : "";
+    if (runtime === "herdr-core" && call.method === "pane.send_keys" && !direct) pass(3_000);
+    input.push(`${typing}${direct} on ${screen === pasteBox(width, rows) ? "the paste" : "a changed box"}`);
   };
   const pane = { pane_id: "w:p1", terminal_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: "working", cwd: root, focused: false, revision: 0 } as HerdrPane;
   const results: ServerMessage[] = [];
@@ -665,11 +666,11 @@ async function steerLong(runtime: "herdr" | "herdr-core", scrolled: boolean, { l
   onCall = () => {};
   return { result: results.at(-1), input };
 }
-const STEERED = { result: { ok: true }, input: ["paste", 'pane.send_text "\\u001b[13;5u" on the paste'] };
+const STEERED = { result: { ok: true }, input: ["paste", "ctrl+enter direct on the paste"] };
 const HELD_BACK = { result: { ok: false, code: "submit_changed" }, input: ["paste"] };
 
-it.skipIf(!linux).each([["whole", false], ["scrolled", true]] as const)("sends a long message now into Claude's turn, its box %s: herdr presses Ctrl+Enter by name, herdr-core is given its bytes, which it does not hold", async (_, scrolled) => {
-  expect(await steerLong("herdr", scrolled)).toMatchObject({ result: { ok: true }, input: ["paste", 'pane.send_keys "ctrl+enter" on the paste'] });
+it.skipIf(!linux).each([["whole", false], ["scrolled", true]] as const)("sends a long message now into Claude's turn, its box %s: herdr presses Ctrl+Enter by name, herdr-core is asked for it at once", async (_, scrolled) => {
+  expect(await steerLong("herdr", scrolled)).toMatchObject({ result: { ok: true }, input: ["paste", "ctrl+enter on the paste"] });
   // another client types a second after the paste: the key is long gone by then
   expect(await steerLong("herdr-core", scrolled, { other: 1_000 })).toMatchObject(STEERED);
 });

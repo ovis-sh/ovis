@@ -87,12 +87,6 @@ export type PendingTextDispatch = {
   recordPiTyped: (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined, reservation?: PiReceiptReservation<Client> | null, template?: boolean, receiptKey?: string) => void;
 };
 
-/**
- * Ctrl+Enter as hc 0.1.23 writes it for the keyboard mode Claude Code asks for. Claude Code reads this form without
- * having asked too (2.1.330 to 2.1.354).
- */
-const CLAUDE_CTRL_ENTER = "\u001b[13;5u";
-
 export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
@@ -469,10 +463,12 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const steering = !automatic && working;
       committing(steering, false, enterMark);
       // Claude Code queues what Enter commits during a turn; Ctrl+Enter sends it now (#737). herdr
-      // encodes the key as the pane asked, and as a plain CR for a program that asked for nothing. On a native Windows
-      // pane Claude asks for nothing, and herdr's key name carries no key record: the record of the real key goes as text.
-      // On herdr-core it goes as text too: hc holds a key by name until nobody has typed for 3 s, our paste included, and
-      // then presses it on whatever the box holds, long after the check below.
+      // encodes the key as the pane asked, and as a plain CR for a program that asked for nothing. On Herdr 1's native
+      // Windows pane (`lease.windows`, never herdr-core's) Claude asks for nothing, and herdr's key name carries no key
+      // record: the record of the real key goes as text.
+      // On herdr-core, Windows too, a key goes `direct`, as the bytes of the mode its program asked for: hc holds one by
+      // name until nobody has typed for 3 s, our paste included, and then presses it on whatever the box holds, long
+      // after the check below.
       const sentAt = Date.now();
       // the connection to herdr is awaited, and a task may fire meanwhile: the hold is read once more once connected,
       // right before the key's own write. A key refused there was not sent, and its paste is not confirmed. Not seen: a
@@ -480,12 +476,12 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // after the task fires), or that fires while herdr hands the key to the pane
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
-      const steerText = !steeringClaude ? null : lease.windows === true ? WINDOWS_CTRL_ENTER : capabilities().attach === "hc" ? CLAUDE_CTRL_ENTER : null;
+      const direct = capabilities().attach === "hc";
       const keys = native && working && input !== "enter" ? (agent === "pi" ? [piFollowUpKey(lease.windows === true, { agentDir: identity.piSession?.agentDir })] : [...NATIVE_QUEUE_KEYS[agent]]) : [steeringClaude ? "ctrl+enter" : "Enter"];
       const enterTarget = claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
-      await (steerText !== null
-        ? inputController.sendText(enterTarget.writer, paneId, steerText, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) && claudePaste.stillVouches() })
-        : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
+      await (steeringClaude && lease.windows === true
+        ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) && claudePaste.stillVouches() })
+        : inputController.sendKeys(enterTarget.writer, paneId, keys, { direct, confirm: enterTarget.confirm, guard: () => {
           if (!allowed() || (refused = resumed()) || !claudePaste.stillVouches()) return false;
           if (beforeAgyPaste !== undefined && inputLedger.inputMark(paneId) !== beforeAgyPaste + 1) return false;
           if (agyAnchor) checkAgyDeliveryStart(agyAnchor);

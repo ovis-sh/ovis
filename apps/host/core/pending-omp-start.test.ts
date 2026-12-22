@@ -1,4 +1,5 @@
 import { serialLane } from "./pending.fake.ts";
+import { holdingCore } from "./holding-core.fake.ts";
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import * as herdr from "../herdr/client.ts";
 import * as pi from "../agents/pi/pi.ts";
@@ -223,6 +224,17 @@ it.each([
   await d.delivery.pendingFrames.submit(d.owner as never, { type: "submit", id: 1, pane_id: "p", text: "first words", payload: "first words",
     delivery: "queue", queue_agent: "omp", agent_only: true });
   expect(d.typed()).toEqual([PASTE, key]);
+});
+
+it("queues inside omp on herdr-core right after the last check, not when hc lets go of a named key", async () => {
+  const d = omp({ reported: true });
+  d.pane["agent_status"] = "working";
+  spyOn(herdr, "paneRead").mockResolvedValue({ text: "Running…\n π > model > 0% ▶────\n╰─  " } as Awaited<ReturnType<typeof herdr.paneRead>>);
+  using core = holdingCore("omp");
+  await d.delivery.pendingFrames.submit(d.owner as never, { type: "submit", id: 1, pane_id: "p", text: "first words", payload: "first words",
+    delivery: "queue", queue_agent: "omp", agent_only: true });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
+  expect(core.input).toEqual(['"\\u001b[113;5u" on the paste']);
 });
 
 it("queues a queue request whose omp is at work by its report, and types it at that turn's end", async () => {

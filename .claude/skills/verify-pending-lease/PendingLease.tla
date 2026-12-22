@@ -591,8 +591,9 @@ FailedAfterPaste ==
   /\ lane.m # "none" /\ lane.pc \in {"pasted", "entered"}
   /\ Settle(IF BreakRetryAfterTyping /\ lane.pc = "pasted" /\ ~lane.direct THEN "retry" ELSE "uncertain") /\ Quiet
 
-\* paneSendKeys Enter with the guard `allowed`; a Claude Send now on a native Windows pane types its Ctrl+Enter key record,
-\* and one on herdr-core that key's bytes, with paneSendText under the same guard, the same step
+\* paneSendKeys Enter, or an agent's queue key, with the guard `allowed`; on herdr-core as bytes on its attach stream
+\* (`direct`). A Claude Send now on Herdr 1's native Windows pane types its Ctrl+Enter key record with paneSendText under
+\* the same guard, the same step
 Enter(ok) ==
   /\ SocketWrite("pasted", ok)
   /\ enters' = [enters EXCEPT ![lane.m] = Min(@ + 1, 2)]

@@ -16,6 +16,7 @@ import { createPendingDelivery } from "./pending.ts";
 import { WithheldEnterError } from "./composer.ts";
 import { GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedBehindMessage } from "../../../packages/protocol/submit-outcome.ts";
 import { grokScreen } from "./grok-screen.fake.ts";
+import { holdingCore } from "./holding-core.fake.ts";
 
 afterEach(() => mock.restore());
 
@@ -193,6 +194,15 @@ it.each(["working", "idle"] as const)("queues a Copilot follow-up when its compo
   expect(d.writes).toEqual([nativePaste, "ctrl+q"]);
 });
 
+it("queues inside Copilot on herdr-core right after the last check, not when hc lets go of a named key", async () => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "working", undefined, "copilot");
+  d.screen(copilotPrompt(""));
+  using core = holdingCore("copilot", { pasted: () => d.screen(copilotPrompt("follow up")) });
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
+  expect(core.input).toEqual(['"\\u001b[113;5u" on the paste']);
+});
+
 it("waits for Copilot to draw the paste without typing it twice", async () => {
   const d = delivery({ pid: 41001, name: "copilot" }, "idle", undefined, "copilot");
   d.screen(copilotPrompt(""));
@@ -301,6 +311,14 @@ it.each(["current", "last seen", "missing", "changed", "no target"])("only queue
   await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: scenario === "no target" ? undefined : d.target });
   expect(d.writes).toEqual(scenario === "current" ? [nativePaste, "ctrl+x,Enter"] : []);
   if (scenario !== "current") expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+});
+
+it("queues inside OpenCode on herdr-core with both keys in one write, right after the last check", async () => {
+  const d = openCodeDelivery();
+  using core = holdingCore("opencode");
+  await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: d.target });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
+  expect(core.input).toEqual(['"\\u001b[120;5u\\r" on the paste']);
 });
 
 it.each(["working", "idle"])("retains the entire queued OpenCode follow-up over a draft when the host sees %s", async status => {
