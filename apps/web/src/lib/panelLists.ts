@@ -12,6 +12,8 @@ type Owner = Pick<HerdrPane, "pane_id" | "terminal_id">;
 
 export class PanelLists {
   private readonly open = new Map<string, PanelList>();
+  /** opened, and not looked at yet (`justOpened`) */
+  private readonly fresh = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -29,10 +31,20 @@ export class PanelLists {
   show(machineId: string, pane: Owner, list: PanelList | null): void {
     const key = this.key(machineId, pane);
     if ((this.open.get(key) ?? null) === list) return;
-    if (list === null) this.open.delete(key);
-    else this.open.set(key, list);
+    if (list === null) {
+      this.open.delete(key);
+      this.fresh.delete(key);
+    } else {
+      this.open.set(key, list);
+      this.fresh.add(key);
+    }
     this.version += 1;
     for (const listener of [...this.listeners]) listener();
+  }
+
+  /** True once after a list was opened: it takes the keyboard then, and never as it only comes back into view with its tab. */
+  justOpened(machineId: string, pane: Owner): boolean {
+    return this.fresh.delete(this.key(machineId, pane));
   }
 }
 

@@ -7,8 +7,10 @@ export interface FilePreview {
   path: string;
   paneId: string | null;
   machineId: string;
-  /** asked for as a popup: it is not sent beside its pane, whatever Open files says */
-  presentation?: "popup";
+  /** shown until its viewer says whether the path is a file, which then goes beside its pane; not kept in the entry, so what a reload or Forward shows stays the popup it was */
+  asking?: true;
+  /** the place it was opened over, where that is not its own pane: it stays while that place is shown */
+  over?: { machineId: string; paneId: string | null };
 }
 const HISTORY_KEY = FILE_PREVIEW_KEY;
 
@@ -17,10 +19,11 @@ function previewFromState(state: unknown): FilePreview | null {
   const preview = (state as Record<string, unknown>)[HISTORY_KEY];
   if (preview === null || typeof preview !== "object") return null;
   const value = preview as Record<string, unknown>;
+  const over = value.over as Partial<NonNullable<FilePreview["over"]>> | null | undefined;
   return typeof value.path === "string" && typeof value.machineId === "string" &&
     (value.paneId === null || typeof value.paneId === "string") ? {
       path: value.path, machineId: value.machineId, paneId: value.paneId,
-      ...(value.presentation === "popup" ? { presentation: value.presentation } : {}),
+      ...(typeof over === "object" && over !== null && typeof over.machineId === "string" && (over.paneId === null || typeof over.paneId === "string") ? { over: { machineId: over.machineId, paneId: over.paneId } } : {}),
     } : null;
 }
 

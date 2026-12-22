@@ -29,3 +29,25 @@ test.each(['{"v":2,"files":[]}', "[1]", "not json"])("runs nothing for a record 
   keepScripts("local", "/w/a.html", true);
   expect(page.window.localStorage.getItem(KEY)).toBe(record);
 });
+
+test("a page hosted for one PC knows nothing of what was allowed on another PC's page of the same origin", async () => {
+  const hosted = async (server: string): Promise<void> => {
+    const { localStorage: last } = page.window;
+    const kept = Array.from({ length: last.length }, (_, index) => [last.key(index)!, last.getItem(last.key(index)!)!] as const);
+    await page.close();
+    page = openPage(`https://app.example/s/${server}/`);
+    for (const [key, value] of kept) page.window.localStorage.setItem(key, value);
+    const meta = page.window.document.createElement("meta");
+    meta.setAttribute("name", "ovis-shell");
+    meta.setAttribute("content", "relay");
+    page.window.document.head.append(meta);
+  };
+  const [one, two] = ["a".repeat(32), "b".repeat(32)];
+  await hosted(one);
+  keepScripts("local", "/w/a.html", true);
+  expect(scriptsKept("local", "/w/a.html")).toBe(true);
+  await hosted(two);
+  expect(scriptsKept("local", "/w/a.html")).toBe(false);
+  await hosted(one);
+  expect(scriptsKept("local", "/w/a.html")).toBe(true);
+});

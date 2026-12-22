@@ -2,17 +2,21 @@ import { afterEach, beforeEach, expect, it, mock } from "bun:test";
 import { act, createElement } from "react";
 import { docPanels } from "./docPanels.ts";
 import { openPage, type Page } from "./page.fixture.ts";
+import { stubGlobals } from "./test-helpers.ts";
 import { DEFAULT_SETTINGS } from "./settings-model.ts";
 import { useFilePanels } from "./useFilePanels.ts";
 
 let page: Page;
+let restoreGlobals: () => void;
 let panels: ReturnType<typeof useFilePanels>;
 
 beforeEach(() => {
   page = openPage("http://localhost:7317/");
+  restoreGlobals = stubGlobals({ CSS: page.window.CSS });
 });
 afterEach(async () => {
   await page.close();
+  restoreGlobals();
 });
 
 it("closes a file that took over an entry holding a count past that count, not onto the entry under it (#3095)", async () => {

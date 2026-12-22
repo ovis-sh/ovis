@@ -343,7 +343,7 @@ export async function fileViewerPanel(m: FileViewerShared, a: FileViewerReader) 
     assert.equal(await maxWidth.jsonValue(), "960px", "Default is as wide as the chat's lane");
     assert.deepEqual(await page.evaluate(() => ({
       root: document.documentElement.style.getPropertyValue("--chat-w"),
-      viewer: (document.querySelector<HTMLElement>("aside.file-panel") ?? document.querySelector<HTMLElement>(".file-viewer"))?.style.getPropertyValue("--chat-w") !== "",
+      viewer: document.querySelector<HTMLElement>(".file-viewer")?.style.getPropertyValue("--chat-w") !== "",
     })), { root: "", viewer: true }, "the viewer carries the lane, not the document");
     await page.setViewportSize({ width: 390, height: 844 });
     assert.match(await guide.locator(".file-viewer-markdown pre, .file-viewer-markdown .hl-code").first().evaluate((element) => getComputedStyle(element).fontFamily), /monospace/, "its code stays monospace");

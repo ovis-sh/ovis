@@ -5,6 +5,7 @@ import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { docPanels, sameDocument, type PanelDocument } from "./docPanels.ts";
 import { namesFile, type ViewedKind } from "./filePresentation.ts";
+import { focusPaneInput } from "./paneCanvas.ts";
 import type { RepoDiffTarget } from "./repoDiff.ts";
 import { useFileViewer, type FilePreview } from "./useFileViewer.ts";
 import { useRepoDiffViewer } from "./useRepoDiffViewer.ts";
@@ -98,6 +99,10 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     const pane = paneBeside(machineId, paneId);
     return pane !== undefined && docPanels.open(machineId, pane, doc);
   }, [paneBeside]);
+  /** Whether a document beside the pane would be in view: its tab is the one in front. */
+  const inFront = useCallback((machineId: string, paneId: string | null): boolean =>
+    machineId === selectedMachineId && selectedPaneId !== null && paneBeside(machineId, paneId)?.tab_id === (findPane?.(selectedMachineId, selectedPaneId)?.tab_id ?? null),
+  [selectedMachineId, selectedPaneId, paneBeside, findPane]);
   const splitsFile = useCallback((path: string): boolean => splitOn && namesFile(path), [splitOn]);
   // the popup's file, once its viewer found one (`path`: the one chosen where several have the name): a folder never stands beside a pane
   const [viewedFile, setViewedFile] = useState<{ viewer: string; path: string } | null>(null);
@@ -119,6 +124,12 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
   }, [webPage, rememberClosedPanel, closeWebPopup]);
   const selected = useRef({ selectedPaneId, selectedMachineId });
   selected.current = { selectedPaneId, selectedMachineId };
+  const openPagePopup = useCallback((uri: string, shiftKey: boolean, machineId: string, reopening: boolean, kept: boolean): boolean => {
+    if (!openWebPopup(uri, shiftKey, machineId, reopening, kept)) return false;
+    const held = browserPanels.shown();
+    if (held !== null && held.page !== pageFor(uri, machineId, window.location, kept)) browserPanels.letGoShown(held.page);
+    return true;
+  }, [openWebPopup]);
   /**
    * A page asked for from a pane, the palette or Reopen: beside the pane in front when that pane is of the PC that
    * serves the page, else a popup. A page shown again (`reopening`) is one the server keeps, or kept: a site among them.
@@ -127,13 +138,17 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     const kept = keptFor(machineId, selected.current) || (reopening && machineId === LOCAL_MACHINE);
     if (machineId === selected.current.selectedMachineId && (reopening || wantsPanel(settings.webLinks, shiftKey))) {
       const url = placedAddress(pageFor(uri, machineId, window.location, kept));
-      if (url !== null && openBeside(machineId, selected.current.selectedPaneId, { kind: "web", url })) return true;
+      if (url !== null && openBeside(machineId, selected.current.selectedPaneId, { kind: "web", url })) {
+        // a popup that was up would cover it; the tab lets go of the popup's page unless it is the one asked for
+        if (webPage !== null) {
+          if (webPage !== pageFor(uri, machineId, window.location, kept)) browserPanels.letGoShown(webPage);
+          closeWebPopup();
+        }
+        return true;
+      }
     }
-    if (!openWebPopup(uri, shiftKey, machineId, reopening, kept)) return false;
-    const held = browserPanels.shown();
-    if (held !== null && held.page !== pageFor(uri, machineId, window.location, kept)) browserPanels.letGoShown(held.page);
-    return true;
-  }, [settings.webLinks, openBeside, openWebPopup]);
+    return openPagePopup(uri, shiftKey, machineId, reopening, kept);
+  }, [settings.webLinks, openBeside, webPage, closeWebPopup, openPagePopup]);
   /**
    * The panel the server keeps for `tabId`, put beside the pane the server names as its owner there (`place`,
    * lib/useBrowserPanel.ts). A page that stood there with no panel known of it is that panel from now on.
@@ -145,6 +160,15 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     const url = placedAddress(keptPage(panel.url, panel.machine_id, window.location));
     if (pane?.tab_id === tabId && url !== null) docPanels.add(panel.machine_id, pane, { kind: "web", url, panelId: panel.id });
   }, [panelsOn, findPane]);
+  /** A popup that goes beside its pane once its viewer found a file: only where files go there, and for a name that does not say it is one. */
+  const openUntilKnown = useCallback((file: FilePreview) => {
+    openPreview(splitOn && !namesFile(file.path) && paneBeside(file.machineId, file.paneId) !== undefined ? { ...file, asking: true } : file);
+  }, [splitOn, paneBeside, openPreview]);
+  /** A popup of any pane's file, over whatever is shown now: it is sent nowhere, and stays until that is left. */
+  const openFilePopup = useCallback(({ path, paneId, machineId }: FilePreview) => {
+    const shown = machineId === selectedMachineId && (paneId === null || paneId === selectedPaneId);
+    openPreview({ path, paneId, machineId, ...(shown ? {} : { over: { machineId: selectedMachineId, paneId: selectedPaneId } }) });
+  }, [selectedMachineId, selectedPaneId, openPreview]);
   /**
    * A file asked for from a pane, its document panel or the address. `presentation: "popup"`: its tab found a folder
    * named like a file, which is shown as a popup and not sent beside the pane again. `"split"`: the PC listed it as a
@@ -152,21 +176,36 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
    */
   const openFile = useCallback(({ presentation, ...file }: { path: string; paneId: string | null; machineId: string; presentation?: "popup" | "split" }) => {
     if (presentation !== "popup" && (splitsFile(file.path) || (splitOn && presentation === "split")) && openBeside(file.machineId, file.paneId, { kind: "file", path: file.path })) return;
-    openPreview(presentation === "popup" ? { ...file, presentation } : file);
-  }, [splitOn, splitsFile, openBeside, openPreview]);
-  /** The popup's file moved beside its pane, and what stood over the app closed with it, a diff the popup was opened from too; false where it cannot stand there. */
+    if (presentation === "popup") openPreview(file);
+    else openUntilKnown(file);
+  }, [splitOn, splitsFile, openBeside, openPreview, openUntilKnown]);
+  /** the pane a file was just moved beside */
+  const movedTo = useRef<string | null>(null);
+  /** The popup's file moved beside its pane, and what stood over the app closed with it, a diff the popup was opened from too; false where it cannot stand there, or would not be in view. */
   const moveBeside = useCallback((preview: FilePreview): boolean => {
-    if (!openBeside(preview.machineId, preview.paneId, { kind: "file", path: preview.path })) return false;
+    if (!inFront(preview.machineId, preview.paneId) || !openBeside(preview.machineId, preview.paneId, { kind: "file", path: preview.path })) return false;
+    movedTo.current = preview.paneId;
     closePreview(diffViewing === null ? 0 : 1);
     setFilesOpen(false);
     return true;
-  }, [openBeside, closePreview, diffViewing]);
+  }, [inFront, openBeside, closePreview, diffViewing]);
+  // The dialogs closed at once for a file moved beside its pane, so none could give the keyboard back to the one under
+  // it: where that leaves it on the page, it goes to the pane.
+  useEffect(() => {
+    const paneId = movedTo.current;
+    if (paneId === null || viewing !== null || diffViewing !== null || filesOpen) return;
+    movedTo.current = null;
+    const frame = requestAnimationFrame(() => { if (document.activeElement === null || document.activeElement === document.body) focusPaneInput(document, paneId); });
+    return () => cancelAnimationFrame(frame);
+  }, [viewing, diffViewing, filesOpen]);
   /** What a popup's own content names (a folder's entry, a link of a page): a file goes beside the pane as any other, anything else takes the popup over. */
   const openFromPopup = useCallback((path: string) => {
     if (viewing === null) return;
     const next = { path, paneId: viewing.paneId, machineId: viewing.machineId };
-    if (!splitsFile(path) || !moveBeside(next)) openPreview(next);
-  }, [viewing, splitsFile, moveBeside, openPreview]);
+    if (splitsFile(path) && moveBeside(next)) return;
+    if (viewing.over === undefined) openUntilKnown(next);
+    else openFilePopup(next);
+  }, [viewing, splitsFile, moveBeside, openUntilKnown, openFilePopup]);
   const openDiff = useCallback((target: RepoDiffTarget) => {
     const { machineId, paneId, ...compared } = target;
     if (splitOn && openBeside(machineId, paneId, { kind: "diff", ...compared })) setFilesOpen(false);
@@ -180,8 +219,7 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
   const reportFileKind = useCallback((kind: ViewedKind, path: string) => {
     const file = kind !== "folder" && viewing !== null;
     setViewedFile(file ? { viewer: fileViewerKey(viewing), path } : null);
-    // a file whose name did not say it is one opened as a popup: once it was found to be, it goes where it was meant to
-    if (file && splitOn && viewing.presentation === undefined) moveBeside({ ...viewing, path });
+    if (file && splitOn && viewing.asking) moveBeside({ ...viewing, path });
   }, [viewing, splitOn, moveBeside]);
   const leftFiles = useRef(new Map<string, FilePreview>());
   useEffect(() => {
@@ -215,60 +253,60 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     openPreview(left);
   }, [settings.reopenFileOnReturn, openPreview]);
   // offered whatever Open files says, for a file its viewer found, where it can stand beside its pane
-  const showFileBeside = viewing !== null && viewedFile?.viewer === fileViewerKey(viewing) && paneBeside(viewing.machineId, viewing.paneId) !== undefined
+  const showFileBeside = viewing !== null && viewedFile?.viewer === fileViewerKey(viewing) && inFront(viewing.machineId, viewing.paneId)
     ? () => { moveBeside({ ...viewing, path: viewedFile.path }); }
     : undefined;
   const viewFile = useCallback((path: string) => {
     if (splitsFile(path) && openBeside(selectedMachineId, selectedPaneId, { kind: "file", path })) setFilesOpen(false);
-    else openPreview({ path, paneId: selectedPaneId, machineId: selectedMachineId });
-  }, [selectedPaneId, selectedMachineId, splitsFile, openBeside, openPreview]);
-  /** A document closed beside a pane, shown again there while that pane's tab is in front, else as a popup. */
-  const reopenTab = useCallback(({ machineId, paneId, doc }: Extract<ClosedPanel, { kind: "tab" }>): boolean => {
-    const front = paneBeside(selectedMachineId, selectedPaneId);
-    const inFront = front !== undefined && machineId === selectedMachineId && findPane?.(machineId, paneId)?.tab_id === front.tab_id;
-    switch (doc.kind) {
-      case "file":
-        if (!inFront || !openBeside(machineId, paneId, doc)) openPreview({ path: doc.path, paneId, machineId, presentation: "popup" });
-        return true;
-      case "diff": {
-        if (inFront && openBeside(machineId, paneId, doc)) return true;
-        const { kind: _kind, terminal: _terminal, origin, ...compared } = doc;
-        openDiffDialog({ ...compared, machineId, paneId: origin ?? paneId });
-        return true;
-      }
-      // the panel the server kept it as was let go of: the page is asked for anew
-      case "web": {
-        if (inFront && openBeside(machineId, paneId, { kind: "web", url: doc.url })) return true;
-        return openWebPage(doc.url, false, machineId, true);
-      }
-    }
-  }, [paneBeside, selectedMachineId, selectedPaneId, findPane, openBeside, openPreview, openDiffDialog, openWebPage]);
-  const reopenClosedPanel = useCallback(() => {
-    const stack = closedPanels.current;
-    const entry = stack.at(-1);
-    if (entry === undefined) return;
+    else openUntilKnown({ path, paneId: selectedPaneId, machineId: selectedMachineId });
+  }, [selectedPaneId, selectedMachineId, splitsFile, openBeside, openUntilKnown]);
+  /** What was closed, shown again: beside its pane where that would be in view, else as a popup. False where nothing can show it now. */
+  const reopen = useCallback((entry: ClosedPanel): boolean => {
     switch (entry.kind) {
       case "file":
-        openPreview(entry.preview);
-        break;
+        openFilePopup(entry.preview);
+        return true;
       case "diff":
-        openDiff(entry.target);
-        break;
-      case "web": {
-        const pc = pcPageOf(entry.uri);
+        if (inFront(entry.target.machineId, entry.target.paneId)) openDiff(entry.target);
+        else openDiffDialog(entry.target);
+        return true;
+      case "web":
         // Restore a page even if the original click had to override the normal tab preference.
-        if (!openWebPage(pc?.address ?? entry.uri, false, pc?.machineId ?? LOCAL_MACHINE, true)) return;
-        // The web popup cannot take focus while the Files dialog is also open.
-        setFilesOpen(false);
-        break;
+        return openWebPage(pageAddress(entry.uri), false, pcPageOf(entry.uri)?.machineId ?? LOCAL_MACHINE, true);
+      case "tab": {
+        const { machineId, paneId, doc } = entry;
+        const front = inFront(machineId, paneId);
+        switch (doc.kind) {
+          case "file":
+            if (!front || !openBeside(machineId, paneId, doc)) openFilePopup({ path: doc.path, paneId, machineId });
+            return true;
+          case "diff": {
+            if (front && openBeside(machineId, paneId, doc)) return true;
+            const { kind: _kind, terminal: _terminal, origin, ...compared } = doc;
+            openDiffDialog({ ...compared, machineId, paneId: origin ?? paneId });
+            return true;
+          }
+          // the panel the server kept it as was let go of: the page is asked for anew
+          case "web":
+            if (front && openBeside(machineId, paneId, { kind: "web", url: doc.url })) return true;
+            return openPagePopup(doc.url, false, machineId, true, machineId === LOCAL_MACHINE || keptFor(machineId, selected.current));
+        }
       }
-      case "tab":
-        if (!reopenTab(entry)) return;
-        setFilesOpen(false);
-        break;
     }
-    stack.pop();
-    setCanReopenPanel(stack.length > 0);
-  }, [openPreview, openDiff, openWebPage, reopenTab]);
-  return { filesOpen, setFilesOpen, revealFiles, filesTab, filesAsked, listsOn: splitOn, viewing, openFile, openFilePopup: openPreview, openFromPopup, closeFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, webPage, closeWebPage, openWebPage, placeBrowserPanel, reportFileKind, showFileBeside, viewFile, canReopenPanel, reopenClosedPanel };
+  }, [inFront, openBeside, openFilePopup, openDiff, openDiffDialog, openWebPage, openPagePopup]);
+  // a popup is up: another over it would share its history entry
+  const popupUp = viewing !== null || diffViewing !== null || webPage !== null;
+  const reopenClosedPanel = useCallback(() => {
+    if (popupUp) return;
+    const stack = closedPanels.current;
+    // the last closed that can be shown: a page of a PC that is not in front waits until it is
+    for (let at = stack.length - 1; at >= 0; at--) {
+      if (!reopen(stack[at]!)) continue;
+      stack.splice(at, 1);
+      setFilesOpen(false);
+      setCanReopenPanel(stack.length > 0);
+      return;
+    }
+  }, [popupUp, reopen]);
+  return { filesOpen, setFilesOpen, revealFiles, filesTab, filesAsked, listsOn: splitOn, viewing, openFile, openFilePopup, openFromPopup, closeFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, webPage, closeWebPage, openWebPage, placeBrowserPanel, reportFileKind, showFileBeside, viewFile, canReopenPanel: canReopenPanel && !popupUp, reopenClosedPanel };
 }

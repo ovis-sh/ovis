@@ -4,6 +4,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import { FileViewer } from "./FileViewer.tsx";
 import type { FileInfo } from "../../../../packages/protocol/files.ts";
+import { keepScripts } from "../lib/pageScripts.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport, type Transport } from "../lib/transport.ts";
 
@@ -48,7 +49,7 @@ async function until(done: () => boolean): Promise<void> {
   await act(async () => {});
   expect(done()).toBe(true);
 }
-async function view(transport: Transport, path: string, place: { page?: boolean; pane?: boolean } = { page: true }): Promise<void> {
+async function view(transport: Transport, path: string, place: { page?: boolean; pane?: boolean; revision?: number } = { page: true }): Promise<void> {
   setTransport(transport);
   await page.render(createElement(SettingsProvider, { children: createElement(FileViewer, { path, paneId: null, onClose() {}, ...place }) }));
   await until(() => frames().length === 1);
@@ -165,5 +166,19 @@ test("a page that takes the keyboard by itself loses its scripts, and is no long
   expect(shown()).toContain("This page took the keyboard, so its scripts are off again.");
   await page.render(null);
   await view(pc("native"), "/w/report.html", PANE);
+  expect(running()).toBe("off");
+});
+
+test("a reload starts the page as a remembered one, never as one just asked for, and without its scripts where another window stopped them", async () => {
+  await view(pc("native"), "/w/report.html", PANE);
+  await press("Run scripts");
+  await until(() => running() === "on");
+  expect(drawn().querySelector("[data-page-shield]")).toBeNull();
+  await view(pc("native"), "/w/report.html", { ...PANE, revision: 1 });
+  expect(running()).toBe("on");
+  expect(drawn().querySelector("[data-page-shield]")).not.toBeNull();
+
+  keepScripts("local", "/w/report.html", false);
+  await view(pc("native"), "/w/report.html", { ...PANE, revision: 2 });
   expect(running()).toBe("off");
 });

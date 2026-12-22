@@ -37,6 +37,8 @@ describe("the files of a pane in its document panel", () => {
   let waits: { POST?: Promise<void> };
   /** the PC names what it made as Windows does */
   let windows: boolean;
+  /** the pane's tab is the one in front */
+  let shown: boolean;
 
   beforeEach(() => {
     page = openPage("http://localhost:7317/");
@@ -55,6 +57,7 @@ describe("the files of a pane in its document panel", () => {
     findable = ["src/lib/deep/Button.tsx", ".github/button.yml"];
     waits = {};
     windows = false;
+    shown = true;
     setTransport({
       ...nativeTransport,
       fetch: async (input, init) => {
@@ -114,7 +117,7 @@ describe("the files of a pane in its document panel", () => {
     useSyncExternalStore(panelLists.subscribe, panelLists.snapshot);
     const panel = docPanels.of(machine, pane), list = panelLists.of(machine, pane);
     return createElement("section", { className: "doc-panel" }, createElement(DocPanel, {
-      pane, panel, list, shown: true, editable: false, watching, reachable: true, machineName: "pc", onPopup: () => {},
+      pane, panel, list, shown, editable: false, watching, reachable: true, machineName: "pc", onPopup: () => {},
       onOpenFile: (path: string, listed?: boolean) => { opened.push([path, listed]); docPanels.open(machine, pane, { kind: "file", path }); },
     }));
   }
@@ -377,6 +380,20 @@ describe("the files of a pane in its document panel", () => {
     expect(docPanels.of("pc-2", P1)!.tabs).toHaveLength(1);
     expect(docPanels.of("local", P1)).toBeNull();
     expect([...asked]).toEqual(["pc-2"]);
+  });
+
+  it("takes the keyboard when it is opened, and not when its tab only comes back into view", async () => {
+    await show();
+    expect(page.window.document.activeElement as unknown).toBe(find());
+    find().blur();
+    shown = false;
+    await draw();
+    shown = true;
+    await draw();
+    expect(page.window.document.activeElement as unknown).not.toBe(find());
+    await act(async () => { panelLists.show("local", P1, null); });
+    await act(async () => { panelLists.show("local", P1, "files"); });
+    expect(page.window.document.activeElement as unknown).toBe(find());
   });
 
   it("closes on Escape, and on the panel's own close, with every document", async () => {

@@ -257,7 +257,12 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   }, [mode, loaded, source, selectable]);
 
   useEffect(() => setPath(asked), [asked]);
-  useEffect(() => { setEditing(false); setEditChanged(false); }, [path]);
+  // the same file under the PC's full path, or at another line, keeps the text typed into it in view
+  useEffect(() => {
+    if (hasDraft(machineId, target.path)) return;
+    setEditing(false);
+    setEditChanged(false);
+  }, [path]);
   useEffect(() => setSource(target.line !== null), [path, target.line]);
 
   // A tab that keeps the full path the PC named its file by (onLocated) hands that path back as the one to show. It
@@ -280,11 +285,13 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     const abort = new AbortController();
     let deadline: ReturnType<typeof setTimeout> | undefined;
     setInfo(null); setCandidates(null); setError(null); setLoaded(null); setDirectory(null); setSelectable(false);
+    // what is read again may have changed: its scripts run only as a remembered file's do, and never as ones just asked for
+    setScriptsFor(null); setAskedHere(null);
     fetchFileInfo(target.path, paneId).then(async (next) => {
       if (cancelled) return;
       if ("candidates" in next) { setCandidates(next.candidates); return; }
       setInfo(next);
-      if (pane && next.mime === "text/html" && scriptsKept(machineId, next.path)) setScriptsFor(next.path);
+      if (pane && next.mime === "text/html" && scriptsKept(machineId, next.path) && !hasDraft(machineId, next.path)) setScriptsFor(next.path);
       if (next.kind !== "text") return;
       const budget = readBudget(languageForPath(next.path), next.size);
       const started = Date.now();
@@ -553,9 +560,14 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const noticed = notes.length > 0;
   const copyable = textFile && loaded !== null && !loaded.truncated;
   // shown as text (an HTML page as its source), in a pane's folder the server checks it lies in, and small enough
-  const canEdit = editable && editTextFiles && !page && paneId !== null && textFile && (!htmlPage || source) && info.size <= MAX_EDITABLE_TEXT_BYTES;
-  const draftWaits = canEdit && hasDraft(machineId, info.path);
-  useEffect(() => { if (draftWaits) setEditing(true); }, [draftWaits]);
+  const editableFile = editable && editTextFiles && !page && paneId !== null && textFile && info.size <= MAX_EDITABLE_TEXT_BYTES;
+  const canEdit = editableFile && (!htmlPage || source);
+  const draftWaits = editableFile && hasDraft(machineId, info.path);
+  useEffect(() => {
+    if (!draftWaits) return;
+    setSource(true);
+    setEditing(true);
+  }, [draftWaits]);
   const markdown = info?.kind === "text" && /\.(?:md|markdown)$/i.test(info.name);
   const previewUrl = readerHref(machineId, shownPath + (target.line === null ? "" : `#L${target.line}`));
   const imagePreview = useCallback((src: string) => markdownImagePreview(
@@ -769,7 +781,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     </div>}
     {outlineButton}
     {pageScripts && <button type="button" className={actionClass} aria-label={t("Stop scripts")} title={t("Stop scripts")} onClick={() => runScripts(false)}><CircleStop aria-hidden="true" /></button>}
-    {htmlPage && modes}
+    {htmlPage && !editing && modes}
     <div className="file-viewer-actions flex items-center flex-none gap-[var(--space-1)]">{fileActions}</div>
   </div>;
   const bodyClass = cn(
@@ -788,7 +800,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   );
 
   if (pane) return (
-    <section className="file-viewer file-viewer-docked file-viewer-pane flex-auto w-full max-w-none min-w-0 min-h-0 max-h-none flex flex-col @container/file-panel" aria-label={info?.name ?? path} ref={setSurface}>
+    <section className="file-viewer file-viewer-pane flex-auto w-full max-w-none min-w-0 min-h-0 max-h-none flex flex-col @container/file-panel" aria-label={info?.name ?? path} ref={setSurface}>
       {toolbar}
       {saveNoteLine}
       {withOutline(<div ref={bodyRef} className={bodyClass}>{body}{openingNote}</div>)}

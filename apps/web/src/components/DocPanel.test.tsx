@@ -63,7 +63,7 @@ describe("a pane's document panel", () => {
           if (gone.has(name) || name.startsWith("folder")) return Response.json({ error: { code: "not_found", message: "no readable file at that path" } }, { status: 404 });
           if (refused.has(name)) return Response.json({ error: { code: "open_refused", message: "Target could not be opened safely." } }, { status: 403 });
           const picture = name.startsWith("picture");
-          return Response.json({ path: `/w/${path.replace(/^\/w\//, "")}`, name, size: 20, modified: "2026-12-01T00:00:00Z", mime: picture ? "image/png" : "text/markdown; charset=utf-8", kind: picture ? "image" : "text" });
+          return Response.json({ path: `/w/${path.replace(/^\/w\//, "")}`, name, size: 20, modified: "2026-12-01T00:00:00Z", mime: picture ? "image/png" : name.endsWith(".html") ? "text/html" : "text/markdown; charset=utf-8", kind: picture ? "image" : "text" });
         }
         if (url.pathname === "/api/workspace/diff/file") {
           diffs += 1;
@@ -158,13 +158,15 @@ describe("a pane's document panel", () => {
   });
 
   describe("with text typed in a file's editor", () => {
-    const field = () => page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Text of a.md"]');
-    const typeInto = async (text: string): Promise<void> => {
+    const field = () => page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Text of a."]');
+    const typeInto = async (text: string, name = "a.md"): Promise<void> => {
       editable = true;
       page.window.localStorage.setItem("ovis:settings", JSON.stringify({ editTextFiles: true }));
-      await open("docs/a.md");
+      await open(`docs/${name}`);
       await draw();
-      await flush(() => button("Edit file") !== null && pathOf(0) === "/w/docs/a.md");
+      await flush(() => pathOf(0) === `/w/docs/${name}`);
+      if (name.endsWith(".html")) await act(async () => { word("Source")!.click(); });
+      await flush(() => button("Edit file") !== null);
       await act(async () => { button("Edit file")!.click(); });
       await flush(() => field() !== null);
       await act(async () => {
@@ -173,6 +175,7 @@ describe("a pane's document panel", () => {
       });
       expect(field()!.value).toBe(text);
     };
+    const word = (text: string) => [...page.container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === text);
     const cancel = () => act(async () => { [...page.container.querySelectorAll<HTMLButtonElement>(".file-editor button")].find((item) => item.textContent === "Cancel")!.click(); });
 
     it("keeps the tab and the text through a ninth file, and lets it go once the text is given up", async () => {
@@ -193,6 +196,17 @@ describe("a pane's document panel", () => {
       await open("docs/a.md");
       await flush(() => tabs().length === 1);
       expect(field()!.value).toBe("mine");
+      await cancel();
+    });
+
+    it.each(["a.md", "a.html"])("shows the text again when the closed tab of %s is opened again by its short path", async (name) => {
+      await typeInto("mine", name);
+      expect(word("Page")).toBeUndefined();
+      await act(async () => { button("Close documents")!.click(); });
+      await open(`docs/${name}`);
+      await flush(() => pathOf(0) === `/w/docs/${name}`);
+      await settle();
+      expect(field()?.value).toBe("mine");
       await cancel();
     });
   });

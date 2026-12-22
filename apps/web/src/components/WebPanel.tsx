@@ -99,7 +99,7 @@ export function WebPanel({ url, onClose, covered = false, frame: framed = url, s
   const close = <button type="button" className={`${actionClass} file-viewer-close [@media(max-width:600px)]:[grid-area:close]`} aria-label={t("Close page")} title={t("Close page")} onClick={onClose}><X aria-hidden="true" /></button>;
   const page = <div ref={body} className="file-viewer-body web-panel-body flex-auto min-w-0 min-h-0 flex flex-col items-center overflow-auto overscroll-contain [scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)] p-0 bg-surface-canvas focus:not-focus-visible:outline-none focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]" tabIndex={-1}>{frame}</div>;
   if (tabbed) return (
-    <section ref={surface} className="web-panel web-panel-tab file-viewer file-viewer-docked flex-auto w-full max-w-none min-w-0 min-h-0 max-h-none flex flex-col" aria-label={label} tabIndex={-1}>
+    <section ref={surface} className="web-panel web-panel-tab file-viewer flex-auto w-full max-w-none min-w-0 min-h-0 max-h-none flex flex-col" aria-label={label} tabIndex={-1}>
       <div className={TAB_TOOLBAR_CLASS}>
         <p className={TAB_ADDRESS_CLASS} title={url}>
           <span className="web-panel-address min-w-0 overflow-hidden text-ellipsis">{url}</span>

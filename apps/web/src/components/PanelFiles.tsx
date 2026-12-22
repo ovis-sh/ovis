@@ -10,6 +10,8 @@ import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { FileTree } from "./FileTree.tsx";
 import { cn } from "./ui/cn.ts";
 import { useT } from "../lib/i18n.ts";
+import { useMachineId } from "../lib/machineContext.tsx";
+import { panelLists } from "../lib/panelLists.ts";
 import { usePanelFiles } from "../lib/usePanelFiles.ts";
 
 export interface PanelFilesProps {
@@ -32,8 +34,9 @@ export function PanelFiles({ pane, shown, reachable, watching, current, held, on
   const files = usePanelFiles({ pane, shown, reachable });
   const find = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLDivElement>(null);
+  const machineId = useMachineId();
   // a touch screen would raise its keyboard over the list just opened
-  useEffect(() => { if (shown && window.matchMedia("(pointer: coarse)").matches !== true) find.current?.focus({ preventScroll: true }); }, [shown]);
+  useEffect(() => { if (shown && panelLists.justOpened(machineId, pane) && window.matchMedia("(pointer: coarse)").matches !== true) find.current?.focus({ preventScroll: true }); }, [shown]);
   const name = files.root.slice(files.root.lastIndexOf("/") + 1) || files.root;
   const { naming } = files;
   return (

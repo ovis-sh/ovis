@@ -68,7 +68,7 @@ describe("the file viewer as a tab of a pane's document panel", () => {
     expect(viewer.querySelector(".file-viewer-toolbar .file-viewer-actions")).not.toBeNull();
     expect(viewer.querySelector(".file-viewer-header")).toBeNull();
     expect(viewer.querySelector('[aria-label="Close file"]')).toBeNull();
-    expect(page.container.querySelector("aside.file-panel, [role=dialog]")).toBeNull();
+    expect(page.container.querySelector("[role=dialog]")).toBeNull();
     expect(viewer.textContent).toContain("Body of the guide.");
   });
 
