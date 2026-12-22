@@ -47,8 +47,6 @@ export interface TranscriptStream {
   file?: TranscriptFile | undefined;
   hidden?: [number, number][] | undefined;
   current?: () => Steps<boolean>;
-  /** Read back from its end, before the index (backwardClaudePictureSteps): a tool's call is looked for back from its result. */
-  backward?: true;
   published?: { scan: BoundaryScan; through: number };
   /** An apart scan left unkept, as the file changed under it or it went on from another: kept (keepScan) once what it read is vouched for. */
   unkept?: { scan: BoundaryScan; previous: BoundaryScan | undefined; previousScanned: number | undefined };
@@ -56,6 +54,8 @@ export interface TranscriptStream {
   pictures?: PictureIndex | undefined;
   /** What `pictures` was built from as this read left it: a page read goes on from the kept index in place, also while a lookup is under way. */
   pictureBytes?: PictureBytes | undefined;
+  /** Where the picture's record starts, when `pictures` led to it. Unset: it was searched for. */
+  decidedFrom?: number | undefined;
   /** The file no longer holds the bytes `pictures` was built from. */
   rewritten?: boolean;
   version?: { key: string; mtimeMs: number; ctimeMs: number; began: number; wall: number } | undefined;
@@ -451,9 +451,24 @@ export interface OmoAskIndex { open: Map<string, OmoAskState>; events: { at: num
  * a record past that is null.
  */
 export interface PictureIndex { at: Map<string, IndexedPicture>; loose: UuidMarks; blind: number | null; unread: [number, number][]; unreadIds: (Uint32Array | null)[]; unreadMarks: number; bytes: PictureBytes; vouched: ({ key: string } & PictureRead) | null }
-export interface PictureRead { began: number; wall: number }
-export interface PictureBytes { from: number; hashed: number; digest: bigint; pending: Uint8Array; through: number }
+/** `from`: where the bytes it read start; it read them to the end. */
+export interface PictureRead { began: number; wall: number; from: number }
+/** `marks`: `digest` as it was at each pictureMarkBytes of the file, for a read of what lies after one alone (pictureBytesStandSteps). */
+export interface PictureBytes { from: number; hashed: number; digest: bigint; marks: [number, bigint][]; pending: Uint8Array; through: number }
 const PICTURE_DIGEST_BYTES = 64 * 1024;
+/** A multiple of PICTURE_DIGEST_BYTES. */
+let pictureMarkBytes = 8 * 1024 * 1024;
+/**
+ * In a transcript at least this long a picture the index knows is answered for by the bytes from its record to the
+ * end, not by all the index was built from: Claude appends to it faster than it can be read whole. What that leaves unseen
+ * is a line before that record rewritten in place, which Claude does not do.
+ */
+export let longTranscript = 64 * 1024 * 1024;
+export function longTranscriptForTests(bytes: number, marks = PICTURE_DIGEST_BYTES): () => void {
+  const was = [longTranscript, pictureMarkBytes] as const;
+  [longTranscript, pictureMarkBytes] = [bytes, marks];
+  return () => { [longTranscript, pictureMarkBytes] = was; };
+}
 export interface IndexedPicture { start: number; end: number }
 
 interface UuidMarks { table: Uint32Array; count: number; log: Uint32Array; logged: number; read: number; full: boolean }
@@ -552,8 +567,8 @@ function putMark(marks: UuidMarks, mark: number): void {
 }
 const noPictures = (from: number, stream: TranscriptStream): PictureIndex => ({
   at: new Map(), loose: { table: new Uint32Array(0), count: 0, log: new Uint32Array(0), logged: 0, read: 0, full: false }, blind: null, unread: [], unreadIds: [], unreadMarks: 0,
-  bytes: { from, hashed: from, digest: 0n, pending: new Uint8Array(0), through: from },
-  vouched: stream.version ? { key: stream.version.key, began: performance.now(), wall: Date.now() } : null,
+  bytes: { from, hashed: from, digest: 0n, marks: [], pending: new Uint8Array(0), through: from },
+  vouched: stream.version ? { key: stream.version.key, began: performance.now(), wall: Date.now(), from } : null,
 });
 export const pieceEnd = (at: number): number => (Math.floor(at / PICTURE_DIGEST_BYTES) + 1) * PICTURE_DIGEST_BYTES;
 function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): void {
@@ -566,6 +581,7 @@ function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): 
   for (let need = pieceEnd(bytes.hashed) - bytes.hashed - pending.length; rest.length >= need; need = PICTURE_DIGEST_BYTES) {
     bytes.digest = Bun.hash.xxHash3(pending.length > 0 ? Buffer.concat([pending, rest.subarray(0, need)]) : rest.subarray(0, need), bytes.digest);
     bytes.hashed = pieceEnd(bytes.hashed);
+    if (bytes.hashed % pictureMarkBytes === 0) bytes.marks.push([bytes.hashed, bytes.digest]);
     pending = new Uint8Array(0);
     rest = rest.subarray(need);
   }
@@ -649,6 +665,25 @@ export function applyHistoryBoundary(path: string, stream: TranscriptStream, sou
 type BoundaryScan = typeof clearScans extends Map<string, infer T> ? T : never;
 
 /**
+ * A copy of `scan` that going on from it (applyHistoryBoundarySteps) does not change. What grows with the transcript, a
+ * place for every record and more, is only ever added to, so its entries are shared: a structuredClone of a session of
+ * 3 GB held the server for a second at every picture.
+ */
+function copyScan({ branch, claude, pictures, ...rest }: BoundaryScan): BoundaryScan {
+  const copy: BoundaryScan = structuredClone(rest);
+  if (branch) {
+    const { ends, answers, forks, ...state } = branch;
+    copy.branch = { ...structuredClone(state), ends: new Map(ends), answers: [...answers], forks: [...forks] };
+  }
+  if (claude) copy.claude = { model: [...claude.model], effort: [...claude.effort] };
+  if (pictures) {
+    const { at, unread, unreadIds, bytes: { marks, ...bytes }, ...state } = pictures;
+    copy.pictures = { ...structuredClone(state), at: new Map(at), unread: [...unread], unreadIds: [...unreadIds], bytes: { ...structuredClone(bytes), marks: [...marks] } };
+  }
+  return copy;
+}
+
+/**
  * Keeps the scan `stream` left unkept (unkept), when the caller has vouched that the bytes it read are still the file's
  * and no other scan has since been kept in its place: a later read then goes on from it instead of reading the file again.
  */
@@ -662,7 +697,7 @@ export function keepScan(path: string, stream: TranscriptStream): void {
 
 /** The scan of `stream`, an apart read, for a read of the same file grown since to go on from: a copy where others hold it too. */
 export function scanToGoOn(stream: TranscriptStream): BoundaryScan | undefined {
-  return stream.unkept?.scan ?? (stream.published && structuredClone(stream.published.scan));
+  return stream.unkept?.scan ?? (stream.published && copyScan(stream.published.scan));
 }
 
 /**
@@ -677,7 +712,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   if (from !== undefined) from.id = stream.id;
   if (scan && (scan.id !== stream.id || scan.source !== source || scan.scanned > stream.length)) scan = undefined;
   // copied before the first yield: a page read goes on from the kept scan in place
-  if (scan && apart && from === undefined) scan = structuredClone(scan);
+  if (scan && apart && from === undefined) scan = copyScan(scan);
   if (!scan || (yield* bytesBeforeSteps(stream, scan.scanned)) !== scan.tail) {
     if (from !== undefined) throw new Error("the transcript was rewritten under the read");
     scan = { id: stream.id, source, scanned: 0, floor: 0, tail: "", settings: {}, ...(source === "claude-transcript" ? { branch: { last: null, ends: new Map(), answers: [], forks: [] }, claude: { model: [], effort: [] }, pictures: noPictures(0, stream) } : {}), ...(source === "kimi-transcript" ? { undo: { anchors: [], undone: [] } } : {}), ...(source === "omo-transcript" ? { omoAsks: { open: new Map<string, OmoAskState>(), events: [] } } : {}) };
