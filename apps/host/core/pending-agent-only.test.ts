@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import modernHermes from "../fixtures/hermes-input/modern-100.json";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
+import * as runtimeCapabilities from "../runtime/capabilities.ts";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
+import * as windowsProcesses from "../platform/windows-processes.ts";
 import * as agentProcesses from "../agents/common/agent-processes.ts";
 import * as omoModule from "../agents/omo/omo.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
@@ -136,6 +138,58 @@ it.each(["immediate", "queue", "hold"] as const)("refuses an agent-only %s send 
   expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "agent_not_ready" });
   expect(d.writes).toEqual([]);
   expect(d.submitted).toEqual([]);
+});
+
+// #7389: Chat stays open after its agent exits, and herdr can go on naming the agent: no message is for its shell then,
+// one that did not ask for an agent included
+it.each([["immediate", "opencode"], ["immediate", "codex"], ["immediate", "cursor"], ["queue", "codex"], ["hold", "codex"]] as const)(
+  "refuses an unflagged %s send while herdr names %s but the pane's shell is in front", async (kind, agent) => {
+    for (const shell of [{ name: "bash" }, { name: "zsh", argv: ["-zsh"] }, { name: "fish", argv: ["/usr/bin/fish", "-l"] }]) {
+      const d = delivery({ pid: 41000, ...shell }, "idle", undefined, agent);
+      // what a run of this test on Windows asks for the processes below the shell
+      spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: 41000, parent: 1, path: null, commandLine: shell.name }]);
+      await d.submit(1, kind, "rm -r build", { agent_only: undefined, ...(kind === "immediate" ? { payload: "rm -r build" } : {}) });
+      expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "agent_not_ready" });
+      expect(d.writes).toEqual([]);
+      expect(d.submitted).toEqual([]);
+      mock.restore();
+    }
+  });
+
+it.each([
+  ["an agent whose program has another name", "cursor", { name: "cursor-agent" }],
+  ["an agent a script started", "opencode", { name: "bash", argv: ["bash", "/usr/local/bin/opencode-wrapper"] }],
+  ["an agent behind ssh", "opencode", { name: "ssh", argv: ["ssh", "box"] }],
+])("sends an unflagged message to %s, which is no shell (control)", async (_what, agent, front) => {
+  const d = delivery({ pid: 41001, ...front }, "idle", undefined, agent);
+  await d.submit(1, "immediate", "hello", { agent_only: undefined, payload: "hello" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
+  expect(d.submitted).toEqual(["hello"]);
+});
+
+// Windows names only the pane's shell in front, whatever runs below it: the shell with nothing below it has no agent
+it.each([[true, "opencode.exe"], [false, "conhost.exe"]] as const)("tells an agent below the pane's shell on Windows (%s) from a shell left alone", async (runs, below) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+  spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([
+    { pid: 41000, parent: 1, path: "C:\\Windows\\pwsh.exe", commandLine: "pwsh.exe" },
+    { pid: 41002, parent: 41000, path: `C:\\tools\\${below}`, commandLine: below },
+  ]);
+  try {
+    const d = delivery({ pid: 41000, name: "pwsh.exe" }, "idle", undefined, "opencode");
+    await d.submit(1, "immediate", "hello", { agent_only: undefined, payload: "hello" });
+    expect(d.result("submit-result", 1)).toMatchObject(runs ? { ok: true } : { ok: false, code: "agent_not_ready" });
+    expect(d.submitted).toEqual(runs ? ["hello"] : []);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("still types the terminal's own line into the shell of a pane herdr names an agent for", async () => {
+  const d = delivery({ pid: 41000, name: "bash" }, "idle", undefined, "opencode");
+  await d.submit(1, "immediate", "ls", { agent_only: undefined, typed: true, payload: "ls" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
+  expect(d.submitted).toEqual(["ls"]);
 });
 
 it("holds back the Enter of an agent-only Send now when Codex's question queue collapses during its paste", async () => {
@@ -762,6 +816,36 @@ it("refuses an agent-only message on Windows, even with Codex running under the 
     const own = delivery({ pid: 41000, name: "codex.exe" }, "idle");
     await own.submit(3, "hold");
     expect(own.result("submit-result", 3)).toMatchObject({ ok: false, code: "agent_not_ready" });
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("sends an agent-only message on Windows to a Codex herdr-core started as the terminal's own program (#7306)", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+  try {
+    spyOn(runtimeCapabilities, "capabilities").mockReturnValue(runtimeCapabilities.HERDR_CORE);
+    const d = delivery({ pid: 41000, name: "codex.exe" }, "idle");
+    // its Enter waits until Codex shows the message, and its ok until the box has let it go (keyed-paste.ts)
+    d.hooks.paste = () => d.screen("› > backup.txt\n  keep it\n");
+    d.hooks.keys = () => d.screen("› Ask Codex to do anything\n");
+    for (const [id, kind] of [[1, "hold"], [2, "immediate"]] as const) {
+      await d.submit(id, kind);
+      expect(d.result("submit-result", id)).toMatchObject({ ok: true });
+    }
+    // a shell or another program as the terminal's own
+    for (const [id, name] of [[3, "pwsh.exe"], [4, "vim.exe"]] as const) {
+      d.front.now = { pid: 41000, name };
+      await d.submit(id, "hold");
+      expect(d.result("submit-result", id)).toMatchObject({ ok: false, code: "agent_not_ready" });
+    }
+    // an agent whose own box no write looks for
+    mock.restore();
+    spyOn(runtimeCapabilities, "capabilities").mockReturnValue(runtimeCapabilities.HERDR_CORE);
+    const other = delivery({ pid: 41000, name: "grok.exe" }, "idle", undefined, "grok");
+    await other.submit(5, "hold");
+    expect(other.result("submit-result", 5)).toMatchObject({ ok: false, code: "agent_not_ready" });
   } finally {
     Object.defineProperty(process, "platform", platform);
   }
