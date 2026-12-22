@@ -34,7 +34,7 @@ import { LaunchModelFields } from "./LaunchModelFields.tsx";
 import { useLaunchAgent } from "../lib/useLaunchAgent.ts";
 import { launchCapabilities, permissionOptions, savedPermission, withPermission } from "../lib/agentLaunchMode.ts";
 import { MAX_COMPOSER_CHARS } from "../lib/compose.ts";
-import { createRequest, dialogLaunch, firstMessageOutcome, startNewSession } from "../lib/newSession.ts";
+import { createRequest, dialogLaunch, firstMessageOutcome, rememberAccount, rememberedAccount, startingAccount, startNewSession } from "../lib/newSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { composerDrafts } from "../lib/composerDraft.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
@@ -146,11 +146,14 @@ export function insertToken(text: string, at: number, token: string): { text: st
   return { text: `${head}${after}`.slice(0, MAX_COMPOSER_CHARS), caret: Math.min(head.length, MAX_COMPOSER_CHARS) };
 }
 
+/** how long a launch waits for the account list before it starts under the default */
+const ACCOUNT_WAIT_MS = 5_000;
+
 export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPending, onCreated, machineName, prefill = null, onDraft, worktrees = [], onOpenPane, watching = false, groupKept }: NewSessionDialogProps) {
   const t = useT();
   const { settings, update: updateSettings } = useSettings();
   const machineId = useMachineId();
-  const { createTab, createWorkspace, createWorktree, resolveGitTarget, cloneRepository, fetchAgentKinds, fetchAgentCommands } = useMachineApi();
+  const { createTab, createWorkspace, createWorktree, resolveGitTarget, cloneRepository, fetchAgentKinds, fetchAgentAccounts, fetchAgentCommands } = useMachineApi();
   const machineSessions = useMachineSessions();
   const [sourceMode, setSourceMode] = useState<"folder" | "git">("folder");
   const [gitInput, setGitInput] = useState("");
@@ -168,6 +171,12 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const agentKind = agentLaunch.kind;
   const [cwd, setCwd] = useState(defaultCwd ?? "");
   const [name, setName] = useState("");
+  // the Claude Code sign-ins of this PC a launch may start under, and the one picked ("": the default, no override)
+  const [accounts, setAccounts] = useState<{ key: string; label: string | null }[]>([]);
+  const [account, setAccount] = useState("");
+  const accountPicked = useRef(false);
+  // the list is still on its way and an account is remembered: a Claude launch waits for it, up to ACCOUNT_WAIT_MS
+  const [accountAwaited, setAccountAwaited] = useState(false);
   const [ultracode, setUltracode] = useState(false);
   const [prompt, setPrompt] = useState("");
   const cwdEdited = useRef(false);
@@ -254,6 +263,12 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     const remembered = rememberedAgent();
     const stored = filled?.agent ?? remembered;
     agentLaunch.reset(stored);
+    setAccounts([]);
+    setAccount("");
+    accountPicked.current = false;
+    const awaited = rememberedAccount(machineId) !== "";
+    setAccountAwaited(awaited);
+    const accountWait = awaited ? window.setTimeout(() => setAccountAwaited(false), ACCOUNT_WAIT_MS) : undefined;
     const cachedKinds = peekAgentKinds(machineId);
     if (cachedKinds !== null) setAgents(cachedKinds);
     let cancelled = false;
@@ -267,8 +282,18 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       .catch((reason: unknown) => {
         if (!cancelled && latest()) setError(userErrorMessage(reason));
       });
+    // the accounts are a nicety: a PC that cannot list them (an older bridge, a read that fails) offers the default only
+    void fetchAgentAccounts().then((listed) => {
+      if (cancelled) return;
+      setAccounts(listed.claude);
+      // with fewer than two there is no picker to change it back with
+      if (!accountPicked.current && listed.claude.length > 1) setAccount(startingAccount(rememberedAccount(machineId), listed.claude));
+    }).catch(() => undefined).finally(() => {
+      if (!cancelled) setAccountAwaited(false);
+    });
     return () => {
       cancelled = true;
+      window.clearTimeout(accountWait);
     };
   }, [open]);
 
@@ -359,8 +384,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const pendingLabel = pendingStep ?? (selectedAgent ? t("Starting {agent}… up to 60s", { agent: selectedAgent.label }) : t("Starting shell…"));
   const fieldsDisabled = pending || refreshing || createdPaneId !== null;
   const can = launchCapabilities(agentKind);
-  const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind !== "" ? prompt : "" }, modes);
-  const launch = "fault" in launched || agentLaunch.checkingEffort ? null : launched;
+  const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind !== "" ? prompt : "", account }, modes);
+  const launch = "fault" in launched || agentLaunch.checkingEffort || (agentKind === "claude" && accountAwaited) ? null : launched;
   const pickerHints = Object.fromEntries(agents.flatMap((agent) => {
     const takes = launchCapabilities(agent.kind);
     return takes.model && takes.efforts.length > 0 ? [[agent.kind, t("model, effort")]] : [];
@@ -409,6 +434,11 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     if (box === null) return;
     box.focus();
     box.setSelectionRange(next.caret, next.caret);
+  };
+
+  // what the user changed here is what the next launch starts with: the account (per PC)
+  const rememberChoices = (): void => {
+    if (agentKind === "claude" && accounts.length > 1) rememberAccount(machineId, account);
   };
 
   const openCreated = (pane: string): void => {
@@ -472,6 +502,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     const request = createRequest({ tab, directory, name }, launch, machineSessions?.peek(machineId)?.connection ?? null);
     const started = startNewSession(guard.current, request, async (body) => {
       rememberAgent(agentKind);
+      rememberChoices();
       return tab ? await createTab({ ...body, workspace_id: tab.workspaceId }) : await createWorkspace(body);
     });
     if (started === null) { setPending(false); return; }
@@ -533,6 +564,12 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     if (pending || refreshing || guard.current.busy()) return;
     if (createdPaneId !== null) return openCreated(createdPaneId);
     if (launch === null || gitResolved === null || gitResolving) return;
+    // herdr's worktree.create takes no environment, so a worktree's agent starts under the default account
+    const worktreeStart = (gitResolved.kind === "pr" || gitResolved.kind === "issue") && Boolean(gitResolved.branch) && !gitResolved.cli_warning && !(gitResolved.kind === "pr" && gitPrAction === "ask" && gitResolved.existing);
+    if (worktreeStart && launch.agent?.account !== undefined) {
+      setError({ message: t("A worktree starts under the default account. Choose Default, or open the folder as a workspace."), detail: null });
+      return;
+    }
     setPending(true);
     setError(null);
     setCwdError(null);
@@ -541,6 +578,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     const ahead = agentKind === "" ? catchTypeAhead() : null;
     try {
       rememberAgent(agentKind);
+      rememberChoices();
       const baseReq = createRequest({ tab: null, directory: res.existing?.cwd ?? gitTargetDir.trim(), name }, launch, connection);
 
       if (res.kind === "pr" && gitPrAction === "ask" && res.existing) {
@@ -867,6 +905,14 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             {groupNames.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
           <span className="field-hint">{t("Where the Agents list shows it")}</span>
+        </div>}
+        {agentKind === "claude" && accounts.length > 1 && <div className="field">
+          <label className="field-label" htmlFor="new-session-account">{t("Account")}</label>
+          <select id="new-session-account" className="select" value={account} disabled={fieldsDisabled} onChange={(event) => { accountPicked.current = true; setAccount(event.target.value); }}>
+            <option value="">{t("Default")}</option>
+            {accounts.map((each) => <option key={each.key} value={each.key}>{each.label ?? each.key}</option>)}
+          </select>
+          <span className="field-hint">{t("The Claude sign-in this session uses")}</span>
         </div>}
         {permissions !== null && <div className="field">
           <label className="field-label" htmlFor="new-session-permission">{t("Permissions")}</label>

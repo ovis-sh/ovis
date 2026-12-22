@@ -10,7 +10,7 @@ import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
-import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } from "../../../packages/protocol/protocol.ts";
+import type { AgentAccounts, DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } from "../../../packages/protocol/protocol.ts";
 import { FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
@@ -28,6 +28,9 @@ import { GITHUB_SIGN_IN_COMMAND, type GitHubSignInStarted } from "../../../packa
 import { inputController, ovisWriter } from "../terminal/input-ledger.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
+import { hcMachine } from "../herdr-core/runtime.ts";
+import { claudeAccountEnv, localClaudeAccounts } from "../services/usage/usage.ts";
+import { systemUsageContext } from "../services/usage/usage-system.ts";
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
   if (!paneId && directory === "") return badRequest("missing_directory", "pane_id or directory query parameter is required");
@@ -77,6 +80,28 @@ function envFault(env: unknown): string | null {
   return null;
 }
 
+/** the sign-ins read as the usage list reads them, from the home this process runs as (a test points HOME at a folder of its own) */
+const accountContext = () => ({ ...systemUsageContext(), home: homedir(), env: process.env });
+
+/**
+ * A create request's `agent.account`, the usage key of a Claude Code sign-in on this PC, taken off the agent (it is no
+ * launch field) and answered as the environment that starts Claude under it. The browser names a key, never a folder.
+ * An agent that is not Claude, or a key no sign-in here has now: 400 unknown_account.
+ */
+async function accountOf(agent: AgentPayload | undefined, local: boolean): Promise<{ env: Record<string, string> } | Response> {
+  if (agent === undefined || agent.account === undefined) return { env: {} };
+  const { account } = agent;
+  delete agent.account;
+  // another PC's sign-ins are not this PC's files: a key could only name a folder of this PC there
+  if (!local) return badRequest("account_unsupported", "this PC's Ovis cannot start an agent under an account of another PC");
+  if (agent.kind !== "claude" || typeof account !== "string") return badRequest("unknown_account", "account must be the key of a Claude Code sign-in this PC lists, with agent.kind claude");
+  const env = await claudeAccountEnv(accountContext(), account);
+  if (env === "unknown") return badRequest("unknown_account", "This PC lists no Claude Code sign-in with that key now. Refresh and choose again.");
+  // the default home has no folder to name, and the pane may inherit one (the request, this server, herdr, the terminal's
+  // login shell): empty always overrides it, and means ~/.claude (claude-store.ts)
+  return { env: Object.keys(env).length === 0 ? { CLAUDE_CONFIG_DIR: "" } : env };
+}
+
 async function readOpenWorkspaces(readConversation?: SessionConversationReader): Promise<OpenWorkspaceContext[]> {
   try {
     const snap = await sessionSnapshot();
@@ -106,6 +131,18 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
   localFolders = true,
   scope: FileSafetyScope = {}): Promise<Response | null> {
   const asAsked = (agent: AgentLaunch | undefined) => agent && fromSdkCaller(request.headers) ? agents.asSaved(agent) : agent;
+
+  if (pathname === "/api/workspace/agent-accounts") {
+    setRequestRoute(pathname);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    try {
+      // another PC's sign-ins are not listed from here (this server's own home would be)
+      return jsonResponse({ claude: localFolders && hcMachine() === null ? await localClaudeAccounts(accountContext()) : [] } satisfies AgentAccounts, 200, { "cache-control": "private, no-store" });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  }
+
   if (pathname === "/api/workspace/directories" && request.method === "POST") {
     setRequestRoute(pathname);
     let payload: unknown;
@@ -355,6 +392,10 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     }
     const fault = agentFault(payload.agent);
     if (fault !== null) return badRequest("invalid_agent", fault);
+    // the account's config folder joins the request's env; for the one name the account wins
+    const account = await accountOf(payload.agent as AgentPayload | undefined, localFolders && hcMachine() === null);
+    if (account instanceof Response) return account;
+    const env = Object.keys(account.env).length === 0 ? payload.env : { ...(payload.env as Record<string, string> | undefined), ...account.env };
     const messageFault = firstMessageFault(payload.first_message, payload.agent);
     if (messageFault !== null) return badRequest("invalid_first_message", messageFault);
     // the page connection that asked: the only one that may type the message on its own (apps/host/core/pending.ts)
@@ -370,7 +411,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         ...(inWorkspace ? { workspaceId: payload.workspace_id as string } : {}),
         ...(cwd === undefined || cwd === null ? {} : { cwd }),
         ...(typeof payload.label === "string" ? { label: payload.label } : {}),
-        ...(payload.env === undefined ? {} : { env: payload.env as Record<string, string> }),
+        ...(env === undefined ? {} : { env: env as Record<string, string> }),
       }, agent, typeof payload.first_message !== "string" ? undefined : {
         text: payload.first_message, requester, ask: askFirstMessage, queue: queueFirstMessage,
       });
@@ -523,6 +564,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     const agent = creating ? payload.agent ?? undefined : undefined;
     const fault = agentFault(agent);
     if (fault !== null) return badRequest("invalid_agent", fault);
+    // herdr's worktree.create takes no environment, so a worktree's agent cannot start under another account
+    if (agent?.account !== undefined) return badRequest("account_unsupported", "a worktree's agent starts under the default account; omit agent.account");
     const rawFirstMessage = payload.first_message === null ? undefined : payload.first_message;
     const messageFault = firstMessageFault(rawFirstMessage, agent);
     if (messageFault !== null) return badRequest("invalid_first_message", messageFault);

@@ -17,6 +17,11 @@ describe("NewSessionDialog", () => {
   let sentPrompt: string | null;
   let models: () => Promise<Response>;
   let asked: string[];
+  // what the stubbed PC answers: the agents it offers and the Claude sign-ins it lists, and the create requests it got
+  let agentsAnswer: unknown[] = [];
+  let accountsAnswer: unknown = {};
+  let accountsReply: (() => Promise<Response>) | null = null;
+  let requests: { path: string; body: { agent?: { kind: string; args?: string[]; account?: string } } }[] = [];
   let pullRequest: boolean;
   let gitResolved: ReturnType<typeof Promise.withResolvers<void>>;
   let launchedVia: string[];
@@ -52,6 +57,12 @@ describe("NewSessionDialog", () => {
       { id: "gpt-6", label: "GPT-6" },
       { id: "gpt-6-mini", label: "GPT-6 Mini", efforts: [{ id: "low", label: "low" }] },
     ], efforts: [] });
+    agentsAnswer = [
+      { kind: "codex", label: "Codex" }, { kind: "dsh-tui", label: "DeepSeek Harness" }, { kind: "pi", label: "pi" },
+    ];
+    accountsAnswer = {};
+    accountsReply = null;
+    requests = [];
     spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
         async (input: string | URL | Request, init?: RequestInit) => {
@@ -62,9 +73,8 @@ describe("NewSessionDialog", () => {
           }
           if (url.includes("/agent/commands")) return Response.json({ commands: [] });
           if (url.includes("/agents/catalog")) return Response.json({ agents: [] });
-          if (url.includes("/agents")) return Response.json({ agents: [
-            { kind: "codex", label: "Codex" }, { kind: "dsh-tui", label: "DeepSeek Harness" }, { kind: "pi", label: "pi" },
-          ] });
+          if (url.includes("/agent-accounts")) return accountsReply ? accountsReply() : Response.json(accountsAnswer);
+          if (url.includes("/agents")) return Response.json({ agents: agentsAnswer });
           if (url.includes("/workspace/git-resolve")) {
             gitResolved.resolve();
             return Response.json({
@@ -76,8 +86,10 @@ describe("NewSessionDialog", () => {
           if (url.includes("/workspace/create") || url.includes("/tab/create") || url.includes("/worktree/create")) {
             launchedVia.push(url.includes("/worktree/create") ? "worktree" : "workspace");
             if (typeof init?.body !== "string") throw new Error("Expected a JSON launch request");
-            createdAgent = JSON.parse(init.body).agent;
-            sentPrompt = JSON.parse(init.body).first_message;
+            const body = JSON.parse(init.body);
+            createdAgent = body.agent;
+            sentPrompt = body.first_message;
+            requests.push({ path: url, body });
             if (rejectPrompt) return Response.json({ workspace_id: "w2", pane_id: "p2", agent_started: true, first_message: { error: { code: "first_message_not_queued", message: "No receipt" } } });
             if (launchFailure) return Response.json({ workspace_id: "w2", pane_id: "p2", agent_started: false, error: { code: "agent_start_failed", message: "Still starting" } });
             return Response.json({ workspace_id: "w2", pane_id: "p2", agent_started: true });
@@ -373,5 +385,151 @@ describe("NewSessionDialog", () => {
     } finally {
       window.history.pushState = origPush;
     }
+  });
+  describe("account choice", () => {
+    const two = { claude: [{ key: "claude:uuid-a", label: "a@example.test" }, { key: "claude:uuid-b", label: "b@example.test" }] };
+    const claude = [{ kind: "claude", label: "Claude Code" }];
+
+    const open = async (): Promise<void> => {
+      await page.render(
+        <SettingsProvider>
+          <MachineContext.Provider value="pc1">
+            <NewSessionDialog open defaultCwd="/work/repo" onClose={() => undefined} onCreated={() => undefined} />
+          </MachineContext.Provider>
+        </SettingsProvider>,
+      );
+      await act(async () => { for (let turn = 0; turn < 6; turn += 1) await Promise.resolve(); });
+    };
+    const choose = async (selector: string, value: string): Promise<void> => {
+      const field = document.querySelector<HTMLSelectElement>(selector)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(page.window.HTMLSelectElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new page.window.Event("change", { bubbles: true }) as unknown as Event);
+      });
+    };
+    const start = async (): Promise<void> => {
+      const form = document.querySelector<HTMLFormElement>("form.modal.new-session-modal")!;
+      await act(async () => {
+        form.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+        for (let turn = 0; turn < 6; turn += 1) await Promise.resolve();
+      });
+    };
+
+    it("shows the account choice for Claude with two sign-ins, and sends the chosen key in the create request", async () => {
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      agentsAnswer = claude;
+      accountsAnswer = two;
+      await open();
+      const picker = document.querySelector<HTMLSelectElement>("#new-session-account");
+      expect(picker).not.toBeNull();
+      expect([...picker!.options].map((option) => [option.value, option.textContent])).toEqual([["", "Default"], ["claude:uuid-a", "a@example.test"], ["claude:uuid-b", "b@example.test"]]);
+      await choose("#new-session-account", "claude:uuid-b");
+      await start();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude", account: "claude:uuid-b" });
+    });
+
+    it("sends no account while Default stays chosen", async () => {
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      agentsAnswer = claude;
+      accountsAnswer = two;
+      await open();
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
+    });
+
+    it("hides the choice with one sign-in, with none, and for another agent", async () => {
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      agentsAnswer = claude;
+      accountsAnswer = { claude: [two.claude[0]] };
+      await open();
+      expect(document.querySelector("#new-session-account")).toBeNull();
+      await page.close();
+      page = openPage("http://ovis.test/");
+      window.localStorage.setItem("ovis:new-session-agent", "codex");
+      agentsAnswer = [...claude, { kind: "codex", label: "Codex" }];
+      accountsAnswer = two;
+      await open();
+      expect(document.querySelector("#new-session-account")).toBeNull();
+    });
+
+    const remembering = (): void => {
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      window.localStorage.setItem("ovis:new-session-account:pc1", "claude:uuid-b");
+      agentsAnswer = claude;
+    };
+    const submitButton = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>("button.new-session-submit")!;
+
+    it("holds a launch until the list arrives when an account is remembered, then starts under it", async () => {
+      remembering();
+      const list = Promise.withResolvers<Response>();
+      accountsReply = () => list.promise;
+      await open();
+      expect(submitButton().disabled).toBeTrue();
+      await start();
+      expect(requests).toHaveLength(0);
+      await act(async () => {
+        list.resolve(Response.json(two));
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude", account: "claude:uuid-b" });
+    });
+
+    it("starts under the default when the list cannot be read", async () => {
+      remembering();
+      accountsReply = async () => Response.json({ error: { code: "internal", message: "no" } }, { status: 500 });
+      await open();
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
+    });
+
+    it("stops waiting for a list that never arrives", async () => {
+      remembering();
+      accountsReply = () => new Promise<Response>(() => undefined);
+      const real = page.window.setTimeout.bind(page.window);
+      let giveUp: (() => void) | undefined;
+      spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== 5_000) return real(run, ms);
+        giveUp = run;
+        return 0;
+      }) as unknown as typeof window.setTimeout);
+      await open();
+      expect(submitButton().disabled).toBeTrue();
+      await act(async () => giveUp!());
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
+    });
+
+    it("restores no account while the picker is hidden", async () => {
+      remembering();
+      accountsAnswer = { claude: [two.claude[1]] };
+      await open();
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
+    });
+
+    it("remembers the account for this PC, preselects it next time, and falls back to Default when it is gone", async () => {
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      agentsAnswer = claude;
+      accountsAnswer = two;
+      await open();
+      await choose("#new-session-account", "claude:uuid-a");
+      await start();
+      expect(window.localStorage.getItem("ovis:new-session-account:pc1")).toBe("claude:uuid-a");
+      expect(window.localStorage.getItem("ovis:new-session-account:pc2")).toBeNull();
+      await page.close();
+      page = openPage("http://ovis.test/");
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      window.localStorage.setItem("ovis:new-session-account:pc1", "claude:uuid-a");
+      await open();
+      expect(document.querySelector<HTMLSelectElement>("#new-session-account")!.value).toBe("claude:uuid-a");
+      await page.close();
+      page = openPage("http://ovis.test/");
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      window.localStorage.setItem("ovis:new-session-account:pc1", "claude:gone");
+      await open();
+      expect(document.querySelector<HTMLSelectElement>("#new-session-account")!.value).toBe("");
+    });
   });
 });

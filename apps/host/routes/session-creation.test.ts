@@ -1,10 +1,15 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
 import { AGENT_PERMISSIONS, launchModeArgs } from "../../../packages/protocol/launch-rules.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import { AgentController, SessionManager } from "../core/index.ts";
 import * as herdr from "../herdr/client.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
+import { claudeAccountEnv, localClaudeAccounts } from "../services/usage/usage.ts";
+import { systemUsageContext } from "../services/usage/usage-system.ts";
 
 function fixture() {
   let runtime = "first";
@@ -300,5 +305,133 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
   it("leaves an Ovis page's launch as the dialog sent it: Agent default there is a choice", async () => {
     expect(await open({ kind: "claude" }, { claudeLaunchMode: "bypassPermissions" }, "page")).toEqual({ kind: "claude" });
     expect(await open({ kind: "agy" }, { agentPermissions: { agy: "on" } }, "page")).toEqual({ kind: "agy" });
+  });
+});
+
+describe("agent.account on a create request", () => {
+  const saved = { HOME: process.env["HOME"], USERPROFILE: process.env["USERPROFILE"], CLAUDE_CONFIG_DIR: process.env["CLAUDE_CONFIG_DIR"] };
+  let home = "";
+
+  /** a fake sign-in in `dir`: the account its config names and a token of its own */
+  const signIn = (dir: string, id: string, email: string, config = join(dir, ".claude.json")) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(config, JSON.stringify({ oauthAccount: { accountUuid: id, emailAddress: email } }));
+    writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: `token-${id}`, expiresAt: 9_999_999_999_999 } }));
+  };
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "ovis-accounts-"));
+    process.env["HOME"] = home;
+    process.env["USERPROFILE"] = home;
+    delete process.env["CLAUDE_CONFIG_DIR"];
+    signIn(join(home, ".claude-a"), "uuid-a", "a@example.test");
+    signIn(join(home, ".claude-b"), "uuid-b", "b@example.test");
+    signIn(join(home, ".claude"), "uuid-default", "default@example.test", join(home, ".claude.json"));
+  });
+
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  async function call(path: string, body: object | null, localFolders = true) {
+    const sessions = new SessionManager(() => "live");
+    const agents = new AgentController({}, sessions);
+    const create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w1", pane_id: "p1", terminal_id: "t1" });
+    const launch = spyOn(agents, "launch").mockResolvedValue({ agent_started: true });
+    const url = new URL(path, "http://test.invalid");
+    const unexpected = (): never => { throw new Error("unexpected"); };
+    const response = await handleWorkspaceRequest(
+      new Request(url, body === null ? { method: "GET" } : { method: "POST", body: JSON.stringify(body) }), url, path, { timeout() {} },
+      { sessions, agents, broadcastAll: () => undefined, askFirstMessage: unexpected, queueFirstMessage: unexpected }, unexpected, localFolders,
+    );
+    return { response: response!, create, launch };
+  }
+
+  it("lists this PC's Claude sign-ins, each once, by usage key and email", async () => {
+    const { response } = await call("/api/workspace/agent-accounts", null);
+    expect(response.status).toBe(200);
+    const listed = (await response.json()) as { claude: { key: string; label: string }[] };
+    expect(listed.claude).toEqual([
+      { key: "claude:uuid-default", label: "default@example.test" },
+      { key: "claude:uuid-a", label: "a@example.test" },
+      { key: "claude:uuid-b", label: "b@example.test" },
+    ]);
+  });
+
+  it("starts the pane with the account's config folder, over an env of the request's, and never hands the agent the key", async () => {
+    const { response, create, launch } = await call("/api/tab/create", { workspace_id: "w1", agent: { kind: "claude", account: "claude:uuid-b" }, env: { KEEP: "1", CLAUDE_CONFIG_DIR: "/elsewhere" } });
+    expect(response.status).toBe(200);
+    expect(create.mock.calls[0]![0]).toMatchObject({ workspaceId: "w1", env: { KEEP: "1", CLAUDE_CONFIG_DIR: join(home, ".claude-b") } });
+    expect(launch.mock.calls[0]![1]).toEqual({ kind: "claude" });
+  });
+
+  it.each(["/api/workspace/create", "/api/tab/create"])("%s clears an inherited CLAUDE_CONFIG_DIR for the default home, and sets nothing without an account", async (path) => {
+    const defaultHome = await call(path, { workspace_id: "w1", agent: { kind: "claude", account: "claude:uuid-default" } });
+    expect(defaultHome.response.status).toBe(200);
+    // nothing here names one: herdr's or the terminal's own environment may, which this server cannot see
+    expect(defaultHome.create.mock.calls[0]![0]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: "" } });
+    const bare = await call(path, { workspace_id: "w1", agent: { kind: "claude" } });
+    expect(bare.create.mock.calls[0]![0]).not.toHaveProperty("env");
+    const none = await call("/api/workspace/create", { agent: { kind: "claude" }, env: { KEEP: "1" } });
+    expect(none.create.mock.calls[0]![0]).toMatchObject({ env: { KEEP: "1" } });
+  });
+
+  it.each([
+    ["a key no sign-in has", { kind: "claude", account: "claude:nobody" }],
+    ["a key of another agent", { kind: "claude", account: "codex:uuid-a" }],
+    ["an account of another agent kind", { kind: "codex", account: "claude:uuid-a" }],
+    ["an account that is no text", { kind: "claude", account: 7 }],
+  ])("refuses %s with 400 unknown_account and starts nothing", async (_name, agent) => {
+    const { response, create, launch } = await call("/api/workspace/create", { agent });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "unknown_account" } });
+    expect(create).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account on a worktree, whose creation takes no environment", async () => {
+    const { response } = await call("/api/worktree/create", { workspace_id: "w1", branch: "x", agent: { kind: "claude", account: "claude:uuid-a" } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "account_unsupported" } });
+  });
+
+  it("leaves out an account signed in in two homes: which one is meant cannot be told", async () => {
+    signIn(join(home, ".claude-c"), "uuid-a", "a@example.test");
+    writeFileSync(join(home, ".claude-c", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "token-other", expiresAt: 9_999_999_999_999 } }));
+    const { response } = await call("/api/workspace/agent-accounts", null);
+    const listed = (await response.json()) as { claude: { key: string }[] };
+    expect(listed.claude.map((account) => account.key)).toEqual(["claude:uuid-default", "claude:uuid-b"]);
+  });
+
+  it("counts a locked sign-in as a home of its account, as the resolver does", async () => {
+    signIn(join(home, ".claude"), "uuid-a", "a@example.test", join(home, ".claude.json"));
+    // the default home keeps its sign-in in the keychain alone
+    rmSync(join(home, ".claude", ".credentials.json"));
+    const ctx = {
+      ...systemUsageContext(), home, platform: "darwin" as const, env: { USER: "me" },
+      keychain: async (service: string) => ({ status: service === "Claude Code-credentials" ? "locked" as const : "missing" as const }),
+    };
+    expect((await localClaudeAccounts(ctx)).map((account) => account.key)).toEqual(["claude:uuid-b"]);
+    expect(await claudeAccountEnv(ctx, "claude:uuid-a")).toBe("unknown");
+  });
+
+  it("lists nothing and refuses an account where the folders are another PC's", async () => {
+    const list = await call("/api/workspace/agent-accounts", null, false);
+    expect(await list.response.json()).toEqual({ claude: [] });
+    const { response, create } = await call("/api/workspace/create", { agent: { kind: "claude", account: "claude:uuid-a" } }, false);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "account_unsupported" } });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("sets an empty CLAUDE_CONFIG_DIR for the default home when the request or the server names one", async () => {
+    const asked = await call("/api/workspace/create", { agent: { kind: "claude", account: "claude:uuid-default" }, env: { CLAUDE_CONFIG_DIR: "/elsewhere", KEEP: "1" } });
+    expect(asked.create.mock.calls[0]![0]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: "", KEEP: "1" } });
+    process.env["CLAUDE_CONFIG_DIR"] = join(home, ".claude-a");
+    const inherited = await call("/api/workspace/create", { agent: { kind: "claude", account: "claude:uuid-default" } });
+    expect(inherited.create.mock.calls[0]![0]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: "" } });
   });
 });
