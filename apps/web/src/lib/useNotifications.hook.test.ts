@@ -202,6 +202,26 @@ describe("a registration at the start of a page", () => {
     expect(pushOn.at(-1)).toBe(true);
   });
 
+  it("is not made again by a waiting try once alerts are off, however often the page came back meanwhile", async () => {
+    jest.useFakeTimers();
+    answer = 502;
+    await show(true);
+    const answered = globalThis.fetch;
+    const asked = Promise.withResolvers<void>();
+    globalThis.fetch = (async (url: string, init?: RequestInit) => { await asked.promise; return answered(url, init); }) as typeof fetch;
+    await comeBack();
+    await comeBack();
+    asked.resolve();
+    await settle();
+    await show(false);
+    expect(own.endpoint).toBeNull();
+    const before = registrations.length;
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    await settle();
+    expect(own.endpoint).toBeNull();
+    expect(registrations).toHaveLength(before);
+  });
+
   it("is made again when the page is back in view, if it failed", async () => {
     answer = 400;
     await show(true);
