@@ -103,12 +103,12 @@ const inTurn = (...screens: readonly Screen[]): Screen => {
   return { get plain() { return screens[Math.min(reads++, screens.length - 1)]!.plain; }, ansi: screens[0]!.ansi };
 };
 
-/** Each pause between two looks counts ten times: a Claude that never draws the paste is waited for PASTE_DRAW_MS. */
+/** A pause takes no time here, but the clock counts it: a Claude that never draws the paste is waited for PASTE_DRAW_MS. */
 function hurried(): Disposable {
-  const now = performance.now.bind(performance), sleep = Bun.sleep;
+  const now = performance.now.bind(performance);
   let ahead = 0;
   const clock = spyOn(performance, "now").mockImplementation(() => now() + ahead);
-  const pauses = spyOn(Bun, "sleep").mockImplementation(async (ms) => { if (ms === REDRAW_POLL_MS) ahead += 9 * ms; await sleep(ms); });
+  const pauses = spyOn(Bun, "sleep").mockImplementation(async (ms) => { ahead += Number(ms); });
   return { [Symbol.dispose]() { pauses.mockRestore(); clock.mockRestore(); } };
 }
 
