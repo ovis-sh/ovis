@@ -2584,7 +2584,8 @@ button {
   }
 }
 
-@media (max-width: 768px), (max-height: 500px) {
+/* No room for a frame: a narrow window, or a phone on its side (the widest is under 980px; a tablet is not, also with its keyboard up). */
+@media (max-width: 768px), (pointer: coarse) and (max-width: 979px) and (max-height: 500px) {
   :root {
     --pane-gutter: 0px;
     --pane-card-radius: 0px;
