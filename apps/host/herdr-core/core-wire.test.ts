@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { HerdrError, herdrRpc, agentGet, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { HerdrError, herdrRpc, agentGet, paneGet, paneProcessInfo, paneQuiet, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
 import { forwarding, serveWire, wireAt } from "../herdr/wire.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../agents/claude/claude-input.ts";
@@ -3788,6 +3788,24 @@ describe("herdr-core adapter, the input ledger's hand-over", () => {
     expect([kind(first), kind(readNow(first.through))]).toEqual(["foreign", "unknown"]);
     answer.resolve({ turn: 0 });
     await pressing;
+  });
+
+  it("waits for hc's quiet with an empty list of keys, which the ledger takes for no write", async () => {
+    const arrived = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<{ turn: number }>();
+    const { socket, cores } = await setup([terminal("t1")], { "terminal.keys": () => { arrived.resolve(); return answer.promise; } });
+    const start = inputLedger.mark("t1");
+    let quiet = false;
+    const waiting = paneQuiet("t1", socket).then(() => { quiet = true; });
+    await arrived.promise;
+    // an answer to another call comes first: the wait is hc's, not a turn that holds the pane's other input
+    await paneSendText("t1", "x", socket);
+    expect(quiet).toBe(false);
+    answer.resolve({ turn: 0 });
+    await waiting;
+    expect(cores[0]!.calls.filter(({ method }) => method === "terminal.keys").map(({ params }) => params)).toEqual([{ terminal: "t1", keys: [] }]);
+    expect(cores[0]!.typed.map(({ text }) => text)).toEqual(["x"]);
+    expect(kind(readNow(start))).toBe("unknown");
   });
 
   it("records the agent launch line typed into the pane's shell", async () => {

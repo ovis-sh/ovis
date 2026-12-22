@@ -49,14 +49,20 @@ export interface RuntimeCapabilities {
    * herdr-core, which has no shared focus.
    */
   readonly focus: boolean;
+  /**
+   * Whether the runtime keeps a named key to itself until nobody has typed into the terminal for a moment, in any client
+   * (hc: 3 s), and then presses it on whatever is there. A key that rests on a check of the screen waits for that quiet
+   * first (`paneQuiet`), is checked then, and goes as typed bytes, which are held by nothing.
+   */
+  readonly holdsKeys: boolean;
 }
 
 export const HERDR: RuntimeCapabilities = {
-  runtime: "herdr", attach: "pty-cli", agents: "detected", foreground: "job", seen: null, pins: false, machines: false, spawner: "server", launcher: false, focus: true,
+  runtime: "herdr", attach: "pty-cli", agents: "detected", foreground: "job", seen: null, pins: false, machines: false, spawner: "server", launcher: false, focus: true, holdsKeys: false,
 };
 
 export const HERDR_CORE: RuntimeCapabilities = {
-  runtime: "herdr-core", attach: "hc", agents: "reported", foreground: "leader", seen: "label", pins: true, machines: true, spawner: "core", launcher: true, focus: false,
+  runtime: "herdr-core", attach: "hc", agents: "reported", foreground: "leader", seen: "label", pins: true, machines: true, spawner: "core", launcher: true, focus: false, holdsKeys: true,
 };
 
 /** Ask the same set of screen readers on detection and on answer. No input authority is inferred. */

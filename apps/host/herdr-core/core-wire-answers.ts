@@ -825,6 +825,12 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       });
       return { type: "ok" };
     },
+    // hc holds an empty list of keys as it holds a key, until nobody has typed for 3 s, and then has nothing to press.
+    // The client gives up sooner than this call does: a person who keeps typing is no fault of the line
+    async "pane.quiet"(params) {
+      await hc.call("terminal.keys", { terminal: paneIdOf(params), keys: [] }, 30_000);
+      return { type: "ok" };
+    },
     async "agent.prompt"(params, hand, beforeWrite) {
       const paneId = paneIdOf(params, "target");
       const text = params["text"];

@@ -609,6 +609,14 @@ export async function paneSendKeys(paneId: string, keys: string[], socketPath?: 
   await herdrRpc("pane.send_keys", automatic ? { pane_id: paneId, keys, automatic } : { pane_id: paneId, keys }, socketPath, undefined, guard, confirm, handOff);
 }
 
+/**
+ * Answers once nobody has typed into the pane for hc's quiet time, in any client, this server's own typing included.
+ * Types nothing. Only on a runtime that `holdsKeys` (capabilities.ts).
+ */
+export async function paneQuiet(paneId: string, socketPath?: string): Promise<void> {
+  await herdrRpc("pane.quiet", { pane_id: paneId }, socketPath);
+}
+
 export async function paneClose(paneId: string, socketPath?: string, guard?: () => boolean): Promise<void> {
   await queueFocusIfNeeded(socketPath, (socket) => herdrRpc("pane.close", { pane_id: paneId }, socket, undefined, guard));
 }

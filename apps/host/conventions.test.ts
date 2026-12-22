@@ -712,8 +712,8 @@ describe("pane writes", () => {
   };
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(|\.handOff\s*\(/;
   const RAW_IMPORT = /\b(?:import|export)\s*\{[^}]*?(?<!type )\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart|sendText|sendKeys|startAgent|promptAgent|liveRequest)\b[^}]*\}\s*from\s*["'][^"']*(?:herdr\/client|input-ledger)\.ts["']/;
-  /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
-  const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
+  /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls (but for an empty list of keys, which types nothing), an attach's input. */
+  const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,(?!.*\bkeys: \[\])|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(|\b(?:process|session)\s+as\s+[^)]*\)\s*\.write\s*\(/;
   /** A sink's line that tells the input ledger: it hands over through handOver/handOverAs/handOverHeld, or passes a hand-off or a Writer on. */
   const TOLD = /\bhand(?:Off|Over|OverAs|OverHeld)?\b|\bwriter\b/;
   const UNTOLD: Record<string, number> = {
@@ -774,6 +774,8 @@ describe("pane writes", () => {
     }
     const x = `${host}/routes/x.ts`;
     expect(filesOf(untoldSinks([x], () => 'await hc.call("terminal.send", { terminal, text });').offenders)).toEqual([x]);
+    expect(filesOf(untoldSinks([x], () => 'await hc.call("terminal.keys", { terminal, keys });').offenders)).toEqual([x]);
+    expect(filesOf(untoldSinks([x], () => 'await hc.call("terminal.keys", { terminal, keys: [] });').offenders)).toEqual([]);
     expect(filesOf(untoldSinks([x], () => 'await handOverHeld(hand, () => hc.call("terminal.send", { terminal, text }));').offenders)).toEqual([]);
     expect(filesOf(untoldSinks([x], () => '(process as PtyAttachment["process"]).write(data);').offenders)).toEqual([x]);
     expect(filesOf(rawCalls([CONTROLLER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
