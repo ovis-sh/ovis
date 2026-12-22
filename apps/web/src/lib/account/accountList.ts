@@ -3,9 +3,9 @@ import type { AccountSession } from "../../../../../packages/account/store.ts";
 /** How long a read may keep the next one waiting. A later one then takes its place, so an answer that never comes (a phone that slept) stops nothing. */
 export const READ_HOLDS_MS = 10_000;
 
-/** One of the account's lists as last read. All three undefined: no sign-in is stored. */
+/** One of the account's lists as last read. All three undefined: no sign-in is stored. With a sign-in alone: another account's list went, and its own is being read. */
 export interface AccountRead<T> {
-  /** the sign-in it was read with; undefined too when the stored one could not be read */
+  /** the sign-in it was read with; undefined too when no stored one could be read yet */
   readonly session: AccountSession | undefined;
   /** the last answer, kept through reads that fail; undefined while there was none */
   readonly value: T | undefined;
@@ -20,6 +20,8 @@ export interface AccountListHost {
   readonly signIn: () => Promise<AccountSession | undefined>;
   /** whether two copies are one sign-in (service-wire.ts, sameSignIn); given, as the model (formal/account-list.tla.ts) cannot load that module */
   readonly same: (a: AccountSession, b: AccountSession) => boolean;
+  /** calls `heard` whenever another sign-in may be stored, or none, in this tab or another one; answers how to stop */
+  readonly hear: (heard: () => void) => () => void;
   readonly now: () => number;
   /** runs `run` after `ms`; answers how to call it off */
   readonly later: (run: () => void, ms: number) => () => void;
@@ -40,7 +42,8 @@ interface Out {
  * One of the account's lists, for everything on the page that shows it (accountLists.ts), under the rules a read of the
  * account has (relay/accountRefresh.ts):
  * - only the stored sign-in's answer is shown: one that comes after a sign-out or another sign-in goes unseen, and
- *   another account's list goes before its own is read;
+ *   another account's list goes before its own is read, which is as soon as the change of sign-in is heard;
+ * - a stored sign-in that cannot be read changes nothing shown but that the read failed;
  * - one read at a time. It answers every call made before it asked the service, and one more answers those made since;
  * - a read that fails keeps the list last read, and says that it failed.
  * It is read and kept only while something shows it.
@@ -53,6 +56,7 @@ export class AccountList<T> {
   private served = 0;
   private last: { readonly at: number; readonly read: Promise<AccountRead<T> | null> } | null = null;
   private readonly watchers = new Set<() => void>();
+  private deafen: (() => void) | null = null;
 
   constructor(private readonly ask: (session: AccountSession) => Promise<T>, private readonly host: AccountListHost) {}
 
@@ -61,9 +65,14 @@ export class AccountList<T> {
 
   readonly watch = (changed: () => void): (() => void) => {
     this.watchers.add(changed);
+    this.deafen ??= this.host.hear(() => { void this.heard(); });
     return () => {
       this.watchers.delete(changed);
-      if (this.watchers.size === 0) { this.end(); this.show(null); }
+      if (this.watchers.size > 0) return;
+      this.deafen?.();
+      this.deafen = null;
+      this.end();
+      this.show(null);
     };
   };
 
@@ -83,10 +92,7 @@ export class AccountList<T> {
     while (this.watchers.size > 0) {
       let session: AccountSession | undefined;
       try { session = await this.host.signIn(); }
-      catch (error) {
-        this.show({ session: this.shown?.session, value: this.shown?.value, error });
-        break;
-      }
+      catch (error) { this.show(this.kept(error)); break; }
       if (this.watchers.size === 0 || this.served >= call) break;
       if (session === undefined) { this.signedOut(); break; }
       const under = this.out;
@@ -97,15 +103,31 @@ export class AccountList<T> {
     return this.shown;
   }
 
+  /** The stored sign-in may have changed: the list of one that is stored no more goes now, and the one stored since has its own read. */
+  private async heard(): Promise<void> {
+    let session: AccountSession | undefined;
+    try { session = await this.host.signIn(); } catch { return; }
+    const of = this.out?.session ?? this.shown?.session;
+    // nothing was read yet: nothing asked for it
+    if (this.out === null && this.shown === null) return;
+    if (session === undefined) this.signedOut();
+    else if (of === undefined || !this.host.same(of, session)) this.start(session);
+  }
+
+  /** What is shown, said to have failed. */
+  private kept(error: unknown): AccountRead<T> {
+    return { session: this.shown?.session, value: this.shown?.value, error };
+  }
+
   /** No sign-in is stored any more: its list goes now, with any answer still on its way. */
-  signedOut(): void {
+  private signedOut(): void {
     this.end();
     this.show(SIGNED_OUT);
   }
 
   private start(session: AccountSession): Out {
     this.end();
-    if (this.shown !== null && this.shown.session?.account !== session.account) this.show(null);
+    if (this.shown !== null && this.shown.session?.account !== session.account) this.show({ session, value: undefined, error: undefined });
     const free = Promise.withResolvers<void>();
     const out: Out = { session, serves: this.calls, over: Promise.withResolvers<void>(), free, slow: false,
       cancel: this.host.later(() => { out.slow = true; free.resolve(); }, READ_HOLDS_MS) };
@@ -118,14 +140,18 @@ export class AccountList<T> {
     let value = this.shown?.value;
     let error: unknown;
     try { value = await this.ask(out.session); } catch (failed) { error = failed; }
-    // the answer was on its way while another sign-in was stored, or none: its calls are answered by a read of that one
-    const still = await this.host.signIn().catch(() => out.session);
+    let landed: AccountRead<T> = { session: out.session, value, error };
+    let still: AccountSession | undefined = out.session;
+    try { still = await this.host.signIn(); } catch (unread) { landed = this.kept(unread); }
     if (this.out !== out) return;
-    if (still !== undefined && this.host.same(still, out.session)) {
+    // the answer was on its way while another sign-in was stored, or none: its calls are answered by a read of that one
+    if (still === undefined) this.signedOut();
+    else if (!this.host.same(still, out.session)) this.start(still);
+    else {
       this.served = out.serves;
-      this.show({ session: out.session, value, error });
+      this.show(landed);
+      this.end();
     }
-    this.end();
   }
 
   /** Ends the read under way: an answer it still gets goes unseen. */

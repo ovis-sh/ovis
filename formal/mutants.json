@@ -167,8 +167,8 @@
     {
       "name": "an-answer-for-an-earlier-sign-in-is-shown",
       "target": "apps/web/src/lib/account/accountList.ts",
-      "before": "if (still !== undefined && this.host.same(still, out.session)) {",
-      "after": "if (still !== out) {",
+      "before": "    else if (!this.host.same(still, out.session)) this.start(still);\n",
+      "after": "",
       "breaks": "nothingWrongWasSeen"
     },
     {
@@ -190,7 +190,7 @@
       "target": "apps/web/src/lib/account/accountList.ts",
       "before": "this.shown.session?.account !== session.account",
       "after": "this.shown.session === undefined",
-      "breaks": "nothingWrongWasSeen"
+      "breaks": "anotherAccountsListIsGone"
     },
     {
       "name": "a-read-that-lost-its-place-lands",
@@ -205,6 +205,27 @@
       "before": "(!under.slow || under.serves >= call)",
       "after": "under.serves >= call",
       "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "an-unreadable-sign-in-takes-the-answer",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "landed = this.kept(unread);",
+      "after": "void unread;",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-change-of-sign-in-goes-unheard",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    else if (of === undefined || !this.host.same(of, session)) this.start(session);\n",
+      "after": "",
+      "breaks": "anotherAccountsListIsGone"
+    },
+    {
+      "name": "a-sign-out-goes-unheard",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    if (session === undefined) this.signedOut();\n    else if (of",
+      "after": "    if (session === undefined) return;\n    else if (of",
+      "breaks": "anotherAccountsListIsGone"
     }
   ]
 }

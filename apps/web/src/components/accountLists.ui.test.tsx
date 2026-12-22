@@ -8,12 +8,13 @@ import { act } from "react";
 import { AccountService } from "../../../../packages/account/service.ts";
 import type { DirectoryPc } from "../../../../packages/account/service-wire.ts";
 import type { RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
-import { indexedAccountStore, type AccountSession } from "../../../../packages/account/store.ts";
+import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession } from "../../../../packages/account/store.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { accountLists, useAccountDevices, type AccountLists } from "../lib/account/accountLists.ts";
 import { fakeIndexedDB } from "../lib/indexedDB.fake.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { until as landed } from "../lib/test-helpers.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { AccountManageLists } from "./AccountManage.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
@@ -81,6 +82,22 @@ const until = async (holds: () => boolean): Promise<void> => {
 };
 const failed = (...lists: (keyof AccountLists)[]): Promise<void> => until(() => lists.every((list) => accountLists()[list].get()?.error !== undefined));
 const change = () => act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
+/** Stores a sign-in, or none, as another tab does: this page hears of it over the tabs' channel alone, or not at all. */
+const elsewhere = (session: AccountSession | undefined, told = true) => act(async () => {
+  await new Promise<void>((resolve) => {
+    const opened = indexedDB.open("ovis-account", 1);
+    opened.onsuccess = () => {
+      const written = opened.result.transaction("account", "readwrite");
+      const account = written.objectStore("account");
+      if (session === undefined) account.delete("session"); else account.put(session, "session");
+      written.oncomplete = () => resolve();
+    };
+  });
+  if (!told) return;
+  const tab = new BroadcastChannel("ovis:account-store");
+  tab.postMessage(ACCOUNT_SESSION_EVENT);
+  tab.close();
+});
 const names = (list: string): string[] => [...document.querySelectorAll(`[data-testid="${list}"] .account-manage-name`)].map((row) => row.firstChild?.textContent ?? "");
 const cards = (): number => document.querySelectorAll("[data-unconfirmed-pc]").length;
 
@@ -195,11 +212,57 @@ it("shows the sign-in stored now when the window comes back from a tab that chan
 it("says the sign-in ended when it ends after the PCs were read and before the ways in were", async () => {
   let settings: AccountState | undefined;
   spyOn(AccountService.prototype, "identities").mockImplementation(async () => {
-    await until(() => accountLists().pcs.get()?.value !== undefined);
+    await landed(() => accountLists().pcs.get()?.value !== undefined, "the PCs");
     await indexedAccountStore.set("session", undefined);
     throw new Error("the sign-in ended");
   });
   await page.render(<SettingsProvider><AccountSection onAccount={(state) => { settings = state; }} signInElsewhere /></SettingsProvider>);
   await until(() => settings?.signedIn === false && settings.loading === false);
   expect(document.body.textContent).toContain("Your sign-in ended.");
+});
+
+/** Every place that shows a list of the account, Manage account open for the first one, and what each shows. */
+async function everywhere() {
+  let settings: AccountState | undefined;
+  let panel: ReturnType<typeof useAccountDevices> | undefined;
+  function Panel() { panel = useAccountDevices(true); return null; }
+  await page.render(<SettingsProvider><UnconfirmedPcNotices /><Panel /><AccountSection onAccount={(state) => { settings = state; }} signInElsewhere />
+    <AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  const shown = () => ({ settings: [settings?.account, ...(settings?.pcs ?? []).map(({ name }) => name)].join(" "), cards: cards(),
+    panel: panel?.devices?.rows.map(({ label }) => label).join(" ") ?? "", manage: [...names("account-pcs"), ...names("account-devices")].join(" ") });
+  const shows = (what: ReturnType<typeof shown>) => until(() => JSON.stringify(shown()) === JSON.stringify(what)).catch(() => expect(shown()).toEqual(what));
+  await shows({ settings: "mine desk", cards: 1, panel: "phone", manage: "desk lap phone" });
+  return { shows };
+}
+
+it("takes an account's lists away as soon as another tab signs in to another one, before that one's are read", async () => {
+  const { shows } = await everywhere();
+  const held = Promise.withResolvers<void>();
+  gate = held.promise;
+  await elsewhere(signIn("other"));
+  await shows({ settings: "other", cards: 0, panel: "", manage: "" });
+  await act(async () => { held.resolve(); });
+  await shows({ settings: "other theirs", cards: 0, panel: "tablet", manage: "" });
+});
+
+it("takes an account's lists away as soon as another tab signs out, and shows the one another tab signs in to next", async () => {
+  const { shows } = await everywhere();
+  asks = { pcs: 0, waiting: 0, devices: 0 };
+  await elsewhere(undefined);
+  await shows({ settings: "", cards: 0, panel: "", manage: "" });
+  expect(asks).toEqual({ pcs: 0, waiting: 0, devices: 0 });
+  await elsewhere(signIn("other"));
+  await shows({ settings: "other theirs", cards: 0, panel: "tablet", manage: "" });
+});
+
+it.each(["Add", "No"])("sends nothing for %s on a card whose sign-in another tab replaced unheard", async (press) => {
+  await everywhere();
+  await elsewhere(signIn("other"), false);
+  spyOn(AccountService.prototype, "listUnconfirmedPcs").mockRestore();
+  const sent = spyOn(globalThis, "fetch");
+  sent.mockClear();
+  const button = [...document.querySelectorAll<HTMLButtonElement>("[data-unconfirmed-pc] button")].find(({ textContent }) => textContent === press)!;
+  await act(async () => { button.click(); });
+  await until(() => document.querySelector("[data-unconfirmed-pc] .account-error") !== null || cards() === 0);
+  expect(sent.mock.calls.map(([to]) => new Request(to).url).filter((to) => to.startsWith("https://account.test/"))).toEqual([]);
 });

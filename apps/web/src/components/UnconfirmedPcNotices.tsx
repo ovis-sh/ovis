@@ -4,7 +4,7 @@ import { ACCOUNT_OS_NAMES, accountLabel, placeName, type AccountAsker } from "..
 import { accountLists, useAccountList } from "../lib/account/accountLists.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { closePcNotice, pcNoticeClosed, unconfirmedPcNoticeKey } from "../lib/account/newPcNotice.ts";
-import { ACCOUNT_SIGN_OUT_EVENT, indexedAccountService, type AccountService } from "../../../../packages/account/service.ts";
+import { indexedAccountService, type AccountService } from "../../../../packages/account/service.ts";
 import { AccountServiceError, type DirectoryPc } from "../../../../packages/account/service-wire.ts";
 import type { AccountProvider, AccountSession } from "../../../../packages/account/store.ts";
 import { useT } from "../lib/i18n.ts";
@@ -90,9 +90,9 @@ export function UnconfirmedPcNotices({ service = indexedAccountService, enabled 
   const pcs = read?.value ?? null;
   const account = pcs === null ? undefined : session?.account;
   const [pending, setPending] = useState<PendingAdd | null>(null);
-  useEffect(() => { setPending(account === undefined ? null : takePendingAdd(account)); }, [account]);
-  // the PCs added here: their cards are done
+  // the PCs added here, under this sign-in: their cards are done
   const [told, setTold] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { setPending(account === undefined ? null : takePendingAdd(account)); setTold(new Set()); }, [account]);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   // a card closed on this device stays closed for that listing (unconfirmedPcNoticeKey); the PC stays unconfirmed in the
   // account, and Manage account's PCs still lists it with Remove
@@ -101,16 +101,13 @@ export function UnconfirmedPcNotices({ service = indexedAccountService, enabled 
   useEffect(() => {
     if (!enabled) return;
     const visibleRead = (): void => { if (document.visibilityState === "visible") void waiting.read(); };
-    const signInChanged = (): void => { waiting.signedOut(); setTold(new Set()); void waiting.read(); };
     void waiting.read();
     document.addEventListener("visibilitychange", visibleRead);
     window.addEventListener("focus", visibleRead);
-    window.addEventListener(ACCOUNT_SIGN_OUT_EVENT, signInChanged);
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, visibleRead);
     return () => {
       document.removeEventListener("visibilitychange", visibleRead);
       window.removeEventListener("focus", visibleRead);
-      window.removeEventListener(ACCOUNT_SIGN_OUT_EVENT, signInChanged);
       window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, visibleRead);
     };
   }, [waiting, enabled]);

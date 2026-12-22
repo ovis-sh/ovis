@@ -2,21 +2,25 @@
  * Formal TLA-ts model of `AccountList` (`apps/web/src/lib/account/accountList.ts`).
  *
  * Imports and drives the production `AccountList` class directly, around one list that two places show. The stored
- * sign-in is read by one action and the account service answers by another, so a sign-out, another sign-in, another call
- * and the end of a read's hold fall between any two steps of a read.
+ * sign-in is read by one action and the account service answers by another, so a sign-out, another sign-in, the word of
+ * either from its tab, another call and the end of a read's hold fall between any two steps of a read.
  *
  * Verifies:
  * - `nothingWrongWasSeen`, judged at every list shown, every request and every call answered:
  *   - a list is shown only as the answer to the sign-in stored when it came, and never replaced by an older answer;
  *   - a read that fails keeps the list shown for that account;
+ *   - a stored sign-in that cannot be read changes nothing shown but that the read failed;
  *   - the service is asked for one sign-in once at a time, unless the read before it outlasted its hold;
  *   - a call is answered with what a request made after it said, or with the end of the sign-in.
- * - `anotherAccountsListIsGone`: once nothing is under way after a call, the list shown is the stored sign-in's.
+ * - `anotherAccountsListIsGone`: once a change of the stored sign-in was heard, or a call came after it, and the store
+ *   answered, the list shown is the stored one's, or being read for it: another account's goes before the service answers.
  * - `everyCallIsAnswered`: once nothing is under way, no call waits and no timer is left.
  *
  * Bounds: 3 calls under one sign-in; or 2 calls with 2 changes of the stored sign-in (signed out, a second sign-in to
- * the account, another account); or 2 calls with 1 such change and 1 hold that ends.
- * `same` stands for `sameSignIn` (`packages/account/service-wire.ts`). Left out: a stored sign-in that cannot be read, and the list's last reader leaving (accountList.test.ts has both).
+ * the account, another account) this tab never hears of; or 2 calls with 1 such change and 1 hold that ends; or 1 call
+ * with 2 changes it hears of; or 1 call with 1 change it hears of and 1 read of the stored sign-in that fails, after which
+ * the list may stay as it was until the stored sign-in is read again.
+ * `same` stands for `sameSignIn` (`packages/account/service-wire.ts`). Left out: the list's last reader leaving (accountList.test.ts).
  *
  * Traceability: `apps/web/src/lib/account/accountList.ts`, `apps/web/src/lib/account/accountLists.ts`
  */
@@ -30,20 +34,36 @@ interface Answer { readonly account: string; readonly asked: number }
 const session = (signIn: SignIn): AccountSession =>
   ({ account: signIn[0], sign_in_id: signIn, refresh_token: signIn }) as unknown as AccountSession;
 
-/** what this run has more of (`explore`): calls for the list, changes of the sign-in, or a read that outlasts its hold */
-let wide: "calls" | "changes" | "hold" | null = null;
+/** what this run has more of (`explore`): calls for the list, changes of the sign-in, a read that outlasts its hold, changes this tab hears of, or a sign-in that cannot be read */
+type Wide = "calls" | "changes" | "hold" | "heard" | "storage";
+const BOUNDS = {
+  calls: { calls: 3, changes: 0, holds: 0, hears: false, unreadable: 0 },
+  changes: { calls: 2, changes: 2, holds: 0, hears: false, unreadable: 0 },
+  hold: { calls: 2, changes: 1, holds: 1, hears: false, unreadable: 0 },
+  heard: { calls: 1, changes: 2, holds: 0, hears: true, unreadable: 0 },
+  storage: { calls: 1, changes: 1, holds: 0, hears: true, unreadable: 1 },
+} as const satisfies Record<Wide, unknown>;
+let wide: Wide | null = null;
 let stored: SignIn | null = "a1";
 let changes = 0;
 let calls = 0;
 let waiting = 0;
 let asked = 0;
 let outlasting = 0;
-/** the stored sign-in was changed since the last call: nothing reads the list for it yet */
+/** changes of the stored sign-in whose word is still on its way to this tab */
+let unheard = 0;
+/** the stored sign-in was changed since the last call, and this tab never hears of it: nothing reads the list for it yet */
 let unread = false;
-const storeReads: (() => void)[] = [];
+let unreadable = 0;
+/** the last read of the stored sign-in failed: whose it is now is not known */
+let blind = false;
+const noStorage = new Error("no storage");
+const ears: (() => void)[] = [];
+const storeReads: ((ok: boolean) => void)[] = [];
 const requests: { readonly n: number; readonly signIn: SignIn; readonly settle: (ok: boolean) => void; outlasted: boolean }[] = [];
 const timers: (() => void)[] = [];
 let known: Answer | null = null;
+let last: AccountRead<Answer> | null = null;
 let violation: string | null = null;
 
 const list = new AccountList<Answer>(
@@ -54,7 +74,8 @@ const list = new AccountList<Answer>(
     requests.push({ n, signIn, outlasted: false, settle: (ok) => { if (ok) resolve({ account: of.account, asked: n }); else reject(new Error("503")); } });
   }),
   {
-    signIn: () => new Promise((resolve) => { storeReads.push(() => { resolve(stored === null ? undefined : session(stored)); }); }),
+    signIn: () => new Promise((resolve, reject) => { storeReads.push((ok) => { if (ok) resolve(stored === null ? undefined : session(stored)); else reject(noStorage); }); }),
+    hear: (heard) => { ears.push(heard); return () => { ears.splice(ears.indexOf(heard), 1); }; },
     same: (a, b) => a.sign_in_id === b.sign_in_id,
     now: () => 0,
     later: (run) => {
@@ -65,21 +86,27 @@ const list = new AccountList<Answer>(
 );
 
 function judge(read: AccountRead<Answer> | null): void {
+  const before = last;
+  last = read;
   if (read === null) { known = null; return; }
+  if (read.error === noStorage) {
+    if (read.session?.sign_in_id !== before?.session?.sign_in_id || read.value?.asked !== before?.value?.asked) violation ??= "a sign-in that could not be read changed the list";
+    return;
+  }
   if ((read.session?.sign_in_id ?? null) !== stored) violation ??= "a list was shown for a sign-in that is not the stored one";
   if (read.session === undefined) { known = null; return; }
   if (read.value !== undefined && read.value.account !== read.session.account) violation ??= "another account's list was shown";
   if (read.error === undefined) {
-    if (known !== null && read.value!.asked < known.asked) violation ??= "an older answer took a newer one's place";
+    if (known !== null && read.value !== undefined && read.value.asked < known.asked) violation ??= "an older answer took a newer one's place";
     known = read.value ?? null;
   } else if (read.value?.asked !== known?.asked) violation ??= "a failed read changed the list";
 }
 list.watch(() => { judge(list.get()); });
 
-export const explore = (more: "calls" | "changes" | "hold"): void => { wide ??= more; };
+export const explore = (more: Wide): void => { wide ??= more; };
 
 export const call = (): void => {
-  if (calls >= (wide === "calls" ? 3 : 2)) return;
+  if (wide === null || calls >= BOUNDS[wide].calls) return;
   calls += 1;
   waiting += 1;
   unread = false;
@@ -91,8 +118,13 @@ export const call = (): void => {
   });
 };
 
-/** The oldest read of the stored sign-in is answered, as it is now. */
-export const storeAnswers = (): void => { storeReads.shift()?.(); };
+/** The oldest read of the stored sign-in is answered, as it is now, or fails. */
+export const storeAnswers = (ok: boolean): void => {
+  if (wide === null || storeReads.length === 0 || (!ok && unreadable >= BOUNDS[wide].unreadable)) return;
+  if (!ok) unreadable += 1;
+  blind = !ok;
+  storeReads.shift()!(ok);
+};
 
 export const serviceAnswers = (which: 0 | 1, ok: boolean): void => {
   const request = requests[which];
@@ -102,7 +134,7 @@ export const serviceAnswers = (which: 0 | 1, ok: boolean): void => {
 };
 
 export const holdEnds = (): void => {
-  if (wide !== "hold" || outlasting >= 1 || timers.length === 0) return;
+  if (wide === null || outlasting >= BOUNDS[wide].holds || timers.length === 0) return;
   outlasting += 1;
   for (const request of requests) request.outlasted = true;
   timers.shift()!();
@@ -110,14 +142,28 @@ export const holdEnds = (): void => {
 
 /** Signed out, or in again: a sign-in that ended never comes back, a new one has an id of its own. */
 export const storeSignIn = (next: "a2" | "b1" | null): void => {
-  if (changes >= (wide === "changes" ? 2 : wide === "hold" ? 1 : 0) || next === stored) return;
+  if (wide === null || changes >= BOUNDS[wide].changes || next === stored) return;
   changes += 1;
   stored = next;
-  unread = true;
+  if (BOUNDS[wide].hears) unheard += 1; else unread = true;
+};
+
+/** The word of a change reaches this tab. */
+export const signInHeard = (): void => {
+  if (unheard === 0) return;
+  unheard -= 1;
+  for (const heard of [...ears]) heard();
 };
 
 const idle = (): boolean => storeReads.length === 0 && requests.length === 0;
 
 export const nothingWrongWasSeen = (): boolean => violation === null;
 export const everyCallIsAnswered = (): boolean => !idle() || (waiting === 0 && timers.length === 0);
-export const anotherAccountsListIsGone = (): boolean => !idle() || calls === 0 || unread || list.get()?.session?.account === stored?.[0];
+export const anotherAccountsListIsGone = (): boolean => {
+  if (storeReads.length > 0 || unheard > 0 || unread || blind) return true;
+  const read = list.get();
+  if (read === null) return calls === 0 || requests.length > 0;
+  // no account's list at all: the first read could not tell whose it was
+  if (read.session === undefined && read.error === noStorage) return true;
+  return read.session?.account === stored?.[0];
+};

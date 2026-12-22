@@ -8,7 +8,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, us
 import { usePagePcs } from "./PagePcs.tsx";
 import type { AccountLimits } from "../../../../packages/protocol/protocol.ts";
 import { SIGNED_OUT } from "../lib/account/accountList.ts";
-import { accountLists, readOf, useAccountList } from "../lib/account/accountLists.ts";
+import { accountLists, useAccountList, useListedAccount } from "../lib/account/accountLists.ts";
 import { keepAddPcWaiting, thisPcInNoAccount } from "../lib/account/addThisPc.ts";
 import { deleteAccount, holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
 import { availableFrom, settlingUntil, useSettlingDeadline } from "../lib/account/methodSettling.ts";
@@ -219,30 +219,40 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   const linkPage = bridge === null && pcService !== null && ownRedirect === null && (offer?.page.length ?? 0) > 0;
   // bumped by a sign-out and on unmount: a load still waiting for the account's PCs then shows nothing
   const loads = useRef(0);
+  /** the load under way, by its number in `loads`; null while none is */
+  const loading = useRef<number | null>(null);
 
   const load = useCallback(async function read(): Promise<void> {
-    const generation = ++loads.current;
-    const show = (next: View) => { if (loads.current === generation) setView(next); };
-    const service = indexedAccountService;
-    const session = await service.session();
-    if (session === undefined) { signedInHere.current = null; show({ kind: "signed-out", error: null }); return; }
-    const signedIn = { kind: "signed-in", provider: session.provider, account: session.account, session } as const;
-    show({ ...signedIn, limits: null, error: null });
-    void accountLimitsOf(service, session).then((limits) => {
-      if (loads.current !== generation || limits === null) return;
-      setView((current) => current.kind === "signed-in" && current.account === session.account ? { ...current, limits } : current);
-    });
-    const [pcs, methods] = await Promise.all([pcList.read(), methodList.read()]);
-    if (loads.current !== generation) return;
-    // a sign-in that ended is none that just finished: one stored again later (another tab) adds nothing by itself
-    if (pcs === SIGNED_OUT || methods === SIGNED_OUT) {
-      signedInHere.current = null;
-      show({ kind: "signed-out", error: t("Your sign-in ended. Sign in again to see every PC of your account.") });
-    } else if ([pcs, methods].some((list) => list?.session !== undefined && !sameSignIn(list.session, session))) void read();
-    // a service from before sign-in methods refuses them, and is reached all the same
-    else if (pcs?.error !== undefined || (methods?.error !== undefined && !(methods.error instanceof AccountServiceError))) {
-      setView((current) => current.kind === "signed-in" ? { ...current, error: t("The account service could not be reached. The PCs this device is paired with still work.") } : current);
-    }
+    const generation = loading.current = ++loads.current;
+    try {
+      const service = indexedAccountService;
+      const session = await service.session();
+      if (session === undefined) signedInHere.current = null;
+      if (loads.current !== generation) return;
+      if (session === undefined) setView({ kind: "signed-out", error: null });
+      else {
+        setView({ kind: "signed-in", provider: session.provider, account: session.account, session, limits: null, error: null });
+        void accountLimitsOf(service, session).then((limits) => {
+          if (loads.current !== generation || limits === null) return;
+          setView((current) => current.kind === "signed-in" && current.account === session.account ? { ...current, limits } : current);
+        });
+      }
+      // signed out too, where it asks the service nothing: the lists then say when another tab signs in
+      const lists = await Promise.all([pcList.read(), methodList.read()]);
+      if (loads.current !== generation) return;
+      const [pcs, methods] = lists;
+      if (lists.some((list) => list?.session !== undefined && (session === undefined || !sameSignIn(list.session, session)))) void read();
+      else if (session === undefined) return;
+      // a sign-in that ended is none that just finished: one stored again later (another tab) adds nothing by itself
+      else if (pcs === SIGNED_OUT || methods === SIGNED_OUT) {
+        signedInHere.current = null;
+        setView({ kind: "signed-out", error: t("Your sign-in ended. Sign in again to see every PC of your account.") });
+      }
+      // a service from before sign-in methods refuses them, and is reached all the same
+      else if (pcs?.error !== undefined || (methods?.error !== undefined && !(methods.error instanceof AccountServiceError))) {
+        setView((current) => current.kind === "signed-in" ? { ...current, error: t("The account service could not be reached. The PCs this device is paired with still work.") } : current);
+      }
+    } finally { if (loading.current === generation) loading.current = null; }
   }, [t, pcList, methodList]);
 
   const recheckAccount = useEffectEvent(() => {
@@ -256,6 +266,14 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
     }
   });
   useEffect(() => { recheckAccount(); }, [offered, load, recheck]);
+  // the lists hear of a sign-in or a sign-out in another tab (accountLists.ts): this section is then read for the one stored now
+  const listedAccount = useListedAccount(pcList);
+  const followSignIn = useEffectEvent(() => {
+    // a load under way reads those lists itself, and ends with what they say
+    if (listedAccount === undefined || loading.current === loads.current) return;
+    if (view.kind === "signed-in" ? view.account !== listedAccount : view.kind === "signed-out" && listedAccount !== null) recheckAccount();
+  });
+  useEffect(() => { followSignIn(); }, [listedAccount]);
   // a sign-out or a deleted account takes Manage account's sheet with it; a sign-in again for this account (to add or
   // remove a way in) keeps it, so the step it asks for next shows where it was asked
   // and another account shown here (a sign-in that ended as someone else) never gets the sheet without asking
@@ -311,11 +329,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   // brings the app to the front, where the ways in are read again
   useEffect(() => {
     if (shownAccount === null) return;
-    const read = (): void => {
-      if (pageHidden()) return;
-      // the sign-in shown here may have ended, or be another account's, in another tab: this section is read again then
-      void methodList.read().then((read) => { if (read !== null && readOf(read, shownAccount) === SIGNED_OUT) recheckAccount(); });
-    };
+    const read = (): void => { if (!pageHidden()) void methodList.read(); };
     window.addEventListener("focus", read);
     document.addEventListener("visibilitychange", read);
     return () => { window.removeEventListener("focus", read); document.removeEventListener("visibilitychange", read); };
@@ -552,6 +566,8 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
       // a sign-in that took the deleted one's place while the delete was out stays (deleteAccount.ts): it is shown
       void service.session().then((stored) => {
         if (stored !== undefined) { void load(); return; }
+        // a load that heard of the sign-in's end says less than this does
+        loads.current++;
         setView((current) => current.kind === "signed-in" && current.account !== session.account ? current : { kind: "signed-out", error: null, notice: t("Your account was deleted.") });
       }, () => { void load(); });
     }, (error: unknown) => {
@@ -584,7 +600,8 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
     loads.current++;
     void (asked === undefined ? indexedAccountService : indexedAccountService.forSignIn(asked)).signOut()
       .catch((error: unknown) => console.warn("Ovis: the account service did not confirm the sign-out", error instanceof Error ? error.name : error))
-      .finally(() => setView({ kind: "signed-out", error: null }));
+      // the lists have heard of it by then, and a sign-in begun since is not this one's to take away
+      .finally(() => setView((current) => current.kind === "signed-in" && (asked === undefined || sameSignIn(current.session, asked)) ? { kind: "signed-out", error: null } : current));
   };
 
   /** the question Delete account asked, while the account it was asked for is the one shown */

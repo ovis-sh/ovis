@@ -6,9 +6,9 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import type { AccountIdentityList } from "../../../../../packages/account/identityAnswers.ts";
-import { indexedAccountService, type AccountService } from "../../../../../packages/account/service.ts";
+import { ACCOUNT_SIGN_OUT_EVENT, indexedAccountService, type AccountService } from "../../../../../packages/account/service.ts";
 import { sameSignIn, type DirectoryPc } from "../../../../../packages/account/service-wire.ts";
-import type { AccountSession } from "../../../../../packages/account/store.ts";
+import { ACCOUNT_SESSION_EVENT, watchAccountWrites, type AccountSession } from "../../../../../packages/account/store.ts";
 import { AccountList, SIGNED_OUT, type AccountRead } from "./accountList.ts";
 import { readAccountDevices, type AccountDevices } from "./removeDevice.ts";
 
@@ -18,6 +18,18 @@ export interface AccountLists {
   readonly waiting: AccountList<readonly DirectoryPc[] | null>;
   readonly methods: AccountList<AccountIdentityList>;
   readonly devices: AccountList<AccountDevices | "legacy">;
+}
+
+/** When another sign-in may be stored: as one is written, by any tab, and on focus for a browser whose tabs cannot tell each other. */
+const SIGN_IN_SIGNALS = [ACCOUNT_SESSION_EVENT, ACCOUNT_SIGN_OUT_EVENT, "focus"] as const;
+
+function hearSignIns(heard: () => void): () => void {
+  const unwatch = watchAccountWrites();
+  for (const name of SIGN_IN_SIGNALS) window.addEventListener(name, heard);
+  return () => {
+    for (const name of SIGN_IN_SIGNALS) window.removeEventListener(name, heard);
+    unwatch();
+  };
 }
 
 const made = new WeakMap<AccountService, AccountLists>();
@@ -31,7 +43,7 @@ export function accountLists(service: AccountService = indexedAccountService): A
       console.warn(`Ovis: the account's ${name} could not be read`, error instanceof Error ? error.name : error);
       throw error;
     }),
-    { signIn: () => service.session(), same: sameSignIn, now: Date.now, later: (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); } });
+    { signIn: () => service.session(), same: sameSignIn, hear: hearSignIns, now: Date.now, later: (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); } });
   const lists: AccountLists = {
     pcs: list("PCs", (bound) => bound.listPcs()),
     waiting: list("unconfirmed PCs", async (bound) => {
@@ -45,9 +57,10 @@ export function accountLists(service: AccountService = indexedAccountService): A
   return lists;
 }
 
-/** `read` as `account` may show it: once another account is signed in, `account` is not. */
-export function readOf<T>(read: AccountRead<T> | null, account: string | undefined): AccountRead<T> | null {
-  return account === undefined || read?.session === undefined || read.session.account === account ? read : SIGNED_OUT;
+/** `read` as `account` may show it: once another account is signed in, `account` is not. Null before its first read ended. */
+function readOf<T>(read: AccountRead<T> | null, account: string | undefined): AccountRead<T> | null {
+  if (account !== undefined && read?.session !== undefined && read.session.account !== account) return SIGNED_OUT;
+  return read !== SIGNED_OUT && read?.value === undefined && read?.error === undefined ? null : read;
 }
 
 const noList = { get: () => null, watch: () => () => {} };
@@ -56,6 +69,12 @@ const noList = { get: () => null, watch: () => () => {} };
 export function useAccountList<T>(list: AccountList<T> | null, account?: string): AccountRead<T> | null {
   const { watch, get } = list ?? noList;
   return readOf(useSyncExternalStore<AccountRead<T> | null>(watch, get, () => null), account);
+}
+
+/** The account a list is read for now: null once none is signed in, undefined while the list says nothing of it. */
+export function useListedAccount<T>(list: AccountList<T>): string | null | undefined {
+  const read = useSyncExternalStore<AccountRead<T> | null>(list.watch, list.get, () => null);
+  return read === SIGNED_OUT ? null : read?.session?.account;
 }
 
 /** How old the account's devices are when a window that came back reads them again. */
