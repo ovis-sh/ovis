@@ -108,6 +108,32 @@ it.each([
   expect(statusConfigured(home, [], { focus: "single", main: "ov#0123456789abcdef0123" })).toBe(false);
 });
 
+it("keeps the file's status line provider under a -c override of the items", () => {
+  const status = { focus: "single", main: id } as const;
+  const file = join(home, "config.toml");
+  const overridden = () => statusConfigured(home, ["-c", 'tui.status_line=["thread-id"]'], status);
+  // Codex merges its overrides key by key, so an MCP server named in the file still writes the line
+  writeFileSync(file, '[tui]\nstatus_line = ["thread-id"]\nstatus_line_provider = { server = "custom", tool = "custom" }');
+  expect(overridden()).toBe(false);
+  for (const text of ['[tui]\nstatus_line_provider = "default"', '[tui]\nstatus_line = ["thread-name"]', 'model = "o3"', ""]) {
+    writeFileSync(file, text);
+    expect(overridden(), text).toBe(true);
+  }
+  // a file that cannot be read as settings may name another provider
+  for (const text of ["[tui", "#".repeat(256 * 1024 + 1)]) {
+    writeFileSync(file, text);
+    let trusted = false;
+    try { trusted = overridden(); } catch {}
+    expect(trusted, text.slice(0, 9)).toBe(false);
+  }
+  rmSync(file);
+  expect(overridden()).toBe(true);
+  mkdirSync(file);
+  let trusted = false;
+  try { trusted = overridden(); } catch {}
+  expect(trusted, "a folder in its place").toBe(false);
+});
+
 it("rejects a writer whose cached Codex PID belongs to another process or has no start time", async () => {
   holders!.set(`thread-writer-locks/${id}.lock`, [7]);
   const writer = row(7, "C:\\codex.exe app-server --listen unix://");
