@@ -28,7 +28,7 @@ import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/proto
 import { agentGroup, type AgentGroup } from "./agentRoster.ts";
 import { BLIND_MS } from "./agentStateWatch.ts";
 import { sidebarAgents, type SidebarAgent } from "./sidebarAgents.ts";
-import { copilotBadge, stateSeqs } from "./sidebarOrder.ts";
+import { copilotBadge, shownStatus, stateSeqs } from "./sidebarOrder.ts";
 import { knownStatus } from "./status.ts";
 
 export type StampState = Exclude<AgentGroup, "done" | "unknown">;
@@ -46,6 +46,19 @@ export function reportedSince(pane: HerdrPane, group: AgentGroup): number | null
   if (!time) return null;
   const state = stampState(group);
   return stampState(agentGroup(time.state)) === state && stampState(agentGroup(pane.agent_status)) === state ? time.status_ms : null;
+}
+
+/**
+ * The time Activity orders an agent by: the core's own for its state, which its row shows, so opening a finished
+ * agent does not move it. Where the core dates nothing, the server's `changed_at`, which such an opening does move.
+ */
+export function changeTime(pane: HerdrPane): number | undefined {
+  return reportedSince(pane, agentGroup(shownStatus(pane, null))) ?? pane.changed_at;
+}
+
+/** A PC's change times by pane, for a runtime that counts no changes (herdr-core). Never beside counters, another scale. */
+export function changeTimes(panes: readonly HerdrPane[] | undefined): Map<string, number> {
+  return new Map((panes ?? []).flatMap((pane) => { const at = changeTime(pane); return at === undefined ? [] : [[pane.pane_id, at] as const]; }));
 }
 
 export interface StateStamp {
