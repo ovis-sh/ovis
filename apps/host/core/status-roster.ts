@@ -36,7 +36,7 @@ function afterHandoff<T extends HerdrPane>(row: T, agent: string | null): T {
   const next = { ...row, agent, agent_session: null, display_agent: null, agent_status: "unknown" };
   for (const field of [
     "agent_kind", "agent_message", "agent_progress", "core_status_time", "copilot_processing",
-    "background_wait", "background_tasks", "turn_failed", "plan", "context", "tokens", "state_labels",
+    "background_wait", "background_tasks", "turn_failed", "finish_alert", "plan", "context", "tokens", "state_labels",
   ] as const) delete next[field];
   return next;
 }

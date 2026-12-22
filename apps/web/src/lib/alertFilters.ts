@@ -15,6 +15,7 @@ export const ALERT_FILTERS_KEY = "ovis:alert-filters";
 export interface AlertFilters {
   permission?: boolean | undefined;
   error?: boolean | undefined;
+  workers?: boolean | undefined;
   pcsOff: string[];
 }
 
@@ -25,6 +26,7 @@ export function parseAlertFilters(raw: string | null): AlertFilters {
   return {
     ...(typeof record["permission"] === "boolean" ? { permission: record["permission"] } : {}),
     ...(typeof record["error"] === "boolean" ? { error: record["error"] } : {}),
+    ...(typeof record["workers"] === "boolean" ? { workers: record["workers"] } : {}),
     pcsOff: parseAlertPcs(record["pcsOff"]),
   };
 }
@@ -32,7 +34,7 @@ export function parseAlertFilters(raw: string | null): AlertFilters {
 const keptAlertFilters = createKept(ALERT_FILTERS_KEY, parseAlertFilters);
 
 export function alertFiltersChanged(filters: AlertFilters, alertInput: boolean): number {
-  return Number(filters.permission !== undefined && filters.permission !== alertInput) + Number(filters.error === true);
+  return Number(filters.permission !== undefined && filters.permission !== alertInput) + Number(filters.error === true) + Number(filters.workers === true);
 }
 
 export function readAlertFilters(): AlertFilters {
@@ -58,6 +60,7 @@ export function withAlertFilters(prefs: AlertPrefs, filters: AlertFilters): Aler
     ...prefs,
     ...(filters.permission === undefined ? {} : { permission: filters.permission }),
     ...(filters.error === undefined ? {} : { error: filters.error }),
+    ...(filters.workers === undefined ? {} : { workers: filters.workers }),
     ...(filters.pcsOff.length > 0 ? { pcs_off: filters.pcsOff } : {}),
   };
 }

@@ -1,0 +1,78 @@
+{
+  "target": "apps/host/core/worker-finish.ts",
+  "slow": true,
+  "mutants": [
+    {
+      "name": "hushed-without-a-report",
+      "before": "if (work?.reported && !work.followed) return work.heard ?",
+      "after": "if (work && !work.followed) return work.heard || !work.reported ?",
+      "breaks": "onlyWhatTheOtherHasIsHushed"
+    },
+    {
+      "name": "a-later-turn-counts-as-the-tasks",
+      "before": "if (work.over) work.followed = true;",
+      "after": "",
+      "breaks": "onlyWhatTheOtherHasIsHushed"
+    },
+    {
+      "name": "typing-makes-it-no-persons",
+      "before": "if (!work || work.asking) return;",
+      "after": "return;",
+      "breaks": "onlyWhatTheOtherHasIsHushed"
+    },
+    {
+      "name": "a-late-report-takes-a-persons-turn",
+      "before": "if (work.task !== task || work.typedAfter) continue;",
+      "after": "if (work.task !== task) continue;",
+      "breaks": "onlyWhatTheOtherHasIsHushed"
+    },
+    {
+      "name": "told-to-an-agent-that-is-gone",
+      "before": "for (const [worker, { giver }] of [...this.works]) if (giver === paneId) this.drop(worker);",
+      "after": "",
+      "breaks": "onlyWhatTheOtherHasIsHushed"
+    },
+    {
+      "name": "told-to-an-agent-at-rest",
+      "before": "if (this.ports.atWork(work.giver)) this.hears(work);",
+      "after": "this.hears(work);",
+      "breaks": "everyFinishIsHeardOf"
+    },
+    {
+      "name": "the-agent-that-gave-the-task-speaks-for-itself-only",
+      "before": "return this.givers.has(paneId) && !this.waitsForTasks(paneId) ? \"long\" : undefined;",
+      "after": "return undefined;",
+      "breaks": "everyFinishIsHeardOf"
+    },
+    {
+      "name": "a-worker-at-rest-is-still-waited-for",
+      "before": "else if (task.began && isAgentAtRest(status)) task.awaited = false;",
+      "after": "",
+      "breaks": "everyFinishIsHeardOf"
+    },
+    {
+      "name": "it-speaks-for-them-each-time",
+      "before": "if (this.givers.get(paneId)) this.givers.delete(paneId);",
+      "after": "",
+      "breaks": "noneIsToldTwice"
+    },
+    {
+      "name": "going-on-is-not-hearing",
+      "before": "for (const other of this.works.values()) if (other.giver === paneId && other.reported && !other.followed && !other.heard) this.hears(other);",
+      "after": "",
+      "breaks": "noneIsToldTwice"
+    },
+    {
+      "name": "waits-for-ever",
+      "before": "const waits = work.reported && work.rested && !work.heard && !work.followed;",
+      "after": "const waits = false;",
+      "breaks": "waitsEnd"
+    },
+    {
+      "name": "the-wait-goes-on-when-it-is-over",
+      "before": "if (!waits) { work.stop?.(); work.stop = undefined; }",
+      "after": "if (!waits) work.stop = undefined;",
+      "breaks": "waitsEnd"
+    }
+  ]
+}

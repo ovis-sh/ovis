@@ -28,7 +28,7 @@ function attachedReceipt(core: CoreAttachSession | null, receipt: Receipt, faile
   else void core.confirmInput().then(ok => { if (ok) receipt(true); else failed(); });
 }
 
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket }: {
+export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket, typed }: {
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
@@ -40,6 +40,8 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
   captureLifetime: () => () => boolean;
   mayType: (client: Client) => boolean;
   authorizeSocket: (client: Client) => void;
+  /** a person's key, text or press is on its way into the pane */
+  typed?: (paneId: string) => void;
 }) {
   const paneQueues = new Map<string, Promise<unknown>>();
   const lastTyped = new Map<string, number>();
@@ -49,6 +51,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
     typedInto.delete(paneId);
     typedInto.set(paneId, count);
     if (typedInto.size > 256) typedInto.delete(typedInto.keys().next().value!);
+    typed?.(paneId);
   };
   /** panes whose last pty keystroke ended in an ESC, which herdr holds ~150ms: a key waits TYPED_SETTLE_MS there */
   const typedEscape = new Set<string>();

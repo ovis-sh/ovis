@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { Delegation, DelegationState } from "../../../packages/protocol/delegation.ts";
+import type { NativeTask } from "../../../packages/protocol/native-task.ts";
+import type { AgentStatus, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import * as herdr from "../herdr/client.ts";
+import * as collector from "../herdr-host/collector.ts";
+import { createServer } from "../index.ts";
+import { startFakePushService, type FakePushService } from "../services/notify/push.fake.ts";
+import * as kinds from "./connection-kinds.ts";
+import { HEARD_WITHIN_MS } from "./worker-finish.ts";
+
+/**
+ * A whole server on a runtime of two agents, one of which gave the other a task: what its pages, its snapshots and a
+ * phone hear of their finishes. The tasks are what the book publishes; that the real book and journal say it in this
+ * order is in routes/native-task-routes.test.ts. The collector's handlers are the same for both runtimes.
+ */
+
+const MINUTE = 60_000;
+const LEAD = "w1:p1", WORKER = "w1:p2";
+type Row = { pane_id: string; workspace_id: string; tab_id: string; terminal_id: string; agent: string; agent_status: AgentStatus; terminal_title: string; focused: boolean; revision: number };
+let rows: Map<string, Row>;
+let handlers: collector.StatusCollectorHandlers;
+let stubs: { mockRestore(): void }[];
+let stateDir: string;
+let phone: FakePushService;
+let app: ReturnType<typeof createServer>;
+const row = (paneId: string): Row => ({ pane_id: paneId, workspace_id: "w1", tab_id: "w1:t1", terminal_id: `term_${paneId}`, agent: "claude", agent_status: "working", terminal_title: paneId, focused: false, revision: 0 });
+const snapshot = () => ({ agents: [], layouts: [], panes: [...rows.values()].map((pane) => ({ ...pane })), protocol: 1, tabs: [], version: "test", workspaces: [] });
+
+beforeEach(async () => {
+  rows = new Map([LEAD, WORKER].map((paneId) => [paneId, row(paneId)]));
+  stateDir = mkdtempSync(join(tmpdir(), "ovis-worker-"));
+  stubs = [
+    spyOn(herdr, "sessionSnapshot").mockImplementation(async () => snapshot() as never),
+    spyOn(herdr, "paneGet").mockImplementation(async (paneId) => ({ ...rows.get(paneId)! }) as never),
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue(undefined),
+    spyOn(herdr, "agentGet").mockRejectedValue(new herdr.HerdrError("agent_not_found", "none")),
+    spyOn(collector, "startStatusCollector").mockImplementation((given) => {
+      handlers = given;
+      return { ready: Promise.resolve(), structureReady: Promise.resolve(), focusReady: Promise.resolve(), trackPane() {}, refresh() {}, stop() {} } as never;
+    }),
+  ];
+  phone = await startFakePushService();
+  app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", sidecar: false, tailscaleOwner: null, accountService: { url: "off" }, pushLoopbackHttp: true });
+});
+
+afterEach(async () => {
+  jest.useRealTimers();
+  await phone.stop();
+  await app.stop();
+  for (const stub of stubs) stub.mockRestore();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+const base = (): string => `http://127.0.0.1:${app.port}`;
+async function connect(headers: Record<string, string> = {}): Promise<WebSocket> {
+  const ws = new WebSocket(`${base().replace("http", "ws")}/ws`, { headers: { origin: base(), ...headers } } as never);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  return ws;
+}
+
+/** Both agents at work, a page connected, a phone that wants every finish, and the worker's task taken. */
+async function twoAgents() {
+  const core = app.context.services.core;
+  core.push.subscribe(phone.subscription, { input: true, done: "always" });
+  const ws = await connect();
+  const frames: string[] = [];
+  let answered: (() => void) | undefined;
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(String(data)) as ServerMessage;
+    if (message.type === "pane-status") frames.push([message.pane_id, message.agent_status, message.finish_alert].filter(Boolean).join(" "));
+    if (message.type === "pong") answered?.();
+  };
+  handlers.onBaseline(snapshot().panes as never, new Set(), Date.now(), new Map(), []);
+  await core.clientSnapshot();
+  const tasks = spyOn(core.delegations, "list");
+  stubs.push(tasks);
+  const task = (state: DelegationState): void => {
+    const listed: Delegation = { id: "send", task_id: "t1", from: LEAD, from_agent: "claude", to: WORKER, to_agent: "claude", summary: "review", state, created_at: 0, updated_at: 0 };
+    tasks.mockReturnValue([listed]);
+    core.delegations["publishOnly"]();
+  };
+  const is = (paneId: string, ...next: AgentStatus[]): void => {
+    for (const status of next) { rows.get(paneId)!.agent_status = status; handlers.onStatus(paneId, status, rows.get(paneId)!.agent); }
+  };
+  const reports = (): void => core.nativeTasks.onReport!({ id: "t1" } as NativeTask);
+  /** What the pages were told since the last look. */
+  const heard = async (): Promise<string[]> => {
+    await new Promise<void>((resolve) => { answered = resolve; ws.send(JSON.stringify({ type: "ping", id: 1 })); });
+    return frames.splice(0);
+  };
+  const pushed = async (): Promise<(string | null)[]> => {
+    jest.useRealTimers();
+    await core.push.settled();
+    return phone.received.map(({ payload }) => payload.pane_id);
+  };
+  task("accepted");
+  await heard();
+  jest.useFakeTimers();
+  return { core, ws, task, is, reports, heard, pushed };
+}
+
+it("tells the pages and the snapshot whose finish it is, and pushes the finish of the agent that gave the task", async () => {
+  const { core, ws, task, is, reports, heard, pushed } = await twoAgents();
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  expect(await heard()).toContain(`${WORKER} done told`);
+  expect((await core.clientSnapshot() as SessionSnapshot).panes.map((pane) => pane.finish_alert)).toEqual(["long", "told"]);
+  jest.advanceTimersByTime(6 * MINUTE);
+  is(LEAD, "done");
+  expect(await heard()).toContain(`${LEAD} done long`);
+  jest.advanceTimersByTime(MINUTE);
+  expect(await pushed()).toEqual([LEAD]);
+  ws.close();
+}, 20_000);
+
+it("tells them anew once the agent that gave the task goes back to work, after the frame that says so", async () => {
+  const { ws, task, is, reports, heard, pushed } = await twoAgents();
+  is(LEAD, "done");
+  is(LEAD, "idle");
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  expect((await heard()).at(-1)).toBe(`${WORKER} done held`);
+  jest.advanceTimersByTime(MINUTE);
+  is(LEAD, "working");
+  const frames = await heard();
+  expect(frames.indexOf(`${LEAD} working`)).toBeGreaterThanOrEqual(0);
+  expect(frames.indexOf(`${WORKER} done told`)).toBeGreaterThan(frames.indexOf(`${LEAD} working`));
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await pushed()).toEqual([]);
+  ws.close();
+}, 20_000);
+
+it("pushes it after all when that agent does not go back to work", async () => {
+  const { ws, task, is, reports, heard, pushed } = await twoAgents();
+  is(LEAD, "done", "idle");
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  await heard();
+  jest.advanceTimersByTime(HEARD_WITHIN_MS);
+  expect((await heard()).at(-1)).toBe(`${WORKER} done`);
+  jest.advanceTimersByTime(MINUTE);
+  expect(await pushed()).toEqual([WORKER]);
+  ws.close();
+}, 20_000);
+
+it.each([
+  ["no report came", () => {}],
+  ["a person typed into the pane meanwhile", ({ core, reports }: Awaited<ReturnType<typeof twoAgents>>) => { core.personTyped(WORKER); reports(); }],
+  ["the terminal of the agent that gave the task ended", ({ reports }: Awaited<ReturnType<typeof twoAgents>>) => { reports(); handlers.onPaneEnded(LEAD); }],
+  ["the tab of that agent was closed", ({ reports }: Awaited<ReturnType<typeof twoAgents>>) => { reports(); handlers.onPaneClosed!(LEAD); }],
+  ["another agent runs in that agent's pane", ({ reports }: Awaited<ReturnType<typeof twoAgents>>) => { reports(); rows.get(LEAD)!.agent = "codex"; handlers.onStatus(LEAD, "working", "codex"); }],
+  ["another agent runs in the worker's pane", ({ reports }: Awaited<ReturnType<typeof twoAgents>>) => { reports(); rows.get(WORKER)!.agent = "codex"; }],
+] as const)("pushes it like anybody's when %s", async (_when, happens) => {
+  const all = await twoAgents();
+  happens(all);
+  all.task("unknown");
+  all.is(WORKER, "done");
+  jest.advanceTimersByTime(MINUTE);
+  expect(await all.pushed()).toContain(WORKER);
+  all.ws.close();
+}, 20_000);
+
+it("says nothing of a worker's terminal that ends after its finish was told to the other agent", async () => {
+  const { ws, task, is, reports, pushed } = await twoAgents();
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  handlers.onPaneEnded(WORKER);
+  jest.advanceTimersByTime(MINUTE);
+  expect(await pushed()).toEqual([]);
+  ws.close();
+}, 20_000);
+
+it("notices a turn it only reads of after a lost connection", async () => {
+  const { ws, task, is, reports, heard, pushed } = await twoAgents();
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  rows.get(WORKER)!.agent_status = "working";
+  handlers.onResync!(snapshot().panes as never, new Set(), Date.now());
+  is(WORKER, "done");
+  expect((await heard()).at(-1)).toBe(`${WORKER} done`);
+  jest.advanceTimersByTime(MINUTE);
+  expect(await pushed()).toEqual([WORKER]);
+  ws.close();
+}, 20_000);
+
+it("knows an agent's connection from a page's", async () => {
+  const marked = spyOn(kinds, "markSdkConnection");
+  stubs.push(marked);
+  const page = await connect();
+  expect(marked).not.toHaveBeenCalled();
+  const agent = await connect({ "x-ovis-client": "ovis-sdk" });
+  expect(marked).toHaveBeenCalledTimes(1);
+  expect(kinds.personConnection(marked.mock.calls[0]![0])).toBe(false);
+  page.close();
+  agent.close();
+});

@@ -716,6 +716,8 @@ const BASE: Record<string, string> = {
   "Long turns: only work that took a minute or more": "긴 작업: 1분 이상 걸린 작업만",
   "Stopped on an error": "오류로 멈춤",
   "A turn that ended on an error, as OmO and GJC report it": "OmO와 GJC가 알려 주는, 오류로 끝난 턴",
+  "Task for another agent finished": "다른 에이전트가 맡긴 작업 완료",
+  "An agent finished a task another agent gave it. When off, you hear once the agent that gave it finishes.": "에이전트가 다른 에이전트에게서 받은 작업을 끝냈을 때. 끄면 그 작업을 맡긴 에이전트가 마쳤을 때 알립니다.",
   "Next": "다음",
   "Setup: {count} left": "남은 설정 {count}개",
   "Hide setup reminder": "남은 설정 숨기기",

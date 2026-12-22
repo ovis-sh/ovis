@@ -114,6 +114,7 @@ export function paneNotificationTag(paneId: string, machineId = "local"): string
  * waits for is `input`. `error`: a turn that stopped on an error (OmO and GJC say so); absent is off.
  * `pcs_off`: the PCs whose panes this device hears nothing of, each by its relay ID where it has one
  * (one both its own server and every roster know it by), else by its name; absent is none.
+ * `workers`: also the finish of an agent whose finish another agent hears of and goes on with (`FinishAlert`); absent is off.
  */
 export type DoneAlerts = "off" | "long" | "always";
 /** The languages an alert's words come in: the app's own (apps/web/src/lib/i18n/language.ts). */
@@ -123,11 +124,27 @@ export interface AlertPrefs {
   done: DoneAlerts;
   permission?: boolean;
   error?: boolean;
+  workers?: boolean;
   pcs_off?: string[];
   /** The language this device reads, for the words of an alert the server writes; absent is English, as before there was a choice. */
   language?: AlertLanguage;
 }
 export const DEFAULT_ALERTS: AlertPrefs = { input: true, done: "long" };
+
+/**
+ * How a pane's finish is alerted, where that is not as anybody's (HerdrPane `finish_alert`, decided by
+ * apps/host/core/worker-finish.ts). `told`: another agent gave it the task, has its report and finishes later, which is
+ * alerted: this one is not. `held`: that agent has the report and has not gone back to work yet, so this one waits: it is
+ * `told` once the agent has, and alerted after all when the word goes. `long`: the agent finishes for the ones it gave
+ * tasks to, so its turn counts as a long one, however short it was.
+ */
+export type FinishAlert = "told" | "held" | "long";
+
+/** What a device that chose `prefs` does with a finish of which the pane says `alert`: a word it does not know is anybody's. */
+export function finishDue(prefs: Pick<AlertPrefs, "workers">, alert: string | undefined): "now" | "wait" | "never" {
+  if (prefs.workers === true) return "now";
+  return alert === "told" ? "never" : alert === "held" ? "wait" : "now";
+}
 
 /** What an alert is about, as the push says (packages/protocol/push.ts PushPayload `kind`). */
 export type AlertKind = "input" | "permission" | "done" | "ended" | "error";
@@ -148,6 +165,7 @@ export function parseAlerts(value: unknown): AlertPrefs {
     done: done === "off" || done === "long" || done === "always" ? done : DEFAULT_ALERTS.done,
     ...(typeof record["permission"] === "boolean" ? { permission: record["permission"] } : {}),
     ...(typeof record["error"] === "boolean" ? { error: record["error"] } : {}),
+    ...(typeof record["workers"] === "boolean" ? { workers: record["workers"] } : {}),
     ...(pcsOff.length > 0 ? { pcs_off: pcsOff } : {}),
     ...(isAlertLanguage(record["language"]) ? { language: record["language"] } : {}),
   };

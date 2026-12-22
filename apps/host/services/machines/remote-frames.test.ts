@@ -15,7 +15,7 @@ import { type FieldKind, ROW_FIELDS, remoteFrame, remoteSnapshot } from "./remot
 const protocol = join(import.meta.dir, "../../../../packages/protocol");
 /** What a named type of the wire types holds, as remote-frames.ts reads it. */
 const NAMED: Record<string, "string" | "object"> = {
-  AgentStatus: "string", AgentSessionRefKind: "string", Record: "object", AgentSessionInfo: "object", PaneScrollInfo: "object",
+  AgentStatus: "string", AgentSessionRefKind: "string", FinishAlert: "string", Record: "object", AgentSessionInfo: "object", PaneScrollInfo: "object",
   WorkspaceWorktreeInfo: "object", HerdrWorkspaceWorktree: "object", CoreStatusTime: "object", PlanSummary: "object", PaneContext: "object",
 };
 
@@ -145,13 +145,13 @@ it("restores a saved PC without a saved snapshot it cannot read, and keeps one i
 it("checks the same status evidence on full remote rows and deltas", () => {
   const event = { type: "pane-status", pane_id: "p1", agent_status: "working" } as const;
   for (const fields of [
-    { context: { used: [], window: 90 } }, { background_wait: "no" }, { background_tasks: -1 },
+    { context: { used: [], window: 90 } }, { background_wait: "no" }, { background_tasks: -1 }, { finish_alert: 1 },
     { core_status_time: { status_ms: -1, state: "working" } }, { plan: { done: 1, total: 4, current: {} } },
   ]) {
     expect(remoteFrame(JSON.stringify({ ...event, ...fields }))).toBeNull();
     expect(remoteSnapshot(snapshot([{ ...pane, ...fields }]))).toBeNull();
   }
-  for (const fields of [{}, { context: null, plan: null }, { agent_status: "a-future-word", extra: true }]) {
+  for (const fields of [{}, { context: null, plan: null }, { agent_status: "a-future-word", extra: true }, { finish_alert: "told" as const }]) {
     expect(remoteFrame(JSON.stringify({ ...event, ...fields }))).toEqual({ ...event, ...fields });
   }
 });

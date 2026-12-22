@@ -7,7 +7,7 @@ import { StatusRoster } from "./status-roster.ts";
 import { possibleRest, TurnHistory } from "./status-turns.ts";
 import { basename, join } from "node:path";
 import type { AgentStatus, CoreStatusTime, HerdrPane, PaneContext, PlanSummary, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { alertStatus, paneAlertsMuted, pushPaneTitle } from "../../../packages/protocol/notify-policy.ts";
+import { alertStatus, type FinishAlert, paneAlertsMuted, pushPaneTitle } from "../../../packages/protocol/notify-policy.ts";
 import { holdsTaskTurn, isTaskAgent } from "../../../packages/protocol/task-agents.ts";
 import { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { resolveAgentTasks } from "../panes/agent-task-session.ts";
@@ -96,7 +96,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin, collies }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, occupantLeft, statusRead, finishAlert = () => undefined, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -139,6 +139,12 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   observed?: (message: ServerMessage) => void;
   /** a pane exited or closed (a close tells its pages nothing: delegations.ts ends the tasks it ran by this) */
   paneGone?: (paneId: string) => void;
+  /** another agent or conversation is in the pane */
+  occupantLeft?: (paneId: string) => void;
+  /** a pane's status as a later roster has it, which no frame told: as an alert takes it */
+  statusRead?: (paneId: string, status: AgentStatus) => void;
+  /** how a finish of a pane of this PC is alerted, where that is not as anybody's (worker-finish.ts) */
+  finishAlert?: (paneId: string) => FinishAlert | undefined;
   usage: UsageService;
   usageLogin: UsageLoginService;
   collies?: Pick<CollieBook, "marked"> | undefined;
@@ -159,6 +165,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     lookupPrompt: (paneId, signal) => currentPrompt(paneId, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: options.openCodeState, signal }),
     inUse: () => present.size > 0,
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
+    // another PC says it with its rows, as it says it to the pages
+    finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? finishAlert(paneId)
+      : machines?.list().find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.finish_alert,
     localLifetime: () => lifetime.capture(),
     cardOf: (paneId) => cards.cardOf(paneId),
     lookupPane: async (paneId) => {
@@ -260,6 +269,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   /** Codex finishes whose alert waits for a look at how the turn ended (reportStatus): what tells one at once */
   const codexTells = lifetime.map<string, () => void>();
   const roster = lifetime.register(new StatusRoster((id, change, pane) => {
+    occupantLeft?.(id);
     if (change !== "session") launchedAgents.left(id, roster.agent(id));
     copilotActivity.forget(id);
     // An unanswered card belongs to its previous selection. A finish told before
@@ -529,7 +539,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   };
   // Bind the read-only view to this runtime's plan, card and activity trackers.
   let views: ReturnType<typeof statusViews> = lifetime.store(() => statusViews({
-    roster, completions, finishes, failures, backgroundOf, waitingOn, resting, plans, cards, copilot: copilotActivity,
+    roster, completions, finishes, failures, backgroundOf, waitingOn, finishAlert, resting, plans, cards, copilot: copilotActivity,
     hookContext: (id, agent) => options.hookContextOf?.(id, agent),
     named: raw => ownStatus.apply(raw),
     reportedOnly: () => capabilities().agents === "reported",
@@ -705,6 +715,19 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   function contextChanged(paneId: string, context: PaneContext | null): void {
     const status = completions.current(paneId);
     if (status !== undefined) broadcastAll(paneStatus(paneId, status, { context }));
+  }
+
+  /** Whether the agent in the pane has a finish still to come: it works, asks, or waits on its own background work. */
+  const atWork = (paneId: string): boolean => cards.waiting(paneId) || isAgentBusy(alertStatus(completions.current(paneId) ?? "unknown", waitingOn(paneId)));
+
+  /** Another word on how the pane's finish is alerted. It can come amid the frame that brought it about, so it is told after that one. */
+  function finishAlertChanged(paneId: string): void {
+    const valid = lifetime.capture();
+    queueMicrotask(() => {
+      if (stopped || !valid()) return;
+      const status = completions.current(paneId);
+      if (status !== undefined) broadcastAll(paneStatus(paneId, status));
+    });
   }
 
   let bridgeAgents: AgentNews = lifetime.store(() => new AgentNews(), next => { bridgeAgents = next; });
@@ -1110,7 +1133,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     drain: (paneId: string): void => { drainPending(paneId); },
   };
   const collector = startStatusCollector(...statusCollectorArgs({
-    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
+    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, finishAlert, statusRead, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get stopped() { return stopped; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
   }));
@@ -1190,7 +1213,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (epoch !== finish.epoch || id !== finish.id) return;
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
-  return { push, alertWebhook, finishRead,
+  return { push, alertWebhook, finishRead, atWork, finishAlertChanged,
     get omo() { return omo; },
     get gjc() { return gjc; },
     get letta() { return letta; },

@@ -51,6 +51,11 @@
  * waiting five minutes after it came goes out even with a window in use (#4201); a terminal's end does not,
  * as the person was there all along. A finish that was read in a page meanwhile calls its alert off (`finishRead`).
  *
+ * The finish of an agent that works on another agent's task goes to nobody while that other agent has the report and a
+ * finish of its own to come (`finishAlert`, packages/protocol/notify-policy.ts `FinishAlert`), unless the device asked for
+ * it. While the other has not gone back to work it waits as under a window in use, at most the same five minutes. The
+ * other's own finish then counts as one after a long turn, as it is all that is told of the work.
+ *
  * A push that found no push service, or a busy or broken one (429, 5xx), is tried again (alert-run.ts,
  * AlertTiming `retries`), as long as its Retry-After asks. Each try reads anew what the pane says and
  * who may be told, so a question answered since, a pane muted, or a device removed or no longer
@@ -76,7 +81,7 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { AgentStatus, DevicePairedEvent, HerdrPane, InteractivePrompt, PushAction, PushDeliveryFailure, PushPayload, PushSubscriptionStatus, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import {
@@ -286,7 +291,8 @@ export interface PushService {
    * herdr-core is told that the finish is seen, and answers with a status.
    */
   finishRead(paneId: string, how: { shown: boolean; marked: boolean }, machineId?: string): void;
-  onEnded(paneId: string, machineId?: string): Promise<void>;
+  /** `finish`: how a finish of the pane was alerted when it ended (`finishAlert`), as nothing knows the pane any more */
+  onEnded(paneId: string, machineId?: string, finish?: string): Promise<void>;
   /** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, as an ended one */
   onTerminalsLost(machineId?: string): Promise<void>;
   onFailed(paneId: string, machineId?: string, failedBeforeQueuedTurn?: true): Promise<void>;
@@ -313,6 +319,8 @@ export interface PushServiceOptions {
   canDeliver?: (deviceId: string | null | undefined) => boolean;
   inUse?: () => boolean;
   muted?: (machineId: string, paneId: string) => boolean;
+  /** how a finish of the pane is alerted, where that is not as anybody's (HerdrPane `finish_alert`) */
+  finishAlert?: (machineId: string, paneId: string) => string | undefined;
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */
   loopbackHttp?: boolean;
   onAlertDelivered?: () => void;
@@ -324,6 +332,24 @@ export function readPrivateJson(path: string): unknown {
   const refused = privateStateRefusal(path);
   if (refused !== null) throw new Error(`${path} is not trusted: ${refused}`);
   return readJson(path);
+}
+
+/** The endpoints of push-keys.json, each with the key pair it was made for. */
+export function readExtraKeys(stateDir: string): Map<string, VapidKeys> {
+  const keys = new Map<string, VapidKeys>();
+  const path = join(stateDir, PUSH_EXTRA_KEYS);
+  try {
+    const stored = readJson(path) as { keys?: unknown } | undefined;
+    for (const entry of Array.isArray(stored?.keys) ? stored.keys as unknown[] : []) {
+      const { publicKey, privateKey, endpoints } = (entry ?? {}) as { publicKey?: unknown; privateKey?: unknown; endpoints?: unknown };
+      if (typeof publicKey !== "string" || typeof privateKey !== "string" || !Array.isArray(endpoints)) continue;
+      for (const at of endpoints) if (typeof at === "string") keys.set(at, { publicKey, privateKey });
+    }
+  } catch (error) {
+    // those subscriptions are then signed with vapid.json's key, which their push service refuses
+    console.error(`Cannot read ${path} (${(error as NodeJS.ErrnoException).code ?? "not JSON"}); subscriptions taken over from another state dir get no alerts until their devices subscribe again`);
+  }
+  return keys;
 }
 
 export function readJson(path: string): unknown {

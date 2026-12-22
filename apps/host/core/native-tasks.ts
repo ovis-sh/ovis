@@ -50,6 +50,8 @@ export class NativeTasks {
   private readonly holding = new WeakSet<RecordEntry>();
   private stopped = false;
   private pending = false;
+  /** a task got its report */
+  onReport: ((task: NativeTask) => void) | undefined;
   constructor(stateDir?: string, private readonly now = Date.now) {
     if (stateDir) this.file = join(stateDir, "native-tasks-v1.json");
   }
@@ -314,6 +316,7 @@ export class NativeTasks {
       if (uploads.length) this.discardArtifacts(id);
       throw error;
     }
+    this.onReport?.(updated);
     return updated;
   }
 }
