@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { OmoForegroundSession } from "../agents/omo/omo.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
-import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, ownsOmoPin } from "./omo-target.ts";
+import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, ownsOmoPin, otherReaderBeside } from "./omo-target.ts";
 
 const pinned = (extra: Partial<PendingIdentity> = {}): PendingIdentity =>
   ({ agent: "omo", terminalId: "t", session: null, processPid: 42, processBirth: 1_000, omoSession: "A", omoSessionHeld: true, ...extra });
@@ -53,5 +53,29 @@ describe("omoSwitchedFrom", () => {
     expect(omoSwitchedFrom("A", { omoSession: "B" })).toBe(true);
     expect(omoSwitchedFrom("A", { omoSession: null })).toBe(true);
     expect(omoSwitchedFrom("A", {})).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("another program that may take an OmO's keys (#7020)", () => {
+  it("is an agent's program a person started, and not one the OmO started itself", async () => {
+    const child = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore" });
+    const beside = { pid: child.pid, name: "codex", argv: ["codex"] };
+    try {
+      expect(otherReaderBeside(process.pid, [{ pid: process.pid, argv: ["omo"] }, beside])).toBeFalse();
+      expect(otherReaderBeside(2 ** 22 + 1, [{ pid: 2 ** 22 + 1, argv: ["omo"] }, beside])).toBeTrue();
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  });
+
+  it.each<[string, string[], boolean]>([
+    ["a Claude another program feeds", ["claude", "--input-format", "stream-json"], false],
+    ["a Claude that reads the terminal", ["claude"], true],
+    ["a Claude whose command line cannot be read", [], true],
+    ["a shell tool", ["bash", "-c", "ls"], false],
+  ])("%s", (_what, argv, expected) => {
+    const name = argv[0] === "bash" ? "bash" : "claude";
+    expect(otherReaderBeside(process.pid, [{ pid: 2 ** 22 + 2, name, argv }])).toBe(expected);
   });
 });

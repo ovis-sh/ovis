@@ -1,4 +1,9 @@
-import type { OmoForegroundSession } from "../agents/omo/omo.ts";
+import { claudeFedByProgram } from "../agents/claude/claude-argv.ts";
+import { isClaudeProcess } from "../agents/claude/claude-sessions.ts";
+import { isOmoProcess, type OmoForegroundSession } from "../agents/omo/omo.ts";
+import { isPiProcess, processArgv } from "../agents/pi/pi.ts";
+import { processParent } from "../platform/process-parent.ts";
+import { processAgent } from "../../../packages/hc/agent-identity.ts";
 import { sameProcessBirth, type PendingIdentity } from "../panes/pending-input.ts";
 
 /**
@@ -27,3 +32,36 @@ export const ownsOmoPin = (live: OmoForegroundSession, pinned: PendingIdentity, 
 /** An OmO session was shown (when the submit frame arrived, target-guard.ts SubmittedTarget, or by the tracker now) and is not the one read now. */
 export const omoSwitchedFrom = (displayed: string | null, identity: Pick<PendingIdentity, "omoSession">): boolean =>
   displayed !== null && identity.omoSession !== displayed;
+
+/** A process that runs an agent's program, by the catalog's names (processAgent) and Pi's npm entry, which they miss. */
+export const otherAgentProgram = (argv: readonly string[]): boolean => isPiProcess(argv) || processAgent(argv, "windows") !== null;
+
+/**
+ * What herdr calls an OmO's pane by the program OmO runs there. `mustProve`: a person's own program goes by that name as
+ * well, so a send verified for the OmO goes on only where a fresh look finds that OmO (composer.ts verifiedOmo).
+ */
+export const OMO_PANE_LABELS: Readonly<Partial<Record<string, { readonly mustProve: boolean }>>> = {
+  claude: { mustProve: true },
+  // composer.ts nowPi tells a Pi from an OmO, also on Windows, where the OmO may show no session yet
+  pi: { mustProve: false },
+};
+
+/**
+ * Whether another program in the foreground job of the OmO `holder` may take the keys meant for it. A Claude may,
+ * whoever started it, unless its command line now says another program feeds it (claudeFedByProgram), as OmO does its
+ * own: read anew each time, as an exec keeps the PID, and asked of the holder too, whose record outlives one. Another
+ * agent's program may, unless the OmO started it (an MCP server, a tool). Not for Windows, which names no such job.
+ */
+export function otherReaderBeside(holder: number, foreground: readonly {
+  pid: number; name?: string | undefined; argv0?: string | null | undefined; argv?: readonly string[] | null | undefined;
+}[]): boolean {
+  const below = (pid: number): boolean => {
+    for (let at = processParent(pid), steps = 0; at !== null && at > 1 && steps < 64; at = processParent(at), steps++) if (at === holder) return true;
+    return false;
+  };
+  return foreground.some((entry) => {
+    const argv = entry.argv?.length ? entry.argv : processArgv(entry.pid) ?? [];
+    if (isClaudeProcess({ name: entry.name, argv0: entry.argv0 ?? undefined, argv })) return !claudeFedByProgram(argv);
+    return entry.pid !== holder && !isOmoProcess(argv) && otherAgentProgram(argv) && !below(entry.pid);
+  });
+}

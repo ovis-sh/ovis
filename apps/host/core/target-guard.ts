@@ -10,7 +10,7 @@
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import { agyOwnsPane, agyVisit, releaseAgyPane } from "../agents/agy/agy-store.ts";
-import { claudeGeneration, claudeGenerationFed, claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
 import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
@@ -53,15 +53,14 @@ export function captureSubmittedTarget(
   withPi = !typed,
 ): SubmittedTarget {
   const agyOwned = !typed && agyOwnsPane(paneId);
-  const omoDisplayedSession = typed ? null : omoSessionOf(paneId)?.sessionId ?? null;
-  const claude = typed ? undefined : claudeGeneration(paneId);
   const codexServed = !typed && (servedSelection(paneId) !== null || servesCommands(paneId));
+  const omoDisplayedSession = typed ? null : omoSessionOf(paneId)?.sessionId ?? null;
   return {
     paneId,
     agyOwned,
     agyVisit: agyVisit(paneId),
-    // the Claude an OmO on show runs its turns with is not the one the message is for: verifyOmoArrival pins it to that OmO (#7020)
-    claudeGeneration: omoDisplayedSession !== null && claudeGenerationFed(paneId, claude) ? undefined : claude,
+    // a message sent from an OmO's conversation is for that OmO (verifyOmoArrival), never for the Claude it may run (#7020)
+    claudeGeneration: typed || omoDisplayedSession !== null ? undefined : claudeGeneration(paneId),
     codexServedAtArrival: codexServed,
     codexReport: typed || codexServed ? undefined : codexResumeHint(paneId) ?? undefined,
     codexSelection: codexServed ? (servedSelection(paneId)?.selection ?? null) : undefined,

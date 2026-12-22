@@ -1,14 +1,13 @@
 import { OVIS_CLAUDE_SOURCE } from "../../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo, PaneInfo } from "../../../../packages/protocol/runtime-api.ts";
 import { paneGet, snapshotProcessInfo, type ProcessInfo } from "../../herdr/client.ts";
-import { claudeFedByProgram } from "./claude-argv.ts";
 import { claudeGeneration, observeClaude } from "./claude-generation.ts";
 import { claudeForegroundSession } from "./claude-sessions.ts";
 import { claudeProcesses } from "./transcript-claude.ts";
 import { foregroundStamp, processAlive, processStartIdentity } from "../../platform/process-start.ts";
 import { freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsProcessStarted, windowsTableWatermark } from "../../platform/windows-processes.ts";
 
-export { claudeGeneration, claudeGenerationFed, claudeObservationEpoch, forgetAbsentClaudePanes } from "./claude-generation.ts";
+export { claudeGeneration, claudeObservationEpoch, forgetAbsentClaudePanes } from "./claude-generation.ts";
 
 /** Hooks and runtime reads share one generation. A late read cannot undo a newer observed switch. */
 export async function foregroundChoice(paneId: string, known?: ProcessInfo | null, capture?: (unchanged: () => boolean) => void) {
@@ -16,7 +15,7 @@ export async function foregroundChoice(paneId: string, known?: ProcessInfo | nul
   const front = await claudeProcesses(paneId, known);
   const only = front.length === 1 ? front[0] : undefined;
   const value = only ? await claudeForegroundSession(front, undefined, capture) : null;
-  return observe(only?.pid, value, claudeFedByProgram(only?.argv));
+  return observe(only?.pid, value);
 }
 
 export async function selectedPane(paneId: string): Promise<PaneInfo> {

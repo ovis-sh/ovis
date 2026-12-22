@@ -8,7 +8,7 @@ import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS, codexTerminalRefusal } from 
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE, WITHHELD_WORKING_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
-import { claudeGeneration, claudeGenerationFed, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
 import { ovisWriter, type Writer, admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { PasteWatch } from "./paste-watch.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
@@ -29,8 +29,7 @@ import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
 import { omoHoldsNow } from "../agents/omo/omo.ts";
-import { isPiProcess } from "../agents/pi/pi.ts";
-import { processAgent } from "../../../packages/hc/agent-identity.ts";
+import { OMO_PANE_LABELS, otherAgentProgram, otherReaderBeside } from "./omo-target.ts";
 import { processEnviron } from "../platform/process-env.ts";
 import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudePasteEndMatches, claudePasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
@@ -127,9 +126,6 @@ export const OMP_REPORT_POLL_MS = 250;
  * table takes milliseconds natively and about 1.3 s through PowerShell (#5555); a host slower than this gets no paste.
  */
 export const OMO_EVIDENCE_MS = 3_000;
-
-/** A Windows process that runs an agent's program, by the catalog's names (processAgent) and Pi's npm entry, which they miss. */
-const otherAgentProgram = (argv: readonly string[]): boolean => isPiProcess(argv) || processAgent(argv, "windows") !== null;
 
 /**
  * omp (18.12.3) draws its input box before it takes an Enter: it connects its submit handler only once
@@ -704,11 +700,12 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<false>((done) => { timer = setTimeout(done, bound, false); });
       // the look's own synchronous work (the native table read, holder files) holds the timer back: a late answer is none
-      try { return await Promise.race([omoHoldsNow(pane, session, otherAgentProgram).catch(() => false), late]) && Date.now() <= cutoff; }
+      try { return await Promise.race([omoHoldsNow(pane, session, otherAgentProgram, undefined, otherReaderBeside).catch(() => false), late]) && Date.now() <= cutoff; }
       finally { clearTimeout(timer); }
     };
+    const forOmo = verified?.agent === "omo";
     /** the OmO this send was verified for still holds that session in the same terminal, whatever herdr labels the pane */
-    const verifiedOmo = async (pane: HerdrPane): Promise<boolean> => verified?.agent === "omo" && verified.omoSession != null
+    const verifiedOmo = async (pane: HerdrPane): Promise<boolean> => forOmo && verified.omoSession != null
       && pane.terminal_id === verified.terminalId && await omoNow(pane, verified.omoSession);
     const nowPi = async (pane: HerdrPane | undefined): Promise<boolean> => await paneIs(pane, "pi")
       && !(pane !== undefined && await verifiedOmo(pane));
@@ -815,15 +812,24 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         });
         inTime();
         requireTarget(pane);
+        // herdr names an OmO's pane by the Claude or the Pi it runs. The router verified this send for the OmO, and the
+        // writer is bound to it: from here on the pane is the OmO's, or the send is refused (#7020)
+        const named = pane && forOmo ? OMO_PANE_LABELS[resolveAgent(pane).agent ?? ""] : undefined;
+        if (pane && named?.mustProve && !await verifiedOmo(pane)) throw changedTarget("not-the-verified-omo");
+        if (submission.nonPiOnly && await nowPi(pane)) {
+          throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
+        }
+        if (pane && named) {
+          const { agent_session: reported, ...own } = pane;
+          pane = { ...own, ...(reported && !named.mustProve ? { agent_session: reported } : {}), agent: "omo" };
+        }
+        inTime();
         const identity = pane ? pendingIdentity(pane) : null;
         const agyTarget = submission.agySelection
           ?? (submission.agyBound ? (identity?.agent === "agy" ? null : undefined)
             : identity?.agent === "agy" ? await agySelection(paneId) : undefined);
         if (agyTarget === null || (agyTarget !== undefined && identity?.agent !== "agy")) {
           throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed");
-        }
-        if (submission.nonPiOnly && await nowPi(pane)) {
-          throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
         }
         const sameClaude = (current: PendingIdentity | null): boolean => current?.agent === "claude"
           && confirmation !== undefined && confirmation.draft === clearDraft
@@ -855,15 +861,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const claudeRoots = labelledClaude && resolveAgent(pane!, typingRoots(labelledClaude)).agent === "claude" ? labelledClaude : null;
         const claude = claudeRoots !== null;
         const target = claude && localClaude(identity?.agent) ? claudeWriteTarget(paneId, submittedClaude) : undefined;
-        // herdr can label an OmO's pane by the Claude the OmO runs its turns with (#7020)
-        const omosClaude = pane !== undefined && !claude && claudeGenerationFed(paneId, identity?.claudeSelection) && await verifiedOmo(pane);
-        if (submittedClaude !== (omosClaude ? undefined : identity?.claudeSelection) || (submittedClaude && !target)) {
+        if (submittedClaude !== identity?.claudeSelection || (submittedClaude && !target)) {
           throw withCheck(new HerdrError("pending_target_changed", "Claude's conversation changed. Continue in the terminal."), "claude-selection-changed");
-        }
-        if (omosClaude && pane) {
-          // from here on the pane is the OmO's: its commands and its box, never those of the Claude it runs
-          const { agent_session: _claudes, ...own } = pane;
-          pane = { ...own, agent: "omo" };
         }
         seen = claudeRoots?.processes;
         // the process lookup waited on herdr: the device may have lost its access meanwhile

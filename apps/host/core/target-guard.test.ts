@@ -1614,18 +1614,16 @@ describe("the check behind a refused arrival", () => {
 
 describe("the Claude generation a message arrives with (#7020)", () => {
   afterEach(() => forgetAbsentClaudePanes([]));
-  const arrive = (fed: boolean, omo: string | null) => {
-    observeClaude("p")(4242, crypto.randomUUID(), fed);
+  const arrive = (omo: string | null) => {
+    observeClaude("p")(4242, crypto.randomUUID());
     return captureSubmittedTarget("p", false, () => omo === null ? null : { sessionId: omo }, false).claudeGeneration;
   };
 
-  it("is not that of the Claude which the OmO on show feeds", () => {
-    expect(arrive(true, "omo-1")).toBeUndefined();
+  it("is none for a message sent from an OmO's conversation, whatever Claude runs in its terminal", () => {
+    expect(arrive("omo-1")).toBeUndefined();
   });
 
-  it("stays pinned when that Claude reads the terminal itself, or no OmO is on show", () => {
-    expect(arrive(false, "omo-1")).toBe(claudeGeneration("p")!);
-    forgetAbsentClaudePanes([]);
-    expect(arrive(true, null)).toBe(claudeGeneration("p")!);
+  it("stays pinned where no OmO is on show", () => {
+    expect(arrive(null)).toBe(claudeGeneration("p")!);
   });
 });
