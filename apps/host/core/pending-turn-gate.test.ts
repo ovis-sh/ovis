@@ -426,14 +426,18 @@ describe("the queue's turn gate (#4118)", () => {
     const d = pane();
     d.event("working");
     await d.queue("X");
+    const limits: (number | undefined)[] = [];
     using core = holdingCore(join(root, "codex"), {
       reached: (key) => { d.now.screen = key === '"\\r"' ? steeringPanel("X") : ""; },
-      // as the client does: a read ends at its own limit, and one without a limit is waited for
-      painted: () => { if (core.input.length === 1) spyOn(herdr, "paneRead").mockImplementation((options) => options.timeoutMs === undefined ? new Promise(() => {})
-        : Promise.reject(new herdr.HerdrError("timeout", "herdr pane.read timed out"))); } });
+      // as the client does: a read ends at its own limit
+      painted: () => { if (core.input.length === 1) spyOn(herdr, "paneRead").mockImplementation((options) => {
+        limits.push(options.timeoutMs);
+        return Promise.reject(new herdr.HerdrError("timeout", "herdr pane.read timed out"));
+      }); } });
     await d.sendNow("X");
     await d.settled();
     expect(core.input).toEqual(['"\\r" on the paste']);
+    expect(limits).toEqual([2_000]);
     expect(d.rows()).toEqual(["X uncertain"]);
   });
 

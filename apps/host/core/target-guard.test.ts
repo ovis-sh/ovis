@@ -1464,10 +1464,12 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
   // hc holds a key sent by name until nobody has typed for 3 s, our own paste included, and the attach a key goes on at
   // once takes time as well: alt+m sends what stands in agy's box by then
   it.each([
-    ["goes at once", PAINTS.kitty, false, ['"\\r" on the paste', '"\\u001b[109;3u" on the paste']],
-    ["goes at once, no keyboard mode asked", PAINTS.legacy, false, ['"\\r" on the paste', '"\\u001bm" on the paste']],
-    ["stays away once a draft is typed while its attach opens", PAINTS.kitty, true, ['"\\r" on the paste']],
-  ])("agy's alt+m on herdr-core %s", async (_, paint, typed, reached) => {
+    ["goes at once", PAINTS.kitty, null, ['"\\r" on the paste', '"\\u001b[109;3u" on the paste']],
+    ["goes at once, no keyboard mode asked", PAINTS.legacy, null, ['"\\r" on the paste', '"\\u001bm" on the paste']],
+    ["stays away once a draft is typed while its attach opens", PAINTS.kitty, ["half a dra", ""], ['"\\r" on the paste']],
+    ["stays away once a password is asked for below the box", PAINTS.kitty, ["", "\n[sudo] password for user:"], ['"\\r" on the paste']],
+    ["stays away once a list opens below the box", PAINTS.kitty, ["", "\nPick one\n❯ 1. Yes\n  2. No\n↑/↓ navigate · enter select"], ['"\\r" on the paste']],
+  ])("agy's alt+m on herdr-core %s", async (_, paint, meanwhile, reached) => {
     const box = (draft: string) => ["Thinking…", "▸ follow up (alt+m to send immediately)", "─".repeat(24), `> ${draft}`, "─".repeat(24)].join("\n");
     const pane = { pane_id: "p", terminal_id: "t1", agent: "agy", agent_status: "working", agent_session: null, cwd: "/w" };
     spyOn(agySelection, "agySelection").mockResolvedValue("agy-sel-1");
@@ -1481,7 +1483,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     const { submit, result, steer } = makeDelivery({ clientSnapshot: async () => ({ panes: [pane] }), submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }) });
     await submit(1, "follow up", { delivery: "hold" });
     await withTempDir("agy-core", async (dir) => {
-      using core = holdingCore(join(dir, "s"), { paint, painted: () => { if (typed && core.input.length === 1) screen = box("half a dra"); } });
+      using core = holdingCore(join(dir, "s"), { paint, painted: () => { if (meanwhile && core.input.length === 1) screen = box(meanwhile[0]!) + meanwhile[1]!; } });
       await steer((result(1)!.pending as { id: string }).id);
       expect(core.input).toEqual(reached);
     });
