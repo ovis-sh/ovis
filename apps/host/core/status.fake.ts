@@ -11,6 +11,7 @@ import * as transcriptPaths from "../panes/transcript-paths.ts";
 import * as herdr from "../herdr/client.ts";
 import * as service from "../agents/opencode/opencode-service.ts";
 import { PendingInputs } from "../panes/pending-input.ts";
+import type { PreferenceStore } from "../services/preferences.ts";
 import type { AlertTiming } from "../services/notify/push-payload.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { SessionManager } from "./session-manager.ts";
@@ -67,7 +68,7 @@ export function useStatusFixtures() {
 
   let hubs = 0;
   type Lifecycle = Pick<Parameters<typeof createStatusHub>[0]["options"], "stateDir" | "paneVacated" | "hookContextOf" | "observeHookAgent">;
-  function hub<Owner = unknown, Lease = unknown>(path = transcript, queued?: PendingInputs<Owner, Lease>, drain?: (paneId: string) => void, herdrIdentity?: () => string | null, alertTiming?: Partial<AlertTiming>, lifecycle?: Lifecycle) {
+  function hub<Owner = unknown, Lease = unknown>(path = transcript, queued?: PendingInputs<Owner, Lease>, drain?: (paneId: string) => void, herdrIdentity?: () => string | null, alertTiming?: Partial<AlertTiming>, lifecycle?: Lifecycle, preferences?: PreferenceStore) {
     let panes: unknown[] = [];
     let agents: unknown[] = [];
     let gate: Promise<void> | null = null;
@@ -100,7 +101,7 @@ export function useStatusFixtures() {
     const status = (() => { try { return createStatusHub({
       sessions: new SessionManager(herdrIdentity),
       options: { stateDir: join(root, `state${++hubs}`), opencodeDb: store, machines: false, cardTimer: (tick) => { cardTick = tick; return () => {}; }, ...(alertTiming ? { alertTiming } : {}), ...lifecycle },
-      devices: { gated: false, has: () => true, onPaired: () => {} } as never, preferences: { get: () => ({ revision: 0, settings: {}, muted_panes: [] }), subscribe: () => () => {} } as never,
+      devices: { gated: false, has: () => true, onPaired: () => {} } as never, preferences: preferences ?? { get: () => ({ revision: 0, settings: {}, muted_panes: [] }), subscribe: () => () => {} } as never,
       clients: new Set([client]), present, pending, drainPending: drain ?? (() => {}), holdPendingPane: (paneId, fault) => { held.push({ paneId, code: fault.code }); },
       usage: { invalidate() {} } as never, usageLogin: { ended: () => false, forgetPanes() {} } as never,
     }); } finally { fake.mockRestore(); } })();
