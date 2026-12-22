@@ -32,7 +32,7 @@ import { omoHoldsNow } from "../agents/omo/omo.ts";
 import { isPiProcess } from "../agents/pi/pi.ts";
 import { processAgent } from "../../../packages/hc/agent-identity.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeReaderPasteMatches, claudeReaderPrompt, claudePasteEndMatches, claudePasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeReaderPrompt, claudeInputBoxContent, claudeInputDraft, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -46,6 +46,7 @@ import { herdrSkillAttachIo, type SkillAttachIo, typeWithSkills } from "../agent
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundWaiting } from "../agents/claude/claude-store.ts";
 import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
+import { claudeBox, claudeBoxHolds, claudeBoxWords, type ClaudeInput } from "./claude-box.ts";
 import { type ClaudeBox, type ClaudeInputLook, claudeLookSays, ClaudeRedraw } from "./claude-redraw.ts";
 import { withFinalConfirm } from "./target-guard.ts";
 import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
@@ -555,12 +556,6 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
   return claudeNotReady();
 }
 
-/**
- * `withheld`: a paste left without its Enter, which Send it and Take it back answer only while the box holds exactly that.
- * `watch`: vouches for the rows a scrolled box does not show; without it such a box is never taken for the paste
- */
-type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; withheld?: true; watch?: PasteWatch };
-
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, redraw?: ClaudeRedraw): Promise<boolean> {
   return (await claudeInputLook(paneId, cols, expected, false, redraw)).says === "ready";
 }
@@ -576,27 +571,6 @@ export function claudePasteDrawn(target: ReturnType<typeof claudeWriteTarget>, r
     ask: (whole: () => Promise<boolean>): Promise<boolean> =>
       redraw.passes(async () => await whole() ? "ready" : look === "redrawing" ? look : "refused", still),
   };
-}
-
-/** The words in the box, or in the prompt of a Claude that draws none; or that the box holds more than the pane shows. */
-const claudeBoxWords = (screen: string): string | null =>
-  claudeInputBoxContent(screen) ?? (claudeInputDraft(screen, null) ? "clipped" : claudeReaderPrompt(screen));
-
-/** Whether the box holds exactly what `expected` names: the message this write is about, or the box the person saw. */
-function claudeBoxHolds(screen: string, colors: string | null, expected: ClaudeInput, redraw?: ClaudeRedraw): boolean {
-  if (!claudeInputDraft(screen, colors) && claudeReaderPrompt(screen) === null) return false;
-  if ("clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear;
-  if ("restored" in expected) return colors !== null && claudeDraftRows(screen) === expected.restored;
-  if ("box" in expected) return claudeDraftRows(screen) === expected.box;
-  if (expected.over) return claudeSendAnywayMatches(screen, expected.over, expected.pasted);
-  if (claudeRestoredDraft(screen, colors, expected.pasted, true) !== null) return true;
-  // A later draft can have the same visible wrap, last rows or folded placeholder.
-  // Never use those as evidence to clear it or accept a withheld Enter.
-  if (expected.withheld) return false;
-  if (claudeReaderPasteMatches(screen, expected.pasted)) return true;
-  if (redraw && !redraw.only(claudeBoxWords(screen))) return false;
-  return claudeFoldedPasteMatches(screen, expected.pasted) || (colors !== null
-    && (claudePasteMatches(screen, expected.pasted) || (claudePasteEndMatches(screen, expected.pasted) && expected.watch?.vouches() === true)));
 }
 
 /**
@@ -622,7 +596,7 @@ async function claudeInputLook(paneId: string, cols: number | undefined, expecte
     const words = claudeBoxWords(read);
     // a prompt without a box is read without its colours
     const unknown = its === null && (claudeInputDraft(read, null) || (words !== "❯" && claudeReaderPrompt(read) !== null));
-    return { words, typed: unknown ? null : claudeInputDraft(read, its), box: claudeBox(read, its, cols, pasted) };
+    return { words, typed: unknown ? null : claudeInputDraft(read, its), box: maskedPrompt(read, cols) ? "waits" as const : claudeBox(read, its, pasted) };
   });
   const last = shown.at(-1)!;
   if (pasted !== undefined) for (const { words, typed } of shown) redraw?.shows(words, typed);
@@ -637,23 +611,6 @@ async function claudeInputLook(paneId: string, cols: number | undefined, expecte
   });
   if (!expected && says === "ready") redraw?.untyped(last.words);
   return { says, box: last.box };
-}
-
-/** What one plain read shows where Claude's box is. Only Claude's old hint over our own paste needs its colours. */
-function claudeBox(screen: string, colors: string | null, cols: number | undefined, pasted: string | undefined): ClaudeBox {
-  if (maskedPrompt(screen, cols) || registry.waits("claude", screen)) return "waits";
-  const prompt = parseInteractivePrompt("claude", screen);
-  // Claude can leave its old invisible-character hint over our paste. Only our exact draft may take Enter.
-  // Whitespace that ends a paste is cut from the row that shows it: hc's text read drops it at the row's end.
-  const ours: readonly (string | null)[] = pasted === undefined ? [] : [pasted, pasted.trimEnd()];
-  if (prompt && !(isClaudeHeld(prompt) && ours.includes(prompt.body) && ours.includes(claudeClearableDraft(screen, colors)))) return "waits";
-  const words = claudeBoxWords(screen);
-  if (!words) return "none";
-  // a message taller than about half the pane is drawn as its last rows, without the `❯`
-  if (!words.startsWith("❯")) return pasted !== undefined && claudePasteEndMatches(screen, pasted) ? "words" : "foreign";
-  if (words === "❯") return "empty";
-  if (claudeInputBoxContent(screen) === null) return "none";
-  return foldedPlaceholder(words) ? "folded" : "words";
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */
