@@ -491,3 +491,63 @@ it("leaves the New workspace dialog's entry as it was once it closes before the 
   expect(writes).toEqual([]);
   expect(addresses()).toEqual([dialog]);
 });
+
+for (const [name, settle] of [
+  ["picked before that step lands", async (land: () => Promise<void>, pick: () => Promise<void>) => { await pick(); await land(); }],
+  ["picked before a step that lands after its second", async (land: () => Promise<void>, pick: () => Promise<void>) => { await pick(); await act(async () => { jest.advanceTimersByTime(1500); }); await land(); }],
+] as const) it(`keeps the pane shown as Settings steps back over a place left with no pane yet, ${name}`, async () => {
+  await withSettings(async ({ settings, land }) => {
+    place.paneId = "p1";
+    await mount([P2, P1]);
+    await act(async () => { settings.recordSettings([{ page: null, keyBar: false }, { page: "environments", keyBar: false }]); place.settings = "environments"; draw(); });
+    // the PC shown is hidden and Settings closed at once: another place, its pane still to be picked
+    await act(async () => { settings.recordSettings([]); place.settings = null; place.paneId = null; draw(); });
+    await settle(land, () => act(async () => { place.paneId = "p2"; draw(); }));
+
+    expect(asked).toEqual([]);
+    expect(addresses().slice(0, index + 1)).toEqual([P2, P2]);
+  });
+});
+
+it("follows the person's Back made while Settings steps back, and moves with an entry of their own once a step that never lands is given up", async () => {
+  await withSettings(async ({ settings, land }) => {
+    place.paneId = "p2";
+    await mount([P1, P2]);
+    await act(async () => { settings.recordSettings([{ page: "chat", keyBar: false }]); place.settings = "chat"; draw(); });
+    await act(async () => { settings.recordSettings([]); place.settings = null; draw(); });
+    await land();
+    expect([asked, index]).toEqual([[], 1]);
+    await act(async () => { window.history.go(-1); });
+    await land();
+    expect([asked, index]).toEqual([["p1"], 0]);
+  });
+  await withSettings(async ({ settings }) => {
+    place.paneId = "p1";
+    await mount([P1]);
+    await act(async () => { settings.recordSettings([{ page: "chat", keyBar: false }]); place.settings = "chat"; draw(); });
+    await act(async () => { settings.recordSettings([]); place.settings = null; draw(); });
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    writes = [];
+    await act(async () => { place.paneId = "p2"; draw(); });
+    expect(writes).toEqual([`pushState 2 ${P2}`]);
+  });
+});
+
+/** Settings' history on this test's own window, a step landing only when `land` says so: on the entry it named as it was asked, as the browser does. */
+async function withSettings(run: (at: { settings: typeof settingsHistory; land: () => Promise<void> }) => Promise<void>): Promise<void> {
+  const history = window.history, land = history.go.bind(history);
+  let target: number | null = null;
+  history.go = (steps = 0) => { target = index + steps; };
+  const modulePath = `./settingsHistory.ts?address-bar-step=${crypto.randomUUID()}`;
+  entries = [{ state: null, url: new URL("http://localhost:7317/") }];
+  index = 0;
+  const settings: typeof settingsHistory = await import(modulePath);
+  await mock.module("./settingsHistory.ts", () => settings);
+  jest.useFakeTimers();
+  try { await run({ settings, land: () => act(async () => { if (target !== null) land(target - index); target = null; }) }); }
+  finally {
+    jest.useRealTimers();
+    history.go = land;
+    await mock.module("./settingsHistory.ts", () => ({ ...loaded.settings, settingsSteppedOff: () => false }));
+  }
+}

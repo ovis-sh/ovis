@@ -60,7 +60,7 @@ export function settingsSteppedOff(): boolean {
 let wanted: readonly SettingsLevel[] = [];
 let held: Array<SettingsLevel | null> = [];
 const same = (a: SettingsLevel | null, b: SettingsLevel): boolean => a !== null && a.page === b.page && a.keyBar === b.keyBar;
-let rewinding = 0;
+let rewinding = false;
 let landing: ReturnType<typeof setTimeout> | undefined;
 let pending: { from: unknown; depth: number; level: SettingsLevel | null; expired: boolean; reopened: boolean; claim: boolean } | null = null;
 let observed: unknown = typeof window === "undefined" ? undefined : window.history.state;
@@ -71,13 +71,28 @@ let opening: unknown;
 let openedOver: unknown;
 const buried = new Set<unknown>();
 
+/**
+ * Whether a step of Settings' own is on its way: until it lands the history is on an entry it leaves, and a place pushed
+ * there would be followed back by that landing to the entry Settings was opened over. One that has not landed within
+ * LANDING_MS is waited for no longer (`onSettingsStepOverdue`).
+ */
+export function settingsStepPending(): boolean { return rewinding; }
+
+const overdue = new Set<() => void>();
+
+/** Calls `listener` when a step of Settings' own is no longer waited for: it may still land, late, or never. */
+export function onSettingsStepOverdue(listener: () => void): () => void {
+  overdue.add(listener);
+  return () => { overdue.delete(listener); };
+}
+
 function sameEntry(a: unknown, b: unknown): boolean {
   const one = settingsEntry(a), other = settingsEntry(b);
   return fieldOf(a, BASE_KEY) === fieldOf(b, BASE_KEY) && (one === null ? other === null
     : other !== null && one.page === other.page && one.keyBar === other.keyBar && one.depth === other.depth);
 }
 
-function releasePending(): void { pending = null; rewinding = 0; clearTimeout(landing); }
+function releasePending(): void { pending = null; rewinding = false; clearTimeout(landing); }
 
 function writeState(method: "pushState" | "replaceState", state: unknown, url?: string): void {
   writing = true;
@@ -90,13 +105,14 @@ function rewind(by: number): void {
   const depth = (settingsEntry(window.history.state)?.depth ?? 0) - by;
   const request = { from: window.history.state, depth, level: held[depth - 1] ?? null, expired: false, reopened: false, claim: true };
   pending = request;
-  rewinding = 1;
+  rewinding = true;
   clearTimeout(landing);
   landing = setTimeout(() => {
     if (pending !== request) return;
-    rewinding = 0;
+    rewinding = false;
     request.expired = true;
     if (request.reopened) request.claim = false;
+    for (const listener of [...overdue]) listener();
   }, LANDING_MS);
   window.history.go(-by - (sheetStep.goingBack(window.history.state) ? 1 : 0));
 }
@@ -105,7 +121,7 @@ function reconcile(): void {
   const state: unknown = window.history.state;
   if (pending !== null && state !== observed) releasePending();
   observed = state;
-  if (rewinding > 0) return;
+  if (rewinding) return;
   const current = settingsEntry(state);
   const have = current?.depth ?? 0;
   // The confirmation owns the entry above the Settings page. Keep the requested
