@@ -98,6 +98,17 @@ export async function checkPaneFind(browser: Browser, origin: string): Promise<v
         await field.waitFor();
         await page.waitForFunction(() => document.querySelector(".find-bar input") === document.activeElement);
         await field.fill("find_browser_marker");
+        const borders = await field.evaluate((input: HTMLInputElement) => {
+          input.style.transition = "none";
+          const read = (): string => getComputedStyle(input).borderColor;
+          const focused = { border: read(), ring: getComputedStyle(input).outlineStyle };
+          input.blur();
+          const rest = read();
+          input.focus();
+          input.style.removeProperty("transition");
+          return { focused, rest };
+        });
+        assert.deepEqual(borders.focused, { border: borders.rest, ring: "solid" }, "a focused find field draws the ring alone, its own border at rest");
         const search = async (action: () => Promise<unknown>): Promise<PaneFindResponse> => {
           const response = page.waitForResponse((answer) => answer.url().endsWith("/pane/find") && answer.request().method() === "POST" && answer.request().postDataJSON()?.jump !== false);
           await action();
