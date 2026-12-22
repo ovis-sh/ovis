@@ -67,6 +67,23 @@ const IN_PLACE: readonly (readonly [string, Screen, waitingFor?: string])[] = [
   ["somebody's command", COMMAND],
   ["somebody's draft taller than the pane", TALL],
 ];
+/**
+ * A Claude at work over its background tasks (2.1.354, #7442): what it draws under its box counts on, here at every single
+ * read. `under`: rows it draws there on that read too.
+ */
+const busy = (box: string, coloured = box, { above = [["● Ready"], ["● Ready"]], under = () => [] }: { above?: readonly [string[], string[]]; under?: (read: number) => string[] } = {}): Screen => {
+  let read = 0;
+  const rows = (): string[] => {
+    const at = read++;
+    return [`  ⏵⏵ auto mode on · ${98 + at} background tasks · esc to interrupt · ← ${2 + at} agents · ↓ to manage`, ...under(at), "",
+      "  ● main", `  ◯ general-purpose  waiting on ${9 + at} shells · some-task · since 1:${10 + at % 50} AM`, `  ↓ ${88 + at} more`];
+  };
+  return {
+    get plain() { return [...above[0], "", RULE, box, RULE, ...rows()].join("\n"); },
+    get ansi() { return [...above[1], "", RULE, coloured, RULE, ...rows().map((row) => `\u001b[38;5;244m${row}\u001b[39m`)].join("\n"); },
+  };
+};
+const PASTED_ROWS = `❯ ${FIRST_ROW}\n  says`;
 /** `screens` in turn, one for each plain read; the last stays. */
 const inTurn = (...screens: readonly Screen[]): Screen => {
   let reads = 0;
@@ -318,17 +335,17 @@ describe.each(runtimes)("on %s", (name, serve) => {
     });
   });
 
-  describe("a queued message", () => {
-    const queue = async (): Promise<string> => {
-      const frames: ServerMessage[] = [];
-      const pane = () => ({ pane_id: PANE, terminal_id: PANE, workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: status, cwd: root, focused: false, revision: 0 }) as HerdrPane;
-      const { owner, delivery, settled } = attachedQueue(pane, (frame) => frames.push(frame), { paneId: PANE, deadline: 20_000 });
-      await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: PANE, text: TEXT, payload: TEXT, delivery: "queue" });
-      await settled();
-      const result = frames.find((frame) => frame.type === "submit-result");
-      return result?.ok ? "sent" : String(result?.code);
-    };
+  const queue = async (): Promise<string> => {
+    const frames: ServerMessage[] = [];
+    const pane = () => ({ pane_id: PANE, terminal_id: PANE, workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: status, cwd: root, focused: false, revision: 0 }) as HerdrPane;
+    const { owner, delivery, settled } = attachedQueue(pane, (frame) => frames.push(frame), { paneId: PANE, deadline: 20_000 });
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: PANE, text: TEXT, payload: TEXT, delivery: "queue" });
+    await settled();
+    const result = frames.find((frame) => frame.type === "submit-result");
+    return result?.ok ? "sent" : String(result?.code);
+  };
 
+  describe("a queued message", () => {
     it.each([["an empty box", BARE], ["no box", NO_BOX], ["half of the paste", HALF]])("gets its Enter once %s became the message, and not before", async (_what, redraw) => {
       during("Enter", [lasting(75, redraw, PASTED)]);
       const since = performance.now();
@@ -360,6 +377,19 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual(["paste"]);
     });
   });
+
+  describe("while the counts under its box change at every read", () => {
+    const TIPPED = () => busy(`❯ ${TIP}`, `❯ \u001b[2m${TIP}\u001b[0m`);
+    describe.each([["a queued message", () => queue()], ["a message sent at once", () => send()]])("%s", (_way, go) => {
+      it.each<[string, () => Screen]>([["an empty box", () => busy("❯ ")], ["Claude's own tip, told by its colours", TIPPED]])("goes in over %s, and is sent", async (_what, box) => {
+        const before = box(), after = busy(PASTED_ROWS);
+        shown = () => writes.length === 0 ? before : after;
+        expect(await go()).toBe("sent");
+        expect(writes).toEqual(["paste", "Enter"]);
+      });
+    });
+  });
+
   // Claude scrolls a box taller than about half the pane: its last rows stay on screen, without the `❯`
   it.each([["", false, "sent"], [", also once its colours can be checked again", true, "sent"], [" only when it is that message", false, "submit_partial"]] as const)("presses Enter on a message Claude shows the end of%s", async (_what, redraw, result) => {
     const { width, sent, rows } = recordedPastes.find((paste) => paste.scrolled)!;
