@@ -2191,7 +2191,9 @@ describe("the process of an attached terminal or a job's worker", () => {
       const start = stat()[19]!;
       const runs = (await runningProcess(pid, start))!;
       expect(runs()).toBe(true);
-      while (stat()[0] !== "Z") await Bun.sleep(10);
+      const deadline = Date.now() + 4000;
+      while (stat()[0] !== "Z" && Date.now() < deadline) await Bun.sleep(10);
+      expect(stat()[0]).toBe("Z");
       expect(runs()).toBe(false);
       expect(await runningProcess(pid, start)).toBeNull();
     } finally { parent.kill(); await parent.exited; }
@@ -2217,5 +2219,5 @@ it("tells how long ago a moment was no further back than the wall clock was last
   wall += 20_000;
   expect(clock.since(changed)).toBe(36_001_100);
   wall -= 7_200_000;
-  expect(clock.since(changed)).toBeLessThan(0);
+  expect(clock.since(changed)).toBe(0);
 });
