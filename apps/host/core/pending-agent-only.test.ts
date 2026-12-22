@@ -207,6 +207,8 @@ it("still types the terminal's own line into a shell herdr names no agent for", 
 // an agent can end by running a shell in its own process: the same process is in front then, and it is a shell
 it("holds a message whose agent became a shell in the same process, and types nothing at Send now", async () => {
   const d = delivery({ pid: 41001, name: "codex" }, "idle");
+  // answered at once: a message admitted while this is still asked says that the session changed (requireProgram)
+  spyOn(herdr, "agentGet").mockResolvedValue(d.pane);
   await d.submit(1, "hold", "rm -r build", { agent_only: undefined });
   d.front.now = { pid: 41001, name: "bash" };
   spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: 41001, parent: 1, path: null, commandLine: "bash" }]);
@@ -222,6 +224,7 @@ it.each([
   ["became a shell in the same process", { pid: 41001, name: "bash" }, "codex", "agent_not_ready"],
 ])("holds a queued message when its turn comes and its agent has %s, and never types it by itself after", async (_what, front, named, code) => {
   const d = delivery({ pid: 41001, name: "codex" }, "working");
+  spyOn(herdr, "agentGet").mockResolvedValue(d.pane);
   spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: front.pid, parent: 1, path: null, commandLine: "bash" }]);
   await d.submit(1, "queue", "rm -r build", { agent_only: undefined });
   Object.assign(d.pane, { agent: named });
@@ -239,8 +242,9 @@ it.each([
   expect(d.writes).toEqual([]);
 });
 
-it("presses no Enter once the agent became a shell in the same process behind its paste, and never says nothing was typed", async () => {
-  const d = delivery({ pid: 41001, name: "codex" }, "idle");
+it.each(["codex", "gemini"])("presses no Enter once %s became a shell in the same process behind its paste, and never says nothing was typed", async (agent) => {
+  const d = delivery({ pid: 41001, name: agent }, "idle", undefined, agent);
+  spyOn(herdr, "agentGet").mockResolvedValue(d.pane);
   spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: 41001, parent: 1, path: null, commandLine: "bash" }]);
   await d.submit(1, "hold", "rm -r build", { agent_only: undefined });
   d.hooks.paste = () => { d.front.now = { pid: 41001, name: "bash" }; };

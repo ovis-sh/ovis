@@ -16,7 +16,8 @@ import * as processStart from "../platform/process-start.ts";
 import * as processEnv from "../platform/process-env.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { recentProcessTable } from "../agents/common/agent-processes.ts";
-import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
+import { AGENT_CATALOG } from "../../../packages/protocol/agent-catalog.ts";
+import { FALLBACK_ENTER_WITHHELD_MESSAGE, NO_AGENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import * as codexApprovals from "../approvals/codex.ts";
 import * as codexMod from "../agents/codex/codex.ts";
 import { watchCodexResume } from "../agents/codex/codex-resume-hint.ts";
@@ -40,7 +41,7 @@ import { AGENT_NOT_READY, TARGET_CHANGED } from "./pending-dispatch.ts";
 import { createPendingDelivery, type Frame } from "./pending.ts";
 import { claudeGeneration, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { observeClaude } from "../agents/claude/claude-generation.ts";
-import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, onlyShellInFront, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
   mock.restore();
@@ -1132,6 +1133,72 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       if (writer.kind !== "ovis") throw new Error("not Ovis's writer");
       expect(await writer.targetGuard!.confirm!()).toBe(false);
       expect(writer.targetGuard!.refusal!()).toMatchObject({ code: "pending_target_changed", check: "shell-not-idle" });
+    } finally {
+      Object.defineProperty(process, "platform", platformDesc);
+    }
+  });
+
+  /** A pane herdr names `agent` in, whose writes go to `writes` once the send's own check let them. */
+  const checkedPane = (agent: string, front: () => { pid: number; name: string; argv?: string[] }) => {
+    const pane = { pane_id: "p", terminal_id: "t1", workspace_id: "w", tab_id: "t", agent, agent_status: "idle", focused: false, revision: 0 };
+    const writes: string[] = [];
+    const checked = async (guard?: () => boolean, confirm?: () => Promise<boolean>): Promise<void> => {
+      if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "guard");
+    };
+    spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
+    spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+    spyOn(herdr, "agentGet").mockResolvedValue(pane as never);
+    spyOn(herdr, "paneGet").mockResolvedValue(pane as never);
+    spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never);
+    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [front()] }) as never);
+    spyOn(herdr, "agentPrompt").mockImplementation(async (_id, text, _sock, guard, _hand, confirm) => { await checked(guard, confirm); writes.push(`prompt:${text}`); });
+    spyOn(herdr, "paneSendText").mockImplementation(async (_id, text, _sock, guard, confirm) => { await checked(guard, confirm); writes.push(`text:${text}`); });
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _sock, guard, confirm) => { await checked(guard, confirm); writes.push(`keys:${keys.join(",")}`); });
+    return { writes, ...makeDelivery({ clientSnapshot: async () => ({ panes: [{ ...pane }] }), submitText: submission() }) };
+  };
+
+  it.skipIf(process.platform === "win32").each([
+    ["its file", { argv: ["/home/u/.local/bin/cmd"] }], ["its name", { argv: ["cmd"] }], ["its name and an option", { argv: ["cmd", "--resume"] }], ["no arguments known", {}],
+  ])("sends to Command Code on Linux and macOS, whose program is named as Windows' own shell (%s)", async (_what, front) => {
+    const { submit, result, steerResult, steer, writes } = checkedPane("cmd", () => ({ pid: 41001, name: "cmd", ...front }));
+    await submit(1, "hello");
+    expect(result(1)).toMatchObject({ ok: true });
+    await submit(3, "later", { delivery: "hold" });
+    await steer((result(3) as unknown as { pending: { id: string } }).pending.id);
+    expect(steerResult()).toMatchObject({ ok: true });
+    expect(writes).toEqual(["prompt:hello", "text:\u001b[200~later\u001b[201~", "keys:Enter"]);
+  });
+
+  it("takes no agent of the catalog for a shell by its command, and cmd for one on Windows alone", async () => {
+    const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const shell = (program: string) => onlyShellInFront({ processPid: 41000 }, false, { pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41000, name: program, argv: [program] }] });
+    spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: 41000, parent: 1, path: null, commandLine: "cmd.exe" }]);
+    try {
+      for (const platform of ["linux", "darwin", "win32"] as const) {
+        Object.defineProperty(process, "platform", { configurable: true, value: platform });
+        const taken: string[] = [];
+        for (const command of AGENT_CATALOG.flatMap((agent) => agent.detect.binaries)) if (await shell(command)) taken.push(command);
+        expect([platform, taken]).toEqual([platform, platform === "win32" ? ["cmd"] : []]);
+        expect([platform, await shell("bash"), await shell("pwsh")]).toEqual([platform, true, true]);
+      }
+    } finally {
+      Object.defineProperty(process, "platform", platformDesc);
+    }
+  });
+
+  it.each([["its processes cannot be listed any more", null], ["another program starts there", "vim.exe"]])("types nothing at all once the check before the prompt found the agent's shell alone on Windows, though %s right after", async (_what, next) => {
+    const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+    try {
+      const shell = { pid: 41000, parent: 1, path: null, commandLine: "pwsh.exe" };
+      const below = (program: string) => ({ pid: 41002, parent: 41000, path: null, commandLine: program });
+      const looks = [[shell, below("gemini.exe")], [shell]];
+      const table = spyOn(windowsProcesses, "windowsProcessTable").mockImplementation(async () => looks.shift() ?? (next === null ? [] : [shell, below(next)]));
+      const { submit, result, writes } = checkedPane("gemini", () => ({ pid: 41000, name: "pwsh.exe", argv: ["pwsh.exe"] }));
+      await submit(1, "rm -r build");
+      expect(writes).toEqual([]);
+      expect(result(1)).toMatchObject({ ok: false, code: "agent_not_ready", message: NO_AGENT_MESSAGE });
+      expect(table).toHaveBeenCalledTimes(2);
     } finally {
       Object.defineProperty(process, "platform", platformDesc);
     }

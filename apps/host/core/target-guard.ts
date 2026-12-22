@@ -201,10 +201,13 @@ export async function windowsShellIdle(
  * Only a shell takes what is typed there, with nothing below it on Windows: a chat message would run as a command. The
  * pane's processes say so, not the page and not herdr, which can go on naming an agent that has exited (one its hooks
  * reported) and names none a moment before the page hears of it. `recognized`: the agent's own program is in front. Any
- * other program, such as a wrapper of the agent's, and processes that could not be read are no known shell.
+ * other program, such as a wrapper of the agent's, and processes that could not be read are no known shell. Nor is `cmd`
+ * anywhere but on Windows: it is Command Code's own command there.
  */
 export async function onlyShellInFront({ processPid }: Pick<PendingIdentity, "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
-  return !recognized && isKnownShellForeground(processes, processPid) && await windowsShellIdle(processPid, processes);
+  const entry = processes?.foreground_processes?.find((candidate) => candidate.pid === processPid);
+  const commandCode = process.platform !== "win32" && /(?:^|\/)cmd$/u.test(entry?.argv?.[0] ?? entry?.name?.trim() ?? "");
+  return !recognized && !commandCode && isKnownShellForeground(processes, processPid) && await windowsShellIdle(processPid, processes);
 }
 
 export interface TargetWriterDeps {
