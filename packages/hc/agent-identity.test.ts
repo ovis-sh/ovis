@@ -69,6 +69,25 @@ describe("which agent a pane runs", () => {
     }
   });
 
+  // what `repr` makes of a word Hermes was started with, as real 1.0.7 wrote it: any character Python does not print is escaped
+  it("names Hermes going on with a word Python writes in escapes (#7040)", () => {
+    const relaunched = (word: string) => hermesRelaunchedArgv(["chat", "WORD"]).map((part) => part.replace("'WORD'", () => word));
+    for (const word of [String.raw`'버그\u3000수정'`, String.raw`'family 👨\u200d👩\u200d👧'`, String.raw`'a\xa0b'`, String.raw`'one\rtwo'`, String.raw`'\x0c\x1b[0m'`,
+      String.raw`'\U000e0067'`, String.raw`'\U0010ffff'`, String.raw`'caf\udce9'`, String.raw`'it\'s "fine"\n\tok'`]) {
+      expect([word, paneAgent({ foreground: relaunched(word) }, "linux")]).toEqual([word, "hermes"]);
+    }
+    // no escape `repr` writes, and a character there is none of
+    for (const word of [String.raw`'\q'`, String.raw`'\x1'`, String.raw`'\xA0'`, String.raw`'\u30'`, String.raw`'\U00110000'`, String.raw`'\N{SPACE}'`, String.raw`'\101'`, String.raw`'\'`, "'a\nb'", "WORD"]) {
+      expect([word, paneAgent({ foreground: relaunched(word) }, "linux")]).toEqual([word, null]);
+    }
+    const word = String.raw`'\x2d\x2drun-module'`;
+    expect(paneAgent({ foreground: hermesRelaunchedArgv(["WORD", "http.server"]).map((part) => part.replace("'WORD'", () => word)) }, "linux")).toBeNull();
+    const script = "/home/u/v\u3000/bin/hermes";
+    const written = hermesRelaunchedArgv([], { script }).map((part) => part.replaceAll("\u3000", String.raw`\u3000`));
+    expect(paneAgent({ foreground: written }, "linux")).toBe("hermes");
+    expect(paneAgent({ foreground: written.map((part) => part.replace(String.raw`\u3000`, String.raw`\u3001`)) }, "linux")).toBeNull();
+  });
+
   // Hermes writes its script twice: as it was started, and whole (venv_sync.py `Path(argv[0]).absolute()`)
   it("names Hermes going on from its entry script only where both places name the same one (#7040)", () => {
     const script = "/home/u/v/bin/hermes";

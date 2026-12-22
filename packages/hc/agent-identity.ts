@@ -190,10 +190,13 @@ export function pythonScript(argv: readonly string[]): string | null {
   return null;
 }
 
-const PYTHON_LITERAL = String.raw`'(?:[^'\\\n]|\\[nt'"\\])*'|"(?:[^"\\\n]|\\[nt'"\\])*"`;
+/** How Python's `repr` writes a quote, a backslash, or a character it does not print (an ideographic space, a joined emoji's joiner). */
+const PYTHON_ESCAPE = String.raw`\\(?:[nrt'"\\]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[0-9a-f]|10)[0-9a-f]{4})`;
+const PYTHON_LITERAL = String.raw`'(?:[^'\\\n]|${PYTHON_ESCAPE})*'|"(?:[^"\\\n]|${PYTHON_ESCAPE})*"`;
 const HERMES_RELAUNCHED = new RegExp(String.raw`^import sys, runpy; sys\.path\.insert\(0, (?:${PYTHON_LITERAL})\); sys\.argv = \[((?:${PYTHON_LITERAL})(?:, (?:${PYTHON_LITERAL}))*)\]; `
   + String.raw`(?:sys\._hermes_relaunched = True; )?(?:exec\((${PYTHON_LITERAL})\)|runpy\.run_path\((${PYTHON_LITERAL}), run_name='__main__'\))$`, "u");
-const unquoted = (literal: string): string => literal.slice(1, -1).replace(/\\(.)/gu, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
+const unquoted = (literal: string): string => literal.slice(1, -1).replace(new RegExp(PYTHON_ESCAPE, "gu"), (escape) =>
+  escape.length > 2 ? String.fromCodePoint(parseInt(escape.slice(2), 16)) : ({ n: "\n", r: "\r", t: "\t" })[escape[1]!] ?? escape[1]!);
 
 /** Whether `script` is `started` made absolute as `Path(started).absolute()` does it: no `.` or empty part, `..` kept. */
 function isAbsoluteOf(script: string, started: string): boolean {
