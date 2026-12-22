@@ -13,6 +13,7 @@ import { inputLedger, ovisWriter, typingOf, type Writer } from "../terminal/inpu
 import { REDRAW_POLL_MS } from "./claude-redraw.ts";
 import { createSubmitText } from "./composer.ts";
 import { attachedQueue } from "./pending.fake.ts";
+import recordedPastes from "../fixtures/claude-paste-rows.json";
 
 /**
  * A Chat send whose screen reads fall into one of Claude Code's own redraws. The coloured read and the plain reads of one
@@ -358,6 +359,15 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(box).toBe(PASTED);
       expect(writes).toEqual(["paste"]);
     });
+  });
+  // Claude scrolls a box taller than about half the pane: its last rows stay on screen, without the `❯`
+  it.each([["", false, "sent"], [", also once its colours can be checked again", true, "sent"], [" only when it is that message", false, "submit_partial"]] as const)("presses Enter on a message Claude shows the end of%s", async (_what, redraw, result) => {
+    const { width, sent, rows } = recordedPastes.find((paste) => paste.scrolled)!;
+    const rule = "─".repeat(width);
+    const box = (last = "") => screenOf("● Ready", rule, ...rows.slice(0, -1), rows.at(-1)! + last, rule, FOOTER);
+    during("Enter", [redraw ? { plain: box().plain, ansi: `● a row that wraps\n${box(" ").ansi}` } : box(result === "sent" ? "" : "x"), box(result === "sent" ? "" : "x")]);
+    expect(await send(sent)).toBe(result);
+    expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
   });
 
   it("refuses a redraw that never ends as before, about a second later, with nothing typed", async () => {

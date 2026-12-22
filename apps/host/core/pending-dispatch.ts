@@ -13,6 +13,7 @@ import { closeMention, type HarnessTask } from "../agents/common/command-driver.
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
 import { claudeInputReady, claudePasteDrawn, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { ClaudeRedraw } from "./claude-redraw.ts";
+import { PasteWatch } from "./paste-watch.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -342,8 +343,12 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         : undefined;
       const redraw = new ClaudeRedraw();
+      const claudePaste = new PasteWatch(() => inputLedger.inputMark(paneId));
       const confirm = (pane?: HerdrPane) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), undefined, redraw)).catch(() => false)
+        ? () => {
+          claudePaste.start();
+          return claude.confirm(() => claudeInputReady(paneId, lease.cols(), undefined, redraw)).catch(() => false);
+        }
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
@@ -470,12 +475,12 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
       const keys = native && working && input !== "enter" ? (agent === "pi" ? [piFollowUpKey(lease.windows === true, { agentDir: identity.piSession?.agentDir })] : [...NATIVE_QUEUE_KEYS[agent]]) : [steeringClaude ? "ctrl+enter" : "Enter"];
-      const drawn = claude && claudePasteDrawn(claude, redraw, paneId, lease.cols, closeMention(sent), () => allowed() && inputLedger.inputMark(paneId) === typedBefore);
+      const drawn = claude && claudePasteDrawn(claude, redraw, paneId, lease.cols, closeMention(sent), () => allowed() && inputLedger.inputMark(paneId) === typedBefore, claudePaste);
       const enterTarget = drawn ? withFinalConfirm(writer, drawn.confirm, drawn.ask) : { writer, confirm: confirm(beforeEnter.pane) };
       await (steeringClaude && lease.windows === true
-        ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
+        ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) && claudePaste.stillVouches() })
         : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
-          if (!allowed() || (refused = resumed())) return false;
+          if (!allowed() || (refused = resumed()) || !claudePaste.stillVouches()) return false;
           if (beforeAgyPaste !== undefined && inputLedger.inputMark(paneId) !== beforeAgyPaste + 1) return false;
           if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
           return true;
