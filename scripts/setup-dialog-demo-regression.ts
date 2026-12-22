@@ -209,7 +209,7 @@ try {
         assert.ok(await dialog.locator(".setup-summary").getByText(picked, { exact: false }).count() > 0, `Done lists the theme picked ${at}`);
         assert.equal(await steps.locator("li.is-done").count(), 3, `every step is marked done on Done ${at}`);
         const summary = dialog.locator(".setup-summary");
-        assert.ok(await summary.getByText("Needs input, Needs permission, Any turn finished", { exact: true }).count() > 0, `Done lists the alerts chosen ${at}`);
+        assert.ok(await summary.getByText("Needs input, Needs permission, Any turn finished, Stopped on an error", { exact: true }).count() > 0, `Done lists every alert that is on ${at}`);
         assert.ok(await summary.getByRole("button", { name: "Connect now", exact: true }).count() > 0, `Done offers the phone left for later ${at}`);
         await shot("5-done");
         await dialog.locator(".setup-foot").getByRole("button", { name: "Back", exact: true }).click();
