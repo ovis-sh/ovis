@@ -40,7 +40,9 @@ export function createShellFailure(p: ShellPorts) {
     const name = attempt.offer.name ?? null;
     if (serverOf(error) === undefined) {
       p.show({ kind: "connecting", name }, attempt);
-      await askRefusingPcVersion(error, attempt.offer, p.open, p.opening?.signal);
+      // a session refused after it opened has no open left (connect): the question is one, which Cancel or the next attempt ends
+      p.opening ??= new AbortController();
+      await askRefusingPcVersion(error, attempt.offer, p.open, p.opening.signal);
       if (p.last !== attempt) return;
     }
     p.show({ kind: "failed", failure: failureOf(error, attempt, p.shellVersion), name, detail: null, server_id: attempt.offer.server_id }, attempt);

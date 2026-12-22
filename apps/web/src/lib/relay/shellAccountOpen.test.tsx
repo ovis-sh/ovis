@@ -1041,6 +1041,33 @@ it("#7322: a session whose PC left the account shows that it is asked again, the
   expect({ asks, state: run.current().state }).toEqual({ asks: 1, state: expect.objectContaining({ failure: "account-refused", server_id: run.serverId }) });
 });
 
+// the open that got the session in is over by then: the question needs an end of its own, or it runs beside what comes next
+it.each([
+  ["Cancel", (run: Awaited<ReturnType<typeof accountPc>>) => run.current().onCancel()],
+  ["another link", (run: Awaited<ReturnType<typeof accountPc>>) => {
+    const pc = generateKeyPair().publicKey, link = new URL(encodeOffer({ v: 1, server_id: deriveServerId(pc), server_public_key: exportPublicKey(pc), relay: RELAY, name: "Other", code: "123456" }, APP));
+    run.land(`${link.pathname}${link.hash}`);
+  }],
+] as const)("#7322: %s ends the question to a PC that refused an open session, and draws no failure of it", async (_way, leave) => {
+  let fatal: ((error: Error) => void) | undefined;
+  const asked = Promise.withResolvers<AbortSignal | undefined>(), ended = Promise.withResolvers<void>();
+  const run = await accountPc({ open: async (offer, options) => {
+    if (options?.accountOpensAll === true) { fatal = options.onFatal; return new Admitted(offer); }
+    asked.resolve(options?.signal);
+    return new Promise((_resolve, reject) => { options?.signal?.addEventListener("abort", () => { reject(options.signal!.reason); ended.resolve(); }); });
+  } });
+  await run.openPage();
+  await run.settled(() => run.apps() === 1);
+  fatal?.(new AccountOpenUnsupportedError());
+  const signal = await asked.promise;
+  expect({ state: run.current().state.kind, ended: signal?.aborted }).toEqual({ state: "connecting", ended: false });
+  leave(run);
+  expect(signal?.aborted).toBe(true);
+  await ended.promise;
+  await Bun.sleep(0);
+  expect(run.current().state.kind).not.toBe("failed");
+});
+
 it.each([
   ["not_listed", [true, true]],
   ["admission", [true]],
