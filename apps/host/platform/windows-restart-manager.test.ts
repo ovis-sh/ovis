@@ -14,6 +14,27 @@ it("answers null when a holder query fails", () => {
   expect(windowsFileUsers(["B"], failing)).toBeNull();
 });
 
+it.each([0, 2])("asks once when the answer of %i users fits the room it was given", (users) => {
+  let calls = 0;
+  const api: RestartManagerApi = {
+    symbols: {
+      RmStartSession: () => 0,
+      RmRegisterResources: () => 0,
+      RmGetList: (_handle, needed, count, list) => {
+        calls += 1;
+        needed.writeUInt32LE(users, 0);
+        if (count.readUInt32LE(0) < users) return 234;
+        count.writeUInt32LE(users, 0);
+        for (let at = 0; at < users; at++) list!.writeUInt32LE(4242 + at, 668 * at);
+        return 0;
+      },
+      RmEndSession: () => 0,
+    },
+  };
+  expect(windowsFileUsers(["a.lock"], api)?.map(({ pid }) => pid)).toEqual([4242, 4243].slice(0, users));
+  expect(calls).toBe(1);
+});
+
 it("retries and reallocates when RmGetList returns ERROR_MORE_DATA (234) with growing needed", () => {
   let callIndex = 0;
   const mockApi: RestartManagerApi = {

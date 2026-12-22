@@ -50,9 +50,11 @@ export function windowsFileUsers(paths: readonly string[], api?: RestartManagerA
     }
     if (restartManager.symbols.RmRegisterResources(handle, paths.length, files, 0, null, 0, null) !== 0) return null;
     const needed = Buffer.alloc(4), count = Buffer.alloc(4), reasons = Buffer.alloc(4);
-    let status = restartManager.symbols.RmGetList(handle, needed, count, null, reasons);
-    let list: Buffer | null = null;
-    let allocatedSlots = 0;
+    // room for the answer from the start: Windows looks through every process again for each call
+    let allocatedSlots = 16;
+    let list = Buffer.alloc(RM_PROCESS_INFO_SIZE * allocatedSlots);
+    count.writeUInt32LE(allocatedSlots, 0);
+    let status = restartManager.symbols.RmGetList(handle, needed, count, list, reasons);
     for (let retry = 0; retry < 4 && status === 234; retry += 1) {
       const total = needed.readUInt32LE(0);
       if (total === 0 || total > MAX_WINDOWS_HOLDERS) return null;
@@ -62,8 +64,6 @@ export function windowsFileUsers(paths: readonly string[], api?: RestartManagerA
       status = restartManager.symbols.RmGetList(handle, needed, count, list, reasons);
     }
     if (status !== 0) return null;
-    // a complete answer to the first call: nothing holds the file
-    if (!list) return [];
     const returnedCount = count.readUInt32LE(0);
     if (returnedCount > allocatedSlots) return null;
     const owners = [];

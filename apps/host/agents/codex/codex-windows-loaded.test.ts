@@ -1,5 +1,5 @@
 /** Which conversation a Codex pane on Windows shows when Codex's shared daemon, not the pane's own process, holds every thread. */
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,9 +26,12 @@ let rows: windows.ProcessRow[];
 /** who has each file open, by its name, a lock file locked; undefined when Windows does not answer */
 let open: Map<string, number[]> | undefined;
 let asked: string[][];
+let users: Mock<typeof restartManager.windowsFileUsersAsync>;
 let spies: { mockRestore(): void }[];
 
 const filetime = (pid: number) => BigInt((rows.find((row) => row.pid === pid)?.started ?? 1) + 11_644_473_600_000) * 10_000n;
+const answers = (paths: readonly string[]) => open === undefined ? null
+  : [...new Set(paths.flatMap((path) => open!.get(path.split(/[\\/]/).at(-1)!) ?? []))].map((pid) => ({ pid, started: filetime(pid) }));
 const lock = (id: string) => join(home, "thread-writer-locks", `${id}.lock`);
 const rollout = (id: string) => join(home, "sessions", "2026", "12", "22", `rollout-2026-12-22T20-34-31-${id}.jsonl`);
 
@@ -85,10 +88,6 @@ beforeEach(() => {
   ];
   open = new Map([["state_5.sqlite", [TUI, DAEMON]]]);
   asked = [];
-  const users = async (paths: readonly string[]) => {
-    asked.push([...paths]);
-    return open === undefined ? null : [...new Set(paths.flatMap((path) => open!.get(path.split(/[\\/]/).at(-1)!) ?? []))].map((pid) => ({ pid, started: filetime(pid) }));
-  };
   const codex = { pid: TUI, name: "codex.exe", argv: ["C:\\codex\\codex.exe"] };
   spies = [
     spyOn(herdr, "agentGet").mockImplementation(async () => ({ ...pane, cwd })),
@@ -96,7 +95,7 @@ beforeEach(() => {
     spyOn(herdr, "paneRead").mockImplementation(async () => ({ ...pane, text: screen, format: "text", source: "recent", truncated: false }) as Awaited<ReturnType<typeof herdr.paneRead>>),
     spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => rows.map((row) => ({ ...row }))),
     spyOn(windows, "windowsProcessStarted").mockImplementation((pid) => rows.find((row) => row.pid === pid)?.started),
-    spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(users),
+    users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async (paths) => { asked.push([...paths]); return answers(paths); }),
     // the machine that runs the test refuses no read of a locked file: one somebody has open here is locked
     spyOn(lockedFiles, "windowsLockedFilesAsync").mockImplementation(async (folder) => open === undefined ? null
       : lockedFiles.windowsLockedFiles(folder, (path) => (open!.get(path.split(/[\\/]/).at(-1)!) ?? []).length > 0)),
@@ -213,18 +212,87 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
     expect(await shown()).toBe(rollout(first));
   });
 
-  it("does not take a thread for a codex exec run's that another program may have, or that Windows does not answer for", async () => {
-    const exec = async () => (await heldThreadIds(home))!.get(first)!.exec;
-    open!.set(`${first}.lock`, [EXEC]);
-    expect(await exec()).toBe(true);
-    open!.set(`${first}.lock`, [EXEC, OTHER]);
-    expect(await exec()).toBe(false);
-    open!.set(`${first}.lock`, [EXEC]);
-    rows.find((row) => row.pid === EXEC)!.commandLine = "codex.exe";
-    windows.forgetWindowsProcessTable();
-    asked = [];
-    expect(await exec()).toBe(false);
-    expect(asked, "nobody is asked for without a codex exec run").toEqual([]);
+  describe("told apart from a codex exec run", () => {
+    const exec = async (id = first) => (await heldThreadIds(home))?.get(id)?.exec;
+    const row = (pid: number) => rows.find((entry) => entry.pid === pid)!;
+    const table = (change: () => void) => { change(); windows.forgetWindowsProcessTable(); asked = []; };
+
+    it("is a run's only when nobody else may have it", async () => {
+      open!.set(`${first}.lock`, [EXEC]);
+      expect(await exec()).toBe(true);
+      open!.set(`${second}.lock`, [EXEC, OTHER]);
+      expect(await exec(second)).toBe(false);
+    });
+
+    it("is asked about in one question while no run has any, and in none without a run", async () => {
+      expect(await exec()).toBe(false);
+      expect(asked.map((paths) => paths.sort())).toEqual([[lock(first), lock(second)]]);
+      table(() => { row(EXEC).commandLine = "codex.exe"; });
+      expect(await exec()).toBe(false);
+      expect(asked).toEqual([]);
+    });
+
+    it("is asked about once while its lock and all who have it stay", async () => {
+      open!.set(`${first}.lock`, [EXEC]);
+      expect([await exec(), await exec(second)]).toEqual([true, false]);
+      expect(asked).toHaveLength(3);
+      asked = [];
+      expect([await exec(), await exec(second)]).toEqual([true, false]);
+      expect(asked).toEqual([]);
+      thread(third, [{ prompt: "And this?", running: true }]);
+      expect(await exec(third)).toBe(false);
+      expect(asked, "the new one only").toEqual([[lock(third)]]);
+      // a killed run leaves its file, and Codex locks that same file again without a change to it
+      table(() => { rows = rows.filter(({ pid }) => pid !== EXEC); rows.push({ ...row(OTHER_TUI), pid: EXEC + 9, commandLine: "codex.exe exec another", started: 9000 }); });
+      open!.set(`${first}.lock`, [OTHER_TUI]);
+      expect(await exec()).toBe(false);
+      expect(asked).toEqual([[lock(first)]]);
+    });
+
+    it("is not told for the time a run that began after the process table was read is not in it", async () => {
+      open!.set(`${first}.lock`, [EXEC + 1]);
+      expect(await exec()).toBe(false);
+      table(() => { rows.push({ ...row(EXEC), pid: EXEC + 1, started: 5000 }); });
+      expect(await exec()).toBe(true);
+    });
+
+    it("tells nothing when Windows does not say who has a lock, or what runs", async () => {
+      open!.set(`${first}.lock`, [EXEC]);
+      screen = drawn([mine]);
+      users.mockImplementation(async (paths) => paths.length > 1 ? [{ pid: EXEC, started: filetime(EXEC) }] : null);
+      expect(await heldThreadIds(home), "one lock").toBeNull();
+      expect(await shown()).toBeNull();
+      users.mockImplementation(async () => null);
+      expect(await heldThreadIds(home), "all of them").toBeNull();
+      table(() => { rows = []; });
+      expect(await heldThreadIds(home), "no process table").toBeNull();
+    });
+
+    it.each([[1000, 1], [2500, 2]])("answers within 4 s or not at all, and goes on from there the next time: %i ms a question, %i runs", async (ms, runs) => {
+      for (let at = 0; at < 38; at++) thread(third.replace(/..$/, `${at + 10}`), [{ prompt: `Count to ${at}`, running: true }]);
+      for (const id of [first, third.replace(/..$/, "47")].slice(0, runs)) open!.set(`${id}.lock`, [EXEC]);
+      let clock = 1_000_000;
+      using _now = spyOn(Date, "now").mockImplementation(() => clock);
+      users.mockImplementation(async (paths) => { asked.push([...paths]); clock += ms; return answers(paths); });
+      let looks = 0, held: Awaited<ReturnType<typeof heldThreadIds>> = null;
+      for (; held === null && looks < 20; looks++) {
+        const began = clock;
+        held = await heldThreadIds(home);
+        expect(clock - began, "of two questions at a time, none is begun after 4 s").toBeLessThan(4000 + 2 * ms);
+      }
+      expect([...held!].filter(([, { exec }]) => exec)).toHaveLength(runs);
+      expect(looks).toBeGreaterThan(1);
+      expect(new Set(asked.map(String)).size, "nothing is asked twice").toBe(asked.length);
+      expect(asked.length, "in sixes, then one by one where a run has any").toBeLessThanOrEqual(7 + 6 * runs);
+    });
+
+    it("does not wait for a question Windows never answers", async () => {
+      open!.set(`${first}.lock`, [EXEC]);
+      users.mockImplementation(() => new Promise(() => {}));
+      const later = globalThis.setTimeout;
+      using _timer = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: []) => later(run, ms === 4000 ? 20 : ms, ...rest)) as typeof setTimeout);
+      expect(await heldThreadIds(home)).toBeNull();
+    });
   });
 
   it("gives up above the 32 threads that are weighed", async () => {

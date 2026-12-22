@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as lockedFiles from "../../platform/windows-locked-files.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
-import type { ProcessRow } from "../../platform/windows-processes.ts";
+import * as windows from "../../platform/windows-processes.ts";
 import { statusConfigured } from "./codex-display-status.ts";
 import { heldThreadIds, windowsThreadHolder } from "./codex-held-threads.ts";
 import { windowsCodexHome } from "./codex-home.ts";
@@ -37,11 +37,12 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const row = (pid: number, commandLine: string): ProcessRow => ({ pid, parent: 1, path: commandLine.split(" ")[0]!, commandLine, started: 1 });
+const row = (pid: number, commandLine: string): windows.ProcessRow => ({ pid, parent: 1, path: commandLine.split(" ")[0]!, commandLine, started: 1 });
 
 it("lists a store's thread locks unverified, and proves the one asked for", async () => {
   const lock = `thread-writer-locks/${id}.lock`;
   const table = async () => [row(7, "C:\\codex.exe app-server --listen unix://"), row(8, "C:\\codex.exe exec hi"), row(9, "C:\\backup.exe")];
+  using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(table);
   for (const displayPid of [undefined, 7]) expect([...(await heldThreadIds(home, displayPid))!]).toEqual([[id, expect.objectContaining({ unverified: true })]]);
   // nothing has it open
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
