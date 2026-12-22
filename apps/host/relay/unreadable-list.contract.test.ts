@@ -8,14 +8,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBunRelay } from "../../relay/bun.ts";
+import { pairingTakesOver } from "../../web/src/lib/relay/pcHub.ts";
 import { failureOf, forgetsDevice } from "../../web/src/lib/relay/shellState.ts";
 import { openRelayTransport } from "../../web/src/lib/relay/transport.ts";
-import { MuxProtocolError } from "../../../packages/mux/relay-mux.ts";
+import { ACCOUNT_OPENS_ALL_FEATURE, MuxProtocolError } from "../../../packages/mux/relay-mux.ts";
 import { accountDeviceId } from "../../../packages/crypto/account-records.ts";
-import type { FakeAccountService } from "../../../packages/mux/account-service-fake.ts";
+import { FakeAccountService } from "../../../packages/mux/account-service-fake.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import { decodeOffer } from "../../../packages/mux/relay-offer.ts";
-import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
+import { ACCOUNT, createListedPc, pressInto } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
 import { privateStateFs } from "../platform/private-state.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
@@ -212,9 +213,10 @@ async function startAgain({ fixture, service }: Pick<Listed, "fixture" | "servic
   return readsWhenTold(pc);
 }
 
-async function signInAt(pc: Pc, serverId: string, phone: Phone): Promise<string> {
+/** `features`: what the app names in its HELLO; an open by the account's key names ACCOUNT_OPENS_ALL_FEATURE. */
+async function signInAt(pc: Pc, serverId: string, phone: Phone, features: readonly string[] = []): Promise<string> {
   const link = await relayConnection(pc, { serverId });
-  return await link.auth(phone).then(() => "admitted", () => bounded(link.serverError));
+  return await link.auth(phone, features).then(() => "admitted", () => bounded(link.serverError));
 }
 
 it("while devices.json cannot be read the account's own device gets in, one removed on this PC does not, and only a proved key hears a difference", async () => {
@@ -260,7 +262,12 @@ it("a Revoke all that stopped half way lets nothing in while devices.json cannot
 
   const pc = await startAgain(listed);
   expect(await signInAt(pc, serverId, device)).toBe("internal_error");
+  // no read of the account may empty the list whose devices are still to be kept out for good
+  const list = readFileSync(join(fixture.stateDir, "account-devices.json"), "utf8");
+  expect(list).toContain(device.publicKey);
   await pc.app.context.services.accountMailbox.readSnapshot();
+  await pc.app.context.services.accountMailbox.pull();
+  expect(readFileSync(join(fixture.stateDir, "account-devices.json"), "utf8")).toBe(list);
   expect(await signInAt(pc, serverId, device)).toBe("internal_error");
   expect(existsSync(intent)).toBe(true);
   await pc.app.stop();
@@ -269,6 +276,50 @@ it("a Revoke all that stopped half way lets nothing in while devices.json cannot
   const repaired = await startAgain({ fixture: pc, service: listed.service }, false);
   expect(existsSync(intent)).toBe(false);
   expect(await signInAt(repaired, serverId, device)).toBe("auth_failed");
+  // the account still lists it when its owner adds the PC again: it stays out
+  await pressInto(listed.service, repaired.app.context.services);
+  expect(await repaired.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+  expect(repaired.app.context.services.devices.isTombstoned(device.publicKey)).toBe(true);
+  expect(await signInAt(repaired, serverId, device)).toBe("auth_failed");
+});
+
+it("a read of the account while a removal is not saved takes no other device out", async () => {
+  const { fixture: pc, member, device, serverId } = await listedPc();
+  const { devices, accountMailbox } = pc.app.context.services;
+  const rename = privateStateFs.renameSync;
+  const fault = spyOn(privateStateFs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).endsWith("account-tombstones.json")) throw new Error("disk full");
+    rename(from, to);
+  });
+  try { expect(() => devices.revoke(member.id)).toThrow("disk full"); } finally { fault.mockRestore(); }
+  await accountMailbox.readSnapshot();
+  devices.revoke(member.id);
+  await accountMailbox.readSnapshot();
+  expect(await signInAt(pc, serverId, device)).toBe("admitted");
+});
+
+it.skipIf(process.platform === "win32")("while the other state folder could not be merged, an account key turned down still hands over to the pairing saved beside it", async () => {
+  const listed = await listedPc();
+  const { fixture, device, service, serverId } = listed;
+  const phone = await relayDevice(fixture);
+  expect(fixture.app.context.services.devices.revoke(device.id)).toBe(true);
+  const unlisted = await listAnother(new FakeAccountService(), serverId, "Not read yet");
+  await fixture.app.stop();
+  const siblingStateDir = mkdtempSync(join(tmpdir(), "ovis-unmerged-"));
+  cleanup.push(() => rmSync(siblingStateDir, { recursive: true, force: true }));
+  writeFileSync(join(siblingStateDir, "devices.json"), "false", { mode: 0o600 });
+  const pc = readsWhenTold(relayFixture(false, { stateDir: fixture.stateDir, siblingStateDir, accountOpensAll: true, accountService: { url: "https://account.test", fetch: (request) => service.fetch(request) } }));
+  cleanup.push(() => pc.app.stop());
+  const { devices } = pc.app.context.services;
+  expect({ blocked: devices.error !== null, closed: devices.failsClosed }).toEqual({ blocked: true, closed: false });
+
+  for (const key of [device, unlisted]) {
+    const code = await signInAt(pc, serverId, key, [ACCOUNT_OPENS_ALL_FEATURE]);
+    expect({ code, pairing: pairingTakesOver(new MuxProtocolError(code as "auth_failed", code)) }).toEqual({ code: "auth_failed", pairing: true });
+  }
+  expect(await signInAt(pc, serverId, phone)).toBe("admitted");
+  // a pairing this folder lacks may stand in the other one: nothing is said against it
+  expect(await signInAt(pc, serverId, { ...phone, id: "0000000000000000" })).toBe("internal_error");
 });
 
 it("a device the account removes meanwhile goes, and the damaged devices.json stays as it is for the repair", async () => {

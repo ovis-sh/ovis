@@ -44,6 +44,8 @@ export class DeviceStore {
     relayFailures: { code: { at: [], blockedUntil: 0 }, lan: { at: [], blockedUntil: 0 } },
     codeStarts: new Set(),
   };
+  /** devices.json itself could not be read: `error` is also set when only the other state folder's could not be merged. */
+  private readonly unread: boolean;
   /** What the groups share, and the groups (device-store-core.ts); this class is what the rest of the server may ask. */
   private readonly core: DeviceStoreCore;
 
@@ -77,6 +79,7 @@ export class DeviceStore {
       core.tombstones = pending;
     } else core.tombstones = [...tombstones, ...pending.filter((t) => !tombstones.some((own) => own.key === t.key))];
     const read = readDeviceRegistry(core.registryPath, this.opensAll());
+    this.unread = read.kind === "bad";
     if (read.kind === "ok") {
       this.state.gateClosedAt = read.gateClosedAt;
       this.state.devices = read.devices;
@@ -145,7 +148,11 @@ export class DeviceStore {
   }
 
   /** The PC cannot tell who its devices are now: a device it does not find may stand all the same, so its refusal is no word against the key. */
-  get cannotTell(): boolean { return this.error !== null || this.failsClosed; }
+  cannotTell(byAccountKey: boolean): boolean {
+    // only the other state folder could not be merged: what may be missing is a pairing made there. An account key is
+    // answered as ever, as its app then opens by the pairing saved beside it, which still gets in here
+    return this.failsClosed || (byAccountKey ? this.unread : this.error !== null);
+  }
 
   /** The admission group's members (device-admission.ts). */
   admits(key: string | undefined, options?: { pairingHere?: boolean; retainId?: string }): boolean { return this.core.admission.admits(key, options); }

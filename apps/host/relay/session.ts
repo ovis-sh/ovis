@@ -41,6 +41,8 @@ export class RelaySession implements ResumeHost {
   private keyProven = false;
   /** The app offered the account-opens-all mux feature on a PC with Step 2 on: it reads the account refusal codes. */
   private accountCodes = false;
+  /** This HELLO is for an open by the account's key, not by a pairing. */
+  private byAccountKey = false;
   private directing = false;
   private tailnet = false;
   private hinting = false;
@@ -364,7 +366,8 @@ export class RelaySession implements ResumeHost {
         // without the digest as a PC from before it. Every channel this PC opens kept its hello's bytes
         const helloSha256 = frame.payload.features.includes(E2EE_SUITE) ? helloDigest(this.options.channel) : undefined;
         if (helloSha256 !== undefined) selected.push(E2EE_SUITE);
-        this.accountCodes = this.options.services.devices.accountPolicyActive() && frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE);
+        this.byAccountKey = frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE);
+        this.accountCodes = this.options.services.devices.accountPolicyActive() && this.byAccountKey;
         // out of the account that stopped listing it: the account sign-in is taken, so the key it names can be proved and told why
         if (this.accountCodes || (this.listingErrors && frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE) && this.options.services.devices.readdRequired())) selected.push(ACCOUNT_OPENS_ALL_FEATURE);
         if (frame.payload.required_features.some((feature) => !selected.includes(feature) && !(feature === DIRECT_CARRIER && this.directing) && !(feature === DIRECT_TAILNET && this.tailnet) && !(feature === RELAY_HINTS && this.hinting) && !(feature === LARGE_WS_MESSAGES && large))) { this.close("unsupported_extension"); return; }
@@ -396,7 +399,7 @@ export class RelaySession implements ResumeHost {
         // no auth_failed: the code held and was not spent, and the relay closes this client for the pass
         if (this.refused) return;
         // noted when the look itself found nothing: the PC may be able to tell again before this sign-in ends
-        let untold = device === null && devices.cannotTell;
+        let untold = device === null && devices.cannotTell(this.byAccountKey);
         if (frame.type === FrameType.AUTH && device === null && devices.opensAll()) {
           // Step 2 (S2-25): an account-joined row signs in with its registered key; its refusal is told only after the proof
           const joined = await devices.matchAccountRelay(frame.payload.device_id, this.nonce, frame.payload.signature, this.options.serverId);
@@ -407,7 +410,7 @@ export class RelaySession implements ResumeHost {
             return;
           }
           if (joined !== null) { await this.enterProved(joined.match); return; }
-          untold ||= devices.cannotTell;
+          untold ||= devices.cannotTell(this.byAccountKey);
         }
         // read now, not at HELLO: the sign-in itself may have been what made this PC ask and leave
         if (!device && this.listingErrors && frame.type === FrameType.AUTH && devices.readdRequired()
@@ -480,7 +483,7 @@ export class RelaySession implements ResumeHost {
    * stays out all the same, and every key refused here hears the same.
    */
   private refuseKey(code: "auth_failed" | "auth_revoked", untold = false): void {
-    this.close(untold || this.options.services.devices.cannotTell ? "internal_error" : code);
+    this.close(untold || this.options.services.devices.cannotTell(this.byAccountKey) ? "internal_error" : code);
   }
 
   /** A verified AUTH or PAIR becomes this session's one principal. */
