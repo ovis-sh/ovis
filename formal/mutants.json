@@ -183,7 +183,7 @@
       "target": "apps/host/herdr-host/collector.ts",
       "before": "replayFor = statusGeneration;\n        reconcilePending = true;",
       "after": "",
-      "breaks": "atRestAFinishSomebodyCameToIsNotMarked"
+      "breaks": "atRestAFinishSeenAfterItWasToldIsNotMarked"
     },
     {
       "name": "a-focus-hides-the-work-begun-after-it",
@@ -193,24 +193,24 @@
       "breaks": "atRestTheStatusWasTold"
     },
     {
-      "name": "a-finish-somebody-came-to-is-told-as-any",
+      "name": "herdrs-word-of-a-seen-finish-is-dropped",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": " && !finishSeen(before, pane);",
+      "after": ";",
+      "breaks": "atRestAFinishSeenAfterItWasToldIsNotMarked"
+    },
+    {
+      "name": "another-conversations-rest-calls-the-finish-off",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": " && !differentStatusOwner(told.owner, pane)",
+      "after": "",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "a-focus-alone-says-that-the-finish-was-seen",
       "target": "apps/host/herdr-host/collector.ts",
       "before": "...(seen ? { seen } : {})",
-      "after": "",
-      "breaks": "atRestAFinishSomebodyCameToIsNotMarked"
-    },
-    {
-      "name": "herdrs-word-of-a-finish-somebody-came-to-is-a-finish-in-front",
-      "target": "apps/host/herdr-host/collector.ts",
-      "before": "cameUnheard === parsed.paneId && parsed.status === \"idle\"",
-      "after": "false",
-      "breaks": "atRestAFinishSomebodyCameToIsNotMarked"
-    },
-    {
-      "name": "a-finish-in-front-is-seen-although-its-work-was-heard-again",
-      "target": "apps/host/herdr-host/collector.ts",
-      "before": "before.status === pane.agent_status)))) cameUnheard = null;",
-      "after": "before.status === pane.agent_status)))) {}",
+      "after": "...(focusedAt.has(pane.pane_id) ? { seen: true } : {})",
       "breaks": "nothingWrongWasTold"
     },
     {
@@ -218,7 +218,7 @@
       "target": "apps/host/herdr-host/collector.ts",
       "before": "{ before: before.status, agent: before.agent, askedAt",
       "after": "{ before: pane.agent_status, agent: before.agent, askedAt",
-      "breaks": "atRestAFinishNobodyCameToIsMarked"
+      "breaks": "atRestEveryFinishWasDone"
     }
   ],
   "formal/hc-connection.tla.ts": [
