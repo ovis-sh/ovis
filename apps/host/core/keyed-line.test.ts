@@ -259,6 +259,7 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
     ["an answer to one with no text of the agent over it", "1", recorded("codex-question-0.171.0.txt").replace(/^•.*\n/gmu, ""), "codex", 1],
     ["an answer to an approval beside a Side Chat", "1", sideChat("herdr-core, side with an approval"), "codex", 1],
     ["an answer to one in the main conversation, with a Side Chat open", "1", sideChat("Herdr 1, main with an approval"), "codex", 1],
+    ["a line to the main conversation beside a Side Chat, while Codex shows its shortcuts", SHORT, sideChat("herdr-core, main").replace(/^ {2}← for agents[^│]*(?=│[^\n]*$)/mu, (foot) => "  ? / esc close".padEnd(foot.length)), "codex", 1],
     ["a line to a shell", SHORT, "PS C:\\work> ", null, 0],
     ["an Enter alone", "", null, "codex", 0],
   ] as const)("goes as before when it is %s", async (_, line, over, agent, reads) => {

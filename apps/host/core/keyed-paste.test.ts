@@ -491,6 +491,21 @@ describe("a message to Codex on Windows", () => {
       }
     });
 
+    // under the box, a shell command's label may stand in a row that has the words of an empty box too; in a low pane there
+    // is only the box, and its own row is no footer
+    it.each([
+      ...["! dir", "!"].map((box) => [box, `• ok\n\n\n${box}\n\n  stub default · C:\\work\n  ← for agents · ? for shortcuts   Shell mode · ⚠ 1 warning · f2 to view`] as const),
+      ...["›  ? for shortcuts", "›  ← for agents"].map((box) => [box, `\n${box}\n`] as const),
+    ])("is refused as over a draft of %j, whatever words are in the last row", async (_, screen) => {
+      for (const delivery of ways) {
+        using rig = setup({ speed: 8 });
+        rig.codex.over = screen;
+        expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false, code: "input_draft" });
+        expect([rig.codex.text, rig.codex.keys]).toEqual(["", []]);
+        mock.restore();
+      }
+    });
+
     it("is refused while something else has the box's place, as on any write to Codex here", async () => {
       using rig = setup({ speed: 8 });
       rig.codex.over = "\n~\n~\n\"/c/work/.tmpLlsj99.md\" 0 lines, 0 bytes";

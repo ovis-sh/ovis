@@ -27,6 +27,15 @@ describe("Codex with a Side Chat open", () => {
     for (const file of files) expect([file, codexColumnsOf(readFileSync(join(FIXTURES, file), "utf8")).front]).toEqual([file, file.includes("-main-") ? "main" : "side"]);
   });
 
+  // its shortcuts and a shell command have a last row of their own (codex-small-panes-windows.txt, codex-boxes-windows-80.txt)
+  it.each(["  ? / esc close", "                Shell mode · ⚠ 1 warning · f2 to view"])("is not sure of the side while the main box is there over another last row (%j)", (foot) => {
+    for (const name of ["herdr-core, main", "Herdr 1, main"]) {
+      const { screen } = windows.find((recorded) => recorded.name === name)!, rows = screen.split("\n"), at = rows.at(-1)!.indexOf("│");
+      const { front, main } = codexColumnsOf([...rows.slice(0, -1), foot.padEnd(at) + rows.at(-1)!.slice(at)].join("\n"));
+      expect([name, front, main.split("\n").at(-1)]).toEqual([name, null, foot]);
+    }
+  });
+
   it("cuts at the line between the columns, not at one an answer or a message has", () => {
     const { screen } = windows.find(({ name }) => name === "herdr-core, main with a draft")!;
     // wide characters take two places each

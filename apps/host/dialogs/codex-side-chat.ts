@@ -31,8 +31,9 @@ function halves(row: string, column: number): [string, string] {
 
 /**
  * The two columns of a Codex with a Side Chat open (recorded: 0.171.0 to 0.179.0). Without one the whole screen is the
- * main one. The keys go to the side when the main column does not say otherwise and its box is there: an approval or a list
- * in its place may have them, and then nothing is certain.
+ * main one. The keys go to the side when the main box is there and its column's last row is blank. An approval or a list in
+ * the place of that box may have them, and so may the box itself over another last row (its shortcuts, a shell command):
+ * then nothing is certain.
  */
 export function codexColumnsOf(screen: string): BoxColumns {
   if (!codexSidebarVisible(screen)) return { main: screen, side: "", front: "main" };
@@ -40,5 +41,6 @@ export function codexColumnsOf(screen: string): BoxColumns {
   if (tabs < 0) return { main: "", side: "", front: null };
   const column = Bun.stringWidth(rows[tabs]!.split("│")[0]!), cut = rows.slice(tabs).map((row) => halves(row, column));
   const main = cut.map(([left]) => left).join("\n"), side = cut.map(([, right]) => right).join("\n");
-  return { main, side, front: FOR_SIDE.test(cut.at(-1)![0]) ? "main" : codexBoxShown(main) ? "side" : null };
+  const foot = cut.at(-1)![0];
+  return { main, side, front: FOR_SIDE.test(foot) ? "main" : foot === "" && codexBoxShown(main) ? "side" : null };
 }
