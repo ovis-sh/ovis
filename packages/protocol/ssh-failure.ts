@@ -20,8 +20,8 @@ const SSH_SERVER_TIMEOUT = /^Timeout,\s*server (\S+) not responding\.?$/i;
 const SSH_TIMEOUT = /^(?:Connection timed out during banner exchange|Timed out waiting for SSH identification string\.?|SSH (?:connection|port forward) timed out)$/i;
 const SSH_AUTH = /^(?:(?:[^:@]+@\S+:\s*)?Permission denied \((?=[^)]*\b(?:publickey|password|keyboard-interactive|gssapi|hostbased)\b)[\w@.,-]+\)\.?|Permission denied, please try again\.?|Received disconnect from \S+ port \d+(?::\d+)?:\s*(?:Too many authentication failures\b.*|Authentication failed\.?)|Too many authentication failures\b.*|(?:[^:@]+@\S+:\s*)?No more authentication methods to try\.?|SSH authentication (?:required|failed)\b.*)$/i;
 
-// ssh's own lines that it could not connect (its address, name or key did not get it in), never this app's words after it
-const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname|Permission denied \(/i;
+// ssh's own lines that it could not connect (its address or name did not get it there), never this app's words after it
+const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname/i;
 
 /**
  * How long an open PC has to bring a good roster (rosterUsable) before it has failed as `pc-unresponsive`, on either
@@ -45,7 +45,7 @@ const FINAL_REFUSALS: readonly RegExp[] = [
   // the PC's system or herdr, or the settings of its SSH account
   /^Only Linux, macOS .* PCs are supported\./,
   /^The installed herdr is incompatible\./,
-  /^The SSH account's (?:XDG_CONFIG_HOME|profile directory|herdr configuration directory)\b.* could not be read on this PC$/,
+  /^The SSH account's (?:home directory|XDG_CONFIG_HOME|profile directory|herdr configuration directory)\b.* could not be read on this PC$/,
   /^Remote bridge\/socket is incompatible; update it explicitly$/,
   // this PC's own files: its record of protected connections, its SSH config
   /cannot be read as the PCs' protected connections; fix or remove it$/,
@@ -73,11 +73,11 @@ export type SshAway = "unreachable" | "refused" | "unresponsive";
 
 /**
  * Why an SSH PC the server keeps retrying fails, the one reading of it on every device (pcSession, and the PC's own
- * pc-links answer): ssh itself did not get in (`unreachable`: its refusal, silence, unknown name or refused key does not
- * prove it off), or the PC was refused for what only a person can end (`refused`, FINAL_REFUSALS: at once and for as long
- * as it is so, its own words are the reason, whoever saved the PC), or ssh got in and what came after kept failing for as
- * long as an open may take to bring its roster (`unresponsive`, so a herdr restarting is waited out). Null while none
- * says which yet.
+ * pc-links answer): ssh itself did not get there (`unreachable`: its refusal, silence or unknown name does not prove it
+ * off), or the PC was refused for what only a person can end (`refused`, finalRefusal: at once and for as long as it is
+ * so, its own words are the reason, whoever saved the PC), or ssh got in and what came after kept failing for as long as
+ * an open may take to bring its roster (`unresponsive`, so a herdr restarting is waited out). Null while none says which
+ * yet.
  */
 export function sshAway(machine: RetryFacts): SshAway | null {
   const { herdr_profile_id: _saved, ...tried } = machine;

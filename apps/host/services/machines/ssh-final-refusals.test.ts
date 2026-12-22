@@ -11,7 +11,7 @@ import { bridgeTransport } from "./bridge-proof.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { BridgePortTaken, bridgeUnreachable, HERDR_TOO_OLD, homeUnsafe, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED } from "./machine-setup.ts";
 import { verificationFailure } from "./machines-parts.ts";
-import { refuseUnsafe, UNSUPPORTED_HOST } from "./remote-host.ts";
+import { posixHost, refuseUnsafe, UNSUPPORTED_HOST } from "./remote-host.ts";
 
 const descriptor = (patch: Partial<BridgeDescriptor>): BridgeDescriptor => ({ port: 1, token: "a".repeat(64), pid: 1, managed_remote: true, ...patch }) as BridgeDescriptor;
 const channel = { bridge_key: exportPublicKey(generateKeyPair().publicKey), channel_port: 2 };
@@ -28,6 +28,10 @@ const unreadablePins = (): string => {
 const pc = (error: string, failing_ms: number, patch: Partial<Machine> = {}): Machine =>
   ({ id: "lab", kind: "ssh", name: "Lab", enabled: true, state: "reconnecting", snapshot: null, target: { destination: "ann@lab" }, error, failing_ms, ...patch });
 
+// uname, the machine, an empty home folder, the config folder, herdr
+const NO_HOME = await posixHost.inspect({ run: async () => "Linux\nx86_64\n\n/.config\n\n" } as unknown as Parameters<typeof posixHost.inspect>[0])
+  .then(() => { throw new Error("nothing was refused"); }, (error: Error) => error.message);
+
 /** Each as the code that raises it words it: a reworded one that sshAway no longer knows fails here. */
 const FINAL: readonly [string, () => string][] = [
   ["a home folder others can change, as the check printed it", () => thrown(() => refuseUnsafe(["HOMEUNSAFE /home/ann"]))],
@@ -39,8 +43,10 @@ const FINAL: readonly [string, () => string][] = [
   ["this PC's own record of protected connections, unreadable", unreadablePins],
   ["an installed herdr that is too old", () => HERDR_TOO_OLD],
   ["an SSH config that opens forwards of its own", () => "The SSH config for lab sets LocalForward, RemoteForward or DynamicForward, which the web UI on Windows cannot switch off. Use a host alias without them."],
+  ["a Linux or macOS account whose home folder cannot be read, as the check answers it", () => NO_HOME],
   ["a Windows account without its folders", () => "The SSH account's profile directory (%USERPROFILE%) could not be read on this PC"],
   ["a server key that changed", () => "@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@\nHost key for lab has changed and you have requested strict checking.\nHost key verification failed."],
+  ["a sign-in the PC refused", () => "ann@lab: Permission denied (publickey)."],
   ["an agent whose keys were all refused", () => "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\nDisconnected from 10.0.0.2 port 22"],
 ];
 const PASSING: readonly [string, () => string][] = [
@@ -59,6 +65,12 @@ describe("an SSH PC Ovis refused for good", () => {
   });
   it.each(PASSING)("is not one whose next try may get in: %s", (_name, words) => {
     expect([0, NO_ROSTER_MS].map((ms) => sshAway(pc(words(), ms)))).toEqual([null, "unresponsive"]);
+  });
+  it.each([
+    "ssh: connect to host lab port 22: Connection refused", "ssh: connect to host lab port 22: Connection timed out", "ssh: Could not resolve hostname lab: Name or service not known",
+    "Warning: Identity file /home/ann/.ssh/id_work not accessible: Permission denied.\r\nssh: connect to host lab port 22: No route to host",
+  ])("is not one ssh could not reach: %s", (words) => {
+    expect([0, NO_ROSTER_MS].map((ms) => sshAway(pc(words, ms)))).toEqual(["unreachable", "unreachable"]);
   });
   it("is one herdr saved too, and none while it waits on a person, updates, or is turned off", () => {
     const words = homeUnsafe("/home/ann");

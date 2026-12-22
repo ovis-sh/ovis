@@ -68,7 +68,10 @@ it("says why Ovis refused an SSH PC under its word, and nothing more of a failur
     return [...page.container.querySelectorAll(".settings-description")].map((line) => line.textContent);
   };
   expect(await lines({ error: refusal })).toEqual(["Could not reach this machine", refusal]);
-  expect(await lines({ error: "Too many authentication failures" })).toEqual(["Could not reach this machine", "Box did not accept this web server's SSH key or password."]);
+  for (const error of ["Too many authentication failures", "ann@box: Permission denied (publickey)."]) {
+    expect(await lines({ error })).toEqual(["Could not reach this machine", "Box did not accept this web server's SSH key or password."]);
+  }
+  expect(await lines({ error: "ssh: connect to host box port 22: Connection refused" })).toEqual(["Could not reach this machine"]);
   expect(await lines({ error: "Remote herdr unavailable (503)" })).toEqual(["Could not reach this machine"]);
   expect(await lines({ state: "connected", error: null })).toEqual(["On"]);
 });
