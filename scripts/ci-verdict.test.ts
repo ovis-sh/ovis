@@ -225,7 +225,8 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     try { expect(await other.run().exited).toBe(1); } finally { await other.server.stop(true); }
   });
 
-  it("asks again after a rate limit, a server error or a GraphQL rate limit, logs the limit, and fails closed when it never clears", async () => {
+  // a test for each case, with a node of its own: the four in one test took a busy machine longer than a test's 5 s
+  it("asks again after a rate limit, a server error or a GraphQL rate limit, and logs the limit", async () => {
     const good = pull("fix(chat): keep the finished turn finished after Send");
     const recovers = graphql([limited, () => new Response("busy", { status: 502 }), () => Response.json({ errors: [{ type: "RATE_LIMITED", message: "slow down" }] }), good]);
     try {
@@ -238,7 +239,9 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     } finally {
       await recovers.server.stop(true);
     }
-    // four tries, then the check fails rather than passing unchecked
+  });
+
+  it("fails closed after four tries when the rate limit never clears", async () => {
     const never = graphql([limited]);
     try {
       const child = never.run();
@@ -248,6 +251,9 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     } finally {
       await never.server.stop(true);
     }
+  });
+
+  it("ends a try whose answer stops halfway at its bound, asks again, and fails closed", async () => {
     // a server that sends its headers and part of a body, then nothing: each try ends at its bound and is asked again, then the check fails
     // The test ends each bound itself, once that try has its headers. The clock's 200 ms also ran while node started and
     // this process was busy, and could end a try before the server saw it
@@ -272,7 +278,9 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     } finally {
       await silent.stop(true);
     }
-    // a refusal that is no rate limit is not asked again
+  });
+
+  it("does not ask again after a refusal that is no rate limit", async () => {
     const refused = graphql([() => new Response("bad credentials", { status: 401 })]);
     try {
       expect(await refused.run().exited).toBe(1);
