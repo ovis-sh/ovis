@@ -283,6 +283,8 @@ describe("verify-tla helpers", () => {
       help: false,
     });
     expect(parseCliArgs(["card-waits", "--full"], 4)).toMatchObject({ suites: [], tsModels: ["card-waits"], full: true });
+    expect(parseCliArgs(["--fast", "--since", "abc123"], 4)).toMatchObject({ tsModels: ALL_TLA_TS_MODEL_NAMES, full: false, since: "abc123" });
+    expect(() => parseCliArgs(["--fast", "--since"], 4)).toThrow(/--since requires a commit/);
     expect(() => parseCliArgs(["--engine", "tlc", "ts"], 4)).toThrow(/checks \.tla specs only/);
     expect(() => parseCliArgs(["--engine", "bad"], 4)).toThrow(/--engine must be/);
     expect(() => parseCliArgs(["--workers", "0"], 4)).toThrow(/--workers must be/);

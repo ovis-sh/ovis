@@ -1,0 +1,82 @@
+import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
+import { changedSince, modelReads, touchedModels } from "./verify-tla-touched.ts";
+import { loadTsMutants, TLA_TS_MODELS } from "./verify-tla.ts";
+
+const write = (root: string, files: Readonly<Record<string, string>>): void => {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(join(root, dirname(file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+};
+
+const MODELS = [{ name: "one", file: "formal/one.tla.ts" }, { name: "two", file: "formal/two.tla.ts" }] as const;
+const TREE = {
+  "formal/one.tla.ts": 'import { one } from "../app/one.ts";\nimport type { Kind } from "../app/kinds.ts";\n// moved here from "../app/gone.ts"\nexport const act = (kind: Kind): void => { one(kind); };\n',
+  "formal/two.tla.ts": 'import { two } from "../app/two.ts";\nexport const act = (): void => { two(); };\n',
+  "app/one.ts": 'import type { Big } from "./big.ts";\nimport { shared } from "./shared.ts";\nexport const one = (value: Big | string): void => { shared(value); };\n',
+  "app/two.ts": 'import { join } from "node:path";\nexport const two = (): string => join("a");\n',
+  "app/shared.ts": "export const shared = (_: unknown): void => {};\n",
+  "app/kinds.ts": 'export type Kind = "a" | "b";\n',
+  "app/big.ts": "export type Big = number;\n",
+};
+
+describe("the models a pull request needs", () => {
+  it("finds what every registered model reads, its target and each mutant's among it", () => {
+    const mutants = loadTsMutants();
+    for (const { file, target } of Object.values(TLA_TS_MODELS)) {
+      const reads = modelReads(file);
+      expect(reads, `${file} imports a package or a missing file, so every pull request runs it`).not.toBeNull();
+      for (const read of [target, ...mutants[file]!.map((mutant) => mutant.target)]) expect([...reads!]).toContain(read);
+    }
+  });
+
+  it("runs a model for its own file, for one it runs, however deep, and for one it takes an action's values from", () => withTempDir("tla-touched-", (root) => {
+    write(root, TREE);
+    const names = (...changed: string[]): string[] => touchedModels(MODELS, changed, root).models.map(({ name }) => name);
+    expect(names("formal/one.tla.ts")).toEqual(["one"]);
+    expect(names("app/one.ts")).toEqual(["one"]);
+    expect(names("app/shared.ts")).toEqual(["one"]);
+    expect(names("app/kinds.ts")).toEqual(["one"]);
+    expect(names("app/two.ts", "app/shared.ts")).toEqual(["one", "two"]);
+    expect(names("app/big.ts", "app/gone.ts", "README.md")).toEqual([]);
+  }));
+
+  it("runs every model where what changed is not known, or may change them all", () => withTempDir("tla-touched-", (root) => {
+    write(root, TREE);
+    for (const changed of [null, []]) expect(touchedModels(MODELS, changed, root).models).toEqual(MODELS);
+    for (const shared of ["formal/mutants.json", "formal/bounds.ts", "formal/three.tla.ts", "scripts/verify-tla.ts", "scripts/verify-tla-ts-worker.mjs", ".claude/tla-tools/bun.lock"]) {
+      expect(touchedModels(MODELS, ["README.md", shared], root)).toEqual({ models: MODELS, why: `${shared} changed, so every model runs` });
+    }
+  }));
+
+  it("always runs a model whose imports lead out of its sight", () => withTempDir("tla-touched-", (root) => {
+    for (const lost of ['import { z } from "zod";', 'import { z } from "./gone.ts";', 'import z from "./table.json";']) {
+      write(root, { ...TREE, "app/table.json": "{}", "app/two.ts": `${lost}\nexport const two = (): unknown => z;\n` });
+      expect(modelReads("formal/two.tla.ts", root)).toBeNull();
+      expect(touchedModels(MODELS, ["README.md"], root).models.map(({ name }) => name)).toEqual(["two"]);
+    }
+  }));
+
+  it("lists changed, added, deleted and both names of moved files, and says when git cannot tell", () => withTempDir("tla-touched-", (root) => {
+    const git = (...args: string[]): string => {
+      const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    git("init", "-q");
+    write(root, TREE);
+    git("add", "."); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    expect(changedSince(base, root)).toEqual([]);
+    renameSync(join(root, "app/two.ts"), join(root, "app/moved.ts"));
+    rmSync(join(root, "app/big.ts"));
+    git("add", "-A"); git("commit", "-qm", "change");
+    write(root, { "app/one.ts": "export {};\n", "app/new file.ts": "export {};\n" });
+    expect(changedSince(base, root)!.sort()).toEqual(["app/big.ts", "app/moved.ts", "app/new file.ts", "app/one.ts", "app/two.ts"]);
+    for (const unknown of ["f".repeat(40), "no-such-branch", "--output=x"]) expect(changedSince(unknown, root)).toBeNull();
+  }));
+});

@@ -26,6 +26,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repo } from "./source-scan.ts";
+import { changedSince, touchedModels } from "./verify-tla-touched.ts";
 
 export type TlaSuiteName = "composer" | "pending";
 export type TlaEngine = "tla-ts" | "tlc";
@@ -155,6 +156,8 @@ export interface VerifyTlaOptions {
   readonly tsModels: readonly TlaTsModelName[];
   /** the models that have larger bounds (`formal/bounds.ts`) search them */
   readonly full: boolean;
+  /** of `tsModels`, only those that read a file changed since this commit (scripts/verify-tla-touched.ts) */
+  readonly since?: string | undefined;
   readonly engine: TlaEngine;
   readonly workers: number;
   readonly configFilter: string | null;
@@ -429,6 +432,7 @@ export function parseCliArgs(
   let explicitSelection = false;
   let explicitTs = false;
   let full = false;
+  let since: string | undefined;
   let engine: TlaEngine = "tla-ts";
   let workers = defaultWorkers;
   let configFilter: string | null = null;
@@ -492,6 +496,11 @@ export function parseCliArgs(
       workers = Number(value);
       continue;
     }
+    if (arg === "--since") {
+      since = argv[++i];
+      if (!since) throw new Error("--since requires a commit.");
+      continue;
+    }
     if (arg === "--config") {
       const value = argv[++i];
       if (!value) throw new Error("--config requires a .cfg file name.");
@@ -514,11 +523,11 @@ export function parseCliArgs(
     throw new Error(`--engine tlc (Java TLC) checks .tla specs only, not TypeScript formal/*.tla.ts models.`);
   }
 
-  return { suites: finalSuites, tsModels: finalTsModels, full: full || !explicitSelection, engine, workers, configFilter, help };
+  return { suites: finalSuites, tsModels: finalTsModels, full: full || !explicitSelection, since, engine, workers, configFilter, help };
 }
 
 const USAGE = [
-  "Usage: bun run verify:tla [--fast | --full | all | composer | pending | ts | <model>...] [--workers <n>] [--engine tla-ts|tlc] [--config <file.cfg>]",
+  "Usage: bun run verify:tla [--fast | --full | all | composer | pending | ts | <model>...] [--since <commit>] [--workers <n>] [--engine tla-ts|tlc] [--config <file.cfg>]",
   "",
   "Runs Ovis's TLA+ specifications and TypeScript-native formal/*.tla.ts models.",
   "  --fast    ComposerLease.tla (13 configs) + all formal/*.tla.ts models at their smaller bounds and their mutants",
@@ -526,6 +535,7 @@ const USAGE = [
   "            their mutants (default). With `ts` or a model named, the larger bounds of just those",
   "  ts        All formal/*.tla.ts models and their mutants across persistent Node workers",
   `  <model>   One or more of: ${ALL_TLA_TS_MODEL_NAMES.join(", ")}`,
+  "  --since   Of those models, only the ones that read a file changed since the commit; all of them where that is not known",
   "",
   "A mutant is one break of a model's target, listed in formal/mutants.json; the model must violate the rule it names.",
 ].join("\n");
@@ -1076,8 +1086,14 @@ if (import.meta.main) {
     if (!ok) allOk = false;
   }
 
-  if (options.tsModels.length > 0) {
-    if (!(await runTsModels(options.tsModels, options.workers, tlaTools!.indexPath, options.full))) allOk = false;
+  let tsModels = options.tsModels;
+  if (options.since !== undefined) {
+    const touched = touchedModels(tsModels.map((name) => TLA_TS_MODELS[name]), changedSince(options.since));
+    tsModels = touched.models.map(({ name }) => name);
+    console.log(`\n[ts] since ${options.since}: ${touched.why}`);
+  }
+  if (tsModels.length > 0) {
+    if (!(await runTsModels(tsModels, options.workers, tlaTools!.indexPath, options.full))) allOk = false;
   }
 
   const totalSecs = ((performance.now() - startedAt) / 1000).toFixed(2);
