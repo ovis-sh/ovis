@@ -180,6 +180,7 @@ describe("relay sockets", () => {
     const first = await openServer(urls.control, id);
     expect(await first.json("sync")).toEqual({ type: "sync", connection_ids: [], warm: expect.stringMatching(/^[0-9a-f]{32}$/) });
     const paired = await openPair(base, id, first);
+    await establish(paired);
     const waiting = await Peer.open(urls.client);
     const { connection_id } = await waiting.json("assigned") as { connection_id: string };
     await first.json("connected");
@@ -203,13 +204,14 @@ describe("relay sockets", () => {
     expect(await two.client.closeCode("client after data left")).toBe(CLOSE.RESTART);
   });
 
-  test("refuses a data socket for no client (1001) and a second one for the same client (1008)", async () => {
+  test("refuses a data socket for no client (1001) and a second one for a client the PC answered (1008)", async () => {
     const id = newServer();
     const urls = relayUrls(base, id);
     const strayId = randomServerId();
     const stray = await openServer(urls.data(strayId), id, strayId);
     expect(await stray.closeCode("stray data")).toBe(CLOSE.GOING_AWAY);
     const { connectionId, client, data } = await openPair(base, id);
+    await establish({ client, data });
     const again = await openServer(urls.data(connectionId), id, connectionId);
     expect(await again.closeCode("second data")).toBe(CLOSE.POLICY);
     client.socket.send("first still owns it");
