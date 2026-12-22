@@ -24,7 +24,7 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
-import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, piBoundTo, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
 import { queueBoxHolds } from "./native-queue.ts";
 import { omoRequiresLivePin, omoSwitchedFrom } from "./omo-target.ts";
 
@@ -292,7 +292,7 @@ export function createTargetWriter(
     if (identity.agent === "agy" && identity.pendingTarget !== undefined &&
         (!pane || agyBinding(pane, identity.agySelection, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged("agy-binding-changed"));
     if (identity.agent === "pi" && identity.pendingTarget !== undefined &&
-        (!pane || piBinding(pane, identity.piSession, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged("pi-binding-changed"));
+        (!pane || !piBoundTo(pane, identity.piSession, deps.currentLifetime?.(), identity.pendingTarget))) return fail(targetChanged("pi-binding-changed"));
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       const token = identity.codexSelection;
       if (token === undefined || (options.standaloneCodexCommand && token === null)) {

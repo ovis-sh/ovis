@@ -22,7 +22,7 @@ import { codexChatOn } from "../panes/codex-chat-shown.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { adoptHeldPiPin, piBinding, submittedPi } from "./pi-target.ts";
+import { adoptHeldPiPin, piBoundTo, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
@@ -558,9 +558,10 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (targetedAgy || current.identity.agent === "pi" || (current.identity.agent === "opencode" && message.resend_id !== undefined)) {
               current.identity.pendingTarget = message.expected_target ?? message.pending_target;
               // The Agy visit or Pi branch must match the selection. The writer checks again before paste and Enter.
-              const binding = targetedAgy ? agyBinding(current.pane, current.identity.agySelection, options.currentLifetime?.())
-                : piBinding(current.pane, current.identity.piSession, options.currentLifetime?.());
-              if ((message.expected_target !== undefined && binding !== message.expected_target)
+              const lifetime = options.currentLifetime?.();
+              const boundTo = (target: string) => targetedAgy ? agyBinding(current.pane, current.identity.agySelection, lifetime) === target
+                : piBoundTo(current.pane, current.identity.piSession, lifetime, target);
+              if ((message.expected_target !== undefined && !boundTo(message.expected_target))
                 || message.clear_draft !== undefined || message.send_anyway) {
                 throw targetChanged("expected-target-mismatch");
               }

@@ -8,7 +8,7 @@ import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
 import { sameBoundSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
-import { agentInFront, agentOf, type AgentRun, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
+import { agentInFront, agentOf, type AgentRun, boundTo, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
 import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
@@ -146,7 +146,7 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
     const target = await pinTarget(roster, to);
     if (target && target.agent !== input.agent) return "changed" as const;
     if (target && target.pin.binding !== (binding ??= target.pin.binding)) {
-      const same = input.agent === "agy" ? await agySameConversation(pane, lifetime, binding, target.pin.binding) : sameBoundSession(binding, target.pin.binding);
+      const same = input.agent === "agy" ? await agySameConversation(pane, lifetime, binding, target.pin.binding) : boundTo(target, binding) || sameBoundSession(binding, target.pin.binding);
       if (!same) return "changed" as const;
       binding = target.pin.binding;
     }
@@ -252,7 +252,7 @@ function workerAtRest(pane: HerdrPane | undefined): boolean {
 async function existingWorker(snapshot: SessionSnapshot, pane: HerdrPane | undefined, input: TaskAssignRequest) {
   const { to } = input;
   const target = pane?.agent === input.agent ? await pinTarget(snapshot, to) : null;
-  if (!target || target.pin.binding !== input.target) {
+  if (!target || !boundTo(target, input.target)) {
     return { failure: { state: "needs_terminal" as const, reason: "task_target_changed" } };
   }
   if (!workerAtRest(pane)) return { failure: { state: "needs_terminal" as const, reason: "task_worker_busy" } };

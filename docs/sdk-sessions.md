@@ -87,7 +87,8 @@ Examples include a Codex turn on a verified thread and commands bound to a speci
 
 For Claude Code, Pi and Antigravity, the host decides the target itself. For Claude Code, it checks the
 foreground process against its current session record. For Pi, the running extension must
-confirm the selected branch of a saved session file. For Antigravity the host checks the
+confirm the selected branch of a saved session file, or, before the first message, the file it is about to
+save its new session in. A target read before that first message stays good after it. For Antigravity the host checks the
 foreground owner and the current conversation visit before the paste and Enter. A hook report or a file path alone is
 not enough, so an older host gives these agents no target. Neither does a pane on a
 herdr-core machine bridge, a machine this PC's core reaches (`hc machine add`): its

@@ -8,7 +8,7 @@ import {
   DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATION_WAIT_MAX_MS, DELEGATIONS_PATH, fromSdkCaller,
   type DelegateAccepted, type Delegation,
 } from "../../../packages/protocol/delegation.ts";
-import { agentOf, DelegationRefused, pinTarget } from "../core/index.ts";
+import { agentOf, boundTo, DelegationRefused, pinTarget } from "../core/index.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
@@ -147,7 +147,7 @@ async function delegate(route: RouteRequest, given: Record<string, unknown>): Pr
     const pinned = await pinTarget(snapshot, to);
     if (!pinned) throw new DelegationRefused("target_required", 409);
     // a selection the caller made before: a pane that shows another conversation by now is not the one it chose
-    if (target !== undefined && target !== pinned.pin.binding) {
+    if (target !== undefined && !boundTo(pinned, target)) {
       return jsonResponse({ error: { code: "pending_target_changed", message: "That pane shows another conversation now. List the sessions again." } }, 409, NO_STORE);
     }
     // the panes as they are now, past the target's verification: a delegator that closed meanwhile takes nothing along,
