@@ -4,7 +4,7 @@ import type { TelemetryOpenWay } from "../../../../../packages/protocol/telemetr
 import type { createAccountController, PairingConsent } from "./accountController.ts";
 import type { nativeDirectSocket, nativeDirectTailnet } from "./directSocket.ts";
 import type { RelayDevice, SavedDevice, ShellDeviceStore } from "./device.ts";
-import type { createPcSweep } from "./pcSweep.ts";
+import type { createPcSweep } from "./pcSweepOpen.ts";
 import type { PcFinding, ProbeTarget } from "./pcStatus.ts";
 import type { Attempt, RelayShellMount, RelayShellState, ShellEntry } from "./shellState.ts";
 import type { openRelayTransport, RelayTransport } from "./transport.ts";
@@ -29,6 +29,8 @@ export interface ShellPorts {
   readonly store: ShellDeviceStore;
   readonly sweep: ReturnType<typeof createPcSweep>;
   readonly label: string;
+  /** this copy of the client's own version */
+  readonly shellVersion: string;
   readonly open: typeof openRelayTransport;
   readonly countOpen: (way: TelemetryOpenWay) => void;
   readonly navigate: (path: string) => void;
