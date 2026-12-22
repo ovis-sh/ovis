@@ -222,6 +222,8 @@ export class ResumeAdapter {
     const written = carrier.send(bytes.slice().buffer);
     if (!this.keeping) return written;
     return written.catch(() => {
+      // a newer carrier is live: its resume sent this frame again, or the peer had it, and nothing would release a wait
+      if (this.carrier && this.carrier !== carrier) return;
       if (!this.keeping) throw new Error("Relay carrier send failed");
       if (this.carrier === carrier) this.lost();
       return this.park();

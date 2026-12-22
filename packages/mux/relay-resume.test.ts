@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { TestClock } from "../protocol/time.test-helpers.ts";
+import { bounded, deferred, TestClock } from "../protocol/time.test-helpers.ts";
 import type { MuxClock } from "./relay-mux-engine.ts";
 import { MUX_FLIGHT, MuxEngine } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
@@ -115,6 +115,21 @@ describe("the resume adapter", () => {
     expect(next.sent.map(pingOf)).toEqual([3n, 4n]);
     expect(adapter.clock.frozen).toBe(false);
     expect(adapter.kept).toBe(2);
+  });
+
+  it("lets the engine go on when a write to the lost carrier fails only after the next one took the session: its frame went again in the replay", async () => {
+    const adapter = new ResumeAdapter(new TestClock(), true);
+    adapter.bind(engine().engine, { send: () => write.promise });
+    const write = deferred<void>();
+    const sent = adapter.send(ping(1));
+    adapter.suspend();
+    const next = carrier();
+    adapter.resume(next, 0n);
+    expect(next.sent.map(pingOf)).toEqual([1n]);
+    write.reject(new Error("the old carrier's write failed"));
+    await bounded(sent, 1_000, "the send whose frame the replay carried");
+    await bounded(adapter.send(ping(2)), 1_000, "the engine's next send");
+    expect(next.sent.map(pingOf)).toEqual([1n, 2n]);
   });
 
   it("drops a copy once the peer acknowledged it, never when its send returned", async () => {
