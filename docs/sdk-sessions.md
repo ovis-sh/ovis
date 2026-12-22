@@ -320,7 +320,8 @@ open does not end the next wait at once. A plain ID is always told again, never 
 While Ovis restarts the command goes on trying for two minutes, or for its `--timeout`. Then it says that Ovis restarted, and the next run follows
 those workers by their panes: until a report, a prompt, a rest without a report, or an agent that is gone.
 
-Keep the key before starting. If the reply is lost, submit the identical request with the same
+Keep the key before starting. A reply lost to a restart of Ovis is [asked for again](#when-ovis-restarts-under-a-call)
+by itself. If the call still fails, submit the identical request with the same
 key to the same host using the same identity. A different request with that key is refused.
 `tasks.list()` and `tasks.read(id)` recover past tasks. Both the source pane and the new tab run on
 the directly connected PC. For a worker already open, use [tasks.assign](#reuse-a-worker-with-its-current-permissions).
@@ -647,6 +648,36 @@ of nine ordered pairs unless a single pair was selected. A failure stops the run
 its report. A case passes only when the report and the caller's output file both match.
 The script leaves its temporary workspaces and logs for inspection. Dispose of the test host
 afterward. A missing login or an unconfirmed conversation can require human attention.
+
+## When Ovis restarts under a call
+
+Ovis restarts with every update and is away for some seconds. A call that loses it waits for it at the same address, for
+up to 30 seconds, and is sent again once an Ovis answers there. It never tries another address or port, and stops waiting
+when another program answers there. This holds for the SDK, `ovis sdk call` and `ovis mcp`.
+
+| Call | After a lost connection |
+| --- | --- |
+| Every read | Sent again. |
+| `tasks.start`, `tasks.assign`, `asks.create`, `jobs.start` | Sent again. Ovis writes the key down before it answers, and takes it once, also after a restart. |
+| `tasks.report` | Sent again. The same report on the same task is taken once. |
+| `sessions.delegate` | Never sent again: Ovis keeps its key in memory and forgets it when it restarts. |
+| Every other write | Never sent again. |
+
+A write that is not sent again fails at once. Its message says that it was not sent, when the address refused the
+connection, or that its outcome is not known, with the read that shows it. The kinds and codes of errors are the same with
+and without the wait: `unreachable` or `outcome_unknown`.
+
+The two commands say in one line on stderr that they wait, and print nothing more on stdout. `--restart-wait SECONDS` sets
+the time for both, and `0` gives the error at once. In a program:
+
+```ts
+const client = createOvisClient({ url, restartWaitMs: 10_000, onRestartWait: ({ url }) => console.error(`waiting for ${url}`) })
+```
+
+`restartWaitMs: 0` turns the wait off. An aborted `signal` ends it. A client with a `transport` of its own has no wait
+unless that transport has a `restart`. The desktop app's own `ovis` command does not wait. A request that was under way as
+the app closed or restarted fails at once with `unreachable` or `outcome_unknown`, and every later one with
+`desktop_listener_changed`, unsent.
 
 ## Hand a task to another agent
 

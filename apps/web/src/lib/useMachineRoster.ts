@@ -284,32 +284,53 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     };
   }, [load, loadHealth]);
 
-  const afterCreate = useRef(new Set<() => boolean>());
+  /** the tabs made whose rows did not come yet, each with the PC it was made on and when that PC is asked for it */
+  const afterCreate = useRef(new Map<() => boolean, { readonly machineId: string; readonly due: number }>());
   const refetchWanted = useRef({ full: false, plain: false });
-  const scheduleRefetch = useCallback((full = false, missing?: () => boolean) => {
-    if (missing) afterCreate.current.add(missing);
-    else refetchWanted.current[full ? "full" : "plain"] = true;
+  const armRefetch = useCallback((ms: number) => {
     if (refetchTimer.current !== null) return;
     refetchTimer.current = window.setTimeout(() => {
       refetchTimer.current = null;
       const wanted = refetchWanted.current;
       refetchWanted.current = { full: false, plain: false };
       const fullRead = wanted.full && recovery.current.size > 0;
-      const missingTab = [...afterCreate.current].some((missing) => missing());
-      afterCreate.current.clear();
-      if (lockedRef.current !== true && (fullRead || wanted.plain || missingTab)) void read(fullRead);
-    }, REFETCH_DEBOUNCE_MS);
+      const now = Date.now();
+      const missingOn = new Set<string>();
+      let next = Infinity;
+      for (const [missing, { machineId, due }] of afterCreate.current) {
+        // more than the whole wait: the clock was set back meanwhile
+        const left = due - now > REFETCH_DEBOUNCE_MS ? 0 : due - now;
+        if (left > 0) { next = Math.min(next, left); continue; }
+        afterCreate.current.delete(missing);
+        if (missing()) missingOn.add(otherPcServer(machineId) === null ? "local" : machineId);
+      }
+      if (next !== Infinity) armRefetch(next);
+      if (lockedRef.current === true) return;
+      const missingHere = missingOn.delete("local");
+      if (fullRead || wanted.plain || missingHere) void read(fullRead);
+      for (const machineId of missingOn) currentOtherPcs()?.readRoster(machineId);
+    }, ms);
   }, [read]);
+  const scheduleRefetch = useCallback((full = false) => {
+    refetchWanted.current[full ? "full" : "plain"] = true;
+    armRefetch(REFETCH_DEBOUNCE_MS);
+  }, [armRefetch]);
 
   useEffect(() => () => {
     if (refetchTimer.current !== null) window.clearTimeout(refetchTimer.current);
     carrierBack();
   }, [carrierBack]);
-  const afterTabCreate = useCallback((missing: () => boolean) => {
+  /** A tab was made on `machineId`: that PC is asked for its roster unless its own push brings the row in time. */
+  const afterTabCreate = useCallback((missing: () => boolean, machineId = "local") => {
     if (!missing()) return;
-    if (stream.current.open && !stream.current.polling) scheduleRefetch(false, missing);
-    else void load();
-  }, [load, scheduleRefetch]);
+    const other = otherPcServer(machineId) === null ? null : currentOtherPcs();
+    const pushed = other === null ? stream.current.open && !stream.current.polling : other.pushes(machineId);
+    if (pushed) {
+      afterCreate.current.set(missing, { machineId, due: Date.now() + REFETCH_DEBOUNCE_MS });
+      armRefetch(REFETCH_DEBOUNCE_MS);
+    } else if (other === null) void load();
+    else other.readRoster(machineId);
+  }, [load, armRefetch]);
   return { ledger, recovery, reorderCoordinator, load, afterTabCreate, scheduleRefetch, onRosterStream, rosterConnection };
 }
 

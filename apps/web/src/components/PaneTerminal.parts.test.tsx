@@ -11,6 +11,8 @@ import { SettingsProvider, TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY } from "../lib/
 import type { TerminalPeek } from "../lib/terminalPeek.ts";
 import { otherPcId } from "../lib/relay/otherPcs.ts";
 import { withPausedPc } from "../lib/relay/pausedPc.fixture.ts";
+import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { paneLifetimes } from "../lib/paneLifetime.ts";
 import { getTransport, setTransport } from "../lib/transport.ts";
 import { EMPTY_DRAFT } from "../lib/draft.ts";
 import { PaneFindContext } from "./PaneCanvas.tsx";
@@ -281,6 +283,28 @@ describe("PaneTerminal parts (characterisation)", () => {
     sendDraft: () => {}, discardDraft: () => {}, secretActive: false,
     peek: null, autoPeek: null, clipboardNote: null, selectionRow: null,
   };
+
+  it("says in Chat and in the terminal alike where a replaced herdr's unsent text went, in whatever pane is shown, until that is dismissed", async () => {
+    const pc = "banner-pc";
+    const roster = (lifetime: string) => [{ id: pc, snapshot: { herdr_lifetime: lifetime, panes: [] } }] as unknown as Parameters<typeof paneLifetimes.observe>[0];
+    const banners = (props: Partial<PaneTerminalBannersProps> = {}) => draw(<MachineContext value={pc}><PaneTerminalBanners {...base} {...props} /></MachineContext>);
+    const told = () => text(".terminal-banner").filter((words) => words.includes("Recover unsent text"));
+    paneLifetimes.observe(roster("banner-a"));
+    paneLifetimes.paneStorage.setItem(`ovis:composer-draft:${paneStorageId(pc, "p1")}`, "half a message");
+    await banners();
+    expect(told()).toEqual([]);
+    await act(async () => { paneLifetimes.observe(roster("banner-b")); });
+    expect(told()).toHaveLength(1);
+    // the pane's ID went with the herdr that is gone: the pane shown in its place says it
+    await banners({ paneId: "p2" });
+    expect(told()).toHaveLength(1);
+    await banners({ paneId: "p2", shown: false });
+    expect(told()).toEqual([]);
+    await banners({ chatView: true, noticesDocked: true });
+    expect(told()).toHaveLength(1);
+    await act(async () => { page.container.querySelector<HTMLButtonElement>(".terminal-banner button")!.click(); });
+    expect(told()).toEqual([]);
+  });
 
   it("does not say it is reconnecting in a window that lost its place at the PC, but keeps what is held", async () => {
     const before = getTransport();

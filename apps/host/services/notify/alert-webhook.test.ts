@@ -317,6 +317,14 @@ describe("alerts of several agents close together", () => {
   });
 });
 
+it("says that errors are told when nobody chose, as an older page takes no word on it for off", () => {
+  const hook = webhook();
+  hook.save({ preset: "json", url: destination.url(), alerts: { input: true, done: "long" } }, undefined);
+  expect([hook.wants("error"), hook.view().alerts.error]).toEqual([true, true]);
+  hook.save({ preset: "json", alerts: { input: true, done: "long", error: false } }, undefined);
+  expect([hook.wants("error"), hook.view().alerts.error]).toEqual([false, false]);
+});
+
 describe("alert webhook language", () => {
   it("writes the alert in the language saved with the destination, as a push does", async () => {
     const hook = webhook();

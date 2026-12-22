@@ -14,7 +14,11 @@ import { stateSince, type StateStamps } from "../lib/agentStateSince.ts";
 import { useAgentStateStamping, useAgentStateStamps } from "../lib/useAgentStateSince.ts";
 import type { SidebarFilter } from "../lib/sidebarFilter.ts";
 import { SidebarFilterProvider } from "../lib/sidebarFilterContext.ts";
+import { otherPcMutesTold, subscribeShownPaneMutes } from "../lib/otherPcMutes.ts";
+import { currentPaneMutes, setPaneMutes } from "../lib/paneMutes.ts";
+import { otherPcId } from "../lib/relay/otherPcs.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
+import { getTransport, setTransport } from "../lib/transport.ts";
 import { clearAgentStep, drawnAgentList, stepAgent, syncAgentStep } from "../lib/adjacentTarget.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 
@@ -141,6 +145,39 @@ describe("AgentSidebar phone sheet live row", () => {
       expect(all('[data-testid="agent-locked"]')).toHaveLength(0);
     } finally {
       await act(async () => { setSidebarPins([]); });
+    }
+  });
+
+  it("mutes an agent of another PC on that PC, and offers no mute where that PC keeps none (M13)", async () => {
+    const other = otherPcId("sidebar-mute-pc");
+    const machines = roster().map((machine) => machine.id === "local" ? { ...machine, id: other, kind: "relay" as const, state: "connected" as const } : machine);
+    const row = () => one(`[data-machine="${other}"][data-pane="${paneId}"]`);
+    const shown = <SettingsProvider><AgentSidebar machines={machines} selectedMachineId={other} selectedPaneId={null} stateWord={(machine) => machine.state} onSelect={() => {}} /></SettingsProvider>;
+    const open = () => act(async () => { row().querySelector<HTMLElement>(".row-menu-toggle")!.click(); });
+    const ids = () => menuItems().map((item) => item.dataset.item);
+    const puts: unknown[] = [];
+    let stop = (): void => {};
+    const original = getTransport();
+    setTransport({ ...original, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      puts.push(input);
+      return Response.json({ revision: 2, settings: {}, muted_panes: (JSON.parse(init!.body as string) as { muted_panes: string[] }).muted_panes });
+    } });
+    setPaneMutes([]);
+    try {
+      await page.render(shown);
+      await open();
+      expect(ids()).not.toContain("mute");
+      await act(async () => { otherPcMutesTold(other, { revision: 1, muted_panes: [] }); });
+      expect(ids()).toContain("mute");
+      const saved = new Promise<void>((resolve) => { stop = subscribeShownPaneMutes(resolve); });
+      await act(async () => { menuItem("mute").click(); await saved; });
+      expect(puts).toEqual([`/api/machines/${other}/preferences`]);
+      expect(currentPaneMutes()).toEqual([]);
+      expect(row().querySelectorAll('[data-testid="alerts-muted"]')).toHaveLength(1);
+    } finally {
+      stop();
+      setTransport(original);
+      await act(async () => { setPaneMutes(null); otherPcMutesTold(other, { revision: 0 }); });
     }
   });
 

@@ -86,6 +86,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       alert(paneId, alertStatus("idle", waitingOn(paneId)));
     },
     onBaseline: (panes, newer = new Set(), askedAt = Date.now(), created = new Map(), tabs: readonly TabInfo[] = []) => {
+      push.roster(panes, askedAt);
       // A roster may already show a terminal under its new pane ID while its move event is in transit.
       const roster = new Map<string, string | null>();
       for (const pane of panes) {
@@ -147,13 +148,19 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       }
       for (const pane of panes) if (!newer.has(pane.pane_id) && (pane.agent === "claude" || pane.agent === "opencode" || holdsTaskTurn(pane.agent))) hub.waits.status(pane.pane_id, settled(pane));
       const reportedByPane = new Map(panes.map((pane) => [pane.pane_id, alertStatus(settled(pane), waitingOn(pane.pane_id))]));
+      for (const [paneId, status] of reportedByPane) if (!newer.has(paneId)) finishes.owners?.status(paneId, hub.cards.alerted(paneId, status), true);
       push.resync(panes.map((pane) => ({ ...pane, agent_status: hub.cards.alerted(pane.pane_id, reportedByPane.get(pane.pane_id)!) })), newer, "local", reportedByPane, marks.get(panes));
     },
     onPaneEnded: (paneId) => {
+      // asked while the pane is still known, and told to the pages before they hear that it ended
+      const before = finishes.owners?.alertOf(paneId), status = completions.current(paneId);
+      finishes.owners?.ends(paneId);
+      const finish = finishes.owners?.alertOf(paneId);
+      if (finish !== before && status !== undefined) broadcastAll(paneStatus(paneId, status));
       paneGone(paneId);
       options.paneVacated?.(paneId);
       broadcastAll({ type: "pane-exited", pane_id: paneId });
-      push.onEnded(paneId).catch(logPushError);
+      push.onEnded(paneId, "local", finish).catch(logPushError);
     },
     onPaneClosed: (paneId) => {
       paneGone(paneId);

@@ -414,3 +414,34 @@ test("with no herdr-core yet, the confirm installs it and waits for approval of 
   expect(installs).toBe(1);
   expect(starts).toEqual([{ revision: "rev-1" }]);
 });
+
+/** the shown line's own read of the PC, as it does every ten seconds */
+const lineReads = async () => {
+  const poll = polls.findLast((entry) => entry.ms === 10_000);
+  expect(poll).toBeDefined();
+  await act(async () => { poll!.run(); });
+};
+
+test("a move another device started takes the line away, and the focus it held goes to the next control", async () => {
+  await render();
+  await until(() => phase() === "shown");
+  boxed("Next control");
+  await lineReads();
+  expect(phase()).toBe("shown");
+  act(() => button(line(), "Not now")!.focus());
+  answers = [{ ...offered, status: { state: "waiting", revision: "rev-1" } }];
+  await lineReads();
+  await until(() => phase() === "none");
+  expect(line()).toBeNull();
+  expect(doc().activeElement?.textContent).toBe("Next control");
+  expect([answerPosts, starts.length]).toEqual([0, 0]);
+});
+
+test("an answer another device gave takes the line away", async () => {
+  await render();
+  await until(() => phase() === "shown");
+  server.answered = true;
+  await lineReads();
+  await until(() => line() === null);
+  expect(answerPosts).toBe(0);
+});

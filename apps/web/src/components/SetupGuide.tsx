@@ -418,7 +418,7 @@ function Steps({ page, setPage, onEnableAlerts, notifications, settingsOpen = fa
     } catch (reason: unknown) {
       if (!alive.current) return;
       setOpening(false);
-      setError(userFailure(reason).kind === "unknown" ? t("Couldn't open the workspace.") : userErrorMessage(reason).message);
+      setError(userFailure(reason).kind === "unknown" && !(reason instanceof ApiError && reason.code === "permission_denied") ? t("Couldn't open the workspace.") : userErrorMessage(reason).message);
     }
   };
 
@@ -695,7 +695,7 @@ function AlertsHere({ onEnable, notifications: state, alerts, uncheckable, failu
             <button type="button" className="btn" disabled={busy !== null} onClick={() => void enable()}><Bell aria-hidden="true" />{busy === "enable" ? t("Turning alerts on…") : t("Turn on alerts")}</button>
           </div>
         )}
-      {/* Settings → Alerts' own chips, but Stopped on an error, which stays there */}
+      {/* Settings → Alerts' own chips, but a task for another agent and Stopped on an error, which stay there */}
       <ChipToggles label={t("Alert me when")} chips={alertMeWhenChips(t, settings, filters, update, false)} />
       {on && pageNotifications() && (
         <div className="setup-actions">

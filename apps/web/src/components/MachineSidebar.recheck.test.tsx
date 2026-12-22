@@ -118,6 +118,19 @@ it("says an SSH PC that got in and kept failing could not be reached once it fai
   expect(recheckButtons().map((button) => button.textContent)).toEqual(["Check again"]);
 });
 
+it.each([0, 4_000, 10_000, 3_600_000])("keeps why Ovis refused an SSH PC, with the advice that ends it, after %i ms of failed tries", async (failing_ms) => {
+  const refusal = "This PC's home folder /home/ann can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.";
+  await mount([local, sshPc({ id: "refused", error: refusal, failing_ms })]);
+  const group = page.container.querySelector('[aria-label="PC HostHatch"]')!;
+  expect(group.querySelector(".machine-state-word")?.textContent).toBe("Could not reach this machine");
+  const reason = group.querySelector(".machine-state-detail")!;
+  expect(reason.textContent).toEndWith(refusal);
+  // whole: a clamped line would cut the advice off
+  expect(reason.classList.contains("line-clamp-2")).toBe(false);
+  expect(group.textContent).not.toContain("did not finish connecting");
+  expect(recheckButtons().map((button) => button.textContent)).toEqual(["Check again"]);
+});
+
 it("asks for the Tailscale approval an SSH PC's login waits on, with its link, never as a PC that could not be reached", async () => {
   const check = "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/l15fd6b00309cea";
   await mount([local, sshPc({ id: "check", error: check, action_required: "tailscale_check", failing_ms: 60_000, retry_in_ms: 8_000 })]);

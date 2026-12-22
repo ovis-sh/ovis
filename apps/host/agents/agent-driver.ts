@@ -4,6 +4,7 @@ import type { PaneProcessInfoProcess } from "../../../packages/protocol/runtime-
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { SessionHistoryAgent } from "../../../packages/protocol/session-history.ts";
 import { claudeApprovals, claudeHookSelection } from "../approvals/claude.ts";
+import { agyRunningVersion } from "./agy/agy-version.ts";
 import { claudeGeneration } from "./claude/claude-selection.ts";
 import { cmdApprovals, cmdLauncher } from "../approvals/cmd.ts";
 import type { CodexServers } from "../approvals/codex-servers.ts";
@@ -73,6 +74,8 @@ interface CommandDriver {
 export interface AgentDriver {
   readonly source: AgentCommandSource | undefined;
   readonly readVersion: VersionReader | undefined;
+  /** The version of the agent among a pane's foreground processes, for one whose store names none. For its command list only. */
+  readonly runningVersion?: (processes: readonly { pid?: number | undefined; name?: string | undefined }[] | undefined) => string | null;
   readonly commands?: CommandDriver;
   readonly text?: {
     readonly sessionBound?: true;
@@ -185,7 +188,7 @@ const drivers = {
   grok: { models: cliProbe("grok"), stream: streamReaders.grok, resume: sessionResume("grok") },
   agy: {
     models: cliProbe("agy"), prompt: ownDialogs("agy", unlessIdleShell, recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
-    model: (_pane, host) => host.agy(), typedModel: true,
+    model: (_pane, host) => host.agy(), typedModel: true, runningVersion: agyRunningVersion,
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Antigravity's models or its status row: pick one in its terminal with /model"
       : "Ovis types /model for Antigravity only on herdr-core: pick one in its terminal",

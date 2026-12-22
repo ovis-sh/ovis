@@ -512,13 +512,16 @@ export async function checkInactiveAttachLifecycle(browser: Browser, origin: str
         const reconnect = scenario.endsWith("reconnect");
         const legacy = scenario.startsWith("legacy-");
         const watchFirst = fresh && !legacy && scenario !== "mirrored-mount";
-        const queuePane = queueScenario ? (await createPaneWorkspace(scenario, `ovis-test-${scenario}`)).root_pane : null;
-        const first = queuePane?.pane_id ?? panes[0]!;
-        const firstTerminal = queuePane?.terminal_id ?? terminals.get(first)!;
+        // the page of the scenario before can still size the pane it had, after it has closed
+        const ownPane = queueScenario || watchFirst ? (await createPaneWorkspace(scenario, `ovis-test-${scenario}`)).root_pane : null;
+        const first = ownPane?.pane_id ?? panes[0]!;
+        const firstTerminal = ownPane?.terminal_id ?? terminals.get(first)!;
+        // one asker a scenario: each new one numbers its questions from 1 and would find an earlier one's answer
+        const firstSize = shellSize(first);
         if (watchFirst) {
           await paneSendText(first, "stty cols 140 rows 40");
           await paneSendKeys(first, ["Enter"]);
-          assert.equal(await shellSize(first)(), "40 140");
+          assert.equal(await firstSize(), "40 140");
         }
         if (queueScenario) {
           const profile = join(root, scenario);
@@ -840,7 +843,7 @@ export async function checkInactiveAttachLifecycle(browser: Browser, origin: str
           await viewing(scenario === "hidden-mount");
           assert.deepEqual(await sent(page), [], "an out-of-use mount watches without ever acquiring an attach");
           assert.equal(attachRunning(firstTerminal), false, "watching must not start a sidecar");
-          assert.equal(await shellSize(first)(), "40 140", "watching preserves the real size, not the layout rectangle");
+          assert.equal(await firstSize(), "40 140", "watching preserves the real size, not the layout rectangle");
           if (scenario === "key-resume") {
             await page.locator(".xterm-helper-textarea").dispatchEvent("keydown", { key: "Shift", code: "ShiftLeft", bubbles: true });
             await attached(page);
@@ -849,7 +852,7 @@ export async function checkInactiveAttachLifecycle(browser: Browser, origin: str
             await page.locator(".terminal-banner", { hasText: "View only while you use another window" }).waitFor();
             await viewing(scenario === "hidden-mount");
             assert.deepEqual(await sent(page), [], "a background reload never acquires an attach");
-            assert.equal(await shellSize(first)(), "40 140");
+            assert.equal(await firstSize(), "40 140");
             await page.evaluate(() => {
               Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
               Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true });

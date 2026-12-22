@@ -18,7 +18,7 @@ function ask(method: "GET" | "POST", access: Access, bridgeAuthorized = false): 
   const route = {
     request: new Request("http://127.0.0.1:7421/api/runtime/move-suggestion", { method }),
     pathname: "/api/runtime/move-suggestion",
-    ctx: { port: 7421, services: { options: { stateDir: dir } } },
+    ctx: { port: 7421, services: { options: {}, stateDir: dir } },
     access,
     bridgeAuthorized,
   } as unknown as RouteRequest;

@@ -1,8 +1,11 @@
+import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { Translate } from "../lib/i18n.ts";
 import { lastSeen } from "../lib/lastSeen.ts";
 import { pcWayWord, type PcWay } from "../lib/pcWay.ts";
 import { pcRow, type PcRow, type PcRowWord } from "../lib/relay/pcRow.ts";
+import { machineAway } from "../lib/relay/pcSession.ts";
 import type { Unreached } from "../lib/transport.ts";
+import { machineErrorText, sshFailure, sshFailureText } from "../lib/userError.ts";
 
 export function pcWordText(word: PcRowWord | "in-use", t: Translate): string {
   switch (word) {
@@ -31,6 +34,16 @@ export function pcRouteText(route: PcRowWord | undefined, way: PcWay | null, t: 
   if (route === undefined || way === null) return null;
   const named = pcWayWord(way, t);
   return route === "failed" ? t("{way}: could not connect", { way: named }) : t("{way}: {state}", { way: named, state: pcWordText(route, t) });
+}
+
+/**
+ * Why Ovis, or ssh, refused an SSH PC until a person changes something (sshAway `refused`), with the advice that ends it:
+ * whole, on every surface that gives a reason. Null for a PC not refused so.
+ */
+export function pcRefusalReason(machine: Machine, t: Translate): string | null {
+  if (machine.error === null || machineAway(machine) !== "refused") return null;
+  const ssh = sshFailure(machine.error);
+  return ssh === null ? machineErrorText(machine.error, t) : sshFailureText(ssh, machine.name, t);
 }
 
 /** Why a Removed row is removed, where that is known beyond the word: one sentence on every surface that gives a reason. */

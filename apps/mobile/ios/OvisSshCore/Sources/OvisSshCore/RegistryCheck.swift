@@ -5,7 +5,7 @@ import Foundation
 /// folder, ~/.ovis/bridges, only from paths no other account can change, in the same command that reads it. A path the PC
 /// finds unsafe refuses the whole PC before the phone sends anything there, as Android's RegistryCheck.java does.
 public enum RegistryCheck {
-    public static let script = "ovis_uid=$(id -u); ovis_stop=\novis_pathstat() { if test \"$ovis_os\" = Darwin; then stat -f '%d:%i %Lp %u' \"$1\" 2>/dev/null; else stat -c '%d:%i %a %u' \"$1\" 2>/dev/null; fi; }\novis_fdstat() { if test \"$ovis_os\" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }\novis_acl() { if test \"$ovis_os\" = Darwin; then ovis_l=$(ls -led \"$1\" 2>/dev/null) || return 1; printf '%s\n' \"$ovis_l\" | awk 'NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known || (kind == \"allow\" && who != \"user:\" owner && !harmless)) bad = 1 } } END { exit (NR >= 1 && !bad) ? 0 : 1 }'; return $?; fi; ovis_t=$(awk -v p=\"$1\" 'function oct(t) { return substr(t, 1, 1) * 64 + substr(t, 2, 1) * 8 + substr(t, 3, 1) } function dec(s, out) { out = \"\"; while (match(s, /\\\\[0-7][0-7][0-7]/)) { out = out substr(s, 1, RSTART - 1) sprintf(\"%c\", oct(substr(s, RSTART + 1, 3))); s = substr(s, RSTART + 4) } return out s } { t = \"\"; for (i = 7; i <= NF; i++) if ($i == \"-\") { t = $(i + 1); break } m = dec($5); if ((p == m || index(p, (m == \"/\" ? \"/\" : m \"/\")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }' /proc/self/mountinfo 2>/dev/null); test -n \"$ovis_t\" && test \"$ovis_t\" != nfs4; }\novis_ok() { set -- $1 \"$2\"; test $# = 4 || return 1; case \"$1\" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case \"$1$2$3\" in *[!0-9:]*) return 1;; esac; test \"$3\" = \"$ovis_uid\" || test \"$3\" = 0 || return 1; case \"$2\" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl \"$4\"; }\novis_absent() { ovis_l=$(ls -A \"$1\" 2>/dev/null) || return 1; ! printf '%s\n' \"$ovis_l\" | grep -qxF \"$2\"; }\novis_unsafe() { printf 'UNSAFE %s\n' \"$1\"; ovis_stop=1; }\novis_home_ok() { ovis_home=$(cd -P \"$HOME\" 2>/dev/null && pwd -P); if test -L \"${HOME%/}\" || test -z \"$ovis_home\"; then ovis_unsafe \"$HOME\"; return 1; fi; ovis_s=$(ovis_pathstat \"$ovis_home\"); ovis_ids=${ovis_s%% *}; ovis_ok \"$ovis_s\" \"$ovis_home\" && return 0; printf 'HOMEUNSAFE %s\n' \"$ovis_home\"; ovis_stop=1; return 1; }\novis_os=$(uname -s)\novis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat \"$1\"); test -n \"$ovis_a\" && test \"$(printf '%s' \"$ovis_a\" | cut -d ' ' -f 1)\" = \"$(printf '%s' \"$ovis_b\" | cut -d ' ' -f 1)\" || return 1; ovis_ok \"$ovis_b\" \"$1\" || return 1; printf 'BODY %s %s\n' \"$1\" \"$(head -c 16385 <&3 | base64 | tr -d '\n')\"; }\nif ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q=\"$ovis_p/$ovis_c\"; if test -L \"$ovis_q\"; then ovis_unsafe \"$ovis_q\"; break; fi; if ! test -e \"$ovis_q\"; then ovis_absent \"$ovis_p\" \"$ovis_c\" || ovis_unsafe \"$ovis_q\"; ovis_stop=1; break; fi; if ! test -d \"$ovis_q\" || ! ovis_ok \"$(ovis_pathstat \"$ovis_q\")\" \"$ovis_q\"; then ovis_unsafe \"$ovis_q\"; break; fi; ovis_p=$ovis_q; done\n  if test -z \"$ovis_stop\" && ! ls -A \"$ovis_p\" >/dev/null 2>&1; then ovis_unsafe \"$ovis_p\"; fi\n  if test -z \"$ovis_stop\"; then for ovis_f in \"$ovis_p/\"*.json; do test -e \"$ovis_f\" || test -L \"$ovis_f\" || continue; if test -L \"$ovis_f\" || ! test -f \"$ovis_f\"; then ovis_unsafe \"$ovis_f\"; break; fi; ovis_read \"$ovis_f\" 3<\"$ovis_f\" || { ovis_unsafe \"$ovis_f\"; break; }; done; fi\nfi"
+    public static let script = "ovis_uid=$(id -u); ovis_stop=\novis_pathstat() { if test \"$ovis_os\" = Darwin; then stat -f '%d:%i %Lp %u' \"$1\" 2>/dev/null; else stat -c '%d:%i %a %u' \"$1\" 2>/dev/null; fi; }\novis_fdstat() { if test \"$ovis_os\" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }\novis_acl() { test \"$ovis_os\" = Darwin || return 0; ovis_l=$(ls -led \"$1\" 2>/dev/null) || return 1; printf '%s\n' \"$ovis_l\" | awk 'NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: ((user|group):[^ ].*|[0-9A-Fa-f-]+)( inherited)? (allow|deny) [a-z_,]+$/) { bad = 1; next } own = $2 == \"user:\" owner && (NF == 4 || NF == 5 && $3 == \"inherited\"); kind = $(NF - 1); n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known) bad = 1; else if (kind == \"allow\" && !own && !harmless) seen = 1 } } END { exit (NR < 1 || bad) ? 1 : seen ? 3 : 0 }' && return 0; test $? != 3 || ovis_why=acl; return 1; }\novis_ok() { ovis_why=unread; set -- $1 \"$2\"; test $# = 4 || return 1; case \"$1\" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case \"$1$2$3\" in *[!0-9:]*) return 1;; esac; ovis_why=owner; test \"$3\" = \"$ovis_uid\" || test \"$3\" = 0 || return 1; ovis_why=mode; case \"$2\" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_why=unread; ovis_acl \"$4\"; }\novis_absent() { ovis_l=$(ls -A \"$1\" 2>/dev/null) || return 1; ! printf '%s\n' \"$ovis_l\" | grep -qxF \"$2\"; }\novis_unsafe() { printf 'UNSAFE %s\n' \"$1\"; ovis_stop=1; }\novis_home_ok() { ovis_home=$(cd -P \"$HOME\" 2>/dev/null && pwd -P); if test -L \"${HOME%/}\" || test -z \"$ovis_home\"; then ovis_unsafe \"$HOME\"; return 1; fi; ovis_s=$(ovis_pathstat \"$ovis_home\"); ovis_ids=${ovis_s%% *}; ovis_ok \"$ovis_s\" \"$ovis_home\" && return 0; printf 'HOMEUNSAFE %s\nHOMEWHY %s\n' \"$ovis_home\" \"$ovis_why\"; ovis_stop=1; return 1; }\novis_os=$(uname -s)\novis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat \"$1\"); test -n \"$ovis_a\" && test \"$(printf '%s' \"$ovis_a\" | cut -d ' ' -f 1)\" = \"$(printf '%s' \"$ovis_b\" | cut -d ' ' -f 1)\" || return 1; ovis_ok \"$ovis_b\" \"$1\" || return 1; printf 'BODY %s %s\n' \"$1\" \"$(head -c 16385 <&3 | base64 | tr -d '\n')\"; }\nif ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q=\"$ovis_p/$ovis_c\"; if test -L \"$ovis_q\"; then ovis_unsafe \"$ovis_q\"; break; fi; if ! test -e \"$ovis_q\"; then ovis_absent \"$ovis_p\" \"$ovis_c\" || ovis_unsafe \"$ovis_q\"; ovis_stop=1; break; fi; if ! test -d \"$ovis_q\" || ! ovis_ok \"$(ovis_pathstat \"$ovis_q\")\" \"$ovis_q\"; then ovis_unsafe \"$ovis_q\"; break; fi; ovis_p=$ovis_q; done\n  if test -z \"$ovis_stop\" && ! ls -A \"$ovis_p\" >/dev/null 2>&1; then ovis_unsafe \"$ovis_p\"; fi\n  if test -z \"$ovis_stop\"; then for ovis_f in \"$ovis_p/\"*.json; do test -e \"$ovis_f\" || test -L \"$ovis_f\" || continue; if test -L \"$ovis_f\" || ! test -f \"$ovis_f\"; then ovis_unsafe \"$ovis_f\"; break; fi; ovis_read \"$ovis_f\" 3<\"$ovis_f\" || { ovis_unsafe \"$ovis_f\"; break; }; done; fi\nfi"
 
     /// The phone's read of the PC's registrations: `reading` with the PC's own script.
     public static let read = reading(script)
@@ -31,8 +31,17 @@ public enum RegistryCheck {
         return "sh -c '" + inner.replacingOccurrences(of: "'", with: "'\\''") + "'; "
     }
 
-    /// What fixes a home folder other accounts may change, run on the PC (apps/host/services/machines/machine-setup.ts homeUnsafe).
-    public static let homeFix = "chmod g-w,o-w ~"
+    /// The command to run on the PC for a home folder it refused, by the reason it gave (`HOMEWHY`, as
+    /// apps/host/services/machines/machine-setup.ts homeUnsafe has its advice): for a Mac's access list or its mode, what
+    /// fixes it; for another owner, or an owner and mode that could not be read, what shows them. Never a chown: the folder
+    /// may be another account's.
+    public static func homeFix(_ why: String?) -> String {
+        switch why {
+        case "acl": return "chmod -N ~"
+        case "owner", "unread": return "ls -ld ~"
+        default: return "chmod g-w,o-w ~"
+        }
+    }
 
     /// The most a registration's JSON may be (remote-host.ts REGISTRATION_BYTES).
     public static let registrationBytes = 16 * 1024
@@ -43,7 +52,11 @@ public enum RegistryCheck {
     /// `registry-invalid`, each of those two with its path.
     public static func require(_ answer: String) throws {
         let lines = answer.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String(String.UnicodeScalarView($0)) }
-        if let home = marked(lines, "HOMEUNSAFE ") { throw SshFailure("home-unsafe", home, command: homeFix) }
+        for (at, line) in lines.enumerated() {
+            guard let home = marked(line, "HOMEUNSAFE ") else { continue }
+            // its reason is the line right after it, where the check prints it, and no other line's
+            throw SshFailure("home-unsafe", home, command: homeFix(at + 1 < lines.count ? marked(lines[at + 1], "HOMEWHY ") : nil))
+        }
         if let path = marked(lines, "UNSAFE ") { throw SshFailure("registry-unsafe", path, command: path) }
         for line in lines where line.utf8.starts(with: "BODY ".utf8) {
             var rest = String(decoding: line.utf8.dropFirst(5), as: UTF8.self)
@@ -57,11 +70,15 @@ public enum RegistryCheck {
 
     /// The path the first `marker` line with one names, or nil.
     private static func marked(_ lines: [String], _ marker: String) -> String? {
-        for line in lines where line.utf8.starts(with: marker.utf8) {
-            let path = String(decoding: line.utf8.dropFirst(marker.utf8.count), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !path.isEmpty { return path }
-        }
+        for line in lines { if let path = marked(line, marker) { return path } }
         return nil
+    }
+
+    /// What `line` names after `marker`, or nil when it is no such line or names nothing.
+    private static func marked(_ line: String, _ marker: String) -> String? {
+        guard line.utf8.starts(with: marker.utf8) else { return nil }
+        let named = String(decoding: line.utf8.dropFirst(marker.utf8.count), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return named.isEmpty ? nil : named
     }
 
     /// Whether `encoded` carries a registration: at most `registrationBytes` of a JSON object naming its slot.

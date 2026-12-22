@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn, type Mock } from "bun:test";
 import { act, createElement, useCallback, useRef, useState } from "react";
 import { MACHINE_ACTIONS_QUERY, type Machine, type MachineEvent } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "./browserPanels.ts";
@@ -43,6 +43,7 @@ describe("roster and health polling beside the event stream", () => {
     onDisconnect(listener: () => void) { disconnectListeners.add(listener); return () => { disconnectListeners.delete(listener); }; },
   };
   let eventSocket: MachineEventSocket;
+  let clock: Mock<typeof Date.now>;
   let afterTabCreate: ReturnType<typeof useRosterLoader>["afterTabCreate"];
   const machineSessions = { get: () => ({ socket: eventSocket }), closeAll: noop } as unknown as MachineSessionRegistry;
   let healthUp: boolean;
@@ -84,6 +85,8 @@ describe("roster and health polling beside the event stream", () => {
     page = openPage();
     locked = false; visibility = "visible"; now = 0; next = 1; timers = new Map(); reads = [];
     socketEvents = false; socketListeners = new Set(); disconnectListeners = new Set(); healthUp = true; readState = "connected"; carrierUp = true; errorShown = null; carrierLost = null; saids = [];
+    const started = Date.now();
+    clock = spyOn(Date, "now").mockImplementation(() => started + now);
     eventSocket = socket; machineCommits = 0; paneStatusCalls = 0;
     Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
     Object.defineProperties(page.window, {
@@ -105,6 +108,7 @@ describe("roster and health polling beside the event stream", () => {
   });
   afterEach(async () => {
     try { await page.close(); } finally {
+      clock.mockRestore();
       // The simulated PC is gone, including any session changes still waiting for its next roster.
       observePaneSessions([{ id: "local", snapshot: { panes: [] } }], paneSessionEvents());
       setTransport(transport);

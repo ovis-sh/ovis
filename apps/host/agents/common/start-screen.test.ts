@@ -62,6 +62,10 @@ describe("startScreenMetadata", () => {
   it("reads Claude Code's model under its title, as the id its transcript records", () => {
     expect(startScreenMetadata("claude-transcript", CLAUDE)).toEqual({ model: "claude-haiku-5-5", reasoning_effort: null });
     expect(startScreenMetadata("claude-transcript", CLAUDE.replace("Haiku 5.5", "Sonnet 5"))).toEqual({ model: "claude-sonnet-5", reasoning_effort: null });
+    // 2.1.354 once an effort was picked, by /effort or --effort
+    expect(startScreenMetadata("claude-transcript", CLAUDE.replace("Haiku 5.5", "Opus 5.6 with xhigh effort"))).toEqual({ model: "claude-opus-5-6", reasoning_effort: "xhigh" });
+    // the last Claude started in the terminal is the one that runs
+    expect(startScreenMetadata("claude-transcript", `${CLAUDE.replace("Haiku 5.5", "Opus 5.6 with xhigh effort")}\n$ claude\n${CLAUDE}`)).toEqual({ model: "claude-haiku-5-5", reasoning_effort: null });
   });
 
   it("names no Claude model it cannot give an id for certain", () => {

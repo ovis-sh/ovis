@@ -96,6 +96,8 @@ it("words a PC's SSH link on another device exactly as that PC's own sidebar wor
   const machines: Machine[] = [base, { ...base, id: "off", enabled: false }, { ...base, id: "updating", updating: { job_id: "j", step: "upload", progress: null } },
     { ...base, id: "profile", herdr_profile_id: "p1" }, { ...base, id: "forward", error: "SSH port forward timed out", failing_ms: 2_000 },
     { ...base, id: "forward-long", error: "SSH port forward timed out", failing_ms: 12_000 }, { ...base, id: "auth", error: "Too many authentication failures" },
+    { ...base, id: "key", error: "me@nas.lan: Permission denied (publickey)." },
+    { ...base, id: "refused", error: "This PC's home folder /home/me can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again." },
     { ...base, id: "update", action_required: "update_bridge", state: "connected", error: null },
     { ...base, id: "approve", action_required: "tailscale_check", error: null }, { ...base, id: "left", enabled: false, state: "disconnected", action_required: "tailscale_check", error: null }];
   const sidebar = machines.map(m => [m.id, pcRow({ session: pcSession(m) }).word]);

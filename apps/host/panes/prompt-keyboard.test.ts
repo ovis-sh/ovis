@@ -10,7 +10,7 @@ import { isKiroChatProcess } from "../agents/kiro/kiro.ts";
 import * as bridge from "../agents/pi/pi-ask-bridge.ts";
 import * as omo from "../agents/omo/omo.ts";
 import { parsedByPublicPrompt } from "../dialogs/shared.ts";
-import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
+import { hermesLauncherArgv, hermesRelaunchedArgv } from "../fixtures/hermes-installed-launcher.ts";
 import * as herdr from "../herdr/client.ts";
 import * as jobs from "../platform/foreground-job.ts";
 import * as agySelection from "./agy-selection.ts";
@@ -283,7 +283,7 @@ describe("the agent in front however it was started", () => {
   const literal = (code: string) => `'${code.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\n", "\\n")}'`;
 
   test("Hermes as it goes on after an update, and no other code run that way", () => {
-    for (const argv of [relaunched(literal(source)), relaunched(JSON.stringify(source)), relaunched(literal(source), "'-c'")]) {
+    for (const argv of [relaunched(literal(source)), relaunched(JSON.stringify(source)), relaunched(literal(source), "'-c'"), hermesRelaunchedArgv(), hermesRelaunchedArgv(["chat"])]) {
       expect(isHermesForeground({ argv })).toBe(true);
     }
     for (const argv of [relaunched(literal("print(1)")), relaunched(literal(`${source}import os\n`)), relaunched(literal(source), "'-c', '--run-module', 'http.server'"),

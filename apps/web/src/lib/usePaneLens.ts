@@ -96,7 +96,15 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     setLens({ key: lensKey, view });
     if (terminalPeek !== null) setTerminalPeek(null);
   }
-  if (notificationView !== null && !(notificationView === "chat" && selectedPane !== null && selectedAgent === null)) view = notificationView;
+  // the link or the alert whose view this pane has been drawn in: its chat stays while the pane reads no agent (one read
+  // can miss it, as while Codex starts a turn), as a chat picked by hand does (#755). A link to a shell opens its terminal,
+  // and so does the shell of another terminal that was given the pane's ID
+  const followed = useRef<{ target: NotificationTarget | null; terminalId: string } | null>(null);
+  if (notificationView !== null && (notificationView !== "chat" || selectedPane === null || selectedAgent !== null
+    || (followed.current?.target === notificationViewTarget && followed.current.terminalId === selectedPane.terminal_id))) {
+    view = notificationView;
+    if (selectedPane !== null) followed.current = { target: notificationViewTarget, terminalId: selectedPane.terminal_id };
+  }
   const pressDepsRef = useRef({ lenses, viewPicks, attachOn, collieAt });
   pressDepsRef.current = { lenses, viewPicks, attachOn, collieAt };
   const pressPane = useCallback((machineId: string, paneId: string): void => {

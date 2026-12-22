@@ -526,8 +526,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       ahead?.drop();
       setPending(false);
       if (reason instanceof ApiError && reason.code === "invalid_cwd" && tab) setError({ message: t("Directory not found"), detail: null });
-      else if (reason instanceof ApiError && reason.code === "invalid_cwd") {
-        setCwdError(t("Directory not found"));
+      else if (reason instanceof ApiError && (reason.code === "invalid_cwd" || reason.code === "permission_denied") && !tab) {
+        setCwdError(reason.code === "invalid_cwd" ? t("Directory not found") : userErrorMessage(reason).message);
         cwdField.current?.focus();
       } else setError(userErrorMessage(reason));
     }

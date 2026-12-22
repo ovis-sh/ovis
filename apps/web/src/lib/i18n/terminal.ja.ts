@@ -142,6 +142,7 @@ export const TERMINAL_JA: Record<string, string> = {
   "Hide keyboard": "キーボードを非表示",
   "{key}, locked": "{key}、ロック中",
   "Recover unsent text": "未送信のテキストを復元",
+  "Your unsent text was moved to Recover unsent text: open this pane's menu to get it back.": "未送信のテキストは「未送信のテキストを復元」に移しました。このペインのメニューから取り戻せます。",
   "Codex selected this: Shift+drag copies or quotes it here": "Codex が選択しました。ここでコピーや引用をするには Shift+ドラッグ",
   "Codex selected this: Option+drag copies or quotes it here": "Codex が選択しました。ここでコピーや引用をするには Option+ドラッグ",
   "Pane {index} of {count}": "ペイン {index}/{count}",

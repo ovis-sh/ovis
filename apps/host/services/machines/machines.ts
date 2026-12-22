@@ -840,7 +840,8 @@ export class MachineManager {
       }
       if (message.type === "pane-exited") {
         runtime.failures.forget(message.pane_id);
-        void this.push.onEnded(message.pane_id, runtime.machine.id).catch(() => {});
+        const finish = runtime.machine.snapshot?.panes.find((pane) => pane.pane_id === message.pane_id)?.finish_alert;
+        void this.push.onEnded(message.pane_id, runtime.machine.id, finish).catch(() => {});
       }
       // no status comes with a move: what the pane asks, or finished, goes on under its new ID
       if (message.type === "pane-moved") this.push.moved(message.from, message.to, "unknown", runtime.machine.id);

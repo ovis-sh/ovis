@@ -16,7 +16,7 @@ export const ROW_FIELDS = {
     foreground_cwd: "string?", label: "string?", pane_id: "string", restore_error: "string?", revision: "number", scroll: "object?",
     state_labels: "object", tab_id: "string", terminal_id: "string", terminal_title: "string?", terminal_title_stripped: "string?",
     title: "string?", tokens: "object", workspace_id: "string",
-    core_status_time: "object", copilot_processing: "boolean", background_tasks: "number", background_wait: "boolean", turn_failed: "boolean",
+    core_status_time: "object", copilot_processing: "boolean", background_tasks: "number", background_wait: "boolean", turn_failed: "boolean", finish_alert: "string",
     plan: "object", context: "object", parent_pane_id: "string", own_tab: "boolean", agent_kind: "string", agent_message: "string",
     agent_progress: "number", grid: "object", finish_id: "number", changed_at: "number",
   },

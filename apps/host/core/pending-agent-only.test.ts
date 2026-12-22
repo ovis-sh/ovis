@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import modernHermes from "../fixtures/hermes-input/modern-100.json";
-import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
+import { hermesLauncherArgv, hermesRelaunchedArgv } from "../fixtures/hermes-installed-launcher.ts";
 import * as runtimeCapabilities from "../runtime/capabilities.ts";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
@@ -20,6 +20,7 @@ import { WithheldEnterError } from "./composer.ts";
 import { GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedBehindMessage, NO_AGENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { grokScreen } from "./grok-screen.fake.ts";
 import { holdingCore } from "./holding-core.fake.ts";
+import { agentProcesses as agentProcessesOf } from "../panes/transcript-paths.ts";
 
 afterEach(() => mock.restore());
 
@@ -523,9 +524,21 @@ it.each([
 });
 
 it.each([
-  { argv: hermesLauncherArgv, accepted: true },
-  { argv: ["python3", "-I", "-c", "print('unrelated process')"], accepted: false },
-])("checks the installed Hermes launcher before an agent-only Chat send ($accepted)", async ({ argv, accepted }) => {
+  ["its installed launcher", hermesLauncherArgv, true],
+  ["itself after an update (#7040)", hermesRelaunchedArgv(), true],
+  ["itself after an update, with a command", hermesRelaunchedArgv(["chat"]), true],
+  ["itself after an update from an older install", hermesRelaunchedArgv([], { script: "/home/u/.hermes/hermes-agent/venv/bin/hermes" }), true],
+  ["its entry script under a Python named by its version", ["/home/u/v/bin/python3.14", "/home/u/v/bin/hermes"], true],
+  ["its entry script behind Python's own options", ["python3", "-u", "/home/u/v/bin/hermes", "chat"], true],
+  ["its entry script on Windows", ["C:\\Users\\u\\venv\\Scripts\\python.exe", "C:\\Users\\u\\venv\\Scripts\\hermes"], true],
+  ["other inline code", ["python3", "-I", "-c", "print('unrelated process')"], false],
+  ["other code started as Hermes goes on after an update", ["python3", "-I", "-I", "-c", hermesRelaunchedArgv().at(-1)!.replace("hermes_cli.main", "unrelated.main")], false],
+  ["another script run in the words Hermes goes on with", hermesRelaunchedArgv([], { script: "/tmp/hermes" }).map((word) => word.replace("sys.argv = ['/tmp/hermes'", "sys.argv = ['x'")), false],
+  ["a script of Hermes's name that inline code runs", ["python3", "-I", "-c", "import runpy; runpy.run_path('/tmp/hermes', run_name='__main__')"], false],
+  ["another module given Hermes as a word", ["python3", "-m", "http.server", "hermes"], false],
+  ["a script on Windows whose name only ends in Hermes's", ["C:\\v\\python.exe", "C:\\v\\nothermes"], false],
+  ["a shell in Hermes's own process", ["bash"], false],
+] as const)("checks that Hermes is in front before an agent-only Chat send: %s", async (_what, argv, accepted) => {
   const d = delivery({ pid: 41001, name: "hermes", argv: [...argv] }, "idle", undefined, "hermes");
   const paint = modernHermes.idle.join("\n");
   const visible = stripVTControlCharacters(paint);
@@ -542,6 +555,15 @@ it.each([
     expect(d.submitted).toEqual([]);
     expect(d.writes).toEqual([]);
   }
+});
+
+// a program on herdr-core names its own pane (OSC 7501 `app`), so an agent's name can be any word
+it.each(["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__"])("types nothing into a shell whose pane calls its agent %s", async (agent) => {
+  expect(agentProcessesOf([{ name: "bash", argv: ["/bin/bash"] }], agent)).toEqual([]);
+  const d = delivery({ pid: 41001, name: "bash", argv: ["/bin/bash"] }, "idle", undefined, agent);
+  await d.submit(1, "immediate", "ls", { payload: "ls" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "agent_not_ready" });
+  expect([d.submitted, d.writes]).toEqual([[], []]);
 });
 
 function openCodeDelivery(currentLifetime?: () => string | undefined) {

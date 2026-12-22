@@ -20,6 +20,7 @@ export interface AlertWebhookView {
   target: string | null;
   /** Telegram only */
   chat_id: string | null;
+  /** `error` is always said; a PC from before errors alerted by default leaves it out where it is off */
   alerts: AlertPrefs;
   /** whether messages carry a link to open the pane; true unless turned off */
   link: boolean;

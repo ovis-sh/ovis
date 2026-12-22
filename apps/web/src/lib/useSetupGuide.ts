@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { fetchDevices, fetchPreferences } from "./api.ts";
 import { onSetupGuideRequest } from "./setupGuide.ts";
 import { autoOpen, otherDevice, GUIDE_STORAGE_KEY, guideStep, readGuide, readSignedIn, REOPENED, saveGuide, FIRST_RUN, type GuideEvent, type GuideState } from "./setupGuideFlow.ts";
 import { SETTINGS_STORAGE_KEY } from "./themeBoot.ts";
-import { setupRowOn, USAGE_ARMED_KEY } from "./firstHints.ts";
+import { setupRowOn, setupRowState, USAGE_ARMED_KEY } from "./firstHints.ts";
 
 const storage = (): Storage | null => {
   try { return window.localStorage; } catch { return null; }
@@ -141,6 +141,15 @@ export function useSignedInUsage(ready: readonly string[], read: (refresh: boole
   ), [readyKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   return signedIn;
 }
+
+const setupRowShown = (): boolean => { const store = storage(); return store !== null && setupRowState(store) === "on"; };
+const onStorage = (changed: () => void): (() => void) => {
+  window.addEventListener("storage", changed);
+  return () => window.removeEventListener("storage", changed);
+};
+
+/** Whether this browser still shows the setup reminder: read as each render draws it, and again when another tab hides it. */
+export const useSetupRowShown = (): boolean => useSyncExternalStore(onStorage, setupRowShown, () => false);
 
 /**
  * A device paired here other than this browser (otherDevice), read from the server while `enabled`, and again when

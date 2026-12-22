@@ -78,20 +78,26 @@ function bridgePort(): number {
   throw new Error("no free port for the managed bridge");
 }
 
-async function managedFixture(supervisor?: string, slowHealth = false, home?: string) {
+async function managedFixture(supervisor?: string, heldHealth = false, home?: string) {
   updater.stop();
   mkdirSync(join(upstream, "server"), { recursive: true });
   const entry = `
     process.env.OVIS_ASSETS = require("node:path").join(import.meta.dir, "..");
     const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "../../index.ts"))});
     const { connectUpdater } = await import(${JSON.stringify(join(import.meta.dir, "update-api.ts"))});
-    ${slowHealth ? `
-    // a busy PC: the bridge answers, but its first six health checks outlast the supervisor's 1 s probe
-    // timeout, so they are refused on any machine and the start takes about 6.6 s (fixed 800 ms let a
-    // fast PC pass the first probe, and the test then exercised nothing)
-    const serve = Bun.serve; let slow = 6;
+    ${heldHealth ? `
+    // a busy PC: the bridge answers, but none of its health checks until the test lets them (healthy())
+    const { existsSync } = require("node:fs"); const serve = Bun.serve;
     Bun.serve = (options) => serve({ ...options, async fetch(request, server) {
-      if (new URL(request.url).pathname === "/api/health" && slow-- > 0) await Bun.sleep(1200);
+      const { pathname } = new URL(request.url);
+      // the supervisor's status once it acted on all this bridge sent it: it reads in order. Asked twice, as the first
+      // question can be read, and answered, together with a command, before the command is acted on
+      if (pathname === "/supervisor-status") {
+        const ask = () => new Promise((resolve) => { process.once("message", resolve); process.send({ type: "update-status-request" }); });
+        await ask();
+        return Response.json((await ask()).status);
+      }
+      while (pathname === "/api/health" && !existsSync(${JSON.stringify(join(directory, "healthy"))})) await Bun.sleep(20);
       return options.fetch.call(this, request, server);
     } });` : ""}
     const server = createServer({ updates: connectUpdater() });
@@ -148,7 +154,11 @@ async function managedFixture(supervisor?: string, slowHealth = false, home?: st
     console.error(`managed process output:\n${existsSync(log) ? readFileSync(log, "utf8").slice(-8000) : "(none)"}`);
     throw error;
   };
-  return { launch, readStatus, until, request, health, origin, explain };
+  const healthy = () => { writeFileSync(join(directory, "healthy"), ""); };
+  const supervisorStatus = async () => await (await fetch(`${origin}/supervisor-status`)).json() as typeof updater.status;
+  /** whether a process of the launch printed it, from the first one on */
+  const printed = (words: string) => readFileSync(log, "utf8").includes(words);
+  return { launch, readStatus, until, request, health, origin, explain, healthy, supervisorStatus, printed };
 }
 const releaseSupervisor = (broken = false) => broken ? "process.exit(3);\n" : `
   import { appendFileSync } from "node:fs";
@@ -1499,14 +1509,19 @@ describe("managed source updates with real Git repositories and builds", () => {
   }, 45_000);
 
   it.skipIf(!liveHerdr)("installs an update asked for before the bridge's first health check has passed", async () => {
-    const { launch, readStatus, until, request, health, explain } = await managedFixture(undefined, true);
+    const { launch, readStatus, until, request, health, explain, healthy, supervisorStatus, printed } = await managedFixture(undefined, true);
     const handle = launch();
     try {
       await until(async () => (await readStatus())?.managed === true);
       const target = await release("early", "v0.2.0");
       await request("check");
+      // the supervisor has the command, and leaves it until its start is over
+      expect(await supervisorStatus()).toMatchObject({ phase: "idle", checked_at: null });
+      healthy();
       await until(async () => (await readStatus())?.available === true);
       await request("install");
+      // the build and the new bridge's start, then the start of the release's own supervisor and its bridge
+      await until(async () => printed("Update installed; handing over to the new supervisor."));
       await until(async () => { const s = await readStatus(); return s?.current_revision === target && s.phase === "idle"; });
       expect((await readStatus())?.error).toBeNull();
       expect((await health()).web_ui.revision).toBe(target);

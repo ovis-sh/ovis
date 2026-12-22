@@ -1,5 +1,5 @@
 import type { SetupErrorCode, SetupStepCode } from "../../../../packages/protocol/machines.ts";
-import { LINE_BREAK_RE } from "../../../../packages/protocol/ssh-failure.ts";
+import { LINE_BREAK_RE, type SshFailure } from "../../../../packages/protocol/ssh-failure.ts";
 import { DISK_FULL, NO_PERMISSION } from "../../../../packages/protocol/failure-causes.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { t, type Translate } from "./i18n.ts";
@@ -26,9 +26,11 @@ const NAMED_CAUSES: ReadonlyArray<[RegExp, () => string]> = [
   [NO_PERMISSION, () => t("No permission on the PC")],
 ];
 
-const SENTENCE_BY_CODE: Readonly<Record<string, () => string>> = {
-  collie_exists: () => t("This project already has a Collie. Press the project to see it."),
-  preferences_unwritable: () => t("The server cannot save settings: check that its state folder is writable."),
+const SENTENCE_BY_CODE: Readonly<Record<string, (t: Translate) => string>> = {
+  collie_exists: (t) => t("This project already has a Collie. Press the project to see it."),
+  // a folder of the PC: a create request's `cwd`, or where a new folder was asked for
+  permission_denied: (t) => t("This folder cannot be opened."),
+  preferences_unwritable: (t) => t("The server cannot save settings: check that its state folder is writable."),
 };
 
 const HERDR_AWAY = /cannot reach herdr/i;
@@ -86,9 +88,18 @@ const ADVICE: Record<FailureKind, (() => string) | null> = {
   unknown: null,
 };
 
+/** The app's own sentence for the server's code; null for a code that has none. */
+function codedSentence(cause: unknown, translateIn: Translate): string | null {
+  return cause instanceof ApiError && cause.code !== null && Object.hasOwn(SENTENCE_BY_CODE, cause.code) ? SENTENCE_BY_CODE[cause.code]!(translateIn) : null;
+}
+
+/** What a one-line notice names as the reason: the app's sentence for the server's code, in the notice's own language, else the failure's own words. */
+export function saidReason(cause: unknown, translateIn: Translate): string {
+  return codedSentence(cause, translateIn) ?? ownWords(cause);
+}
+
 export function userErrorMessage(cause: unknown): UserError {
-  const coded = cause instanceof ApiError && cause.code !== null && Object.hasOwn(SENTENCE_BY_CODE, cause.code) ? SENTENCE_BY_CODE[cause.code] : undefined;
-  const message = coded?.() ?? SENTENCE[kindOf(cause)]();
+  const message = codedSentence(cause, t) ?? SENTENCE[kindOf(cause)]();
   const original = ownWords(cause);
   return { message, detail: original.trim() === "" || original === message ? null : original };
 }
@@ -111,6 +122,7 @@ export function machineErrorText(words: string, translateIn: Translate): string 
     ["This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.", t("This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.")],
     ["This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.", t("This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.")],
     ["Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.", t("Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.")],
+    ["Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.", t("Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.")],
     ["Choose this PC's Ovis server or a running herdr session.", t("Choose this PC's Ovis server or a running herdr session.")],
     ["A herdr session is already running on this PC. Choose it, or start a new one.", t("A herdr session is already running on this PC. Choose it, or start a new one.")],
     ["The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again.", t("The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again.")],
@@ -123,10 +135,22 @@ export function machineErrorText(words: string, translateIn: Translate): string 
   // a registration path Ovis did not trust (the server's registryUnsafe): its words translated, the path kept as it is
   const named = words.replace(/This PC's bridge registration at (.+?) is a link, or other users could change it, so Ovis did not trust it\. Fix the permissions on \1: owned by you, not writable by group or others, and not a link\./g,
     (_sentence, path: string) => t("This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
-  // a home folder Ovis did not trust (the server's homeUnsafe): its words translated, the path kept as it is
-  const home = named.replace(/This PC's home folder (.+?) can be changed by other accounts, so Ovis did not trust it\. Run chmod g-w,o-w ~ on that PC, then try again\./g,
-    (_sentence, path: string) => t("This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }));
-  return known.reduce((text, [english, local]) => text.replaceAll(english, local), home);
+  // a home folder Ovis did not trust (the server's homeUnsafe, one sentence for each reason): its words translated, the path kept as it is
+  const home = named
+    .replace(/This PC's home folder (.+?) can be changed by other accounts, so Ovis did not trust it\. Run chmod g-w,o-w ~ on that PC, then try again\./g,
+      (_sentence, path: string) => t("This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }))
+    .replace(/This PC's home folder (.+?) belongs to another account, so Ovis did not trust it\. Sign in as the account that owns it, or have its owner corrected, then try again\./g,
+      (_sentence, path: string) => t("This PC's home folder {path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.", { path }))
+    .replace(/This PC's home folder (.+?) has an access list that lets other accounts change it, so Ovis did not trust it\. Run chmod -N ~ on that PC to remove the list, then try again\./g,
+      (_sentence, path: string) => t("This PC's home folder {path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.", { path }))
+    .replace(/Ovis could not read the owner and permissions of this PC's home folder (.+?), so it did not trust it\. Check that ls -ld ~ works on that PC, then try again\./g,
+      (_sentence, path: string) => t("Ovis could not read the owner and permissions of this PC's home folder {path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.", { path }));
+  // a check of those folders that could not run (the server's toolMissing), and a herdr too old there (HERDR_TOO_OLD)
+  const unchecked = home.replace(/Ovis could not check this PC's home folder and ~\/\.ovis\/bridges, so it did not trust them: (.+?) cannot be found on that PC\. Install \1 there, then try again\./g,
+    (_sentence, commands: string) => t("Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.", { commands }))
+    .replace(/The installed herdr is incompatible\. Update it to ([\d.]+) or newer before connecting\. It was left unchanged\./g,
+      (_sentence, version: string) => t("The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.", { version }));
+  return known.reduce((text, [english, local]) => text.replaceAll(english, local), unchecked);
 }
 
 /** a prerelease (-beta, -preview): offered only as a preview, never as a plain update */
@@ -195,6 +219,18 @@ export function setupStepText(job: { step: string; step_code?: SetupStepCode | n
 }
 
 export { sshFailure, type SshFailure } from "../../../../packages/protocol/ssh-failure.ts";
+
+/** An SSH failure in plain words (sshFailure), naming the host and port ssh tried, or the PC where it names none. */
+export function sshFailureText(ssh: SshFailure, name: string, t: Translate): string {
+  const where = ssh.host === null ? name : ssh.port === null ? ssh.host : `${ssh.host}:${ssh.port}`;
+  switch (ssh.reason) {
+    case "refused": return t("{where} refused the SSH connection: the PC may be off, or nothing answers on that port.", { where });
+    case "unknown-host": return t("{where} is not a name this web server can look up: check the address.", { where });
+    case "timeout": return t("{where} did not answer in time: check that the PC is on and reachable.", { where });
+    case "unreachable": return t("{where} cannot be reached from this web server: check the network.", { where });
+    case "auth": return t("{where} did not accept this web server's SSH key or password.", { where });
+  }
+}
 
 export function userFailure(cause: unknown): UserFailure {
   const kind = kindOf(cause);

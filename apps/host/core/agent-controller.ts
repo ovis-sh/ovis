@@ -234,7 +234,8 @@ export class AgentController {
     // Without a session the OpenCode service or flags can tell the syntax. An unreadable existing session may be v1.
     const argv = roots.processes?.foreground_processes?.find((entry) => entry.pid === roots.pid)?.argv;
     const { codexHome, openCodeStateDir } = this.stores;
-    const version = stored ?? (agent === "opencode" && !context.pane.agent_session ? openCodeInstalledVersion(openCodeStateDir) ?? openCodeFlagVersion(argv) : null);
+    const version = stored ?? (agent === "opencode" && !context.pane.agent_session ? openCodeInstalledVersion(openCodeStateDir) ?? openCodeFlagVersion(argv)
+      : agentDriver(agent).runningVersion?.(roots.processes?.foreground_processes) ?? null);
     const scanned = await scanPaneCommands(agent, context.cwd, { ...roots.omo, environ: roots.environ }, version, signal, began);
     const commands = withDataRoutes(agent, paneId, await mergeCatalogSources(agent, context.pane, context.cwd, scanned, undefined, { codexHome, openCodeStateDir }));
     rememberPaneCommands(context.pane, agent, commands);
