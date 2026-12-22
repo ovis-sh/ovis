@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
+import { HelperUnavailable } from "./helper-retry.ts";
 import { bundleFile, bundleManifestSource } from "./remote-bundle.ts";
 import { RemoteResponseTooLarge } from "../../platform/remote-json.ts";
 
@@ -51,7 +52,7 @@ describe("remote bundle sources", () => {
       await expect(bundleFile("linux-x64", new AbortController().signal, options)).rejects.toBeInstanceOf(RemoteResponseTooLarge);
       expect(next.receipt).toEqual({ sent: 1024 * 1024 + 1, cancelled: true });
       next = served({ error: "missing" }, 4 * 1024 * 1024, 404);
-      await expect(bundleFile("linux-x64", new AbortController().signal, options)).rejects.toThrow("unavailable (HTTP 404)");
+      await expect(bundleFile("linux-x64", new AbortController().signal, options)).rejects.toBeInstanceOf(HelperUnavailable);
       expect(next.receipt).toEqual({ sent: 0, cancelled: true });
     } finally { release.mockRestore(); }
   });

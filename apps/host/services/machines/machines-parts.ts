@@ -54,6 +54,8 @@ export interface Runtime {
   candidateRun?: string | undefined;
   verification?: SourceCheck | undefined;
   updateCancelled?: boolean;
+  /** its bridge update waits for the helper to be downloaded, approved by whom (helper-retry.ts) */
+  awaitsHelper?: "press" | "automatic" | undefined;
   /**
    * The SSH address (destination, port, session) whose socket the PC's own Ovis (an independently managed web
    * server) serves, as that PC last showed it: while none runs there, the PC waits for that server instead of
@@ -95,6 +97,8 @@ export interface JobState {
   installationApproved?: boolean;
   /** started by the server for a PC whose bridge is out of date: key-only SSH, approval already given */
   auto: boolean;
+  /** an `auto` update no person pressed for: the automatic updates started it, or its wait for the helper did */
+  scheduled?: boolean;
   fromInstall?: boolean;
   defaultSocket?: boolean;
   public: SetupJob;

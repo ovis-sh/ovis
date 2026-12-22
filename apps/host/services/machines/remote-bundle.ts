@@ -3,7 +3,8 @@ import { access, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/prom
 import { join, dirname } from "node:path";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { ROOT } from "../../platform/entries.ts";
-import { discard, readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
+import { discard, readCappedJson, REMOTE_LIMITS, RemoteResponseTooLarge } from "../../platform/remote-json.ts";
+import { HelperUnavailable } from "./helper-retry.ts";
 
 export interface BundleManifest {
   version: string;
@@ -52,6 +53,32 @@ export async function* chunksOf(stream: ReadableStream<Uint8Array>): AsyncGenera
   finally { reader.releaseLock(); }
 }
 
+/** the last failed download logged: the tries that follow it by themselves fail alike, and say it once */
+let logged: string | undefined;
+/** The person is told that the helper did not come (HelperUnavailable); why, and what a developer can do, goes to the server's log. */
+function unavailable(cause: unknown, hint = ""): HelperUnavailable {
+  const line = `Remote bundle download failed: ${cause instanceof Error ? cause.message : String(cause)}.${hint}`;
+  if (line !== logged) { logged = line; console.warn(line); }
+  return new HelperUnavailable(cause);
+}
+
+/** The bytes of a download as they come; a connection that breaks off is a helper that did not come, a disk that cannot take them is not. */
+async function* received(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try { yield* chunksOf(body); }
+  catch (error) { throw unavailable(error); }
+}
+
+async function fetchManifest(source: string, platform: string, signal: AbortSignal): Promise<BundleManifest> {
+  try {
+    const response = await fetch(source, { signal });
+    if (!response.ok) { await discard(response); throw new Error(`the manifest for ${platform} answered HTTP ${response.status}`); }
+    return await readCappedJson<BundleManifest>(response, REMOTE_LIMITS.bundleManifest);
+  } catch (error) {
+    if (signal.aborted || error instanceof RemoteResponseTooLarge) throw error;
+    throw unavailable(error, ` In a source checkout, run bun run build:remote ${platform}, or configure OVIS_BUNDLE_MANIFEST.`);
+  }
+}
+
 async function fileSha256(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of chunksOf(Bun.file(path).stream())) hash.update(chunk);
@@ -60,8 +87,8 @@ async function fileSha256(path: string): Promise<string> {
 
 /** The response body to <cache>/<sha>.tgz, checked on the way; a partial file never keeps the name. */
 async function download(url: string, sha256: string, cacheDir: string, report: (done: number, total: number | null) => void): Promise<void> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(30 * 60_000) });
-  if (!response.ok || !response.body) throw new Error(`Bundle download failed (${response.status})`);
+  const response = await fetch(url, { signal: AbortSignal.timeout(30 * 60_000) }).catch((error: unknown) => { throw unavailable(error); });
+  if (!response.ok || !response.body) { await discard(response); throw unavailable(new Error(`the bundle answered HTTP ${response.status}`)); }
   const length = Number(response.headers.get("content-length"));
   const total = Number.isFinite(length) && length > 0 ? length : null;
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
@@ -73,13 +100,14 @@ async function download(url: string, sha256: string, cacheDir: string, report: (
   const hash = createHash("sha256");
   let done = 0;
   try {
-    for await (const chunk of chunksOf(response.body)) {
+    for await (const chunk of received(response.body)) {
       hash.update(chunk); await sink.write(chunk); await sink.flush();
       done += chunk.length; report(done, total);
     }
     await sink.end();
     if (hash.digest("hex") !== sha256) throw new Error("Remote bundle checksum mismatch");
     await rename(part, join(cacheDir, `${sha256}.tgz`));
+    logged = undefined;
   } catch (error) {
     try { await sink.end(); } catch {}
     await rm(part, { force: true });
@@ -101,10 +129,7 @@ export async function bundleFile(platform: string, signal: AbortSignal, options:
   const source = await bundleManifestSource(platform, options);
   const https = source.startsWith("https://");
   const manifest: BundleManifest = https
-    ? await fetch(source, { signal }).then(async (r) => {
-      if (!r.ok) { await discard(r); throw new Error(`Remote bundle for ${platform} is unavailable (HTTP ${r.status}). On the web server, run bun run build:remote ${platform}, or configure OVIS_BUNDLE_MANIFEST.`); }
-      return readCappedJson<BundleManifest>(r, REMOTE_LIMITS.bundleManifest);
-    })
+    ? await fetchManifest(source, platform, signal)
     : JSON.parse(await readFile(source, { encoding: "utf8", signal }));
   if (manifest.version !== REMOTE_BUNDLE_VERSION) throw new Error("Remote bundle version mismatch");
   const asset = manifest.assets[platform];

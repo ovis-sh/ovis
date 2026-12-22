@@ -3,6 +3,7 @@ import { ApiError } from "@ovis/sdk/host";
 import { errorFrom, fetchSession } from "./api.ts";
 import { withChatReadDeadline } from "./chatReadDeadline.ts";
 import { setCurrentLanguage, translate } from "./i18n.ts";
+import { HELPER_LATER, HELPER_UNAVAILABLE } from "../../../host/services/machines/helper-retry.ts";
 import { HERDR_TOO_OLD, HOME_REFUSALS, homeUnsafe, toolMissing } from "../../../host/services/machines/machine-setup.ts";
 import { UNSUPPORTED_HOST } from "../../../host/services/machines/remote-host.ts";
 import { MIN_HERDR_VERSION } from "../../../host/herdr/version.ts";
@@ -135,6 +136,14 @@ describe("machineErrorText", () => {
       expect(shown).toBe(translate("ko", sentence));
       expect(shown).not.toBe(sentence);
       expect(machineErrorText(sentence, (key) => translate("en", key))).toBe(sentence);
+    }
+  });
+
+  it.each(["ko", "ja", "zh"] as const)("says in the UI language (%s) that a PC's helper could not be downloaded", (language) => {
+    for (const words of [HELPER_LATER, HELPER_UNAVAILABLE]) {
+      const shown = machineErrorText(words, (key, vars) => translate(language, key, vars));
+      expect(shown).toBe(translate(language, words));
+      expect(shown).not.toMatch(/helper|download/);
     }
   });
 

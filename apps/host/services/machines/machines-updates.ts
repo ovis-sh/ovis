@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { MachineSettings, PcUpdateAll, PcUpdateOffer, SetupJob } from "../../../../packages/protocol/machines.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
+import { updateCancelled, updatesUnasked } from "./helper-retry.ts";
 import { CHANGED_OFFER, MachineActionRequired } from "./machine-setup.ts";
 import { ADDRESS_PC_UPDATES, DEFAULT_SESSION_ONLY, HC_MACHINE_MANAGED, INSTALL_FROM_CARD, type JobState, NOT_BRIDGE_APPROVED, NOT_CONNECT_APPROVED, OWN_UPDATES_AT_ONCE, pastThisApp, PcUpdateRefused, type Runtime, TERMINAL } from "./machines-parts.ts";
 import type { MachineManager } from "./machines.ts";
@@ -123,7 +124,7 @@ export class MachineUpdates {
     const past = pastThisApp(runtime.machine.remote_ovis);
     if (past) throw new PcUpdateRefused(past);
     const revision = expectedRevision ?? runtime.remoteRevision;
-    return this.manager.setup({ ...runtime.machine.target!, machine_id: id, update_remote: true }, { auto: true, ...(revision ? { expectedRevision: revision } : {}) });
+    return this.manager.setup({ ...runtime.machine.target!, machine_id: id, update_remote: true }, { auto: true, ...(scheduled ? { scheduled } : {}), ...(revision ? { expectedRevision: revision } : {}) });
   }
   update(id: string, shown?: string): { job_id: string } {
     const runtime = this.manager.machines.get(id);
@@ -168,7 +169,7 @@ export class MachineUpdates {
     if (this.manager.updateQueued.delete(id)) { runtime.machine.updating = null; this.manager.emit(); return true; }
     const job = [...this.manager.jobs.values()].find((j) => j.runtime === runtime && j.update && !TERMINAL.has(j.public.phase));
     if (job) { this.manager.cancelJob(job.public.id, false, true); return true; }
-    if (this.manager.autoQueued.has(id)) { runtime.updateCancelled = true; return true; }
+    if (this.manager.autoQueued.has(id) || runtime.awaitsHelper) { updateCancelled(runtime); return true; }
     return false;
   }
   private startOwn(runtime: Runtime, shown?: string): string {
@@ -257,7 +258,7 @@ export class MachineUpdates {
     this.manager.autoQueued.add(id);
     this.manager.autoChain = this.manager.autoChain.then(async () => {
       const runtime = this.manager.machines.get(id);
-      if (this.manager.stopped || !runtime?.machine.enabled || runtime.machine.action_required !== "update_bridge" || runtime.updateCancelled || !this.manager.mayManageBridge(runtime) || !this.manager.preferences.auto_update_bridges) return;
+      if (this.manager.stopped || !runtime?.machine.enabled || runtime.machine.action_required !== "update_bridge" || !this.manager.mayManageBridge(runtime) || !updatesUnasked(runtime, this.manager.preferences.auto_update_bridges)) return;
       if ([...this.manager.jobs.values()].some((j) => j.public.machine_id === id && !["connected", "failed", "cancelled"].includes(j.public.phase))) return;
       const job = this.manager.updateBridge(id, true);
       await this.manager.jobs.get(job.id)?.finished;
