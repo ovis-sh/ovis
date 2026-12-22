@@ -65,7 +65,7 @@ const compact = (box: string): string => box.replace(/\s+/gu, "");
 export class ClaudeRedraw {
   /** An earlier look of this write met a redraw: to a later one, a missing box is no answer. */
   waited = false;
-  /** The old prompts on the screen before the paste, of a Claude that draws for a screen reader (claudeReaderPast). */
+  /** What stood above the empty prompt before the paste, of a Claude that draws for a screen reader (claudeReaderPast). */
   past: readonly string[] | undefined;
   private left = REDRAW_WAIT_MS;
   private bare = EMPTY_BOX;
