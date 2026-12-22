@@ -1,7 +1,8 @@
 /**
  * What a call does that lost its Ovis. Ovis restarts with every update and is away for some seconds, so a call that may
  * be repeated waits for it at the same address and is sent again; any other call fails at once. `RestartWait` decides:
- * it sends again only what `repeat` allows, only after the address answered as an Ovis, and only until the wait ends.
+ * it sends again only what `repeat` allows, and only after the address answered as an Ovis. It looks for the last time as
+ * the wait ends, not before: a call goes once more when that look finds an Ovis, so a short wait is of use too.
  *
  * This file imports nothing: formal/restart-wait.tla.ts drives the class.
  */
@@ -18,7 +19,7 @@ export interface RestartCall<T> {
   readonly repeat: boolean;
   /** Throws only what the caller's own side refused: nothing was sent, and no later try can go. */
   send(): Promise<Tried<T>>;
-  /** Whether an Ovis answers at the address again. Ends by itself. Throws as `send` does. */
+  /** Whether an Ovis answers at the address again. Ends by itself. Throws as `send` does, and when another program answers there. */
   back(): Promise<boolean>;
   /** Ends early once the call is stopped. */
   pause(ms: number): Promise<void>;
@@ -70,7 +71,7 @@ export class RestartWait {
         if ("answer" in tried) return tried;
         sent ||= !tried.lost.unsent;
       } catch {
-        // the caller's side refuses to go on: what is known of the call is still that it was lost
+        // the caller's side refuses to go on, or the address is another program's: what is known of the call is still that it was lost
         return { gaveUp: { error, sent, waited: false } };
       }
     }

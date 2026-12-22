@@ -652,8 +652,8 @@ afterward. A missing login or an unconfirmed conversation can require human atte
 ## When Ovis restarts under a call
 
 Ovis restarts with every update and is away for some seconds. A call that loses it waits for it at the same address, for
-up to 30 seconds, and is sent again once an Ovis answers there. It never tries another address or port. This holds for the
-SDK, `ovis sdk call` and `ovis mcp`.
+up to 30 seconds, and is sent again once an Ovis answers there. It never tries another address or port, and stops waiting
+when another program answers there. This holds for the SDK, `ovis sdk call` and `ovis mcp`.
 
 | Call | After a lost connection |
 | --- | --- |
@@ -675,8 +675,9 @@ const client = createOvisClient({ url, restartWaitMs: 10_000, onRestartWait: ({ 
 ```
 
 `restartWaitMs: 0` turns the wait off. An aborted `signal` ends it. A client with a `transport` of its own has no wait
-unless that transport has a `restart`. The desktop app's own `ovis` command does not wait: once the app closed or
-restarted, it says `desktop_listener_changed`.
+unless that transport has a `restart`. The desktop app's own `ovis` command does not wait. A request that was under way as
+the app closed or restarted fails at once with `unreachable` or `outcome_unknown`, and every later one with
+`desktop_listener_changed`, unsent.
 
 ## Hand a task to another agent
 

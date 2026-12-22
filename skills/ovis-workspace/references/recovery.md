@@ -39,7 +39,7 @@ loop of your own around a call.
 
 | `kind` or `code` | What to do |
 | --- | --- |
-| `unreachable` | The wait for a restart is over already. `ovis status` says whether this terminal's Ovis runs, and where. When it does not, tell the person: starting or restarting it is theirs. |
+| `unreachable` | The call has waited for a restart only if the message says for how long it was asked again. If not, do a read, which waits. If that fails too, `ovis status` says whether this terminal's Ovis runs, and where. When it does not, tell the person: starting or restarting it is theirs. |
 | `unauthorized`, `token_required` | This Ovis wants a token your environment does not hold. Tell the person. |
 | `forbidden` with `read_only` | Your connection may only watch. Report what you read. |
 | `conflict` with `layout_not_saved` | The split's shell started but its place was not saved. Run `terminals.list`, and do not split again. |

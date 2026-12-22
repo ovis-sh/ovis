@@ -6,7 +6,7 @@ import { ASKS_PATH } from "../protocol/ask.ts";
 import { TASK_PATH } from "../protocol/native-task.ts";
 
 type Answer = (path: string, body: Record<string, unknown>) => Response | Promise<Response>;
-const HEALTH = { ok: true, bridge_protocol: 1 };
+const health = () => Response.json({ ok: true, bridge_protocol: 1 });
 const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) await close(); });
 
@@ -15,12 +15,12 @@ function address() {
   const seen: { readonly path: string; readonly body: string }[] = [];
   let server: ReturnType<typeof Bun.serve> | undefined;
   let port = 0;
-  const up = (answer: Answer, health: unknown = HEALTH) => {
+  const up = (answer: Answer, look: () => Response = health) => {
     server = Bun.serve({
       port, hostname: "127.0.0.1",
       async fetch(request) {
         const path = new URL(request.url).pathname;
-        if (path === "/api/health") return Response.json(health);
+        if (path === "/api/health") return look();
         const body = await request.text();
         seen.push({ path, body });
         return answer(path, body === "" ? {} : JSON.parse(body) as Record<string, unknown>);
@@ -181,22 +181,38 @@ it("stops the wait with its caller", async () => {
   expect(ovis.seen.map(({ path }) => path)).toEqual([TASK_PATH, ASKS_PATH]);
 });
 
-it("sends nothing to a program that is no Ovis and took the port", async () => {
+it.each([
+  ["another server's JSON", () => Response.json({ ok: true })],
+  ["a web page", () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } })],
+])("stops the wait when another program took the port, and sends it nothing (%s)", async (_name, look) => {
   const ovis = address();
   ovis.up(ovis.takeAndDie());
-  const { client, waiting } = clientOf(ovis.url(), { restartWaitMs: 700 });
+  const { client, waiting } = clientOf(ovis.url());
   const task = caught(client.tasks.start(START));
   await waiting;
-  ovis.up(() => Response.json({ id: "someone else's" }), { ok: true });
-  expect(await task).toMatchObject({ kind: "outcome_unknown" });
+  ovis.up(() => Response.json({ id: "someone else's" }), look);
+  // well before the 30 s of the wait: the test itself has 5
+  expect((await task).message).toBe(`The outcome of tasks.start is not known: Ovis at ${ovis.url()} went away before it answered. tasks.list shows the task if it was started.`);
   expect(ovis.seen.length).toBe(1);
+});
+
+it("looks once more as the wait ends, so that a wait shorter than the first pause is one too", async () => {
+  const ovis = address();
+  ovis.up(() => Response.json({}));
+  await ovis.down();
+  const { client, waiting } = clientOf(ovis.url(), { restartWaitMs: 100 });
+  const read = client.tasks.list();
+  await waiting;
+  ovis.up(() => Response.json({ tasks: [] }));
+  expect(await read).toEqual([]);
 });
 
 it("waits behind a proxy that says nothing listens there, and never on a refusal Ovis wrote", async () => {
   const front = address();
   let away = true;
   front.up((path) => away ? new Response("", { status: 502 }) : path.endsWith("/asks")
-    ? Response.json({ error: { code: "ask_unavailable", message: "no" } }, { status: 503 }) : Response.json({ tasks: [] }));
+    ? Response.json({ error: { code: "ask_unavailable", message: "no" } }, { status: 503 }) : Response.json({ tasks: [] }),
+  () => away ? new Response("<h1>502 Bad Gateway</h1>", { status: 502 }) : health());
   const { client, waits, waiting } = clientOf(front.url());
   const read = client.tasks.list();
   await waiting;

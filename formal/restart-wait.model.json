@@ -26,6 +26,12 @@
       "breaks": "whatIsToldIsTrue"
     },
     {
+      "name": "the-last-look-is-not-used",
+      "before": "if (!await call.back()) continue;",
+      "after": "if (!await call.back()) continue;\n        if (this.now() >= end) return { gaveUp: { error, sent, waited: true } };",
+      "breaks": "whatIsToldIsTrue"
+    },
+    {
       "name": "the-last-pause-outlasts-the-wait",
       "before": "call.pause(Math.min(pause, left))",
       "after": "call.pause(pause)",

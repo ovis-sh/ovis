@@ -471,11 +471,12 @@ export async function transportRead<T>(
         return false;
       }
       const health = await response.json() as { ok?: unknown; bridge_protocol?: unknown } | null;
-      return health?.ok === true && Number.isInteger(health.bridge_protocol);
+      if (health?.ok === true && Number.isInteger(health.bridge_protocol)) return true;
     } catch (error) {
       if (error instanceof OvisError && !awayAtAddress(error)) throw error;
-      return false;
+      if (!(error instanceof SyntaxError)) return false;
     }
+    throw new Error("Another program answers at the address.");
   };
   const pause = (ms: number) => new Promise<void>((resolve) => {
     const done = () => {

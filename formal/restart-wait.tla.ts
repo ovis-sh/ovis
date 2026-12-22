@@ -10,14 +10,16 @@
  * - `nothingHappensTwice`: a write is done at most once, and one without a kept key is sent at most once.
  * - `whatIsToldIsTrue`, judged as each call ends: an answered write was done once; a write that is told to be unsent was
  *   not done; a call gives up on an Ovis only at the end of the wait, unless it may not be repeated, its caller stopped it,
- *   or the caller's side refused; a stopped call is not sent again; and while calls wait, that is said once.
+ *   or the caller's side refused; it never gives up on an Ovis that its last look found; a stopped call is not sent again;
+ *   and while calls wait, that is said once.
  * - `everyWaitEnds`: once the wait is over and nothing is under way, no call is left.
  *
  * Bounds: a wait of 2 pauses; 1 call that is a read, a write with a kept key or a write without one, with 2 outages, a
  * caller that stops it and a side that refuses; or such a write with a kept key or a read, and a read beside it, with 1
  * outage. With `--full` the call beside it is of any kind, and one of them is stopped. Left out: what the host promises of each key
  * (`apps/host/core/restart-keys.contract.test.ts`), which call is of which kind (`packages/sdk/calls.ts`), how a lost
- * request is told from a refusal (`packages/sdk/restart.test.ts`), and another Ovis that takes the same address.
+ * request is told from a refusal (`packages/sdk/restart.test.ts`), and another Ovis that takes the same address. Another
+ * program that takes it ends a wait as the caller's own side does (`callerSideShuts`).
  *
  * Traceability: `packages/sdk/restart.ts`, `packages/sdk/transport.ts`
  */
@@ -25,7 +27,7 @@ import { RestartWait, type GaveUp, type Tried } from "../packages/sdk/restart.ts
 import { FULL } from "./bounds.ts";
 
 type Kind = "read" | "keyed" | "never";
-interface Call { readonly id: number; readonly kind: Kind; sent: number; done: number; stopped: boolean; began: number | null; waits: boolean; over: boolean }
+interface Call { readonly id: number; readonly kind: Kind; sent: number; done: number; stopped: boolean; began: number | null; waits: boolean; found: boolean; over: boolean }
 interface Request { readonly call: Call; readonly answer: (tried: Tried<"ok">) => void; readonly refuse: () => void; taken: boolean }
 interface Pause { readonly until: number; readonly call: Call; readonly end: () => void }
 
@@ -63,6 +65,7 @@ function over(call: Call, ended: { readonly answer: "ok" } | { readonly gaveUp: 
   const { sent, waited } = ended.gaveUp;
   if (!sent && call.done > 0) violation ??= "a write that was done is told to be unsent";
   if (sent && call.sent === 0) violation ??= "a call that never left is told to be sent";
+  if (waited && call.found) violation ??= "a call gave up on an Ovis that it had found";
   if (waited && (call.began === null || now - call.began < WAIT_MS)) violation ??= "a call gave up before the wait ended";
   if (!waited && call.kind !== "never" && !call.stopped && !shut) violation ??= "a call that may be repeated gave up at once";
 }
@@ -71,11 +74,12 @@ function over(call: Call, ended: { readonly answer: "ok" } | { readonly gaveUp: 
 export const callBegins = (kind: Kind): void => {
   const [first] = calls;
   if (calls.length >= 2 || (first && ((first.over && up) || outages > 1 || shut || first.stopped || (!FULL && (kind !== "read" || first.kind === "never"))))) return;
-  const call: Call = { id: calls.length + 1, kind, sent: 0, done: 0, stopped: false, began: null, waits: false, over: false };
+  const call: Call = { id: calls.length + 1, kind, sent: 0, done: 0, stopped: false, began: null, waits: false, found: false, over: false };
   calls.push(call);
   void wait.through<"ok">({
     repeat: kind !== "never",
     send: () => new Promise<Tried<"ok">>((answer, reject) => {
+      call.found = false;
       if (shut) { reject(new Error("refused here")); return; }
       if (call.stopped) violation ??= "a stopped call was sent";
       if (!up) {
@@ -132,8 +136,9 @@ export const ovisReturns = (): void => { up ||= calls.length === 0 || calls.some
 export const lookAnswered = (): void => {
   const look = looks.shift();
   if (!look) return;
-  if (shut) look.refuse();
-  else look.answer(up);
+  if (shut) { look.refuse(); return; }
+  look.call.found = up;
+  look.answer(up);
 };
 
 /** Time passes to the end of the next pause. */
