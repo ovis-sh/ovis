@@ -223,15 +223,17 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs([], 4)).toEqual({
       suites: ["composer", "pending"],
       tsModels: ALL_TLA_TS_MODEL_NAMES,
+      full: true,
       engine: "tla-ts",
       workers: 4,
       configFilter: null,
       help: false,
     });
-    expect(ALL_TLA_TS_MODEL_NAMES.filter((name) => !FAST_TLA_TS_MODEL_NAMES.includes(name))).toEqual(["status-collector", "hc-connection"]);
+    expect(ALL_TLA_TS_MODEL_NAMES.filter((name) => !FAST_TLA_TS_MODEL_NAMES.includes(name))).toEqual(["relay-resume-table", "relay-resume-adapter", "status-collector", "hc-connection"]);
     expect(parseCliArgs(["--fast"], 4)).toEqual({
       suites: ["composer"],
       tsModels: FAST_TLA_TS_MODEL_NAMES,
+      full: false,
       engine: "tla-ts",
       workers: 4,
       configFilter: null,
@@ -240,6 +242,7 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs(["--full"], 4)).toEqual({
       suites: ["composer", "pending"],
       tsModels: ALL_TLA_TS_MODEL_NAMES,
+      full: true,
       engine: "tla-ts",
       workers: 4,
       configFilter: null,
@@ -248,6 +251,7 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs(["ts"], 4)).toEqual({
       suites: [],
       tsModels: ALL_TLA_TS_MODEL_NAMES,
+      full: false,
       engine: "tla-ts",
       workers: 4,
       configFilter: null,
@@ -256,6 +260,7 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs(["typing-lease", "relay-resume-policy"], 4)).toEqual({
       suites: [],
       tsModels: ["typing-lease", "relay-resume-policy"],
+      full: false,
       engine: "tla-ts",
       workers: 4,
       configFilter: null,
@@ -264,6 +269,7 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs(["composer", "--workers", "2", "--engine", "tlc", "--config", "broken-lease.cfg"], 4)).toEqual({
       suites: ["composer"],
       tsModels: [],
+      full: false,
       engine: "tlc",
       workers: 2,
       configFilter: "broken-lease.cfg",
@@ -272,11 +278,13 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs(["--engine", "tlc"], 4)).toEqual({
       suites: ["composer", "pending"],
       tsModels: [],
+      full: true,
       engine: "tlc",
       workers: 4,
       configFilter: null,
       help: false,
     });
+    expect(parseCliArgs(["card-waits", "--full"], 4)).toMatchObject({ suites: [], tsModels: ["card-waits"], full: true });
     expect(() => parseCliArgs(["--engine", "tlc", "ts"], 4)).toThrow(/checks \.tla specs only/);
     expect(() => parseCliArgs(["--engine", "bad"], 4)).toThrow(/--engine must be/);
     expect(() => parseCliArgs(["--workers", "0"], 4)).toThrow(/--workers must be/);
