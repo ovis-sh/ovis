@@ -48,7 +48,7 @@ export function PanelFiles({ files, find, current, held, onOpenFile }: PanelFile
             if (first) onOpenFile(first.id, true);
           }} />
       </div>
-      {files.documentsOnly && <button type="button" className="btn self-start flex-none ms-[var(--space-2)] mb-[var(--space-1)] h-[var(--pointer-target)] min-h-0 px-[var(--space-2)] gap-[var(--space-1)] text-xs whitespace-nowrap [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] pointer-coarse:h-[var(--touch-target)]" aria-pressed="true" onClick={files.toggleDocuments}>{t("Documents only")}<X aria-hidden="true" /></button>}
+      {files.documentsOnly && <button type="button" className="btn self-start flex-none ms-[var(--space-2)] mb-[var(--space-1)] h-[var(--pointer-target)] min-h-0 px-[var(--space-2)] gap-[var(--space-1)] text-xs whitespace-nowrap [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] pointer-coarse:h-[var(--touch-target)]" aria-pressed="true" onClick={() => { files.toggleDocuments(); find.current?.focus({ preventScroll: true }); }}>{t("Documents only")}<X aria-hidden="true" /></button>}
       {naming?.why && <p className="flex-none m-0 px-[var(--space-3)] py-[var(--space-1)] text-status-blocked text-xs" role="alert">{naming.why}</p>}
       <FileTree rows={files.rows} label={t("Files in {name}", { name })} busy={files.busy} current={current} held={held} active={files.active} treeRef={tree}
         onActive={(row) => files.setActive(row.id)} onTurn={(row) => files.turn(row.id, row.open)} onPress={(row, keyed) => onOpenFile(row.id, keyed)}

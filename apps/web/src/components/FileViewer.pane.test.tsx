@@ -124,7 +124,7 @@ describe("the file viewer as a tab of a pane's document panel", () => {
     expect(gone()!.getAttribute("role")).toBe("alert");
     expect(gone()!.dataset["failure"]).toBe("missing");
     expect(gone()!.querySelector(".file-viewer-gone-path")!.textContent).toBe("/w/docs/guide.md");
-    expect(page.container.querySelector(".file-viewer-toolbar")).toBeNull();
+    expect([...page.container.querySelectorAll(".file-viewer-toolbar button")].map((button) => button.getAttribute("aria-label"))).toEqual(["More"]);
 
     refusedWith = null;
     await act(async () => { gone()!.querySelector("button")!.click(); });

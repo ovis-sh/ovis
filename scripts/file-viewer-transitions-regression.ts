@@ -595,6 +595,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     { name: "file → web → file", steps: ["file", "web", "file"], open: "none", tabs: ["notes.txt", REPORT], backs: ["previous"] },
     { name: "file → narrow → wide", steps: ["file", "narrow", "wide"], open: "none", tabs: ["notes.txt"], backs: ["previous"] },
     { name: "file → narrow → file popup → wide", steps: ["file", "narrow", "file", "wide"], open: "file", tabs: ["notes.txt"], backs: ["none", "previous"] },
+    { name: "file → narrow → file popup → wide, Back → Forward", steps: ["file", "narrow", "file", "wide"], open: "file", tabs: ["notes.txt"], backs: ["none"], forwards: ["file"] },
     { name: "narrow web popup → wide", steps: ["narrow", "web", "wide"], open: "web", backs: ["none", "previous"] },
     { name: "narrow web popup → wide, Back → Forward", steps: ["narrow", "web", "wide"], open: "web", backs: ["none"], forwards: ["web"] },
     { name: "file popup", fileOpen: "popup", steps: ["file"], open: "file", backs: ["none", "previous"] },

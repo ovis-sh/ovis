@@ -263,6 +263,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   // the same file under the PC's full path, or at another line, keeps the text typed into it in view
   useEffect(() => {
     if (hasDraft(machineId, target.path)) return;
+    editAsked.current = false;
     setEditing(false);
     setEditChanged(false);
   }, [path]);
@@ -384,6 +385,8 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   }, []);
   // what a tab's menu opened takes the keyboard itself (the editor, the outline as a drawer), and the menu's button does not get it back
   const menuLeft = useRef(false);
+  // an editor that comes back by itself with unsaved text leaves the keyboard where it is
+  const editAsked = useRef(false);
   const moveInMore = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')];
     if (items.length === 0) return;
@@ -625,8 +628,8 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
         return urlSrc === null ? <p className={noteClass}>{t("Opening…")}</p>
           : <PdfView key={`${info.path}:${info.modified}:${info.size}`} src={urlSrc} title={info.name} />;
       case "text":
-        if (editing && paneId !== null) return <TextFileEditor path={info.path} paneId={paneId} name={info.name} docked={pane} onChanged={setEditChanged}
-          onDone={(saved) => { setEditing(false); setEditChanged(false); if (saved) setSaves((count) => count + 1); }} />;
+        if (editing && paneId !== null) return <TextFileEditor path={info.path} paneId={paneId} name={info.name} docked={pane} takesKeyboard={editAsked.current} onChanged={setEditChanged}
+          onDone={(saved) => { editAsked.current = false; setEditing(false); setEditChanged(false); if (saved) setSaves((count) => count + 1); }} />;
         if (htmlPage && !source) return <>
           {!pane && modes}
           {/* The line stays in the document while the scripts run, clipped and without words: a status line that
@@ -696,7 +699,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const newTabHref = relay ? previewUrl : htmlPage && !source ? pageUrl : markdown ? previewUrl : url;
   const newTabSrc = useResourceUrl(newTabHref);
   const rawSrc = relay ? readerHref(machineId, `${shownPath}#L1`) : urlSrc;
-  const editButton = canEdit && !editing;
+  const editButton = canEdit && !editing && error === null;
+  // a tab whose file could not be found has nothing to open or save, and its menu keeps what is about the tab
+  const found = !pane || error === null || info !== null;
   // a tab's bar keeps Copy and one menu; a popup and the reader have room for each action and put them in More on a narrow screen
   const wideActions = !pane && <>
     {!page && onShowBeside && <button type="button" className={actionClass} aria-label={t("Show beside the pane")} title={t("Show beside the pane")} onClick={onShowBeside}><PanelRight aria-hidden="true" /></button>}
@@ -743,24 +748,24 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
               aria-label={t("More")}
             >
               <p className="file-viewer-more-path m-0 py-[var(--space-1)] px-[var(--space-3)] border-b border-border-hairline text-text-dim font-mono text-meta [overflow-wrap:anywhere] whitespace-normal select-text" title={locationTitle}><span dir="ltr">{locationTitle}</span></p>
-              {pane && editButton && <Menu.Item render={renderMenuButton} nativeButton className={moreItemClass} onClick={() => { menuLeft.current = true; setEditing(true); }}><Pencil aria-hidden="true" />{t("Edit file")}</Menu.Item>}
+              {pane && editButton && <Menu.Item render={renderMenuButton} nativeButton className={moreItemClass} onClick={() => { menuLeft.current = true; editAsked.current = true; setEditing(true); }}><Pencil aria-hidden="true" />{t("Edit file")}</Menu.Item>}
               {pane && outlined && <Menu.CheckboxItem render={renderMenuButton} nativeButton closeOnClick checked={outlineShown} className={moreItemClass} onCheckedChange={(next) => { menuLeft.current = next && !outlineColumn; setOutlineChoice(next); }}>
                 <TableOfContents aria-hidden="true" />{t("Outline")}<Menu.CheckboxItemIndicator className="ms-auto inline-flex"><Check aria-hidden="true" /></Menu.CheckboxItemIndicator>
               </Menu.CheckboxItem>}
               {onReload && <Menu.Item render={renderMenuButton} nativeButton className={moreItemClass} onClick={onReload}><RotateCw aria-hidden="true" />{t("Reload file")}</Menu.Item>}
-              {pane && <UiMenuSeparator />}
-              {!page && !appWindow && (
+              {pane && found && <UiMenuSeparator />}
+              {found && !page && !appWindow && (
                 <Menu.Item nativeButton={false} render={<ExternalLink kind="ovis" referrer href={newTabSrc ?? undefined} />} className={moreItemClass}>
                   <ExternalLinkIcon aria-hidden="true" />{t("Open in a new tab")}
                 </Menu.Item>
               )}
-              {(page || markdown) && !appWindow && (
+              {found && (page || markdown) && !appWindow && (
                 <Menu.Item nativeButton={false} render={<ExternalLink kind="ovis" referrer href={rawSrc ?? undefined} />} className={moreItemClass}>
                   <Code aria-hidden="true" />{t("Open raw file")}
                 </Menu.Item>
               )}
-              {!page && appWindow && <CopyLinkButton href={newTabHref} menuItem className={moreItemClass} onDone={() => setMoreOpen(false)} />}
-              {savedHere ? (
+              {found && !page && appWindow && <CopyLinkButton href={newTabHref} menuItem className={moreItemClass} onDone={() => setMoreOpen(false)} />}
+              {!found ? null : savedHere ? (
                 <Menu.Item render={renderMenuButton} nativeButton disabled={info === null || saveWaits} className={moreItemClass} onClick={saveHere}>
                   <Download aria-hidden="true" />{t("Download")}
                 </Menu.Item>
@@ -793,14 +798,14 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       </div>
       {closeButton}
     </header>;
-  const toolbar = pane && directory === null && error === null && <div className="file-viewer-toolbar flex-none flex items-center gap-[var(--space-3)] min-h-[calc(var(--control-h)-var(--space-1))] pr-[var(--space-2)] pl-[var(--space-3)] py-0 border-b border-border-hairline bg-panel flex-wrap justify-end gap-y-[var(--space-1)] [@container_file-panel_(max-width:360px)]:gap-x-[var(--space-1)]">
+  const toolbar = pane && directory === null && <div className="file-viewer-toolbar flex-none flex items-center gap-[var(--space-3)] min-h-[calc(var(--control-h)-var(--space-1))] pr-[var(--space-2)] pl-[var(--space-3)] py-0 border-b border-border-hairline bg-panel flex-wrap justify-end gap-y-[var(--space-1)] [@container_file-panel_(max-width:360px)]:gap-x-[var(--space-1)]">
     {meta}
-    {textFile && previewable && !editing && <div className={segmentedClasses("file-viewer-modes flex-none self-center m-0", { surface: "elevated", shadow: "thumb", size: "toolbar" })} role="group" aria-label={t("Show the Markdown file as")}>
+    {error === null && textFile && previewable && !editing && <div className={segmentedClasses("file-viewer-modes flex-none self-center m-0", { surface: "elevated", shadow: "thumb", size: "toolbar" })} role="group" aria-label={t("Show the Markdown file as")}>
       <button type="button" aria-pressed={mode === "preview"} onClick={() => setChosen({ path, mode: "preview" })}>{t("Preview")}</button>
       <button type="button" aria-pressed={mode === "code"} onClick={() => setChosen({ path, mode: "code" })}>{t("Source")}</button>
     </div>}
-    {pageScripts && <button type="button" className={actionClass} aria-label={t("Stop scripts")} title={t("Stop scripts")} onClick={() => runScripts(false)}><CircleStop aria-hidden="true" /></button>}
-    {htmlPage && !editing && modes}
+    {error === null && pageScripts && <button type="button" className={actionClass} aria-label={t("Stop scripts")} title={t("Stop scripts")} onClick={() => runScripts(false)}><CircleStop aria-hidden="true" /></button>}
+    {error === null && htmlPage && !editing && modes}
     <div className="file-viewer-actions flex items-center flex-none gap-[var(--space-1)]">{fileActions}</div>
   </div>;
   const bodyClass = cn(

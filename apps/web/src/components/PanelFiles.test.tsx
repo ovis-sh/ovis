@@ -237,6 +237,7 @@ describe("the files of a pane in its document panel", () => {
     await act(async () => { chip()!.click(); });
     await flush(() => drawn().includes("LICENSE"));
     expect(chip()).toBeUndefined();
+    expect(page.window.document.activeElement as unknown).toBe(find());
   });
 
   it("is walked with the keys alone", async () => {
@@ -347,6 +348,30 @@ describe("the files of a pane in its document panel", () => {
     expect(page.window.document.activeElement?.getAttribute("role")).toBe("tab");
   });
 
+  it("gives the keyboard back to the pane after a press on the document's text, once the press ended", async () => {
+    await show();
+    await press("README.md");
+    const canvas = page.container.querySelector<HTMLElement>(".doc-panel")!.parentElement!;
+    canvas.classList.add("pane-canvas");
+    const frame = canvas.appendChild(page.window.document.createElement("div") as unknown as HTMLElement);
+    frame.innerHTML = '<textarea class="xterm-helper-textarea"></textarea>';
+    frame.className = "pane-frame";
+    frame.dataset["layoutPane"] = P1.pane_id;
+    await act(async () => { panelLists.show("local", P1, "files"); });
+    const now = () => page.window.document.activeElement as unknown;
+    expect(now()).toBe(find());
+    const pointer = (type: string) => act(async () => { page.container.querySelector(".doc-panel-content")!.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true }) as unknown as Event); });
+    const frameDrawn = () => act(async () => { await new Promise((done) => page.window.requestAnimationFrame(() => done(undefined))); });
+    await pointer("pointerdown");
+    (page.window.document.activeElement as unknown as HTMLElement).blur();
+    await frameDrawn();
+    expect(now()).toBe(page.window.document.body);
+    await pointer("pointerup");
+    await frameDrawn();
+    expect(now()).toBe(frame.querySelector("textarea"));
+    frame.remove();
+  });
+
   it("goes with a press on the file already in front, with a press elsewhere and with Escape, and stays for its own menu", async () => {
     const openNow = () => panelLists.of("local", P1) !== null;
     const pointer = (target: EventTarget) => act(async () => { target.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, cancelable: true }) as unknown as Event); });
@@ -369,6 +394,17 @@ describe("the files of a pane in its document panel", () => {
     await act(async () => { options()[0]!.click(); });
     await pointer(page.container.querySelector(".doc-panel-content")!);
     expect(openNow()).toBe(false);
+    // the header's button shuts the list of the selected pane itself, and this one is another pane's
+    const files = page.window.document.createElement("button");
+    page.window.document.body.append(files);
+    files.className = "header-files-button";
+    for (const [pressedIn, stays] of [["true", true], ["false", false]] as const) {
+      await again();
+      files.setAttribute("aria-pressed", pressedIn);
+      await pointer(files as unknown as EventTarget);
+      expect(openNow()).toBe(stays);
+    }
+    files.remove();
     await again();
     await key(find(), "Escape");
     expect(openNow()).toBe(false);

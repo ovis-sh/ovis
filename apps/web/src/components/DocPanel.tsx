@@ -185,14 +185,14 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
   const active = tabs.find((tab) => tab.id === front) ?? tabs[0];
 
   /** The keyboard goes back to the pane when the part of the panel that held it closes, never to the page; to the tab in front where `keyed` asks for the document. */
-  const closing = (close: () => void, keyed = false): void => {
+  const closing = (close: () => void, keyed = false, after = (settle: () => void): void => { requestAnimationFrame(settle); }): void => {
     const frame = head.current?.closest(".doc-panel");
     const canvas = frame?.closest(".pane-canvas");
     // a menu of the panel is drawn elsewhere, and what it closes takes the menu's own button along
     const held = frame?.contains(document.activeElement) === true || document.activeElement?.closest("[role=menu]") != null;
     close();
     if (!held) return;
-    requestAnimationFrame(() => {
+    after(() => {
       const now = document.activeElement;
       // a part of the panel that was only hidden may hold the focus still
       const left = now === null || now === document.body || (now instanceof HTMLElement && frame?.contains(now) === true && (now.offsetParent === null || now.closest("[inert], [hidden]") !== null));
@@ -227,10 +227,15 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
     inList.current = false;
     const shut = (): void => panelLists.show(machineId, pane, null);
     const onPress = (event: PointerEvent): void => {
-      // React tells of a press in the list's own menu too, which is drawn elsewhere; the header's button shuts the list itself
-      const own = inList.current || (event.target instanceof Element && event.target.closest(".header-files-button") !== null);
+      // React tells of a press in the list's own menu too, which is drawn elsewhere; the header's button shuts the list
+      // itself, and is pressed in for the selected pane's alone
+      const at = event.target instanceof Element ? event.target : null;
+      const own = inList.current || at?.closest('.header-files-button[aria-pressed="true"]') != null;
       inList.current = false;
-      if (!own) shut();
+      if (own) return;
+      if (at === null || head.current?.closest(".doc-panel")?.contains(at) !== true) return shut();
+      // the document's text takes no keyboard: the pane has it back once the press ended, and what it selected stays
+      closing(shut, false, (settle) => document.addEventListener("pointerup", () => requestAnimationFrame(() => { if (window.getSelection()?.isCollapsed !== false) settle(); }), { once: true }));
     };
     // a press in a page or a PDF is told to its frame alone
     const onLeave = (): void => { if (document.activeElement instanceof HTMLIFrameElement) shut(); };

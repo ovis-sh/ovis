@@ -16,7 +16,6 @@ import { join } from "node:path";
 import type { Locator, Page, WebSocketRoute } from "playwright-core";
 import { herdrRpc, paneSplit } from "../apps/host/herdr/client.ts";
 import { waitUntil } from "./browser-page.ts";
-import { closeDocuments } from "./doc-panel.ts";
 import { runMoreItem } from "./header-more.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 
@@ -330,7 +329,9 @@ await withLiveBrowser({
     await page.waitForFunction(({ id, was }) => (document.querySelector(`[data-doc-panel="${id}"] [role="tablist"]`)?.scrollLeft ?? was) < was, { id: pane, was: fit.at });
     await panel(page).getByRole("tab").first().click();
     assert.equal(await frontTab(page), "a-rather-long-name-1.md");
-    await closeDocuments(panel(page));
+    // the file is not there: its tab keeps the menu
+    await fromMenu(page, "Close all");
+    await panel(page).waitFor({ state: "detached" });
     console.log("PASS a panel too narrow for its tabs scrolls them with the wheel and keeps the one in front in view, and More holds the file's actions");
   });
 

@@ -147,6 +147,18 @@ describe("a pane's document panel", () => {
     expect(docPanels.of("local", P1)).toBeNull();
   });
 
+  it("keeps Reload file and Close all, and nothing to open or save, in the menu of a file that is gone", async () => {
+    gone.add("a.md");
+    await open("docs/a.md");
+    await draw();
+    await flush(() => page.container.querySelector(".file-viewer-gone") !== null);
+    await act(async () => { page.one<HTMLButtonElement>('button[aria-label="More"]').click(); });
+    await flush(() => options().length > 0);
+    expect(options().map((item) => item.textContent)).toEqual(["Reload file", "Close all"]);
+    await act(async () => { options()[1]!.click(); });
+    expect(docPanels.of("local", P1)).toBeNull();
+  });
+
   it("reads a tab's file when it first comes to the front, once, and keeps it while another tab is in front", async () => {
     await open("docs/a.md");
     await open("docs/b.md");
@@ -176,6 +188,7 @@ describe("a pane's document panel", () => {
       if (name.endsWith(".html")) await act(async () => { word("Source")!.click(); });
       await choose("Edit file");
       await flush(() => field() !== null);
+      expect(page.window.document.activeElement as unknown).toBe(field());
       await act(async () => {
         Object.getOwnPropertyDescriptor(page.window.HTMLTextAreaElement.prototype, "value")!.set!.call(field(), text);
         field()!.dispatchEvent(new page.window.Event("input", { bubbles: true }) as unknown as Event);
