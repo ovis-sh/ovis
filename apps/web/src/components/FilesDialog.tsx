@@ -24,6 +24,8 @@ export interface FilesDialogProps {
   paneId: string;
   /** the tab it opens on */
   first?: FilesTab;
+  /** counts the times `first` was asked for: one more shows that tab again, whatever was picked since */
+  asked?: number;
   viewing: boolean;
   onOpenFile: (path: string) => void;
   onOpenDiff: (comparison: RepoComparison, file: RepoDiffFile) => void;
@@ -41,7 +43,7 @@ export interface FilesDialogProps {
 
 type Tab = "browse" | "changes" | "pr" | "docs";
 
-export function FilesDialog({ start, paneId, first = "browse", viewing, onOpenFile, onOpenDiff, onBrowseFolders, onReopenPanel, onClose, docked = false, panelStart, covered = false, machineName, phoneBackOwned = false, pullRequestTab = true }: FilesDialogProps) {
+export function FilesDialog({ start, paneId, first = "browse", asked = 0, viewing, onOpenFile, onOpenDiff, onBrowseFolders, onReopenPanel, onClose, docked = false, panelStart, covered = false, machineName, phoneBackOwned = false, pullRequestTab = true }: FilesDialogProps) {
   const t = useT();
   const machineId = useMachineId();
   const phone = useMediaQuery("(max-width: 480px)");
@@ -79,6 +81,8 @@ export function FilesDialog({ start, paneId, first = "browse", viewing, onOpenFi
     if (next === "pr") setPrVisited(true);
     if (next === "docs") setDocsVisited(true);
   };
+  const [answered, setAnswered] = useState(asked);
+  if (answered !== asked) { setAnswered(asked); show(first); }
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ browse: null, changes: null, pr: null, docs: null });
   const tabs: readonly { id: Tab; label: string }[] = [
     { id: "browse", label: t("Browse") },

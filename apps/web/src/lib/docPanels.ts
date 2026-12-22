@@ -16,7 +16,7 @@
 import { browserPanelUrl } from "../../../../packages/protocol/browser-panel.ts";
 import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, RepoBranchComparison, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
-import { hasDiffNote } from "./diffNoteDrafts.ts";
+import { carryDiffNotes, hasDiffNote } from "./diffNoteDrafts.ts";
 import { hasDraft } from "./fileDrafts.ts";
 import { fileLineTarget } from "./filePaths.ts";
 import { PANE_DOCS_PREFIX, paneLifetimes, paneStateKey } from "./paneLifetime.ts";
@@ -286,6 +286,8 @@ export class DocPanels {
   private readonly outsiders = new Set<(left: readonly LeftDocument[]) => void>();
   /** the tabs of the pages opened in this window (`open`) that the server was not yet heard to keep (`kept`) */
   private readonly wanted = new Set<string>();
+  /** the panels another window took away that held text typed in this one (`miss`), by the key each stood under */
+  private readonly missed = new Map<string, DocPanel>();
   private version = 0;
 
   constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID(), unsaved = unsavedText }: DocPanelsOptions = {}) {
@@ -319,7 +321,7 @@ export class DocPanels {
    */
   outside = (write?: OutsideWrite): void => {
     this.invalidate();
-    if (write !== undefined) this.restore(write);
+    if (write !== undefined) { this.restore(write); this.miss(write); }
     const left = write === undefined ? [] : this.leftBy(write);
     for (const listener of [...this.outsiders]) listener(left);
   };
@@ -329,11 +331,26 @@ export class DocPanels {
     if (owner === null || was.state !== "ok" || now.state !== "ok") return;
     // only a write that brought a tab made room for it; one that took a tab away alone is a person's close
     if (now.panel.tabs.every((tab) => was.panel.tabs.some((held) => held.id === tab.id))) return;
-    const tabs = [...now.panel.tabs];
+    // that window may have written again since: the tab goes back into what stands there now
+    const here = this.load(owner.machineId, owner.paneId);
+    if (here.state !== "ok") return;
+    const tabs = [...here.panel.tabs];
     was.panel.tabs.forEach((tab, at) => {
-      if (!tabs.some((held) => sameDocument(held.doc, tab.doc)) && this.unsaved(owner.machineId, owner.paneId, tab.doc)) tabs.splice(at, 0, tab);
+      if (![...now.panel.tabs, ...tabs].some((held) => sameDocument(held.doc, tab.doc)) && this.unsaved(owner.machineId, owner.paneId, tab.doc)) tabs.splice(at, 0, tab);
     });
-    if (tabs.length > now.panel.tabs.length) this.store(owner.machineId, owner.paneId, { ...now.panel, tabs });
+    if (tabs.length > here.panel.tabs.length) this.store(owner.machineId, owner.paneId, { ...here.panel, tabs });
+  }
+
+  /**
+   * Another window took a panel away, maybe because its pane closed and its documents went beside another. That window
+   * knows nothing of the text typed on them in this one: the next roster without the pane says where it goes (`observe`).
+   */
+  private miss({ key, before, after }: OutsideWrite): void {
+    const owner = paneStateKey(key), was = parseDocPanel(before);
+    if (owner === null || was.state !== "ok" || parseDocPanel(after).state !== "none") return;
+    if (!was.panel.tabs.some((tab) => this.unsaved(owner.machineId, owner.paneId, tab.doc))) return;
+    this.missed.set(this.key(owner.machineId, owner.paneId), was.panel);
+    this.hold(owner.machineId, owner.paneId);
   }
 
   private leftBy({ key, before, after }: OutsideWrite): LeftDocument[] {
@@ -358,7 +375,11 @@ export class DocPanels {
   invalidate = (machineId?: string): void => {
     const read = this.cache.size;
     if (machineId === undefined) this.cache.clear();
-    else for (const key of [...this.cache.keys()]) if (paneStateKey(key)?.machineId === machineId) this.cache.delete(key);
+    else {
+      for (const key of [...this.cache.keys()]) if (paneStateKey(key)?.machineId === machineId) this.cache.delete(key);
+      // another herdr gives the same IDs to other panes
+      for (const key of [...this.missed.keys()]) if (paneStateKey(key)?.machineId === machineId) this.missed.delete(key);
+    }
     if (this.cache.size !== read) this.changed();
   };
 
@@ -536,10 +557,12 @@ export class DocPanels {
    * herdr moved the pane under a new ID (lib/paneMove.ts): its panel goes with it. A panel the new ID holds already is
    * that pane's own and stays; the old one then joins it at the next roster (observe). The record under the old ID goes
    * only once the one under the new ID is written, so a write storage refuses loses nothing a reload would find.
+   * The notes being written on its diffs are kept by the pane's ID too, and go along.
    */
   moved(machineId: string, from: string, to: string): void {
     const kept = this.load(machineId, from);
     if (kept.state !== "ok" || this.load(machineId, to).state !== "none") return;
+    carryDiffNotes(machineId, from, to);
     if (this.store(machineId, to, kept.panel)) this.store(machineId, from, null);
   }
 
@@ -569,14 +592,17 @@ export class DocPanels {
       const live = new Map(snapshot.panes.map((pane) => [pane.pane_id, pane]));
       for (const paneId of [...this.held.get(machine.id) ?? []]) {
         const parsed = this.load(machine.id, paneId);
-        if (parsed.state !== "ok") { if (parsed.state === "none") this.held.get(machine.id)?.delete(paneId); continue; }
-        const { panel } = parsed;
+        const key = this.key(machine.id, paneId);
+        if (parsed.state !== "none") this.missed.delete(key);
+        const panel = parsed.state === "ok" ? parsed.panel : this.missed.get(key);
+        if (panel === undefined) { if (parsed.state === "none") this.held.get(machine.id)?.delete(paneId); continue; }
         const pane = live.get(paneId);
         if (pane && (panel.terminalId === null || pane.terminal_id === "" || panel.terminalId === pane.terminal_id)) {
           const terminalId = pane.terminal_id || panel.terminalId;
-          if (panel.tabId !== pane.tab_id || panel.terminalId !== terminalId) this.store(machine.id, paneId, { ...panel, tabId: pane.tab_id, terminalId });
+          if (parsed.state === "ok" && (panel.tabId !== pane.tab_id || panel.terminalId !== terminalId)) this.store(machine.id, paneId, { ...panel, tabId: pane.tab_id, terminalId });
           continue;
         }
+        this.missed.delete(key);
         const focused = snapshot.layouts.find((layout) => layout.tab_id === panel.tabId)?.focused_pane_id;
         const heir = (panel.terminalId === null ? undefined : snapshot.panes.find((candidate) => candidate.terminal_id === panel.terminalId))
           ?? snapshot.panes.find((candidate) => candidate.tab_id === panel.tabId && candidate.pane_id === focused && candidate.pane_id !== paneId)
@@ -587,9 +613,15 @@ export class DocPanels {
           continue;
         }
         const own = there.state === "ok" && (there.panel.terminalId === null || heir.terminal_id === "" || there.panel.terminalId === heir.terminal_id) ? there.panel : null;
+        // before the tabs are counted: a note is asked for, and shown, by the pane its diff stands beside
+        carryDiffNotes(machine.id, paneId, heir.pane_id);
+        const unsaved: Unsaved = (doc) => this.unsaved(machine.id, heir.pane_id, doc);
+        // what another window moved already it moved with its own answer to what stays: only unsaved text is added to that
+        const left = parsed.state === "ok" ? panel : panel.tabs.filter((tab) => !unsaved(tab.doc)).reduce<DocPanel | null>((kept, tab) => kept && withoutTab(kept, tab.id), panel);
+        if (left === null) { this.held.get(machine.id)?.delete(paneId); continue; }
         // storage refused the heir's record: this page shows the documents beside the heir, the record stays under the old
         // ID for a reload to find, and the move is not tried again on every roster
-        if (this.store(machine.id, heir.pane_id, merged(own, panel, heir, (doc) => this.unsaved(machine.id, heir.pane_id, doc)))) this.store(machine.id, paneId, null);
+        if (this.store(machine.id, heir.pane_id, merged(own, left, heir, unsaved))) this.store(machine.id, paneId, null);
         else this.held.get(machine.id)?.delete(paneId);
       }
     }

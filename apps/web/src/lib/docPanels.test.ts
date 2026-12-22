@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { hasDiffNote, readDiffLineDraft, readDiffTargetDraft, writeDiffLineDraft, writeDiffTargetDraft } from "./diffNoteDrafts.ts";
 import { DocPanels, MAX_DOC_TABS, parseDocPanel, serializeDocPanel, type DiffDocument, type PanelDocument } from "./docPanels.ts";
 
 const KEY = "ovis:pane-docs:p1";
@@ -229,6 +230,94 @@ describe("a tab with text nobody saved", () => {
     kept.set(KEY, closer.raw()!);
     panels.outside({ key: KEY, before: now, after: closer.raw() });
     expect(names(panels)).toEqual([...eight.slice(1), "/r/ninth.md"]);
+  });
+
+  it("comes back into what the other window wrote last: a file opened or closed there since the write now told of stays so", () => {
+    const { panels, kept, raw } = opened(eight, new Set(["/r/f0.md", "/r/f5.md"]));
+    const before = raw()!;
+    const other = store({ [KEY]: before }, "L1", [], new Set(), "other");
+    other.panels.open("local", pane("p1"), file("/r/ninth.md"));
+    const first = other.raw()!;
+    other.panels.open("local", pane("p1"), file("/r/tenth.md"));
+    const second = other.raw()!;
+    other.panels.closeTab("local", pane("p1"), other.panels.of("local", pane("p1"))!.tabs.find((tab) => shownAs(tab.doc) === "/r/f5.md")!.id);
+    kept.set(KEY, other.raw()!);
+    const writes = [{ before, after: first }, { before: first, after: second }, { before: second, after: other.raw() }];
+    for (const write of writes) panels.outside({ key: KEY, ...write });
+    expect(names(panels)).toEqual(["/r/f0.md", "/r/f2.md", "/r/f3.md", "/r/f4.md", "/r/f6.md", "/r/f7.md", "/r/ninth.md", "/r/tenth.md"]);
+    expect(front(panels)).toBe("/r/tenth.md");
+  });
+});
+
+describe("a note being written on a diff", () => {
+  const line = (at: number) => ({ side: "new" as const, line: at, kind: "addition" as const, oldLine: null, newLine: at, text: "x" });
+  const on = (paneId: string, path: string) => ({ ...diff(path), machineId: "local", paneId });
+  const write = (paneId: string, path: string, text: string, at = 4): void => {
+    const writing = { line: line(at), quote: `${path}:${at}` };
+    writeDiffLineDraft(on(paneId, path), writing, text);
+    writeDiffTargetDraft(on(paneId, path), { writing, text, open: true });
+  };
+  /** Panels that ask the notes themselves, over storage two windows can share. */
+  const window = (kept: Map<string, string>): DocPanels => new DocPanels({
+    storage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, value); }, removeItem: (key) => { kept.delete(key); } },
+    generation: () => "L1", storedKeys: () => [...kept.keys()],
+  });
+  /** Each test has a diff of its own: the notes live as long as the page. */
+  const beside = (panels: DocPanels, path: string): void => {
+    panels.open("local", pane("p1"), diff(path));
+    panels.open("local", pane("p1"), file("/r/last.md"));
+    for (let index = 0; index < MAX_DOC_TABS; index++) panels.open("local", pane("p2"), file(`/r/g${index}.md`));
+  };
+
+  it("goes with its diff when its pane closes into a full panel beside it, and a tab without text makes the room", () => {
+    const panels = window(new Map());
+    beside(panels, "closes.ts");
+    write("p1", "closes.ts", "why this?");
+    panels.observe([roster([pane("p2")])]);
+    expect(names(panels, pane("p2"))).toContain("closes.ts");
+    expect(names(panels, pane("p2"))).toHaveLength(MAX_DOC_TABS);
+    expect(readDiffTargetDraft(on("p2", "closes.ts"))).toMatchObject({ text: "why this?", open: true });
+    expect(readDiffLineDraft(on("p2", "closes.ts"), line(4))?.text).toBe("why this?");
+    expect(hasDiffNote(on("p1", "closes.ts"))).toBe(false);
+  });
+
+  it("goes with a pane herdr moved under a new ID", () => {
+    const panels = window(new Map());
+    panels.open("local", pane("p1"), diff("moves.ts"));
+    write("p1", "moves.ts", "why this?");
+    panels.moved("local", "p1", "p9");
+    expect(readDiffTargetDraft(on("p9", "moves.ts"))?.text).toBe("why this?");
+  });
+
+  it("joins the one its heir has on the same line, and on another line leaves the heir's open and waits on its own", () => {
+    const panels = window(new Map());
+    for (const path of ["same.ts", "other.ts"]) for (const id of ["p1", "p2"]) panels.open("local", pane(id), diff(path));
+    write("p1", "same.ts", "from p1");
+    write("p2", "same.ts", "from p2");
+    write("p1", "other.ts", "from p1", 9);
+    write("p2", "other.ts", "from p2");
+    panels.observe([roster([pane("p2")])]);
+    expect(names(panels, pane("p2"))).toEqual(["same.ts", "other.ts"]);
+    expect(readDiffTargetDraft(on("p2", "same.ts"))?.text).toBe("from p2\n\nfrom p1");
+    expect(readDiffLineDraft(on("p2", "same.ts"), line(4))?.text).toBe("from p2\n\nfrom p1");
+    expect(readDiffTargetDraft(on("p2", "other.ts"))?.text).toBe("from p2");
+    expect(readDiffLineDraft(on("p2", "other.ts"), line(9))?.text).toBe("from p1");
+  });
+
+  it("stays in reach when another window, which knows nothing of it, moved the panel first", () => {
+    const kept = new Map<string, string>();
+    const panels = window(kept);
+    beside(panels, "elsewhere.ts");
+    const [was, had] = [kept.get("ovis:pane-docs:p1")!, kept.get("ovis:pane-docs:p2")!];
+    window(kept).observe([roster([pane("p2")])]);
+    write("p1", "elsewhere.ts", "why this?");
+    panels.outside({ key: "ovis:pane-docs:p2", before: had, after: kept.get("ovis:pane-docs:p2")! });
+    panels.outside({ key: KEY, before: was, after: null });
+    panels.observe([roster([pane("p1"), pane("p2")])]);
+    expect(names(panels, pane("p2"))).not.toContain("elsewhere.ts");
+    panels.observe([roster([pane("p2")])]);
+    expect(names(panels, pane("p2"))).toContain("elsewhere.ts");
+    expect(readDiffTargetDraft(on("p2", "elsewhere.ts"))?.text).toBe("why this?");
   });
 });
 

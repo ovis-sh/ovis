@@ -130,6 +130,9 @@ it("offers lists beside the pane only where files open beside it, and opens File
   expect(panels.listsOn).toBe(true);
   await act(async () => { panels.revealFiles("changes"); });
   expect([panels.filesOpen, panels.filesTab]).toEqual([true, "changes"]);
+  const asked = panels.filesAsked;
+  await act(async () => { panels.revealFiles("changes"); });
+  expect(panels.filesAsked).toBe(asked + 1);
   await act(async () => { panels.revealFiles(); });
   expect(panels.filesTab).toBe("browse");
   for (const [over, settings] of [[{ filePanelAvailable: false }, {}], [{}, { fileOpen: "popup" as const }], [{}, { fileOpen: "panel" as const }]] as const) {

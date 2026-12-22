@@ -3,7 +3,7 @@
  * beside the pane (apps/web/src/lib/docPanels.ts). Every file opened from the pane or from Files, and every change,
  * takes a tab of its own; the list the folder button opens there is scripts/doc-panel-files-regression.ts's. The panel comes back after a reload and stays through a
  * dropped connection, closing it leaves the pane's terminal and its agent running, a file that is gone or refused
- * says so, and a record this release does not read is neither drawn nor written over. A picture, and a folder named
+ * says so, a note being written on a change outlives its pane, and a record this release does not read is neither drawn nor written over. A picture, and a folder named
  * like a text file, stay popups whichever way they are asked for, and a panel too narrow for its tabs and its file's
  * actions still reaches each of them.
  * Run under `bun run check run --build bun scripts/doc-panel-regression.ts`.
@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page, WebSocketRoute } from "playwright-core";
-import { herdrRpc } from "../apps/host/herdr/client.ts";
+import { herdrRpc, paneSplit } from "../apps/host/herdr/client.ts";
 import { waitUntil } from "./browser-page.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 
@@ -341,5 +341,21 @@ await withLiveBrowser({
     assert.equal(await panel(page).count(), 0);
     assert.equal(await stored(page, key), null);
     console.log("PASS on a phone the same setting opens the file as a popup, as before");
+  });
+
+  const second = (await paneSplit(pane, "right", false)).pane_id;
+  await live.openPage({ width: 1920, height: 900, settings: split, url, waitForLive: true, timeoutMs: 15_000, checkErrors: "the closing pane" }, async ({ page }) => {
+    const beside = (id: string): Locator => page.locator(`.doc-panel[data-doc-panel="${id}"]`);
+    await chatLink(page, "guide").waitFor();
+    await (await openFiles(page)).locator(".repo-change").filter({ hasText: "app.ts" }).click();
+    await beside(pane).locator(".repo-diff-pane").getByText("step3 = 30", { exact: false }).first().click();
+    await beside(pane).getByRole("button", { name: "Add a note", exact: true }).click();
+    await beside(pane).getByRole("textbox", { name: "Note", exact: true }).fill("why thirty?");
+    await herdrRpc("pane.close", { pane_id: pane });
+    const note = beside(second).getByRole("textbox", { name: "Note", exact: true });
+    await note.waitFor();
+    assert.equal(await note.inputValue(), "why thirty?");
+    assert.deepEqual(await tabs(page), ["app.ts"]);
+    console.log("PASS a note being written on a change goes with it to the pane beside when its pane closes");
   });
 });

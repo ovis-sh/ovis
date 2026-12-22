@@ -18,6 +18,7 @@ import { FileDiff, Globe, RotateCw, X } from "lucide-react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { noteBlock, noteBlockWord } from "../lib/diffLineNotes.ts";
+import { diffNotesCarried } from "../lib/diffNoteDrafts.ts";
 import { docPanels, type DiffDocument, type DocPanel as Panel, type DocTab, type FileDocument, type WebDocument } from "../lib/docPanels.ts";
 import { fileFailure } from "../lib/fileFailure.ts";
 import { fileLineTarget, pathParts } from "../lib/filePaths.ts";
@@ -145,7 +146,7 @@ function DiffTab({ pane, doc, shown, watching, reachable, machineName, revision,
     comparison: root === undefined || headOid === undefined || baseOid === undefined || mergeBase === undefined ? null : { repository_root: root, head_oid: headOid, base_oid: baseOid, merge_base_oid: mergeBase },
   }), [machineId, pane.pane_id, directory, scope, base, head, path, oldPath, root, headOid, baseOid, mergeBase]);
   const block = noteBlock({ paneId: pane.pane_id, pane, terminal: doc.terminal, watching, observing: observing === "watching", mounted: observing !== "unknown", reachable });
-  return <RepoDiffViewer pane target={target} onClose={onClose} onOpenFile={onOpenFile} keyboardActive={shown} revision={revision}
+  return <RepoDiffViewer key={diffNotesCarried(target)} pane target={target} onClose={onClose} onOpenFile={onOpenFile} keyboardActive={shown} revision={revision}
     note={{ machine: machineName, blocked: block === null ? null : noteBlockWord(t, block) }} />;
 }
 
@@ -206,16 +207,25 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
     });
   };
   const closeList = (keyed = false): void => closing(() => panelLists.show(machineId, pane, null), keyed);
-  // a file pressed in the list, until the panel holds it: a list that would then lie over it has done its work
+  // a file pressed in the list, until the panel holds it: a list that would then lie over it has done its work, and
+  // the keyboard goes to the file's tab after a press with the keys, unless it left the panel meanwhile
   const pressed = useRef<{ keyed: boolean } | null>(null);
   useLayoutEffect(() => {
     const press = pressed.current;
     pressed.current = null;
-    if (press !== null && tabs.length > 0 && body !== null && body.clientWidth < LIST_BESIDE_MIN) closeList(press.keyed);
+    if (press === null || tabs.length === 0 || body === null) return;
+    if (body.clientWidth < LIST_BESIDE_MIN) return closeList(press.keyed);
+    const frame = head.current?.closest(".doc-panel");
+    if (press.keyed && frame?.contains(document.activeElement)) frontTab(frame)?.focus({ preventScroll: true });
   }, [tabs]);
+  // the press the PC is asked about: one more press, or the list or the panel closed, and its answer opens nothing
+  const asking = useRef(0);
+  useEffect(() => () => { asking.current += 1; }, [openList]);
   const openListed = async (path: string, keyed: boolean): Promise<void> => {
     // a name that does not say the file is text says nothing: the PC is asked before anything opens
+    const turn = ++asking.current;
     const text = filePresentation(path) === "popup" && await fetchFileInfo(path, pane.pane_id).then((info) => "kind" in info && info.kind === "text", () => false);
+    if (turn !== asking.current) return;
     const before = docPanels.snapshot();
     pressed.current = { keyed };
     onOpenFile(path, text);

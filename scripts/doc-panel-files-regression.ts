@@ -203,6 +203,13 @@ await withLiveBrowser({ tempPrefix: "ovis-panel-files-" }, async (live) => {
     await live.shot(page, "panel-files-beside.png");
     console.log("PASS where there is room the list stays beside the file and follows the tab in front");
 
+    await list(page).getByRole("searchbox").fill("readme");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.matches('.doc-panel-item.is-active [role="tab"]') === true && document.activeElement.textContent === "README.md");
+    assert.ok(await list(page).isVisible(), "the list stays");
+    await list(page).getByRole("searchbox").fill("");
+    console.log("PASS after a press with the keys the file's tab has the focus there too");
+
     const second = (await paneSplit(pane, "right", false)).pane_id;
     await page.locator(`.pane-frame[data-layout-pane="${second}"]`).waitFor();
     const before = { first: await widthOf(page, pane), second: await widthOf(page, second) };

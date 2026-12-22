@@ -25,6 +25,8 @@ const parentOf = (path: string): string => path.slice(0, Math.max(1, path.lastIn
 
 export interface PanelFilesParams { pane: HerdrPane; /** in view: a list kept behind another tab asks for nothing */ shown: boolean; reachable: boolean }
 
+interface Naming { parent: string; why: string | null; busy: boolean }
+
 export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
   const t = useT();
   const locale = useLocale();
@@ -43,7 +45,10 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
   const [found, setFound] = useState<{ query: string; paths: readonly string[] } | null>(null);
   const [documents, setDocuments] = useState<{ listing: PaneDocuments } | { why: string } | null>(null);
   const [marks, setMarks] = useState<ReadonlyMap<string, FileMark>>(() => new Map());
-  const [naming, setNaming] = useState<{ parent: string; why: string | null; busy: boolean } | null>(null);
+  const [naming, showNaming] = useState<Naming | null>(null);
+  // the name asked for now: a folder still being made answers only to the one it was asked with
+  const namingNow = useRef<Naming | null>(null);
+  const setNaming = useCallback((next: Naming | null): void => { namingNow.current = next; showNaming(next); }, []);
   const [active, setActive] = useState<string | null>(null);
 
   const asked = useRef(new Map<string, number>());
@@ -80,6 +85,7 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
     }, () => { if (turn === marksAsked.current) setMarks(new Map()); });
   }, [fetchRepoDiffFiles, paneId]);
 
+  const [searches, setSearches] = useState(0);
   const top = topOf(root, folders);
   const latest = useRef({ root, top, open, hidden, documentsOnly });
   latest.current = { root, top, open, hidden, documentsOnly };
@@ -87,7 +93,8 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
     const now = latest.current;
     readFolder(now.root, now.hidden);
     // a folder inside one that is shut is read when it comes back into view
-    for (const path of now.open) if (isUnder(now.top, path) && [...ancestors(now.top, path)].every((above) => now.open.has(above))) readFolder(path, now.hidden);
+    for (const path of inView(now.top, now.open)) readFolder(path, now.hidden);
+    setSearches((times) => times + 1);
     if (now.documentsOnly) readDocuments();
     readMarks(now.root);
   }, [readFolder, readDocuments, readMarks]);
@@ -110,10 +117,10 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
     let current = true;
     const wait = setTimeout(() => {
       // a device that only watches may not search the pane's files: it finds what the open folders hold
-      fetchPaneFiles(paneId, query.trim(), MATCHES).then((paths) => { if (current) setFound({ query: wanted, paths: paths.map((path) => childPath(folder, path)) }); }, () => { if (current) setFound({ query: wanted, paths: [] }); });
+      fetchPaneFiles(paneId, query.trim(), MATCHES).then((paths) => { if (current) setFound({ query: wanted, paths: paths.map((path) => childPath(folder, path)) }); }, () => { if (current) setFound((was) => was?.query === wanted ? was : { query: wanted, paths: [] }); });
     }, SEARCH_DELAY_MS);
     return () => { current = false; clearTimeout(wait); };
-  }, [wanted, query, documentsOnly, live, fetchPaneFiles, paneId, folder]);
+  }, [wanted, query, documentsOnly, live, fetchPaneFiles, paneId, folder, searches]);
 
   const listing = documents !== null && "listing" in documents ? documents.listing : null;
   const filtering = wanted !== "" || documentsOnly;
@@ -139,19 +146,21 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
       ...(answered.length >= MATCHES ? [note(t("Only the best {n} matches are shown.", { n: MATCHES.toLocaleString(locale) }))] : [])];
   }, [filtering, root, top, folders, open, naming?.parent, wanted, hidden, documentsOnly, documents, shut, found, searching, t, locale]);
 
-  const setQuery = useCallback((next: string): void => { setQueryText(next); setShut(new Set()); setNaming(null); }, []);
+  const setQuery = useCallback((next: string): void => { setQueryText(next); setShut(new Set()); setNaming(null); }, [setNaming]);
+  /** Reads a folder that opens, and those left open inside it: they come back into view with it. */
+  const readOpened = useCallback((path: string): void => { for (const each of [path, ...inView(path, open)]) readFolder(each, hidden); }, [open, readFolder, hidden]);
   const turn = useCallback((path: string, isOpen: boolean): void => {
     const flipped = (was: ReadonlySet<string>): ReadonlySet<string> => { const next = new Set(was); if (!next.delete(path)) next.add(path); return next; };
     if (filtering) { setShut(flipped); return; }
     setOpen(flipped);
-    if (!isOpen) readFolder(path, hidden);
-  }, [filtering, readFolder, hidden]);
+    if (!isOpen) readOpened(path);
+  }, [filtering, readOpened]);
   const toggleDocuments = useCallback((): void => {
     setNaming(null);
     setShut(new Set());
     if (!documentsOnly) readDocuments();
     setDocumentsOnly(!documentsOnly);
-  }, [documentsOnly, readDocuments]);
+  }, [documentsOnly, readDocuments, setNaming]);
   /** A name is asked for in the folder the keys are on, or in the one that holds the file they are on. */
   const nameFolder = useCallback((): void => {
     const row = filtering ? undefined : rows.find((candidate) => candidate.id === active);
@@ -161,19 +170,23 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
     setNaming({ parent: parent === top ? root : parent, why: null, busy: false });
     if (parent === top || open.has(parent)) return;
     setOpen((was) => new Set(was).add(parent));
-    readFolder(parent, hidden);
-  }, [root, top, filtering, rows, active, open, readFolder, hidden]);
-  /** True once the folder is made: it is then open to the keys in its place in the tree. */
+    readOpened(parent);
+  }, [root, top, filtering, rows, active, open, readOpened, setNaming]);
+  /** True once the folder is made and its name is still the one asked for: it is then open to the keys in its place in the tree. */
   const makeFolder = useCallback(async (name: string): Promise<boolean> => {
     if (naming === null || naming.busy || name.trim() === "") return false;
-    setNaming({ ...naming, why: null, busy: true });
+    const asked: Naming = { ...naming, why: null, busy: true };
+    setNaming(asked);
     try {
-      const made = await createDirectory(naming.parent, name);
-      setNaming(null);
-      setActive(childPath(naming.parent === root ? top : naming.parent, made.path.slice(made.path.lastIndexOf("/") + 1)));
+      await createDirectory(naming.parent, name);
       readFolder(naming.parent, latest.current.hidden);
+      if (namingNow.current !== asked) return false;
+      setNaming(null);
+      // by the name as typed, which the PC trims: the path it answers with is written its own way (`C:\w\new`)
+      setActive(childPath(naming.parent === root ? top : naming.parent, name.trim()));
       return true;
     } catch (reason: unknown) {
+      if (namingNow.current !== asked) return false;
       const code = reason instanceof ApiError ? reason.code : null;
       setNaming({ ...naming, busy: false, why: code === "folder_exists" ? t("Something with that name is already here.")
         : code === "invalid_name" ? t("That name cannot be a folder name.")
@@ -182,12 +195,12 @@ export function usePanelFiles({ pane, shown, reachable }: PanelFilesParams) {
         : t("The folder could not be made.") });
       return false;
     }
-  }, [naming, createDirectory, root, top, readFolder, t]);
+  }, [naming, setNaming, createDirectory, root, top, readFolder, t]);
 
   return {
     root: documentsOnly && listing !== null ? listing.root : top, rows, marks, busy: searching || folders.get(root)?.state === "reading",
     query, setQuery, hidden, toggleHidden: useCallback(() => setHidden((was) => !was), []), documentsOnly, toggleDocuments, refresh, turn,
-    active, setActive, naming, nameFolder, makeFolder, stopNaming: useCallback(() => setNaming(null), []),
+    active, setActive, naming, nameFolder, makeFolder, stopNaming: useCallback(() => setNaming(null), [setNaming]),
   };
 }
 
@@ -200,4 +213,9 @@ function topOf(root: string, folders: ReadonlyMap<string, FolderRead>): string {
 /** The folders between `root` and `path`, neither of them. */
 function* ancestors(root: string, path: string): Generator<string> {
   for (let above = parentOf(path); above.length > root.length && isUnder(root, above); above = parentOf(above)) yield above;
+}
+
+/** The folders in `open` that are drawn under `root`: none stands in one that is shut. */
+function inView(root: string, open: ReadonlySet<string>): string[] {
+  return [...open].filter((path) => path !== root && isUnder(root, path) && [...ancestors(root, path)].every((above) => open.has(above)));
 }

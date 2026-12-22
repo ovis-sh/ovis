@@ -65,6 +65,7 @@ export const fileViewerKey = (preview: { machineId: string; paneId: string | nul
 export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, selectedMachineId, findPane, paneZoomed }: FilePanelsParams) {
   const [filesOpen, setFilesOpen] = useState(false);
   const [filesTab, setFilesTab] = useState<FilesTab>("browse");
+  const [filesAsked, setFilesAsked] = useState(0);
   const [canReopenPanel, setCanReopenPanel] = useState(false);
   const closedPanels = useRef<ClosedPanel[]>([]);
   const rememberClosedPanel = useCallback((panel: ClosedPanel) => {
@@ -187,6 +188,7 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
   const filesCovered = (viewing !== null && fileDocked) || webPage !== null;
   const revealFiles = useCallback((tab: FilesTab = "browse") => {
     setFilesTab(tab);
+    if (tab === "changes") setFilesAsked((times) => times + 1);
     setFilesOpen(true);
     if (!filesDocked) return;
     if (viewing !== null && fileDocked) closeFile();
@@ -323,5 +325,5 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     stack.pop();
     setCanReopenPanel(stack.length > 0);
   }, [openFile, openDiff, openWebPage, filesDocked]);
-  return { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, filesTab, listsOn: splitOn, viewing, openFile, openPaneFile, closeFile, setPresentation, releaseFile, hideFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, showWebPage, placeBrowserPanel, collapsing, presentFile, openDiffFile, reportFileKind, toggleFilePresentation, viewFile, canReopenPanel, reopenClosedPanel };
+  return { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, filesTab, filesAsked, listsOn: splitOn, viewing, openFile, openPaneFile, closeFile, setPresentation, releaseFile, hideFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, showWebPage, placeBrowserPanel, collapsing, presentFile, openDiffFile, reportFileKind, toggleFilePresentation, viewFile, canReopenPanel, reopenClosedPanel };
 }

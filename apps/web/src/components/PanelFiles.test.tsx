@@ -32,6 +32,11 @@ describe("the files of a pane in its document panel", () => {
   /** the PC of the pane, and every PC a request went to */
   let machine: string;
   let asked: Set<string>;
+  /** what the PC finds by name, and what its answers wait for: `POST` a folder being made, `stat` a file asked about */
+  let findable: string[];
+  let waits: { POST?: Promise<void>; stat?: Promise<void> };
+  /** the PC names what it made as Windows does */
+  let windows: boolean;
 
   beforeEach(() => {
     page = openPage("http://localhost:7317/");
@@ -47,6 +52,9 @@ describe("the files of a pane in its document panel", () => {
     refusal = null;
     machine = "local";
     asked = new Set();
+    findable = ["src/lib/deep/Button.tsx", ".github/button.yml"];
+    waits = {};
+    windows = false;
     setTransport({
       ...nativeTransport,
       fetch: async (input, init) => {
@@ -57,11 +65,12 @@ describe("the files of a pane in its document panel", () => {
         if (remote) url.pathname = `/api/${remote[2]}`;
         if (url.pathname === "/api/workspace/directories" && init?.method === "POST") {
           const body = JSON.parse(init.body as string) as { path: string; name: string };
+          await waits.POST;
           if (refusal !== null) return Response.json({ error: { code: refusal, message: "no" } }, { status: 409 });
           made.push([body.path, body.name]);
           TREE[body.path] = { ...TREE[body.path]!, directories: [...TREE[body.path]!.directories, body.name].sort() };
           TREE[`${body.path}/${body.name}`] = { directories: [], files: [] };
-          return Response.json({ path: `${body.path}/${body.name}` }, { status: 201 });
+          return Response.json({ path: windows ? `C:\\w\\${body.name}` : `${body.path}/${body.name}` }, { status: 201 });
         }
         if (url.pathname === "/api/workspace/directories") {
           const hidden = url.searchParams.get("hidden") === "1";
@@ -70,12 +79,13 @@ describe("the files of a pane in its document panel", () => {
           if (found === undefined) return Response.json({ error: { code: "invalid_cwd", message: "no" } }, { status: 400 });
           return Response.json({ path, parent: null, home: "/home/a", directories: [...(hidden && path === "/w" ? [".git"] : []), ...found.directories], files: found.files.map((name) => ({ name, size: 1 })), truncated: false });
         }
-        if (url.pathname === "/api/pane/files") return Response.json({ files: ["src/lib/deep/Button.tsx", ".github/button.yml"].filter((file) => file.toLowerCase().includes((url.searchParams.get("q") ?? "").toLowerCase())) });
+        if (url.pathname === "/api/pane/files") return Response.json({ files: findable.filter((file) => file.toLowerCase().includes((url.searchParams.get("q") ?? "").toLowerCase())) });
         if (url.pathname === "/api/pane/docs") return Response.json({ root: "/w", documents: [{ path: "docs/guide/start.md", size: 1, modified: "2026-12-01T00:00:00Z" }, { path: "README.md", size: 1, modified: "2026-12-01T00:00:00Z" }], truncated: false });
         if (url.pathname === "/api/workspace/diff/files") return Response.json({
           repository: { root: "/w", branch: "topic", head: "a".repeat(40), detached: false, unborn: false }, scope: "workspace", base: null, head: null, comparison: null, truncated: false, total: 2, limits: {},
           files: [{ path: "README.md", old_path: null, status: "modified", additions: 1, deletions: 0, binary: false }, { path: "src/App.tsx", old_path: null, status: "untracked", additions: null, deletions: null, binary: null }],
         });
+        if (url.pathname === "/api/fs/stat") await waits.stat;
         if (url.pathname === "/api/fs/stat") return Response.json({ path, name: path.split("/").at(-1), size: 1, modified: "2026-12-01T00:00:00Z", mime: "", kind: path.endsWith(".png") ? "image" : "text" });
         return Response.json({ error: { code: "not_found", message: "no such thing" } }, { status: 404 });
       },
@@ -226,7 +236,6 @@ describe("the files of a pane in its document panel", () => {
     await press("src");
     await flush(() => drawn().includes("App.tsx"));
     await act(async () => { button("New folder").click(); });
-    const field = () => page.container.querySelector<HTMLInputElement>('input[aria-label="New folder name"]')!;
     refusal = "folder_exists";
     await type(field(), "new");
     await key(field(), "Enter");
@@ -239,6 +248,98 @@ describe("the files of a pane in its document panel", () => {
     expect(field()).toBeNull();
     expect(activeRow()).toBe("new");
     expect(page.window.document.activeElement === (tree() as unknown)).toBe(true);
+  });
+
+  const field = () => page.container.querySelector<HTMLInputElement>('input[aria-label="New folder name"]')!;
+
+  it("leaves a name being typed alone when a folder asked for before it is made or refused", async () => {
+    for (const refused of [null, "folder_exists"]) {
+      if (refused === null) await show();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      waits.POST = promise;
+      refusal = refused;
+      const already = made.length;
+      await act(async () => { button("New folder").click(); });
+      await type(field(), "new");
+      await key(field(), "Enter");
+      await key(field(), "Escape");
+      expect(field()).toBeNull();
+      await act(async () => { button("New folder").click(); });
+      await type(field(), "second");
+      await act(async () => { resolve(); await promise; });
+      await act(async () => { for (let turn = 0; turn < 8; turn++) await Promise.resolve(); });
+      expect(made.length).toBe(refused === null ? already + 1 : already);
+      expect(field().value).toBe("second");
+      expect(page.container.querySelector('[role="alert"]')).toBeNull();
+      expect(page.window.document.activeElement === (field() as unknown)).toBe(true);
+      await key(field(), "Escape");
+    }
+  });
+
+  it("puts the keys on the folder made on a PC that writes its paths with backslashes", async () => {
+    windows = true;
+    await show();
+    await press("src");
+    await flush(() => drawn().includes("App.tsx"));
+    await act(async () => { button("New folder").click(); });
+    await type(field(), "new");
+    await key(field(), "Enter");
+    await flush(() => drawn().includes("new"));
+    expect(activeRow()).toBe("new");
+  });
+
+  it("searches again on Refresh, for files made or gone in folders never opened", async () => {
+    await show();
+    await type(find(), "button");
+    await flush(() => drawn().includes("Button.tsx"));
+    findable = ["src/lib/deep/ButtonRow.tsx"];
+    await act(async () => { button("Refresh files").click(); });
+    await flush(() => drawn().includes("ButtonRow.tsx"));
+    expect(drawn()).toEqual(["src/lib/deep", "ButtonRow.tsx"]);
+  });
+
+  it("reads the open folders inside one again when it opens, with what is hidden now", async () => {
+    await show();
+    await press("src");
+    await flush(() => drawn().includes("lib"));
+    await press("lib");
+    await flush(() => drawn().includes("a.ts"));
+    await press("src");
+    await act(async () => { button("Show hidden").click(); });
+    listed = [];
+    await press("src");
+    await flush(() => listed.length === 2);
+    expect(listed).toEqual(["/w/src +hidden", "/w/src/lib +hidden"]);
+  });
+
+  it("opens nothing for a file the PC was still asked about when the panel closed or another file was pressed", async () => {
+    await show();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    waits.stat = promise;
+    await press("LICENSE");
+    await press("README.md");
+    await act(async () => { panelLists.show("local", P1, "files"); });
+    await press("LICENSE");
+    await act(async () => { button("Close documents").click(); });
+    await act(async () => { resolve(); await promise; });
+    await act(async () => { for (let turn = 0; turn < 8; turn++) await Promise.resolve(); });
+    expect(opened).toEqual([["/w/README.md", false]]);
+    expect(docPanels.of("local", P1)).toBeNull();
+  });
+
+  it("sends the keyboard to the file's tab after a press with the keys, also where the list stays beside it", async () => {
+    Object.defineProperty(page.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 700 });
+    await show();
+    await type(find(), "readme");
+    await key(find(), "Enter");
+    await flush(() => opened.length === 1);
+    expect(panelLists.of("local", P1)).toBe("files");
+    expect(page.window.document.activeElement?.textContent).toBe("README.md");
+    expect(page.window.document.activeElement?.getAttribute("role")).toBe("tab");
+    await type(find(), "");
+    await press("LICENSE");
+    await flush(() => opened.length === 2);
+    expect(page.window.document.activeElement?.textContent).not.toBe("LICENSE");
   });
 
   it("offers no new folder to a device that only watches", async () => {
