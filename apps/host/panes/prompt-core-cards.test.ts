@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { holdingCore, PAINTS } from "../core/holding-core.fake.ts";
 import * as agy from "./agy-selection.ts";
 import { type CardMove, MOVES, plays } from "./card-moves.fixture.ts";
-import { answer, card, heldScreen, omoFormScreen, omoTypingScreen, omoWidget, withOmo, withPane, type Pane } from "./prompt.answers.fixture.ts";
+import { answer, card, heldScreen, omoCall, omoFormScreen, omoTypingScreen, omoWidget, withOmo, withPane, type Pane } from "./prompt.answers.fixture.ts";
 import { trustsAnswered } from "./prompt-askings.ts";
 import * as recordCards from "./record-cards.ts";
 
@@ -114,6 +114,41 @@ test.skipIf(process.platform !== "linux")("opens OmO's pending question at once 
     }, changesAt);
     const { status, code } = await answer(prompt.id, { option_index: 1 });
     expect([status, code, core.pressed]).toEqual(changesAt === undefined ? [200, undefined, ["alt+up", "down", "enter"]] : [409, "prompt_changed", []]);
+  });
+});
+
+/** `count` questions of one OmO call that waits for none of them, the first `answered` of them answered already */
+const omoQuestions = (count: number) => Array.from({ length: count }, (_, i) => ({ header: ["QA", "Later", "Last"][i]!, question: ["Which one?", "Another?", "And then?"][i]!, options: [{ label: "First" }, { label: "Second" }] }));
+const omoPendingOf = (count: number, answered: number): string => {
+  const { header, question } = omoQuestions(count)[answered]!, more = count - answered - 1;
+  return omoWidget().replace("(1 unanswered)", `(${count - answered} unanswered)`).replace("QA — Which one?", `${header} — ${question}`)
+    .replace(" enter to answer", `${more ? ` +${more} more question${more > 1 ? "s" : ""}\n` : ""} enter to answer`);
+};
+const omoFormOf = (count: number, at: number, row: number): string => omoFormScreen(row, omoQuestions(count)[at]!.question)
+  .replace("→ QA    Submit", [...omoQuestions(count).map(({ header }, i) => `${i === at ? "→ " : ""}${header}${i < at ? " ✓" : ""}`), "Submit"].join("    "))
+  .replace("0/1 answered", `${at}/${count} answered`);
+
+for (const runtime of ["herdr", "herdr-core"]) test.skipIf(process.platform !== "linux").each([2, 3])(`answers an OmO call of %i questions one after the other on ${runtime}, each opened from its waiting card`, async (count) => {
+  await withOmo(async (pane) => {
+    const entry = JSON.parse(omoCall("q1"));
+    entry.message.content[0].arguments.questions = omoQuestions(count);
+    writeFileSync(pane.omo!.path, `${readFileSync(pane.omo!.path, "utf8").split("\n")[0]}\n${JSON.stringify(entry)}\n`);
+    for (let at = 0; at < count; at++) {
+      let row = 0;
+      pane.screen = omoPendingOf(count, at);
+      const takes = (key: string): void => {
+        if (key === "down") row += 1;
+        // answered: the form closes, as after the terminal's Esc, and the next question waits over the input box
+        pane.screen = key !== "enter" ? omoFormOf(count, at, row) : at + 1 < count ? omoPendingOf(count, at + 1) : "Working…";
+      };
+      const prompt = (await card())!;
+      expect([prompt.question, prompt.steps?.length]).toEqual([omoQuestions(count)[at]!.question, count]);
+      pane.sent.length = 0;
+      pane.onSent = takes;
+      using core = runtime === "herdr" ? { pressed: pane.sent, [Symbol.dispose]() {} } : onCore(pane, PAINTS.kitty, takes);
+      const { status, code } = await answer(prompt.id, { option_index: 1 });
+      expect([at, status, code, core.pressed]).toEqual([at, 200, undefined, ["alt+up", "down", "enter"]]);
+    }
   });
 });
 

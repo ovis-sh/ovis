@@ -119,6 +119,34 @@ it.each(["kitty", "kittyEvents", "legacy"] as const)("presses an interrupt at on
   }
 });
 
+it("interrupts only the agent that was in front when it was asked, on herdr-core", async () => {
+  const agents = new AgentController({}, new SessionManager(() => "one"));
+  const root = mkdtempSync(join(tmpdir(), "ovis-interrupt-"));
+  let looks: (number | null)[] = [], front: number | null = null;
+  const pane = spyOn(herdr, "paneGet").mockImplementation(async () => {
+    front = looks.length > 1 ? looks.shift()! : looks[0]!;
+    return { pane_id: "p", cwd: root, agent: front === null ? null : "claude" } as Awaited<ReturnType<typeof herdr.paneGet>>;
+  });
+  const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async () => {
+    if (front === null) throw new herdr.HerdrError("timeout", "no answer");
+    return { foreground_processes: [{ pid: front, argv: ["claude"], cwd: root }] } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>;
+  });
+  try {
+    for (const [asked, now, stops] of [[41, 41, true], [41, 42, false], [41, null, false], [null, 42, true]] as const) {
+      // as it is asked, and right before the key: the lane and the attach take time
+      looks = [asked, now];
+      const pressed: string[] = [];
+      using _core = holdingCore(join(root, "core"), { reached: (key) => { pressed.push(key); } });
+      const failed = await agents.interrupt("p", {}).then(() => null, (error: unknown) => error);
+      expect([asked, now, pressed.length, failed === null]).toEqual([asked, now, stops ? 1 : 0, stops]);
+    }
+  } finally {
+    pane.mockRestore();
+    info.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("checks the runtime after admission, before notifying the pane of HTTP keys", async () => {
   let runtime = "one";
   const agents = new AgentController({}, new SessionManager(() => runtime));
