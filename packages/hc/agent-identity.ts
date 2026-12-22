@@ -130,7 +130,7 @@ ${HERMES_MODULE_AND_CLI}`;
  * bootstrap it imports and the entry point it ends on, rejecting extra top-level `sys.argv` branches or early exits
  * before `hermes_cli.main`.
  */
-export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
+function isHermesLauncher(argv: readonly string[]): boolean {
   const [program, isolate, inline, source, flag] = argv;
   if (!program || !/^python(?:3(?:\.\d+)?)?$/u.test(nodePath.posix.basename(program)) || isolate !== "-I" || inline !== "-c"
     || !source?.startsWith("import os, re, sys\n") || flag === "--run-module" || flag === "--print-runtime-command") return false;
@@ -164,6 +164,35 @@ export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
     return true;
   }
   return rest === `${HERMES_MIDDLE}${root}${HERMES_SUFFIX}`;
+}
+
+const PYTHON_LITERAL = String.raw`'(?:[^'\\\n]|\\[nt'"\\])*'|"(?:[^"\\\n]|\\[nt'"\\])*"`;
+const HERMES_RELAUNCHED = new RegExp(String.raw`^import sys, runpy; sys\.path\.insert\(0, (?:${PYTHON_LITERAL})\); sys\.argv = \[((?:${PYTHON_LITERAL})(?:, (?:${PYTHON_LITERAL}))*)\]; `
+  + String.raw`(?:sys\._hermes_relaunched = True; )?(?:exec\((${PYTHON_LITERAL})\)|runpy\.run_path\((${PYTHON_LITERAL}), run_name='__main__'\))$`, "u");
+const unquoted = (literal: string): string => literal.slice(1, -1).replace(/\\(.)/gu, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
+
+/**
+ * Hermes as it runs itself again in the same process when its Python environment was replaced, at the first start after
+ * an update (hermes_cli/venv_sync.py `relaunch_command`; 1.0 sets `_hermes_relaunched` before it goes on): the
+ * launcher's own code, quoted whole, or the entry script of an older install.
+ */
+function isHermesRelaunched([program, ...words]: readonly string[]): boolean {
+  if (!program || words[0] !== "-I") return false;
+  const launched = words[1] === "-I";
+  const [inline, code] = words.slice(launched ? 2 : 1);
+  const [, args, source, script] = (inline === "-c" && HERMES_RELAUNCHED.exec(code ?? "")) || [];
+  if (!args) return false;
+  if (launched) {
+    const argv = [...args.matchAll(new RegExp(PYTHON_LITERAL, "gu"))].map(([literal]) => unquoted(literal));
+    return source !== undefined && isHermesLauncher([program, "-I", "-c", unquoted(source), ...argv.slice(1)]);
+  }
+  return script !== undefined && /^python(?:3(?:\.\d+)?)?$/u.test(nodePath.posix.basename(program))
+    && nodePath.posix.basename(unquoted(script)) === "hermes";
+}
+
+/** Hermes as its POSIX installer's launcher starts it, and as it goes on in that process after an update (#7040). */
+export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
+  return isHermesLauncher(argv) || isHermesRelaunched(argv);
 }
 
 /**

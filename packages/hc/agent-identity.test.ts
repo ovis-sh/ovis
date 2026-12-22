@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../protocol/opencode-session.ts";
 import { paneAgent, paneSession, reportedStatus, titleStatus } from "./agent-identity.ts";
-import { earlierHermesLauncher, hermesLauncherArgv } from "../../apps/host/fixtures/hermes-installed-launcher.ts";
+import { earlierHermesLauncher, hermesLauncherArgv, hermesRelaunchedArgv } from "../../apps/host/fixtures/hermes-installed-launcher.ts";
 
 describe("which agent a pane runs", () => {
   it("takes the app the program reported, in herdr's names", () => {
@@ -42,6 +42,30 @@ describe("which agent a pane runs", () => {
     expect(paneAgent({ foreground: [...hermesLauncherArgv, "--print-runtime-command"] }, "linux")).toBeNull();
     expect(paneAgent({ foreground: [...python, "from hermes_cli.main import main; main()"] }, "linux")).toBeNull();
     expect(paneAgent({ foreground: ["node", "-I", "-c", source] }, "linux")).toBeNull();
+  });
+
+  it("names Hermes as it goes on after an update, and no other code run that way (#7040)", () => {
+    const script = "/home/u/.hermes/hermes-agent/venv/bin/hermes";
+    for (const argv of [hermesRelaunchedArgv(), hermesRelaunchedArgv(["chat"]), hermesRelaunchedArgv(["-q", "it's"]), hermesRelaunchedArgv([], { marked: false }),
+      hermesRelaunchedArgv([], { script }), hermesRelaunchedArgv(["chat"], { script, marked: false })]) {
+      expect([argv.at(-1)!.slice(0, 160), paneAgent({ foreground: argv }, "linux")]).toEqual([argv.at(-1)!.slice(0, 160), "hermes"]);
+      expect(paneAgent({ foreground: argv }, "macos")).toBe("hermes");
+    }
+    const [python, , , , code] = hermesRelaunchedArgv();
+    const byScript = hermesRelaunchedArgv([], { script }).at(-1)!;
+    for (const argv of [
+      hermesRelaunchedArgv(["--run-module", "http.server"]),
+      hermesRelaunchedArgv([], { script: "/home/u/bin/forge" }),
+      [python!, "-I", "-c", code!],
+      [python!, "-I", "-I", "-c", `${code!}; print(1)`],
+      [python!, "-I", "-I", "-c", code!.replace("sys._hermes_relaunched = True", "sys.exit(0)")],
+      [python!, "-I", "-I", "-c", code!.replace("hermes_cli.main", "unrelated.main")],
+      [python!, "-I", "-c", `${byScript}; print(1)`],
+      [python!, "-I", "-c", byScript.replace("run_name='__main__'", "run_name='probe'")],
+      ["/bin/bash", "-I", "-I", "-c", code!],
+    ]) {
+      expect([argv.at(-1)!.slice(-160), paneAgent({ foreground: argv }, "linux")]).toEqual([argv.at(-1)!.slice(-160), null]);
+    }
   });
 
   it("does not name a Python diagnostic that exits before the Hermes launcher code", () => {
