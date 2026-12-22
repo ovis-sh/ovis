@@ -368,6 +368,16 @@ describe("push delivery", () => {
     expect(fake.received).toHaveLength(1);
   });
 
+  it("tells of the next agent's terminal under the ID of one that ended, whose status came before any roster", async () => {
+    const push = subscribed();
+    push.seed([{ ...pane("w1:p1", "unknown", "claude"), agent: "claude", terminal_id: "term_1" }]);
+    await push.onEnded("w1:p1");
+    await push.onStatus("w1:p1", "working");
+    push.seed([{ ...pane("w1:p1", "unknown", "zsh"), terminal_id: "term_2" }]);
+    await push.onEnded("w1:p1");
+    expect(fake.received.map((received) => received.payload.kind)).toEqual(["ended", "ended"]);
+  });
+
   it("tells the device a pane's terminal ended, under its last known title", async () => {
     const push = subscribed();
     push.seed([pane("w1:p1", "working", "vim notes.md")]);

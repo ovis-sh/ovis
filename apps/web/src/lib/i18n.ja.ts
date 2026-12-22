@@ -698,7 +698,7 @@ const BASE: Record<string, string> = {
   "Phone": "スマートフォン",
   "An agent asks you something": "エージェントが何かを尋ねたとき",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "エージェントがコマンドを実行したりファイルを変更したりする前に許可を求めたとき。何を待っているかを伝えないエージェントは「入力が必要」として通知します。",
-  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too.": "長いターン: 1 分以上かかった作業のみ。エージェントのターミナルが終了したときも通知します。",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "長いターン: 1 分以上かかった作業のみ。エージェントのターミナルが終了したときも通知しますが、短いターンのあとは、開いている Ovis の画面では通知しません。",
   "Alerts off": "通知オフ",
   "Send test": "テスト送信",
   "Alert me when": "通知するとき",

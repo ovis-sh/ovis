@@ -203,9 +203,11 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const key = paneStorageId(machine.id, message.pane_id);
     const worked = endedTurn(turnStartRef.current, lastTurnRef.current, key, Date.now());
     settleAsked(key, null);
-    if (!pane || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
-    agentPanes.current.see(key, pane);
-    if (!agentPanes.current.had(key)) return;
+    if (pane) agentPanes.current.see(key, pane);
+    const agentRan = agentPanes.current.had(key);
+    // the ID may name a new terminal next, whose agent is told by its status first
+    agentPanes.current.delete(key);
+    if (!pane || !agentRan || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
     if (paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) || !dropletAllows(alertsRef.current, "done", worked)) return;
     dropIn(machine, pane, "ended");
     chime(machine, pane, "done");

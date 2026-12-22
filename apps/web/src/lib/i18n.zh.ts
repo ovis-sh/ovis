@@ -705,7 +705,7 @@ const BASE: Record<string, string> = {
   "Phone": "手机",
   "An agent asks you something": "代理向你提问时",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "代理在运行命令或修改文件前请求许可时。不说明在等待什么的代理按“需要输入”提醒。",
-  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too.": "长任务：仅限耗时 1 分钟或以上的工作。Agent 的终端结束时也会提醒。",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "长任务：仅限耗时 1 分钟或以上的工作。Agent 的终端结束时也会提醒，但短任务之后，打开着的 Ovis 页面不会提醒。",
   "Alert me when": "提醒我",
   "Long turn finished": "长回合完成",
   "Any turn finished": "每回合完成",

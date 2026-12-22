@@ -1003,7 +1003,10 @@ export function createPushService(options: PushServiceOptions): PushService {
       changes.delete(key);
       turnStart.delete(key);
       turnWorked.delete(key);
-      if (!agentPanes.had(key) || muted(machineId, paneId)) return;
+      const agentRan = agentPanes.had(key);
+      // the ID may name a new terminal next, whose agent is told by its status first
+      agentPanes.delete(key);
+      if (!agentRan || muted(machineId, paneId)) return;
       const to = ringing().filter((subscription) => {
         const prefs = subscription.alerts ?? DEFAULT_ALERTS;
         return alertKindAllowed(prefs, "ended") && alertPcAllowed(prefs, ...pcKeys(machineId));
