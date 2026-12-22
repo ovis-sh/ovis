@@ -416,7 +416,8 @@ export class HcConnection {
     const pending: PendingCall = { resolve: resolve as (result: unknown) => void, reject, disarm: undefined, ...(channel ? { channel } : {}) };
     if (method === "terminal.attach" && params["observe"] === true && params["resize_notifications"] === true) pending.requireResizeNotifications = true;
     const expire = () => {
-      if (waitingHello) {
+      // the last one to wait gives the line up, so that the next call connects anew; others have limits of their own
+      if (waitingHello && line.pending.size === 1) {
         this.end(line, "timeout", `hc hello timed out after ${timeoutMs}ms`);
         return;
       }
@@ -481,7 +482,11 @@ export class HcConnection {
     else armHello();
     const settled = () => { helloSettled = true; disarmHello?.(); };
     void hello.then(settled, settled);
-    const readFrame = makeFrameReader((frame) => this.onFrame(line, frame), (reason) => this.end(line, "bad_frame", `hc sent an invalid frame (${reason})`));
+    const readFrame = makeFrameReader((frame) => {
+      this.onFrame(line, frame);
+      // with no call waiting for a channel nobody will ask for these: the second CLOSE of a stream both sides closed at once
+      if (line.early.size > 0 && ![...line.pending.values()].some((call) => call.channel)) line.early.clear();
+    }, (reason) => this.end(line, "bad_frame", `hc sent an invalid frame (${reason})`));
     void (async () => {
       const reader = transport.readable.getReader();
       const decoder = new TextDecoder();
