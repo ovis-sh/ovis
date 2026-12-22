@@ -53,7 +53,8 @@ import { DevinHistoryUnavailable } from "../agents/devin/devin.ts";
 import { grokUnifiedPage } from "../agents/grok/grok-unified.ts";
 import { grokProjection, grokToolOutput } from "../agents/grok/grok.ts";
 import { AGY_CATALOG_BYTES, agyDatabasePath, agyToolOutput } from "../agents/agy/agy.ts";
-import { agyFreshSession, resolveAgyStore, sameAgyStore } from "../agents/agy/agy-store.ts";
+import { agyFreshSession, sameAgyStore } from "../agents/agy/agy-store.ts";
+import { agyShownStore } from "../agents/agy/agy-windows-reading.ts";
 import { museToolOutput } from "../agents/muse/muse.ts";
 import { geminiToolOutput } from "../agents/gemini/index.ts";
 import { kimiToolOutput } from "../agents/kimi/kimi.ts";
@@ -71,6 +72,7 @@ import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtu
 import { launchedAgents } from "./launched-agents.ts";
 import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
+import { claudeUsageKey } from "../agents/claude/claude-usage-key.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
 import { writtenSessions, copilotBindings, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberClaudePreviewTarget, rememberCodexPreviewTarget, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
@@ -89,6 +91,11 @@ export { TRANSCRIPT_WINDOW_BYTES, ConversationReadPending, ConversationUnavailab
 let toldMode: (paneId: string) => ToldMode | null = () => null;
 export function readToldModes(read: ((paneId: string) => ToldMode | null) | null): void {
   toldMode = read ?? (() => null);
+}
+
+function withClaudeAccount(answer: RecognizedConversation, configDir: string | undefined): RecognizedConversation {
+  const key = configDir === undefined ? null : claudeUsageKey(configDir);
+  return key === null ? answer : { ...answer, usage_key: key };
 }
 
 /**
@@ -264,7 +271,9 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     // /clear reports working for a moment (#2550)
     const status = snapshot.panes.find((pane) => pane.pane_id === paneId)?.agent_status;
     if ((status === "working" && error.source !== "claude-transcript" && error.source !== "agy-transcript") || status === "blocked") throw error;
-    return notBegun(error.source, `unwritten:${error.sessionId}`);
+    const answer = await notBegun(error.source, `unwritten:${error.sessionId}`);
+    // a Claude that has written nothing yet still runs as the account of its config dir
+    return withClaudeAccount(answer, error.source === "claude-transcript" ? error.configDir : undefined);
   };
 
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
@@ -421,7 +430,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       const fresh = await sessionSnapshot().catch(() => null);
       const pane = fresh?.panes.find((candidate) => candidate.pane_id === paneId);
       if (!live() || pane === undefined) throw new ConversationUnavailable("no_session_id");
-      if (!sameAgyStore(resolved.agy!, await resolveAgyStore(pane))) {
+      if (!sameAgyStore(resolved.agy!, await agyShownStore(pane))) {
         throw paged ? new HistoryChanged() : new ConversationUnavailable("no_session_path");
       }
       let stat: Stats | undefined;
@@ -524,7 +533,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     const onCore = capabilities().attach === "hc";
     agyStopFrom = agyStopScreen(agyViewport!, onCore, agyViewport === "" && onCore ? await paneScrollInfo(paneId).catch(() => undefined) : undefined);
   }
-  if (resolved.agy && !sameAgyStore(resolved.agy, await resolveAgyStore(snapshot.panes.find((pane) => pane.pane_id === paneId)!))) throw new ConversationUnavailable("no_session_path");
+  if (resolved.agy && !sameAgyStore(resolved.agy, await agyShownStore(snapshot.panes.find((pane) => pane.pane_id === paneId)!))) throw new ConversationUnavailable("no_session_path");
   // The screen read waits on herdr. A pane closed or bound to another session meanwhile has not
   // this conversation, nor the model its screen shows now, and nothing is recorded for it.
   if (agyScreen !== null && (!live() || rebound(paneId, transcript))) throw new ConversationUnavailable("no_session_id");
@@ -537,7 +546,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     // That read waits on the core too: the pane is checked again as after the status row's read, whatever the screen
     // shows, the store first, so a pane closed or bound elsewhere during its lookup is refused as well. A conversation
     // with no store known is told no stop: the screen alone cannot say whose it is.
-    if (resolved.agy && !sameAgyStore(resolved.agy, await resolveAgyStore(snapshot.panes.find((pane) => pane.pane_id === paneId)!))) throw new ConversationUnavailable("no_session_path");
+    if (resolved.agy && !sameAgyStore(resolved.agy, await agyShownStore(snapshot.panes.find((pane) => pane.pane_id === paneId)!))) throw new ConversationUnavailable("no_session_path");
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
     agyStopped = Boolean(resolved.agy) && agyInterruptedAtRest(screen, isCustomAgyStatusRow);
   }
@@ -550,6 +559,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   if (resolved.source === "claude-transcript" && identity !== null) {
     rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
     answer = withToldMode(answer, toldMode(paneId), identity);
+    answer = withClaudeAccount(answer, resolved.claudeStore);
   }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
     const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);
@@ -671,7 +681,7 @@ export async function toolOutput(paneId: string, ref: string, codexHome?: string
     catch (error) { if (error instanceof ConversationUnavailable) return null; throw error; }
     if (fresh.source !== transcript.source || fresh.path !== transcript.path || fresh.kimiOwner !== transcript.kimiOwner || rebound(paneId, transcript)) return null;
   }
-  if (resolved.agy && !sameAgyStore(resolved.agy, await resolveAgyStore(pane))) return null;
+  if (resolved.agy && !sameAgyStore(resolved.agy, await agyShownStore(pane))) return null;
   if (resolved.source === "copilot-transcript") {
     const current = await copilotTranscriptPath(pane, snapshot.panes, resolved.peerClaims).catch(() => null);
     if (current?.path !== resolved.path || current.binding !== resolved.binding) return null;

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import { handClock, watchPushes } from "./alert-clock.fake.ts";
 import type { PushServiceOptions, SeedOptions } from "./push-payload.ts";
 import { createPushService } from "./push.ts";
 import { startFakePushService, type FakePushService } from "./push.fake.ts";
@@ -24,7 +25,7 @@ beforeEach(async () => { stateDir = mkdtempSync(join(tmpdir(), "ovis-questions-"
 afterEach(async () => { await fake.stop(); rmSync(stateDir, { recursive: true, force: true }); });
 
 /** One run of the server: the next one starts from the state folder this one leaves. */
-const start = (options: Partial<PushServiceOptions> = {}) => createPushService({ loopbackHttp: true, stateDir, timing: { short: 0, long: 0, longTurn: 0 }, ...options });
+const start = (options: Partial<PushServiceOptions> = {}) => createPushService({ loopbackHttp: true, stateDir, timing: { short: 0, long: 0, longTurn: 0, retries: [] }, ...options });
 const asked = () => fake.received.map(({ payload }) => payload).filter(({ kind }) => kind === "input").map(({ pane_id }) => pane_id);
 const kinds = (): unknown[] => fake.received.map(({ payload }) => payload.kind);
 const kept = () => JSON.parse(readFileSync(join(stateDir, "push-questions.json"), "utf8")) as { pane: string; owed: string[] }[];
@@ -144,6 +145,25 @@ describe("a remote PC", () => {
   });
 });
 
+it.each([["still listed", [pane("w1:p1", "unknown")]], ["gone", []]] as [string, HerdrPane[]][])("tries the end of a terminal again that ended while it asked, whatever the next roster says (%s)", async (_name, next) => {
+  const pushes = watchPushes();
+  try {
+    const clock = handClock(() => pushes.over());
+    const push = start({ timing: { short: 0, retries: [100] }, clock });
+    push.subscribe(fake.subscription);
+    remoteRoster(push, [pane("w1:p1", "working")]);
+    await push.onStatus("w1:p1", "blocked", "srv");
+    await clock.to(0);
+    expect(kinds()).toEqual(["input"]);
+    fake.answerWith(503);
+    await push.onEnded("w1:p1", "srv");
+    remoteRoster(push, next);
+    fake.answerWith(201);
+    await clock.to(100);
+    expect(kinds()).toEqual(["input", "ended"]);
+  } finally { pushes.stop(); }
+});
+
 describe("a restart", () => {
   it("tells a question whose alert still waited, and only to the devices that had not heard of it", async () => {
     const second = await startFakePushService();
@@ -254,6 +274,46 @@ describe("a restart", () => {
     await after.settled();
     expect(asked()).toEqual([]);
     expect(kept()).toMatchObject([{ pane: key, owed: [] }]);
+  });
+
+  it("does not tell a question that a further try had brought", async () => {
+    const pushes = watchPushes();
+    try {
+      const clock = handClock(() => pushes.over());
+      const before = start({ timing: { short: 0, retries: [100] }, clock });
+      before.subscribe(fake.subscription);
+      roster(before, [pane("w1:p1", "working")]);
+      fake.answerWith(503);
+      await before.onStatus("w1:p1", "blocked");
+      await clock.to(99);
+      expect(kept()).toMatchObject([{ owed: [expect.any(String)] }]);
+      fake.answerWith(201);
+      await clock.to(100);
+      expect(asked()).toEqual(["w1:p1"]);
+      const after = start();
+      roster(after, [pane("w1:p1", "blocked")]);
+      await after.settled();
+      expect(asked()).toEqual(["w1:p1"]);
+    } finally { pushes.stop(); }
+  });
+
+  it.each([["told", 201, 1], ["not reached", 503, 1]])("takes a phone app that came by another address since for the phone it is (%s before)", async (_name, answer, told) => {
+    const phone = (id: string) => ({ ...fake.subscription, endpoint: `${new URL(fake.subscription.endpoint).origin}/v1/push/${id.repeat(22)}` });
+    const before = start();
+    before.subscribe(phone("a"));
+    roster(before, [pane("w1:p1", "working")]);
+    fake.answerWith(answer);
+    await before.onStatus("w1:p1", "blocked");
+    await before.settled();
+    before.subscribe(phone("b"));
+    fake.answerWith(201);
+    for (let run = 0; run < 2; run++) {
+      const after = start();
+      roster(after, [pane("w1:p1", "blocked")]);
+      await after.settled();
+    }
+    expect(asked()).toHaveLength(told);
+    expect(kept()).toMatchObject([{ owed: [] }]);
   });
 
   it("starts from a state file it cannot read as from none", async () => {
