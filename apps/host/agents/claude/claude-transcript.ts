@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ConversationPart, ConversationTurn, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
 import type { SubagentDetail } from "../common/subagent-detail.ts";
 import { invokedSkill } from "../common/skill-activity.ts";
@@ -515,7 +516,9 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
   const notified = (block: string, ts: string | null): boolean => {
     const notice = taskNotification(block);
     if (notice === null) return false;
-    const key = `${notice.taskId}\0${notice.toolUseId ?? ""}`;
+    // a notice is written up to three times, each with the same text. A run the subagent resumed by itself names no
+    // tool call, so only that text tells its notice from the next run's
+    const key = `${notice.taskId}\0${notice.toolUseId ?? createHash("sha256").update(block.trim()).digest("hex").slice(0, 16)}`;
     // a subagent waiting on its own background work has not ended: its card comes with the notice of its report
     if (notice.agent && notice.interim !== true && !noticed.has(key)) {
       noticed.add(key);

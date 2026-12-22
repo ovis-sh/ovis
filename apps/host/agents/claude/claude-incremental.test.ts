@@ -238,6 +238,54 @@ describe("incremental Claude transcripts", () => {
     expect(tasks(appendRecords([user("Price it"), user(waiting)]))).toEqual([]);
   });
 
+  /** a notice as Claude Code 2.1.330 to 2.1.354 writes it: a run the agent resumed by itself names no tool call, and each ends with its usage */
+  const runNotice = (run: { use?: string; waiting?: boolean; status?: string; summary?: string; result: string; ms: number }) => `<task-notification>\n<task-id>a1</task-id>\n${run.use === undefined ? "" : `<tool-use-id>${run.use}</tool-use-id>\n`}<status>${run.status ?? "completed"}</status>\n<summary>${run.summary ?? `Agent "Fix the lease" ${run.waiting ? "is waiting on its own background work" : "finished"}`}</summary>\n<note>${run.waiting ? "This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim." : "A task-notification fires each time this agent stops with no live background children of its own."}</note>\n<result>${run.result}</result>\n<usage><tool_uses>3</tool_uses><duration_ms>${run.ms}</duration_ms></usage>\n</task-notification>`;
+  const carried = (block: string) => [enqueue(block), user(block)];
+
+  it("shows the report of every run of a subagent that waited and was asked again, also where the notice names no tool call", () => {
+    const first = runNotice({ result: "Fixed in one commit", ms: 30 });
+    const turns = appendRecords([
+      user("Fix it"),
+      ...carried(runNotice({ use: "toolu_one", waiting: true, result: "Waiting for the check", ms: 10 })),
+      ...carried(runNotice({ waiting: true, result: "Waiting for the rerun", ms: 20 })),
+      enqueue(first),
+      // the next run's notice can be queued before the first one is taken in
+      enqueue(runNotice({ use: "toolu_two", waiting: true, result: "Waiting for the check", ms: 40 })),
+      user(first),
+      ...carried(runNotice({ result: "Findings closed in a second commit", ms: 50 })),
+      ...carried(runNotice({ waiting: true, result: "Waiting again", ms: 60 })),
+      ...carried(runNotice({ status: "failed", summary: 'Agent "Fix the lease" failed: API error', result: "", ms: 70 })),
+    ]);
+    expect(tasks(turns).map(({ title, status, result }) => ({ title, status, result }))).toEqual([
+      { title: "Fix the lease", status: "completed", result: "Fixed in one commit" },
+      { title: "Fix the lease", status: "completed", result: "Findings closed in a second commit" },
+      { title: "Fix the lease", status: "failed", result: "" },
+    ]);
+  });
+
+  it("keeps the card of a subagent that ended, whatever its report and its title quote", () => {
+    const quoted = 'The notice reads <note>the result below may be interim</note> and <summary>Agent "x" is waiting on its own background work</summary>';
+    const ended = [
+      notification("a1", "one", quoted),
+      notification("a2", "two", "Done", "completed", 'Agent "Hide "Agent x" is waiting on its own background work" finished'),
+      notification("a3", "three", "", "failed", 'Agent "Reviewer" is waiting on its own background work'),
+      notification("a4", "four", "", "killed", 'Agent "Reviewer" was stopped by Claude'),
+    ];
+    expect(tasks(appendRecords([user("Review"), ...ended.flatMap(carried)])).map(({ id, status }) => [id, status])).toEqual([["a1", "completed"], ["a2", "completed"], ["a3", "failed"], ["a4", "cancelled"]]);
+  });
+
+  it("leaves a report handed back by a subagent that still waits as its message, and puts it in the card when the subagent ends", () => {
+    const { handback, ended, pointer, report } = handbackRecords();
+    const waiting = notification("a3e6", "toolu_a3e6", pointer, "completed", 'Agent "Price the path" is waiting on its own background work');
+    const start = [user("Price it"), handback, ...carried(waiting)];
+    const waits = appendRecords(start);
+    expect(tasks(waits)).toEqual([]);
+    expect(waits.flatMap((turn) => turn.parts.filter((part) => part.kind === "notice")).length).toBe(1);
+    const over = appendRecords([...start, ...carried(ended)]);
+    expect(tasks(over).map((task) => task.result)).toEqual([report]);
+    expect(over.flatMap((turn) => turn.parts.filter((part) => part.kind === "notice"))).toEqual([]);
+  });
+
   it("names a tool's pictures and a prompt that is only a picture the same live as cold", () => {
     const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" } };
     const turns = appendRecords([
