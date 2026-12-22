@@ -119,7 +119,7 @@ async function signals(prefs: AlertPrefs = DEFAULT_ALERTS) {
   const opened: NotificationTarget[] = [];
   const turnStart = new Map<string, number>();
   const params = alertParams(prefs, turnStart);
-  function Probe() { api = useAlertSignals(params); return null; }
+  function Probe() { api = useAlertSignals({ ...params, locked: false }); return null; }
   await page.render(createElement(Probe));
   const target = { current: (to: NotificationTarget) => { opened.push(to); } };
   return {
@@ -368,18 +368,22 @@ describe("alerts through the page's roster feed", () => {
     };
     const machineSessions = { get: () => ({ socket }), closeAll: noop } as unknown as MachineSessionRegistry;
     const params = alertParams(prefs);
+    let lock!: (locked: boolean) => void;
     function Probe() {
+      const [locked, setLocked] = useState(false);
+      lock = setLocked;
       const [machines, setMachines] = useState<Machine[]>([]);
       const [, drawn] = useState<readonly Machine[]>([]);
       const machinesRef = useRef<Machine[]>([]); machinesRef.current = withOtherPcs(machines);
       const [stop] = useState(() => pcs.subscribe(() => drawn(pcs.rows())));
       void stop;
+      const { onAlertPaneMoved, ...signals } = useAlertSignals({ ...params, locked });
       const loader = useRosterLoader({
-        locked: false, healthFailing: false, lockedRef: useRef(false), refetchTimer: useRef<number | null>(null),
+        locked, healthFailing: false, lockedRef: useRef(false), refetchTimer: useRef<number | null>(null),
         loadHealth: idle, rosterIn: noop, setMachines, setMachineRosterLoaded: noop, setError: noop, setCarrierLost: noop, setLocked: noop,
       });
       useRosterEvents({
-        ...loader, ...useAlertSignals(params), locked: false, machineSessions, onPaneMoved: noop, receivePreferencesRef: ref(noop),
+        ...loader, ...signals, locked, machineSessions, onPaneMoved: onAlertPaneMoved, receivePreferencesRef: ref(noop),
         setMachines, rosterIn: noop, setMachineRosterLoaded: noop, machinesRef, setRemovedNotices: noop, setPairedNotices: noop,
         followFocusRef: ref(false), selectionRef: params.selectionRef, splitShownRef: ref(false), splitRef: ref(null), pendingLink: ref(null),
         selectionHint: ref(null), setSelectedPaneId: noop, setNotificationViewTarget: noop, setTerminalPeek: noop, setAutoSelected: noop,
@@ -394,6 +398,8 @@ describe("alerts through the page's roster feed", () => {
     return {
       roster: (row: Machine) => local({ type: "machine-event", event: { type: "machines", machines: [{ ...row, state: "connected" }] } }),
       status: (word: string) => local({ type: "machine-event", event: { type: "machine-message", machine_id: "local", message: status(word) } }),
+      tell: (message: object) => local({ type: "machine-event", event: { type: "machine-message", machine_id: "local", message } }),
+      lock: () => act(async () => { lock(true); }),
       laptop: {
         roster: (...panes: Machine[]) => act(async () => { pc.machines([laptop(...panes)]); }),
         status: (word: string) => act(async () => { pc.message({ type: "machine-message", machine_id: "local", message: status(word) }); }),
@@ -452,4 +458,39 @@ describe("alerts through the page's roster feed", () => {
       expect(shown()).toEqual(["input: waiting for your input"]);
     });
   }
+
+  const asking = async (prefs?: AlertPrefs) => {
+    const api = await feed(prefs);
+    await api.roster(machine("working"));
+    await api.status("blocked");
+    await api.pass(100);
+    expect(tray).toEqual([]);
+    return api;
+  };
+
+  it("tells no question once this device was locked out", async () => {
+    const api = await asking();
+    await api.lock();
+    await api.pass(1_600);
+    expect(tray).toEqual([]);
+  });
+
+  for (const done of ["long", "off"] as const) {
+    it(`tells no question of a PC whose terminals all stopped (finishes: ${done})`, async () => {
+      const api = await asking({ ...DEFAULT_ALERTS, done });
+      await api.tell({ type: "terminals-lost" });
+      const lost = shown();
+      expect(lost).toHaveLength(done === "off" ? 0 : 1);
+      await api.pass(1_600);
+      expect(shown()).toEqual(lost);
+    });
+  }
+
+  it("still tells the question of a pane that moves under a new ID meanwhile", async () => {
+    const api = await asking();
+    await api.tell({ type: "pane-moved", from: "w1:p1", to: "w2:p1" });
+    await api.roster(machine("blocked", { pane_id: "w2:p1" }));
+    await api.pass(1_600);
+    expect(shown()).toEqual(["input: waiting for your input"]);
+  });
 });

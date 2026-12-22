@@ -48,6 +48,7 @@ function alertName(machine: Machine, pane: HerdrPane): string {
 }
 
 export interface AlertSignalsParams {
+  locked: boolean | null;
   settings: Settings;
   selectionRef: RefObject<SelectionMark>;
   drawerOpenRef: RefObject<boolean>;
@@ -63,7 +64,7 @@ export interface AlertSignalsParams {
   alertSoundRef: RefObject<boolean>;
 }
 
-export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef }: AlertSignalsParams) {
+export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef }: AlertSignalsParams) {
   const dropIn = useCallback((machine: Machine, pane: HerdrPane, kind: DropletKind) => {
     if (!alertsOnRef.current || document.visibilityState !== "visible") return;
     const open = selectionRef.current;
@@ -120,7 +121,13 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     asked.current.delete(key);
     if (told) waiting.tell(told.agentKind);
   }, []);
-  useEffect(() => () => { for (const key of [...asked.current.keys()]) settleAsked(key, null); }, []);
+  const dropAsked = useCallback((machineId?: string) => {
+    for (const [key, waiting] of asked.current) if (machineId === undefined || waiting.machineId === machineId) settleAsked(key, null);
+  }, []);
+  // a device locked out is told nothing more
+  useEffect(() => () => { dropAsked(); }, [locked]);
+  // the next roster lists the pane under its new ID only: its question is told now, as it was asked
+  const onAlertPaneMoved = useCallback((machineId: string, from: string) => { settleAsked(paneStorageId(machineId, from), {}); }, []);
   /** Panes as last listed whose question was answered since: the page keeps such a row for a moment, and what it asked with it. */
   const answered = useRef(new WeakSet<HerdrPane>());
   /** A PC's roster says what its panes ask, or that they ask nothing any more. */
@@ -195,9 +202,10 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
   }, []);
   // one notice for the PC, which the ended alerts' choice governs: none of its panes tells its own end
   const onTerminalsLost = useCallback((machine: Machine) => {
+    dropAsked(machine.id);
     if (alertsRef.current.done === "off" || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
     if (alertsOnRef.current && document.visibilityState === "visible") showDroplet({ machineId: machine.id, paneId: "", agent: null, title: machine.name, machine: null, kind: "lost" });
     if (alertsOnRef.current && !pushOnRef.current) void showTerminalsLostNotification(machine.name, machine.id);
   }, []);
-  return { dropIn, chime, onRoster, onPcRoster: settleByRoster, onPaneStatus, onPaneExited, onTerminalsLost };
+  return { dropIn, chime, onRoster, onPcRoster: settleByRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
 }
