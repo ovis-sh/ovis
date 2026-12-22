@@ -5221,6 +5221,19 @@ describe("a Codex pane keeps its conversation beside a second Codex that only st
     expect(await resolve()).toBe(path);
   });
 
+  heldIt("keeps the pane's own of two loaded here under its Worked for row, with another loaded in another folder", async () => {
+    foreground = [{ pid: 2147483644, argv: ["/usr/bin/codex"] }];
+    writeRollout(path, thread, turn("t1", longPrompt, answer));
+    startSecondCodex(turn("t9", "Something else", "An answer of its own that no other conversation gave, long enough to be told apart from every one of them."), -5);
+    const elsewhere = "01a16b22-7e1f-7072-8897-d5e46a0d5f7e";
+    elsewhereThread(elsewhere, turn("x1", "Another thing", "Unrelated."));
+    await loaded(thread);
+    await loaded(secondThread);
+    await loaded(elsewhere);
+    screen = finished(longPrompt, answer, "7:05 PM");
+    expect(await resolve()).toBe(path);
+  });
+
   it.skipIf(process.platform !== "linux")("answers nothing beside a second Codex that only started while what Codex has loaded cannot be read", async () => {
     foreground = [{ pid: 2147483643, argv: ["/usr/bin/codex"] }];
     writeRollout(path, thread, turn("t1", longPrompt, rendered));
