@@ -133,6 +133,7 @@ import { useSidebarLayout } from "./lib/useSidebarLayout.ts";
 import { useSidebarPeek } from "./lib/sidebarPeek.ts";
 import { useAlertPrefs, useAlertRefs } from "./lib/useAlerts.ts";
 import type { AlertPrefs } from "../../../packages/protocol/notify-policy.ts";
+import type { SeenFinish } from "../../../packages/protocol/seen.ts";
 import { useAlertSignals } from "./lib/useAlertSignals.ts";
 import { useNotificationState, useNotificationSwitch } from "./lib/useNotifications.ts";
 import { alertsBell } from "./lib/alertsBell.ts";
@@ -158,13 +159,13 @@ import { AppDialogs } from "./AppDialogs.tsx";
 import { useAppActions } from "./lib/useAppActions.ts";
 const APP_TITLE = "Ovis";
 
-function RosterActivity({ listed, shown, selectedMachineId, selectedPaneId, presentedPaneId, alertsRef, panePresence, onOpen, children }: {
+function RosterActivity({ listed, shown, selectedMachineId, selectedPaneId, presentedPaneId, alertsRef, panePresence, untoldFinishes, onOpen, children }: {
   listed: Machine[]; shown: Machine[]; selectedMachineId: string; selectedPaneId: string | null; presentedPaneId: string | null; alertsRef: RefObject<AlertPrefs>;
-  panePresence: () => PanePresence; onOpen: (machineId: string, paneId: string) => void; children: ReactNode;
+  panePresence: () => PanePresence; untoldFinishes: Map<string, SeenFinish>; onOpen: (machineId: string, paneId: string) => void; children: ReactNode;
 }) {
   const machines = useOptimisticMachines(useRosterMachines(listed, true, "attention"));
   const sidebarMachines = useOptimisticMachines(useRosterMachines(shown, true, "attention"));
-  const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen, PAGE_USE);
+  const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen, PAGE_USE, untoldFinishes);
   useAgentStateStamping(machines, activity);
 
   const machine = machines.find((m) => m.id === selectedMachineId);
@@ -470,6 +471,8 @@ export function App() {
     if (selectedPaneId !== null && contentReady && !dialogCover && !drawerOpen)
       finishPaneTiming(paneStorageId(selectedMachineId, selectedPaneId), () => paneContentPresented(contentKey) && !paneCovered());
   }, [contentKey, contentReady, dialogCover, drawerOpen, selectedMachineId, selectedPaneId]);
+  // kept here, above the sign-in screen: the list that tells them is gone while the page is locked
+  const [untoldFinishes] = useState(() => new Map<string, SeenFinish>());
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
     && !drawerOpen && !settingsOpen && !newSessionOpen
     && !filesOpen && !machineDialog && !paletteOpen && !diffViewing && !viewing
@@ -779,7 +782,7 @@ export function App() {
     <RosterContext.Provider value={store}>
     <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open"} machines={machines} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
     <RosterActivity alertsRef={alertsRef} listed={machines} shown={sidebarMachines} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId}
-      presentedPaneId={presentedPaneId} panePresence={panePresence}
+      presentedPaneId={presentedPaneId} panePresence={panePresence} untoldFinishes={untoldFinishes}
       onOpen={onRosterOpen}>
     <MachineSessionsProvider sessions={machineSessions} machineIds={machineIds}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={cn("app flex flex-col h-[var(--app-height,100dvh)]", sidebarCollapsed ? "sidebar-collapsed [--sidebar-shown-w:0px]" : "[--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)]", glassHeader && "has-glass-header [@media(max-width:768px)]:[--header-over:calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:[--header-over:0px]")} style={sidebarWidth === null ? undefined : { "--sidebar-user-w": `${sidebarWidth}px` } as CSSProperties}>
       {selectedPane !== null && !guideShown && <h1 className="visually-hidden"><SessionSummaryContext.Consumer>{({ title }) => title}</SessionSummaryContext.Consumer></h1>}

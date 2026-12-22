@@ -178,7 +178,7 @@ export function AppDialogs({
           if (messageWaits || newTab?.collie) pickView(newSessionMachineId, paneId, "chat", null);
           selectTarget(newSessionMachineId, paneId);
           afterTabCreate(() => optimisticRoster.isProvisionalPane(newSessionMachineId, paneId)
-            || !machinesRef.current.find((m) => m.id === newSessionMachineId)?.snapshot?.panes.some((p) => p.pane_id === paneId));
+            || !machinesRef.current.find((m) => m.id === newSessionMachineId)?.snapshot?.panes.some((p) => p.pane_id === paneId), newSessionMachineId);
         }}
       /></LazySurface></MachineContext.Provider>}
       {sessionHistory && sessionHistoryWorkspace && <MachineContext.Provider value={sessionHistory.machineId}><LazySurface mode="sheet" label={t("Earlier sessions…")} onClose={closeSessionHistory} resetKey={sessionHistory}><SessionHistory
@@ -232,7 +232,7 @@ export function AppDialogs({
         if (opened.agent_started === true) actions.agentStarted(machineId, opened.pane_id);
         selectTarget(machineId, opened.pane_id);
         afterTabCreate(() => optimisticRoster.isProvisionalPane(machineId, opened.pane_id)
-          || !machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === opened.pane_id));
+          || !machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === opened.pane_id), machineId);
       }} /></LazySurface>}
       {unsentFor && <LazySurface mode="sheet" onClose={closeUnsent} resetKey={unsentFor}><UnsentTextDialog machines={machines} target={unsentFor} canRecover={unsentFor.pane.agent != null} onClose={closeUnsent} onRecover={recover} /></LazySurface>}
       {paletteOpen && <LazySurface mode="modal" onClose={() => setPaletteOpen(false)} resetKey={selectedMachineId}><CommandPalette key={selectedMachineId} machines={sidebarMachines} onSelect={selectTarget} open={paletteOpen} initialQuery={paletteQuery} onClose={() => setPaletteOpen(false)} manageBack={false} canCloseRef={paletteCanCloseRef} snapshot={snapshot} online={selectedMachine?.state === "connected"} selectedPaneId={selectedPaneId}

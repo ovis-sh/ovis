@@ -30,6 +30,7 @@ import { storedView, type usePaneLens, type usePaneLensState, type usePaneViewPi
 import { tally, usageCounters } from "./lib/usageCounters.ts";
 import { useT } from "./lib/i18n.ts";
 import { optimisticRoster } from "./lib/optimisticRoster.ts";
+import { RosterPane } from "./lib/rosterStore.ts";
 import type { useSettings } from "./lib/settings.ts";
 import type { useAccessState } from "./lib/useAccess.ts";
 import type { useRosterState } from "./lib/useMachineRoster.ts";
@@ -197,7 +198,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
             <X />
           </button>
         </div> : undefined;
-        const slotBar = paneSplit ? <div className={`pane-slot-bar flex flex-none items-center gap-[var(--space-2)] h-[var(--pane-bar-h)] pr-[var(--space-1)] pl-[var(--space-3)] border-b [border-bottom-width:var(--hairline)] bg-panel text-xs ${active ? "text-text-strong border-b-border-strong" : "text-text-dim border-b-border"}`}><span className={cn("pane-slot-title flex-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap", active && "font-[var(--fw-selected)]")}>{pane ? displayPaneTitle(pane) : t("Pane closed")}</span>{slotEnd}</div> : null;
+        const slotBar = paneSplit ? <div className={`pane-slot-bar flex flex-none items-center gap-[var(--space-2)] h-[var(--pane-bar-h)] pr-[var(--space-1)] pl-[var(--space-3)] border-b [border-bottom-width:var(--hairline)] bg-panel text-xs ${active ? "text-text-strong border-b-border-strong" : "text-text-dim border-b-border"}`}><span className={cn("pane-slot-title flex-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap", active && "font-[var(--fw-selected)]")}>{pane ? <RosterPane machineId={machineId} pane={pane}>{displayPaneTitle}</RosterPane> : t("Pane closed")}</span>{slotEnd}</div> : null;
         return (
           <MachineContext.Provider key={slot} value={machineId}><AppLayoutContext.Provider value={appLayoutOf(herdr)}><SlotSessions slot={slot} machineIds={machineIds}><PaneFollowContext.Provider value={follows(slot)}>
           <div

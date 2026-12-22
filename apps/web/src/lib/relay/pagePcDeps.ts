@@ -20,6 +20,18 @@ export function pagePcDeps(): Omit<OtherPcsDeps, "open" | "account"> {
       let reads = false;
       const ledger = new RosterLedger();
       const socket = new HerdrSocket(defaultUrl(machineId, currentSurface()));
+      // that PC's own full read, over the rows shown
+      const read = (): void => {
+        const ticket = ledger.begin();
+        void transport.fetch(rosterPath({ actions: true })).then(async (response) => {
+          const rows = response.ok ? ((await response.json()) as { machines: Machine[] }).machines : null;
+          const answer = rows === null ? null : ledger.answer(rows, ticket);
+          if (rows === null) ledger.end(ticket);
+          if (answer === null) return;
+          shown = answer.over(shown);
+          events.machines(shown);
+        }).catch(() => { ledger.end(ticket); });
+      };
       const stop = keepRosterFeed(socket, transport, {
         ledger,
         opened: () => events.live(true), lost: () => events.live(false), closed: () => events.live(false), polling: (on) => { reads = on; events.polling(on); },
@@ -36,19 +48,9 @@ export function pagePcDeps(): Omit<OtherPcsDeps, "open" | "account"> {
         },
         previous: (id) => shown.find((machine) => machine.id === id),
         // a pushed roster this page could not read in full: that PC's own full read takes its place
-        unreadable: () => {
-          const ticket = ledger.begin();
-          void transport.fetch(rosterPath({ actions: true })).then(async (response) => {
-            const read = response.ok ? ((await response.json()) as { machines: Machine[] }).machines : null;
-            const answer = read === null ? null : ledger.answer(read, ticket);
-            if (read === null) ledger.end(ticket);
-            if (answer === null) return;
-            shown = answer.over(shown);
-            events.machines(shown);
-          }).catch(() => { ledger.end(ticket); });
-        },
+        unreadable: read,
       }, { schedule: (run, ms) => { const timer = window.setInterval(run, ms); return () => window.clearInterval(timer); } });
-      return () => { stop(); socket.close(); };
+      return Object.assign(() => { stop(); socket.close(); }, { read });
     },
     hidden: () => document.visibilityState === "hidden",
     onVisibility: (listener) => {
