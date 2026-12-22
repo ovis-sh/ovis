@@ -209,9 +209,9 @@ const COPILOT_AWAITING_RE = /^ *! \S.* · awaiting approval\b/mu;
 const COPILOT_DRAW_STEP_MS = 50;
 
 /**
- * `screen`, or the screen once the Copilot dialog on it has been up long enough to be drawn whole. Null where that is not
- * known: a read did not come in time, another screen took the dialog's place, which may be another program's, or the pane
- * closed or got another session meanwhile (forgetPromptAsking). The next look at the pane starts from what it is then.
+ * `screen`, or the screen once the Copilot dialog on it has been up long enough to be drawn whole; the last one read
+ * where a read does not come in time. Null where another screen took the dialog's place, which may be another program's,
+ * or the pane closed or got another session meanwhile (forgetPromptAsking): the next look starts from what it is then.
  */
 async function copilotDrawn(paneId: string, screen: string): Promise<string | null> {
   const dialog = copilotDialogText(screen);
@@ -227,10 +227,11 @@ async function copilotDrawn(paneId: string, screen: string): Promise<string | nu
     const reading = liveScreen(paneId);
     reading.catch(() => undefined);
     const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy(latest) - Date.now())).then(() => null)]);
-    if (read === null || copilotDialogText(read) !== dialog || copilotDialogSeen.get(paneId) !== seen) return null;
+    if (read === null) break;
+    if (copilotDialogText(read) !== dialog) return null;
     latest = read;
   }
-  return latest;
+  return copilotDialogSeen.get(paneId) === seen ? latest : null;
 }
 
 /** By agent: the screen to read a card from, for one that draws its dialog in more than one step; null for no card yet. */

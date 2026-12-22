@@ -529,20 +529,30 @@ test("shows no card where the pane exited while Copilot's dialog was waited for,
   });
 });
 
-test("ends the wait for Copilot's dialog in time where a read of the screen hangs, and shows its card at the next look", async () => {
+// a read of a busy Herdr 1 took 100 ms (#5524): with no card then, the page looks again only two seconds later
+test("makes Copilot's card from the last screen read, in time, where a read during the wait hangs", async () => {
   await withPane("copilot", "blocked", EDIT, async () => {
     forgetPromptAsking("p_1");
     const read = herdr.paneRead;
     const hung = Promise.withResolvers<void>();
     let reads = 0;
-    using _slow = spyOn(herdr, "paneRead").mockImplementation(async (options) => { if (++reads === WAITING) await hung.promise; return await read(options); });
+    using _slow = spyOn(herdr, "paneRead").mockImplementation(async (options) => { if (++reads === WAITING + 1) await hung.promise; return await read(options); });
     const from = performance.now();
     const looked = card();
-    expect(await Promise.race([looked, Bun.sleep(2_000).then(() => "held")])).toBeNull();
+    const shown = await Promise.race([looked, Bun.sleep(2_000).then(() => null)]);
     expect(performance.now() - from).toBeLessThan(1_000);
     hung.resolve();
-    await looked;
-    expect((await card())!.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+    expect(shown?.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+    // and no card where the pane went to something else while the read hung
+    forgetPromptAsking("p_1");
+    reads = 0;
+    const again = Promise.withResolvers<void>();
+    using _hangs = spyOn(herdr, "paneRead").mockImplementation(async (options) => {
+      if (++reads === WAITING + 1) { forgetPromptAsking("p_1"); await again.promise; }
+      return await read(options);
+    });
+    expect(await card()).toBeNull();
+    again.resolve();
   });
 });
 
