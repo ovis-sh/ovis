@@ -113,7 +113,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
     if (!command) return;
     commands.delete(key);
     commands.set(key, { ...command, at: elapsed() });
-  });
+  }, send);
   const pendingFrames = {
     tasks,
     "task-lookup"(client: Client, message: Frame<"task-lookup">): void {
@@ -154,7 +154,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           commands.set(claim.key, { hash: claim.hash, at: elapsed(), pending, fault });
         }
         if (claim) {
-          if (accepted) tasks.accepted(claim.key, accepted.id, accepted.state === "held");
+          if (accepted) tasks.accepted(claim.key, accepted, pending.get(client, message.pane_id, accepted.id)?.inFlight);
           else if (ok) tasks.typed(claim.key);
           // a refusal typed nothing; one after a write may have
           else tasks.report(claim.key, fault ? "outcome_unknown" : "failed");
@@ -302,7 +302,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           const enqueue = async (canRecover: boolean): Promise<SubmitReply> => {
             const text = pendingText(message.text);
             const mark = pending.mark(message.pane_id);
-            const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold" || cardWaiting(message.pane_id);
+            const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold";
             let context: PendingContextRead;
             try {
               context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard, arrival.omoDisplayedSession);
