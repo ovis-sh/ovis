@@ -34,7 +34,10 @@ const DEFAULT_RATIO = 0.5;
 
 /** `from`: the spelling it was first asked for by, once the PC named the file by its full path. */
 export interface FileDocument { kind: "file"; path: string; from?: string }
-/** `terminal`: the terminal of the pane it was opened from, the only one that takes its line notes. */
+/**
+ * `terminal`: the terminal of the pane it was opened from, the only one that takes its line notes. `origin`: that pane's
+ * ID, once it closed and the diff went beside another: its notes are still kept under it and go to no other agent.
+ */
 export interface DiffDocument {
   kind: "diff";
   directory: string | null;
@@ -45,6 +48,7 @@ export interface DiffDocument {
   path: string;
   oldPath: string | null;
   terminal?: string;
+  origin?: string;
 }
 /**
  * A page the pane's own PC serves on its localhost, or any page a paired PC's own Ovis keeps beside that pane
@@ -119,7 +123,7 @@ function documentOf(record: Record<string, unknown>): PanelDocument | null {
   const directory = textOrNull(record["directory"]), base = textOrNull(record["base"]), head = textOrNull(record["head"]), oldPath = textOrNull(record["old_path"]);
   const comparison = comparisonOf(record["comparison"]);
   if (scope === undefined || typeof path !== "string" || path === "" || directory === undefined || base === undefined || head === undefined || oldPath === undefined || comparison === undefined) return null;
-  return { kind: "diff", directory, scope, base, head, comparison, path, oldPath, ...(typeof record["terminal"] === "string" && record["terminal"] !== "" ? { terminal: record["terminal"] } : {}) };
+  return { kind: "diff", directory, scope, base, head, comparison, path, oldPath, ...(typeof record["terminal"] === "string" && record["terminal"] !== "" ? { terminal: record["terminal"] } : {}), ...(typeof record["origin"] === "string" && record["origin"] !== "" ? { origin: record["origin"] } : {}) };
 }
 
 export function parseDocPanel(raw: string | null): ParsedDocPanel {
@@ -154,7 +158,7 @@ function tabRecord(tab: DocTab): Record<string, unknown> {
   const own = doc.kind === "file"
     ? { kind: doc.kind, path: doc.path, ...(doc.from === undefined ? {} : { from: doc.from }) }
     : doc.kind === "web" ? { kind: doc.kind, url: doc.url, ...(doc.panelId === undefined ? {} : { panel_id: doc.panelId }) }
-    : { kind: doc.kind, directory: doc.directory, scope: doc.scope, base: doc.base, head: doc.head, comparison: doc.comparison, path: doc.path, old_path: doc.oldPath, ...(doc.terminal === undefined ? {} : { terminal: doc.terminal }) };
+    : { kind: doc.kind, directory: doc.directory, scope: doc.scope, base: doc.base, head: doc.head, comparison: doc.comparison, path: doc.path, old_path: doc.oldPath, ...(doc.terminal === undefined ? {} : { terminal: doc.terminal }), ...(doc.origin === undefined ? {} : { origin: doc.origin }) };
   return { id: tab.id, ...own };
 }
 
@@ -166,11 +170,14 @@ export function serializeDocPanel(panel: DocPanel): string {
 const stem = (path: string): string => fileLineTarget(path).path;
 const lineOf = (path: string): string => path.slice(stem(path).length);
 
-/** Whether two tabs would show the same document: one file whatever line it is asked at, one comparison of one path, one page whichever panel the server keeps it as. */
+const sameChange = (open: PanelDocument, asked: PanelDocument): boolean =>
+  open.kind === "diff" && asked.kind === "diff" && open.scope === asked.scope && open.base === asked.base && open.head === asked.head && open.directory === asked.directory && open.path === asked.path;
+
+/** Whether two tabs would show the same document: one file whatever line it is asked at, one comparison of one path with the notes of one pane, one page whichever panel the server keeps it as. */
 export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean {
   if (open.kind === "file") return asked.kind === "file" && (stem(open.path) === stem(asked.path) || (open.from !== undefined && stem(open.from) === stem(asked.path)));
   if (open.kind === "web") return asked.kind === "web" && open.url === asked.url;
-  return asked.kind === "diff" && open.scope === asked.scope && open.base === asked.base && open.head === asked.head && open.directory === asked.directory && open.path === asked.path;
+  return asked.kind === "diff" && open.origin === asked.origin && sameChange(open, asked);
 }
 
 /** Whether a tab holds text nobody saved. */
@@ -235,10 +242,13 @@ export function withLocated(panel: DocPanel, tabId: string, located: string, uns
   return { ...panel, tabs: panel.tabs.map((candidate) => candidate === tab ? { ...tab, doc } : candidate) };
 }
 
-/** `from` joined to the panel its heir has already: a document both hold stays once, as the heir has it. */
+/** The panel of a pane that closed, for beside another: its diffs keep the ID their notes are under. */
+const leaving = (panel: DocPanel, paneId: string): DocPanel => ({ ...panel, tabs: panel.tabs.map((tab) => tab.doc.kind === "diff" ? { ...tab, doc: { ...tab.doc, origin: tab.doc.origin ?? paneId } } : tab) });
+
+/** `from` joined to the panel its heir has already: a document both hold stays once, as the heir has it, but for a diff with a note of its own. */
 function merged(into: DocPanel | null, from: DocPanel, anchor: Anchor, unsaved: Unsaved): DocPanel {
   if (into === null) return { ...from, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
-  const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc)));
+  const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc) || (sameChange(held.doc, tab.doc) && !unsaved(tab.doc))));
   const joined = new Set(added.map((tab) => tab.id));
   return trimmed({ ...into, tabs: [...into.tabs, ...added], seen: [...from.seen.filter((id) => joined.has(id)), ...into.seen] }, unsaved);
 }
@@ -257,7 +267,7 @@ export interface DocPanelsOptions {
 /** What the file editor and a diff's note say of their own text; a page's PC says nothing of what stands in it. */
 function unsavedText(machineId: string, paneId: string, doc: PanelDocument): boolean {
   if (doc.kind === "file") return hasDraft(machineId, stem(doc.path));
-  return doc.kind === "diff" && hasDiffNote({ ...doc, machineId, paneId });
+  return doc.kind === "diff" && hasDiffNote({ ...doc, machineId, paneId: doc.origin ?? paneId });
 }
 
 function localKeys(): string[] {
@@ -557,13 +567,17 @@ export class DocPanels {
    * herdr moved the pane under a new ID (lib/paneMove.ts): its panel goes with it. A panel the new ID holds already is
    * that pane's own and stays; the old one then joins it at the next roster (observe). The record under the old ID goes
    * only once the one under the new ID is written, so a write storage refuses loses nothing a reload would find.
-   * The notes being written on its diffs are kept by the pane's ID too, and go along.
+   * The notes being written on its diffs are kept by the pane's ID too, and go along (`carry`).
    */
   moved(machineId: string, from: string, to: string): void {
     const kept = this.load(machineId, from);
     if (kept.state !== "ok" || this.load(machineId, to).state !== "none") return;
-    carryDiffNotes(machineId, from, to);
+    this.carry(machineId, kept.panel, from, to);
     if (this.store(machineId, to, kept.panel)) this.store(machineId, from, null);
+  }
+
+  private carry(machineId: string, panel: DocPanel, from: string, to: string): void {
+    for (const { doc } of panel.tabs) if (doc.kind === "diff" && doc.origin === undefined) carryDiffNotes({ ...doc, machineId, paneId: from }, to);
   }
 
   /** The panels a reload left in storage for this PC, found once per herdr it is drawn under. */
@@ -613,11 +627,13 @@ export class DocPanels {
           continue;
         }
         const own = there.state === "ok" && (there.panel.terminalId === null || heir.terminal_id === "" || there.panel.terminalId === heir.terminal_id) ? there.panel : null;
-        // before the tabs are counted: a note is asked for, and shown, by the pane its diff stands beside
-        carryDiffNotes(machine.id, paneId, heir.pane_id);
+        // before the tabs are counted, which asks for each note where it is kept from now on
+        const same = panel.terminalId !== null && heir.terminal_id === panel.terminalId;
+        if (same) this.carry(machine.id, panel, paneId, heir.pane_id);
+        const moving = same ? panel : leaving(panel, paneId);
         const unsaved: Unsaved = (doc) => this.unsaved(machine.id, heir.pane_id, doc);
         // what another window moved already it moved with its own answer to what stays: only unsaved text is added to that
-        const left = parsed.state === "ok" ? panel : panel.tabs.filter((tab) => !unsaved(tab.doc)).reduce<DocPanel | null>((kept, tab) => kept && withoutTab(kept, tab.id), panel);
+        const left = parsed.state === "ok" ? moving : moving.tabs.filter((tab) => !unsaved(tab.doc)).reduce<DocPanel | null>((kept, tab) => kept && withoutTab(kept, tab.id), moving);
         if (left === null) { this.held.get(machine.id)?.delete(paneId); continue; }
         // storage refused the heir's record: this page shows the documents beside the heir, the record stays under the old
         // ID for a reload to find, and the move is not tried again on every roster

@@ -18,7 +18,6 @@ import { FileDiff, Globe, RotateCw, X } from "lucide-react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { noteBlock, noteBlockWord } from "../lib/diffLineNotes.ts";
-import { diffNotesCarried } from "../lib/diffNoteDrafts.ts";
 import { docPanels, type DiffDocument, type DocPanel as Panel, type DocTab, type FileDocument, type WebDocument } from "../lib/docPanels.ts";
 import { fileFailure } from "../lib/fileFailure.ts";
 import { fileLineTarget, pathParts } from "../lib/filePaths.ts";
@@ -145,9 +144,9 @@ function DiffTab({ pane, doc, shown, watching, reachable, machineName, revision,
     machineId, paneId: pane.pane_id, directory, scope, base, head, path, oldPath,
     comparison: root === undefined || headOid === undefined || baseOid === undefined || mergeBase === undefined ? null : { repository_root: root, head_oid: headOid, base_oid: baseOid, merge_base_oid: mergeBase },
   }), [machineId, pane.pane_id, directory, scope, base, head, path, oldPath, root, headOid, baseOid, mergeBase]);
-  const block = noteBlock({ paneId: pane.pane_id, pane, terminal: doc.terminal, watching, observing: observing === "watching", mounted: observing !== "unknown", reachable });
-  return <RepoDiffViewer key={diffNotesCarried(target)} pane target={target} onClose={onClose} onOpenFile={onOpenFile} keyboardActive={shown} revision={revision}
-    note={{ machine: machineName, blocked: block === null ? null : noteBlockWord(t, block) }} />;
+  const block = noteBlock({ paneId: pane.pane_id, pane: doc.origin === undefined ? pane : undefined, terminal: doc.terminal, watching, observing: observing === "watching", mounted: observing !== "unknown", reachable });
+  return <RepoDiffViewer pane target={target} onClose={onClose} onOpenFile={onOpenFile} keyboardActive={shown} revision={revision}
+    note={{ machine: machineName, blocked: block === null ? null : noteBlockWord(t, block), origin: doc.origin }} />;
 }
 
 /** The least width of a panel whose list stands beside its document: below it the document would have less than 320px. */

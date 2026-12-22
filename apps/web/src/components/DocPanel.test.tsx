@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, createElement, useContext, useSyncExternalStore } from "react";
-import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
-import { docPanels, type WebDocument } from "../lib/docPanels.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { writeDiffTargetDraft } from "../lib/diffNoteDrafts.ts";
+import { docPanels, type DiffDocument, type WebDocument } from "../lib/docPanels.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { stubGlobals } from "../lib/test-helpers.ts";
@@ -288,6 +289,29 @@ describe("a pane's document panel", () => {
     expect(diffs).toBe(1);
     await act(async () => { button("Refresh changes")!.click(); });
     await flush(() => diffs === 2);
+  });
+
+  it("shows a change that came from a closed pane with that pane's note, blocked, and leaves the keyboard where it is", async () => {
+    const doc: DiffDocument = { kind: "diff", directory: "/r", scope: "branch", base: "main", head: null, comparison: COMPARISON, path: "art/logo.png", oldPath: null };
+    const closed = { ...P1, pane_id: "p0", terminal_id: "p0:term" };
+    const writing = { line: { side: "new" as const, line: 1, kind: "addition" as const, oldLine: null, newLine: 1, text: "x" }, quote: "q" };
+    writeDiffTargetDraft({ ...doc, machineId: "local", paneId: "p0" }, { writing, text: "why this?", open: true });
+    await act(async () => { docPanels.open("local", closed, doc); });
+    await draw();
+    const composer = page.window.document.createElement("textarea");
+    page.window.document.body.appendChild(composer);
+    composer.focus();
+    await act(async () => { docPanels.observe([{ id: "local", state: "connected", snapshot: { panes: [P1], layouts: [] } as unknown as SessionSnapshot }]); });
+    await flush(() => page.container.querySelector(".repo-diff-line-note-field") !== null);
+    expect(page.one<HTMLTextAreaElement>(".repo-diff-line-note-field").value).toBe("why this?");
+    expect(page.one<HTMLElement>(".repo-diff-line-note-error").textContent).toBe("The pane this diff came from has closed, so a note has nowhere to go.");
+    expect(page.one<HTMLButtonElement>('.repo-diff-line-note-actions button[type="submit"]').disabled).toBe(true);
+    expect(page.window.document.activeElement === composer).toBe(true);
+    await act(async () => { docPanels.open("local", P1, doc); });
+    await flush(() => diffs === 2);
+    expect(tabs()).toEqual(["logo.png", "logo.png"]);
+    expect(page.container.querySelector('[role="tabpanel"]:not([hidden]) .repo-diff-line-note-field')).toBeNull();
+    writeDiffTargetDraft({ ...doc, machineId: "local", paneId: "p0" }, null);
   });
 
   it("draws a page as a tab named by its address, holding what the app puts in a page's place, and closes it as any tab", async () => {

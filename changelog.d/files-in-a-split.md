@@ -16,4 +16,5 @@
 - Files lists the first 500 files of a longer folder by name. It used to pick any 500, in the order
   the disk gave them.
 - With **Open files** set to **In a split**, a note you are writing on a change stays with it when its
-  pane closes and the change moves beside another pane, or when the pane moves to another workspace.
+  pane moves to another workspace, or closes and the change moves beside another pane. There you can
+  still read and copy the note, but it is never sent to the other pane's agent.

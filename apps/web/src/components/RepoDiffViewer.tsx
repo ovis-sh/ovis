@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowDown, ArrowUp, Check, Columns2, Copy, CopySlash, FileText, FoldVertical, MessageSquarePlus, Rows3, Search, TriangleAlert, X } from "lucide-react";
 
 import { RenderBoundary } from "./RenderBoundary.tsx";
@@ -39,7 +39,8 @@ export interface RepoDiffViewerProps {
   onClose: () => void;
   onOpenFile: (path: string) => void;
   keyboardActive?: boolean;
-  note?: { machine: string; blocked: string | null };
+  /** `origin`: the closed pane the notes were written beside and are kept under, where that is not the target's (lib/docPanels.ts) */
+  note?: { machine: string; blocked: string | null; origin?: string | undefined };
   /**
    * A tab of the pane's document panel (components/DocPanel.tsx): the same viewer with no dialog around it and no name
    * or close of its own, which the panel's tab row has. It takes keys only while the focus is in it, and decides its
@@ -107,13 +108,18 @@ function matchPlace(t: Translate, match: DiffFindLine): string {
   }
 }
 
-function DiffNoteForm({ writing, path, text, error, disabled, onText, onSave, onCancel }: {
+function DiffNoteForm({ writing, path, text, error, disabled, pressed, onText, onSave, onCancel }: {
   writing: Writing; path: string; text: string; error: string | null; disabled: boolean;
+  /** a press on a line asked for the form: one that comes back with a note kept takes no focus */
+  pressed: RefObject<boolean>;
   onText: (value: string) => void; onSave: () => void; onCancel: () => void;
 }) {
   const t = useT();
   const field = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => {
+    if (pressed.current) field.current?.focus({ preventScroll: true });
+    pressed.current = false;
+  }, [writing, pressed]);
   return <form className="repo-diff-line-note-form flex-none grid gap-2 p-3 border-t border-border-hairline bg-elevated" aria-label={t("Note on {place}", { place: matchPlace(t, writing.line) })}
     onSubmit={(event) => { event.preventDefault(); onSave(); }}>
     <p className="repo-diff-line-note-place flex flex-wrap gap-2 m-0 text-text-dim text-sm"><span>{matchPlace(t, writing.line)}</span><span className="repo-diff-line-note-path min-w-0 [overflow-wrap:anywhere] font-mono text-xs" dir="ltr">{path}</span></p>
@@ -167,7 +173,10 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
   const findOpener = useRef<HTMLElement | null>(null);
   const findingRef = useRef(finding);
   findingRef.current = finding;
-  const initialDraft = readDiffTargetDraft(target);
+  const origin = note?.origin;
+  const noteTarget = origin === undefined ? target : { ...target, paneId: origin };
+  const pressed = useRef(false);
+  const initialDraft = readDiffTargetDraft(noteTarget);
   const [cursor, setCursor] = useState<{ index: number; quiet: boolean } | null>(null);
   const [writing, setWriting] = useState<Writing | null>(() => initialDraft?.open ? initialDraft.writing : null);
   const [noteText, setNoteText] = useState(() => initialDraft?.open ? initialDraft.text : "");
@@ -180,7 +189,7 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
 
   const { machineId, paneId, directory, scope, base, head, comparison, path, oldPath } = target;
   useEffect(() => {
-    const saved = readDiffTargetDraft(target);
+    const saved = readDiffTargetDraft(noteTarget);
     if (saved?.open) {
       setWriting(saved.writing);
       setNoteText(saved.text);
@@ -190,7 +199,7 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
     }
     setNoteError(null);
     setNoteAdded(false);
-  }, [machineId, paneId, directory, scope, base, head, path]);
+  }, [machineId, paneId, origin, directory, scope, base, head, path]);
   useEffect(() => {
     let live = true;
     setLoad(PENDING);
@@ -289,19 +298,20 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
   const beginNote = (line: DiffFindLine): void => {
     if (note === undefined || answer === null || patch === null || blocked !== null || (writing !== null && noteText.trim() !== "")) return;
     const quote = diffNoteQuote({ machine: note.machine, repository: answer.repository.root, comparison: capturedComparison(answer, patch), path, line });
-    const restored = readDiffLineDraft(target, line);
+    const restored = readDiffLineDraft(noteTarget, line);
     const nextWriting = { line, quote: restored?.quote ?? quote };
     const text = restored?.text ?? "";
+    pressed.current = true;
     setWriting(nextWriting);
     setNoteText(text);
-    writeDiffTargetDraft(target, { writing: nextWriting, text, open: text.trim() !== "" });
+    writeDiffTargetDraft(noteTarget, { writing: nextWriting, text, open: text.trim() !== "" });
     setNoteError(null);
     setNoteAdded(false);
   };
   beginNoteRef.current = beginNote;
   const closeNote = (): void => {
-    if (writing !== null) writeDiffLineDraft(target, writing, noteText);
-    writeDiffTargetDraft(target, null);
+    if (writing !== null) writeDiffLineDraft(noteTarget, writing, noteText);
+    writeDiffTargetDraft(noteTarget, null);
     setWriting(null);
     setNoteError(null);
     bodyRef.current?.focus({ preventScroll: true });
@@ -310,8 +320,8 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
     setNoteText(value);
     setNoteError(null);
     if (writing !== null) {
-      writeDiffLineDraft(target, writing, value);
-      writeDiffTargetDraft(target, { writing, text: value, open: value.trim() !== "" });
+      writeDiffLineDraft(noteTarget, writing, value);
+      writeDiffTargetDraft(noteTarget, { writing, text: value, open: value.trim() !== "" });
     }
   };
   const saveNote = (): void => {
@@ -325,8 +335,8 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
       setNoteError(t("This note could not be saved on this device."));
       return;
     }
-    writeDiffLineDraft(target, writing, "");
-    writeDiffTargetDraft(target, null);
+    writeDiffLineDraft(noteTarget, writing, "");
+    writeDiffTargetDraft(noteTarget, null);
     setNoteAdded(true);
     setWriting(null);
     setNoteText("");
@@ -517,7 +527,7 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
         <MessageSquarePlus aria-hidden="true" />{t("Add a note")}
       </button>
     </div>}
-    {writing !== null && <DiffNoteForm writing={writing} path={path} text={noteText} error={noteError ?? blocked} disabled={blocked !== null}
+    {writing !== null && <DiffNoteForm writing={writing} path={path} text={noteText} error={noteError ?? blocked} disabled={blocked !== null} pressed={pressed}
       onText={updateNoteText} onSave={saveNote} onCancel={closeNote} />}
   </>;
   if (pane) return <div ref={setPaneFrame} className="repo-diff-viewer repo-diff-pane flex-auto flex flex-col w-full min-w-0 min-h-0" role="group" aria-label={t("Changes to {name}", { name: `${stem}${extension}` })}>{content}</div>;

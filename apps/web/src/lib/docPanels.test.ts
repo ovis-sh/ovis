@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { hasDiffNote, readDiffLineDraft, readDiffTargetDraft, writeDiffLineDraft, writeDiffTargetDraft } from "./diffNoteDrafts.ts";
+import { readDiffLineDraft, readDiffTargetDraft, writeDiffLineDraft, writeDiffTargetDraft } from "./diffNoteDrafts.ts";
 import { DocPanels, MAX_DOC_TABS, parseDocPanel, serializeDocPanel, type DiffDocument, type PanelDocument } from "./docPanels.ts";
 
 const KEY = "ovis:pane-docs:p1";
@@ -269,16 +269,57 @@ describe("a note being written on a diff", () => {
     for (let index = 0; index < MAX_DOC_TABS; index++) panels.open("local", pane("p2"), file(`/r/g${index}.md`));
   };
 
-  it("goes with its diff when its pane closes into a full panel beside it, and a tab without text makes the room", () => {
+  const note = (paneId: string, path: string): string | undefined => readDiffTargetDraft(on(paneId, path))?.text;
+  /** the diffs beside the pane: where the note of each is kept, and the terminal that alone may take it */
+  const diffs = (panels: DocPanels, of: HerdrPane): (string | undefined)[][] => panels.of("local", of)!.tabs.flatMap(({ doc }) => doc.kind === "diff" ? [[doc.path, doc.origin, doc.terminal]] : []);
+
+  it("stays under the pane it was written beside when that closes, and its diff goes into a full panel past a tab without text", () => {
     const panels = window(new Map());
     beside(panels, "closes.ts");
     write("p1", "closes.ts", "why this?");
     panels.observe([roster([pane("p2")])]);
-    expect(names(panels, pane("p2"))).toContain("closes.ts");
+    expect(diffs(panels, pane("p2"))).toEqual([["closes.ts", "p1", "p1:term"]]);
     expect(names(panels, pane("p2"))).toHaveLength(MAX_DOC_TABS);
-    expect(readDiffTargetDraft(on("p2", "closes.ts"))).toMatchObject({ text: "why this?", open: true });
-    expect(readDiffLineDraft(on("p2", "closes.ts"), line(4))?.text).toBe("why this?");
-    expect(hasDiffNote(on("p1", "closes.ts"))).toBe(false);
+    expect([note("p1", "closes.ts"), note("p2", "closes.ts")]).toEqual(["why this?", undefined]);
+    // and on: the pane it stands beside closes too, after a reload
+    panels.observe([roster([pane("p2"), pane("p3")])]);
+    panels.observe([roster([pane("p3")])]);
+    expect(diffs(panels, pane("p3"))).toEqual([["closes.ts", "p1", "p1:term"]]);
+  });
+
+  it("is never joined with the note another agent's pane has on the same diff: each keeps a tab of its own", () => {
+    const panels = window(new Map());
+    for (const path of ["same.ts", "plain.ts"]) for (const id of ["p1", "p2"]) panels.open("local", pane(id), diff(path));
+    write("p1", "same.ts", "from p1");
+    write("p2", "same.ts", "from p2");
+    panels.observe([roster([pane("p2")])]);
+    // the diff without a note is one tab, as a file both had is
+    expect(diffs(panels, pane("p2"))).toEqual([["same.ts", undefined, "p2:term"], ["plain.ts", undefined, "p2:term"], ["same.ts", "p1", "p1:term"]]);
+    expect([note("p1", "same.ts"), note("p2", "same.ts")]).toEqual(["from p1", "from p2"]);
+  });
+
+  it("is not taken over by the same diff opened anew beside the other pane, while its tab is there or after", () => {
+    const panels = window(new Map());
+    panels.open("local", pane("p1"), diff("anew.ts"));
+    write("p1", "anew.ts", "why thirty?");
+    panels.observe([roster([pane("p2")])]);
+    const moved = panels.of("local", pane("p2"))!.active;
+    panels.open("local", pane("p2"), diff("anew.ts"));
+    expect(diffs(panels, pane("p2"))).toEqual([["anew.ts", "p1", "p1:term"], ["anew.ts", undefined, "p2:term"]]);
+    panels.closeTab("local", pane("p2"), moved);
+    panels.open("local", pane("p2"), diff("anew.ts"));
+    expect(diffs(panels, pane("p2"))).toEqual([["anew.ts", undefined, "p2:term"]]);
+    expect(note("p2", "anew.ts")).toBeUndefined();
+  });
+
+  it("stays where it is when a pane whose panel holds no diff, or that has none, closes or moves", () => {
+    const panels = window(new Map());
+    panels.open("local", pane("p1"), web("http://localhost:5173/"));
+    write("p1", "popup.ts", "for agent A");
+    write("p4", "popup.ts", "for agent D");
+    panels.observe([roster([pane("p2")])]);
+    panels.moved("local", "p4", "p9");
+    expect(["p1", "p2", "p4", "p9"].map((id) => note(id, "popup.ts"))).toEqual(["for agent A", undefined, "for agent D", undefined]);
   });
 
   it("goes with a pane herdr moved under a new ID", () => {
@@ -289,19 +330,15 @@ describe("a note being written on a diff", () => {
     expect(readDiffTargetDraft(on("p9", "moves.ts"))?.text).toBe("why this?");
   });
 
-  it("joins the one its heir has on the same line, and on another line leaves the heir's open and waits on its own", () => {
+  it("goes with its terminal to the ID a roster shows it under", () => {
     const panels = window(new Map());
-    for (const path of ["same.ts", "other.ts"]) for (const id of ["p1", "p2"]) panels.open("local", pane(id), diff(path));
-    write("p1", "same.ts", "from p1");
-    write("p2", "same.ts", "from p2");
-    write("p1", "other.ts", "from p1", 9);
-    write("p2", "other.ts", "from p2");
-    panels.observe([roster([pane("p2")])]);
-    expect(names(panels, pane("p2"))).toEqual(["same.ts", "other.ts"]);
-    expect(readDiffTargetDraft(on("p2", "same.ts"))?.text).toBe("from p2\n\nfrom p1");
-    expect(readDiffLineDraft(on("p2", "same.ts"), line(4))?.text).toBe("from p2\n\nfrom p1");
-    expect(readDiffTargetDraft(on("p2", "other.ts"))?.text).toBe("from p2");
-    expect(readDiffLineDraft(on("p2", "other.ts"), line(9))?.text).toBe("from p1");
+    panels.open("local", pane("p1"), diff("follows.ts"));
+    write("p1", "follows.ts", "why this?");
+    const now = pane("p7", "t4", "p1:term");
+    panels.observe([roster([now, pane("p2")])]);
+    expect(diffs(panels, now)).toEqual([["follows.ts", undefined, "p1:term"]]);
+    expect([note("p7", "follows.ts"), note("p1", "follows.ts")]).toEqual(["why this?", undefined]);
+    expect(readDiffLineDraft(on("p7", "follows.ts"), line(4))?.text).toBe("why this?");
   });
 
   it("stays in reach when another window, which knows nothing of it, moved the panel first", () => {
@@ -316,8 +353,8 @@ describe("a note being written on a diff", () => {
     panels.observe([roster([pane("p1"), pane("p2")])]);
     expect(names(panels, pane("p2"))).not.toContain("elsewhere.ts");
     panels.observe([roster([pane("p2")])]);
-    expect(names(panels, pane("p2"))).toContain("elsewhere.ts");
-    expect(readDiffTargetDraft(on("p2", "elsewhere.ts"))?.text).toBe("why this?");
+    expect(diffs(panels, pane("p2"))).toEqual([["elsewhere.ts", "p1", "p1:term"]]);
+    expect(note("p1", "elsewhere.ts")).toBe("why this?");
   });
 });
 

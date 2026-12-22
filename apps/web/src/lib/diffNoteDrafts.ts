@@ -84,50 +84,37 @@ export function hasDiffNote(target: NoteTarget): boolean {
   return draft !== null && draft.open && draft.text.trim() !== "";
 }
 
-/** The drafts under `prefix`, those a reload left in storage among them. */
-function keysUnder(drafts: ReadonlyMap<string, unknown>, storage: string, prefix: string): string[] {
-  const keys = new Set([...drafts.keys()].filter((key) => key.startsWith(prefix)));
+/**
+ * The draft under `from` goes to `to`, in this page and in storage. The stored copy makes room for the new one first,
+ * and goes back where storage refuses that. A draft that `to` has already stays, and so does the one under `from`.
+ */
+function rekey<T>(drafts: Map<string, T>, storage: string, from: string, to: string, at: (key: string) => T | null): void {
+  const draft = at(from);
+  if (draft === null || at(to) !== null) return;
+  drafts.set(to, draft);
+  drafts.delete(from);
+  try {
+    const kept = window.sessionStorage, raw = kept.getItem(storage + from);
+    if (raw === null) return;
+    kept.removeItem(storage + from);
+    try { kept.setItem(storage + to, raw); } catch { kept.setItem(storage + from, raw); }
+  } catch {}
+}
+
+/**
+ * The notes on a diff, once the terminal they were written beside has pane ID `to`. Only that terminal's: a note is for
+ * the agent it was written to, so one whose pane closed stays under its own ID (`origin`, lib/docPanels.ts).
+ */
+export function carryDiffNotes(target: NoteTarget, to: string): void {
+  const from = diffTargetDraftKey(target), there = diffTargetDraftKey({ ...target, paneId: to });
+  const lines = new Set([...diffLineDrafts.keys()].filter((key) => key.startsWith(`${from}\n`)));
   try {
     const kept = window.sessionStorage;
     for (let index = 0; index < kept.length; index++) {
       const key = kept.key(index);
-      if (key?.startsWith(storage + prefix)) keys.add(key.slice(storage.length));
+      if (key?.startsWith(`${LINE_STORAGE}${from}\n`)) lines.add(key.slice(LINE_STORAGE.length));
     }
   } catch {}
-  return [...keys];
-}
-
-/** How often a note was carried to each diff: a viewer that drew the diff before must read its note again. */
-const carried = new Map<string, number>();
-export const diffNotesCarried = (target: NoteTarget): number => carried.get(diffTargetDraftKey(target)) ?? 0;
-
-/**
- * The notes written beside pane `from` go to `to`, which shows its diffs from now on. Two notes on one line become one,
- * the words of `to` first. Where both have a note open on different lines of a diff, that of `to` stays open and the
- * other waits on its line, as a note does when another line is pressed.
- */
-export function carryDiffNotes(machineId: string, from: string, to: string): void {
-  const before = `${machineId}\n${from}\n`, after = `${machineId}\n${to}\n`;
-  const show = (key: string, draft: DiffNoteDraft): void => {
-    keepAt(diffTargetDrafts, TARGET_STORAGE, key, draft);
-    carried.set(key, (carried.get(key) ?? 0) + 1);
-  };
-  for (const key of keysUnder(diffLineDrafts, LINE_STORAGE, before)) {
-    const draft = lineDraftAt(key);
-    if (draft === null) continue;
-    const there = after + key.slice(before.length);
-    const held = lineDraftAt(there);
-    const joined = held === null || held.text === draft.text ? draft : { ...held, text: `${held.text}\n\n${draft.text}` };
-    keepAt(diffLineDrafts, LINE_STORAGE, there, joined);
-    keepAt(diffLineDrafts, LINE_STORAGE, key, null);
-    const target = there.slice(0, there.lastIndexOf("\n"));
-    const open = targetDraftAt(target);
-    if (open !== null && there === `${target}\n${open.writing.line.side}:${open.writing.line.line}`) show(target, { ...open, text: joined.text });
-  }
-  for (const key of keysUnder(diffTargetDrafts, TARGET_STORAGE, before)) {
-    const draft = targetDraftAt(key);
-    const there = after + key.slice(before.length);
-    if (draft !== null && targetDraftAt(there)?.open !== true) show(there, { ...draft, text: lineDraftAt(`${there}\n${draft.writing.line.side}:${draft.writing.line.line}`)?.text ?? draft.text });
-    keepAt(diffTargetDrafts, TARGET_STORAGE, key, null);
-  }
+  for (const key of lines) rekey(diffLineDrafts, LINE_STORAGE, key, there + key.slice(from.length), lineDraftAt);
+  rekey(diffTargetDrafts, TARGET_STORAGE, from, there, targetDraftAt);
 }
