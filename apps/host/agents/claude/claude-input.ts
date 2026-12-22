@@ -264,21 +264,30 @@ function claudeReaderRows(live: string): { rows: string[]; prompts: number[] } {
   return { rows, prompts: rows.flatMap((row, at) => READER_PROMPT_RE.test(row) ? [at] : []) };
 }
 
-/** The prompts above the last one: Claude leaves each that an Enter took on the screen, and prints on behind it (2.1.354). */
+/** The rows above the last prompt. Claude can leave old prompts among them, and prints on behind each (2.1.354). */
 export function claudeReaderPast(live: string): string[] {
   const { rows, prompts } = claudeReaderRows(live);
-  return prompts.slice(0, -1).map((at) => rows[at]!);
+  return rows.slice(0, prompts.at(-1) ?? 0);
 }
 
 /**
- * The live prompt, from its `$` down to the screen's end. `past`: the prompts above it when a paste went in. Some may have
- * left at the top since; the first that is not one of them is live, whatever stands in it. Without `past` it is the last.
+ * The live prompt, from its `$` down to the screen's end. `past`: the rows above it when a paste went in. Some may have
+ * left at the top since; the first prompt that is not one of theirs is live, whatever stands in it. Without `past` it is
+ * the last. Null when only old ones are there: a screen just cleared, which the runtime fills up from the history.
  */
 function claudeReaderBody(live: string, past?: readonly string[]): string[] | null {
   const { rows, prompts } = claudeReaderRows(live);
-  let old = prompts.length - 1;
-  if (past) while (old > 0 && !(old <= past.length && prompts.slice(0, old).every((at, i) => rows[at] === past[past.length - old + i]))) old--;
-  return old < 0 ? null : rows.slice(prompts[old]);
+  if (!past) return prompts.length === 0 ? null : rows.slice(prompts.at(-1));
+  const old = past.filter((row) => READER_PROMPT_RE.test(row));
+  /** Whether the first `count` prompts on the screen are old ones, from the one at `from` on. */
+  const areOld = (count: number, from: number): boolean => from >= 0 && prompts.slice(0, count).every((at, i) => rows[at] === old[from + i]);
+  let last = prompts.length - 1;
+  while (last > 0 && !areOld(last, old.length - last)) last--;
+  const at = prompts[last];
+  if (at === undefined) return null;
+  // the same words again: new only where the empty prompt stood, under the same rows, with none lost but at the top
+  const inPlace = at > 0 && rows.length > past.length && rows.slice(0, at).every((row, i) => row === past[past.length - at + i]);
+  return inPlace || !old.some((_, from) => areOld(last + 1, from)) ? rows.slice(at) : null;
 }
 
 /**

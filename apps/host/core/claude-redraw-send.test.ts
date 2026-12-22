@@ -52,7 +52,8 @@ const DIALOG: Screen = { plain: dialog, ansi: dialog };
 const SCROLLED = { offset_from_bottom: 5, max_offset_from_bottom: 90, viewport_rows: 30 };
 const screenOf = (...rows: string[]): Screen => ({ plain: rows.join("\n"), ansi: rows.join("\n") });
 /** `claude --ax-screen-reader`, which draws no box, in 2.1.354. */
-const reader = (...prompt: string[]): Screen => screenOf("[Screen Reader Mode: on via flag]", "Claude Code v2.1.354", "auto mode on (shift+tab to cycle)", ...prompt);
+const STATUS = "auto mode on (shift+tab to cycle)";
+const reader = (...prompt: string[]): Screen => screenOf("[Screen Reader Mode: on via flag]", "Claude Code v2.1.354", STATUS, ...prompt);
 /** Claude between two frames: its box is not drawn at all. */
 const NO_BOX = screenOf("● Ready", "");
 const REWIND = readFileSync(join(import.meta.dir, "../fixtures/claude-rewind-2.1.304-confirm-apple-restore-120.txt"), "utf8");
@@ -299,7 +300,7 @@ describe.each(runtimes)("on %s", (name, serve) => {
     const REST = reader("$");
     beforeEach(() => { shown = () => REST; });
     /** The screens after the paste, from the first look on; the last stays. */
-    const after = (...looks: Screen[]): void => {
+    const after = (...looks: (Screen | (() => Screen))[]): void => {
       during("Enter", looks);
       const enter = shown;
       shown = () => writes.length === 0 ? REST : enter();
@@ -349,6 +350,62 @@ describe.each(runtimes)("on %s", (name, serve) => {
       shown = () => writes.length === 0 ? screenOf(...above, "$") : screenOf(...rows);
       expect(await send()).toBe(result);
       expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
+    });
+
+    // a screen just cleared: the runtime fills its read up with rows that had left at the top, and an old prompt can end it
+    const ONE = ["$  one", "claude: ok"];
+    const SAME = [`$  ${TEXT}`, "claude: ok", STATUS];
+    it.each([
+      ["the only one left", [...SAME, "$"], [`$  ${TEXT}`]],
+      ["the only one left, under rows from further up", [...SAME, "$"], ["claude: before", STATUS, "claude: more", `$  ${TEXT}`]],
+      ["the last of two with the same message", [...SAME, ...SAME, "$"], [...SAME, `$  ${TEXT}`]],
+      ["between two others", [...ONE, ...SAME, ...ONE, "$"], [`$  ${TEXT}`]],
+    ])("takes no old prompt with the same message for the live one: %s", async (_which, above, left) => {
+      after(screenOf(...left));
+      const enter = shown;
+      shown = () => writes.length === 0 ? screenOf(...above) : enter();
+      expect(await send()).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+      writes = [];
+      expect(await queue()).toBe("submit_changed");
+      expect(writes).toEqual(["paste"]);
+    });
+
+    it("presses Enter once the live prompt is back below it", async () => {
+      during("Enter", [lasting(200, screenOf(`$  ${TEXT}`), screenOf(...SAME, `$  ${TEXT}`))]);
+      const enter = shown;
+      shown = () => writes.length === 0 ? screenOf(...SAME, "$") : enter();
+      const since = performance.now();
+      expect(await send()).toBe("sent");
+      expect(performance.now() - since).toBeGreaterThan(200);
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    // after /clear herdr-core still shows the old one, above a new conversation
+    const WRAPPED = [`$  ${FIRST_ROW}`, "says"];
+    it.each([
+      ["and it goes", ["says", "claude: ok", STATUS], "sent"],
+      ["but not under other rows", ["claude: before", "claude: ok", STATUS], "submit_partial"],
+      ["but not with fewer rows than before", ["claude: ok", STATUS], "submit_partial"],
+    ])("takes the same message for a new one when its rows pushed the old one out at the top, %s", async (_what, kept, result) => {
+      shown = () => writes.length === 0 ? screenOf(...WRAPPED, "claude: ok", STATUS, "$") : screenOf(...kept, ...WRAPPED);
+      expect(await send()).toBe(result);
+      expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
+    });
+
+    // no rule marks where that prompt is, so what the screen alone does not say comes from Claude's own record
+    it.each([["paste", []], ["Enter", ["paste"]]] as const)("writes nothing more while Claude's record names a dialog, before the %s", async (at, written) => {
+      after(() => { record("waiting", { waitingFor: "dialog open" }); return reader(`$  ${TEXT}`); });
+      if (at === "paste") record("waiting", { waitingFor: "dialog open" });
+      expect(await send()).not.toBe("sent");
+      expect(writes).toEqual([...written]);
+    });
+
+    it("goes by the live screen in a view scrolled up", async () => {
+      scroll = SCROLLED;
+      after(REST, reader(`$  ${TEXT}`));
+      expect(await send()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
     });
 
     it("takes a folded message only from the live prompt", async () => {
