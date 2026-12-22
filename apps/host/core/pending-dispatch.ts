@@ -31,7 +31,7 @@ import { AGENT_INPUT_DRAFT_MESSAGE, NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE } 
 import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import type { CodexDeliveries, CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
 import { CLAUDE_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
-import { agySteeringPending, interruptCodexSteering } from "../agents/codex/codex-steering.ts";
+import { interruptCodexSteering, sendNowPending } from "../agents/codex/codex-steering.ts";
 import { agyDeliveryAccepted, agyLogStillAtProbe, captureAgyDelivery, checkAgyDeliveryStart, type AgyDeliveryAnchor } from "../agents/agy/agy-delivery.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
 import { withFinalConfirm } from "./target-guard.ts";
@@ -556,24 +556,16 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // Always track Agy status events during steering even when pre-Enter receipt capture failed (#6667).
       const receiptMark = beforeEnter.identity.agent === "agy" ? pending.mark(paneId) : undefined;
       let steeringContext = beforeEnter;
-      // For Agy steering, run the live composer check AFTER writer.targetGuard.confirm() (Agy selection +
-      // foreground PID/birth) so it is the final async I/O before sync visit/status/ledger checks and Alt+M.
-      const steeringWriter = beforeEnter.identity.agent === "agy" && writer.kind === "ovis" && writer.targetGuard
-        ? {
-          ...writer,
-          targetGuard: {
-            ...writer.targetGuard,
-            confirm: async () => {
-              if (writer.targetGuard?.confirm && !await writer.targetGuard.confirm()) return false;
-              const live = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => null);
-              return live !== null
-                && !maskedPrompt(live, lease.cols())
-                && !agentPickerWaits("agy", live)
-                && agySteeringPending(live, closeMention(text));
-            },
-          },
-        }
-        : writer;
+      // The last look before the Send now key, after the writer's own checks (selection, foreground PID and birth): the
+      // final async I/O before the sync visit/status/ledger checks. On herdr-core the key's attach opens before it, and
+      // the agent can ask for something or take the message meanwhile: Codex's Escape would answer that, or end that turn
+      const stillQueued = async (): Promise<boolean> => {
+        const live = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => null);
+        return live !== null && !maskedPrompt(live, lease.cols()) && !agentPickerWaits(beforeEnter.identity.agent ?? "", live)
+          && sendNowPending(beforeEnter.identity.agent, live, closeMention(text));
+      };
+      const steeringWriter = writer.kind !== "ovis" ? writer : { ...writer, targetGuard: { ...writer.targetGuard,
+        confirm: async () => (!writer.targetGuard?.confirm || await writer.targetGuard.confirm()) && await stillQueued() } };
       const steeringOutcome = await interruptCodexSteering(interruptWorkingCodex, closeMention(text), { agent: beforeEnter.identity.agent, working: beforeEnter.working, screen: beforeEnter.screen }, {
         read: async () => {
           const status = pending.current(paneId);
@@ -599,6 +591,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         // herdr has no compare-and-send: the screen can change between this read and the write, so the
         // write is refused when the lease, the deadline, the screen draft, or the pane's status moved meanwhile
         press: (key, fresh) => inputController.sendKeys(steeringWriter, paneId, [key], {
+          direct,
           confirm: confirmCodex || confirmAgy ? async () => {
             if (confirmCodex && !await confirmCodex()) return false;
             if (confirmAgy && !await confirmAgy()) return false;

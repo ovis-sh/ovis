@@ -34,6 +34,7 @@ import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 import { queuedQuestionCurrent, readKnownPrompt } from "../panes/prompt-read.ts";
 import { agySteeringPending, interruptCodexSteering } from "../agents/codex/codex-steering.ts";
 import { connectionData, type Client } from "./connections.ts";
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery, type Frame } from "./pending.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
@@ -1458,6 +1459,32 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(altMAttempted).toBe(true);
     expect(keysSent).not.toContain("alt+m");
     expect(steerResult()).toMatchObject({ ok: false, code: "submit_changed" });
+  });
+
+  // hc holds a key sent by name until nobody has typed for 3 s, our own paste included, and the attach a key goes on at
+  // once takes time as well: alt+m sends what stands in agy's box by then
+  it.each([
+    ["goes at once", PAINTS.kitty, false, ['"\\r" on the paste', '"\\u001b[109;3u" on the paste']],
+    ["goes at once, no keyboard mode asked", PAINTS.legacy, false, ['"\\r" on the paste', '"\\u001bm" on the paste']],
+    ["stays away once a draft is typed while its attach opens", PAINTS.kitty, true, ['"\\r" on the paste']],
+  ])("agy's alt+m on herdr-core %s", async (_, paint, typed, reached) => {
+    const box = (draft: string) => ["Thinking…", "▸ follow up (alt+m to send immediately)", "─".repeat(24), `> ${draft}`, "─".repeat(24)].join("\n");
+    const pane = { pane_id: "p", terminal_id: "t1", agent: "agy", agent_status: "working", agent_session: null, cwd: "/w" };
+    spyOn(agySelection, "agySelection").mockResolvedValue("agy-sel-1");
+    spyOn(agyStore, "agyVisit").mockReturnValue("visit-1");
+    spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
+    spyOn(herdr, "paneGet").mockResolvedValue(pane as never);
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "agy", argv: ["agy"] }] } as never);
+    spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+    let screen = box("");
+    spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen } as never));
+    const { submit, result, steer } = makeDelivery({ clientSnapshot: async () => ({ panes: [pane] }), submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }) });
+    await submit(1, "follow up", { delivery: "hold" });
+    await withTempDir("agy-core", async (dir) => {
+      using core = holdingCore(join(dir, "s"), { paint, painted: () => { if (typed && core.input.length === 1) screen = box("half a dra"); } });
+      await steer((result(1)!.pending as { id: string }).id);
+      expect(core.input).toEqual(reached);
+    });
   });
 
   for (const scenario of ["stable", "replaced", "expired before paste", "expired after paste"]) it.skipIf(process.platform === "win32")(`#6654: rechecks a shell with the same PID at paste time (${scenario})`, async () => {
