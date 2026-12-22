@@ -197,6 +197,39 @@ describe("a lane's assignment", () => {
   });
 });
 
+describe("an attempt's reservations", () => {
+  function attempt(clock: TestClock, kind: "every" | "direct") {
+    const adapter = new ResumeAdapter(clock, true);
+    adapter.bind(engine().engine, carrier());
+    const session = new ClientResume(ResumeClient.fromHandshake(new Uint8Array(32).fill(7), new Uint8Array(32).fill(9)), adapter, clock, 60_000);
+    expect(session.lose()).toBe(true);
+    return session.attempt(clock.now(), kind)!;
+  }
+
+  it("ends the attempt when the last reservation is let go and no lane was ever opened: nothing is left to wait for", async () => {
+    const direct = attempt(new TestClock(), "direct");
+    const first = direct.reserve();
+    const second = direct.reserve();
+    first();
+    expect(direct.phase).toBe("open");
+    second();
+    // the clock never moves, so only the release can have ended it
+    expect(direct.phase).toBe("over");
+    expect(await bounded(direct.report, 5_000, "the report of an attempt with nothing left")).toEqual({ kind: "direct", lanes: [], pcOnline: false, proven: false });
+  });
+
+  it("stays open while a lane that registered under a reservation still runs", () => {
+    const every = attempt(new TestClock(), "every");
+    const release = every.reserve();
+    const lane = every.lane("relay")!;
+    release();
+    release();
+    expect(every.phase).toBe("open");
+    lane.closed();
+    expect(every.phase).toBe("over");
+  });
+});
+
 describe("the PC's end of a carrier", () => {
   it("4 handoff: a handshake that fails after its split never hands the resume key over, and zeroes it", async () => {
     const keys = generateKeyPair();

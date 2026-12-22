@@ -65,6 +65,7 @@ export type TlaTsModelName =
   | "herdr-lifetime"
   | "relay-resume-policy"
   | "relay-resume-adapter"
+  | "relay-resume-attempt"
   | "relay-resume-table"
   | "mirror-scheduler"
   | "pane-wait-list";
@@ -115,6 +116,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "relay-resume-policy",
     file: "formal/relay-resume-policy.tla.ts",
     target: "packages/mux/relay-resume-policy.ts",
+  },
+  "relay-resume-attempt": {
+    name: "relay-resume-attempt",
+    file: "formal/relay-resume-attempt.tla.ts",
+    target: "packages/mux/relay-resume.ts",
   },
   "pane-wait-list": {
     name: "pane-wait-list",

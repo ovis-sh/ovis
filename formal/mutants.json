@@ -156,6 +156,57 @@
       "breaks": "clockStopsWhileHeld"
     }
   ],
+  "formal/relay-resume-attempt.tla.ts": [
+    {
+      "name": "an-empty-attempt-waits-for-its-deadline",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "      this.reserved--;\n      this.laneEnded();",
+      "after": "      this.reserved--;\n      if (this.lanes.length > 0) this.laneEnded();",
+      "breaks": "attemptNeverWaitsForNothing"
+    },
+    {
+      "name": "a-lost-provisional-lane-is-not-heard",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "    if (provisional) this.attempt.over();\n",
+      "after": "",
+      "breaks": "attemptNeverWaitsForNothing"
+    },
+    {
+      "name": "losers-keep-their-sockets",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "    for (const other of closing) other.closeSocket();\n",
+      "after": "",
+      "breaks": "losersAreClosed"
+    },
+    {
+      "name": "a-late-answer-is-taken",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "    if (!this.attempt.before()) {\n      this.attempt.over();\n      return { kind: \"ignored\" };\n    }\n",
+      "after": "",
+      "breaks": "nothingAfterTheDeadline"
+    },
+    {
+      "name": "a-proof-leaves-the-observer",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "if (this.taken?.lane !== lane || !this.success) lane.detach();",
+      "after": "if (!this.success) lane.detach();",
+      "breaks": "endedAttemptHoldsNoSocket"
+    },
+    {
+      "name": "unproven-keys-stay",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "    if (this.taken && !this.success) this.taken.keys.wipe();\n",
+      "after": "",
+      "breaks": "unprovenKeysAreWiped"
+    },
+    {
+      "name": "a-proof-leaves-the-session-held",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "    this.session.proven();\n",
+      "after": "",
+      "breaks": "liveOnlyByProof"
+    }
+  ],
   "formal/relay-resume-table.tla.ts": [
     {
       "name": "a-late-receipt-confirms",

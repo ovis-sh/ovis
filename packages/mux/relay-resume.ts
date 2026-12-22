@@ -651,7 +651,7 @@ export class ClientResumeAttempt {
       if (!held) return;
       held = false;
       this.reserved--;
-      if (this.lanes.length > 0) this.laneEnded();
+      this.laneEnded();
     };
   }
 
