@@ -312,6 +312,24 @@ describe("an agent's install, looked for until the PC lists the agent", () => {
     await turn("visible");
     expect(tile()).toBe("stuck");
   });
+
+  it("is given up on short visits too, as soon as the PC answers after the ten minutes that it is not there", async () => {
+    await turn("hidden");
+    await pass(INSTALL_GIVE_UP_MS);
+    await turn("visible");
+    await pass(EVERY - 1);
+    expect(tile()).toBe("installing");
+    await turn("hidden");
+    await pass(EVERY);
+    await turn("visible");
+    await answer(asked.length - 1, catalog(false));
+    expect(tile()).toBe("stuck");
+    await turn("hidden");
+    await turn("visible");
+    expect(tile()).toBe("stuck");
+    await answer(asked.length - 1, catalog(true));
+    expect(installed).toContain("codex");
+  });
 });
 
 describe("this PC's Tailscale, while a step of it is on screen", () => {

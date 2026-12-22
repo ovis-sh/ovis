@@ -33,15 +33,18 @@ export function AgentTile({ agent, has, picked = false, locked = false, machineI
   const t = useT();
   const started = useRef(false);
   const stop = useRef<() => void>(() => {});
-  const { step, pending, install, dispatch } = useAgentSetup({ agent, machineId, onRow: (row) => { if (row.state.installed === true && started.current) { onInstalled(agent.id); stop.current(); } } });
-  stop.current = () => dispatch({ type: "cancel" });
   const [overdue, setOverdue] = useState(false);
+  const turningSince = useRef(0);
+  const { step, pending, install, dispatch } = useAgentSetup({ agent, machineId, onRow: (row) => {
+    if (row.state.installed === true) { if (started.current) { onInstalled(agent.id); stop.current(); } }
+    else if (Date.now() - turningSince.current >= INSTALL_GIVE_UP_MS) setOverdue(true);
+  } });
+  stop.current = () => dispatch({ type: "cancel" });
   const [attempt, setAttempt] = useState(0);
   const turning = pending || step.kind === "installing";
   const visible = usePageVisible();
-  const turningSince = useRef(0);
   useEffect(() => { setOverdue(false); turningSince.current = Date.now(); }, [turning, attempt]);
-  // nobody looks for the agent while the page is hidden: the install is not given up then, nor before the look on return ends
+  // nobody looks for the agent while the page is hidden: the install is not given up then, but by the first answer after its time (onRow), or here when none comes
   useEffect(() => {
     if (!turning || !visible) return;
     const timer = window.setTimeout(() => setOverdue(true), Math.max(turningSince.current + INSTALL_GIVE_UP_MS - Date.now(), LOOK_AGAIN_MS));
