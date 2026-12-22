@@ -529,14 +529,16 @@ describe("herdr's attach-time terminal queries", () => {
     chmodSync(path, 0o755);
     const previous = process.env["OVIS_HERDR_BIN"];
     process.env["OVIS_HERDR_BIN"] = path;
+    // the shim waits 5 s for the answer, however late a busy machine starts it, where herdr waits 250 ms
+    const answering = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(dir, "state"), attachAnswerMs: 5_000 });
     try {
       const paneId = await pane();
-      const first = await connect(paneId);
+      const first = await connect(paneId, true, false, answering.port);
       try {
         await until(() => first.state.tail.includes("\x1b[?1049h"), "the attach behind the queries paints");
         await until(() => existsSync(replies) && readFileSync(replies, "utf8").length === 18, "the bridge answered");
         expect(readFileSync(replies, "utf8")).toBe("\x1b[?1016;4$y\x1b[?1;2c");
-        const second = await connect(paneId);
+        const second = await connect(paneId, true, false, answering.port);
         try {
           for (const client of [first, second]) {
             expect(client.state.tail).not.toContain("1016$p");

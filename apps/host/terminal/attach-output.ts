@@ -10,7 +10,8 @@ export function isTakeoverExit(output: string): boolean {
 /**
  * herdr 0.9.4+ `terminal attach` asks its outer terminal two questions before it attaches. The
  * bridge is that terminal: answered here, the queries never reach a browser or the replay, where
- * a browser joining later answered them again and herdr typed the late reply into the pane.
+ * a browser joining later answered them again and herdr typed the late reply into the pane. The
+ * bridge's own answer is late as well once herdr has gone on without it (ATTACH_ANSWER_MS).
  */
 export const STARTUP_PROBES: ReadonlyArray<readonly [query: string, reply: string]> = [
   ["\x1b[?1016$p", "\x1b[?1016;4$y"], // pixel mouse coordinates (DECRQM): permanently off, cells it is

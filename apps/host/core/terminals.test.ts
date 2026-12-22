@@ -706,6 +706,22 @@ for (const onCore of [true, false]) {
   });
 }
 
+it.each([
+  ["answers herdr's questions while herdr still waits", terminalProcess.ATTACH_ANSWER_MS - 1, ["\x1b[?1016;4$y\x1b[?1;2c"]],
+  ["leaves herdr's questions unanswered once the answer could come late and be typed into the pane", terminalProcess.ATTACH_ANSWER_MS, []],
+] as const)("%s", async (_, readAfter, writes) => {
+  await using pane = await resizableAttach();
+  jest.advanceTimersByTime(readAfter);
+  pane.attach.onData("\x1b[?1049h\x1b[?1016$p\x1b[c");
+  pane.attach.onData(herdrScreen(80, 24, "pane text", true));
+  jest.advanceTimersByTime(terminalProcess.ATTACH_HOLD_MS);
+  expect(pane.writes).toEqual([...writes]);
+  expect(pane.ready()).toBe(true);
+  expect(pane.painted()).toContain("pane text");
+  expect(pane.painted()).not.toContain("1016$p");
+  expect(pane.painted()).not.toContain("\x1b[c");
+});
+
 it("sends a herdr-core attach's history replay as one frame once hc's paint ends, so a viewer opens it at its newest rows, then output as it comes", async () => {
   serveRuntime(HERDR_CORE);
   try {
