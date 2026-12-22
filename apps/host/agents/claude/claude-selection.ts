@@ -26,7 +26,7 @@ const CLAUDE_START_MS = 10_000;
 /**
  * For a message that came at `since`, before anyone had looked at the pane's Claude: the generation of the conversation it
  * had by then. Its record names one and was not written since, and Claude writes it whenever it changes the conversation.
- * Undefined when that is not proven.
+ * Undefined when that is not proven, nor by a read that another one overtook: it may have seen another conversation.
  */
 export async function claudeGenerationAt(paneId: string, since: number): Promise<string | undefined> {
   let written = Infinity;

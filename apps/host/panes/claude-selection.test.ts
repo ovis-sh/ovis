@@ -16,7 +16,7 @@ import * as processStart from "../platform/process-start.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
-import { claudeGeneration, claudeObservationEpoch, claudePendingTarget, claudeWriteTarget, currentClaudePane, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane, selectedPane } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, claudeGenerationAt, claudeObservationEpoch, claudePendingTarget, claudeWriteTarget, currentClaudePane, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane, selectedPane } from "../agents/claude/claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();
@@ -822,6 +822,35 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     read.release();
     await expect(stale).rejects.toMatchObject({ code: "cancelled" });
     expect(claudeGeneration(pane)).toBe(state === "cleared" ? undefined : newer?.selection);
+  });
+
+  describe("a read that another one overtook, beside a record that was only written again", () => {
+    /** The next read of the record tells no conversation, and one that began later has told the same one as before. */
+    const overtaken = () => spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce(async () => {
+      expect((await foregroundChoice(pane))?.value).toBe(original);
+      return null;
+    });
+
+    it.each(["before the screen", "after it"])("ends a send's check for good, %s: it may have seen another conversation", async when => {
+      const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+      if (when === "before the screen") overtaken();
+      expect(await target.confirm(async () => { if (when !== "before the screen") overtaken(); return true; })).toBe(false);
+      expect([target.selected(), target.rewritten()]).toEqual([true, false]);
+    });
+
+    it("is not what a check says whose record was written again while another read ran", async () => {
+      const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+      expect(await target.confirm(async () => { select(original); await foregroundChoice(pane); return true; })).toBe(false);
+      expect([target.selected(), target.rewritten()]).toEqual([true, true]);
+      expect(await target.confirm(async () => true)).toBe(true);
+    });
+
+    it("proves no conversation for a first message", async () => {
+      const later = Date.now() + 60_000;
+      expect(await claudeGenerationAt(pane, later)).toBe(claudeGeneration(pane, original)!);
+      overtaken();
+      expect(await claudeGenerationAt(pane, later)).toBeUndefined();
+    });
   });
 
   it("does not repeat a read of the pane that failed for another reason", async () => {

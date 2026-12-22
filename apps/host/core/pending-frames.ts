@@ -495,11 +495,13 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             requireCodex(current.identity);
           }
           if (waitsForOmp()) return queueForOmp();
-          const claude = submittedClaude ?? (cold && localClaude(current?.identity.agent) ? await claudeGenerationAt(message.pane_id, arrivedAt) : undefined);
+          // nobody had looked at this Claude when the message came; one sent from an OmO's conversation is for no Claude at all
+          const unseen = cold && arrival.omoDisplayedSession === null && localClaude(current?.identity.agent);
+          const claude = submittedClaude ?? (unseen ? await claudeGenerationAt(message.pane_id, arrivedAt) : undefined);
           if (current && (claude !== undefined || localClaude(current.identity.agent))
             && (!claude || current.identity.claudeSelection !== claude)) {
             const named = (message.expected_target ?? message.pending_target) !== undefined;
-            if (cold && !claude && !named && claudeJustStarted(current.identity.processBirth, arrivedAt)) throw claudeNotReady();
+            if (unseen && !claude && !named && claudeJustStarted(current.identity.processBirth, arrivedAt)) throw claudeNotReady();
             throw targetChanged("claude-selection-changed");
           }
           // Send it and Take it back belong to the Claude the paste went to: no other agent's path may type them
