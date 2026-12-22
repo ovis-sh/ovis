@@ -16,7 +16,7 @@ import { isContextClear, omoTaskResults, PI_IMAGE_REF, PI_PROMPT_IMAGE_REF, piIm
 import { skillPromptMessage } from "../agents/common/skill-activity.ts";
 import { CLAUDE_IMAGE_REF, claudeImageType, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { clearScans, rememberPaneRead, pictureChecks } from "./transcript-state.ts";
-import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore } from "./transcript-stream.ts";
+import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore, scanTurn } from "./transcript-stream.ts";
 import { type ResolvedTranscript, resolveTranscript } from "./transcript-paths.ts";
 
 export async function conversationImage(paneId: string, ref: string, codexHome?: string, opencodeDb?: string, grokHome?: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
@@ -344,16 +344,7 @@ export async function transcriptImageAsync(path: string, ref: string): Promise<T
   // the file the lease pins is the one the path names as the lookup begins, not one put there while it waited its turn
   const authorized = authorizedFile(path);
   if (authorized === null) return null;
-  try { return await imageTurn(path, () => transcriptReader.read(path, (file) => finishAsync(boundSteps([[path, authorized]], transcriptImageSteps(path, ref, true, file, began))), { follow: true })); } catch { return null; }
-}
-
-const imageTurns = new Map<string, Promise<void>>();
-function imageTurn<T>(path: string, read: () => Promise<T>): Promise<T> {
-  const turn = (imageTurns.get(path) ?? Promise.resolve()).then(read);
-  const done = turn.then(() => {}, () => {});
-  imageTurns.set(path, done);
-  void done.then(() => { if (imageTurns.get(path) === done) imageTurns.delete(path); });
-  return turn;
+  try { return await scanTurn(path, () => transcriptReader.read(path, (file) => finishAsync(boundSteps([[path, authorized]], transcriptImageSteps(path, ref, true, file, began))), { follow: true })); } catch { return null; }
 }
 
 function sameImageFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
