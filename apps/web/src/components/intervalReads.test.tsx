@@ -7,6 +7,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { useMachinePullRequests } from "../lib/useSidebarPullRequests.ts";
 import { ListReason } from "./ListReason.tsx";
+import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 
 let page: Page;
 /** every read asked so far, in order: a test answers each when it likes */
@@ -126,5 +127,41 @@ describe("the sidebar's pull requests, when the workspaces change", () => {
     expect(signal.aborted).toBe(false);
     await show(null);
     expect(signal.aborted).toBe(true);
+  });
+});
+
+describe("the terminal runtime in Settings", () => {
+  const EVERY = 10_000;
+  const health = (runtime: "herdr" | "herdr-core") => ({ herdr_runtime: { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: null, locked: null, default_runtime: runtime } });
+  const shown = () => page.container.querySelector("[data-default-runtime]")?.getAttribute("data-default-runtime");
+
+  beforeEach(async () => {
+    spyOn(api, "fetchBridgeHealth").mockImplementation(ask);
+    spyOn(api, "fetchMovePlan").mockReturnValue(new Promise(() => {}));
+    await show(<RuntimeFacts version="0.9.5" runtime="herdr" core={null} facts={null} bootId="boot-1" onOpenPane={() => {}} />);
+  });
+
+  it("is read at once, on each turn and at once after a restart", async () => {
+    expect(asked).toHaveLength(1);
+    await pass(EVERY);
+    expect(asked).toHaveLength(2);
+    await show(<RuntimeFacts version="0.9.5" runtime="herdr" core={null} facts={null} bootId="boot-2" onOpenPane={() => {}} />);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("is not read while the page is hidden, and once as it shows again", async () => {
+    await turn("hidden");
+    await pass(EVERY * 3);
+    expect(asked).toHaveLength(1);
+    await turn("visible");
+    expect(asked).toHaveLength(2);
+  });
+
+  it("is not set back by an answer that comes after a newer one", async () => {
+    await pass(EVERY);
+    await answer(1, health("herdr-core"));
+    expect(shown()).toBe("herdr-core");
+    await answer(0, health("herdr"));
+    expect(shown()).toBe("herdr-core");
   });
 });
