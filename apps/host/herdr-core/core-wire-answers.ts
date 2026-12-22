@@ -10,7 +10,6 @@ import { PAINT_END } from "./attach-session.ts";
 import { encodeChord, type KeyboardModes } from "./key-encoding.ts";
 import { KeyModeTracker } from "./key-modes.ts";
 import { type HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
-import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "../../../packages/hc/layout-doc.ts";
 import { AGENT_LABELS, isCmdProcess, isHermesInstalledLauncher, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
@@ -19,6 +18,7 @@ import { agentInfoOf, agyPlanReview, coreHost, effectiveStatus, type FirstTurn, 
 import { AdapterError } from "../../../packages/hc/errors.ts";
 import { decided, type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
+import { ownTerminals } from "../../../packages/hc/own-terminals.ts";
 import { checkoutFactsOf, checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, invalidateRepositoryCache, labeledWorktree, readGitDir, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
@@ -150,31 +150,16 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
    * app's document, and the git folder identity behind each workspace's facts that git gave.
    */
   type ReadResult = Awaited<ReturnType<typeof readCore>> & { gitIds: Map<string, string | null>; started: Map<string, string>; processInfos?: Record<string, PaneProcessInfo> };
-  const listTerminals = async (): Promise<Terminal[]> => {
-    const from = places.begin();
-    const list = await hc.call("terminal.list", {});
-    places.listedAt(from, list.terminals, list.machines?.length ?? 0);
-    return list.terminals;
-  };
-  /** This PC's terminals as they are now: each read by itself where listing them would wait for other machines (PanePlaces `roster`). */
-  const liveTerminals = async (): Promise<Terminal[]> => {
-    const roster = options.otherMachine ? undefined : places.roster();
-    if (!roster) return listTerminals();
-    const found = await Promise.all(roster.map((address) => hc.call("terminal.get", { terminal: address }))).catch((error: unknown) => {
-      // one is gone (removed), or hc refused: the list says which are left
-      if (error instanceof HcError) return null;
-      throw error;
-    });
-    return found && places.roster() === roster ? found.filter((entry) => entry.state === "live") : listTerminals();
-  };
+  // another machine's terminals are only mirrored in this core's memory: they are listed, which asks that machine
+  const terminals = options.otherMachine ? undefined : ownTerminals(hc);
   const readOnce = async (): Promise<ReadResult> => {
     const began = Date.now();
     const stamp = places.begin();
     const { shown, own, terminals: listed } = await readCore(hc, {
-      firstTurn, sessionOf, host: coreHost(options.otherMachine, platform), list: liveTerminals,
-      shown: (terminals) => {
-        forgetTurns(new Set(terminals.map((terminal) => terminal.address)));
-        return options.codexSession && terminals.some(needsJob) ? terminals.map(withJob) : terminals;
+      firstTurn, sessionOf, host: coreHost(options.otherMachine, platform), terminals,
+      shown: (live) => {
+        forgetTurns(new Set(live.map((terminal) => terminal.address)));
+        return options.codexSession && live.some(needsJob) ? live.map(withJob) : live;
       },
     });
     const processInfos: Record<string, PaneProcessInfo> | undefined = options.otherMachine ? undefined : Object.fromEntries(
@@ -259,7 +244,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     if (!found.own) throw new AdapterError("unsupported", "the Herdr app arranges this core's workspaces, tabs and panes");
     return found;
   };
-  const layoutOptions = { snapshot: read, newId: newLayoutId, terminal, terminalEnv: options.terminalEnv, startFolder, started: () => places.mayHaveStarted() };
+  const layoutOptions = { snapshot: read, newId: newLayoutId, terminal, terminalEnv: options.terminalEnv, startFolder, terminals };
   const layouts = new LayoutStore(hc, layoutOptions);
   // Each operation keeps its own authority through snapshot, environment and reconnect waits.
   const guardedLayouts = (beforeWrite?: () => void) => !beforeWrite ? layouts : new LayoutStore({
@@ -284,13 +269,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
 
   const host = coreHost(options.otherMachine, platform);
   const snapshotPaneOf = async (paneId: string, missing = "pane_not_found"): Promise<HerdrPane> => {
-    const paneIn = (shown: SessionSnapshot) => shown.panes.find((pane) => pane.pane_id === paneId);
-    let found = paneIn(await snapshot());
-    if (!found && places.roster()) {
-      // just started, and hc's event for it is still on its way
-      places.mayHaveStarted();
-      found = paneIn(await snapshot());
-    }
+    const found = (await snapshot()).panes.find((pane) => pane.pane_id === paneId);
     if (!found) throw new AdapterError(missing, `pane ${paneId} not found`);
     return found;
   };
