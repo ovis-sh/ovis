@@ -1,4 +1,4 @@
-import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, expect, it, mock, type Mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -208,6 +208,51 @@ it("sends Copilot no queue key once another client typed into its box, while the
   d.screen(copilotPrompt(""));
   using core = holdingCore("copilot", { pasted: () => d.screen(copilotPrompt("follow up")), painted: () => d.screen(copilotPrompt("follow up, no")) });
   await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(core.input).toEqual([]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
+});
+
+/** The reads that look at the box before a queue key are the ones with a limit; `look` answers them, and says how long it took. */
+function boxLooks(look: (limit: number, shown: Awaited<ReturnType<typeof herdr.paneRead>>) => { took: number; answer: Awaited<ReturnType<typeof herdr.paneRead>> | null }) {
+  const answers = (herdr.paneRead as unknown as Mock<typeof herdr.paneRead>).getMockImplementation()!;
+  const clock = performance.now.bind(performance);
+  const looks = { count: 0, ms: 0 };
+  spyOn(performance, "now").mockImplementation(() => clock() + looks.ms);
+  spyOn(herdr, "paneRead").mockImplementation(async (options) => {
+    const shown = await answers(options);
+    if (options.timeoutMs === undefined) return shown;
+    const { took, answer } = look(options.timeoutMs, shown);
+    looks.count++;
+    looks.ms += took;
+    if (answer === null) throw new herdr.HerdrError("timeout", "herdr pane.read timed out");
+    return answer;
+  });
+  return looks;
+}
+
+it("gives up on Copilot's box after two seconds when its reads stop answering, and lets go of the pane", async () => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "working", undefined, "copilot");
+  d.screen(copilotPrompt(""));
+  let silent = false;
+  using core = holdingCore("copilot", { pasted: () => d.screen(copilotPrompt("follow up")), painted: () => { silent = true; } });
+  // a read nobody answers ends at its own limit, and never without one
+  const looks = boxLooks((limit, shown) => silent ? { took: limit, answer: null } : { took: 0, answer: shown });
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(looks.ms).toBeGreaterThan(1_000);
+  expect(looks.ms).toBeLessThanOrEqual(2_000);
+  expect(core.input).toEqual([]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
+  await herdr.paneSendKeys("p", ["F2"]);
+  expect(core.input).toHaveLength(1);
+});
+
+it("has two seconds for all looks at Copilot's box before one queue key, not for each", async () => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "working", undefined, "copilot");
+  d.screen(copilotPrompt(""));
+  using core = holdingCore("copilot", { pasted: () => d.screen(copilotPrompt("follow up")) });
+  const looks = boxLooks((_, shown) => ({ took: 900, answer: shown }));
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(looks.count).toBeGreaterThan(1);
   expect(core.input).toEqual([]);
   expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
 });

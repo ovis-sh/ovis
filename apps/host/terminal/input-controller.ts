@@ -41,7 +41,7 @@ export class InputController {
   }
 
   sendKeys(writer: Writer, paneId: string, keys: string[], options: SendOptions = {}): Promise<void> {
-    return paneSendKeys(paneId, keys, undefined, guardWrite(writer, options.guard), confirmWrite(writer, options.confirm), options.automatic, this.ledger.handOff(paneId, writer), options.direct);
+    return paneSendKeys(paneId, keys, undefined, guardWrite(writer, options.guard), confirmWrite(writer, options.confirm), options.automatic, this.ledger.handOff(paneId, writer), ...(options.direct ? [true] as const : []));
   }
 
   promptAgent(writer: Writer, paneId: string, text: string, guard?: () => boolean, confirm?: () => Promise<boolean>): Promise<void> {

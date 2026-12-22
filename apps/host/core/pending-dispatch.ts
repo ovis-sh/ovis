@@ -88,8 +88,8 @@ export type PendingTextDispatch = {
   recordPiTyped: (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined, reservation?: PiReceiptReservation<Client> | null, template?: boolean, receiptKey?: string) => void;
 };
 
-/** 50 ms apart: about a second for a busy PC to draw the paste. */
-const QUEUE_BOX_LOOKS = 20;
+/** How long one send may look at the agent's box before its queue key, all looks together: the pane waits meanwhile. */
+const QUEUE_BOX_MS = 2_000;
 
 export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
@@ -493,12 +493,18 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const readsBox = queueKey && queueBoxEmpty(agent, context.screen);
       let boxMark: number | undefined;
       let boxChanged = false;
+      let boxLeft = QUEUE_BOX_MS;
       const boxHolds = async (): Promise<boolean> => {
-        for (let look = 0; look < QUEUE_BOX_LOOKS; look++) {
-          // the agent may not have drawn the paste yet
-          if (look > 0) await Bun.sleep(50);
+        const deadline = performance.now() + boxLeft;
+        while (performance.now() < deadline) {
           boxMark = inputLedger.inputMark(paneId);
-          if (queueBoxHolds(agent, (await paneRead({ paneId, source: "detection", format: "text" })).text, closeMention(sent))) return true;
+          // a read that fails, or that its limit ends, says nothing of the box
+          const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: Math.ceil(deadline - performance.now()) }).then((read) => read.text, () => null);
+          boxLeft = deadline - performance.now();
+          if (boxLeft <= 0) break;
+          if (screen !== null && queueBoxHolds(agent, screen, closeMention(sent))) return true;
+          // the agent may not have drawn the paste yet
+          await Bun.sleep(Math.min(50, boxLeft));
         }
         boxChanged = true;
         return false;
