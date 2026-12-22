@@ -88,8 +88,12 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
   const deadline = performance.now() + HELD_FILE_MS;
   let queries = 0;
   async function owners(paths: string[], exclusive = false) {
-    if (++queries > 64 || performance.now() >= deadline) return null;
-    const raw = await holders(paths);
+    const left = deadline - performance.now();
+    if (++queries > 64 || left <= 0) return null;
+    // the file threads give a query longer than is left here, waiting for a thread included
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>(resolve => { timer = setTimeout(resolve, left, null); });
+    const raw = await Promise.race([holders(paths), late]).finally(() => clearTimeout(timer));
     if (!raw) return null;
     if (exclusive && raw.some(user => user.pid !== process.pid && !pids.includes(user.pid))) return [];
     const matched = raw.filter(user => pids.includes(user.pid));
