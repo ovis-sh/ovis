@@ -3,24 +3,25 @@
  * (`PaneLifetimes`, `apps/web/src/lib/paneLifetime.ts`).
  *
  * Imports and drives the production `PaneLifetimes` directly, over a storage kept in memory: one PC, one pane, and a person
- * who types words into its box. Each word belongs to the herdr the page was drawn under as it was typed, the one the last
- * snapshot with a name said. A read can fail to name the herdr at any moment (a Windows marker file that does not read, an
- * Ovis just restarted), herdr can be replaced at any moment (its pane IDs then name other panes), and the page can load
- * again.
+ * who types words into its box. Each word belongs to the herdr the page was drawn under as it was typed: the one the last
+ * snapshot named, or none where that named none. A read can fail to name the herdr at any moment (a Windows marker file
+ * that does not read), herdr can be replaced at any moment (its pane IDs then name other panes, and the read that fails
+ * can be of those), and the page can load again.
  *
  * Verifies:
  * - `noWordIsLost`: a typed word is in the box, in storage, or in Recover unsent text.
  * - `aHerdrKeepsItsWords`: the words typed under the herdr the page is drawn under stand in the box, whatever reads that
  *   named none came between.
- * - `anotherHerdrGetsNone`: no word typed under another herdr, or before any was named, stands in the box.
+ * - `anotherHerdrGetsNone`: no word typed under another herdr stands in the box, nor in that of panes no read has named the
+ *   herdr of, nor a word typed into those in the box of a herdr named since.
  * - `aMovedWordIsTold`: the page says that words went to recovery until the person has read so.
  *
  * Bounds: 3 words, 2 herdrs (3 with `--full`), 1 load.
  *
- * Left out: a second tab, the runtime switched by hand (`runtimeSwitched`), a page the app replaces while no herdr was ever
- * named (`carry`), storage that refuses, the stores that keep a copy of the box (`composerDraft.ts`), and the send, which
- * the PC checks. A page that loads while the read names no herdr shows an empty box until one is named: the words wait
- * in storage.
+ * Left out: a second tab, the runtime switched by hand (`runtimeSwitched`), a page the app replaces while the read names no
+ * herdr (`carry`), a herdr replaced between two such reads, storage that refuses, the stores that keep a copy of the box
+ * (`composerDraft.ts`), and the send, which the PC checks. While the read names no herdr the box starts empty: the words
+ * wait in storage.
  *
  * Traceability: `apps/web/src/lib/paneLifetime.ts`, `apps/web/src/components/PaneTerminalBanners.tsx`
  */
@@ -49,7 +50,7 @@ const opened = (): PaneLifetimes => new PaneLifetimes(() => storage, () => 0, ()
 let page = opened();
 
 let herdr = 1;
-/** the herdr the page is drawn under: the last one a snapshot of this page named, 0 before any did */
+/** the herdr the page is drawn under: the one its last snapshot named, 0 where that named none */
 let drawn = 0;
 let loads = 0;
 /** the herdr each typed word belongs to, by its place; a word is its place, as a digit */
@@ -73,7 +74,7 @@ function look(): void {
 function snapshot(names: boolean): void {
   const machine = { id: PC, snapshot: { panes: [], ...(names ? { herdr_lifetime: `herdr-${herdr}` } : {}) } } as unknown as Machine;
   page.observe([machine]);
-  if (names) drawn = herdr;
+  drawn = names ? herdr : 0;
   look();
 }
 
@@ -89,7 +90,7 @@ export const types = (): void => {
 
 export const herdrIsReplaced = (): void => { if (herdr < HERDRS) herdr += 1; };
 
-/** A new page of the same browser, whose first snapshot may name no herdr. One that never saw a herdr named keeps its words to itself. */
+/** A new page of the same browser, whose first snapshot may name no herdr. One whose last read named none keeps its words to itself. */
 export const loadsAgain = (names: boolean): void => {
   if (loads === 1 || drawn === 0) return;
   loads = 1;

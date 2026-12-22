@@ -182,11 +182,11 @@ describe("a chat that nobody left", () => {
   function opened(machineId: string, link: boolean) {
     let view: PaneView = "terminal", target: NotificationTarget | null = link ? { machine_id: machineId, pane_id: "w1:p1", view: "chat" } : null;
     const setTarget = (next: NotificationTarget | null | ((now: NotificationTarget | null) => NotificationTarget | null)): void => { target = typeof next === "function" ? next(target) : next; };
-    function Probe({ paneId, agent }: { paneId: string; agent: "codex" | null; tick: number }) {
+    function Probe({ paneId, agent, terminal }: { paneId: string; agent: "codex" | null; terminal: string | null; tick: number }) {
       const { lens, setLens, viewPicks } = usePaneLensState();
       view = usePaneLens({
         settings: { ...DEFAULT_SETTINGS, defaultView: "terminal" }, selectedPaneId: paneId, selectedMachineId: machineId,
-        selectedPane: { pane_id: paneId, terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", focused: true, revision: 1, ...(agent ? { agent } : {}) } as HerdrPane, selectedAgent: agent,
+        selectedPane: terminal === null ? null : { pane_id: paneId, terminal_id: terminal, workspace_id: "w1", tab_id: "w1:t1", focused: true, revision: 1, ...(agent ? { agent } : {}) } as HerdrPane, selectedAgent: agent,
         terminalAttach: true, attachOn: () => true, collieAt: () => false, notificationViewTarget: target, setNotificationViewTarget: setTarget,
         lens, setLens, viewPicks, terminalPeek: null, setTerminalPeek: noop,
       }).view;
@@ -194,7 +194,7 @@ describe("a chat that nobody left", () => {
     }
     let tick = 0;
     return {
-      shows: async (agent: "codex" | null, paneId = "w1:p1"): Promise<PaneView> => { await page.render(createElement(Probe, { paneId, agent, tick: ++tick })); return view; },
+      shows: async (agent: "codex" | null, paneId = "w1:p1", terminal: string | null = `of ${paneId}`): Promise<PaneView> => { await page.render(createElement(Probe, { paneId, agent, terminal, tick: ++tick })); return view; },
       now: (): PaneView => view,
       link: (paneId: string) => { target = { machine_id: machineId, pane_id: paneId, view: "chat" }; },
       end: () => { target = null; },
@@ -227,22 +227,26 @@ describe("a chat that nobody left", () => {
     expect(await pane.shows("codex")).toBe("terminal");
   });
 
-  it("keeps the view picked for a pane through a read that names no herdr, and drops it for another herdr's pane", async () => {
-    for (const link of [false, true]) {
-      const machineId = `lens-unnamed-${link}`;
-      await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-a")); });
-      if (!link) writeStoredView(machineId, "w1:p1", "chat");
-      await page.render(null);
-      const pane = opened(machineId, link);
+  it("opens the shell that took the pane's ID in the terminal, on a PC that names no herdr and after the pane had closed", async () => {
+    for (const closed of [false, true]) {
+      const pane = opened(`lens-again-${closed}`, true);
       expect(await pane.shows("codex")).toBe("chat");
-      await act(async () => { paneLifetimes.observe(roster(machineId)); });
-      expect(pane.now()).toBe("chat");
-      expect(await pane.shows("codex")).toBe("chat");
-      await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-a")); });
-      expect(await pane.shows("codex")).toBe("chat");
-      await act(async () => { paneLifetimes.observe(roster(machineId)); });
-      await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-b")); });
-      expect(await pane.shows("codex")).toBe("terminal");
+      if (closed) await pane.shows(null, "w1:p1", null);
+      expect(await pane.shows(null, "w1:p1", "another")).toBe("terminal");
     }
+  });
+
+  it("keeps a picked chat for the herdr it was picked under: a read that names none, whose panes may be another's, does not show it", async () => {
+    const machineId = "lens-unnamed";
+    await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-a")); });
+    writeStoredView(machineId, "w1:p1", "chat");
+    const pane = opened(machineId, false);
+    expect(await pane.shows("codex")).toBe("chat");
+    await act(async () => { paneLifetimes.observe(roster(machineId)); });
+    expect(pane.now()).toBe("terminal");
+    await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-a")); });
+    expect(pane.now()).toBe("chat");
+    await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-b")); });
+    expect(pane.now()).toBe("terminal");
   });
 });

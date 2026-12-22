@@ -515,8 +515,6 @@ describe("waiting sends", () => {
     const key = before.waitingKey(machine, "w1:p1");
     unanswered(before, machine, key, "said before the reload", Date.now() - WAITING_SEND_MS);
     const kept = new Map(tab.items);
-    // the reload: no snapshot has named a herdr to the new page yet (every load here shares the one paneLifetimes)
-    (paneLifetimes as unknown as { generations: Map<string, unknown> }).generations.delete(machine);
     paneLifetimes.observe([{ id: machine, snapshot: { panes: [] } } as unknown as Machine], (item) => item.pane_id);
     for (const [name, value] of kept) tab.items.set(name, value);
     const after = await tab.load("kept-offline-after");

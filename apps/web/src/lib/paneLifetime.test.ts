@@ -590,24 +590,32 @@ describe("pane state per herdr lifetime", () => {
     expect(reloaded.unsent()).toHaveLength(1);
   });
 
-  it("changes nothing on a read that names no herdr after one was named, and nothing when that herdr is named again", () => {
+  it("gives the panes of a snapshot naming no herdr none of the stored state, gives the proven state back once that herdr is named again, and leaves what was typed meanwhile to recovery", () => {
     const storage = new MemoryStorage();
     const lifetimes = page(storage);
     lifetimes.observe([pc("local", "herdr-a")], title);
     lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
-    let told = 0;
-    lifetimes.subscribe(() => { told += 1; });
-    lifetimes.onRetire(() => { told += 1; });
-    // an identity read that failed: no proof of another herdr
+    // a read that could not prove its herdr: its panes may be a replacement's under the same IDs
     lifetimes.observe([pc("local", undefined)], title);
-    expect(lifetimes.generation("local")).toBe("herdr-a");
-    expect(lifetimes.paneStorage.getItem(DRAFT)).toBe("for herdr a's pane");
+    expect(lifetimes.paneStorage.getItem(DRAFT)).toBeNull();
     lifetimes.paneStorage.setItem("ovis:terminal-line:w1:p1", "typed meanwhile");
+    expect(storage.getItem(DRAFT)).toBe("for herdr a's pane");
+    expect(storage.getItem("ovis:terminal-line:w1:p1")).toBeNull();
+    // herdr a named again: its own text is back, and what was typed with no proof of the panes' herdr is not adopted
     lifetimes.observe([pc("local", "herdr-a")], title);
     expect(lifetimes.paneStorage.getItem(DRAFT)).toBe("for herdr a's pane");
-    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBe("typed meanwhile");
-    expect(lifetimes.unsent()).toEqual([]);
-    expect(told).toBe(0);
+    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBeNull();
+    expect(lifetimes.unsent().map(({ text }) => text)).toEqual(["typed meanwhile"]);
+    // unproven again, then another herdr named: neither the stored text nor what was typed meanwhile reaches its panes
+    lifetimes.observe([pc("local", undefined)], title);
+    lifetimes.paneStorage.setItem("ovis:terminal-line:w1:p2", "typed while unproven");
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    expect(lifetimes.paneStorage.getItem(DRAFT)).toBeNull();
+    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBeNull();
+    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p2")).toBeNull();
+    expect(lifetimes.unsent().map(({ text }) => text).sort()).toEqual(["for herdr a's pane", "typed meanwhile", "typed while unproven"]);
+    lifetimes.observe([pc("local", "herdr-a")], title);
+    expect(lifetimes.generation("local")).toBe("herdr-b");
   });
 
   it("says that a PC's text went to recovery until the person has read so or has it back, and says nothing of the copy of a row still shown", () => {
@@ -632,6 +640,26 @@ describe("pane state per herdr lifetime", () => {
     expect(lifetimes.movedFrom("local")).toBe(false);
   });
 
+  it("says nothing in the other tabs when a discard is undone, as no text left a pane then", () => {
+    const storage = new MemoryStorage();
+    const lifetimes = page(storage), other = page(storage);
+    for (const tab of [lifetimes, other]) tab.observe([pc("local", "herdr-a")], title);
+    lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    const { id } = lifetimes.unsent()[0]!;
+    const key = `ovis:unsent:${id}`;
+    other.storageChanged(key);
+    for (const tab of [lifetimes, other]) tab.movedRead("local");
+    lifetimes.discard(id);
+    other.storageChanged(key);
+    lifetimes.restore(id);
+    other.storageChanged(key);
+    for (const tab of [lifetimes, other]) {
+      expect(tab.unsent().map(({ text }) => text)).toEqual(["for herdr a's pane"]);
+      expect(tab.movedFrom("local")).toBe(false);
+    }
+  });
+
   it.each(["ovis:queue:w1:p1", "ovis:pending:w1:p1"])("says in every tab that waiting messages alone went to recovery (%s)", (list) => {
     const storage = new MemoryStorage();
     const [first, early, late] = [page(storage), page(storage), page(storage)];
@@ -647,21 +675,6 @@ describe("pane state per herdr lifetime", () => {
       expect(tab.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:deploy it"]);
       expect(tab.movedFrom("local")).toBe(true);
     }
-  });
-
-  it("leaves all of a herdr's text to recovery when another one is named after a read that named none, what was typed meanwhile too", () => {
-    const storage = new MemoryStorage();
-    const lifetimes = page(storage);
-    lifetimes.observe([pc("local", "herdr-a")], title);
-    lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
-    lifetimes.observe([pc("local", undefined)], title);
-    lifetimes.paneStorage.setItem("ovis:terminal-line:w1:p2", "typed while unproven");
-    lifetimes.observe([pc("local", "herdr-b")], title);
-    expect(lifetimes.paneStorage.getItem(DRAFT)).toBeNull();
-    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p2")).toBeNull();
-    expect(lifetimes.unsent().map(({ text }) => text).sort()).toEqual(["for herdr a's pane", "typed while unproven"]);
-    lifetimes.observe([pc("local", "herdr-a")], title);
-    expect(lifetimes.generation("local")).toBe("herdr-b");
   });
 
   it("settles a send begun for a pane of the herdr before nothing in the draft its pane ID holds now", () => {
