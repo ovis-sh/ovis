@@ -28,32 +28,32 @@
     },
     {
       "name": "a-herdr-that-starts-again-loses-the-mutes",
-      "before": "if (startedAgain && terminal !== undefined",
-      "after": "if (startedAgain && terminal === undefined",
+      "before": "if (before?.place === herdr.place) this.rename(",
+      "after": "if (before === undefined) this.rename(",
       "breaks": "aMuteStaysWithItsPane"
     },
     {
       "name": "another-herdrs-pane-takes-the-mute",
-      "before": "before.place === herdr.place && before.life",
-      "after": "before.life",
+      "before": "if (before?.place === herdr.place) this.rename(",
+      "after": "if (before !== undefined) this.rename(",
       "breaks": "noPaneIsMuteFromBirth"
     },
     {
       "name": "a-pane-gone-before-herdr-starts-again-comes-back",
-      "before": "last === undefined || unseen ? key : last.where.get(terminal)",
+      "before": "last === undefined || unseen !== undefined ? key : last.get(terminal)",
       "after": "key as string | undefined",
       "breaks": "noPaneIsMuteFromBirth"
     },
     {
       "name": "the-herdr-is-forgotten-as-ovis-stops",
-      "before": "herdrs: Object.fromEntries(named) }",
+      "before": "herdrs: Object.fromEntries(herdrs) }",
       "after": "herdrs: {} }",
-      "breaks": "noMuteIsLeftBehind"
+      "breaks": "aMuteStaysWithItsPane"
     },
     {
       "name": "the-last-pane-leaves-its-mute",
-      "before": "else if (herdr === undefined || !sameLife(this.seen.get(machineId) ?? before, herdr)) return;",
-      "after": "else return;",
+      "before": "if (panes.length === 0 && herdr === undefined) return;",
+      "after": "if (panes.length === 0) return;",
       "breaks": "noMuteIsLeftBehind"
     }
   ]

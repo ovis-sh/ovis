@@ -36,25 +36,25 @@ const onPc = (key: string, machineId: string): boolean => machineId === LOCAL_MA
 /** the terminal under each pane, by the pane's key: "" where it has none */
 const terminalsOf = (machineId: string, panes: readonly MuteRow[]): Map<string, string> => new Map(panes.map((pane) => [paneStorageId(machineId, pane.pane_id), pane.terminal_id ?? ""]));
 
+const NO_PAGES = { panes: new Map<string, string>(), life: undefined };
+
 const sameLife = (left: HerdrLife | undefined, right: HerdrLife | undefined): boolean => left?.place === right?.place && left?.life === right?.life;
 
 export class PaneMutes {
   private listed: readonly string[];
   private terminals: ReadonlyMap<string, string>;
-  /** the herdr each PC's were read from, as it is saved */
+  /** the herdr each PC's last roster was read from */
   private herdrs: ReadonlyMap<string, HerdrLife>;
   /** the last save of them failed: the next roster tries again */
   private unsaved = false;
-  /** when each pane no roster has shown yet was muted: a roster asked for before then says nothing of it */
-  private readonly unseen = new Map<string, number>();
+  /** when each pane no roster has shown yet was muted, and the life of herdr its terminal was told from: a roster asked for before then says nothing of it */
+  private readonly unseen = new Map<string, { readonly at: number; readonly life: string | undefined }>();
   /** the terminal under each pane as last told, by the pane's key */
   private readonly shown = new Map<string, ReadonlyMap<string, string>>();
-  /** the last roster that counted, by the PC's ID: its herdr, and where each terminal was, as one that starts again gives the panes back there */
-  private readonly last = new Map<string, { readonly herdr: HerdrLife | undefined; readonly where: ReadonlyMap<string, string> }>();
-  /** the herdr whose panes a roster last had, saved or not, by the PC's ID */
-  private readonly seen = new Map<string, HerdrLife | undefined>();
+  /** where each terminal was in the last roster that counted, by the PC's ID: a herdr that starts again gives the panes back there */
+  private readonly last = new Map<string, ReadonlyMap<string, string>>();
   /** the terminal under each pane of this PC as its pages were last shown it: they read it on their own, and can be ahead of the collector's roster */
-  private onPages: ReadonlyMap<string, string> = new Map();
+  private onPages: { readonly panes: ReadonlyMap<string, string>; readonly life: string | undefined } = NO_PAGES;
 
   constructor(private readonly ports: PaneMutesPorts) {
     this.listed = [...ports.muted()];
@@ -71,44 +71,38 @@ export class PaneMutes {
     for (const key of next) {
       if (this.listed.includes(key)) continue;
       const rostered = [...this.shown.values()].find((panes) => panes.has(key))?.get(key);
-      const terminal = this.onPages.get(key) ?? rostered;
-      if (rostered === undefined || terminal !== rostered) this.unseen.set(key, at);
+      const paged = this.onPages.panes.get(key), terminal = paged ?? rostered;
+      if (rostered === undefined || terminal !== rostered) this.unseen.set(key, { at, life: paged === undefined ? undefined : this.onPages.life });
       if (terminal !== undefined && terminal !== "") terminals.set(key, terminal);
     }
     this.listed = [...next];
-    this.bind(terminals, this.herdrs);
+    this.bind(terminals);
   }
 
   /**
    * Every pane of a PC as just read, asked for at `askedAt`: one muted since then is left as it is. A move needs no word of
    * its own: each brings a roster, which has the terminal under its new pane ID, and a move heard after that roster is old
-   * news. A roster with no pane at all changes nothing, as a herdr that is starting may have none yet, unless this herdr
-   * has shown some before. `herdr` is absent where nothing proves which one it is.
+   * news. `herdr` is absent where nothing proves which one it is, and then a roster with no pane at all changes nothing. A
+   * proven one has none left: both runtimes list every pane in their first answer after a start.
    */
   roster(machineId: string, panes: readonly MuteRow[], askedAt = Infinity, herdr?: HerdrLife): void {
     const at = terminalsOf(machineId, panes), where = new Map<string, string>();
     for (const [key, terminal] of at) if (terminal !== "" && !where.has(terminal)) where.set(terminal, key);
     this.shown.set(machineId, at);
-    const last = this.last.get(machineId), before = last?.herdr ?? this.herdrs.get(machineId);
-    if (panes.length > 0) this.seen.set(machineId, herdr);
-    else if (herdr === undefined || !sameLife(this.seen.get(machineId) ?? before, herdr)) return;
+    if (panes.length === 0 && herdr === undefined) return;
+    const before = this.herdrs.get(machineId);
+    if (herdr !== undefined && !sameLife(before, herdr)) {
+      if (before?.place === herdr.place) this.rename(machineId, at, where, herdr.life);
+      this.herdrs = new Map([...this.herdrs, [machineId, herdr]]);
+      if ([...this.terminals.keys()].some((key) => onPc(key, machineId))) this.unsaved = true;
+    }
+    this.last.set(machineId, where);
     const next = new Set<string>(), terminals = new Map(this.terminals);
-    const startedAgain = before !== undefined && herdr !== undefined && before.place === herdr.place && before.life !== herdr.life;
-    const newer = (key: string): boolean => (this.unseen.get(key) ?? -Infinity) >= askedAt;
+    const newer = (key: string): boolean => (this.unseen.get(key)?.at ?? -Infinity) >= askedAt;
     for (const key of this.listed) {
       if (!onPc(key, machineId) || newer(key)) { next.add(key); continue; }
-      const unseen = this.unseen.delete(key);
+      this.unseen.delete(key);
       const now = at.get(key), terminal = this.terminals.get(key);
-      // a terminal still there kept its ID, as over an update of herdr that hands them on
-      if (startedAgain && terminal !== undefined && !where.has(terminal)) {
-        // one the last roster did not have was gone before
-        const back = last === undefined || unseen ? key : last.where.get(terminal);
-        const under = back === undefined ? undefined : at.get(back);
-        if (back === undefined || under === undefined) continue;
-        next.add(back);
-        if (under === "") terminals.delete(back); else terminals.set(back, under);
-        continue;
-      }
       if (now !== undefined && (now === "" || terminal === undefined || now === terminal)) {
         next.add(key);
         if (now !== "") terminals.set(key, now);
@@ -121,46 +115,60 @@ export class PaneMutes {
       next.add(moved);
       terminals.set(moved, terminal);
     }
-    const saved = this.save([...next], terminals, herdr === undefined ? this.herdrs : new Map([...this.herdrs, [machineId, herdr]]));
-    // not saved, the next roster goes on from the herdr before this one again
-    if (saved || !startedAgain) this.last.set(machineId, { herdr: herdr ?? before, where });
+    this.save([...next], terminals);
+  }
+
+  /**
+   * herdr started again: each muted terminal that is gone has the name now of the one under the number where it was last.
+   * One still there kept its ID, as over an update of herdr that hands them on, and one that the last roster did not have
+   * was gone before.
+   */
+  private rename(machineId: string, at: ReadonlyMap<string, string>, where: ReadonlyMap<string, string>, life: string): void {
+    const terminals = new Map(this.terminals), last = this.last.get(machineId);
+    for (const [key, terminal] of this.terminals) {
+      const unseen = this.unseen.get(key);
+      if (!onPc(key, machineId) || where.has(terminal) || unseen?.life === life) continue;
+      const back = last === undefined || unseen !== undefined ? key : last.get(terminal);
+      const under = back === undefined ? undefined : at.get(back);
+      if (under) terminals.set(key, under);
+    }
+    this.terminals = terminals;
   }
 
   /** The PCs this server reaches: its list also holds the mutes of their panes, whose terminals are known before the first mute. One that is away keeps its own. */
   heard(event: MachineEvent): void {
     if (event.type !== "machines") return;
-    for (const { id, state, snapshot, target } of event.machines) {
+    for (const { id, state, snapshot, target, address, relay } of event.machines) {
       if (state !== "connected" || snapshot === null) continue;
-      if (id === LOCAL_MACHINE) this.onPages = terminalsOf(id, snapshot.panes);
-      else this.roster(id, snapshot.panes, undefined, snapshot.herdr_lifetime === undefined ? undefined
-        : { place: `${target?.session ?? ""}|${target?.herdr_socket ?? ""}`, life: snapshot.herdr_lifetime });
+      const life = typeof snapshot.herdr_lifetime === "string" && snapshot.herdr_lifetime !== "" ? snapshot.herdr_lifetime : undefined;
+      if (id === LOCAL_MACHINE) this.onPages = { panes: terminalsOf(id, snapshot.panes), life };
+      // a PC keeps its ID when its settings name another one
+      else this.roster(id, snapshot.panes, undefined, life === undefined ? undefined
+        : { place: JSON.stringify([target?.destination, target?.port, target?.session, target?.herdr_socket, address, relay?.server_id]), life });
     }
   }
 
   /** Another herdr runs here now: the terminals told of were the former one's, and none is known until its first roster. */
-  resetLocal(): void { this.shown.delete(LOCAL_MACHINE); this.onPages = new Map(); }
+  resetLocal(): void { this.shown.delete(LOCAL_MACHINE); this.onPages = NO_PAGES; }
 
-  private save(next: string[], terminals: ReadonlyMap<string, string>, herdrs: ReadonlyMap<string, HerdrLife>): boolean {
+  private save(next: string[], terminals: ReadonlyMap<string, string>): void {
     const before = this.listed;
     if (!same(next, before)) {
       this.listed = next;
       try { this.ports.mute(next); }
       catch (error) { console.warn(`alerts: could not keep a mute with its pane: ${error instanceof Error ? error.message : String(error)}`); }
       // not saved: the next roster finds the same difference again
-      if (!same(this.ports.muted(), next)) { this.listed = before; return false; }
+      if (!same(this.ports.muted(), next)) { this.listed = before; return; }
     }
-    this.bind(new Map([...terminals].filter(([key]) => next.includes(key))), herdrs);
-    return true;
+    this.bind(new Map([...terminals].filter(([key]) => next.includes(key))));
   }
 
-  private bind(terminals: ReadonlyMap<string, string>, herdrs: ReadonlyMap<string, HerdrLife>): void {
+  private bind(terminals: ReadonlyMap<string, string>): void {
     for (const key of this.unseen.keys()) if (!this.listed.includes(key)) this.unseen.delete(key);
-    const before = this.terminals, read = this.herdrs;
+    const before = this.terminals;
+    if (!this.unsaved && before.size === terminals.size && [...terminals].every(([key, terminal]) => before.get(key) === terminal)) return;
     this.terminals = terminals;
-    this.herdrs = herdrs;
-    const named = [...herdrs].filter(([machineId]) => [...terminals.keys()].some((key) => onPc(key, machineId)));
-    if (!this.unsaved && before.size === terminals.size && [...terminals].every(([key, terminal]) => before.get(key) === terminal)
-      && named.every(([machineId, herdr]) => sameLife(read.get(machineId), herdr))) return;
-    this.unsaved = !this.ports.keep({ terminals: Object.fromEntries(terminals), herdrs: Object.fromEntries(named) });
+    const herdrs = [...this.herdrs].filter(([machineId]) => [...terminals.keys()].some((key) => onPc(key, machineId)));
+    this.unsaved = !this.ports.keep({ terminals: Object.fromEntries(terminals), herdrs: Object.fromEntries(herdrs) });
   }
 }
