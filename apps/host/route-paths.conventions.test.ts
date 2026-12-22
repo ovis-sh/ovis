@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as ts from "typescript/ast";
 import { HOME, fail, isTestCode, ofRoles, read } from "../../scripts/source-scan.ts";
 import { parseSourceFile } from "../../scripts/ts-api.ts";
+import { RETIRED } from "./routes/served-routes.test-helpers.ts";
 import { ROUTES as TABLE } from "./services/access/route-table.ts";
 
 /**
@@ -16,8 +17,8 @@ const ROUTES = Object.keys(TABLE);
 
 /** OpenCode's own server, asked by the host, has an /api/ of its own. */
 const NOT_OURS = [`${host}/agents/opencode/opencode-service.ts`];
-/** Names of actions there no longer are: request-admission.ts answers them 404 for every caller. */
-const RETIRED = ["account/approval", "account/lock", "account/unlock"];
+/** The one place a retired path (RETIRED) is written, once each: where it is refused. Written anywhere else, it needs a row. */
+const REFUSES_RETIRED = `${host}/routes/request-admission.ts`;
 
 /** What each handler of a whole prefix compares with the words after it. */
 const BY_WORD: Readonly<Record<string, { under: string; subject: RegExp }>> = {
@@ -38,8 +39,8 @@ const PATTERNS: Readonly<Record<string, number>> = {
 };
 
 interface Found {
-  /** paths after /api/, each with where it is written; a parameter is `:` whatever its name */
-  readonly routes: Map<string, string>;
+  /** paths after /api/, each with every place it is written; a parameter is `:` whatever its name */
+  readonly routes: Map<string, string[]>;
   /** what paths are made from or told by: `pane/`, `` for /api/ itself */
   readonly prefixes: Map<string, string>;
   /** by `<prefix>/<word>`: a word is known under its own handler's prefix alone */
@@ -72,9 +73,9 @@ function scan(sources: ReadonlyMap<string, string>): Found {
       // a sentence that names a route is no route
       if (!path.startsWith("/api/") || /[\s*]/.test(path)) return;
       const cut = whole || path !== text ? path : path.slice(0, path.lastIndexOf("/") + 1);
-      const into = cut.endsWith("/") ? found.prefixes : found.routes;
       const key = shape(cut.slice("/api/".length));
-      if (!into.has(key)) into.set(key, at(node));
+      if (!cut.endsWith("/")) found.routes.set(key, [...found.routes.get(key) ?? [], at(node)]);
+      else if (!found.prefixes.has(key)) found.prefixes.set(key, at(node));
     };
     /** A string's text, a constant's, or null. */
     const textOf = (node: ts.Node): string | null =>
@@ -116,9 +117,16 @@ function scan(sources: ReadonlyMap<string, string>): Found {
 
 /** What of `found` has no row among `routes`, as `where: what`. */
 function unknown(found: Found, routes: readonly string[]): string[] {
-  const known = new Set([...routes, ...RETIRED].map(shape));
+  const known = new Set(routes.map(shape));
+  const refusal = (at: string): boolean => at.startsWith(`${REFUSES_RETIRED}:`);
+  const unexplained = ([route, places]: [string, string[]]): string[] => {
+    if (known.has(route)) return [];
+    const elsewhere = places.filter((at) => !refusal(at));
+    const retired = (RETIRED as readonly string[]).includes(route) && places.length - elsewhere.length <= 1;
+    return (retired ? elsewhere : places).slice(0, 1).map((at) => `${at}: /api/${route}`);
+  };
   return [
-    ...[...found.routes].filter(([route]) => !known.has(route)).map(([route, at]) => `${at}: /api/${route}`),
+    ...[...found.routes].flatMap(unexplained),
     ...[...found.prefixes].filter(([prefix]) => ![...known].some((route) => route.startsWith(prefix))).map(([prefix, at]) => `${at}: /api/${prefix}…`),
     ...[...found.words.values()].filter(({ word, under }) => !known.has(word) && !routes.some((route) => route.startsWith(`${under}/`) && `${route}/`.includes(`/${word}/`)))
       .map(({ word, at }) => `${at}: ${word}`),
@@ -147,6 +155,20 @@ describe("the table of host routes", () => {
     expect(unknown(scan(new Map([[planted, `export const here = (pathname: string) => pathname === "/api/planted";`]])), ROUTES)).toEqual([`${planted}:1: /api/planted`]);
     const found = ofTheHost();
     expect(ROUTES.filter((route) => unknown(found, ROUTES.filter((other) => other !== route)).length === 0)).toEqual([]);
+  }, 30_000);
+
+  it("wants a row for a retired path once it is written anywhere but where it is refused", () => {
+    expect(ROUTES.filter((route) => (RETIRED as readonly string[]).includes(route))).toEqual([]);
+    const refused = `if (["/api/account/approval", "/api/account/lock", "/api/account/unlock"].includes(pathname)) refuse();`;
+    const served = `if (pathname === "/api/account/lock") lock();`;
+    const made = (...files: [string, string][]): string[] => unknown(scan(new Map(files)), ROUTES);
+    expect(made([REFUSES_RETIRED, refused])).toEqual([]);
+    const handler = `${host}/account/routes.ts`;
+    expect(made([REFUSES_RETIRED, refused], [handler, served])).toEqual([`${handler}:1: /api/account/lock`]);
+    expect(made([handler, served], [REFUSES_RETIRED, refused])).toEqual([`${handler}:1: /api/account/lock`]);
+    expect(made([REFUSES_RETIRED, `${refused}\n${served}`])).toEqual([`${REFUSES_RETIRED}:1: /api/account/lock`]);
+    // the real source: each is written once, where it is refused
+    for (const route of RETIRED) expect([route, ofTheHost().routes.get(route)?.map((at) => at.replace(/:\d+$/, ""))]).toEqual([route, [REFUSES_RETIRED]]);
   }, 30_000);
 
   it("finds a path in each form it is written, and none in a sentence or another file's address", () => {

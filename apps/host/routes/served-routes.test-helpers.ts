@@ -1,5 +1,8 @@
 import type { RoutePath } from "../services/access/route-table.ts";
 
+/** Actions there no longer are: request-admission.ts answers them 404 for every caller, and none has a row. */
+export const RETIRED = ["account/approval", "account/lock", "account/unlock"] as const;
+
 /**
  * The methods each route's handler takes; `*` where it does not look at the method. Every method not named here is asked
  * of a real server by route-answers.test.ts.

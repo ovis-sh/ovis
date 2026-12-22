@@ -14,7 +14,8 @@
  *          `sent 75s` is a request that PC gets, with how long its answer is waited for.
  *   wrong  the server's answer to the owner for every method the route does not take.
  *   beside for each path of BESIDE made from this one, the number of its answer at the end of the file: its lists, the
- *          hub's answer to an owner's GET and POST, and the server's to a GET.
+ *          hub's answer to an owner's GET and POST, and the server's to a GET. `a route`: it is another way to write a
+ *          route that takes a GET, which is not this test's to run; every other path is asked of the server.
  */
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { join } from "node:path";
@@ -26,7 +27,7 @@ import type { MachineManager } from "../services/machines/machines.ts";
 import { pcPanelRequest } from "../services/machines/pc-browser-panels.ts";
 import { handleRequest, type ServerContext } from "./dispatch.ts";
 import { handleMachineRequest } from "./machine-api.ts";
-import { SERVED } from "./served-routes.test-helpers.ts";
+import { RETIRED, SERVED } from "./served-routes.test-helpers.ts";
 
 const RECORD = join(import.meta.dir, "../fixtures/route-answers.txt");
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
@@ -67,7 +68,7 @@ const STRAY = [
   "workspace/github", "workspace/github/other", "workspace/pr/other", "workspace/prs/other", "worktree/other", "fs", "fs/", "fs/other", "session-other", "sessions", "sessions/other",
   "agent/other", "agents-other", "agents/other", "integrations-other", "integrations/other", "layout/other", "commands", "commands/other", "delegations/other",
   "plugin/other", "plugins/other", "usage/other", "relay/other", "runtime/other", "runtime/move/other", "runtime/move-all", "fleet",
-  "account/approval", "account/lock", "account/unlock", "account/other",
+  ...RETIRED, "account/other",
   ...[7, 8, 64, 65].flatMap((length) => [`browser-panels/${"p".repeat(length)}`, `browser-panels/${"p".repeat(length)}/control`]),
   "browser-panels/bp.0123456789", `browser-panels/${PANEL}/other`, `browser-panels/${PANEL}/control/other`,
 ] as const;
@@ -162,12 +163,13 @@ async function server(context: ServerContext, path: string, method: string): Pro
   return `${response.status}${error ? ` ${error.code} "${error.message?.replaceAll(pathname, "<path>").replaceAll("\n", " ")}"` : ""}${allow === null ? "" : ` allow=${allow}`}`;
 }
 
-const SERVED_PATHS = Object.keys(SERVED).map((route) => new RegExp(`^/api/${route.replace(/:[a-z_]+/g, "[^/]+")}$`));
-/** Whether a GET of `path` is a GET of a route: what that does is not this test's to run. */
-const isServed = (path: string): boolean => {
-  const { pathname } = new URL(`http://localhost/api/${path}`);
-  return SERVED_PATHS.some((served) => served.test(pathname));
-};
+/** The routes that take a GET, but for those with a parameter: whether a value fits one is the server's to say. */
+const GETS = new Set(Object.entries(SERVED).filter(([route, methods]) => !route.includes(":") && (methods === "*" || methods.split(" ").includes("GET"))).map(([route]) => `/api/${route}`));
+const isGet = (path: string): boolean => GETS.has(new URL(`http://localhost/api/${path}`).pathname);
+
+const withServer = (run: (context: ServerContext) => Promise<void>): Promise<void> =>
+  withTestServer({ token: TOKEN, tailscaleOwner: null, machines: true, sidecar: false, accountService: { url: "off" } }, ({ context }) =>
+    run({ ...context, requestIP: () => ({ address: "127.0.0.1" }), timeout: () => {}, upgrade: () => false }));
 
 afterEach(() => { mock.restore(); });
 
@@ -203,9 +205,8 @@ it("answers every route, every method it does not take and every path beside it 
     if (!numbers.has(answer)) numbers.set(answer, numbers.size + 1);
     return numbers.get(answer)!;
   };
-  await withTestServer({ token: TOKEN, tailscaleOwner: null, machines: true, sidecar: false, accountService: { url: "off" } }, async ({ context: real }) => {
-    const context: ServerContext = { ...real, requestIP: () => ({ address: "127.0.0.1" }), timeout: () => {}, upgrade: () => false };
-    const get = (path: string): Promise<string> | string => isServed(path) ? "a route" : server(context, path, "GET");
+  await withServer(async (context) => {
+    const get = (path: string): Promise<string> | string => isGet(path) ? "a route" : server(context, path, "GET");
     out.push("(any other path)", `  lists  ${other}`, ...otherHub, `  GET    ${await get(OTHER)}`);
     for (const { route, methods, path } of routes) {
       out.push("", `${route}  ${methods}`, ...listLine(path), ...hubs.get(path)!);
@@ -224,3 +225,24 @@ it("answers every route, every method it does not take and every path beside it 
   if (process.env["OVIS_RECORD_ROUTES"] === "1") await Bun.write(RECORD, now);
   expect(now).toBe(await Bun.file(RECORD).text());
 }, 60_000);
+
+it("refuses a panel ID that is none, whatever is asked of it, before it looks for a panel", () => withServer(async (context) => {
+  const answers = async (id: string): Promise<string[]> => {
+    const all: string[] = [];
+    for (const under of ["", "/control", "/control/input", "/control/hand-back", "/control/act", "/display"]) {
+      for (const method of METHODS) all.push(await server(context, `browser-panels/${id}${under}`, method));
+    }
+    return all;
+  };
+  const refused = new Array(6 * METHODS.length).fill(`404 not_found "not found"`);
+  for (const id of ["p".repeat(7), "p".repeat(65), "bp.0123456789", "bp%2e0123456789", "bp%2F0123456789", "bp%5c0123456789", "bp%200123456789", "bp:0123456789"]) {
+    expect([id, await answers(id)]).toEqual([id, refused]);
+  }
+  for (const id of ["p".repeat(8), "p".repeat(64)]) expect(await answers(id)).not.toContain(`404 not_found "not found"`);
+}), 60_000);
+
+it("answers a retired path as one there never was, whatever the method", () => withServer(async (context) => {
+  for (const path of RETIRED) for (const method of METHODS) {
+    expect([method, path, await server(context, path, method)]).toEqual([method, path, `404 not_found "unknown endpoint <path>"`]);
+  }
+}), 60_000);
