@@ -555,14 +555,14 @@ const relayUp: Machine = { ...keyless, id: "relay-p3", name: "P3 relay", route: 
 const relayRefused: Machine = { ...keyless, id: "relay-p3", name: "P3", relay: { server_id: id, relay: "wss://relay.example" }, state: "error", pairing_refused: true, error: pairingRecovery };
 const checkedOn: HostedPage = { probe: answered };
 const failedOpen: HostedPage = { probe: answered, failures: new Map([[id, "pc-unresponsive"]]) };
-/** One of this host's routes to the account PC P3 (`shown`; `others` are the rest), on a page whose own check found `page`, or that is no PC's page. `sidebar` and `list`: the word, then its details. `runsOn`: the sidebar may still draw the two with no separator. */
-const routeCases: { name: string; shown: Machine; others?: Machine[]; page?: HostedPage; accountOff?: true; carrierLost?: true; runsOn?: true; sidebar: string[]; list: string[]; map: string; recheck: number; relayLines: number; sshLines: number }[] = [
+/** One of this host's routes to the account PC P3 (`shown`; `others` are the rest), on a page whose own check found `page`, or that is no PC's page. `sidebar` and `list`: the word, then its details. */
+const routeCases: { name: string; shown: Machine; others?: Machine[]; page?: HostedPage; accountOff?: true; carrierLost?: true; sidebar: string[]; list: string[]; map: string; recheck: number; relayLines: number; sshLines: number }[] = [
   { name: "words an account PC its SSH route cannot reach by the account's fact everywhere, the SSH failure a detail of that route",
     shown: sshDown, page: checkedOn, sidebar: ["On", "SSH: could not connect", sshRefused], list: ["On", "SSH: could not connect"], map: "P3, On", recheck: 1, relayLines: 0, sshLines: 0 },
   { name: "words an account PC On while this host's live SSH session to it is up",
     shown: sshUp, page: checkedOn, sidebar: ["On"], list: ["On"], map: "P3, On", recheck: 0, relayLines: 0, sshLines: 1 },
   { name: "words an account PC On while this host's live SSH session to it is up, though the window's relay open of it failed, that failure a detail of the relay route",
-    shown: sshUp, page: failedOpen, runsOn: true, sidebar: ["On", "Relay: could not connect"], list: ["On", "Relay: could not connect"], map: "P3, On", recheck: 0, relayLines: 0, sshLines: 1 },
+    shown: sshUp, page: failedOpen, sidebar: ["On", "Relay: could not connect"], list: ["On", "Relay: could not connect"], map: "P3, On", recheck: 0, relayLines: 0, sshLines: 1 },
   { name: "keeps the window's failed relay open of an account PC once this host's carrier is lost, its last roster's SSH session no live route",
     shown: sshUp, page: failedOpen, carrierLost: true, sidebar: ["Could not reach this machine", openTimedOut], list: ["Could not reach this machine"], map: "P3, Could not reach this machine", recheck: 1, relayLines: 0, sshLines: 1 },
   { name: "words an account PC On through its live relay route while its SSH route is down, drawing the relay line and no SSH line",
@@ -576,7 +576,7 @@ const routeCases: { name: string; shown: Machine; others?: Machine[]; page?: Hos
   { name: "words an account PC Pairing refused on all three while nothing live reaches it",
     shown: relayRefused, sidebar: ["Pairing refused", pairingRecovery], list: ["Pairing refused"], map: "P3, Pairing refused", recheck: 0, relayLines: 0, sshLines: 0 },
 ];
-it.each(routeCases)("$name", async ({ name: _name, shown, others = [], page: hosted, accountOff = false, carrierLost = false, runsOn = false, ...said }) => {
+it.each(routeCases)("$name", async ({ name: _name, shown, others = [], page: hosted, accountOff = false, carrierLost = false, ...said }) => {
   const p3: MyPc = { ...desk, name: "P3", offline: accountOff };
   const checked = hosted && (await hostedPage({ rows: [accountLink({ server_id: id, name: "P3", offline: accountOff })], ...hosted })).checked;
   await view(surfaces([shown], { roster: [here, shown, ...others], directory: [p3], carrierLost }));
@@ -584,7 +584,7 @@ it.each(routeCases)("$name", async ({ name: _name, shown, others = [], page: hos
   const state = page.one(".machine-group .machine-state").textContent!;
   const lines = (kind: string) => page.container.querySelectorAll(`.relay-orbit-edge.is-${kind}`).length;
   expect({
-    sidebar: (runsOn ? state.replace(/^On(?=Relay: )/, "On · ") : state).split(" · "),
+    sidebar: state.split(" · "),
     list: [...page.one(".my-pcs li.devices-row").querySelectorAll(".settings-description")].map((el) => el.textContent),
     map: page.one("[data-orbit-node]").getAttribute("aria-label"),
     recheck: page.container.querySelectorAll(".machine-group .machine-recheck").length,
