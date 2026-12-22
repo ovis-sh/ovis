@@ -29,6 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareVersions } from "../apps/host/services/updates/release-notes.ts";
 import { bunFloor, bunRefusalText, readBunRefusal } from "../packages/protocol/bun-requirement.ts";
+import { HC_UPDATE_FIRST } from "../packages/protocol/hc-version.ts";
 import { latestTag, type UpdateStatus } from "../packages/protocol/update.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
 import { sha256 } from "./release-assets.ts";
@@ -46,8 +47,8 @@ export type Verdict = "INSTALLED" | "TOLD" | "FAILED";
 /** What a failed install comes to: TOLD only where the text ends in the sentence, with at most the command that said it in front. */
 export function verdictOf(error: string): Verdict {
   const refusal = readBunRefusal(error);
-  if (refusal === null) return "FAILED";
-  const sentence = bunRefusalText(refusal);
+  if (refusal === null && !error.endsWith(HC_UPDATE_FIRST)) return "FAILED";
+  const sentence = refusal === null ? HC_UPDATE_FIRST : bunRefusalText(refusal);
   const before = error.slice(0, -sentence.length);
   return error.endsWith(sentence) && (before === "" || /^\S+ --bun run failed: \$ bun scripts\/typecheck\.ts\s+$/.test(before)) ? "TOLD" : "FAILED";
 }
