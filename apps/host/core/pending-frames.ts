@@ -132,15 +132,16 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         if (claim) tasks.started(claim.key, task);
         else if (typeof message.resend_id === "string") tasks.dispatched(message.resend_id, task);
       };
-      let uncertain = false;
-      const afterWriteFailure = (): void => { uncertain = true; };
+      let uncertain = false, anew = false;
+      const afterWriteFailure = (again = false): void => { uncertain = true; anew = again; };
       // the code-owned name of the check behind the refusal being answered, for the log line only
       let refusedCheck: string | undefined;
       const result = (ok: boolean, code?: string, text?: string, accepted?: PendingMessage, draft?: string | null, box?: string | null, typedNow = false, sendingAt?: string) => {
         countRuntime(ok ? "submit_accepted" : "submit_refused");
         if (!ok && code) logSubmitRefused(code, refusedCheck, message.queue_agent !== undefined && isQueueAgent(message.queue_agent) ? message.queue_agent : undefined, message.delivery === "queue" || message.delivery === "hold" ? message.delivery : "now");
         const fault = !ok && code && uncertain ? { code, message: text } : undefined;
-        if ((ok || fault) && claim) {
+        // left in a box that the next try reads before it types (keyed-box.ts): asked again under its key, it is a new try
+        if ((ok || (fault && !anew)) && claim) {
           if (commands.size >= PI_RESUME_LIMIT) {
             // the receipt of a send the PC still works on is the last to make room
             let spare: string | undefined;

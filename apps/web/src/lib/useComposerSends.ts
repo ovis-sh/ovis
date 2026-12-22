@@ -18,12 +18,6 @@ import { currentComposerTarget } from "./liveSessions.ts";
 import { canQueueText, checkQueueEditor, isPlainCodexText } from "../../../../packages/protocol/submit.ts";
 import { timingPaint } from "./deviceTimings.ts";
 
-/**
- * A message left in the box of these goes as a new request when the person sends it again: the PC reads their box before it
- * types, so it refuses while the text is still there, and types once it was cleared. Asked again, it would repeat the refusal.
- */
-const SENT_AGAIN: Readonly<Record<string, boolean>> = { codex: true };
-
 export interface ComposerSendsDeps {
   /** a typed answer whose sending could not be confirmed after its text may have been typed (`answer_typed`): the PC
    * and pane it was sent to */
@@ -211,8 +205,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
         if (!answer.ok) {
-          if (draftKey !== null && command !== undefined && (answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE
-            || answer.code === "pasted_not_sent" && SENT_AGAIN[agent ?? ""])) {
+          if (draftKey !== null && command !== undefined && answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE) {
             composerDrafts.forgetCommand(draftKey, command);
           }
           if (agent === "claude" && answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE && socket?.withheldEnter()) return withheldRefusal(text);

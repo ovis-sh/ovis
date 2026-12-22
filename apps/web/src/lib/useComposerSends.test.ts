@@ -8,10 +8,9 @@ import { inputRowState, readScreen, readScreenLines } from "./inputRow.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { PendingMessageStore, pendingMessages } from "./pendingMessages.ts";
 import { sessionBinding } from "../../../../packages/protocol/live-session.ts";
-import { PASTED_NOT_SENT_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
 import { observePaneSessions } from "./liveSessions.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
+import { composerDrafts } from "./composerDraft.ts";
 import { useComposerSends, type ComposerSendsDeps } from "./useComposerSends.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
 import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, waitingKey } from "./sentWaiting.ts";
@@ -404,25 +403,6 @@ it("records a confirmed send for its original pane after navigation without foll
     expect(currentWaitingSends(key)).toMatchObject([{ text: "from original pane" }]);
     expect(follow).toBe(0);
   } finally { forgetWaitingSends(key); }
-});
-
-it.each([["codex", true], ["pi", false]] as const)("a message left in the box of %s goes as a new request when it is sent again: %p", async (agent, fresh) => {
-  const saved = savedStorage(), pane = `left-in-box-${agent}`, draft = composerDraftKey(paneStorageId("local", pane));
-  const commands: (string | undefined)[] = [];
-  const actions = sends(pane, { ok: true }, [], { agent, submitComposerMessage: (_text, _delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, command) => {
-    commands.push(command);
-    return Promise.resolve({ ok: false, code: "pasted_not_sent", message: PASTED_NOT_SENT_MESSAGE });
-  } });
-  try {
-    composerDrafts.set(draft, "once more", "replace");
-    for (let press = 0; press < 2; press++) {
-      expect(composerDrafts.claim(draft, "once more")).toBe(true);
-      expect(await actions.composerSend("once more")).toContain("Not sent");
-      composerDrafts.end(draft);
-    }
-    expect(commands.map(command => typeof command)).toEqual(["string", "string"]);
-    expect(commands[0] !== commands[1]).toBe(fresh);
-  } finally { composerDrafts.set(draft, "", "replace"); saved.restore(); }
 });
 
 it("a queued follow-up the bridge typed at once waits in the chat and follows it, as a send at once", async () => {

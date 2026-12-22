@@ -13,6 +13,7 @@ import { closeMention, type HarnessTask } from "../agents/common/command-driver.
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
 import { claudePasteDrawn, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { ClaudeRedraw } from "./claude-redraw.ts";
+import { keyedBox } from "./keyed-box.ts";
 import { KeyedPaste, takesKeys } from "./keyed-paste.ts";
 import { PasteWatch } from "./paste-watch.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
@@ -24,6 +25,7 @@ import { capabilities } from "../runtime/capabilities.ts";
 import { admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
+import { boxOnScreen } from "../dialogs/own-box.ts";
 import { agentPickerWaits } from "../dialogs/registry.ts";
 import type { PendingInputs, PendingIdentity } from "../panes/pending-input.ts";
 import { copilotAfterPaste, nativeQueueInput, queueBoxEmpty, queueBoxHolds, queueBoxShows } from "./native-queue.ts";
@@ -96,7 +98,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
     requestId = 0, agentOnly = false, queue: false | "next-turn" | "native" = false,
-    row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
+    row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; /** something was typed; `anew`: it was seen left in a box that the next try reads first, so that one may type again */ uncertain?: (anew?: boolean) => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
     let currentPane: HerdrPane | undefined;
     const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, pane: () => currentPane });
@@ -120,6 +122,8 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     // a message for an agent alone pasted and then refused its Enter (#511): its text may sit in the input line, so it is
     // held for the user and never pasted again automatically
     let stranded = false;
+    // a box that takes it as keys has shown it: before that the box still looks empty, and more may be on its way there
+    let arrived = false;
     // set inside the admission's write: typed so its catch below still reads it
     let watch = null as OpenCodeWatch | null;
     let piReservation: PiReceiptReservation<Client> | null = null;
@@ -261,7 +265,12 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (context.identity.agent === "claude") await freeClaudeBox(writer, paneId, context.working, () => authorizePending(owner, paneId, lease), arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), automatic || queued, undefined, claude)
         .catch((error: unknown) => { throw error instanceof InputDraftError ? new InputDraftError(error.draft, context.identity, error.box, error.message) : error; });
       else if (context.identity.agent === "hermes") context.screen = await freeHermesInput(paneId, context.identity);
-      else await freeAgentInput(paneId, agent, context.identity, identity.requireEmptyCodexEditor ? "queue" : undefined);
+      else if (takesKeys(agent)) {
+        const box = await keyedBox(paneId, agent);
+        if (box === "text") throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
+        // as the writer refuses every write while the box is not there (target-guard.ts)
+        if (box === "covered") throw withCheck(new HerdrError("agent_blocked", boxOnScreen(agent)!.refusal), "own-box-not-shown");
+      } else await freeAgentInput(paneId, agent, context.identity, identity.requireEmptyCodexEditor ? "queue" : undefined);
       const input = native || (automatic && (agent === "grok" || agent === "agy" || agent === "opencode" || agent === "copilot" || agent === "gemini"))
         ? nativeQueueInput(agent, context, options.openCodeStateDir) : null;
       const firstAgy = identity.agySelection?.startsWith("unwritten:agy:");
@@ -418,7 +427,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       };
       const keyed = takesKeys(agent) ? new KeyedPaste(async () => {
         const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: QUEUE_BOX_MS }).then((read) => read.text, () => null);
-        return screen === null ? "unread" : queueBoxShows(agent, screen, closeMention(sent));
+        const shows = screen === null ? "unread" : queueBoxShows(agent, screen, closeMention(sent));
+        arrived ||= shows === "ours" || shows === "more";
+        return shows;
       }, () => allowed() && inputLedger.inputMark(paneId) === typedBefore) : undefined;
       if (keyed && !await keyed.shown(closeMention(sent).length)) {
         authorizePending(owner, paneId, lease);
@@ -663,7 +674,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       });
     } catch (error) {
       watch?.cancel();
-      if (wrote) row.uncertain?.();
+      if (wrote) row.uncertain?.(stranded && arrived);
       if (stranded) return { ok: false, code: "pasted_not_sent", message: PASTED_NOT_SENT_MESSAGE };
       const fault = error instanceof HerdrError && error.code === "submit_changed" ? pendingFault(error, options.herdrFailure)
         : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again.", ...(error instanceof HerdrError && error.check !== undefined && { check: error.check }) } : pendingFault(error, options.herdrFailure);

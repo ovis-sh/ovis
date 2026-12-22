@@ -252,6 +252,9 @@ const inkOf = (text: string): string => text.normalize("NFC").replace(/[\s\p{Cc}
 export const queueBoxEmpty = (agent: string | null, screen: string): boolean =>
   queueBoxes(agent, screen, QUEUE_BOXES).some(({ rows }) => inkOf(rows.join("")) === "");
 
+/** Whether the box shows the hint its agent draws in an empty one, and nothing else. */
+export const boxShowsHint = (agent: string | null, screen: string): boolean => queueBoxes(agent, screen)[0]?.rows.length === 0;
+
 /**
  * Whether the box holds `sent`, our paste, and nothing else. Of a box taller than its room only the last rows show: a
  * change above them is not seen, one at its end is.

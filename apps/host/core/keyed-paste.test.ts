@@ -9,6 +9,7 @@ import { holdingCore } from "./holding-core.fake.ts";
 import { type BoxLook, KEYED_POLL_MS, KeyedPaste, LEAVE_MS, SHOW_MAX_MS } from "./keyed-paste.ts";
 import { queueBoxHolds, queueBoxShows } from "./native-queue.ts";
 import { attachedFacts, attachedQueue } from "./pending.fake.ts";
+import { HINT, WindowsCodex } from "./windows-codex.fake.ts";
 
 afterEach(() => mock.restore());
 
@@ -127,42 +128,6 @@ describe("the waits around its Enter", () => {
   });
 });
 
-const HINT = "Ask Codex to do anything";
-/**
- * A Codex on Windows, by the times of its own code: a character each `keyMs`, drawn 60 ms after the last one; an Enter
- * less than 120 ms after the last one, or before it, is a line of the text.
- */
-class WindowsCodex {
-  text = "";
-  sent: string[] = [];
-  keys: string[] = [];
-  swallows = false;
-  /** drawn in place of the box */
-  over: string | null = null;
-  /** drawn after our text */
-  typed = "";
-  private lastKeyAt = 0;
-  constructor(private readonly keyMs: number, private readonly now: () => number) {}
-  paste(text: string): void {
-    this.text += text;
-    this.lastKeyAt = this.now() + text.length * this.keyMs;
-  }
-  key(name: string): void {
-    this.keys.push(name);
-    if (this.now() < this.lastKeyAt + 120) {
-      this.text += "\n";
-      this.lastKeyAt = Math.max(this.lastKeyAt, this.now());
-    } else if (!this.swallows) {
-      this.sent.push(this.text);
-      this.text = "";
-    }
-  }
-  screen(): string {
-    const drawn = this.text !== "" && this.now() >= this.lastKeyAt + 60 ? this.text + this.typed : "";
-    return this.over ?? `• ok\n\n\n› ${(drawn || HINT).replaceAll("\n", "\n  ")}\n\n  gpt-6.1 default · C:\\work\n  ${drawn ? "" : "← for agents · ? for shortcuts   "}⚠ 2 warnings · f2 to view`;
-  }
-}
-
 describe("a message to Codex on Windows", () => {
   const LONG = "one message of some length ".repeat(8).trim();
   /** `speed`: how much faster the clock of the waits runs, for the ones that go to their end. */
@@ -181,8 +146,7 @@ describe("a message to Codex on Windows", () => {
         reads.limited++;
         if (reads.fail) throw new herdr.HerdrError("timeout", "herdr pane.read timed out");
       }
-      // Codex draws its hint and its status line dim, which tells them from a draft
-      const text = options.format === "ansi" ? codex.screen().replace(/Ask Codex to do anything|gpt-6\.1 default.*/g, "\u001b[2m$&\u001b[22m") : codex.screen();
+      const text = options.format === "ansi" ? codex.view() : codex.screen();
       hooks.read?.();
       return { text } as Awaited<ReturnType<typeof herdr.paneRead>>;
     });
@@ -316,8 +280,8 @@ describe("a message to Codex on Windows", () => {
     expect(rig.codex.keys).toEqual(["Enter"]);
   });
 
-  it("whose connection closed before it failed is not typed a second time either", async () => {
-    using rig = setup({ speed: 60 });
+  it("whose connection closed before it failed is not typed a second time while its text is there", async () => {
+    using rig = setup({ speed: 8 });
     rig.codex.typed = " and a word somebody typed in Codex itself";
     const browser = ["device", crypto.randomUUID()] as const, command_key = crypto.randomUUID();
     const first = rig.connect(...browser);
@@ -325,21 +289,88 @@ describe("a message to Codex on Windows", () => {
     await rig.pasted;
     rig.disconnect(first);
     expect(await running).toMatchObject({ ok: false, code: "pasted_not_sent" });
-    expect(await rig.send(LONG, "immediate", { page: rig.connect(...browser), id: 2, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
+    expect(await rig.send(LONG, "immediate", { page: rig.connect(...browser), id: 2, command_key })).toMatchObject({ ok: false, code: "input_draft" });
     expect(rig.codex.text).toBe(LONG);
     expect(rig.codex.keys).toEqual([]);
   });
 
-  it("left in the box is not typed again while it is there, and goes when it is sent again after the box was cleared", async () => {
-    using rig = setup({ speed: 8 });
-    rig.codex.swallows = true;
-    expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: false, code: "pasted_not_sent" });
-    expect(await rig.send(LONG, "immediate", { id: 2 })).toMatchObject({ ok: false, code: "input_draft" });
+  it("that Codex still took in when the wait ended gets the same answer again, as its box looks empty until then", async () => {
+    using rig = setup({ speed: 60, keyMs: 4 });
+    const page = rig.connect("device", crypto.randomUUID()), command_key = crypto.randomUUID();
+    for (const id of [1, 2]) expect(await rig.send(LONG, "immediate", { page, id, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
+    expect(rig.codex.screen()).toContain(HINT);
     expect(rig.codex.text).toBe(LONG);
-    rig.codex.text = "";
-    rig.codex.swallows = false;
-    expect(await rig.send(LONG, "immediate", { id: 3 })).toMatchObject({ ok: true });
-    expect(rig.codex.sent).toEqual([LONG]);
+    expect(rig.codex.keys).toEqual([]);
+  });
+
+  /** Send pressed again on the same draft: the page keeps the key of its request */
+  describe("sent again with the same key after it was left in the box", () => {
+    const leftThere = async (rig: ReturnType<typeof setup>, text: string) => {
+      const page = rig.connect("device", crypto.randomUUID()), command_key = crypto.randomUUID();
+      rig.codex.swallows = true;
+      expect(await rig.send(text, "immediate", { page, id: 1, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
+      rig.codex.swallows = false;
+      return (id: number) => rig.send(text, "immediate", { page, id, command_key });
+    };
+
+    it.each([
+      ["as it was", LONG, () => {}],
+      ["with the view scrolled up", LONG, (codex: WindowsCodex) => { codex.scrolled = "an earlier answer\nof some rows"; }],
+      ["without colours", LONG, (codex: WindowsCodex) => { codex.plain = true; }],
+      ["as a shell command", "!dir", () => {}],
+    ] as const)("is refused while it is still there (%s), and goes once after the box was cleared", async (_, text, look) => {
+      using rig = setup({ speed: 8 });
+      const again = await leftThere(rig, text);
+      look(rig.codex);
+      for (const id of [2, 3]) expect(await again(id)).toMatchObject({ ok: false, code: "input_draft" });
+      expect(rig.codex.text).toBe(text);
+      expect(rig.codex.keys).toEqual(["Enter"]);
+      rig.codex.text = "";
+      expect(await again(4)).toMatchObject({ ok: true });
+      expect(await again(5)).toMatchObject({ ok: true, replayed: true });
+      expect(rig.codex.sent).toEqual([text]);
+    });
+  });
+
+  describe("before it is typed", () => {
+    it.each([["a line", "a draft of the person's"], ["a shell command", "!dir"], ["a shell mark alone", "!"]])("is refused as over a draft when the box holds %s", async (_, draft) => {
+      for (const delivery of ["immediate", "queue"] as const) {
+        using rig = setup({ speed: 8 });
+        rig.codex.text = draft;
+        expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false, code: "input_draft" });
+        expect(rig.codex.text).toBe(draft);
+        expect(rig.codex.keys).toEqual([]);
+        mock.restore();
+      }
+    });
+
+    it("is refused while something else has the box's place, as on any write to Codex here", async () => {
+      using rig = setup({ speed: 8 });
+      rig.codex.over = "\n~\n~\n\"/c/work/.tmpLlsj99.md\" 0 lines, 0 bytes";
+      expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: false, code: "agent_blocked" });
+      expect(rig.codex.text).toBe("");
+    });
+
+    it.each([
+      ["the view is scrolled up", (codex: WindowsCodex) => { codex.scrolled = "an earlier answer\nof some rows"; }],
+      ["Codex draws no colours", (codex: WindowsCodex) => { codex.plain = true; }],
+      ["Codex words its hint otherwise, dim as always", (codex: WindowsCodex) => { codex.hint = "Explain this codebase"; }],
+      ["Codex asks for a side question", (codex: WindowsCodex) => { codex.hint = "Ask a follow-up question"; }],
+    ])("goes into an empty box also when %s", async (_, look) => {
+      using rig = setup();
+      look(rig.codex);
+      expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: true });
+      expect(rig.codex.sent).toEqual([LONG]);
+    });
+
+    it("waits for the box of a Codex that has just started", async () => {
+      using rig = setup();
+      rig.codex.over = "  >_ OpenAI Codex (v0.179.0)";
+      let looks = 0;
+      rig.hooks.read = () => { if (++looks === 4) rig.codex.over = null; };
+      expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: true });
+      expect(rig.codex.sent).toEqual([LONG]);
+    });
   });
 
   // what submitText does with a command before it types (composer.ts), sent at once here
