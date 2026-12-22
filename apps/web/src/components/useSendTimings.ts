@@ -1,17 +1,24 @@
 import { useLayoutEffect, useRef } from "react";
+import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { paneCovered } from "../lib/panePresentation.ts";
-import { settleWaitingSends, type WaitingPage } from "../lib/sentWaiting.ts";
+import { pendingMessages, type PendingMessageView } from "../lib/pendingMessages.ts";
+import { settleWaitingSends, shownRow, type WaitingPage } from "../lib/sentWaiting.ts";
 import type { ChatViewScope } from "./chatViewScope.ts";
 
 /** Times each send this browser made until its message is on the screen, as a waiting bubble or as its turn. */
 export function useSendTimings({
-  active, away, connected, covered, scroller, sentWaiting, settledSends, state, timelineRows, turnsRead, visible,
+  active, away, connected, covered, machineId, paneId, pendingRows, scroller, sentWaiting, settledSends, state, timelineRows, turnsRead, visible,
   waitKey
-}: Pick<ChatViewScope, "active" | "away" | "connected" | "covered" | "scroller" | "sentWaiting" | "settledSends" | "state" | "timelineRows" | "turnsRead" | "visible" | "waitKey">): void {
+}: { pendingRows: readonly PendingMessageView[] } & Pick<ChatViewScope, "active" | "away" | "connected" | "covered" | "machineId" | "paneId" | "scroller" | "sentWaiting" | "settledSends" | "state" | "timelineRows" | "turnsRead" | "visible" | "waitKey">): void {
   const immutablePage = useRef<WaitingPage | null>(null);
   useLayoutEffect(() => {
     settledSends.current = settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource, immutablePage);
   }, [sentWaiting, state.conversationSource, state.turns, turnsRead, waitKey]);
+  // one at a time: the next goes as the rows change
+  useLayoutEffect(() => {
+    const id = turnsRead ? shownRow(waitKey, pendingRows, state.turns, state.conversationSource) : undefined;
+    if (id !== undefined) pendingMessages.removeCopy(paneStorageId(machineId, paneId), id);
+  }, [machineId, paneId, pendingRows, sentWaiting, state.conversationSource, state.turns, turnsRead, waitKey]);
   useLayoutEffect(() => {
     const settled = settledSends.current;
     if (!active || !visible || covered || !connected || away || state.source !== "conversation") return;

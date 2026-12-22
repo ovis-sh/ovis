@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { act, createElement, type ComponentProps } from "react";
+import { act, createElement, useSyncExternalStore, type ComponentProps } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
+import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { paneLifetimes } from "../lib/paneLifetime.ts";
+import { pendingMessages } from "../lib/pendingMessages.ts";
 import { currentWaitingSends, forgetWaitingSends, WAITING_STUCK_MS, rememberWaitingSend, waitingKey } from "../lib/sentWaiting.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ChatView } from "./ChatView.tsx";
@@ -77,6 +80,44 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
     expect(currentWaitingSends(key)).toEqual([]);
     expect(page.container.querySelectorAll(".chat-sent-waiting-list")).toHaveLength(0);
   } finally { act(() => { forgetWaitingSends(key); }); }
+});
+
+/** ChatView with its pane's rows, as PaneTerminal gives them to it, once its conversation is read. */
+async function chatWithRows(paneId: string): Promise<void> {
+  const applied = Promise.withResolvers<void>(), owner = paneStorageId("local", paneId);
+  const WithRows = () => createElement(ChatView, {
+    paneId, refreshKey: 0, connected: true, ended: false, agent: "claude", agentStatus: "idle", onMetadata: () => { applied.resolve(); },
+    pendingRows: useSyncExternalStore(pendingMessages.subscribe, () => pendingMessages.read(owner)),
+  });
+  await page.render(createElement(SettingsProvider, null, createElement(WithRows)));
+  await act(async () => { await within(applied.promise, 5_000, "the conversation read"); });
+}
+const LONG = ["please deploy the fix to the staging machine", "then tell me which of the checks were slow"] as const;
+
+test("messages whose connection ends after the chat showed them leave no \"Not confirmed\" row", async () => {
+  const paneId = "rows-after-turns", owner = paneStorageId("local", paneId), went = Date.now() - 5_000;
+  answer = { source: "claude-transcript", activity: "idle", turns: LONG.map((text, at) => ({ role: "user", ts: new Date(went + 400 + at).toISOString(), parts: [{ kind: "text", text }] })) };
+  const stamp = new Date(went).toISOString();
+  pendingMessages.publish(owner, LONG.map((text, at) => ({ id: `went-${at}`, request_id: at, text, state: "sending", created_at: stamp, sending_at: stamp })), [], "first");
+  try {
+    await chatWithRows(paneId);
+    expect(pendingMessages.read(owner)).toMatchObject([{ state: "sending" }, { state: "sending" }]);
+    act(() => { pendingMessages.suspend(owner, "first"); });
+    expect(pendingMessages.read(owner)).toEqual([]);
+  } finally { act(() => { for (const { id } of pendingMessages.read(owner)) pendingMessages.removeCopy(owner, id); }); }
+});
+
+test("a chat of a pane without rows reads their storage once and tells nobody", async () => {
+  const paneId = "no-rows", stored = spyOn(paneLifetimes.paneStorage, "getItem"), told = { times: 0 };
+  const off = pendingMessages.subscribe(() => { told.times++; });
+  answer = { source: "claude-transcript", activity: "idle", turns: [{ role: "user", ts: new Date().toISOString(), parts: [{ kind: "text", text: LONG[0] }] }] };
+  try {
+    await chatWithRows(paneId);
+    // each of these settles the chat again
+    for (let send = 0; send < 3; send++) act(() => { rememberWaitingSend(waitingKey("local", paneId), `${LONG[1]} ${send}`); });
+    expect(stored.mock.calls.filter(([key]) => key === `ovis:pending:${paneStorageId("local", paneId)}`)).toHaveLength(1);
+    expect(told.times).toBe(0);
+  } finally { off(); stored.mockRestore(); act(() => { forgetWaitingSends(waitingKey("local", paneId)); }); }
 });
 
 const backgroundLine = "Waiting for background tasks…";
