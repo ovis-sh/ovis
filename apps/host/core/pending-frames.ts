@@ -133,16 +133,15 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         if (claim) tasks.started(claim.key, task);
         else if (typeof message.resend_id === "string") tasks.dispatched(message.resend_id, task);
       };
-      let uncertain = false, anew = false;
-      const afterWriteFailure = (again = false): void => { uncertain = true; anew = again; };
+      let uncertain = false;
+      const afterWriteFailure = (): void => { uncertain = true; };
       // the code-owned name of the check behind the refusal being answered, for the log line only
       let refusedCheck: string | undefined;
       const result = (ok: boolean, code?: string, text?: string, accepted?: PendingMessage, draft?: string | null, box?: string | null, typedNow = false, sendingAt?: string) => {
         countRuntime(ok ? "submit_accepted" : "submit_refused");
         if (!ok && code) logSubmitRefused(code, refusedCheck, message.queue_agent !== undefined && isQueueAgent(message.queue_agent) ? message.queue_agent : undefined, message.delivery === "queue" || message.delivery === "hold" ? message.delivery : "now");
         const fault = !ok && code && uncertain ? { code, message: text } : undefined;
-        // left in a box that the next try reads before it types (keyed-box.ts): asked again under its key, it is a new try
-        if ((ok || (fault && !anew)) && claim) {
+        if ((ok || fault) && claim) {
           if (commands.size >= PI_RESUME_LIMIT) {
             // the receipt of a send the PC still works on is the last to make room
             let spare: string | undefined;
@@ -564,7 +563,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               return;
             }
             // A Codex that takes its text as keys (keyed-paste.ts); one on the server Ovis started for it takes the text there
-            if (takesKeys(current.identity.agent) && current.identity.codexSelection === undefined
+            if (takesKeys(current.identity.agent, current.processes) && current.identity.codexSelection === undefined
               && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && !message.send_anyway) {
               authorizeSocket(client);
               // an older app's bare /resume, as submitText and the queue above answer it: nothing is typed

@@ -26,7 +26,7 @@ const unsent = (): HerdrError => new HerdrError("pasted_not_sent", PASTED_NOT_SE
 export async function keyedLine(paneId: string, line: string) {
   if (!hostTakesKeys() || !line.trim()) return undefined;
   const agent = await paneAgentOf(paneId).catch(() => null);
-  if (!takesKeys(agent)) return undefined;
+  if (!takesKeys(agent, undefined)) return undefined;
   const read = () => paneRead({ paneId, source: "detection", format: "text", timeoutMs: BOX_READ_MS }).then(({ text }) => text, () => null);
   const before = await read();
   if (before === null || !boxOnScreen(agent)?.shown(before)) return undefined;
