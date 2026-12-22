@@ -8,16 +8,13 @@ import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
 import { sameBoundSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
-import { agentOf, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, targetRefusals } from "../core/index.ts";
+import { agentInFront, agentOf, type AgentRun, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, targetRefusals } from "../core/index.ts";
 import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
 import { parseAgyTrust } from "../dialogs/agy.ts";
 import { paneRead } from "../herdr/client.ts";
-import { agentProcessInFront, processesInFront } from "../panes/agent-process.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
-import { processStartIdentity, processStartUpperBound } from "../platform/process-start.ts";
-import { windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
@@ -75,19 +72,6 @@ export interface WorkerClock { now(): number; sleep(ms: number): Promise<void> }
 /** The gap between two looks of openWorker's bounded loop. */
 const pause = (ms: number) => Bun.sleep(ms);
 const HOST_CLOCK: WorkerClock = { now: () => Date.now(), sleep: pause };
-
-/** One run of an agent: its pid, what tells it from a later process with that pid, and a time it had begun by. */
-interface AgentRun { readonly pid: number; readonly start: number | null; readonly begunBy: number | null }
-
-/** The agent's process in front of the pane. `null`: only other programs are there. `undefined`: the read says nothing. */
-export async function agentInFront(paneId: string, agent: TaskAgent, pid?: number, platform = process.platform, table = windowsProcessTable): Promise<AgentRun | null | undefined> {
-  const info = await processesInFront(paneId, agent, platform, table);
-  if (!info) return undefined;
-  const front = agentProcessInFront(info, agent, pid);
-  if (!front) return null;
-  const started = windowsProcessStarted(front.pid);
-  return { pid: front.pid, start: started ?? processStartIdentity(front.pid), begunBy: started ?? processStartUpperBound(front.pid) };
-}
 
 /**
  * A task's wait for a person: what for, since when, and the agent that ran then. No `reason`: the person did their part,
