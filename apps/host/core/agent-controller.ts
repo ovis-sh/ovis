@@ -239,13 +239,16 @@ export class AgentController {
     };
   }
 
-  /** The SDK's interrupt is the same Ctrl+C a person sends through the terminal key lane. */
+  /**
+   * The SDK's interrupt is the same Ctrl+C a person sends through the terminal key lane. It goes at once: herdr-core holds
+   * a key sent by name until nobody has typed for 3 s, and this one would then stop a later turn or clear a draft.
+   */
   interrupt(paneId: string, input: PaneInput) {
-    return this.send(paneId, { keys: ["ctrl+c"] }, input);
+    return this.send(paneId, { keys: ["ctrl+c"] }, input, capabilities().attach === "hc");
   }
 
   /** Raw terminal input from the HTTP API. Composer sends use delivery() with their own lease and receipts. */
-  send(paneId: string, action: { text: string } | { keys: string[] }, input: PaneInput): Promise<void | "rewind_dialog_open"> {
+  send(paneId: string, action: { text: string } | { keys: string[] }, input: PaneInput, direct = false): Promise<void | "rewind_dialog_open"> {
     const serialize = input.serialize ?? (<T>(_pane: string, task: () => Promise<T>) => task());
     const current = this.sessions.captureLifetime();
     const writer = ovisWriter("http");
@@ -270,7 +273,7 @@ export class AgentController {
         if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was sent");
         if ("keys" in action) {
           if (action.keys.length) input.personTyped?.(paneId);
-          await inputController.sendKeys(writer, paneId, action.keys, { guard: current });
+          await inputController.sendKeys(writer, paneId, action.keys, { guard: current, direct });
         } else {
           if (text) input.personTyped?.(paneId);
           await inputController.sendText(writer, paneId, text, { guard: current });

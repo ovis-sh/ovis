@@ -9,6 +9,7 @@ import * as launcher from "../panes/agent-launch.ts";
 import * as served from "../runtime/capabilities.ts";
 import { launchedAgents } from "../panes/launched-agents.ts";
 import { AgentController } from "./agent-controller.ts";
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { SessionManager } from "./session-manager.ts";
 
 it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("only sets up the host's Codex home on launches without a pane-specific home", async () => {
@@ -97,6 +98,24 @@ it("sends an interrupt in the pane lane and drops one that outlives its runtime"
     expect(keys).toHaveBeenCalledTimes(1);
   } finally {
     keys.mockRestore();
+  }
+});
+
+// hc holds a key sent by name until nobody has typed for 3 s: the turn it was to stop can be over by then
+it.each(["kitty", "kittyEvents", "legacy"] as const)("presses an interrupt at once on herdr-core, a longer list of keys by name (%s)", async (mode) => {
+  const agents = new AgentController({}, new SessionManager(() => "one"));
+  const root = mkdtempSync(join(tmpdir(), "ovis-interrupt-"));
+  try {
+    const pressed: string[] = [];
+    let turn = "the turn";
+    using _core = holdingCore(join(root, "core"), { paint: PAINTS[mode], held: () => { turn = "the next turn"; }, reached: (key) => { pressed.push(`${key} in ${turn}`); } });
+    await agents.interrupt("p", {});
+    expect(pressed).toEqual([`${JSON.stringify(mode === "legacy" ? "\u0003" : "\u001b[99;5u")} in the turn`]);
+    // written as one, Esc and the key after it could read as Alt and that key
+    await agents.send("p", { keys: ["esc", "down"] }, {});
+    expect(pressed.slice(1)).toEqual(["esc down by name in the next turn"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
