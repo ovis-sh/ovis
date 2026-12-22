@@ -37,7 +37,7 @@ it.skipIf(process.platform !== "linux")("stamps a running process, and not one t
     const { value } = await child.stdout.getReader().read();
     const zombie = Number(new TextDecoder().decode(value));
     await until(`/proc/${child.pid}/comm`, "sleep");
-    child.stdin.write("\n");
+    await child.stdin.write("\n");
     await child.stdin.flush();
     await until(`/proc/${zombie}/stat`, ") Z ");
     expect(processStartIdentity(zombie)).toBeNumber();
