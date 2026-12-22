@@ -9,12 +9,14 @@ import { AccountService } from "../../../../packages/account/service.ts";
 import type { DirectoryPc } from "../../../../packages/account/service-wire.ts";
 import type { RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
 import { indexedAccountStore, type AccountSession } from "../../../../packages/account/store.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { accountLists, useAccountDevices, type AccountLists } from "../lib/account/accountLists.ts";
 import { fakeIndexedDB } from "../lib/indexedDB.fake.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { AccountManageLists } from "./AccountManage.tsx";
+import { UnconfirmedPcNotices } from "./UnconfirmedPcNotices.tsx";
 
 const signIn = (account: string): AccountSession => ({ service: "https://account.test", account, provider: "github",
   access_token: `a-${account}`, refresh_token: `r-${account}`, expires_at: Date.now() + 3_600_000, sign_in_id: `s-${account}` });
@@ -77,7 +79,20 @@ const until = async (holds: () => boolean): Promise<void> => {
   expect(holds()).toBe(true);
 };
 const failed = (...lists: (keyof AccountLists)[]): Promise<void> => until(() => lists.every((list) => accountLists()[list].get()?.error !== undefined));
+const change = () => act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
 const names = (list: string): string[] => [...document.querySelectorAll(`[data-testid="${list}"] .account-manage-name`)].map((row) => row.firstChild?.textContent ?? "");
+const cards = (): number => document.querySelectorAll("[data-unconfirmed-pc]").length;
+
+it("lists a waiting PC on its card and in Manage account alike while a read fails", async () => {
+  await page.render(<SettingsProvider><UnconfirmedPcNotices /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  const shown = () => ({ cards: cards(), manage: names("account-pcs") });
+  await until(() => shown().cards + shown().manage.length === 3);
+  expect(shown()).toEqual({ cards: 1, manage: ["desk", "lap"] });
+  fails = true;
+  await change();
+  await failed("pcs", "waiting");
+  expect(shown()).toEqual({ cards: 1, manage: ["desk", "lap"] });
+});
 
 it("knows the account's devices on the PC's own list and in Manage account alike while a read fails", async () => {
   let panel: ReturnType<typeof useAccountDevices> | undefined;
@@ -109,3 +124,22 @@ it("settles only once the read of the account's devices under way has landed, wi
   expect({ rows: panel!.devices?.rows.map(({ label }) => label), asks: asks.devices }).toEqual({ rows: ["phone"], asks: 1 });
 });
 
+it("never lists another account's PCs under the account Manage account was opened for", async () => {
+  await page.render(<SettingsProvider><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  await until(() => names("account-pcs").length === 2);
+  // another tab signed in to another account
+  await act(async () => { await indexedAccountStore.set("session", signIn("other")); });
+  await change();
+  await until(() => accountLists().pcs.get()?.session?.account === "other");
+  expect(names("account-pcs")).toEqual([]);
+});
+
+it("asks the service once for a change two places hear at once", async () => {
+  await page.render(<SettingsProvider><UnconfirmedPcNotices /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  await until(() => cards() + names("account-pcs").length === 3);
+  asks = { pcs: 0, waiting: 0, devices: 0 };
+  await change();
+  const { pcs, waiting } = accountLists();
+  await act(async () => { await Promise.all([pcs, waiting].map((list) => list.readAfter(Number.POSITIVE_INFINITY))); });
+  expect(asks).toEqual({ pcs: 1, waiting: 1, devices: 0 });
+});

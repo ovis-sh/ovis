@@ -55,7 +55,7 @@ const noList = { get: () => null, watch: () => () => {} };
 /** A list as last read, for `account` alone where one is named; null before a read ended, and without a list. It reads nothing itself. */
 export function useAccountList<T>(list: AccountList<T> | null, account?: string): AccountRead<T> | null {
   const { watch, get } = list ?? noList;
-  return readOf(useSyncExternalStore<AccountRead<T> | null>(watch, get), account);
+  return readOf(useSyncExternalStore<AccountRead<T> | null>(watch, get, () => null), account);
 }
 
 /** How old the account's devices are when a window that came back reads them again. */

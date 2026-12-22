@@ -1,10 +1,11 @@
 import { Monitor, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ACCOUNT_OS_NAMES, accountLabel, placeName, type AccountAsker } from "../../../../packages/protocol/account-asker.ts";
+import { accountLists, useAccountList } from "../lib/account/accountLists.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { closePcNotice, pcNoticeClosed, unconfirmedPcNoticeKey } from "../lib/account/newPcNotice.ts";
 import { ACCOUNT_SIGN_OUT_EVENT, indexedAccountService, type AccountService } from "../../../../packages/account/service.ts";
-import { AccountServiceError, SignedOutError, type DirectoryPc } from "../../../../packages/account/service-wire.ts";
+import { AccountServiceError, type DirectoryPc } from "../../../../packages/account/service-wire.ts";
 import type { AccountProvider, AccountSession } from "../../../../packages/account/store.ts";
 import { useT } from "../lib/i18n.ts";
 import { useResolvedLanguage } from "../lib/settingsSelectors.ts";
@@ -28,7 +29,6 @@ const PENDING_ADD = "ovis:confirm-pc";
 
 /** the add pressed before a Sign in again: that PC, and the listing its card showed when the service gave one (account#67) */
 type PendingAdd = { readonly server_id: string; readonly listing_id?: string };
-type Listing = { readonly session: AccountSession; readonly pcs: readonly DirectoryPc[]; readonly pending: PendingAdd | null };
 
 function takePendingAdd(account: string): PendingAdd | null {
   try {
@@ -83,7 +83,14 @@ export function UnconfirmedPcNotices({ service = indexedAccountService, enabled 
   readonly now?: () => number;
   readonly onSignInAgain?: ((provider: AccountProvider) => void) | undefined;
 }) {
-  const [listing, setListing] = useState<Listing | null>(null);
+  const waiting = accountLists(service).waiting;
+  const read = useAccountList(enabled ? waiting : null);
+  const session = read?.session;
+  // a device code's sign-in cannot admit, and it is no one's to remove a PC with: nothing is offered to it
+  const pcs = read?.value ?? null;
+  const account = pcs === null ? undefined : session?.account;
+  const [pending, setPending] = useState<PendingAdd | null>(null);
+  useEffect(() => { setPending(account === undefined ? null : takePendingAdd(account)); }, [account]);
   // the PCs added here: their cards are done
   const [told, setTold] = useState<ReadonlySet<string>>(new Set());
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
@@ -92,48 +99,27 @@ export function UnconfirmedPcNotices({ service = indexedAccountService, enabled 
   // (kept here too, so a browser that keeps nothing still closes it for this page)
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (!enabled) { setListing(null); return; }
-    let version = 0;
-    const read = async (): Promise<void> => {
-      const mine = ++version;
-      try {
-        const session = await service.session();
-        if (mine !== version) return;
-        if (session === undefined) { setListing(null); return; }
-        const directory = service.forSignIn(session);
-        const [own, pcs] = await Promise.all([directory.ownSignIn(), directory.listUnconfirmedPcs()]);
-        if (mine !== version) return;
-        // a device code's sign-in cannot admit, and it is no one's to remove a PC with: nothing is offered to it
-        setListing((prior) => own ? { session, pcs, pending: prior?.session.account === session.account ? prior.pending : takePendingAdd(session.account) } : null);
-      } catch (error) {
-        if (mine !== version) return;
-        if (error instanceof SignedOutError) setListing(null);
-        else if (error instanceof Error) console.warn("Ovis: the account's unconfirmed PCs could not be read", error.name);
-        else throw error;
-      }
-    };
-    const visibleRead = (): void => { if (document.visibilityState === "visible") void read(); };
-    const signInChanged = (): void => { setListing(null); setTold(new Set()); void read(); };
-    void read();
+    if (!enabled) return;
+    const visibleRead = (): void => { if (document.visibilityState === "visible") void waiting.read(); };
+    const signInChanged = (): void => { waiting.signedOut(); setTold(new Set()); void waiting.read(); };
+    void waiting.read();
     document.addEventListener("visibilitychange", visibleRead);
     window.addEventListener("focus", visibleRead);
     window.addEventListener(ACCOUNT_SIGN_OUT_EVENT, signInChanged);
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, visibleRead);
     return () => {
-      version++;
       document.removeEventListener("visibilitychange", visibleRead);
       window.removeEventListener("focus", visibleRead);
       window.removeEventListener(ACCOUNT_SIGN_OUT_EVENT, signInChanged);
       window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, visibleRead);
     };
-  }, [service, enabled]);
+  }, [waiting, enabled]);
 
-  if (listing === null) return null;
-  const { session } = listing;
+  if (session === undefined || pcs === null) return null;
   return (
     <>
-      {listing.pcs.filter((pc) => !told.has(pc.server_id) && !removed.has(pc.server_id) && !closed.has(unconfirmedPcNoticeKey(session.account, pc)) && !pcNoticeClosed(unconfirmedPcNoticeKey(session.account, pc))).map((pc) => (
-        <UnconfirmedPcNotice key={`${session.account}:${pc.server_id}:${pc.listing_id ?? pc.added_at}`} pc={pc} session={session} service={service} now={now} retry={pendingFor(listing.pending, pc)}
+      {pcs.filter((pc) => !told.has(pc.server_id) && !removed.has(pc.server_id) && !closed.has(unconfirmedPcNoticeKey(session.account, pc)) && !pcNoticeClosed(unconfirmedPcNoticeKey(session.account, pc))).map((pc) => (
+        <UnconfirmedPcNotice key={`${session.account}:${pc.server_id}:${pc.listing_id ?? pc.added_at}`} pc={pc} session={session} service={service} now={now} retry={pendingFor(pending, pc)}
           {...(onSignInAgain ? { onSignInAgain } : {})}
           onConfirmed={() => setTold((prior) => new Set([...prior, pc.server_id]))}
           onClose={() => { const key = unconfirmedPcNoticeKey(session.account, pc); closePcNotice(key); setClosed((prior) => new Set([...prior, key])); }}
