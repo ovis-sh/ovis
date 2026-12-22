@@ -303,7 +303,7 @@ const bindingOf = (stateDir: string) => JSON.parse(readFileSync(join(stateDir, "
  * The PC stopped, and started again from a copy of its state folder. `legacy`: its binding names no listing, as every
  * binding made before 0.5.10. `receipt`: the completion receipt of its bind was never taken.
  */
-async function restartedFrom(f: Pc, options: { legacy?: boolean; receipt?: boolean; pull?: boolean; fetch?: (request: Request) => Promise<Response>; edit?: (state: { clears: Record<string, unknown>[] }) => void } = {}) {
+async function restartedFrom(f: Pc, options: { legacy?: boolean; receipt?: boolean; pull?: boolean; loseList?: true; fetch?: (request: Request) => Promise<Response>; edit?: (state: { clears: Record<string, unknown>[] }) => void } = {}) {
   await f.app.stop();
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-upgrade-listing-"));
   cpSync(f.stateDir, stateDir, { recursive: true });
@@ -313,6 +313,7 @@ async function restartedFrom(f: Pc, options: { legacy?: boolean; receipt?: boole
   if (options.legacy) writeFileSync(path, JSON.stringify({ ...state, binding }));
   if (options.edit) { options.edit(state); writeFileSync(path, JSON.stringify(state)); }
   if (options.receipt) writeFileSync(join(stateDir, "account-completion.json"), JSON.stringify({ account: binding.account, listing_id: listing }));
+  if (options.loseList) rmSync(join(stateDir, "devices.json"));
   const app = createServer({ stateDir, port: 0, hostname: "127.0.0.1", token: "", tailscaleOwner: null, registerBridge: false, sidecar: false,
     accountOpensAll: true, accountService: { url: "https://account.test", fetch: options.fetch ?? f.account.fetch } });
   const closes: (() => void)[] = [];
@@ -1515,4 +1516,20 @@ test("lost list: adding the PC to the account at the PC starts a new one behind 
   expect((await press(f, "acct_1")).status).toBe(200);
   expect([f.devices.error, f.devices.gated, f.devices.account()]).toEqual([null, true, "acct_1"]);
   expect(JSON.parse(readFileSync(list, "utf8"))).toEqual({ gate_closed_at: expect.any(String), devices: [] });
+});
+
+test("lost list: a PC its account removed meanwhile leaves it, and a new list started at the PC takes devices again", async () => {
+  const said = spyOn(console, "error").mockImplementation(() => {}), warned = spyOn(console, "warn").mockImplementation(() => {});
+  const f = await pc();
+  f.closes.push(() => { said.mockRestore(); warned.mockRestore(); });
+  const { device, serverId, remove } = await firstPcWithPhone(f);
+  await remove();
+  const now = await restartedFrom(f, { loseList: true });
+  expect(now.devices.error).toContain("devices.json is gone");
+  expect([bindingOf(now.stateDir), now.devices.accountError]).toEqual([null, null]);
+  expect(await signIn(now, serverId, device)).not.toBe("admitted");
+  expect(now.devices.gated).toBe(true);
+  now.devices.startOver();
+  expect(now.devices.pair(now.devices.startPairing().code, "Phone", "drive")).not.toBeNull();
+  expect(now.devices.revokeAll()).toHaveLength(1);
 });

@@ -146,7 +146,8 @@ export class DeviceAccountRows {
     if (expectedBinding !== undefined && binding.bind_id !== expectedBinding) return false;
     try {
       // The binding clear is the commit point: after it reaches disk no row can still name the old account.
-      this.core.assertWritable();
+      // A list that is gone holds no row to settle and is not written here, so it keeps no PC in an account it left.
+      if (!this.core.lost) this.core.assertWritable();
       this.unbindingSessions = 0;
       const former = reason === "unlisted" ? [
         ...(this.core.joinedRows?.rows() ?? []).map(({ id, key }) => ({ id, key })),

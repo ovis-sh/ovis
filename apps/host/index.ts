@@ -385,7 +385,7 @@ export function createServer(
   const accountMove = pcAccount === null ? null : openAccountMove({ stateDir, sibling: sibling ?? null, devices, relay: ovisRelay,
     mailbox: accountMailbox });
   // the machine profile has no open install: from its first answer only the caller on its owner's socket and a device through the relay with its proof get in
-  if (options.profile === "machine") devices.closeGate();
+  if (options.profile === "machine") { devices.startOver(); devices.closeGate(); }
   const preferences = new PreferenceStore(stateDir);
   readOmpHeldFilesSetting(() => preferences.get().settings.ompHeldFiles === true);
   // hc's settings file is the person's own too: it takes only the choice they made here, and the one amount it names

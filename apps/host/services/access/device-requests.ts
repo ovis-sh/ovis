@@ -152,7 +152,7 @@ export async function handleDeviceRequest(request: Request, pathname: string, st
     // and the revoke are one step here, so no link comes between them. Membership is what the row says: a first
     // member linked itself and named its account, which nothing here proves (docs/account.md, rule 4)
     const unless = request.headers.get("x-ovis-unless-account");
-    if (restrictedRevoke && store.has(id)) {
+    if (restrictedRevoke && (store.has(id) || store.removalUnsaved(id))) {
       const verdict = store.remoteRevoke(access.device?.id ?? null, id);
       if (verdict === "older") return jsonResponse({ error: { code: "older_device", message: "removing an older device is done from that PC or from an older device" } }, 403);
       if (verdict === "unorderable") return jsonResponse({ error: { code: "local_required", message: "Remove this device at that PC" } }, 403);

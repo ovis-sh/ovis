@@ -45,9 +45,12 @@ export class DeviceRevocations {
     return true;
   }
 
+  /** Whether `id` was removed and devices.json did not take it: such a device is no row of the store any more (DeviceStore.has). */
+  removalUnsaved(id: string): boolean { return this.state.unsavedRemovals.some(({ ids }) => ids.includes(id)); }
+
   /** Tries again to write the list without `id`, whose removal devices.json did not take; false for any other id. */
   private saveAgain(id: string): boolean {
-    if (!this.state.unsavedRemovals.some(({ ids }) => ids.includes(id))) return false;
+    if (!this.removalUnsaved(id)) return false;
     this.core.save();
     this.listLanded();
     return true;

@@ -36,7 +36,7 @@ function rig() {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-lost-"));
   cleanup.push(() => rmSync(stateDir, { recursive: true, force: true }));
   const local = (url: string) => { const target = new URL(url); return `ws://127.0.0.1:${relay.port}${target.pathname}${target.search}`; };
-  const start = async () => {
+  const start = async (options: Pick<NonNullable<Parameters<typeof createServer>[0]>, "token" | "tailscaleOwner"> = {}) => {
     const synced = deferred<void>();
     const service = new RelayService({
       stateDir, relay: `wss://127.0.0.1:${relay.port}`,
@@ -46,7 +46,7 @@ function rig() {
         return socket;
       },
     });
-    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, relay: service, accountService: { url: "off" } });
+    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, relay: service, accountService: { url: "off" }, ...options });
     let ended = false;
     const stop = async () => { if (ended) return; ended = true; await service.shutdown(); await app.stop(); };
     cleanup.push(stop);
@@ -199,4 +199,37 @@ it("a removal devices.json did not take stays in force and in the list, and a se
   expect(await kept.heard(withoutCode(second))).toBe("admitted");
   expect(await lost.heard(withoutCode(first))).not.toBe("admitted");
   expect((await run.send("DELETE", `/api/devices/${target}`)).status).toBe(404);
+});
+
+const OWNER_TOKEN = "lost-list-owner-token-0001";
+it.each([
+  ["the token from another address", { token: OWNER_TOKEN }, { authorization: `Bearer ${OWNER_TOKEN}` }, { "x-forwarded-for": "203.0.113.9" }],
+  ["the owner's Tailscale login", { tailscaleOwner: "owner@example.com" }, {}, { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.9" }],
+] as const)("a removal devices.json did not take is finished at this PC, not with %s", async (_caller, options, credential, away) => {
+  const pc = rig(), run = await pc.start(options);
+  const pair = async (label: string) => {
+    const { code } = await (await run.send("POST", "/api/devices/pair/start", credential)).json() as { code: string };
+    const answer = await fetch(`${run.base}/api/devices/pair`, { method: "POST", headers: { ...visitor, "content-type": "application/json" }, body: JSON.stringify({ code, label }) });
+    const cookie = { ...visitor, cookie: answer.headers.get("set-cookie")!.split(";")[0]! };
+    expect((await run.send("GET", "/api/preferences", cookie)).status).toBe(200);
+    return cookie;
+  };
+  await pair("Lost");
+  const kept = await pair("Kept");
+  const { devices } = await (await run.send("GET", "/api/devices", credential)).json() as { devices: { id: string; label: string }[] };
+  const lost = devices.find((device) => device.label === "Lost")!.id;
+  const rename = privateStateFs.renameSync;
+  const fault = spyOn(privateStateFs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).endsWith("devices.json")) throw new Error("disk full");
+    rename(from, to);
+  });
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  cleanup.push(() => { fault.mockRestore(); said.mockRestore(); });
+  expect((await run.send("DELETE", `/api/devices/${lost}`, credential)).status).toBe(500);
+  fault.mockRestore();
+  const refused = await run.send("DELETE", `/api/devices/${lost}`, { ...credential, ...away });
+  expect([refused.status, await refused.json()]).toMatchObject([403, { error: { code: "local_required" } }]);
+  expect((await run.send("GET", "/api/preferences", kept)).status).toBe(401);
+  expect((await run.send("DELETE", `/api/devices/${lost}`, credential)).status).toBe(204);
+  expect((await run.send("GET", "/api/preferences", kept)).status).toBe(200);
 });

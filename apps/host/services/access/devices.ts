@@ -144,7 +144,8 @@ export class DeviceStore {
    * A person pairs a device at this PC, or adds it to their account, while its list is gone (DeviceStoreCore.lost): the PC
    * keeps a new one from here, empty and behind the closed gate, and tells the devices of the old one that it does not
    * know them. Nothing is written while a devices.json is there: one put back since is read at the next start. Does
-   * nothing in any other state.
+   * nothing in any other state. A machine (the machine profile) starts a new one by itself, as its server starts: nobody
+   * is there to pair at, and it lets no stranger in, list or not.
    */
   startOver(): void {
     const { core } = this;
@@ -155,7 +156,7 @@ export class DeviceStore {
     }
     core.save([]);
     core.foundList();
-    console.warn(`${core.registryPath} was gone: a pairing at this PC started a new device list. Devices paired before must be paired again.`);
+    console.warn(`${core.registryPath} was gone: this PC started a new device list. Devices paired before must be paired again.`);
     this.settle(core.readPendingTombstones() ?? []);
   }
 
@@ -518,6 +519,7 @@ export class DeviceStore {
   revokeAllForLogout(bindingId: string | null) { return this.core.revocations.revokeAll(bindingId ?? undefined); }
 
   has(id: string): boolean { return this.core.has(id); }
+  removalUnsaved(id: string): boolean { return this.core.revocations.removalUnsaved(id); }
 
   /** When the row `id` was added here (an account row: when it was confirmed), or undefined for none. */
   addedAt(id: string): string | undefined { return this.core.anyRow(id)?.created_at; }
