@@ -979,7 +979,7 @@ What the app on the phone shows when a connection doesn't come up, for the commo
 | … has a new identity | the PC's key isn't the one the phone paired with, or the saved key isn't the one the PC's `server_id` is worked out from |
 | This link is not …'s | the link's key isn't the one its `server_id` is worked out from: refused before any connection every time it's opened, Forget or not, with only **Back**; nothing is saved or removed |
 | This phone forgot … | **Forget this PC** on the new-identity screen removed the saved key; it pairs with nothing, so pairing again needs a new QR code from the PC itself. Forget never makes a forged link pairable: opened again, it is refused again |
-| … is not ready to connect | the words say which: the PC's account service did not answer it (`account_unreachable`); the PC has to be added to the account again (`account_readd_required`); or every connection the PC takes at once is open, 8 at the relay (`1013`, `too many clients for this server`) or 8 signed-in sessions on the PC (`resource_exhausted`), and one has to close (when an Ovis relay is the full one, the page asks the other Ovis relay too, and that one's answer, that the PC is not there, is what it shows). For the first two a PC's own page does not end here: it keeps waiting and trying, with the reason under **Waiting for …** |
+| … is not ready to connect | the words say which: the PC's account service did not answer it (`account_unreachable`); the PC has to be added to the account again (`account_readd_required`); or every connection the PC takes at once is open, 8 at the relay (`1013`, `too many clients for this server`) or 8 signed-in sessions on the PC (`resource_exhausted`), and one has to close (when an Ovis relay is the full one, the page asks the other Ovis relay too, and says that the PC is off if it is not there). For the first two a PC's own page does not end here: it keeps waiting and trying, with the reason under **Waiting for …** |
 | Your Ovis account did not answer | this device asked the account service itself and got no answer within 8 seconds |
 | … is not in your account yet | the PC refused the account's sign-in, and its version (0.5.9 or later) takes one: so it is in no account. The phone app offers its scanner |
 | … did not accept your account | the PC refused the account's sign-in and told no version, so whether it is too old or in no account isn't known; the words say so |
@@ -1159,12 +1159,22 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   answering, is cached in `relay/region.json` under `OVIS_STATE_DIR` for 24 hours and becomes the
   PC's primary active relay advertised in pairing offers and its account directory listing; otherwise
   it stays on `relay.ovis.sh`. While the primary relay is regional, the PC keeps a transitional
-  global `relay.ovis.sh` fallback link open and returns `[activeRelay, globalRelay]` in `AUTH_OK`
+  global `relay.ovis.sh` link open and returns `[activeRelay, globalRelay]` in `AUTH_OK`
   when a client offers `relay-hints`, so released `v0.5.17` mobile builds with global-only saved
-  pairings remain reachable and learn the regional relay. If a non-pinned regional relay hits three
-  consecutive `relay_unreachable` failures, the PC promotes the global fallback link (or opens
-  `relay.ovis.sh`) as its primary link. Setting `OVIS_RELAY_URL` pins the PC to that relay alone (no
-  measuring, no fallback link, and no failover).
+  pairings remain reachable and learn the regional relay. Setting `OVIS_RELAY_URL` pins the PC to that
+  relay alone (no measuring, no second link, and no failover).
+- **Both links stay open, and only their roles change**
+  ([`apps/host/relay/primary-relay.ts`](../apps/host/relay/primary-relay.ts), checked by
+  `formal/relay-primary.tla.ts`). After three `relay_unreachable` failures of the regional relay in a
+  row, the global one is the primary one. A failure counts only while the global link is online: with
+  both down, nothing tells a broken regional relay from a PC without a network, and there is no
+  better relay to change to. The link to the regional relay goes on trying as every control link does:
+  1 second longer per failed attempt up to 30 seconds, each wait varied by up to 20%. After a refusal
+  for the pass it waits for a new pass, or for 30 minutes, and after a permanent refusal of the PC's
+  key it stops. Once it was online for a minute without a break, or
+  at once when the global relay is away, the regional relay is the primary one again. No link is
+  closed for a change, so a session goes on over the relay it is on, and one that waits to be resumed
+  can be resumed over either.
 - **The client discovers Ovis relays in both directions.** A client (phone app, desktop app, or
   browser) tries Direct first when supported, then opens the PC's advertised relay (`offer.relay`).
   If that relay says the PC is not there, can't be reached, or brings nothing from the PC within 2
