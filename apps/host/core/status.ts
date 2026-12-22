@@ -139,7 +139,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   paneGone?: (paneId: string) => void;
   usage: UsageService;
   usageLogin: UsageLoginService;
-  collies?: Pick<CollieBook, "marked">;
+  collies?: Pick<CollieBook, "marked"> | undefined;
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));

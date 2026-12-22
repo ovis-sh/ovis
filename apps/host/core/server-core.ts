@@ -5,7 +5,7 @@ import type { DeviceStore } from "../services/access/devices.ts";
 import { paneRead, ping, HerdrError, sessionSnapshot } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
+import { hcMachine, heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import { launchedInFront, processesInFront } from "../panes/agent-process.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
@@ -114,7 +114,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   // deadlines move them; with no task it runs nothing
   const nativeTasks = new NativeTasks(options.stateDir);
   const jobs = new MachineJobs(options.stateDir);
-  const collies = new CollieBook(collieFile(options.stateDir), {
+  // none for another machine of the core: its processes cannot be read from here, so no Collie of it would be known again
+  const collies = hcMachine() !== null ? undefined : new CollieBook(collieFile(options.stateDir), {
     roster: () => sessionSnapshot(),
     front: async (pane) => {
       const info = await Promise.race([processesInFront(pane.pane_id, pane.agent), after(COLLIE_WAIT_MS, undefined, { ref: false })]);
