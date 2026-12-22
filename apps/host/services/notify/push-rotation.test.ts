@@ -14,8 +14,8 @@ import { createPushService } from "./push.ts";
  * (apps/web/public/sw.js) tells the real push routes. */
 
 const WORKER_FILE = join(import.meta.dir, "..", "..", "..", "web", "public", "sw.js");
-const startWorker = runInThisContext(`(function (self, fetch) {${readFileSync(WORKER_FILE, "utf8")}\n})`, { filename: WORKER_FILE }) as
-  (self: unknown, fetch: (path: string, init: RequestInit) => Promise<Response>) => void;
+const startWorker = runInThisContext(`(function (self, fetch, setTimeout) {${readFileSync(WORKER_FILE, "utf8")}\n})`, { filename: WORKER_FILE }) as
+  (self: unknown, fetch: (path: string, init: RequestInit) => Promise<Response>, setTimeout: (run: () => void) => void) => void;
 const OLD_KEY = "0".repeat(32);
 const NEW_KEY = "1".repeat(32);
 const CHOSEN: AlertPrefs = { input: false, done: "off", language: "ko" };
@@ -39,7 +39,8 @@ afterEach(async () => {
 const stored = (): PushSubscriptionRecord[] => JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8"));
 const inBrowser = (subscription: { endpoint: string; keys: unknown }) => ({ endpoint: subscription.endpoint, options: { applicationServerKey: null }, toJSON: () => subscription });
 
-async function rotate(next: { endpoint: string; keys: unknown }, { answer, ...by }: { device?: string | null | undefined; answer?: (path: string) => Response } = {}): Promise<unknown> {
+/** `live`: what the browser holds as the worker asks (the new subscription unless told otherwise) */
+async function rotate(next: { endpoint: string; keys: unknown }, { answer, live, ...by }: { device?: string | null | undefined; answer?: (path: string) => Response | null; live?: () => { endpoint: string } | null } = {}): Promise<unknown> {
   const device = "device" in by ? by.device : "phone";
   const pc = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
     const { pathname } = new URL(request.url);
@@ -47,10 +48,10 @@ async function rotate(next: { endpoint: string; keys: unknown }, { answer, ...by
   } });
   const listeners = new Map<string, (event: unknown) => void>();
   const self = {
-    registration: { scope: pc.url.href },
+    registration: { scope: pc.url.href, pushManager: { getSubscription: async () => live ? live() : next } },
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
   };
-  startWorker(self, (path, init) => fetch(new URL(path, pc.url), init));
+  startWorker(self, (path, init) => fetch(new URL(path, pc.url), init), (run) => { setImmediate(run); });
   let work: Promise<unknown> = Promise.resolve();
   listeners.get("pushsubscriptionchange")!({
     oldSubscription: inBrowser(fake.subscription), newSubscription: inBrowser(next), waitUntil: (done: Promise<unknown>) => { work = done; },
@@ -76,6 +77,19 @@ it.each<[string, (path: string) => Response]>([
 ])("fails, and keeps the old subscription, when the new one %s", async (_, answer) => {
   const before = stored();
   expect(await rotate(replacement(), { answer })).toBeInstanceOf(Error);
+  expect(stored()).toEqual(before);
+});
+
+it("reaches a PC that was off as the browser replaced the subscription, once it is back", async () => {
+  let asked = 0;
+  expect(await rotate(replacement(), { answer: () => ++asked < 3 ? new Response(null, { status: 502 }) : null })).toBeNull();
+  expect(stored()).toEqual([{ ...replacement(), alerts: CHOSEN, device_id: "phone", browser_keys: [OLD_KEY, NEW_KEY] }]);
+});
+
+it("is not told to the PC once alerts were turned off meanwhile", async () => {
+  const before = stored();
+  let off = false;
+  expect(await rotate(replacement(), { answer: () => { off = true; return new Response(null, { status: 502 }); }, live: () => off ? null : replacement() })).toBeNull();
   expect(stored()).toEqual(before);
 });
 

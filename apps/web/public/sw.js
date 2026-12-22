@@ -519,25 +519,69 @@ function openRelayDatabase() {
   });
 }
 
-async function keepPendingPush(serverId, subscription, oldEndpoint) {
+/** `change` reads the kept row and may write the store; resolves to what it returned once the write is on disk. */
+async function withPendingPush(serverId, change) {
   const db = await openRelayDatabase();
   try {
-    await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction("pending-push", "readwrite");
       const store = tx.objectStore("pending-push");
       const request = store.get(serverId);
-      request.onsuccess = () => {
-        const held = request.result;
-        const old = held && held.subscription.endpoint === oldEndpoint ? held.old_endpoint : oldEndpoint;
-        store.put({ server_id: serverId, subscription, old_endpoint: old });
-      };
-      tx.oncomplete = () => resolve();
+      let answer;
+      request.onsuccess = () => { answer = change(request.result, store); };
+      tx.oncomplete = () => resolve(answer);
       tx.onabort = () => reject(tx.error);
     });
   } finally {
     db.close();
   }
 }
+
+function keepPendingPush(serverId, subscription, oldEndpoint) {
+  return withPendingPush(serverId, (held, store) => {
+    const old = held && held.subscription.endpoint === oldEndpoint ? held.old_endpoint : oldEndpoint;
+    const row = { server_id: serverId, subscription, old_endpoint: old };
+    store.put(row);
+    return row;
+  });
+}
+
+// The worker a PC's own server serves tells that server itself. While the PC is off the new subscription is kept
+// under this name, and tried again: a few times while the browser lets this worker live, then by Background Sync
+// where there is one (Chrome). Elsewhere the app's next start registers it.
+const OWN_PC = "own";
+const HAND_OVER_AGAIN_MS = [5_000, 20_000, 60_000];
+const HAND_OVER_SYNC = "ovis-push-subscription";
+const NOT_TAKEN = "the PC did not take the new push subscription";
+
+/** Whether nothing is left to tell. Only the PC takes (204) or refuses (4xx) it: with no answer, or one from what stands before the PC, it is tried again. */
+async function handOver(row) {
+  const live = await self.registration.pushManager.getSubscription();
+  // alerts were turned off, or the browser replaced it again, since it was kept
+  if (live && live.endpoint === row.subscription.endpoint) {
+    let status = 0;
+    try {
+      status = (await fetch("/api/push/subscribe", {
+        method: "POST", redirect: "error", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ subscription: row.subscription, ...(row.old_endpoint ? { replaces: row.old_endpoint } : {}) }),
+      })).status;
+    } catch {
+    }
+    if (status !== 204 && (status < 400 || status >= 500)) return false;
+    if (status !== 204) console.warn(`${NOT_TAKEN}: ${status}`);
+  }
+  await withPendingPush(OWN_PC, (held, store) => { if (held && held.subscription.endpoint === row.subscription.endpoint) store.delete(OWN_PC); }).catch(() => undefined);
+  return true;
+}
+
+self.addEventListener("sync", (event) => {
+  if (event.tag !== HAND_OVER_SYNC || shellServerId() !== null) return;
+  event.waitUntil((async () => {
+    const row = await withPendingPush(OWN_PC, (held) => held);
+    // the browser tries a sync that failed again, later each time
+    if (row && !(await handOver(row))) throw new Error(NOT_TAKEN);
+  })());
+});
 
 // The browser rotated the subscription (Firefox does; Chrome rarely): hand the server
 // the new endpoint and drop the old one, or pushes stop until the app is next opened.
@@ -570,11 +614,14 @@ self.addEventListener("pushsubscriptionchange", (event) => {
           : (await (await fetch("/api/push")).json()).public_key;
         fresh = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       }
-      const response = await fetch("/api/push/subscribe", {
-        method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ subscription: fresh.toJSON(), ...(previous ? { replaces: previous.endpoint } : {}) }),
-      });
-      if (response.status !== 204) throw new Error(`the PC did not take the new push subscription: ${response.status}`);
+      const old = previous ? previous.endpoint : null;
+      const row = await keepPendingPush(OWN_PC, fresh.toJSON(), old).catch(() => ({ subscription: fresh.toJSON(), old_endpoint: old }));
+      await self.registration.sync?.register(HAND_OVER_SYNC).catch(() => undefined);
+      for (const wait of [0, ...HAND_OVER_AGAIN_MS]) {
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (await handOver(row)) return;
+      }
+      throw new Error(NOT_TAKEN);
     })(),
   );
 });
