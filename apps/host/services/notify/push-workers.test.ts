@@ -174,6 +174,20 @@ it.each([["long", 1], [undefined, 0]] as const)("a turn of a few seconds that en
   expect([told().length, chat.length]).toEqual([times, times]);
 });
 
+it.each([["long", 1], [undefined, 0]] as const)("a turn of a few seconds that waited for another agent and is %s then rings %d time(s) where only long ones do", async (word, times) => {
+  const { push, clock, says, told, chat } = phone(DEFAULT);
+  await push.onStatus(LEAD, "idle");
+  await push.onStatus(LEAD, "working");
+  await clock.to(5_000);
+  says.set(LEAD, "held");
+  await push.onStatus(LEAD, "done");
+  await clock.to(40 * MINUTE);
+  expect([told(), chat]).toEqual([[], []]);
+  if (word) says.set(LEAD, word); else says.delete(LEAD);
+  await clock.to(60 * MINUTE);
+  expect([told().length, chat.length]).toEqual([times, times]);
+});
+
 /** An agent at work and those it gives tasks to, told to the real rule, the phone and the chat as the server tells them. */
 function crew() {
   // errors off, so that nothing but a finish can tell of the work
@@ -191,8 +205,8 @@ function crew() {
       await all.push.onStatus(paneId, to);
     }
   };
-  const task = (id: string, to: string, state: DelegationState): void => {
-    listed.set(id, { id, task_id: id, from: LEAD, from_agent: "claude", to, to_agent: "claude", summary: id, created_at: 0, updated_at: 0, state });
+  const task = (id: string, to: string, state: DelegationState, from = LEAD): void => {
+    listed.set(id, { id, task_id: id, from, from_agent: "claude", to, to_agent: "claude", summary: id, created_at: 0, updated_at: 0, state });
     workers.tasks([...listed.values()]);
   };
   const finishes = async (id: string, to: string, reports = true): Promise<void> => { if (reports) workers.reported(id); task(id, to, "unknown"); await is(to, "done"); };
@@ -260,6 +274,31 @@ describe("ten minutes of work whose agent finished for nobody", () => {
     await all.clock.to(90 * MINUTE);
     expect([all.rang(), all.chat]).toEqual([[LEAD], ["done"]]);
   });
+});
+
+it("work whose terminal ended rings as the short turn of the one that gave it, once the agent above that one is closed", async () => {
+  const { push, clock, workers, is, task, finishes, rang, chat } = crew();
+  await is(OTHER, "working");
+  task("t0", LEAD, "accepted", OTHER);
+  task("t1", WORKER, "accepted");
+  await is(LEAD, "idle");
+  await is(WORKER, "idle", "working");
+  await clock.to(10 * MINUTE);
+  await is(LEAD, "working");
+  await finishes("t1", WORKER);
+  workers.ends(WORKER);
+  const word = workers.alertOf(WORKER);
+  workers.left(WORKER);
+  await push.onEnded(WORKER, "local", word);
+  await clock.to(10 * MINUTE + 15_000);
+  workers.reported("t0");
+  task("t0", LEAD, "unknown", OTHER);
+  await is(LEAD, "done");
+  await clock.to(10 * MINUTE + 20_000);
+  workers.left(OTHER);
+  push.closed(OTHER);
+  await clock.to(90 * MINUTE);
+  expect([rang(), chat]).toEqual([[LEAD], ["done"]]);
 });
 
 /**

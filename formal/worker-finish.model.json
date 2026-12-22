@@ -57,9 +57,15 @@
       "breaks": "everyFinishIsHeardOf"
     },
     {
-      "name": "rings-again-as-the-other-is-closed",
-      "before": "if (this.givers.get(paneId) === \"spoke\") this.spoken(paneId);\n    this.drop(paneId);",
-      "after": "this.drop(paneId);",
+      "name": "the-other-speaks-for-them-as-it-goes",
+      "before": "this.drop(paneId);\n    this.givers.delete(paneId);",
+      "after": "if (this.givers.get(paneId) === \"spoke\") this.spoken(paneId);\n    this.drop(paneId);\n    this.givers.delete(paneId);",
+      "breaks": "onlyWhatWasToldIsHushed"
+    },
+    {
+      "name": "rings-though-somebody-saw-the-others-finish",
+      "before": "!== \"spoke\") return;\n    this.spoken(paneId);",
+      "after": "!== \"spoke\") return;",
       "breaks": "noneIsToldTwice"
     },
     {

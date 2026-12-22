@@ -699,11 +699,11 @@ export function createPushService(options: PushServiceOptions): PushService {
   function alertFor(key: string, machineId: string, paneId: string, status: AgentStatus, worked: number | null, only?: readonly string[]): void {
     if (muted(machineId, paneId)) return;
     const finish = (at: string) => status === "done" ? options.finishAlert?.(machineId, at) : undefined;
-    // a turn of unknown length counts as a long one, and so does one that ends the work of others
-    const turn = finish(paneId) === "long" ? null : worked;
+    // a turn of unknown length counts as a long one, and so does one that ends the work of others: one held may yet
+    let turn = finish(paneId) === "long" ? null : worked;
     const groups: Group[] = [];
     const groupFor = (prefs: AlertPrefs): Group | null => {
-      const delay = delayFor(prefs, status, turn);
+      const delay = delayFor(prefs, status, finish(paneId) === "held" ? null : turn);
       if (delay === null) return null;
       const workers = status === "done" && prefs.workers === true;
       const known = groups.find((group) => group.delay === delay && group.workers === workers);
@@ -731,6 +731,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const due = finishDue(group, finish(pane.paneId));
       if (due === "never") return [];
       if (due === "wait" && !overtime) return "held";
+      if (finish(pane.paneId) === "long") turn = null;
       // only this PC's prompts are read here, and only a question's alert carries buttons
       const reading = status === "blocked" && machineId === "local" ? readActions(options.lookupPrompt, pane.paneId) : Promise.resolve(null);
       const [{ title, agentKind }, answer] = await Promise.all([lookUp(pane, machineId), reading]);
@@ -742,7 +743,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
       // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or so short a turn's finish
       const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && delayFor(subscription.alerts ?? DEFAULT_ALERTS, status, turn) !== null);
-      const hook = first && group === hookGroup && options.webhook?.wants(kind) === true;
+      const hook = first && group === hookGroup && hookPrefs !== null && delayFor(hookPrefs, status, turn) !== null && options.webhook?.wants(kind) === true;
       if (live.length === 0 && !hook) return [];
       const sent = pane.sent === true;
       pane.sent = true;

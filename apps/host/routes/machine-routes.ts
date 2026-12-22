@@ -1,5 +1,5 @@
 import { machineReadError, machineRoster } from "../services/machines/machine-profile.ts";
-import { connectionData } from "../core/index.ts";
+import { connectionData, markSdkConnection } from "../core/index.ts";
 import { bearerMatches, isSecureRequest, unauthorizedJson } from "../services/access/auth.ts";
 import { newStreamKey, streamCookie, streamKeys } from "../services/access/devices.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
@@ -9,7 +9,6 @@ import type { MachineRelay } from "../services/machines/machine-relay.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { auditConnection } from "../services/access/audit-log.ts";
-import { markSdkConnection } from "../core/connection-kinds.ts";
 import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { paneContext } from "../agents/common/pane-context.ts";

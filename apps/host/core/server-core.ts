@@ -179,7 +179,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
     observed: (message) => { delegations.observe(message); asks.observe(message); workers.observe(message); },
     paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); workers.left(paneId); },
-    occupantLeft: (paneId) => workers.left(paneId), statusRead: (paneId, now) => workers.status(paneId, now, true), paneEnds: (paneId) => workers.ends(paneId), finishAlert: (paneId) => workers.alertOf(paneId) });
+    occupantLeft: (paneId) => workers.left(paneId), statusRead: (paneId, now) => workers.status(paneId, now, true), paneEnds: (paneId) => workers.ends(paneId), finishSeen: (paneId) => workers.seen(paneId), finishAlert: (paneId) => workers.alertOf(paneId) });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
   sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); asks.runtimeReplaced(); workers.clear(); });
   const { push, alertWebhook, finishRead, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;

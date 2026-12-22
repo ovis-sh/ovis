@@ -248,12 +248,31 @@ describe("the finish of a worker whose report is being worked on", () => {
 
   it.each([
     ["somebody types into the pane of that agent", ({ workers }: Bench) => workers.typed(LEAD)],
-    ["that agent is closed", ({ workers }: Bench) => workers.left(LEAD)],
-  ])("is told as soon as %s once it finished", (_when, happens) => {
+    ["somebody sees that finish", ({ workers }: Bench) => workers.seen(LEAD)],
+  ])("is told as soon as %s once that agent finished", (_when, happens) => {
     const b = handedOver();
     b.is(LEAD, "done");
     happens(b);
     expect(b.of(WORKER)).toBe("told");
+  });
+
+  it("is anybody's when that agent is gone before its finish counts as told, as its alert goes with it, and stays told after", async () => {
+    const early = handedOver();
+    early.is(LEAD, "done");
+    await early.clock.to(HEARD_WITHIN_MS - 1);
+    early.workers.left(LEAD);
+    expect(early.of(WORKER)).toBeUndefined();
+    const late = handedOver();
+    late.is(LEAD, "done");
+    await late.clock.to(HEARD_WITHIN_MS);
+    late.workers.left(LEAD);
+    expect(late.of(WORKER)).toBe("told");
+  });
+
+  it("is not told by somebody who sees an earlier finish while that agent works on", () => {
+    const { workers, of } = handedOver();
+    workers.seen(LEAD);
+    expect(of(WORKER)).toBe("held");
   });
 
   it("is told when its terminal ends, as nothing can wait there, and only if that agent went on with it", () => {

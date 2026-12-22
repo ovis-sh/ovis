@@ -97,7 +97,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, occupantLeft, statusRead, paneEnds, finishAlert = () => undefined, usage, usageLogin, collies }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, occupantLeft, statusRead, paneEnds, finishSeen, finishAlert = () => undefined, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -146,6 +146,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   statusRead?: (paneId: string, status: AgentStatus) => void;
   /** Called as the pane's terminal ends, while it is still known. */
   paneEnds?: (paneId: string) => void;
+  /** Somebody at a page saw the pane's last finish. */
+  finishSeen?: (paneId: string) => void;
   /** how a finish of a pane of this PC is alerted, where that is not as anybody's (worker-finish.ts) */
   finishAlert?: (paneId: string) => FinishAlert | undefined;
   usage: UsageService;
@@ -1219,6 +1221,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const epoch = local ? finishes.epoch : remote?.finish_epoch;
     const id = local ? finishes.current(finish.pane) : remote?.panes.find((pane) => pane.pane_id === finish.pane)?.finish_id;
     if (epoch !== finish.epoch || id !== finish.id) return;
+    // an older page says so of a pane in front of nobody too, as push hears of it (alert-run.ts `read`)
+    if (local && shown && present.size > 0) finishSeen?.(finish.pane);
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
   return { push, alertWebhook, finishRead, atWork, finishAlertChanged,

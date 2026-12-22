@@ -8,8 +8,9 @@
  * answer to what it asked aside), no other turn followed, and the same agent and conversation are there. Its finish is
  * the giver's only once its report is in, and then it waits (`held`) until the giver has told a finish that speaks for it
  * (`told`). A giver at rest for HEARD_WITHIN_MS that told none will not: it never went back to work, it stopped on an error,
- * or it stopped to wait for another worker that brings no report. Then, and in every other case, the finish is alerted as
- * anybody's. Kept in memory only, so after a restart the finishes of the tasks from before it are too.
+ * or it stopped to wait for another worker that brings no report. One that is gone before that time is over may have told
+ * none, as its own alert goes with it, unless somebody saw its finish. Then, and in every other case, the finish is alerted
+ * as anybody's. Kept in memory only, so after a restart the finishes of the tasks from before it are too.
  *
  * Checked by formal/worker-finish.tla.ts.
  */
@@ -177,16 +178,23 @@ export class WorkerFinishes {
 
   /**
    * Somebody typed into the pane, or sent it a message, that was not the task itself. While the task runs its finish is
-   * then theirs. After its turn the finish at hand stays the task's, and the turn to come is theirs. A giver that told its
-   * finish was read.
+   * then theirs. After its turn the finish at hand stays the task's, and the turn to come is theirs. They saw the finish of
+   * a giver they type into.
    */
   typed(paneId: string): void {
-    if (this.givers.get(paneId) === "spoke") this.spoken(paneId);
+    this.seen(paneId);
     const work = this.works.get(paneId);
     if (work && !work.asking) {
       if (work.over && work.rested) work.typedAfter = true;
       else this.drop(paneId);
     }
+    this.settle();
+  }
+
+  /** Somebody saw the pane's finish: with a giver's, that of the workers it speaks for. */
+  seen(paneId: string): void {
+    if (this.givers.get(paneId) !== "spoke") return;
+    this.spoken(paneId);
     this.settle();
   }
 
@@ -198,9 +206,11 @@ export class WorkerFinishes {
     this.settle();
   }
 
-  /** Another agent or conversation is in the pane, or the pane is gone: it works for nobody, and hears nobody. */
+  /**
+   * Another agent or conversation is in the pane, or the pane is gone: it works for nobody, and hears nobody. An alert of
+   * its finish that still waited is called off, so that finish speaks for no worker any more.
+   */
   left(paneId: string): void {
-    if (this.givers.get(paneId) === "spoke") this.spoken(paneId);
     this.drop(paneId);
     this.givers.delete(paneId);
     for (const [worker, { giver, told }] of [...this.works]) if (giver === paneId && !told) this.drop(worker);

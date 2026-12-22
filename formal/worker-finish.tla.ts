@@ -3,14 +3,15 @@
  *
  * Imports and drives the production class: an agent gives two others a task each, and every order is walked in which the
  * turns begin and end, a report comes, the book ends the task, somebody types and a terminal ends, while the agent that
- * gave the tasks finishes, stops on an error, goes on or is gone. A finish of a worker is up for telling until the worker
+ * gave the tasks finishes, stops on an error, goes on, is seen to have finished or is gone. A finish of a worker is up for telling until the worker
  * goes on; whoever tells it asks `alertOf` at any time after it (`alertLooks`), as a push does at each look and a page with
  * each frame. A finish of the agent that gave the tasks is alerted some time after it (`leadIsTold`), if it is one that
- * speaks for its workers: any other counts as too short to be told, and an error as one nobody chose to hear of.
+ * speaks for its workers: any other counts as too short to be told, and an error as one nobody chose to hear of. If that
+ * agent is gone first, its alert is never told.
  *
  * Verifies:
  * - `onlyWhatWasToldIsHushed`: a finish nobody is told of has its report in, is of the task's own turn, is no person's, and
- *   the agent that gave the task has told a finish of its own since it had the report, or somebody read that finish.
+ *   the agent that gave the task has told a finish of its own since it had the report, or somebody saw that finish.
  * - `noneIsToldTwice`: a worker's finish is not alerted while that agent works on with its report, nor once it told its
  *   own; and that agent speaks for its workers only while it has a report that no finish it told has spoken for.
  * - `everyFinishIsHeardOf`: once all rest and nothing is waited for, no finish waits any longer.
@@ -23,8 +24,8 @@
  * panes that move, workers that give tasks themselves, a runtime that is replaced, and the alerts of questions, which do
  * not ask (each has a test: worker-finish.test.ts, worker-finish-alerts.test.ts). A worker whose terminal ended cannot be
  * told of later, so nothing rings for it if the agent that went on with its report then stops on an error. And that agent
- * may go on within HEARD_WITHIN_MS of a finish it did tell: then its next one has to speak anew, so the same work can be
- * told twice, and never not at all.
+ * may go on, or be gone, within HEARD_WITHIN_MS of a finish it did tell and nobody saw: then its next one, or that of the
+ * worker, tells the same work a second time, as the class cannot know that the first was told.
  *
  * Traceability: `apps/host/core/worker-finish.ts`, `apps/host/core/delegations.ts`, `apps/host/services/notify/push.ts`
  */
@@ -58,7 +59,7 @@ interface Worker {
   due: boolean;
   /** that agent told a finish of its own since it knew of this one */
   spoken: boolean;
-  /** and the wait for that is over, or somebody read it: the next finish of that agent is about something else */
+  /** and the wait for that is over, or somebody saw it: the next finish of that agent is about something else */
   settled: boolean;
   /** that agent did not tell of it in time, so it rings: a later finish of that agent still ends its work */
   late: boolean;
@@ -160,13 +161,25 @@ export const workerRests = (at: At): void => {
   finishes.status(PANES[at], "done");
 };
 
-/** `read`: by somebody who typed into it. */
-export const leadGoesOn = (read: boolean): void => {
-  if (lead === "works" || lead === "gone" || leadTurns >= (FULL && alone() ? 2 : 1) || (read && !FULL)) return;
+const seen = (): void => {
+  if (lead !== "stopped") for (const worker of workers) if (worker.known) worker.spoken = worker.settled = true;
+};
+
+/** Somebody sees its last finish at a page: an alert of it that still waits is called off. */
+export const leadIsSeen = (): void => {
+  if (lead === "works" || lead === "gone") return;
+  finishes.seen(LEAD);
+  seen();
+  if (lead === "finished") lead = "told";
+};
+
+/** `asked`: by somebody who typed into it. */
+export const leadGoesOn = (asked: boolean): void => {
+  if (lead === "works" || lead === "gone" || leadTurns >= (FULL && alone() ? 2 : 1) || (asked && !FULL)) return;
   leadTurns += 1;
-  if (read) {
+  if (asked) {
     finishes.typed(LEAD);
-    if (lead !== "stopped") for (const worker of workers) if (worker.known) worker.spoken = worker.settled = true;
+    seen();
   }
   lead = "works";
   // before the wait is over the class cannot tell a finish that was told from one that was called off just now
@@ -189,20 +202,17 @@ export const itWasAnError = (): void => {
   finishes.status(LEAD, "failed");
 };
 
-const speaksForThem = (): void => {
-  for (const worker of workers) if (worker.known) { worker.spoken = true; worker.settled ||= worker.late; }
-};
-
 export const leadIsTold = (): void => {
   if (lead !== "finished") return;
   lead = "told";
-  speaksForThem();
+  for (const worker of workers) if (worker.known) { worker.spoken = true; worker.settled ||= worker.late; }
 };
 
+/** Its terminal ended or was closed, its agent went back to the shell, or another is in its pane: an alert not out yet is called off. */
 export const leadIsGone = (): void => {
   if (lead === "gone") return;
-  // somebody closed it after its finish, or the alert of its end says so
-  if (lead === "finished") speaksForThem();
+  // before the wait is over the class cannot tell a finish that was told from one that is called off now
+  for (const worker of workers) if (!worker.settled) worker.spoken = false;
   lead = "gone";
   finishes.left(LEAD);
 };

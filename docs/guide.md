@@ -536,7 +536,7 @@ An agent that another agent gave a task (`ovis sdk`, **tasks**) alerts you of it
 the agent that gave the task has the report, goes on with it, and alerts you when it finishes, however short that turn was.
 If it rests for five minutes without that, as it did not go on, stopped on an error or waits for a report that never comes,
 the worker's own finish alerts you. So does one of a turn you typed into, one without a report, and one whose agent was
-closed. Turn on **Task for another agent finished** under **Settings → Alerts** to hear of each. The sidebar shows every
+closed before you saw it finish. Turn on **Task for another agent finished** under **Settings → Alerts** to hear of each. The sidebar shows every
 finish as before.
 
 An alert for an approval or a question with two short options (**Allow** / **Deny**, **Yes** /

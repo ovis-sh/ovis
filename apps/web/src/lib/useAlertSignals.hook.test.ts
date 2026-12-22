@@ -357,6 +357,20 @@ describe("one rule for the card, the sound and the page's own notification", () 
       await settle();
       expect(told()).toEqual(["done"]);
     });
+
+    it.each([["long", ["done"]], [undefined, []]] as const)("counts as %s for how long its turn was once it waited no more", async (word, then) => {
+      windowIs(state);
+      const api = await signals();
+      api.roster(machine("idle"));
+      api.status(machine("idle"), status("working"));
+      api.workedFor(3_000);
+      api.status(machine("working"), status("done", { finish_alert: "held" }));
+      await settle();
+      expect(told()).toEqual([]);
+      api.status(machine("done"), status("done", { finish_alert: word }));
+      await settle();
+      expect(told()).toEqual([...then]);
+    });
   });
 
   it("names a permission as the push does", async () => {

@@ -135,7 +135,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (told) waiting.tell(told.agentKind);
   }, []);
   /** The finishes that wait for the agent that gave the task to tell its own (notify-policy.ts `FinishAlert`), by pane. */
-  const held = useRef(new Map<string, { machineId: string; pane: HerdrPane; tell: (machine: Machine, pane: HerdrPane) => void }>());
+  const held = useRef(new Map<string, { machineId: string; pane: HerdrPane; tell: (machine: Machine, pane: HerdrPane, word?: string) => void }>());
   /** What the pane says of its finish now: told by the other agent, or alerted after all, unless somebody read it meanwhile. */
   const settleHeld = useCallback((key: string, machine: Machine, said: HeldWord | undefined) => {
     const waiting = held.current.get(key);
@@ -147,7 +147,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const epoch = said.finish_epoch ?? machine.snapshot?.finish_epoch;
     if (epoch && said.finish_id && (loadSeen(machine.id, epoch)[said.pane_id] ?? 0) >= said.finish_id) return;
     // herdr may have moved the pane since, and a frame can come before the roster that lists it there
-    waiting.tell(machine, machine.snapshot?.panes.find((pane) => pane.pane_id === said.pane_id) ?? { ...waiting.pane, pane_id: said.pane_id });
+    waiting.tell(machine, machine.snapshot?.panes.find((pane) => pane.pane_id === said.pane_id) ?? { ...waiting.pane, pane_id: said.pane_id }, said.finish_alert);
   }, []);
   const dropAsked = useCallback((machineId?: string) => {
     for (const [key, waiting] of asked.current) if (machineId === undefined || waiting.machineId === machineId) settleAsked(key, null);
@@ -254,10 +254,10 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     settleHeld(key, machine, message);
     if (!pane || !isNews(previous, status)) return;
     // the finish of an agent that finishes for the ones it gave tasks to counts as one after a long turn
-    const turn = status === "done" && message.finish_alert === "long" ? null : worked;
+    const turnAs = (word?: string): number | null => status === "done" && word === "long" ? null : worked;
     // one rule for the card, the sound and the notification: what this device chose to hear
-    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string, at = { machine, pane }): boolean => {
-      const { machine, pane } = at;
+    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string, at = { machine, pane, turn: turnAs(message.finish_alert) }): boolean => {
+      const { machine, pane, turn } = at;
       if (paneAlertsMuted(currentPaneMutes(), machine.id, pane.pane_id) || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return false;
       if (!dropletAllows(alertsRef.current, status, turn, agentKind)) return false;
       if (surfaces.inApp) {
@@ -271,7 +271,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (status === "done") {
       const due = finishDue(alertsRef.current, message.finish_alert);
       if (due === "never") return;
-      if (due === "wait") { held.current.set(key, { machineId: machine.id, pane, tell: (machine, pane) => { tell({ inApp: true, notification: true }, undefined, { machine, pane }); } }); return; }
+      if (due === "wait") { held.current.set(key, { machineId: machine.id, pane, tell: (machine, pane, word) => { tell({ inApp: true, notification: true }, undefined, { machine, pane, turn: turnAs(word) }); } }); return; }
     }
     const agentKind = answered.current.has(pane) ? undefined : pane.agent_kind;
     if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }

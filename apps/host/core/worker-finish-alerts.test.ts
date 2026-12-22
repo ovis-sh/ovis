@@ -24,7 +24,7 @@ import { HEARD_WITHIN_MS } from "./worker-finish.ts";
 
 const MINUTE = 60_000;
 const LEAD = "w1:p1", WORKER = "w1:p2";
-type Row = { pane_id: string; workspace_id: string; tab_id: string; terminal_id: string; agent: string; agent_status: AgentStatus; terminal_title: string; focused: boolean; revision: number };
+type Row = { pane_id: string; workspace_id: string; tab_id: string; terminal_id: string; agent: string | null; agent_status: AgentStatus; terminal_title: string; focused: boolean; revision: number };
 let rows: Map<string, Row>;
 let handlers: collector.StatusCollectorHandlers;
 let stubs: { mockRestore(): void }[];
@@ -104,10 +104,12 @@ async function twoAgents() {
     await core.push.settled();
     return phone.received.map(({ payload }) => payload.pane_id);
   };
+  /** The page is in front of somebody, or of nobody any more. */
+  const inUse = async (active: boolean): Promise<void> => { ws.send(JSON.stringify({ type: "presence", active })); await heard(); };
   task("accepted");
   await heard();
   jest.useFakeTimers();
-  return { core, ws, task, is, reports, heard, pushed };
+  return { core, ws, task, is, reports, heard, pushed, inUse };
 }
 
 it("tells the pages and the snapshot whose finish it is, and pushes the finish of the agent that gave the task", async () => {
@@ -175,6 +177,45 @@ it.each([
   jest.advanceTimersByTime(MINUTE);
   expect(await all.pushed()).toContain(WORKER);
   all.ws.close();
+}, 20_000);
+
+const GOES = [
+  ["exits to its shell", () => { rows.get(LEAD)!.agent = null; handlers.onStatus(LEAD, "unknown", null); }],
+  ["is closed", () => { handlers.onPaneClosed!(LEAD); }],
+  ["makes way for another agent", () => { rows.get(LEAD)!.agent = "codex"; handlers.onStatus(LEAD, "working", "codex"); }],
+] as const;
+it.each([false, true].flatMap((used) => GOES.map(([how, goes]) => [how, used ? "a window in use" : "its wait", used, goes] as const)))("pushes it when that agent %s while %s holds its own finish", async (_how, _what, used, goes) => {
+  const { ws, task, is, reports, inUse, pushed } = await twoAgents();
+  if (used) await inUse(true);
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  jest.advanceTimersByTime(2_000);
+  is(LEAD, "done");
+  jest.advanceTimersByTime(used ? 2 * MINUTE : 2_000);
+  goes();
+  if (used) await inUse(false);
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await pushed()).toEqual([WORKER]);
+  ws.close();
+}, 20_000);
+
+it("pushes nothing when that agent is closed after somebody saw its finish", async () => {
+  const { core, ws, task, is, reports, heard, inUse, pushed } = await twoAgents();
+  await inUse(true);
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  is(LEAD, "done");
+  const { finish_epoch, panes } = await core.clientSnapshot() as SessionSnapshot;
+  const answer = await fetch(`${base()}/api/seen`, { method: "POST", headers: { "content-type": "application/json", origin: base(), "x-herdr-web": "1" }, body: JSON.stringify({ pc: "local", epoch: finish_epoch, pane: LEAD, id: panes[0]!.finish_id, presented: "new" }) });
+  expect(answer.status).toBe(200);
+  expect((await heard()).at(-1)).toBe(`${WORKER} done told`);
+  handlers.onPaneClosed!(LEAD);
+  await inUse(false);
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await pushed()).toEqual([]);
+  ws.close();
 }, 20_000);
 
 it("says nothing of a worker's terminal that ends while the other agent goes on with its finish", async () => {
