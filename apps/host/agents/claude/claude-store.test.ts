@@ -9,7 +9,7 @@ import { darwinProcess, procArgsEnvironment } from "../../platform/darwin-proces
 import { claudeRestoredPaste, claudeSessionTempDir, claudeStoreOf, claudeProjectDir, claudeTranscriptFile, claudeRecordOnlyIn, forgetClaudeSessions, herdrLaunchSource, hintedClaudeSource, paneClaudeSource, processClaudeSource, processLaunchSource, windowsShellClaude } from "./claude-store.ts";
 import * as claudeStore from "./claude-store.ts";
 import { claudeAttachArgs } from "./claude-argv.ts";
-import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeStoreKey, configDirInPsLine, isClaudeProcess, processClaudeConfigDir } from "./claude-sessions.ts";
+import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeStoreKey, configDirInPsLine, isClaudeProcess, processClaudeConfigDir, stillRuns } from "./claude-sessions.ts";
 import * as claudeSessions from "./claude-sessions.ts";
 import { ConversationReadPending } from "../common/conversation-shared.ts";
 import { procStartTime } from "../../platform/darwin-process.ts";
@@ -2157,7 +2157,21 @@ describe("claudeRestoredPaste (#3563)", () => {
     const home = store(sentPrompt);
     expect(await claudeRestoredPaste([{ ...claude[0]!, name: "bash" }], "❯ [Pasted text #2 +2 lines]", SENT, home)).toBe(false);
     expect(await claudeRestoredPaste([...claude, ...claude], "❯ [Pasted text #2 +2 lines]", SENT, home)).toBe(false);
+    // one whose conversation moved to a background job shows that job's input box, not this session's (#6943)
+    const record = join(home, ".claude", "sessions", `${claude[0]!.pid}.json`);
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")) as object, parkedJobId: "aaaa1111" }));
+    expect(await claudeRestoredPaste(claude, "❯ [Pasted text #2 +2 lines]", SENT, home)).toBe(false);
     rmSync(join(home, ".claude", "sessions"), { recursive: true });
     expect(await claudeRestoredPaste(claude, "❯ [Pasted text #2 +2 lines]", SENT, home)).toBe(false);
   });
+});
+
+it("counts a terminal Windows' process table does not list yet as attached, and one it lists by its start", async () => {
+  const started = 1_700_000_000_000;
+  const fileTime = String(BigInt(started + 11_644_473_600_000) * 10_000n);
+  const table = (...rows: { pid: number; started: number }[]) => async () => rows as unknown as ProcessRow[];
+  expect(await stillRuns(process.pid, fileTime, "win32", table())).toBe(true);
+  expect(await stillRuns(process.pid, fileTime, "win32", table({ pid: process.pid, started }))).toBe(true);
+  expect(await stillRuns(process.pid, fileTime, "win32", table({ pid: process.pid, started: started + 5000 }))).toBe(false);
+  expect(await stillRuns(5_999_999, fileTime, "win32", table())).toBe(false);
 });

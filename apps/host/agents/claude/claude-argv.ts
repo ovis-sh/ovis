@@ -66,6 +66,7 @@ const CLAUDE_NOT_BEFORE_VERB = new Set(["--exec", "-m", "--handle-uri"]);
 const CLAUDE_NOT_WITH_VERB = new Set(["-p", "--print", "--bg", "--background", "--routine", "-h", "--help", "-v", "-V", "--version"]);
 
 export const JOB_ID = /^[0-9a-f]{8}$/;
+export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const optionLike = (arg: string): boolean => arg.length > 1 && arg.startsWith("-");
 

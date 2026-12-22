@@ -58,6 +58,7 @@ export type TlaTsModelName =
   | "typing-lease"
   | "pending-turn-gate"
   | "claude-redraw"
+  | "claude-shown-job"
   | "check-slots"
   | "delegations"
   | "ws-submit-probe"
@@ -114,6 +115,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "claude-redraw",
     file: "formal/claude-redraw.tla.ts",
     target: "apps/host/core/claude-redraw.ts",
+  },
+  "claude-shown-job": {
+    name: "claude-shown-job",
+    file: "formal/claude-shown-job.tla.ts",
+    target: "apps/host/agents/claude/claude-shown-job.ts",
   },
   "pane-wait-list": {
     name: "pane-wait-list",

@@ -22,6 +22,27 @@
       "before": "|| this.gates.has(paneId) || this.turns.has(paneId)\n",
       "after": "|| this.turns.has(paneId)\n",
       "breaks": "queueWaitsForTurnEvidence"
+    },
+    {
+      "name": "a-refused-message-goes-again-by-itself",
+      "target": "apps/host/panes/pending-input.ts",
+      "before": "item.message.state = uncertain ? \"uncertain\" : retryWhenReady ? \"queued\" : \"held\";",
+      "after": "item.message.state = uncertain ? \"uncertain\" : \"queued\";",
+      "breaks": "queueWaitsForTurnEvidence"
+    },
+    {
+      "name": "a-refused-message-leaves-the-list",
+      "target": "apps/host/panes/pending-input.ts",
+      "before": "if (!fault) {\n      this.finish(item, \"sent\");",
+      "after": "if (!fault || !uncertain) {\n      this.finish(item, \"sent\");",
+      "breaks": "neverLostNorSentTwice"
+    },
+    {
+      "name": "a-sent-message-stays-in-the-list",
+      "target": "apps/host/panes/pending-input.ts",
+      "before": "if (!fault) {\n      this.finish(item, \"sent\");",
+      "after": "if (!fault) {\n      item.message.state = \"queued\";",
+      "breaks": "neverLostNorSentTwice"
     }
   ],
   "formal/claude-redraw.tla.ts": [
@@ -94,6 +115,43 @@
       "before": "return look === \"ready\" && still();",
       "after": "return look === \"ready\";",
       "breaks": "noForbiddenWrite"
+    }
+  ],
+  "formal/claude-shown-job.tla.ts": [
+    {
+      "name": "trusts-a-terminal-that-attached-just-now",
+      "target": "apps/host/agents/claude/claude-shown-job.ts",
+      "before": " || now() - terminals.changed < ATTACH_SETTLE_MS",
+      "after": "",
+      "breaks": "onlyTheOneItWasWrittenFor"
+    },
+    {
+      "name": "forgets-the-terminal-may-leave-before-the-write",
+      "target": "apps/host/agents/claude/claude-shown-job.ts",
+      "before": "unchanged: () => terminals.unchanged() && worker.unchanged()",
+      "after": "unchanged: () => worker.unchanged()",
+      "breaks": "onlyTheOneItWasWrittenFor"
+    },
+    {
+      "name": "asks-for-no-other-terminal",
+      "target": "apps/host/agents/claude/claude-shown-job.ts",
+      "before": "terminals.others > 0 || ",
+      "after": "",
+      "breaks": "onlyTheOneItWasWrittenFor"
+    },
+    {
+      "name": "asks-for-no-other-watched-job",
+      "target": "apps/host/agents/claude/claude-shown-job.ts",
+      "before": " || workers.some((one) => one !== worker && !one.unwatched)",
+      "after": "",
+      "breaks": "onlyTheOneItWasWrittenFor"
+    },
+    {
+      "name": "takes-an-unwatched-job-for-the-one-shown",
+      "target": "apps/host/agents/claude/claude-shown-job.ts",
+      "before": "  if (worker.unwatched) return { shows: \"another\" };\n",
+      "after": "",
+      "breaks": "onlyTheOneItWasWrittenFor"
     }
   ],
   "formal/check-slots.tla.ts": [

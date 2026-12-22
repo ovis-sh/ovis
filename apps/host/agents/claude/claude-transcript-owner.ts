@@ -1,5 +1,5 @@
 import { ConversationUnavailable } from "../common/conversation-shared.ts";
-import { SESSION_ID } from "./claude-sessions.ts";
+import { SESSION_ID } from "./claude-argv.ts";
 
 /** Inspect only complete records in the same bounded read that proves the file's identity. */
 export function transcriptContinuation(text: string, session: string): string | null {
