@@ -8,6 +8,12 @@ import { screenRows } from "./terminalScreen.ts";
  */
 interface Asking { prompt: string; repeats: number; cut: boolean }
 
+/** What the page itself knows of an asking: its clock, and how many inputs it has sent to a pane (HerdrSocket.inputCount). */
+export interface AskingFacts { now(): number; inputs(pane: string): number }
+
+/** Nobody reads a prompt and answers it within this. */
+const ANSWER_TAKES_MS = 500;
+
 function sameAsking(seen: Asking, now: Asking): boolean {
   return seen.prompt === now.prompt && (seen.repeats === now.repeats || (now.cut && now.repeats < seen.repeats));
 }
@@ -36,7 +42,9 @@ function printedPast(lines: readonly string[], prompt: string, columns: number):
  * printed its line break and works on, the prompt still the last text, and an answer sent again would wait in the
  * terminal for whatever reads next. A prompt whose cursor was never seen on it asks while it is the last text: a
  * script that prints its prompt with a line break and reads below it (`echo "Password:"; read -s`), or a screen
- * first seen after the answer. What was seen is one pane's: it is kept while that pane's screen is drawn again (a
+ * first seen after the answer. A terminal hands that script's words and its line break over apart, so the cursor may be
+ * drawn on the prompt for a moment: one that leaves within ANSWER_TAKES_MS, with nothing sent from this page, was moved
+ * by the program and answers nothing. What was seen is one pane's: it is kept while that pane's screen is drawn again (a
  * reconnect, a phone that let the pane go while hidden), and dropped when the terminal shows another pane.
  * An unsettled redraw may reveal a prompt but may not dismiss one: a missing prompt or displaced cursor then
  * is not proof that typing is safe to keep in a draft. A `"reflow"` (herdr's own redraw for the pane's new size, which a
@@ -88,10 +96,11 @@ export function throttledReads(gapMs: number, timers: ReadTimers = pageTimers): 
   };
 }
 
-export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { readonly cols: number }, cursorKnown: () => boolean): { read: (pane: string, settled?: boolean | "reflow") => string | null; peek: () => string | null; idle: () => boolean } {
+export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { readonly cols: number }, cursorKnown: () => boolean, facts?: AskingFacts): { read: (pane: string, settled?: boolean | "reflow") => string | null; peek: () => string | null; idle: () => boolean } {
   let seen: Asking | null = null;
   let seenOn: string | null = null;
   let active: string | null = null;
+  let since = { at: 0, inputs: 0 };
   const screen = (): { lines: string[]; starts: number[]; buffer: ReturnType<typeof screenRows> } => {
     const lines: string[] = [];
     const starts: number[] = [];
@@ -141,10 +150,14 @@ export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { re
       while (first > 0 && asked[first - 1]!.trimEnd() === words) first--;
       const asking: Asking = { prompt, repeats: last - first, cut: first === 0 };
       if (promptHasCursor(lines, starts, buffer.baseY + buffer.cursorY, buffer.cursorX, term.cols)) {
+        if (facts && (seen === null || !sameAsking(seen, asking))) since = { at: facts.now(), inputs: facts.inputs(pane) };
         seen = asking;
         active = prompt;
       } else if (seen === null || !sameAsking(seen, asking)) active = prompt;
-      else if (settled === true) active = null;
+      else if (settled === true) {
+        if (facts && facts.now() - since.at < ANSWER_TAKES_MS && facts.inputs(pane) === since.inputs) seen = null;
+        else active = null;
+      }
       return active;
     },
   };

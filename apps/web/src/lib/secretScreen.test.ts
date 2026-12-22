@@ -187,6 +187,46 @@ describe("read off libghostty's screen", () => {
     await show(["$ ./setup.sh", "Password:", "", ""], [2, 0], "Password:");
   });
 
+  /** The screens `echo "Password:"; read -s` draws when its line break comes a frame after its words, as a pty hands them over. */
+  const LOGIN = ["$ ./login", "Password:", "", ""];
+  const quick = async () => {
+    const term = await attached(80);
+    const page = { at: 1_000, sent: 0 };
+    const screen = createSecretScreen(term, () => true, { now: () => page.at, inputs: () => page.sent });
+    const show = async (rows: string[], cursor: [number, number]): Promise<string | null> => {
+      await parse(term, frame(80, rows, cursor));
+      return screen.read("a");
+    };
+    return { term, page, show };
+  };
+
+  test("a prompt whose own line break is drawn a moment after its words still asks, and goes on asking", async () => {
+    const { term, page, show } = await quick();
+    using _ = term;
+    expect(await show(LOGIN, [1, 9])).toBe("Password:");
+    page.at += 40;
+    expect(await show(LOGIN, [2, 0])).toBe("Password:");
+    page.at += 60_000;
+    expect(await show(LOGIN, [2, 0])).toBe("Password:");
+    expect(await show(["$ ./login", "Password:", "", "Welcome"], [3, 7])).toBeNull();
+  });
+
+  test("a prompt this page answered at once is answered, and so is one that stood long enough for an answer from elsewhere", async () => {
+    for (const answer of ["here", "elsewhere"] as const) {
+      const { term, page, show } = await quick();
+      using _ = term;
+      expect(await show(LOGIN, [1, 9])).toBe("Password:");
+      if (answer === "here") { page.at += 40; page.sent++; }
+      else {
+        // drawn again meanwhile: it stands since it was first seen
+        page.at += 400;
+        expect(await show(LOGIN, [1, 9])).toBe("Password:");
+        page.at += 400;
+      }
+      expect(await show(LOGIN, [2, 0]), answer).toBeNull();
+    }
+  });
+
   test("what was seen of one pane's prompt says nothing of the next pane's", async () => {
     using term = await attached(80);
     const screen = createSecretScreen(term, () => true);

@@ -196,7 +196,7 @@ export function createTerminalOutput(m: TerminalMount) {
   // open in xterm is guarded as a replayed one: its callback decides for a frame still parsing.
   // the masked prompt the screen shows now, if any (lib/secretScreen.ts). An attached pane's cursor is the
   // program's; a mirrored pane's repaints carry none, and a pane not known to be attached is read the same way
-  const secretScreen = createSecretScreen(term, () => mirroredRef.current === false);
+  const secretScreen = createSecretScreen(term, () => mirroredRef.current === false, { now: () => performance.now(), inputs: (pane) => m.socket.inputCount(pane) });
   // what judges a typed key against the prompt (onData, the keys caught before an attach, typing lost with a
   // connection) runs promptReads.now() first
   const promptReads = throttledReads(PROMPT_READ_GAP_MS);
