@@ -974,7 +974,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           });
           await settlePaste(delivery);
           writeStarted = true;
-          redraw.waited = false;
+          redraw.pasted();
           const sentAt = Date.now();
           const enterTarget = withFinalConfirm(activeWriter, () => confirm({ pasted: message, over, watch }), drawn(1));
           try { await inputController.sendKeys(enterTarget.writer, paneId, ["Enter"], { confirm: enterTarget.confirm, guard: () => allowed() && watch.stillVouches() }); }

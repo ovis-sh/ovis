@@ -60,6 +60,12 @@ export function claudeCheckSays(passed: boolean, look: ClaudeInputLook, rewritte
 
 /** How long one send waits in all for Claude to finish drawing, its paste and its Enter together. */
 export const REDRAW_WAIT_MS = 1_000;
+/**
+ * How long the Enter waits besides while the box still shows nothing of the paste: a Claude on a busy PC can take over a
+ * second to draw it, and has it all the same. What somebody types in Ovis meanwhile comes after the send, and would not
+ * be drawn any sooner.
+ */
+export const PASTE_DRAW_MS = 5_000;
 /** Between two looks. Real redraws were over 39 and 74 ms after the look that met them. */
 export const REDRAW_POLL_MS = 40;
 
@@ -69,7 +75,7 @@ const compact = (box: string): string => box.replace(/\s+/gu, "");
 
 /**
  * One send's wait for Claude to finish drawing, and what the input box showed meanwhile. herdr-core asks a write's
- * check up to three times, and all of a send's checks draw on the same second.
+ * check up to three times, and all of a send's checks draw on the same time.
  */
 export class ClaudeRedraw {
   /** An earlier look of this write met a redraw: to a later one, a missing box is no answer. */
@@ -78,7 +84,8 @@ export class ClaudeRedraw {
   past: readonly string[] | undefined;
   /** The paste went into a box, seen whole and with nothing typed in it, and not to a Claude whose box was not on the screen. */
   intoBox = false;
-  private left = REDRAW_WAIT_MS;
+  private readonly left = { redraw: REDRAW_WAIT_MS, paste: PASTE_DRAW_MS };
+  private atEnter = false;
   private bare = EMPTY_BOX;
   /** The words the box showed since the paste: null for none, false for more than one kind. */
   private words: string | false | null = null;
@@ -89,6 +96,12 @@ export class ClaudeRedraw {
   untyped(box: string | null): void {
     this.intoBox = box !== null;
     if (box !== null) this.bare = compact(box);
+  }
+
+  /** The paste is written: the looks from here on are for its Enter. */
+  pasted(): void {
+    this.waited = false;
+    this.atEnter = true;
   }
 
   /** The box on one read after the paste. `typed`: whether its colours tell its words from Claude's own; null if they cannot. */
@@ -115,15 +128,16 @@ export class ClaudeRedraw {
     let look = await check();
     if (look !== "redrawing") return look === "ready" && (!this.waited || still());
     this.waited = true;
-    const until = this.now() + this.left;
+    let since = this.now();
     while (look === "redrawing") {
-      const left = until - this.now();
-      if (left <= 0 || !still()) break;
-      await this.wait(Math.min(REDRAW_POLL_MS, left));
+      const of = this.atEnter && this.words === null ? "paste" : "redraw";
+      if (this.left[of] <= 0 || !still()) break;
+      await this.wait(Math.min(REDRAW_POLL_MS, this.left[of]));
       if (!still()) break;
       look = await check();
+      this.left[of] -= this.now() - since;
+      since = this.now();
     }
-    this.left = Math.max(0, until - this.now());
     return look === "ready" && still();
   }
 }

@@ -2,10 +2,22 @@
   "target": "apps/host/core/claude-redraw.ts",
   "mutants": [
     {
-      "name": "each-check-waits-its-own-second",
-      "before": "    this.left = Math.max(0, until - this.now());\n",
-      "after": "",
-      "breaks": "oneSecondInAll"
+      "name": "a-wait-is-not-counted",
+      "before": "      this.left[of] -= this.now() - since;\n",
+      "after": "      if (look !== \"ready\") this.left[of] -= this.now() - since;\n",
+      "breaks": "noWaitIsTooLong"
+    },
+    {
+      "name": "a-paste-that-is-not-drawn-has-one-second-too",
+      "before": "this.atEnter && this.words === null ? \"paste\" : \"redraw\"",
+      "after": "(\"redraw\" as \"redraw\" | \"paste\")",
+      "breaks": "aSlowClaudeIsWaitedFor"
+    },
+    {
+      "name": "waits-for-every-redraw-as-long-as-for-the-paste",
+      "before": "this.atEnter && this.words === null ?",
+      "after": "this.atEnter ?",
+      "breaks": "noWaitIsTooLong"
     },
     {
       "name": "forgets-the-words-another-paste-replaced",
@@ -71,7 +83,7 @@
       "name": "gives-up-on-a-record-written-again",
       "before": "look === \"redrawing\" || rewritten ?",
       "after": "look === \"redrawing\" ?",
-      "breaks": "noForbiddenWrite"
+      "breaks": "aSlowClaudeIsWaitedFor"
     }
   ]
 }

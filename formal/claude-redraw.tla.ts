@@ -14,12 +14,16 @@
  *   no box; Enter only with the message in the last read, never over an empty or a missing box, and on a folded paste only
  *   if no other words were seen since the paste; neither once the sender was cut off or somebody typed in Ovis during the
  *   wait, nor once any read met what stops this write, though it has gone since, or Claude's record named another
- *   conversation, or was written again and not read; one paste and one Enter at most; and no refusal without a reason,
- *   which a record written again is not.
- * - `oneSecondInAll`: the paste, its second check (herdr-core asks again) and the Enter wait REDRAW_WAIT_MS together.
+ *   conversation, or was written again and not read; and one paste and one Enter at most.
+ * - `aSlowClaudeIsWaitedFor`: a send that nothing stops is not given up early. While the box shows nothing but what it did
+ *   before the paste, the Enter waits PASTE_DRAW_MS for the paste to be drawn; any other redraw has REDRAW_WAIT_MS. A
+ *   record written again is no reason to end it.
+ * - `noWaitIsTooLong`: the paste, its second check (herdr-core asks again) and the Enter wait for redraws REDRAW_WAIT_MS
+ *   together, and for a paste that is not drawn PASTE_DRAW_MS.
  *
  * Bounds: 1 send, its paste checked twice and its Enter once, three reads a look with two pictures among them, pauses that
- * take 600 ms (a timer can only be late), so that the second one ends past the second.
+ * take 600 ms, and 2600 ms while nothing of the paste is drawn (a timer can only be late), so that the second one of each
+ * ends past its limit.
  *
  * Left out: how a read of the screen becomes a `ClaudeBox` and whether the box is whole, on the screen or with the stored
  * rows above a low pane, which `claude-redraw-send.test.ts` drives through the real send; Send anyway's own box; how
@@ -33,7 +37,7 @@
  * Traceability: `apps/host/core/claude-redraw.ts`, `apps/host/core/claude-live-box.ts` (`claudeInputLook`), `apps/host/core/composer.ts` (`drawn`),
  *   `apps/host/agents/claude/claude-selection.ts` (`claudeWriteTarget`)
  */
-import { type ClaudeBox, claudeCheckSays, type ClaudeInputLook, claudeLookSays, ClaudeRedraw, REDRAW_WAIT_MS } from "../apps/host/core/claude-redraw.ts";
+import { type ClaudeBox, claudeCheckSays, type ClaudeInputLook, claudeLookSays, ClaudeRedraw, PASTE_DRAW_MS, REDRAW_WAIT_MS } from "../apps/host/core/claude-redraw.ts";
 
 /**
  * `torn`: read in the middle of a redraw. `taken`: Claude's own tip, typed by a person now. `another`: somebody else's
@@ -49,7 +53,12 @@ const wordsOf = (seen: Box): string => WORDS[seen] ?? TIP;
 const boxOf = (seen: Box): ClaudeBox => seen === "dialog" ? "waits" : seen === "missing" ? "none" : seen === "foreign" || seen === "empty" ? seen
   : seen === "ours" || seen === "another" ? "folded" : "words";
 
-let clock = 0;
+/** what the send waited so far: for redraws, and for a paste of which nothing was drawn */
+let forRedraws = 0;
+let forThePaste = 0;
+/** Ovis pasted, and the box showed nothing but what it did before; and whether that was Claude's tip */
+let undrawn = false;
+let tipBefore = false;
 /** the sender was cut off, or somebody typed in Ovis: the send may not go on waiting */
 let calledOff = false;
 let step: "paste" | "paste again" | "Enter" | "sent" | "refused" = "paste";
@@ -69,10 +78,11 @@ let settleRecord: (() => void) | null = null;
 let settlePause: (() => void) | null = null;
 let violation: string | null = null;
 let overlong = false;
+let gaveUp = false;
 
-const newSend = (): ClaudeRedraw => new ClaudeRedraw(() => clock, (ms) => {
+const newSend = (): ClaudeRedraw => new ClaudeRedraw(() => forRedraws + forThePaste, (ms) => {
   // the clock moves only while the send waits, so it reads what the send has waited so far
-  if (clock + ms > REDRAW_WAIT_MS) overlong = true;
+  if (undrawn ? forThePaste + ms > PASTE_DRAW_MS : forRedraws + ms > REDRAW_WAIT_MS) overlong = true;
   sawLast = "tip";
   return new Promise<void>((resolve) => { settlePause = resolve; });
 });
@@ -104,8 +114,8 @@ function write(on: "tip" | "ours"): void {
 /** The send is over: what it saw on the way tells nothing more, and would only be another state. */
 function end(as: "sent" | "refused"): void {
   step = as;
-  clock = 0;
-  calledOff = sawStop = wordsChanged = rewritten = false;
+  forRedraws = forThePaste = 0;
+  calledOff = sawStop = wordsChanged = rewritten = undrawn = tipBefore = false;
   names = "ours";
   wordsSeen = null;
   sawLast = "tip";
@@ -118,7 +128,7 @@ function ask(): void {
   saidLast = "redrawing";
   void redraw.passes(check, still).then((passed) => {
     if (!passed) {
-      if (saidLast === "redrawing" && still() && clock < REDRAW_WAIT_MS) violation = "gave up early";
+      if (saidLast === "redrawing" && still() && (undrawn ? forThePaste < PASTE_DRAW_MS : forRedraws < REDRAW_WAIT_MS)) gaveUp = true;
       end("refused");
     } else if (step === "paste") {
       step = "paste again";
@@ -127,7 +137,8 @@ function ask(): void {
       write("tip");
       pastes += 1;
       step = "Enter";
-      redraw.waited = false;
+      undrawn = true;
+      redraw.pasted();
       ask();
     } else {
       write("ours");
@@ -171,7 +182,11 @@ export const finishLook = (
   settleLook = null;
   const middle = early ? last : first;
   sawLast = last;
+  if (step !== "Enter" && last !== "missing") tipBefore = last === "tip";
   for (const read of [first, last]) {
+    // without its colours a tip is Claude's own only where it stood before the paste
+    const asBefore = read === "empty" || read === "missing" || (wordsOf(read) === TIP && (middle === "tip" && read === "tip" || (tipBefore && !(read === "taken" && middle === "taken"))));
+    if (step === "Enter" && !asBefore) undrawn = tipBefore = false;
     if (read === "dialog" || (step !== "Enter" && (read === "foreign" || read === "another"))) sawStop = true;
     if (step !== "Enter" || wordsChanged || !(read === "ours" || read === "words" || read === "another" || read === "foreign" || (read === "taken" && middle === "taken"))) continue;
     if (wordsSeen !== null && wordsSeen !== read) wordsChanged = true;
@@ -194,7 +209,7 @@ export const finishPause = (reads: "ours" | "another"): void => {
   if (settlePause === null) return;
   const done = settlePause;
   settlePause = null;
-  clock += 600;
+  if (undrawn) forThePaste += 2600; else forRedraws += 600;
   names = reads;
   done();
 };
@@ -202,4 +217,5 @@ export const finishPause = (reads: "ours" | "another"): void => {
 export const callOff = (): void => { if (settleLook !== null || settleRecord !== null || settlePause !== null) calledOff = true; };
 
 export const noForbiddenWrite = (): boolean => violation === null && pastes <= 1 && enters <= pastes;
-export const oneSecondInAll = (): boolean => !overlong;
+export const aSlowClaudeIsWaitedFor = (): boolean => !gaveUp;
+export const noWaitIsTooLong = (): boolean => !overlong;
