@@ -46,8 +46,8 @@ export interface TranscriptStream {
   file?: TranscriptFile | undefined;
   hidden?: [number, number][] | undefined;
   current?: () => Steps<boolean>;
-  published?: { scan: object; through: number };
-  /** An apart scan left unkept because the file changed under it: kept (keepScan) once what it read is vouched for. */
+  published?: { scan: BoundaryScan; through: number };
+  /** An apart scan left unkept, as the file changed under it or it went on from another: kept (keepScan) once what it read is vouched for. */
   unkept?: { scan: BoundaryScan; previous: BoundaryScan | undefined; previousScanned: number | undefined };
   seen?: { from: number; digest: bigint };
   pictures?: PictureIndex | undefined;
@@ -440,9 +440,10 @@ export interface OmoAskIndex { open: Map<string, OmoAskState>; events: { at: num
 
 /**
  * `unreadIds[n]`: the ids `unread[n]` may hold (unreadIds), or null where one may be hidden there: a record the endpoint
- * cannot judge refuses a lookup only for an id it may hold.
+ * cannot judge refuses a lookup only for an id it may hold. `unreadMarks`: how many they are together, at most MARKS_LIMIT;
+ * a record past that is null.
  */
-export interface PictureIndex { at: Map<string, IndexedPicture>; loose: UuidMarks; blind: number | null; unread: [number, number][]; unreadIds: (Uint32Array | null)[]; bytes: PictureBytes; vouched: ({ key: string } & PictureRead) | null }
+export interface PictureIndex { at: Map<string, IndexedPicture>; loose: UuidMarks; blind: number | null; unread: [number, number][]; unreadIds: (Uint32Array | null)[]; unreadMarks: number; bytes: PictureBytes; vouched: ({ key: string } & PictureRead) | null }
 export interface PictureRead { began: number; wall: number }
 export interface PictureBytes { from: number; hashed: number; digest: bigint; pending: Uint8Array; through: number }
 const PICTURE_DIGEST_BYTES = 64 * 1024;
@@ -543,7 +544,7 @@ function putMark(marks: UuidMarks, mark: number): void {
   marks.count += 1;
 }
 const noPictures = (from: number, stream: TranscriptStream): PictureIndex => ({
-  at: new Map(), loose: { table: new Uint32Array(0), count: 0, log: new Uint32Array(0), logged: 0, read: 0, full: false }, blind: null, unread: [], unreadIds: [],
+  at: new Map(), loose: { table: new Uint32Array(0), count: 0, log: new Uint32Array(0), logged: 0, read: 0, full: false }, blind: null, unread: [], unreadIds: [], unreadMarks: 0,
   bytes: { from, hashed: from, digest: 0n, pending: new Uint8Array(0), through: from },
   vouched: stream.version ? { key: stream.version.key, began: performance.now(), wall: Date.now() } : null,
 });
@@ -652,14 +653,25 @@ export function keepScan(path: string, stream: TranscriptStream): void {
   delete stream.unkept;
 }
 
-export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStream, source: RecognizedConversation["source"], apart: boolean, fresh = false): Steps<void> {
+/** The scan of `stream`, an apart read, for a read of the same file grown since to go on from: a copy where others hold it too. */
+export function scanToGoOn(stream: TranscriptStream): BoundaryScan | undefined {
+  return stream.unkept?.scan ?? (stream.published && structuredClone(stream.published.scan));
+}
+
+/**
+ * `from` (scanToGoOn): the scan to go on from instead of the kept one, whatever the file's revision is called by now: its
+ * bytes are for the caller to check, so the result is left unkept. A file that does not go on from it is refused.
+ */
+export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStream, source: RecognizedConversation["source"], apart: boolean, from?: BoundaryScan): Steps<void> {
   if (source === "codex-transcript" || source === "grok-transcript" || source === "agy-transcript" || source === "muse-transcript") return;
   const previous = clearScans.get(path);
   const previousScanned = previous?.scanned;
-  let scan = fresh ? undefined : previous;
+  let scan = from ?? previous;
+  if (from !== undefined) from.id = stream.id;
   if (!scan || scan.id !== stream.id || scan.source !== source || scan.scanned > stream.length || (yield* bytesBeforeSteps(stream, scan.scanned)) !== scan.tail) {
+    if (from !== undefined) throw new Error("the transcript was rewritten under the read");
     scan = { id: stream.id, source, scanned: 0, floor: 0, tail: "", settings: {}, ...(source === "claude-transcript" ? { branch: { last: null, ends: new Map(), answers: [], forks: [] }, claude: { model: [], effort: [] }, pictures: noPictures(0, stream) } : {}), ...(source === "kimi-transcript" ? { undo: { anchors: [], undone: [] } } : {}), ...(source === "omo-transcript" ? { omoAsks: { open: new Map<string, OmoAskState>(), events: [] } } : {}) };
-  } else if (apart) scan = structuredClone(scan);
+  } else if (apart && from === undefined) scan = structuredClone(scan);
   const branch = scan.branch;
   let position = scan.scanned;
   let carry = Buffer.alloc(0);
@@ -744,7 +756,10 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
       }
       if (!skipping && scan.pictures && mayBeUnread(line)) {
         scan.pictures.unread.push([base + offset, base + newline]);
-        scan.pictures.unreadIds.push(unreadIds(line));
+        const ids = unreadIds(line);
+        const room = ids !== null && scan.pictures.unreadMarks + ids.length <= MARKS_LIMIT;
+        scan.pictures.unreadIds.push(room ? ids : null);
+        if (room) scan.pictures.unreadMarks += ids.length;
       }
       skipping = false;
       offset = newline + 1;
@@ -774,7 +789,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   scan.tail = yield* bytesBeforeSteps(stream, scan.scanned);
   stream.pictures = scan.pictures;
   const kept = () => clearScans.get(path) === previous && previous?.scanned === previousScanned;
-  if (!apart || (kept() && (stream.current === undefined || ((yield* stream.current()) && kept())))) {
+  if (!apart || (from === undefined && kept() && (stream.current === undefined || ((yield* stream.current()) && kept())))) {
     remember(clearScans, path, scan, 32);
     if (apart) stream.published = { scan, through: scan.scanned };
   } else stream.unkept = { scan, previous, previousScanned };

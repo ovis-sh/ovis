@@ -16,7 +16,7 @@ import { isContextClear, omoTaskResults, PI_IMAGE_REF, PI_PROMPT_IMAGE_REF, piIm
 import { skillPromptMessage } from "../agents/common/skill-activity.ts";
 import { CLAUDE_IMAGE_REF, claudeImageType, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { clearScans, rememberPaneRead, pictureChecks } from "./transcript-state.ts";
-import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP } from "./transcript-stream.ts";
+import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP } from "./transcript-stream.ts";
 import { type ResolvedTranscript, resolveTranscript } from "./transcript-paths.ts";
 
 export async function conversationImage(paneId: string, ref: string, codexHome?: string, opencodeDb?: string, grokHome?: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
@@ -382,6 +382,14 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
     const stat = yield* pinned();
     checkBoundFile(path, stat);
     const current = function* (snapshot: Stats): Steps<boolean> { return sameImageFile(snapshot, yield* pinned()) && (yield* named(snapshot)); };
+    /** the file as it is now, when it is still the one of `snapshot` and longer */
+    const grown = function* (snapshot: Stats): Steps<Stats | null> {
+      const now = yield* pinned();
+      if (now.dev !== snapshot.dev || now.ino !== snapshot.ino || now.size <= snapshot.size) return null;
+      // it can grow once more between the two looks
+      const at = file === undefined ? statSync(path) : yield* awaited(file.pathStats());
+      return at.dev === now.dev && at.ino === now.ino && at.size >= now.size ? now : null;
+    };
     if (file === undefined && !(yield* current(stat))) return null;
     const stream = transcriptStream("claude-transcript", path, stat, defaultCodexHome(), undefined, fd, file !== undefined);
     stream.file = file;
@@ -392,53 +400,49 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
     yield* applyHistoryBoundarySteps(path, stream, "claude-transcript", apart);
     const picture = yield* claudePictureSteps(stream, match, apart);
     if (!apart || (yield* current(stat))) return picture;
-    if (picture === null) return unpublish(stream);
-    // It changed under the read: only an append can keep the picture, and what was read may since be gone
-    // (a rewrite, then its undoing: ABA).
-    // Once what was read is vouched for, the scan is kept and the next read goes on from it: a file Claude keeps
-    // writing to grows under every read of a long one, which would otherwise be read again whole, and again.
-    let read = stream, readStat = stat;
-    for (let round = 0; round < APPEND_ROUNDS; round++) {
-      const now = yield* pinned();
-      if (now.dev !== readStat.dev || now.ino !== readStat.ino || now.size <= readStat.size || !(yield* named(now))) return unpublish(...scans);
-      const seen = read.seen!;
-      let digest = 0n;
-      for (let position = seen.from; position < readStat.size; position = Math.min(readStat.size, position + TRANSCRIPT_WINDOW_BYTES)) {
-        digest = Bun.hash.xxHash3(yield* streamBytes({ ...read, hidden: undefined }, position, Math.min(readStat.size, position + TRANSCRIPT_WINDOW_BYTES)), digest);
-        yield;
-      }
-      if (digest !== seen.digest) return unpublish(...scans);
-      // what the scan took from before this read (a warm boundary) is vouched for by the bytes its pictures digest
-      const whole = seen.from === 0 || (read.pictures !== undefined && read.pictures.bytes.from <= seen.from
-        && (yield* pictureBytesStandSteps({ ...read, length: readStat.size }, read.pictures.bytes)));
-      if (whole) keepScan(path, read);
-      const active = transcriptStream("claude-transcript", path, now, defaultCodexHome(), undefined, fd, file !== undefined);
-      active.file = file;
-      scans.push(active);
-      active.current = () => current(now);
-      active.seen = { from: 0, digest: 0n };
-      yield* applyHistoryBoundarySteps(path, active, "claude-transcript", true, !whole);
-      const again = yield* claudePictureSteps(active, match, true);
-      if (again === null) return unpublish(...scans);
-      if (yield* current(now)) return again;
-      // Claude appends while a long transcript is read, so the file is never the same twice: what this round read
-      // stands when the file has only grown since and its bytes up to `now` are still those the scan digested
-      const later = yield* pinned();
-      if (later.dev === now.dev && later.ino === now.ino && later.size > now.size && (yield* named(later)) && active.pictures !== undefined
-        && (yield* pictureBytesStandSteps({ ...active, length: now.size }, active.pictures.bytes))) {
-        keepScan(path, active);
-        return again;
-      }
-      read = active;
-      readStat = now;
-    }
-    return unpublish(...scans);
+    // It changed under the read: only an append can keep what it found, and what was read may since be gone (a rewrite,
+    // then its undoing: ABA). The scan goes on over what was appended, as that can hold a /clear, a rewind or the rest of
+    // a record still being written, and all it read is then checked once. Claude appends to a long transcript faster than
+    // it is read, so the file need not be still for this: it may only have grown.
+    const base = scanToGoOn(stream);
+    const now = yield* grown(stat);
+    if (base === undefined || now === null) return unpublish(stream);
+    const active = transcriptStream("claude-transcript", path, now, defaultCodexHome(), undefined, fd, file !== undefined);
+    active.file = file;
+    scans.push(active);
+    active.seen = { from: 0, digest: 0n };
+    active.current = () => current(now);
+    // A page read meanwhile can call the same bytes a new revision (transcriptGeneration). What this lookup read itself is
+    // checked below, whatever it is called; what an earlier one kept under the old name is left for the page's own scan.
+    yield* applyHistoryBoundarySteps(path, active, "claude-transcript", true, base.id !== active.id && stream.seen!.from > 0 ? undefined : base);
+    const index = active.pictures!;
+    // the check below reads the index's bytes: the lookup need not read them first
+    index.vouched = { key: active.version!.key, began: performance.now(), wall: Date.now() };
+    const again = yield* claudePictureSteps(active, match, true);
+    if (!(yield* pictureBytesStandSteps(active, index.bytes))) return unpublish(...scans);
+    // what lies before a /clear is not among the index's bytes
+    for (const scanned of scans) if (scanned.seen!.from < index.bytes.from && !(yield* seenBytesStandSteps(scanned))) return unpublish(...scans);
+    // the times moved again, so they do not tell a rewrite undone between the lookup and the check: a second look does
+    if (!(yield* current(now)) && ((yield* grown(now)) === null || !samePicture(again, yield* claudePictureSteps(active, match, true)))) return unpublish(...scans);
+    keepScan(path, active);
+    return again;
   } catch { return unpublish(...scans); }
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-/** How many times a picture read goes on over what was appended while it read before it gives up. */
-const APPEND_ROUNDS = 4;
+const samePicture = (left: TranscriptPicture | null, right: TranscriptPicture | null): boolean => left === null || right === null ? left === right
+  : left.mediaType === right.mediaType && Buffer.from(left.bytes).equals(right.bytes);
+
+/** Whether the file still holds what the scan of `stream` read of it, digested in the windows it was read in. */
+function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
+  const raw = { ...stream, hidden: undefined };
+  let digest = 0n;
+  for (let position = stream.seen!.from; position < stream.length; position += TRANSCRIPT_WINDOW_BYTES) {
+    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES)), digest);
+    yield;
+  }
+  return digest === stream.seen!.digest;
+}
 
 let pictureIndexOn = true;
 export function pictureIndexForTests(on: boolean): void {
