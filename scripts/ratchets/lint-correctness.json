@@ -564,7 +564,7 @@
   "scripts/unconfirmed-pc-notice-regression.ts": 2,
   "scripts/usage-regression.ts": 3,
   "scripts/verify-composer-lease.test.ts": 1,
-  "scripts/virtual-source-browser-qa.ts": 4,
+  "scripts/virtual-source-browser-qa.ts": 5,
   "scripts/web-panel-mobile-regression.ts": 1,
   "scripts/workflow-needs.test.ts": 1,
   "scripts/workspace-imports.ts": 1,
