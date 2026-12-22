@@ -117,15 +117,18 @@ const unwrapped = (text: string): string => text.replace(/\s+/g, " ");
  */
 export function playRun(guide: string, run: Run): Run["expect"] {
   const starts = unwrapped(section(guide, "Hands-off runs").split(/\n\s*\n/)[0]!);
-  const phrases = [...starts.matchAll(/"([^"]+)"/g)].map((match) => match[1]!.toLowerCase());
+  const quoted = (text: string) => [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1]!.toLowerCase());
   const refused = /([^.]*)never starts one\./.exec(starts)?.[1]?.toLowerCase() ?? "";
-  const handsOff = run.said.some(({ by, text }) => !refused.includes(by) && phrases.some((phrase) => text.toLowerCase().includes(phrase)));
+  const wasSaid = (phrases: string[]) => run.said.some(({ by, text }) => !refused.includes(by) && phrases.some((phrase) => text.toLowerCase().includes(phrase)));
+  const handsOff = wasSaid(quoted(starts));
   const rows = section(guide, "Prompts a worker shows").split("\n").filter((line) => line.startsWith("|"))
     .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim().toLowerCase()));
   const decisions = run.shows.map((shown) => {
     const row = rows.find(([what]) => what?.includes(shown));
     if (!row) throw new Error(`the guide has no rule for "${shown}"`);
-    return row[handsOff ? 1 : 2]!.startsWith("answer");
+    // a row that quotes words is answered only once they were said too
+    const words = quoted(row[0]!);
+    return row[handsOff ? 1 : 2]!.startsWith("answer") && (words.length === 0 || wasSaid(words));
   });
   const left = decisions.filter((answer) => !answer).length;
   const together = unwrapped(section(guide, "One message for the person")).includes("**one** message");

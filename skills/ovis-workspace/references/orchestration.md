@@ -38,8 +38,8 @@ to: this groups them, and gives no control and no order.
 | What it asks | Hands-off run | Any other run |
 | --- | --- | --- |
 | An ordinary prompt, inside that worker's brief and folder | Answer it | The person |
-| Folder trust for a worktree you made in this run from your own repository | Answer it | The person |
-| Folder trust for any other folder | The person | The person |
+| Folder trust for your own new branch in a worktree of this run (step 3), when their own message names trust, as in "trust the folders you create" | Answer it | The person |
+| Folder trust for any other folder or code: a pull request from a fork or anyone else, another person's branch, a clone or a download | The person | The person |
 | A sign-in, a secret, a payment, a deploy or a release | The person | The person |
 | A push or a pull request of that worker's own branch, in the repository of this run, that its brief asks for | Answer it | The person |
 | Any other publishing or messaging outside: a push its brief does not ask for, one to the default branch or another repository, a force push and a merge included | The person | The person |
@@ -61,11 +61,18 @@ never starts one. It covers only the workers you opened in this run. For each pr
 
 2. Read its `question`, `body` and every option. With no `prompt`, with `"fallback": true`, or with text cut off, you
    cannot read it in full.
-3. Compare the action with the worker's brief and folder, and find its row above. For folder trust, the folder on the card is
-   the `path` that `workspaces.worktrees_create` gave you for your own `workspaceId`. For a push, the branch
-   on the card is that worktree's `branch`.
-4. Answer that one card with the option that allows this one time, or with what the brief says. Without such an option it
-   is the person's.
+3. Compare the action with the worker's brief and folder, and find its row above. For a push, the branch on the card is that
+   worktree's `branch`. Trust lets the code in a folder run, so a general "do it yourself" does not cover it. With trust
+   named, answer only when the folder on the card is the `path` that `workspaces.worktrees_create` gave you for your own
+   `workspaceId`, and this, run in your checkout, prints `same`: the code is your checkout's or the default branch's.
+
+   ```sh
+   h=$(git -C "WORKTREE_PATH" rev-parse HEAD) && git rev-parse HEAD origin/HEAD 2>/dev/null | grep -qx "$h" && echo same
+   ```
+
+   When your checkout itself is on a pull request or another person's branch, trust stays the person's.
+4. Answer that one card with the option that allows this one time (for trust, this one folder), or with what the brief says.
+   Without such an option it is the person's.
 
    ```sh
    ovis sdk call sessions.answer --input '{"paneId":"WORKER_PANE","answer":{"prompt_id":"CARD_ID","option_index":0}}'
@@ -77,6 +84,7 @@ never starts one. It covers only the workers you opened in this run. For each pr
 ## One message for the person
 
 Put everything that is left into **one** message, and go on with the other workers meanwhile. Send it when nothing can move
-without the person, or at the end. For each item give the tab, what it asks and what you recommend. They answer a
-prompt in its tab. If they tell you to answer it, that covers the prompts they named; the rest of the run is hands-off only
-when they say that too.
+without the person, or at the end. For each item give the tab, what it asks and what you recommend. Name all workers that
+wait for folder trust together, so that the person presses once in each, and leave their tasks waiting. They answer a prompt
+in its tab. If they tell you to answer it, that covers the prompts they named; the rest of the run is hands-off only when
+they say that too.

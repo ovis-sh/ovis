@@ -354,8 +354,8 @@ Nothing was sent in any of these. An agent without this limit, such as Claude Co
 
 Each wait returns on a question, report or end state, or after at most 60 seconds. A timeout
 returns the latest state. Use `taskNeedsAttention` from `@ovis/sdk/core` to decide when to stop
-waiting. A question needs the person, or a coordinator they told to run without them
-(`ovis sdk guide orchestration`). While `waiting` is true every wait returns at once, so pause
+waiting. A question needs the person, or a coordinator they told to run without them. Folder trust needs the person
+unless they also named trust (`ovis sdk guide orchestration`). While `waiting` is true every wait returns at once, so pause
 between reads. A task released with `tasks.cancel(id, { by: own.paneId })`
 can still be running. Cancellation never closes a tab.
 
