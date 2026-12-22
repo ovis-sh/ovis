@@ -180,6 +180,20 @@ it("settles only once the read of the account's devices under way has landed, wi
   expect({ rows: panel!.devices?.rows.map(({ label }) => label), asks: asks.devices }).toEqual({ rows: ["phone"], asks: 1 });
 });
 
+it("settles only once the devices of a sign-in made in another tab were read", async () => {
+  let panel: ReturnType<typeof useAccountDevices> | undefined;
+  function Panel() { panel = useAccountDevices(true); return null; }
+  await page.render(<Panel />);
+  await until(() => panel?.devices !== null);
+  const held = Promise.withResolvers<void>();
+  gate = held.promise;
+  await elsewhere(signIn("other"));
+  await until(() => asks.devices === 2);
+  const read = panel!.settled().then(() => accountLists().devices.get()?.value);
+  await act(async () => { held.resolve(); await read; });
+  expect(await read).toMatchObject({ rows: [{ label: "tablet" }] });
+});
+
 it("never lists another account's PCs under the account Manage account was opened for", async () => {
   await page.render(<SettingsProvider><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
   await until(() => names("account-pcs").length === 2);

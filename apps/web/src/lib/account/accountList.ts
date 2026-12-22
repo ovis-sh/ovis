@@ -90,6 +90,11 @@ export class AccountList<T> {
     return this.last !== null && this.host.now() - this.last.at < ms ? this.last.read : this.read();
   }
 
+  /** Ends once the read under way has, and any that took its place; at once while none is. */
+  async settled(): Promise<void> {
+    for (let out = this.out; out !== null; out = this.out) await out.over.promise;
+  }
+
   private async answer(call: number): Promise<AccountRead<T> | null> {
     while (this.watchers.size > 0) {
       const { changes } = this;

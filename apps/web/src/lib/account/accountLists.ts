@@ -80,8 +80,8 @@ export const DEVICES_FRESH_MS = 30_000;
 /**
  * The account's devices for this browser's sign-in, read when `on` and again on `reread` and when the window comes back
  * after half a minute; null while signed out and before the first read. `settled`: the read under way, if one is, has
- * landed: a removal asked about before the first read ends would otherwise be told this page manages no account
- * (staging QA: a phone's dialog opened 180 ms before it).
+ * landed, whoever asked for it: a removal asked about before the first read ends would otherwise be told this page
+ * manages no account (staging QA: a phone's dialog opened 180 ms before it).
  */
 export function useAccountDevices(on: boolean, account?: string, service: AccountService = indexedAccountService): { readonly devices: AccountDevices | null; readonly reread: () => void; readonly settled: () => Promise<void> } {
   const list = accountLists(service).devices;
@@ -96,5 +96,5 @@ export function useAccountDevices(on: boolean, account?: string, service: Accoun
     return () => window.removeEventListener("focus", focus);
   }, [on, reread, list, account]);
   const devices = on && typeof read?.value === "object" ? read.value : null;
-  return useMemo(() => ({ devices, reread, settled: async () => { await landing.current; } }), [devices, reread]);
+  return useMemo(() => ({ devices, reread, settled: async () => { await landing.current; await list.settled(); } }), [devices, reread, list]);
 }
