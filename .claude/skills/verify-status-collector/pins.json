@@ -10,7 +10,7 @@
   "apps/host/herdr-host/collector.ts#parseStructureFrame": "f53afaf668934a708858d798e2b9179a894a7b046b4d02c5ad43520df282bd01",
   "apps/host/herdr-host/collector.ts#collectorLifetime": "e27c135ba4a75e6e766529c96c89e7a97f091ae9a5113c49efb13189a26d3227",
   "apps/host/herdr-host/collector.ts#resilientSubscription": "993e3452202bb5eaf75755f22603abb07ae45e8eeb0e0f9f6e58355a90f06f44",
-  "apps/host/herdr-host/collector.ts#startStatusCollector": "8294b004ff46d9dd58c0075bdf59c818ad779fd446830b1cdda3245e53de88ab",
+  "apps/host/herdr-host/collector.ts#startStatusCollector": "d4df59a666745f0dee77654caed400e7aab76c0d629267986c25b08ded1bad60",
   "apps/host/herdr/client.ts#subscribeEvents": "ab2e11ca4a7622fa26b9bc4a84238d35a1d226ff771c96be2c6b813e0e042b7e",
   "apps/host/herdr/runtime-select.ts#subscribeRuntime": "7e105d08d3efec2f97d16180666566c1bfee43399b23b6929606fc6b01856bb1",
   "apps/host/herdr/wire.ts#wireSubscription": "779f7519b0fa8210f7343085ccbf5281d20c6f079c64e12dcee25f2bb263ba41",
