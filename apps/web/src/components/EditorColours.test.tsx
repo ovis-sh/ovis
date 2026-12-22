@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import type { Colours } from "../lib/editorColours.ts";
 import { SYNC_HIGHLIGHT_LIMIT, type Runs } from "../lib/highlight.ts";
 import * as offThread from "../lib/highlightOffThread.ts";
@@ -8,7 +8,7 @@ import { VIRTUAL_HIGHLIGHT_CHARS } from "../lib/sourcePreview.ts";
 import { useEditorColours } from "./EditorColours.tsx";
 
 /** What the highlighter was asked, answered when the test says so. In its place and not the worker's: a worker outlives the test that started it. */
-let held: { source: string; resolve: (runs: Runs | null) => void }[] = [];
+let held: { source: string; resolve: (runs: Runs | null) => void; cancelled: boolean }[] = [];
 const answer = (given: "colours" | "nothing" = "colours") => act(async () => {
   const { source, resolve } = held.at(-1)!;
   resolve(given === "nothing" ? null : { lengths: Uint32Array.of(source.length), roles: Uint8Array.of(1) });
@@ -30,8 +30,9 @@ beforeEach(() => {
   held = [];
   highlighter = spyOn(offThread, "highlightRunsOffThread").mockImplementation((source) => {
     const { promise, resolve } = Promise.withResolvers<Runs | null>();
-    held.push({ source, resolve });
-    return { promise, cancel: () => false };
+    const job = { source, resolve, cancelled: false };
+    held.push(job);
+    return { promise, cancel: () => { job.cancelled = true; resolve(null); return true; } };
   });
   page = openPage();
 });
@@ -81,4 +82,18 @@ test("asks the worker for a short text too, where only the worker knows its lang
   expect(asked()).toEqual(["}"]);
   await answer();
   expect(seen!.source).toBe("fn a() {}");
+});
+
+test("takes back what still waits for the worker when the editor closes, and only then", async () => {
+  await draw(long("a"));
+  await draw(long("b"));
+  expect(held.map((job) => job.cancelled)).toEqual([false]);
+  await page.render(null);
+  expect(held.map((job) => job.cancelled)).toEqual([true]);
+});
+
+test("asks again after React's development check closes and opens it", async () => {
+  await page.render(createElement(StrictMode, null, createElement(Probe, { source: long("a"), language: "ts" })));
+  await answer();
+  expect(seen!.source).toBe(long("a"));
 });

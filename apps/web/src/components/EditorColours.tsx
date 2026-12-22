@@ -2,8 +2,9 @@ import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { flushSync } from "react-dom";
 
 import { coloursOf, editBetween, editedLine, lineStarts, type Colours } from "../lib/editorColours.ts";
-import { canHighlight, highlightRuns, highlightsInMore, SYNC_HIGHLIGHT_LIMIT, type Token } from "../lib/highlight.ts";
+import { canHighlight, highlightRuns, highlightsInMore, SYNC_HIGHLIGHT_LIMIT, type Runs, type Token } from "../lib/highlight.ts";
 import { highlightRunsOffThread } from "../lib/highlightOffThread.ts";
+import type { OffThreadJob } from "../lib/offThread.ts";
 import { VIRTUAL_HIGHLIGHT_CHARS } from "../lib/sourcePreview.ts";
 import "./HighlightedCode.css";
 import "./EditorColours.css";
@@ -25,15 +26,16 @@ export function useEditorColours(source: string, language: string | null): Colou
     catch { return null; }
   }, [source, wanted]);
   const newest = useRef<Asked | null>(null);
-  const running = useRef(false);
+  const running = useRef<OffThreadJob<Runs> | null>(null);
   const gaveUp = answer !== null && answer.language === wanted && answer.colours === null;
   useEffect(() => {
     const ask = (): void => {
       const asked = newest.current;
-      if (running.current || asked === null) return;
-      running.current = true;
-      void highlightRunsOffThread(asked.source, asked.language).promise.then((runs) => {
-        running.current = false;
+      if (running.current !== null || asked === null) return;
+      const job = running.current = highlightRunsOffThread(asked.source, asked.language);
+      void job.promise.then((runs) => {
+        if (running.current !== job) return;
+        running.current = null;
         if (newest.current === null) return;
         setAnswer({ language: asked.language, colours: runs === null ? null : coloursOf(asked.source, runs) });
         if (newest.current !== asked) ask();
@@ -42,7 +44,11 @@ export function useEditorColours(source: string, language: string | null): Colou
     newest.current = wanted === null || short !== null || gaveUp ? null : { source, language: wanted };
     ask();
   }, [source, wanted, short, gaveUp]);
-  useEffect(() => () => { newest.current = null; }, []);
+  useEffect(() => () => {
+    const job = running.current;
+    newest.current = running.current = null;
+    job?.cancel();
+  }, []);
   if (wanted === null) return null;
   return short ?? (answer !== null && answer.language === wanted ? answer.colours : null);
 }
