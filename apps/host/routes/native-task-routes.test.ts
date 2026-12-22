@@ -12,7 +12,7 @@ import * as herdr from "../herdr/client.ts";
 import * as claude from "../agents/claude/claude-selection.ts";
 import * as codex from "../agents/codex/codex-processes.ts";
 import * as agy from "../panes/agy-selection.ts";
-import type { AgentLaunch } from "../core/index.ts";
+import { pinTarget, type AgentLaunch } from "../core/index.ts";
 import * as starts from "../platform/process-start.ts";
 import { NativeTasks } from "../core/native-tasks.ts";
 import { DelegationBook, type SendResult } from "../core/delegations.ts";
@@ -115,7 +115,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       return response;
     },
   } });
-  return { client, state, orders, launched, created, delegations, nativeTasks, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
+  return { client, state, orders, launched, created, delegations, nativeTasks, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
 }
 
 describe("the saved launch mode", () => {
@@ -506,7 +506,7 @@ describe("native task lifecycle", () => {
   });
 
   it.skipIf(process.platform === "win32")("tells that a new Codex on herdr needs its first prompt from the person, then sends the task itself", async () => {
-    const { client, state, orders, created, accepted } = host();
+    const { client, state, orders, created, accepted, snapshot } = host();
     state.named = false;
     spyOn(herdr, "paneRead").mockResolvedValue({ text: "  >_ OpenAI Codex (v0.179.0)\n\n› Ask Codex to do anything\n" } as never);
     const { look, paused } = stepLooks();
@@ -518,9 +518,20 @@ describe("native task lifecycle", () => {
     await paused();
     clock.mockRestore();
     expect(await client.tasks.read(task.id)).toMatchObject({ state: "opening", waiting: true, reason: "codex_first_prompt" });
-    state.named = true;
+    // that prompt's own turn runs: the task waits for no person, and still keeps every other task out of its tab
+    Object.assign(state, { named: true, status: "working" });
+    await look();
+    await paused();
+    const working = await client.tasks.read(task.id);
+    expect([working.state, working.waiting, working.reason]).toEqual(["opening", false, undefined]);
+    state.status = "idle";
+    const binding = (await pinTarget(await snapshot(), "B"))!.pin.binding;
+    const other = await client.tasks.assign({ ...assignment, agent: "codex", key: "other", target: { ...assignment.target, binding } });
+    expect(await client.tasks.wait(other.id, { waitMs: 1000 })).toMatchObject({ state: "needs_terminal", reason: "task_worker_busy" });
+    expect(orders).toEqual([]);
     await look();
     await accepted;
+    expect(await client.tasks.read(task.id)).toMatchObject({ state: "accepted", waiting: false });
     expect(orders).toHaveLength(1);
   });
 
