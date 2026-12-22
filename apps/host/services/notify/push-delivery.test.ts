@@ -477,6 +477,36 @@ describe("one phone, held by two sign-ins", () => {
   it.each([
     ["an error", (push: Push) => push.onFailed("w1:p1"), "stopped on an error"],
     ["a terminal's end", (push: Push) => push.onEnded("w1:p1"), "terminal ended"],
+    ["the loss of all terminals", (push: Push) => push.onTerminalsLost(), "all terminals stopped, likely out of memory"],
+  ])("still tells the other one of %s when the newest was turned off while it was held", async (_name, happens, body) => {
+    let inUse = true;
+    const { push, clock } = timed({ canAnswer: (device) => device !== WATCH, inUse: () => inUse });
+    for (const [id, device] of [["a", "drive"], ["b", WATCH]] as const) push.subscribe(phoneEndpoint(id), { ...all, error: true }, device);
+    push.seed([{ ...pane("w1:p1", "idle", "claude"), agent: "claude" }]);
+    void happens(push);
+    await clock.to(1_000);
+    push.unsubscribe(phoneEndpoint("b").endpoint);
+    inUse = false;
+    await clock.to(30_000);
+    expect(bodies()).toEqual([body]);
+  });
+
+  it.each([["a", "the older"], ["b", "the newest"]])("does not tell the phone of a device it paired itself, by the address %p, %s", async (by) => {
+    const push = both();
+    const browser = { ...fake.subscription, endpoint: `${fake.subscription.endpoint}-desk` };
+    push.subscribe(browser, undefined, null, ["d".repeat(32)]);
+    push.subscribe(phoneEndpoint("a"), all, "drive", ["a".repeat(32)]);
+    push.subscribe(phoneEndpoint("b"), all, WATCH, ["b".repeat(32)]);
+    await push.devicePaired(PAIRED, [by.repeat(32)]);
+    // the desk's browser alone
+    expect(bodies()).toEqual(["New device paired: phone"]);
+    await push.devicePaired(PAIRED, ["c".repeat(32)]);
+    expect(fake.received).toHaveLength(3);
+  });
+
+  it.each([
+    ["an error", (push: Push) => push.onFailed("w1:p1"), "stopped on an error"],
+    ["a terminal's end", (push: Push) => push.onEnded("w1:p1"), "terminal ended"],
   ])("tells %s that only the older one wants", async (_name, happens, body) => {
     const push = both();
     push.subscribe(phoneEndpoint("a"), { ...all, error: true }, "drive");

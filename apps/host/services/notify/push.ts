@@ -387,8 +387,8 @@ export function createPushService(options: PushServiceOptions): PushService {
   });
 
   const phones = phoneAddresses(options);
-  /** Whom an alert goes to: every browser that wants it, and of a phone's addresses that do the last one registered. */
-  const ringing = (wanted: (subscription: PushSubscriptionRecord) => boolean = () => true): PushSubscriptionRecord[] => phones.ringing([...store().values()].filter(wanted));
+  /** Whom an alert may go to: also several addresses of one phone, of which one rings (`oncePerPhone`). */
+  const wanting = (wanted: (subscription: PushSubscriptionRecord) => boolean): PushSubscriptionRecord[] => [...store().values()].filter(wanted);
 
   function where(key: string, machineId: string): Pick<PushPayload, "machine_id" | "workspace_id"> {
     const workspace = workspaces.get(key);
@@ -523,9 +523,9 @@ export function createPushService(options: PushServiceOptions): PushService {
   /** Who hears of a question this pane asks now, by what the book names them. */
   function questionTo(machineId: string, paneId: string): string[] {
     if (muted(machineId, paneId)) return [];
-    const to = ringing(({ alerts = DEFAULT_ALERTS }) => alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
+    const to = wanting(({ alerts = DEFAULT_ALERTS }) => alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
     const hook = options.webhook?.prefs() ?? null;
-    return [...to.map(deviceName), ...(hook !== null && delayFor(hook, "blocked", null) !== null ? [webhookName()] : [])];
+    return [...new Set(to.map(deviceName)), ...(hook !== null && delayFor(hook, "blocked", null) !== null ? [webhookName()] : [])];
   }
 
   /** The pane asks: told after its wait. `before`: the same question as this server's last run left it, told to all but its `owed`. */
@@ -627,6 +627,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     hook?: (() => void) | undefined;
   }): Promise<void> {
     const end = Symbol();
+    const oncePerPhone = phones.oncePerPhone(deviceName);
     if (key !== undefined) ends.set(key, end);
     const told = new AlertRun<PushSubscriptionRecord>({
       clock, retries: timing.retries, track, inUse,
@@ -638,7 +639,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         await Promise.resolve();
         if (overtime && inUse()) return [];
         if (first) hook?.();
-        return broadcast(message, urgency, stillRegistered(group).filter(wanted));
+        return broadcast(message, urgency, oncePerPhone(stillRegistered(group).filter(wanted)));
       },
       over: () => { if (key !== undefined && ends.get(key) === end) ends.delete(key); },
     }).start(to);
@@ -703,7 +704,6 @@ export function createPushService(options: PushServiceOptions): PushService {
       groups.push(group);
       return group;
     };
-    // all addresses of a phone: only as one is sent is it known which want it (`oncePerPhone`)
     for (const subscription of store().values()) {
       const prefs = subscription.alerts ?? DEFAULT_ALERTS;
       if (alertPcAllowed(prefs, ...pcKeys(machineId)) && only?.includes(deviceName(subscription)) !== false) groupFor(prefs)?.to.push(subscription);
@@ -783,7 +783,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const next = new Map(store());
       if (replaced) next.delete(replaced.endpoint);
       for (const held of samePhone) next.set(held.endpoint, { ...held, ...(kept === undefined ? {} : { alerts: kept }), ...(takenOver(held) ? { device_id: deviceId } : {}) });
-      // to the end: of a phone's addresses the last one registered rings (`ringing`)
+      // to the end: of a phone's addresses the last one registered rings (`oncePerPhone`)
       if (samePhoneApp(subscription, subscription)) next.delete(subscription.endpoint);
       next.set(subscription.endpoint, { ...subscription, ...(kept === undefined ? {} : { alerts: kept }),
         ...(deviceId === undefined ? {} : { device_id: deviceId }),
@@ -851,11 +851,11 @@ export function createPushService(options: PushServiceOptions): PushService {
 
     async devicePaired(event, origin = []) {
       // its own tag per enrollment: a second delivery of the same event replaces the first instead of adding to it
-      const other = (subscription: PushSubscriptionRecord): boolean => subscription.device_id !== event.device_id
-        && !(subscription.browser_keys ?? []).some((key) => origin.includes(key));
+      const itself = ({ device_id, browser_keys = [] }: PushSubscriptionRecord): boolean => device_id === event.device_id || browser_keys.some((key) => origin.includes(key));
+      const other = (subscription: PushSubscriptionRecord): boolean => !phones.anyOfPhone(store().values(), subscription, itself);
       await announce({
         message: { pane_id: null, title: "Ovis", body: `New device paired: ${event.label}`, tag: `herdr-device-paired-${event.event_id}` },
-        urgency: "high", to: ringing().filter(other), wanted: other, inUse: () => false,
+        urgency: "high", to: wanting(other), wanted: other, inUse: () => false,
       });
     },
 
@@ -1063,17 +1063,18 @@ export function createPushService(options: PushServiceOptions): PushService {
       const key = paneStorageId(machineId, paneId);
       const at = lastStatus.get(key);
       if ((at === "working" && !failedBeforeQueuedTurn) || at === "blocked" || muted(machineId, paneId)) return;
-      const to = ringing((subscription) => wants(subscription, "error", machineId));
+      const to = wanting((subscription) => wants(subscription, "error", machineId));
       const hooked = options.webhook?.wants("error") === true;
       if (to.length === 0 && !hooked) return;
       const hookAt = options.webhook?.generation();
+      const oncePerPhone = phones.oncePerPhone(deviceName);
       schedule(key, machineId, paneId, [{ delay: timing.short, workers: false, to }], async (group, { first, overtime, stopped }, _group, pane) => {
         if (muted(machineId, pane.paneId)) return [];
         const at = changes.get(pane.key);
         const { title } = await lookUp(pane, machineId);
         if (stopped() || muted(machineId, pane.paneId) || ((overtime || !first) && changes.get(pane.key) !== at)) return [];
         if (!overtime && options.inUse?.()) return "held";
-        const live = stillRegistered(group).filter((subscription) => wants(subscription, "error", machineId));
+        const live = oncePerPhone(stillRegistered(group).filter((subscription) => wants(subscription, "error", machineId)));
         const hook = first && options.webhook?.wants("error") === true;
         if (live.length === 0 && !hook) return [];
         const message = failedMessage(pane.paneId, title);
@@ -1100,7 +1101,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       // what the pane worked on was told to the agent that goes on with it. One that has not gone back to work never may
       const heard = (prefs: AlertPrefs | null | undefined): boolean => finishDue(prefs ?? DEFAULT_ALERTS, finish) === "never";
       const wanted = (subscription: PushSubscriptionRecord): boolean => wants(subscription, "ended", machineId) && !heard(subscription.alerts);
-      const to = ringing(wanted);
+      const to = wanting(wanted);
       const hook = options.webhook?.wants("ended") === true && !heard(options.webhook.prefs());
       if (to.length === 0 && !hook) return;
       const hookAt = options.webhook?.generation();
@@ -1114,7 +1115,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     },
 
     async onTerminalsLost(machineId = "local") {
-      const to = ringing((subscription) => wants(subscription, "ended", machineId));
+      const to = wanting((subscription) => wants(subscription, "ended", machineId));
       const hook = options.webhook?.wants("ended") === true;
       if (to.length === 0 && !hook) return;
       const hookAt = options.webhook?.generation();

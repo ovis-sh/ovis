@@ -32,16 +32,15 @@ export function phoneAddresses(options: Pick<PushServiceOptions, "canAnswer" | "
       return { takenOver, changes: (held: PushSubscriptionRecord): boolean => samePhoneApp(held, subscription) && (reaches(by, held) || takenOver(held)) };
     },
 
-    /**
-     * Of `all`, in the order they were registered, every browser and the last address of each phone, as each of them rings
-     * the same phone. One whose sign-in lost its access leaves that to the one before it.
-     */
-    ringing: (all: readonly PushSubscriptionRecord[]): PushSubscriptionRecord[] =>
-      all.filter((held, at) => !all.slice(at + 1).some((later) => samePhoneApp(held, later) && delivers(later))),
+    /** Whether `is` holds for `held` itself or for any other address of its phone. */
+    anyOfPhone: (all: Iterable<PushSubscriptionRecord>, held: PushSubscriptionRecord, is: (one: PushSubscriptionRecord) => boolean): boolean =>
+      [...all].some((one) => (one.endpoint === held.endpoint || samePhoneApp(one, held)) && is(one)),
 
     /**
-     * For one alert whose addresses may want another kind of it, or wait another time: the first that is to be sent rings
-     * the phone, the last registered where several are, and only that one is tried again.
+     * For one alert: of the addresses it is to be sent to, every browser and one of each phone, as each of them rings the
+     * same phone. Decided as it is sent, since they may want another kind of it or wait another time, and one may be turned
+     * off meanwhile: the first to be sent rings the phone, the last registered where several are, and only that one is
+     * tried again. One whose sign-in lost its access leaves that to another.
      */
     oncePerPhone(phoneOf: (held: PushSubscriptionRecord) => string) {
       const rungBy = new Map<string, string>();

@@ -65,7 +65,7 @@
  * The phone app registers at the push relay with one key pair for the whole phone (push-phone.ts), a
  * browser with one per subscription. Each address its app came by keeps a record here, so that all of
  * them find their alerts in order, but only one of those that want an alert rings, the last one registered
- * (`ringing`). A choice at one of them, and turning alerts off there, holds for all that its sign-in
+ * (`oncePerPhone`). A choice at one of them, and turning alerts off there, holds for all that its sign-in
  * reaches (`reaches`): never for those of another pairing. It shows the alerts of all its PCs together, so the tags it
  * gets name this PC (push.ts `pcMark`).
  *

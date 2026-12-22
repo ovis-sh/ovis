@@ -178,7 +178,8 @@ function toWebSocketUrl(url: URL): URL {
  * Creates a portable HTTP/WebSocket transport targeting an Ovis host.
  * Attaches `Authorization: Bearer <token>` or `Authorization: Device <deviceToken>`,
  * `Origin`, and `X-Herdr-Machine: 1` for `/api/machines` paths only when the resolved URL
- * matches the configured base origin. A request with `credentials: "omit"` carries no `Authorization`.
+ * matches the configured base origin. To a request with `credentials: "omit"`
+ * it adds no `Authorization`; one the caller put there itself stays.
  */
 export function createHttpTransport(options: HttpTransportOptions): OvisTransport {
   assertKnownKeys(options as unknown as Record<string, unknown>, HTTP_TRANSPORT_OPTION_KEYS, "createHttpTransport");
