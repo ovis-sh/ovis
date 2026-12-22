@@ -14,7 +14,7 @@ import { resolveAgent } from "../agents/common/pane-context.ts";
 import { followServedThread } from "../approvals/codex.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, paneCodexProcess, rolloutThread } from "../agents/codex/codex.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "../platform/held-open.ts";
-import { processEnviron } from "../platform/process-env.ts";
+import { processEnviron, processExecutable } from "../platform/process-env.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { gjcPidUnderShell, gjcTranscriptFileForPane, isGjcProcess } from "../agents/gjc/gjc-runtime.ts";
 import { recentProcessTable } from "../agents/common/agent-processes.ts";
@@ -387,6 +387,13 @@ const asleep = (info: ProcessInfo | null | undefined) => info?.foreground_proces
 async function awake(info: ProcessInfo | null | undefined, signal: AbortSignal | undefined): Promise<void> {
   for (const deadline = performance.now() + UNREAD_ARGV_WAIT_MS; asleep(info).length > 0 && !signal?.aborted && performance.now() < deadline;) await pause(5);
 }
+const copilots = (info: ProcessInfo | null | undefined) => agentProcesses(info?.foreground_processes ?? [], "copilot");
+/**
+ * Whether herdr listed a process without its argv that may be a Copilot, and no Copilot with it. What it runs says so, not
+ * its name: Node 24 calls itself `MainThread`, and an npm Copilot is Node. One that has exited runs nothing.
+ */
+const copilotUnread = (info: ProcessInfo | null | undefined) => !copilots(info).some((entry) => entry.argv?.length)
+  && info?.foreground_processes?.some((entry) => !entry.argv?.length && typeof entry.pid === "number" && /^(copilot|node|bun)/.test(programName(processExecutable(entry.pid) ?? ""))) === true;
 /** What runs in another Copilot's pane; null when that pane is gone. A question that failed twice says nothing of it: refused, as the pane's own is. */
 const peerProcesses = (paneId: string) => paneProcessInfo(paneId).catch(() => paneProcessInfo(paneId)).catch((error: unknown) => {
   if (error instanceof HerdrError && ["pane_not_found", "pane_not_restored"].includes(error.code)) return null;
@@ -403,15 +410,15 @@ export async function copilotTranscriptPath(pane: HerdrPane, panes: readonly Her
       if (peer.pane_id === pane.pane_id || peer.agent !== "copilot") return;
       const cached = peerInfo?.has(peer.pane_id) === true;
       let info = cached ? peerInfo!.get(peer.pane_id) : await peerProcesses(peer.pane_id);
-      // one that sleeps may be this peer's Copilot, unless herdr lists that with its argv
-      const hidden = cached || agentProcesses(info?.foreground_processes?.filter((entry) => entry.argv?.length) ?? [], "copilot").length > 0 ? [] : asleep(info);
-      if (hidden.length > 0) {
+      if (!cached && copilotUnread(info)) {
         await awake(info, signal);
-        info = signal?.aborted ? info : await peerProcesses(peer.pane_id);
-        if (info?.foreground_processes?.some((entry) => !entry.argv?.length && hidden.some(({ pid }) => pid === entry.pid))) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_unread");
+        const again = signal?.aborted ? info : await peerProcesses(peer.pane_id);
+        if (copilotUnread(again)) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_unread");
+        // one the first answer knew by its name still holds its session when its child has the terminal in the second
+        if (copilots(again).length > 0 || copilots(info).length === 0) info = again;
       }
       peerInfo?.set(peer.pane_id, info ?? null);
-      const raw = agentProcesses(info?.foreground_processes ?? [], "copilot");
+      const raw = copilots(info);
       // A cached peer process that has exited may have been replaced by one we never asked about.
       if (cached && raw.some((entry) => typeof entry.pid === "number" && !processAlive(entry.pid))) throw new ConversationUnavailable("no_session_path", undefined, "copilot_peer_process_replaced");
       const processes = await collapseCopilotLauncher(raw);
