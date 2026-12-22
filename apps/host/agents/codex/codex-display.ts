@@ -58,14 +58,18 @@ async function displayLaunch(pane: HerdrPane, configuredHome?: string): Promise<
     if (process.platform === "win32") home = windowsCodexHome(pid, birth, configuredHome ?? defaultCodexHome());
     if (home === null) {
       const fallback = configuredHome ?? defaultCodexHome();
-      // Codex lets go of each of its database locks now and then, for a few milliseconds: a look between proves nothing (#6973)
-      for (const regained = Date.now() + LOCK_GAP_MS; home === null;) {
+      // Codex lets go of each of its database locks now and then, for a few milliseconds: a look between proves nothing
+      // (#6973). The time counts from the end of the first look, so a slow PC looks again too
+      for (let regained = Infinity; home === null;) {
         const store = await paneProcessStore(front, fallback);
         if (store && store.lockHolderBirth !== birth) return null;
         writers = store ? null : sharedDisplayWriters(fallback, pid);
         if (store || writers) home = store?.home ?? fallback;
         else if (process.platform !== "linux" || Date.now() >= regained) return null;
-        else await Bun.sleep(10);
+        else {
+          regained = Math.min(regained, Date.now() + LOCK_GAP_MS);
+          await Bun.sleep(10);
+        }
       }
     }
     if (configuredHome && home !== configuredHome) return null;

@@ -507,6 +507,15 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       } finally { read.mockRestore(); }
     }
     const said = (answer: Awaited<ReturnType<typeof reading>>) => JSON.stringify(answer?.turns ?? []);
+    const caught = (read: ReturnType<typeof reading>) => read.catch((error: unknown) => error);
+    /** what Chat asks for while it shows the conversation of `screen`: its page again, by the ID of its history */
+    const refresh = async (screen = shown(main)): Promise<ConversationPage> => ({ history_id: (await reading(() => {}, {}, screen))!.history_id, prompts: 3 });
+    const sideShown = [
+      "  clipped answer │  clipped answer", "                 │", "›                │› Ask a follow-up question",
+      "                 │", "  " + main + " │  " + side + " · Agent",
+      "                 │  Side from main thread · ^/ to switch · ^c to archive",
+    ].join("\n");
+    const sideMore = () => fs.appendFileSync(file(side), JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: "side more" } }) + "\n");
 
     it("reads the page once more when Codex appended while it was read, and shows that read", async () => {
       const answer = await reading((look) => { if (look === 2) appended("appended meanwhile"); });
@@ -526,7 +535,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       expect(said(await reading((look) => { if (look === 2) fs.appendFileSync(file(main), output("call_1", "first of two")); })), "one of two calls").toContain("first of two");
       calls("call_1");
       const other = reading((look) => { if (look === 2) writeFileSync(file(main), rootText() + call("call_1", "rm") + output("call_1", "removed")); });
-      expect(await other.catch((error: unknown) => error), "another command under the same call").toBeInstanceOf(ConversationReadPending);
+      expect(await other, "another command under the same call").toBeNull();
     });
 
     it("refuses a rollout deleted and written again, or cut", async () => {
@@ -571,13 +580,15 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
           const text = Reflect.apply(target, receiver, args);
           if (args[0] !== "/proc/locks" || gap <= 0) return text;
           gap -= 1;
+          // a look on a slow PC
+          for (const end = Date.now() + 40; Date.now() < end;);
           return String(text).split("\n").filter(line => !(line.includes(` ${tui.pid} `) && line.includes(`:${ino} `))).join("\n");
         },
       }));
       try {
         expect((await tui.stdout.getReader().read()).done).toBe(false);
         expect((await reading(() => {}))?.turns, "no gap").toHaveLength(2);
-        gap = 2;
+        gap = 1;
         expect((await reading(() => {}))?.turns, "a gap over the first look").toHaveLength(2);
         expect(gap).toBe(0);
         gap = Infinity;
@@ -591,41 +602,51 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
 
     // an unavailable conversation empties Chat; one still being read leaves on screen what is there (#6973)
     it("says the page is still being read, not that there is none, when Codex appends through both reads", async () => {
-      const twice = reading((look) => { if (look === 2) appended("first"); if (look === 4) appended("second"); });
-      expect(await twice.catch((error: unknown) => error)).toBeInstanceOf(ConversationReadPending);
-      expect(said(await reading(() => {})), "the next read").toContain("second");
+      const page = await refresh();
+      const twice = (look: number) => { if (look === 2) appended("first"); if (look === 4) appended("second"); };
+      expect(await caught(reading(twice, page))).toBeInstanceOf(ConversationReadPending);
+      expect(said(await reading(() => {}, page)), "the next read").toContain("second");
+      expect(await reading(twice), "to one that names no conversation it shows").toBeNull();
+    });
+
+    it("lets go of the conversation on screen when the one that grows is another", async () => {
+      const shownMain = await refresh(), shownSide = await refresh(sideShown);
+      const twice = (look: number) => { if (look === 2) appended("first"); if (look === 4) appended("second"); };
+      expect(await caught(reading((look) => { if (look === 2) sideMore(); }, shownMain, sideShown)), "a side chat opened over the main one").toBeInstanceOf(HistoryChanged);
+      expect(await caught(reading(twice, shownSide)), "back on the main one").toBeInstanceOf(HistoryChanged);
+      const settled = await reading((look) => { if (look === 2) appended("third"); }, shownSide);
+      expect(said(settled), "a second read that stands is shown").toContain("third");
     });
 
     it("says so for the turns between two pages and for older ones, which are not read again at once", async () => {
       writeFileSync(file(main), lines(main, ["first", "second", "third"]));
       const latest = (await reading(() => {}, { prompts: 1 }))!;
       for (const page of [{ before: latest.cursor! }, { since: latest.cursor! }]) {
-        const grown = reading((look) => { if (look === 2) appended(); }, { ...page, history_id: latest.history_id });
-        expect(await grown.catch((error: unknown) => error), JSON.stringify(page)).toBeInstanceOf(ConversationReadPending);
+        for (const named of [{ history_id: latest.history_id }, {}]) {
+          expect(await caught(reading((look) => { if (look === 2) appended(); }, { ...page, ...named })), JSON.stringify({ ...page, ...named })).toBeInstanceOf(ConversationReadPending);
+        }
         expect((await reading(() => {}, { ...page, history_id: latest.history_id }))?.turns.length).toBeGreaterThan(0);
       }
     });
 
     it("says so for a side chat Codex appends to", async () => {
-      const screen = [
-        "  clipped answer │  clipped answer", "                 │", "›                │› Ask a follow-up question",
-        "                 │", "  " + main + " │  " + side + " · Agent",
-        "                 │  Side from main thread · ^/ to switch · ^c to archive",
-      ].join("\n");
-      const more = () => fs.appendFileSync(file(side), JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: "side more" } }) + "\n");
-      const grown = reading((look) => { if (look === 2) more(); }, {}, screen);
-      expect(await grown.catch((error: unknown) => error)).toBeInstanceOf(ConversationReadPending);
-      expect(said(await reading(() => {}, {}, screen))).toContain("side more");
+      const page = await refresh(sideShown);
+      const more = (look: number) => { if (look === 2) sideMore(); };
+      expect(await caught(reading(more, page, sideShown))).toBeInstanceOf(ConversationReadPending);
+      expect(said(await reading(() => {}, page, sideShown))).toContain("side more");
+      expect(await reading(more, {}, sideShown), "to one that names no conversation it shows").toBeNull();
     });
 
     it("shows nothing of a rollout written over in place as it grows", async () => {
       const over = (turns: string[]) => writeFileSync(file(main), lines(main, turns));
       const inode = fs.statSync(file(main)).ino;
-      const once = reading((look) => { if (look === 2) over(["parent changed", "and more"]); });
-      expect(await once.catch((error: unknown) => error), "through the first read").toBeInstanceOf(ConversationReadPending);
+      const once = (look: number) => { if (look === 2) over(["parent changed", "and more"]); };
+      expect(await reading(once), "through the first read").toBeNull();
       over(["parent only"]);
-      const twice = reading((look) => { if (look === 2) appended(); if (look === 4) over(["parent changed", "and more", "and more again"]); });
-      expect(await twice.catch((error: unknown) => error), "through the second").toBeInstanceOf(ConversationReadPending);
+      expect(await caught(reading(once, await refresh())), "through the first read, on screen").toBeInstanceOf(HistoryChanged);
+      over(["parent only"]);
+      const twice = (look: number) => { if (look === 2) appended(); if (look === 4) over(["parent changed", "and more", "and more again"]); };
+      expect(await reading(twice), "through the second").toBeNull();
       expect(fs.statSync(file(main)).ino).toBe(inode);
     });
 

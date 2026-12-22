@@ -75,15 +75,23 @@ async function pageOnce(paneId: string, page: ConversationPage, live: () => bool
 const born = (info: { birthtimeMs: number }) => info.birthtimeMs > 0 ? info.birthtimeMs : null;
 
 /**
- * The page of a file that stood still through its read, and null when the pane shows no conversation that is proven. A
- * file that is still the pane's own but grew through every read proves no page either, yet the conversation is there:
- * ConversationReadPending, on which Chat keeps what it shows and asks again, where a null would empty it (#6973).
+ * A file that is still the pane's own but grew through every read proves no page, yet the conversation is there. On
+ * ConversationReadPending Chat keeps what it shows and asks again, where a null would empty it (#6973): only for a reader
+ * of this very history, which its history_id says, or the cursor its page was found by. One that shows another history
+ * lets go of it, and one that names none may show another: null, as for Copilot and Agy (conversation.ts).
  */
+function stillGrowing(page: ConversationPage, ...read: PageRead[]): null {
+  if (page.history_id !== undefined && read.some(({ answer }) => answer.history_id !== page.history_id)) throw new HistoryChanged();
+  if (page.history_id === undefined && page.before === undefined && page.since === undefined && page.from === undefined) return null;
+  throw new ConversationReadPending();
+}
+
+/** The page of a file that stood still through its read, and null when the pane shows no conversation that is proven. */
 async function checkedPage(paneId: string, page: ConversationPage, live: () => boolean, inspect: () => Promise<DisplayFile | null>) {
   const first = await pageOnce(paneId, page, live, inspect);
   if (first?.kind !== "grew") return first?.answer ?? null;
   // a side chat, and a page that starts or ends at a cursor, is not read again at once
-  if (first.initial.parent || page.before !== undefined || page.since !== undefined) throw new ConversationReadPending();
+  if (first.initial.parent || page.before !== undefined || page.since !== undefined) return stillGrowing(page, first);
   // Codex at work appends to its rollout as it is read (#6973). The same file grown is read once more, all of it checked
   // as before; that read stands only if nothing moved through it, the file is still the one first read (inode, birth,
   // thread), and the turns first read come back unchanged in it, but for what was added to the last one
@@ -91,7 +99,7 @@ async function checkedPage(paneId: string, page: ConversationPage, live: () => b
   const again = await pageOnce(paneId, page, live, inspect, first.initial);
   if (!again || thread === undefined || again.file.dev !== first.file.dev || again.file.ino !== first.file.ino
     || born(again.file) !== born(first.file) || again.file.size < first.grown.size || rolloutHeader(again.initial.path)?.id !== thread) return null;
-  if (again.kind === "grew" || !extendedBy(first.answer.turns, again.answer.turns)) throw new ConversationReadPending();
+  if (again.kind === "grew" || !extendedBy(first.answer.turns, again.answer.turns)) return stillGrowing(page, first, again);
   return again.answer;
 }
 
