@@ -893,7 +893,7 @@ export function App() {
           watching={viewOnly(selectedMachineId)}
           waiting={waiting} onNextWaiting={openNext}
           connection={headerConnection ?? (chipConnected ? "live" : "lost")}
-          connectionWord={headerConnection === "reconnecting" || headerConnection === "failed" ? connectionWord(headerConnection, t) : chipConnected ? t("Connected") : connWord} />}</SessionSummaryContext.Consumer>}
+          connectionWord={headerConnection === "reconnecting" || headerConnection === "failed" ? connectionWord(headerConnection, t, selectedMachineId) : chipConnected ? t("Connected") : connWord} />}</SessionSummaryContext.Consumer>}
         </div>
         </WebPanelContext.Provider>
         </OpenFileContext.Provider>

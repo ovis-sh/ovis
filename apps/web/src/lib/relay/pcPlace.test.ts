@@ -16,6 +16,17 @@ it("keeps a window in the background waiting until it is shown, one that waited 
   place.lost(false, 0);
   place.lost(false, 1);
   expect(place.waitsFor).toBe("press");
-  place.hid();
-  expect(place.waitsFor).toBe("shown");
+  expect([place.hid(), place.waitsFor]).toEqual([true, "shown"]);
+});
+
+it("stops a window on its way back to a place when it goes to the background, but not one whose session is up", () => {
+  const place = new PcPlace();
+  expect([place.hid(), place.waitsFor]).toEqual([false, undefined]);
+  place.lost(false, 0);
+  expect([place.hid(), place.waitsFor]).toEqual([true, "shown"]);
+  place.asked();
+  expect([place.hid(), place.waitsFor]).toEqual([true, "shown"]);
+  place.asked();
+  place.up();
+  expect([place.hid(), place.waitsFor]).toEqual([false, undefined]);
 });

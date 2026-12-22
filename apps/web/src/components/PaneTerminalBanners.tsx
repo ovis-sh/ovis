@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { ArrowLeft, Eye, SendHorizontal, SquareTerminal, Trash2, TriangleAlert } from "lucide-react";
+import { useWindowPaused } from "../lib/headerConnection.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { draftIsEmpty, type InputDraft } from "../lib/draft.ts";
 import type { TerminalPeek } from "../lib/terminalPeek.ts";
@@ -8,7 +9,7 @@ import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { useOwnPcRow } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { StoppedPaneBanner } from "./StoppedSessionsNotice.tsx";
-import { useWindowPaused } from "./TooManyWindowsNotice.tsx";
+import { PausedPaneBanner } from "./TooManyWindowsNotice.tsx";
 import { Button } from "./ui/Button.tsx";
 
 function TerminalInputStatus({ waiting, resumeHeld, showPcFailure }: { waiting: boolean; resumeHeld: boolean; showPcFailure: boolean }) {
@@ -98,8 +99,8 @@ export interface PaneTerminalBannersProps {
 /** The terminal lens's status rows over the grid: what holds the pane, the connection, a peek, held input. */
 export function PaneTerminalBanners({ children, paneId, chatView, presented, shown, noticesDocked, held, observing, viewOnly, canTakeOver, onOpenHere, unsupported, outputError, reattachRef, inputError, setInputError, connected, connectedBefore, connectionShown, inputReady, ended, released, watching, idleView, resumeHeld = false, draft, sendDraft, discardDraft, secretActive, peek, autoPeek, onEndPeek, onOpenTerminal, clipboardNote, pendingCopy = null, selectionRow }: PaneTerminalBannersProps) {
   const t = useT();
-  // TooManyWindowsNotice says it, and has the button
-  const paused = useWindowPaused();
+  // TooManyWindowsNotice or PausedPaneBanner says it, and has the button
+  const paused = useWindowPaused(useMachineId());
   return (
       <div className="terminal-banners">
         {children}
@@ -134,6 +135,7 @@ export function PaneTerminalBanners({ children, paneId, chatView, presented, sho
             {t("Terminal ended")}
           </div>
         )}
+        {paneId !== null && !ended && <PausedPaneBanner />}
         {paneId !== null && !chatView && !ended && !connectionShown && (!paused || draft.text.length > 0) && (
           <div className="terminal-banner terminal-banner-warning" role="status">
             {!paused && t(connectedBefore ? "Reconnecting to Ovis…" : "Connecting to Ovis…")}

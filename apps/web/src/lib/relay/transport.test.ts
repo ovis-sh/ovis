@@ -1380,3 +1380,41 @@ it("brings a window on screen back once after its place at the PC is taken, then
   await f.transport.connect();
   expect(f.fatal).toEqual([]);
 });
+
+it("stops the way back to a place at the PC when the window goes to the background, and takes it once the window is shown", async () => {
+  const shown = page("visible");
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, { carrierCloseError: PLACE_TAKEN });
+  await f.drop();
+  expect(f.clock.tasks.size).toBe(1);
+  shown.hide();
+  f.clock.advance(60_000);
+  expect([f.attempts.count, f.clock.tasks.size]).toEqual([1, 0]);
+  f.attempts.hang = 1;
+  shown.show();
+  expect(f.attempts.count).toBe(2);
+  // hidden during the attempt that takes the place: it is let end, and nothing follows it in the background
+  shown.hide();
+  f.attempts.stuck[0]!(new TypeError("Network offline"));
+  await expect(f.transport.connect()).rejects.toThrow("Network offline");
+  f.clock.advance(60_000);
+  expect([f.attempts.count, f.clock.tasks.size]).toEqual([2, 0]);
+  shown.show();
+  await f.transport.connect();
+  expect([f.attempts.count, (await f.transport.fetch("/api/health")).status]).toEqual([3, 200]);
+  expect(f.fatal).toEqual([]);
+});
+
+it("keeps reconnecting a window that lost its network, not its place at the PC, after it goes to the background", async () => {
+  const shown = page("visible");
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
+  f.attempts.failures = 1;
+  await f.drop();
+  shown.hide();
+  f.clock.advance(60_000);
+  expect(f.attempts.count).toBe(2);
+  await expect(f.transport.connect()).rejects.toThrow("Network offline");
+  f.clock.advance(60_000);
+  expect(f.attempts.count).toBe(3);
+  await f.transport.connect();
+  expect(f.transport.route).toBe("relay");
+});

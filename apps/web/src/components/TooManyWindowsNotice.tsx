@@ -1,17 +1,11 @@
-import { useUnreached } from "../lib/headerConnection.ts";
+import { useUnreached, useWindowPaused } from "../lib/headerConnection.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
-import { otherPcServer } from "../lib/relay/otherPcs.ts";
+import { currentOtherPcs, otherPcServer } from "../lib/relay/otherPcs.ts";
 import { getTransport } from "../lib/transport.ts";
 import { Button } from "./ui/Button.tsx";
 
 import "./UpdateControls.css";
-
-/** Whether the pane around goes over the page's own connection and that one waits for a press here: then nothing is reconnecting. */
-export function useWindowPaused(): boolean {
-  const ownPc = otherPcServer(useMachineId()) === null;
-  return useUnreached() === "places" && ownPc;
-}
 
 /** Newer windows of this device took this one's place at the PC (relay/pcPlace.ts): it connects again only at a press. */
 export function TooManyWindowsNotice({ pc }: { readonly pc: string | undefined }) {
@@ -23,6 +17,21 @@ export function TooManyWindowsNotice({ pc }: { readonly pc: string | undefined }
       <div className="notice-actions">
         <Button variant="primary" onClick={() => getTransport().reconnectNow?.()}>{t("Use this window")}</Button>
       </div>
+    </div>
+  );
+}
+
+/** The same in a pane of another PC, whose own connection the notice says nothing of. */
+export function PausedPaneBanner() {
+  const t = useT();
+  const machineId = useMachineId();
+  const paused = useWindowPaused(machineId);
+  const other = otherPcServer(machineId);
+  if (!paused || other === null) return null;
+  return (
+    <div className="terminal-banner terminal-banner-interactive terminal-banner-warning" role="status">
+      <span>{t("Open in too many windows")}</span>
+      <Button size="bar" className="terminal-banner-action" onClick={() => currentOtherPcs()?.retry(other)}>{t("Use this window")}</Button>
     </div>
   );
 }

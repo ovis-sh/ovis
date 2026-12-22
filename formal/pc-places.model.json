@@ -15,7 +15,7 @@
     },
     {
       "name": "a-window-on-screen-gives-up-at-once",
-      "before": "      this.cameBackAt = now;\n      return true;\n",
+      "before": "      this.cameBackAt = now;\n      this.returning = true;\n      return true;\n",
       "after": "",
       "breaks": "onScreenComesFirst"
     },
@@ -24,6 +24,12 @@
       "before": "this.until = hidden ? \"shown\" : \"press\";",
       "after": "this.until = \"shown\";",
       "breaks": "whoIsLeftOutSaysSo"
+    },
+    {
+      "name": "hiding-does-not-stop-the-way-back",
+      "before": "if (!this.returning && this.until === undefined) return false;",
+      "after": "if (this.until === undefined) return false;",
+      "breaks": "theBackgroundPushesNobodyOut"
     }
   ]
 }

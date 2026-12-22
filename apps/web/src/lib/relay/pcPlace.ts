@@ -7,10 +7,14 @@ export const COME_BACK_MS = 120_000;
  * out for ever. So a window in the background waits until it is shown. A window on screen comes back by itself once, as it
  * may find the place of one in the background; pushed out again, every place is taken by a window on screen, and it waits
  * for a press.
+ * A window whose session the PC dropped while it held it for a resume is not told why (4011, as after a restart of the PC): it
+ * comes back in the background too, or its alerts would stay silent after each restart.
  */
 export class PcPlace {
   private cameBackAt = -Infinity;
   private until: "shown" | "press" | undefined;
+  /** on its way back to a place, until its session is up */
+  private returning = false;
 
   get waitsFor(): "shown" | "press" | undefined { return this.until; }
 
@@ -18,18 +22,31 @@ export class PcPlace {
   lost(hidden: boolean, now: number): boolean {
     if (!hidden && now - this.cameBackAt >= COME_BACK_MS) {
       this.cameBackAt = now;
+      this.returning = true;
       return true;
     }
     this.until = hidden ? "shown" : "press";
     return false;
   }
 
-  /** The window went to the background: showing it again is asking for it, as a press is. */
-  hid(): void { if (this.until !== undefined) this.until = "shown"; }
+  /** The window is in the background: with no place, or on its way back to one, it waits until it is shown. Whether it does. */
+  hid(): boolean {
+    if (!this.returning && this.until === undefined) return false;
+    this.returning = false;
+    this.until = "shown";
+    return true;
+  }
+
+  /** Its session is up. */
+  up(): void {
+    this.returning = false;
+    this.until = undefined;
+  }
 
   /** The person asked for this window: it takes a place, and may come back once. */
   asked(): void {
     this.cameBackAt = -Infinity;
+    this.returning = true;
     this.until = undefined;
   }
 }

@@ -10,6 +10,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider, TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY } from "../lib/settings.ts";
 import type { TerminalPeek } from "../lib/terminalPeek.ts";
 import { otherPcId } from "../lib/relay/otherPcs.ts";
+import { withPausedPc } from "../lib/relay/pausedPc.fixture.ts";
 import { getTransport, setTransport } from "../lib/transport.ts";
 import { EMPTY_DRAFT } from "../lib/draft.ts";
 import { PaneFindContext } from "./PaneCanvas.tsx";
@@ -298,6 +299,23 @@ describe("PaneTerminal parts (characterisation)", () => {
       await draw(<MachineContext value={otherPcId("0123456789abcdef0123456789abcdef")}><PaneTerminalBanners {...dropped} /></MachineContext>);
       expect(text(".terminal-banner")).toEqual(["Reconnecting to Ovis…"]);
     } finally { setTransport(before); }
+  });
+
+  it("says it and offers the way back in the pane of another PC where this window lost its place", async () => {
+    const dropped = { ...base, connected: false, connectionShown: false };
+    await withPausedPc(async (machineId, opens) => {
+      const banner = (chatView: boolean) => draw(<MachineContext value={machineId}><PaneTerminalBanners {...dropped} chatView={chatView} /></MachineContext>);
+      for (const chatView of [true, false]) {
+        await banner(chatView);
+        expect(text(".terminal-banner")).toEqual(["Open in too many windowsUse this window"]);
+      }
+      expect(opens()).toBe(1);
+      await act(async () => { page.one(".terminal-banner button").click(); });
+      expect([opens(), text(".terminal-banner")]).toEqual([2, ["Reconnecting to Ovis…"]]);
+      // the page's own PC has its own connection
+      await draw(<PaneTerminalBanners {...dropped} />);
+      expect(text(".terminal-banner")).toEqual(["Reconnecting to Ovis…"]);
+    });
   });
 
   it("offers no check of the PC in a window that lost its place there", async () => {

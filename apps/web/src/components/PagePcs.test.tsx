@@ -198,7 +198,9 @@ it("says on the page's own PC and in one notice that too many windows have it op
     expect(notice.textContent).toBe("Too many windows on this device have Desk open, so this one is paused.Use this window");
     await act(async () => { notice.querySelector("button")!.click(); });
     expect(tree.opens).toBe(1);
-    expect([connectionWord("reconnecting", (key) => key), connectionWord("failed", (key) => key)]).toEqual(["Open in too many windows", "Open in too many windows"]);
+    const words = (machineId: string) => [connectionWord("reconnecting", (key) => key, machineId), connectionWord("failed", (key) => key, machineId)];
+    expect(words("local")).toEqual(["Open in too many windows", "Open in too many windows"]);
+    expect(words(otherPcId("b".repeat(32)))).toEqual(["Reconnecting…", "Can't reach the PC"]);
     tree.useCarrier(tree.reopen);
     await page.render(<SettingsProvider><TooManyWindowsNotice pc="Desk" key="off" /></SettingsProvider>);
     expect(page.window.document.querySelector('[data-testid="too-many-windows-notice"]')).toBeNull();

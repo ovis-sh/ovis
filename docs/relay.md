@@ -583,8 +583,11 @@ it, and the identity reset is refused.
    Every window of a browser is the same device, so a fifth window takes the place of another
    ([`apps/web/src/lib/relay/pcPlace.ts`](../apps/web/src/lib/relay/pcPlace.ts)). A window in the background
    that lost its place waits until it is shown. A window on screen comes back by itself after 1 to 3 seconds, at most
-   once in two minutes: it takes the place of the next one, until that is a window in the background.
+   once in two minutes: it takes the place of the next one, until that is a window in the background. Hidden before it is back,
+   it waits as well.
    Pushed out again, it says that the PC is open in too many windows and waits for **Use this window**.
+   One whose session the PC closed while it held it for a resume only hears `4011`, as after a restart of the PC, so it signs in
+   again from the background too.
    So windows on screen never go on pushing each other out, however many there are. The four places are not more, since the relay
    lets in eight sessions for a PC in all: a browser with more of them would shut out the person's phone.
 5. **Requests.** Every request, event stream and WebSocket the app opens becomes a stream of the

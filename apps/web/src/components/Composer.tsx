@@ -33,6 +33,7 @@ import { fieldOffset, useComposerAttachments } from "./useComposerAttachments.ts
 import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend } from "./composerTaps.ts";
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
+import { useWindowPaused } from "../lib/headerConnection.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { composerDraftKey, composerDrafts, underSendLock } from "../lib/composerDraft.ts";
 import { currentCodexThread } from "../lib/liveSessions.ts";
@@ -80,7 +81,6 @@ import { SideQuestions } from "./lazySurfaces.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
-import { useWindowPaused } from "./TooManyWindowsNotice.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import { isImeComposingKey } from "../lib/ime.ts";
 import { useT } from "../lib/i18n.ts";
@@ -382,7 +382,7 @@ export function Composer({
   }, [previewAttachmentId, previewIndex]);
   const agentLabel = agentDisplayLabel(agent);
   const offered = connected && answerHint === null && suggestion !== null ? suggestion : null;
-  const paused = useWindowPaused();
+  const paused = useWindowPaused(machineId);
   const offlineSentence = t(paused ? "Open in too many windows" : connectedBefore ? "Reconnecting…" : "Connecting…");
   const placeholder = !connected
     ? offlineSentence

@@ -279,8 +279,12 @@ export class RelayTransport implements Transport {
   };
   private readonly wake = (): void => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      // an attempt under way ends first (retry)
       if (this.attempt) this.attempt.hidden = true;
-      this.place.hid();
+      else if (this.place.hid()) {
+        this.cancelRetry?.();
+        this.cancelRetry = undefined;
+      }
       return;
     }
     if (!this.stopped && this.channel && (!this.channel.carrierOpen || this.resuming)) { this.dropCarrier(this.channel); return; }
@@ -451,6 +455,7 @@ export class RelayTransport implements Transport {
     this.slept = false;
     this.via = channel.direct;
     this.reach.up();
+    this.place.up();
     // what this carrier's PC selected is known before anyone is told it is up (its version)
     this.known = channel.server;
     this.routeChanged();
@@ -1153,6 +1158,8 @@ export class RelayTransport implements Transport {
 
   private retry(noImmediate = false): void {
     if (this.stopped || this.cancelRetry || this.standsDown()) return;
+    // hidden during the attempt that was to take its place at the PC again: the next one waits until it is shown
+    if (globalThis.document?.visibilityState === "hidden" && this.place.hid()) return;
     const timers = this.options.clock ?? clock;
     const woke = this.wakeReconnect;
     this.wakeReconnect = false;

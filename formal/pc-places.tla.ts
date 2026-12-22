@@ -10,7 +10,7 @@
  * - `noMoreThanItsPlaces`: the device never has more sessions than places.
  * - `aRoundEnds`: after the last thing a person or the network did, the windows push each other out only so many times.
  * - `aLiveOneStaysWhileADeadOneIsThere`: no live session gives way while the PC holds a dead one of the same device.
- * - `theBackgroundPushesNobodyOut`: no window comes back by itself after it lost its place in the background.
+ * - `theBackgroundPushesNobodyOut`: no window that was told its place is taken starts to come back while it is in the background.
  * - `whoIsLeftOutSaysSo`: at rest, a window on screen has its session or waits for a press, and says so.
  * - `onScreenComesFirst`: after a single event no window on screen is told to wait for a press while one in the background has a
  *   place. A second event within the round may lead to that, and a press puts it right.
@@ -18,6 +18,8 @@
  * Bounds: 3 windows (one not open yet), 2 places, then 2 events (3 with `--full`), and the time a window waits before it may
  * come back by itself again passes once.
  * Assumed: that time is longer than a round (`COME_BACK_MS`), so it passes only while no window is on its way.
+ * A window whose session the PC ended while it held it (`gone`) is not told that its place is taken: its resume is refused as after
+ * a restart of the PC, so it comes back in the background too. `aRoundEnds` holds for the round that starts.
  * Left out: a PC full of other devices, the carriers an app races, and a window's resume that the PC refuses for another reason.
  *
  * Traceability: `apps/host/relay/admissions.ts`, `apps/web/src/lib/relay/pcPlace.ts`, `apps/web/src/lib/relay/transport.ts`
@@ -32,9 +34,11 @@ interface Window {
   hidden: boolean;
   /**
    * `held`: its network went and the PC keeps the session; `gone`: the PC ended it meanwhile; `told`: the PC said its place is
-   * taken; `coming`: on its way back in; `waits`: for its person
+   * taken; `coming`: about to connect; `connecting`: its attempt is under way; `waits`: for its person
    */
-  is: "closed" | "up" | "held" | "gone" | "told" | "coming" | "waits";
+  is: "closed" | "up" | "held" | "gone" | "told" | "coming" | "connecting" | "waits";
+  /** the PC told it that its place is taken, and it has none since */
+  placeless: boolean;
 }
 
 const PLACES = 2;
@@ -42,7 +46,7 @@ const EVENTS = FULL ? 3 : 2;
 const ALL: readonly Which[] = [0, 1, 2];
 
 const sessions = new SignedInSessions(8, PLACES);
-const windows: readonly Window[] = ALL.map(() => ({ place: new PcPlace(), hidden: false, is: "closed" }));
+const windows: readonly Window[] = ALL.map(() => ({ place: new PcPlace(), hidden: false, is: "closed", placeless: false }));
 let now = 0;
 let waited = false;
 let events = 0;
@@ -54,7 +58,7 @@ let pushedFromBackground = false;
 let leftOut = false;
 
 const has = (is: Window["is"]): boolean => windows.some((window) => window.is === is);
-const atRest = (): boolean => !has("told") && !has("coming") && !has("gone") && !has("held");
+const atRest = (): boolean => !has("told") && !has("coming") && !has("connecting") && !has("gone") && !has("held");
 
 function pushed(which: Which): void {
   const window = windows[which]!;
@@ -67,6 +71,8 @@ function pushed(which: Which): void {
 function enter(which: Which): void {
   const window = windows[which]!;
   window.is = "up";
+  window.placeless = false;
+  window.place.up();
   sessions.admit("device", () => pushed(which), {
     route: "relay", since: 0, mux: { active: true, rttMs: undefined, measure: () => Promise.resolve(undefined) }, suspended: () => window.is === "held",
   });
@@ -92,7 +98,7 @@ export const hides = (which: Which): void => {
   const window = windows[which]!;
   if (window.is === "closed" || window.hidden || !happens()) return;
   window.hidden = true;
-  window.place.hid();
+  if (window.is !== "connecting" && window.place.hid()) window.is = "waits";
 };
 
 export const isShown = (which: Which): void => {
@@ -121,14 +127,28 @@ export const losesItsNetwork = (which: Which): void => {
 export const hears = (which: Which): void => {
   const window = windows[which]!;
   if (window.is !== "told") return;
+  window.placeless = true;
   const back = window.place.lost(window.hidden, now);
-  if (back && window.hidden) pushedFromBackground = true;
   if (!back && !window.hidden && recent === 1 && windows.some((other) => other.is === "up" && other.hidden)) leftOut = true;
   window.is = back ? "coming" : "waits";
 };
 
+export const connects = (which: Which): void => {
+  const window = windows[which]!;
+  if (window.is !== "coming") return;
+  if (window.hidden && window.placeless) pushedFromBackground = true;
+  window.is = "connecting";
+};
+
 export const comes = (which: Which): void => {
-  if (windows[which]!.is === "coming") enter(which);
+  if (windows[which]!.is === "connecting") enter(which);
+};
+
+/** The attempt ends with no session, for the network's sake. */
+export const failsToConnect = (which: Which): void => {
+  const window = windows[which]!;
+  if (window.is !== "connecting") return;
+  window.is = window.hidden && window.place.hid() ? "waits" : "coming";
 };
 
 /** A resume finds the session, or its PC knows none and the window opens a new one. */
