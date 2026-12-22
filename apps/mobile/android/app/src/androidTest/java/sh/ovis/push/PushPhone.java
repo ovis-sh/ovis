@@ -3,6 +3,7 @@ package sh.ovis.push;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.res.Resources;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 import com.getcapacitor.JSObject;
@@ -24,8 +25,19 @@ import org.json.JSONObject;
 /** The phone's side of push for the instrumented tests, with no Firebase project and no relay: a PC's push as FCM hands it over, and what is up. */
 public final class PushPhone {
     private static final class Service extends OvisMessagingService {
+        private Runnable meanwhile;
+
         Service(Context context) {
             attachBaseContext(context);
+        }
+
+        /** onNewToken reads its words once it knows that a PC has a dead endpoint, and before it shows the notice. */
+        @Override
+        public Resources getResources() {
+            Runnable now = meanwhile;
+            meanwhile = null;
+            if (now != null) now.run();
+            return super.getResources();
         }
     }
 
@@ -47,10 +59,15 @@ public final class PushPhone {
 
     /** The code of the refusal, or null, as `asking`'s page subscribes for `vapidKey` and `shown` is up once it is answered. */
     public static String subscribes(Context context, String asking, String shown, String vapidKey) {
+        return subscribes(context, asking, shown, vapidKey, () -> {});
+    }
+
+    /** `meanwhile` happens after FCM gave the token and before the endpoint is kept. */
+    public static String subscribes(Context context, String asking, String shown, String vapidKey, Runnable meanwhile) {
         String[] refused = { null };
         OvisPushPlugin plugin = new OvisPushPlugin() {
             @Override public Context getContext() { return context; }
-            @Override String shownPc() { return shown; }
+            @Override String shownPc() { meanwhile.run(); return shown; }
             @Override String fcmToken() { return "t1"; }
         };
         plugin.register(new PluginCall(null, "OvisPush", "1", "subscribe", new JSObject().put(OvisPushPlugin.ASKED_BY, asking).put("applicationServerKey", vapidKey)) {
@@ -67,6 +84,29 @@ public final class PushPhone {
 
     public static void newToken(Context context, String token) {
         new Service(context).onNewToken(token);
+    }
+
+    /** `token` comes, and the last PC is opened between the look for dead endpoints and the notice; done once both are. */
+    public static void newTokenAsTheLastPcOpens(Context context, String token, String page, String vapidKey, String endpoint) throws InterruptedException {
+        Thread opens = new Thread(() -> {
+            try {
+                subscribed(context, page, vapidKey, endpoint, token);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            OvisMessagingService.settleMoved(context);
+        });
+        Service service = new Service(context);
+        service.meanwhile = () -> {
+            opens.start();
+            try {
+                opens.join(1000);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        };
+        service.onNewToken(token);
+        opens.join();
     }
 
     /** `payload` encrypted for this phone (RFC 8291) and handed to the service as FCM does, sent at `sentAt`. */

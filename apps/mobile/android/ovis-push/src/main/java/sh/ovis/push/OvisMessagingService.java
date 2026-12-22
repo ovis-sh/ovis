@@ -74,17 +74,22 @@ public class OvisMessagingService extends FirebaseMessagingService {
     @Override
     public void onNewToken(String token) {
         PushStore.saveToken(this, token);
-        if (!PushStore.anyDead(this) || !mayNotify()) return;
-        String body = getString(R.string.ovis_push_moved_body);
-        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        NotificationManagerCompat.from(this).notify(MOVED_TAG, 0, builder(getString(R.string.ovis_push_moved), body)
-            .setContentIntent(open == null ? null : PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-            .build());
+        // the last PC opened between the look and the notice would take back one that is not up yet (settleMoved)
+        synchronized (PushStore.class) {
+            if (!PushStore.anyDead(this) || !mayNotify()) return;
+            String body = getString(R.string.ovis_push_moved_body);
+            Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            NotificationManagerCompat.from(this).notify(MOVED_TAG, 0, builder(getString(R.string.ovis_push_moved), body)
+                .setContentIntent(open == null ? null : PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+        }
     }
 
     /** onNewToken's notice goes once no PC has a dead endpoint left. */
     static void settleMoved(Context context) {
-        if (!PushStore.anyDead(context)) NotificationManagerCompat.from(context).cancel(MOVED_TAG, 0);
+        synchronized (PushStore.class) {
+            if (!PushStore.anyDead(context)) NotificationManagerCompat.from(context).cancel(MOVED_TAG, 0);
+        }
     }
 
     /** When the alert was sent, for one that comes late: FCM's own time, or now where it gives none or its clock is ahead. */

@@ -220,6 +220,22 @@ public class PushStoreTest {
         assertFalse(PushStore.anyDead(prefs));
     }
 
+    @Test public void anEndpointMadeForTheTokenBeforeIsDeadFromTheStart() throws org.json.JSONException {
+        MemoryPreferences prefs = new MemoryPreferences();
+        PushStore.saveToken(prefs, "first");
+        // the page's registration waited at the relay as FCM gave the second
+        PushStore.saveToken(prefs, "second");
+        PushStore.saveSlot(prefs, "http://a.lan", "https://push.ovis.sh/v1/push/a", "first", "ka", 1, true);
+        assertTrue(PushStore.dead(prefs, PushStore.slots(prefs).at("http://a.lan")));
+        assertTrue(PushStore.anyDead(prefs));
+        // asked for before the second came, the first is not taken for the newer one
+        PushStore.learnToken(prefs, "first", "first");
+        assertTrue(PushStore.anyDead(prefs));
+        // no other token came since: what FCM answers counts
+        PushStore.learnToken(prefs, "second", "first");
+        assertFalse(PushStore.anyDead(prefs));
+    }
+
     @Test public void keepsTheAccountsDoorbellApartFromEveryPc() throws org.json.JSONException {
         MemoryPreferences prefs = new MemoryPreferences();
         prefs.values.put("endpoints", "{\"https://app.ovis.sh\":{\"endpoint\":\"https://push.ovis.sh/v1/push/b\",\"vapidKey\":\"kb\"}}");

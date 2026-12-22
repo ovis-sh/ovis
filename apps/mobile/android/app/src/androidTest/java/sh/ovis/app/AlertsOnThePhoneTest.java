@@ -179,6 +179,21 @@ public class AlertsOnThePhoneTest {
     }
 
     @Test
+    public void aTokenThatCameWhileAPageSubscribedStillCounts() throws Exception {
+        assertNull(PushPhone.subscribes(context, A, A, "keyA", () -> PushPhone.newToken(context, "t2")));
+        SystemClock.sleep(500);
+        assertEquals("[ovis-moved]", PushPhone.up(context, 1).keySet().toString());
+    }
+
+    @Test
+    public void theNoticeDoesNotOutliveTheLastPcOpened() throws Exception {
+        PCStore.forget(context, A);
+        PushPhone.newTokenAsTheLastPcOpens(context, "t2", B, "keyB", B_ENDPOINT + "2");
+        SystemClock.sleep(1000);
+        assertEquals("[]", PushPhone.up(context, 0).keySet().toString());
+    }
+
+    @Test
     public void aRemovedPcAsksForNothing() throws Exception {
         PushPhone.newToken(context, "t2");
         assertEquals(1, PushPhone.up(context, 1).size());

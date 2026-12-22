@@ -430,6 +430,21 @@ describe("in the phone app", () => {
         expect(pc.held()).toEqual([renewed!]);
       });
 
+      it("has the PC drop what another address of it renewed since", async () => {
+        const pc = pcOf(kind);
+        const first = await ensurePushSubscription();
+        app.saved = null; // the other address renews, and drops the first
+        app.earlier = [first!];
+        const second = await ensurePushSubscription();
+        window.localStorage.setItem("ovis:push-taken:", first!); // back here, where the first is still the one known
+        app.saved = null;
+        app.earlier = [second!, first!];
+        const third = await ensurePushSubscription();
+        expect(pc.held()).toEqual([third!]);
+        await removePushSubscription();
+        expect(pc.held()).toEqual([]);
+      });
+
       it("ends all the app knows the PC had when alerts go off", async () => {
         const pc = pcOf(kind);
         const relay = await ensurePushSubscription();

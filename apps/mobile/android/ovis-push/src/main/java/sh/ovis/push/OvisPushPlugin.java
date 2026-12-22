@@ -250,7 +250,9 @@ public class OvisPushPlugin extends Plugin {
     void register(PluginCall call, boolean account) {
         String vapidKey = call.getString("applicationServerKey").replace("=", "");
         try {
+            String known = PushStore.token(getContext());
             String token = fcmToken();
+            PushStore.learnToken(getContext(), known, token);
             String endpoint;
             JSObject result = new JSObject();
             if (account) {

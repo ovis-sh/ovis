@@ -9,6 +9,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -115,7 +116,7 @@ final class PushStore {
     static PcSlots.Slot saveSlot(SharedPreferences prefs, String page, String endpoint, String token, String vapidKey, long now, boolean one) throws JSONException {
         PcSlots all = slots(prefs);
         PcSlots.Slot saved = all.save(vapidKey, page, endpoint, token, now, one);
-        prefs.edit().putString("pcs", all.write()).putString("token", token).remove("endpoints").apply();
+        prefs.edit().putString("pcs", all.write()).remove("endpoints").apply();
         return saved;
     }
 
@@ -143,6 +144,20 @@ final class PushStore {
     /** FCM gave this phone another token (OvisMessagingService.onNewToken). */
     static synchronized void saveToken(Context context, String token) {
         saveToken(prefs(context), token);
+    }
+
+    /** The token as this app last heard of it, or null. */
+    static synchronized String token(Context context) {
+        return prefs(context).getString("token", null);
+    }
+
+    /** A page's subscribe asked FCM for the token when `known` was the last one heard of; one that came since is newer, and stays. */
+    static synchronized void learnToken(Context context, String known, String token) {
+        learnToken(prefs(context), known, token);
+    }
+
+    static void learnToken(SharedPreferences prefs, String known, String token) {
+        if (Objects.equals(known, prefs.getString("token", null))) saveToken(prefs, token);
     }
 
     static void saveToken(SharedPreferences prefs, String token) {
