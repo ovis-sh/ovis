@@ -377,6 +377,20 @@ test("shows Copilot's dialog on its approval card, and none of the screen above 
   });
 });
 
+test("shows Copilot's dialog in time once the PC's clock was set back while it was up", async () => {
+  await withPane("copilot", "blocked", recorded("copilot-1.0.121-approve-edit-a"), async (pane) => {
+    const now = Date.now;
+    let back = 0;
+    using _clock = spyOn(Date, "now").mockImplementation(() => now() - back);
+    const prompt = (await card())!;
+    back = 60_000;
+    let reads = 0;
+    pane.onRead = () => { if (++reads > 20) back = 0; };
+    expect((await card())!.id).toBe(prompt.id);
+    expect(reads).toBeLessThan(20);
+  });
+});
+
 /** `screen` with the words of its first two options exchanged, each row as wide as before. */
 const swapped = (screen: string, one: string, two: string): string => screen
   .replace(`1. ${one}${" ".repeat(two.length - one.length)}`, `1. ${two}`).replace(`  2. ${two}`, `  2. ${one}${" ".repeat(two.length - one.length)}`);
@@ -399,18 +413,19 @@ test.each([
   const before = blinked(after);
   expect(change(after)).not.toBe(after);
   expect(change(after).split("\n").map((line) => line.trimEnd().length)).toEqual(after.split("\n").map((line) => line.trimEnd().length));
-  // each changed dialog is a new one, waited for until it is drawn whole: not here, a dozen times over
-  const sleep = Bun.sleep;
-  using _wait = spyOn(Bun, "sleep").mockImplementation(async (ms) => { if (typeof ms !== "number" || ms > 250) await sleep(ms); });
+  // each changed dialog is a new one, waited for until it is drawn whole: the clock runs ahead with each read
+  const now = Date.now;
+  let ahead = 0;
+  using _clock = spyOn(Date, "now").mockImplementation(() => now() + ahead);
   await withPane("copilot", "blocked", before, async (pane) => {
     // at each read of the answer in turn, up to the last one before its key; the change after that comes too late
     let refused = 0;
     for (let at = 1; ; at++) {
       pane.screen = before;
-      pane.onRead = undefined;
+      pane.onRead = () => { ahead += 250; };
       const prompt = (await card())!;
       let reads = 0;
-      pane.onRead = () => { if (++reads === at) pane.screen = change(after); };
+      pane.onRead = () => { ahead += 250; if (++reads === at) pane.screen = change(after); };
       const result = await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") });
       if (reads < at) { expect(result.status).toBe(200); break; }
       expect(result).toEqual({ status: 409, code: "prompt_changed" });

@@ -243,6 +243,9 @@ function copilotDialog(lines: string[], shown: number[]): number[] | null {
     ? shown.filter((index) => index > top && index < bottom) : null;
 }
 
+/** By agent: the rows of the dialog a card is made of alone, for one whose dialog has a frame of its own to tell it by. */
+const OWN_DIALOG: Readonly<Record<string, (lines: string[], shown: number[]) => number[] | null>> = { copilot: copilotDialog };
+
 /** What Copilot's dialog on `screen` says (copilotDialog), or null where there is none. */
 export function copilotDialogText(screen: string): string | null {
   const lines = Bun.stripANSI(screen).split(/\r?\n/);
@@ -264,7 +267,7 @@ const copilotRowOver = (line: string): string => tickless("copilot", line)
 export function parseFallbackPrompt(agent: string, screen: string): InteractivePrompt {
   const lines = Bun.stripANSI(screen).split(/\r?\n/);
   const drawn = lines.flatMap((line, index) => cleanLine(line) && !isDivider(line) ? [index] : []);
-  const dialog = agent === "copilot" ? copilotDialog(lines, drawn) : null;
+  const dialog = OWN_DIALOG[agent]?.(lines, drawn) ?? null;
   const shown = dialog ?? drawn;
   // the screen above the dialog stays in the id: with the same command asked once more, only that tells the two apart
   const over = dialog ? drawn.filter((index) => index < dialog[0]!) : [];
