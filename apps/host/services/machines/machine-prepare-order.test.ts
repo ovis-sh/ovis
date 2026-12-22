@@ -449,10 +449,14 @@ test.each(Object.entries(SCENARIOS))("prepare asks the PC in the same order: %s"
 test("the review of a setup says, last, that the home folder's access lists were not seen, and only there", async () => {
   const reviewed = async (homeDrive?: string) => {
     let shown: string[] = [];
-    await connect({ ...SCENARIOS["setup that waits for the person's approval"]!, ...(homeDrive ? { homeDrive } : {}) }, (manager) => {
+    steps = [];
+    const told = await connect({ ...SCENARIOS["setup that waits for the person's approval"]!, ...(homeDrive ? { homeDrive } : {}) }, (manager) => {
       const internals = manager as unknown as { wait(job: { public: SetupJob }): Promise<string> };
       spyOn(internals, "wait").mockImplementation(async (job) => { shown = [...job.public.installations]; return "approved"; });
     });
+    // the next setup wraps fetch anew: over this one's wrapper it would call itself
+    mock.restore();
+    expect(told.filter((step) => step === "connected" || step.startsWith("refused"))).toEqual(["connected"]);
     return shown;
   };
   const plain = await reviewed();
