@@ -57,6 +57,7 @@ export const TLA_TS_DIR = "formal";
 export type TlaTsModelName =
   | "typing-lease"
   | "pending-turn-gate"
+  | "claude-redraw"
   | "check-slots"
   | "delegations"
   | "ws-submit-probe"
@@ -108,6 +109,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "pending-turn-gate",
     file: "formal/pending-turn-gate.tla.ts",
     target: "apps/host/panes/pending-input.ts",
+  },
+  "claude-redraw": {
+    name: "claude-redraw",
+    file: "formal/claude-redraw.tla.ts",
+    target: "apps/host/core/claude-redraw.ts",
   },
   "pane-wait-list": {
     name: "pane-wait-list",

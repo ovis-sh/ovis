@@ -3,13 +3,15 @@ import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { architectures, assetFile, crateTree, expectedArchitectures, install, OVIS_LAUNCHER, TREE_RELEASE, type Manifest } from "./pty-sidecar.ts";
 
 import { parseWorkflow, runScript } from "./shell-workflow-rules.ts";
+import { importClosure, read } from "./source-scan.ts";
 import { tagTree } from "./tag-tree.ts";
 import { generateKeyPair, PTY_ASSETS, SERVER_PLATFORMS, releaseFile, DIST_ARCHIVE, signManifest, writeManifest, RELEASE_PUBLIC_KEY } from "./server-manifest.ts";
 import { testGitEnv } from "./test-git.ts";
+import { outsidePaths } from "./workflow-paths.test-helpers.ts";
 
 const version = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version: string }).version;
 const HOST = "#!/bin/sh\nprintf 'pty-sidecar: usage: fixture\\n' >&2\nexit 2\n";
@@ -357,6 +359,20 @@ describe("pty-sidecar-attach.yml", () => {
     expect(result.uploads).toEqual([]);
   });
 
+  // `writer | grep -q` under pipefail misses a match when grep leaves before the writer is done: SIGPIPE ends the writer and
+  // the pipe fails. A listing longer than a pipe holds (64 KiB) makes the writer outlast grep every time.
+  const LONG_LISTING = ["ovis-pty-sidecar.json", ...Array.from({ length: 4_000 }, (_, index) => `another-asset-of-this-release-${index}.zip`)].join("\n");
+  it("uploads nothing to a release that already has the host, however much is listed after it", async () => {
+    const before = await attach(LONG_LISTING);
+    expect([before.staged, before.code, before.uploads]).toEqual([false, 1, []]);
+    const since = await attach("ovis-pty-sidecar-linux-x64", undefined, ({ assets }) => writeFileSync(assets, LONG_LISTING + "\n"));
+    expect([since.staged, since.code, since.uploads]).toEqual([true, 1, []]);
+  });
+
+  it("never pipes into grep -q, which takes a match for a miss when it leaves before the writer", () => {
+    expect((STAGE + ATTACH).match(/.*\|\s*grep -\w*q.*/g)).toBeNull();
+  });
+
   it("attaches the launchers, Windows' included, only to a release with their own signed companion", async () => {
     const result = await attach(SERVER + "\n" + COMPANION, "good");
     expect(result.code, result.stderr).toBe(0);
@@ -534,5 +550,31 @@ describe("architectures", () => {
     expect(architectures(file(fat)).sort()).toEqual(expectedArchitectures(["aarch64-apple-darwin", "x86_64-apple-darwin"]));
     expect(expectedArchitectures(["x86_64-unknown-linux-musl"])).toEqual(["elf-x86_64"]);
     expect(architectures(file(Buffer.from("#!/bin/sh\n")))).toEqual(["unknown"]);
+  });
+});
+
+describe("the launcher's test on Windows", () => {
+  const root = join(import.meta.dir, "..");
+  const test = "apps/host/services/updates/launcher.test.ts";
+  const workflow = parseWorkflow(join(root, ".github/workflows/pty-sidecar.yml"));
+
+  // imported, and yet nothing the test sees depends on it
+  const LEFT_OUT: Record<string, string> = {
+    "package.json": "its version, which only a compiled server reads there; every release changes it",
+  };
+
+  it("runs before a merge for a pull request that changes the launcher, the test or a file of Ovis the test runs", () => {
+    // what the server that the test writes imports: join(import.meta.dir, "<file>")
+    const written = [...read(test).matchAll(/import\.meta\.dir, "(\.{1,2}\/[^"]+\.ts)"/g)].map((found) => posix.join(posix.dirname(test), found[1]!));
+    expect(written).toContain("apps/host/platform/launcher-channel.ts");
+    const { reached } = importClosure([test, ...written], read);
+    expect(outsidePaths(workflow, ["crates/ovis-launcher/src/main.rs", "crates/ovis-launcher/Cargo.lock", ...reached])).toEqual(Object.keys(LEFT_OUT));
+  });
+
+  it("is a step of the Windows build", () => {
+    const job = workflow.jobs["build-windows"]!;
+    expect(job["runs-on"]).toStartWith("windows-");
+    expect(job.if).toBeUndefined();
+    expect((job.steps ?? []).filter((step) => step.run?.includes(test)).map((step) => step.if)).toEqual(["hashFiles('crates/ovis-launcher/Cargo.toml') != ''"]);
   });
 });

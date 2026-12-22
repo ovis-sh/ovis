@@ -118,6 +118,19 @@ it("lists the PCs it knows in Settings and in Manage account alike while a read 
   expect(settings?.noPcs).toBe(false);
 });
 
+it("stops saying the service could not be reached once Manage account has read the PCs again", async () => {
+  let settings: AccountState | undefined;
+  fails = true;
+  await page.render(<SettingsProvider><AccountSection onAccount={(state) => { settings = state; }} signInElsewhere /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  const said = () => [...document.querySelectorAll('[role="alert"]')].some(({ textContent }) => textContent?.startsWith("The account service could not be reached."));
+  await until(said);
+  fails = false;
+  answers["mine"]!.pcs = [];
+  await change();
+  await until(() => settings?.pcs?.length === 0);
+  expect({ said: said(), noPcs: settings?.noPcs }).toEqual({ said: false, noPcs: true });
+});
+
 it("lists a waiting PC on its card and in Manage account alike while a read fails", async () => {
   await page.render(<SettingsProvider><UnconfirmedPcNotices /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
   const shown = () => ({ cards: cards(), manage: names("account-pcs") });
@@ -160,11 +173,25 @@ it("settles only once the read of the account's devices under way has landed, wi
   await until(() => asks.devices === 1);
   // the window comes back meanwhile, too soon for another read
   await act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
-  let settled = false;
-  const waiting = panel!.settled().then(() => { settled = true; });
-  expect({ settled, devices: panel!.devices }).toEqual({ settled: false, devices: null });
-  await act(async () => { held.resolve(); await waiting; });
+  expect(panel!.devices).toBeNull();
+  const read = panel!.settled().then(() => accountLists().devices.get()?.value);
+  await act(async () => { held.resolve(); await read; });
+  expect(await read).toMatchObject({ rows: [{ label: "phone" }] });
   expect({ rows: panel!.devices?.rows.map(({ label }) => label), asks: asks.devices }).toEqual({ rows: ["phone"], asks: 1 });
+});
+
+it("settles only once the devices of a sign-in made in another tab were read", async () => {
+  let panel: ReturnType<typeof useAccountDevices> | undefined;
+  function Panel() { panel = useAccountDevices(true); return null; }
+  await page.render(<Panel />);
+  await until(() => panel?.devices !== null);
+  const held = Promise.withResolvers<void>();
+  gate = held.promise;
+  await elsewhere(signIn("other"));
+  await until(() => asks.devices === 2);
+  const read = panel!.settled().then(() => accountLists().devices.get()?.value);
+  await act(async () => { held.resolve(); await read; });
+  expect(await read).toMatchObject({ rows: [{ label: "tablet" }] });
 });
 
 it("never lists another account's PCs under the account Manage account was opened for", async () => {
