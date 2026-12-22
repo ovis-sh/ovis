@@ -69,6 +69,11 @@ describe("a name in a reply", () => {
     expect(words.whole("Docs")).toBeUndefined();
   });
 
+  it("is looked for past a longer word that starts like it, also where its first character takes two code units", () => {
+    const rare = new WorktreeWords(new Map([["𠮷-fix", "w1"]]));
+    expect(rare.split("x𠮷-fix 𠮷-fix")).toEqual(["x𠮷-fix ", { name: "𠮷-fix", id: "w1" }]);
+  });
+
   it("is read as text, not as a pattern", () => {
     const odd = new WorktreeWords(new Map([["a+b-(1)", "w1"], ["x.y", "w2"]]));
     expect(odd.split("a+b-(1) xzy x.y")).toEqual([{ name: "a+b-(1)", id: "w1" }, " xzy ", { name: "x.y", id: "w2" }]);

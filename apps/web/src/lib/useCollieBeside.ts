@@ -51,7 +51,7 @@ export function useCollieBeside({ own, on, machines, selectedMachineId, selected
       setRows((now) => change.split ? changed(now, besideAfter(beside, change.split, slot, change.select)) : without(now, beside));
       return;
     }
-    setRows((now) => arranged(now, change));
+    setRows((now) => arranged(beside ? without(now, beside) : now, change));
     if (change.split) own.setSplit(change.split); else own.endSplit(change.solo);
   }, []);
   const open = useCallback((machineId: string, collie: string, roster: SessionSnapshot, workspaceId: string): void => {

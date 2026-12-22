@@ -93,8 +93,8 @@ describe("the worktree beside a Collie", () => {
     expect(drawn(left(rows), "o1")).toBeNull();
   });
 
-  it("shows another agent of the worktree once its own pane is closed", () => {
-    expect(drawn(open([], "one"), "c1", pc({ ...PANES, one: ["o2"] }))).toMatchObject({ workspace: "one", pane: "o2", inside: false });
+  it("shows another agent of the worktree once its own pane is closed, in that one's own view", () => {
+    expect(drawn(open([], "one"), "c1", pc({ ...PANES, one: ["o2"] }))).toMatchObject({ workspace: "one", pane: "o2", chat: false, inside: false });
   });
 });
 

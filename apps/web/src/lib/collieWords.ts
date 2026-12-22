@@ -78,7 +78,7 @@ export class WorktreeWords {
       const [after, next] = Array.from(text.slice(end, end + 4)), letters = Array.from(name);
       const goesOn = after === "." || after === ":" ? joins("a", next) : joins(letters.at(-1)!, after);
       if (before === "." || joins(letters[0]!, before) || goesOn) {
-        this.pattern.lastIndex = match.index + 1;
+        this.pattern.lastIndex = match.index + letters[0]!.length;
         continue;
       }
       if (match.index > done) parts.push(text.slice(done, match.index));

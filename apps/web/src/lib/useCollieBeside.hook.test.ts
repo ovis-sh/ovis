@@ -3,12 +3,12 @@ import { act, createElement } from "react";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "./page.fixture.ts";
-import { dockPane, resizeSplit, type SplitState } from "./split.ts";
+import { activateSlot, dockPane, resizeSplit, type SplitChange, type SplitState } from "./split.ts";
 import { useCollieBeside } from "./useCollieBeside.ts";
 import { useSplitState } from "./useSplitView.ts";
 
 const target = (paneId: string) => ({ machineId: "local", paneId });
-const PLACES: [string, string[]][] = [["main", ["m1", "c1"]], ["one", ["o1"]], ["two", ["z1"]]];
+const PLACES: [string, string[]][] = [["main", ["m1", "c1"]], ["one", ["o1", "o2"]], ["two", ["z1"]]];
 const snapshot = {
   protocol: 22, version: "test", layouts: [], agents: [], tabs: [], collies: ["c1"],
   panes: PLACES.flatMap(([workspace_id, ids]) => ids.map((id) => ({ pane_id: id, tab_id: `${id}:t`, workspace_id, terminal_id: id, agent: "claude" }) as HerdrPane)),
@@ -28,6 +28,8 @@ function Probe({ pane, on }: { pane: string; on: boolean }) {
   return null;
 }
 const draw = (pane: string, on = true) => page.render(createElement(Probe, { pane, on }));
+/** A change of the split with the pane it selects, in one step as the page makes it. */
+const place = (change: SplitChange, docked: boolean) => act(async () => { shown.placeSplit(change, docked); await draw(change.select.paneId); });
 const open = (workspaceId: string) => act(async () => { shown.open("local", "c1", snapshot, workspaceId); });
 /** The person's own split of `m1` and `z1`. */
 const mine = (): SplitState => dockPane(null, target("m1"), target("z1"), { slot: "a", edge: "right" })!.split!;
@@ -61,6 +63,18 @@ it("is the person's own split from the moment they put a pane into it", async ()
   await draw("c1");
   expect(shown.beside).toBeNull();
   expect(shown.split).toBe(own.split);
+});
+
+it("is that split too when the pane they put in takes the Collie's half, and they were in the other one", async () => {
+  await draw("c1");
+  await open("one");
+  const half = shown.split!.active, inside = activateSlot(shown.split!, target("c1"), shown.besideAt!)!;
+  await place(inside, false);
+  expect(shown.beside).toMatchObject({ pane: "o1", inside: true });
+  const change = dockPane(shown.split, target("o1"), target("o2"), { slot: half, edge: null })!;
+  await place(change, true);
+  expect(shown.beside).toBeNull();
+  expect(shown.split).toEqual(change.split);
 });
 
 it("closes alone, and leaves no split behind", async () => {

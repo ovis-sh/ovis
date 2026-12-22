@@ -407,7 +407,7 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
           : <MarkdownImage src={node.src} alt={node.alt} width={node.width} resolve={imageResolver} interactive={interactive} standalone={standalone} fallback={<Inline nodes={node.fallback} interactive={interactive} />} />}</span>;
       }
       case "strong": return <strong key={key}>{setApart(node.children) ?? <Inline nodes={node.children} interactive={interactive} />}</strong>;
-      case "em": return <em key={key}>{setApart(node.children) ?? <Inline nodes={node.children} interactive={interactive} />}</em>;
+      case "em": return <em key={key}><Inline nodes={node.children} interactive={interactive} /></em>;
       case "del": return <del key={key}><Inline nodes={node.children} interactive={interactive} /></del>;
       case "link": {
         const meta = linkHasVisibleText(node.children) ? classifyExternalLink(node.href) : null;

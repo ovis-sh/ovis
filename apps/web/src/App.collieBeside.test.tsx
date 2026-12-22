@@ -215,6 +215,19 @@ describe("a worktree's name in its Collie's Chat", () => {
 });
 
 describe("the pane beside a Collie and the rest of the page", () => {
+  it("shows the view picked for the agent that took the place of a closed one", async () => {
+    await app(async ({ push }) => {
+      await push(roster({ ...PLACES, w2: ["o1", "o2"] }));
+      await press("fix-cart");
+      await shows("c1* o1");
+      await push(roster({ ...PLACES, w2: ["o2"] }));
+      await shows("c1* o2");
+      await chatDrawn("o2");
+      await click(all('button[aria-label="Show the terminal"]', slotOf("o2"))[0]!);
+      expect(slotOf("o2").textContent).not.toContain("Working on");
+    }, { view: "chat" });
+  });
+
   it("is away in another tab or worktree, and there again on coming back", async () => {
     await app(async () => {
       await press("fix-cart");

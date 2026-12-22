@@ -68,7 +68,7 @@ export function besideOf(rows: Besides, machineId: string, paneId: string | null
     if (row.inside && (row.pane === paneId || (shown?.workspace_id === row.workspace && stands(row, snapshot)))) return row.pane === paneId ? row : { ...row, pane: paneId, chat: false };
     if (shown?.tab_id !== collie.tab_id || !stands(row, snapshot)) continue;
     const pane = snapshot.panes.some((each) => each.pane_id === row.pane && each.workspace_id === row.workspace) ? row.pane : worktreePane(snapshot, row.workspace, viewed(row.workspace))?.pane_id;
-    if (pane !== undefined) return pane === row.pane && !row.inside ? row : { ...row, pane, inside: false };
+    if (pane !== undefined) return pane === row.pane && !row.inside ? row : { ...row, pane, chat: row.chat && pane === row.pane, inside: false };
   }
   return null;
 }
