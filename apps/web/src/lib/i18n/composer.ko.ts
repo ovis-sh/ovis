@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_KO: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "에이전트 입력창에 /model을 입력하세요. 터미널을 열어도 자동으로 입력되지 않습니다.",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "다른 Codex 대화에서 작성한 초안입니다. 원래 대화로 돌아가거나 초안을 수정한 뒤 여기에서 보내세요.",
   "Deny": "거부",
   "Next question": "다음 질문",
@@ -24,7 +25,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Not sent: the page that started this agent left before it was ready. Send it now or discard it.": "보내지 않음: 이 에이전트를 시작한 페이지가 준비되기 전에 떠났습니다. 지금 보내거나 버리세요.",
   "Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.": "보내지 않음: omp가 시작되는 동안 터미널에 입력이 있었습니다. 터미널의 입력 줄을 확인한 뒤 이 메시지를 보내세요.",
   "Not sent: the agent started for this message has ended. Review the message before sending it.": "보내지 않음: 이 메시지를 위해 시작한 에이전트가 종료되었습니다. 보내기 전에 메시지를 확인하세요.",
-  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "이 PC에서 선택한 대화로 보낼 수 없습니다. 초안은 남아 있습니다. 터미널을 사용하세요.",
   "Not sent: the pane's terminal or agent session changed. Review the message before sending it again.": "보내지 않음: 패널의 터미널이나 에이전트 세션이 바뀌었습니다. 다시 보내기 전에 메시지를 확인하세요.",
   "Skip question": "질문 건너뛰기",
   "Submit ({n})": "제출 ({n})",
@@ -237,8 +237,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Type your answer": "답 입력",
   "Type your own answer": "직접 답 입력",
   "Search models": "모델 검색",
-  "Show the {tab} tab": "{tab} 탭 보기",
-  "{question}. {count} more models in this tab: search, or show another tab.": "{question}. 이 탭에 모델이 {count}개 더 있어요. 검색하거나 다른 탭을 보세요.",
   "Yes (y)": "예 (y)",
   "No (n)": "아니요 (n)",
   "Save the typed answer": "입력한 답 저장",
@@ -287,7 +285,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "Comments on the reply": "답변에 단 코멘트",
   "Remove comment": "코멘트 삭제",
   "Too long with the comments: remove a comment or shorten the message.": "코멘트를 합치면 너무 깁니다. 코멘트를 지우거나 메시지를 줄이세요.",
-  "Update this PC to send comments on a reply. Your message and comments stayed here.": "답변 코멘트를 보내려면 이 PC를 업데이트하세요. 메시지와 코멘트는 그대로 남아 있습니다.",
+  "Update this PC to send this message. It stayed here.": "이 메시지를 보내려면 이 PC를 업데이트하세요. 메시지는 그대로 남아 있습니다.",
   "Not sent: the message is in the terminal's input line. Clear it there, or press Enter there to send it.": "보내지 않음: 메시지가 터미널 입력 줄에 들어가 있습니다. 거기서 지우거나, 거기서 Enter를 눌러 보내세요.",
   "Not sent: no agent is running in this pane. Your message stayed here.": "보내지 않음: 이 패널에서 실행 중인 에이전트가 없습니다. 메시지는 그대로 남아 있습니다.",
   "1 comment": "코멘트 1개",
@@ -336,4 +334,5 @@ export const COMPOSER_KO: Record<string, string> = {
   "Attached 1 line ({chars} chars) as {name}.": "1줄({chars}자)을 {name} 파일로 첨부했습니다.",
   "Paste as text": "텍스트로 붙여넣기",
   "Approve": "승인",
+  "Reasoning": "추론 강도",
 };

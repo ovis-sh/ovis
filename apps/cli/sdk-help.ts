@@ -6,26 +6,28 @@ export function sdkHelp(subcommand?: string): string {
   switch (subcommand ?? "") {
     case "list":
       return [
-        "Usage: ovis sdk list [--read-only] [--json]",
+        "Usage: ovis sdk list [--read-only] [--json] [--url <url>]",
         "",
         "List all tools registered in OVIS_SDK_SURFACE.",
         "",
         "Flags:",
         "  --read-only         Show only read-only tools",
         "  --json              Output tool definitions as JSON",
+        "  --url <url>         Accepted as in ovis sdk call. The list is this command's own: no host is asked",
         "  -h, --help          Show this help",
         "",
       ].join("\n");
     case "guide":
-      return "Usage: ovis sdk guide <topic>\n\nTopics: sdk, agents, machines, orchestration, browser, recovery\n";
+      return "Usage: ovis sdk guide <topic>\n\nTopics: sdk, agents, machines, orchestration, worktrees, browser, recovery\n";
     case "describe":
       return [
-        "Usage: ovis sdk describe <toolName> [--json]",
+        "Usage: ovis sdk describe <toolName> [--json] [--url <url>]",
         "",
         "Show a tool's description, read-only flag, and JSON Schema.",
         "",
         "Flags:",
         "  --json         Output the raw surface entry as JSON",
+        "  --url <url>    Accepted as in ovis sdk call. The schema is this command's own: no host is asked",
         "  -h, --help     Show this help",
         "",
       ].join("\n");
@@ -47,22 +49,36 @@ export function sdkHelp(subcommand?: string): string {
         "  -h, --help               Show this help",
         "",
       ].join("\n");
+    case "follow":
+      return [
+        "Usage: ovis sdk follow <taskId>... [flags]",
+        "",
+        "Wait for tasks you handed out with tasks.start or tasks.assign. Returns when one of them reports, ends, dies or",
+        "shows a prompt that was not named yet, or when Ovis restarted, with what happened to each and what to do next.",
+        "It has no time limit of its own. Cut off, run the same command again: it reads the tasks as they are now, so",
+        "nothing is missed. To wait again after it returned, run the command it printed: an ID there carries a mark",
+        "(ID:mark) of what you were told, so an open prompt does not end the next wait at once.",
+        "",
+        "Flags:",
+        "  --timeout <seconds>      Return after this long with nothing new",
+        "  --url, --token, --token-env, --device-token, --device-token-env",
+        "                           As in ovis sdk call",
+        "  -h, --help               Show this help",
+        "",
+      ].join("\n");
     default:
       return [
         "Usage: ovis sdk <command> [arguments]",
         "",
         "Inspect and invoke SDK tools on an existing Ovis host.",
         "Use tasks.start for a new native tab or tasks.assign for a selected agent pane.",
-        "Use tasks.background for a tracked FAP task and tasks.interrupt for its recorded turn.",
-        "With the owner's confirmation, tasks.release ends local tracking of an unknown FAP task. The worker may still run.",
-        "Background tasks require owner access to this PC and an explicit surface and permission preset.",
-        "Use sessions.* for native Ovis agent panes and agents.* for FAP threads.",
         "",
         "Commands:",
         "  list [--read-only] [--json]               List available SDK tools",
         "  guide <topic>                             Read an offline agent guide",
         "  describe <toolName> [--json]              Show tool metadata and JSON Schema",
         "  call <toolName> [--input <json> | --k v]  Invoke a tool and print JSON result",
+        "  follow <taskId>...                        Wait until one of your tasks needs you",
         "",
         "Environment:",
         `  OVIS_URL           Target Ovis host URL (default: the Ovis the ovis command belongs to, else ${DEFAULT_OVIS_URL})`,
@@ -99,7 +115,7 @@ export function mcpHelp(): string {
     "  --read-only                   List and allow only passive reads",
     "  --only <csv>                  Allow only matching tools or prefixes (e.g. sessions.*,terminals.read)",
     "                                Name sessions.prompt, sessions.answer, sessions.spawn, tasks.assign, tasks.artifact,",
-    "                                tasks.background, tasks.interrupt, tasks.release, machines.exec and each jobs tool explicitly",
+    "                                machines.exec and each jobs tool explicitly",
     "  --exclude <csv>               Exclude matching tools or prefixes (e.g. workspaces.*,files.upload_image)",
     "",
     "Other:",

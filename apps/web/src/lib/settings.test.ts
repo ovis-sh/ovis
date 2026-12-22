@@ -323,7 +323,8 @@ describe("settings saved across app versions", () => {
     ["expandThinking", "ovis:expand-thinking", false, true],
     ["foldWork", "ovis:fold-work", true, false],
     ["foldUpdates", "ovis:fold-updates", false, true],
-    ["filesPanel", "ovis:files-panel", false, true],
+    ["showDelegatedTasks", "ovis:show-delegated-tasks", false, true],
+    ["fileOpen", "ovis:file-open", "split", "popup"],
     ["reuseExternalLinkTab", "ovis:reuse-external-link-tab", false, true],
   ] satisfies SeparateSetting[];
 
@@ -624,9 +625,9 @@ it("accepts only booleans for switches and keeps device choices local", () => {
   const switches = [
     ["device", false, [
       "releasePaneAway", "followHerdrFocus", "codexDrag", "sidebarPeek", "herdrPrefixKeys", "sidebarBackgroundWorkspaces",
-      "composerArtifacts", "composerPasteSend", "expandThinking", "foldUpdates", "keepScreenOn", "terminalKeyboardOnRequest",
+      "composerArtifacts", "composerPasteSend", "expandThinking", "foldUpdates", "showDelegatedTasks", "keepScreenOn", "terminalKeyboardOnRequest",
       "terminalFoldKeyBar", "chatKeyRow", "terminalDoubleTapPaste", "keyBarHaptics", "terminalAttachButton",
-      "suggestionChip", "alertSound", "wrapCode", "filesPanel", "reuseExternalLinkTab",
+      "suggestionChip", "alertSound", "wrapCode", "reuseExternalLinkTab",
     ]],
     ["device", true, ["foldWork", "composerAttachLongPaste", "predictiveEchoUnderline", "paneClipboard", "alertsOn"]],
     ["shared", false, ["showQuickReplies", "showUsage"]],
@@ -662,7 +663,7 @@ it("keeps only supported choices and falls back to each setting's default", () =
     ["usageGlance", "session", ["week"], ["nearest"]],
     ["usageSort", "manual", ["remaining", "used"], ["alphabetical"]],
     ["defaultView", "auto", ["chat", "terminal"], ["split"]],
-    ["fileOpen", "popup", ["panel"], ["tab"]],
+    ["fileOpen", "split", ["popup"], ["tab", "panel"]],
     ["webLinks", "tab", ["panel"], ["popup"]],
     ["markdownStyle", "editorial", ["tinted", "colorful", "plain"], ["Editorial", "classic"]],
     ["workingStyle", "wool", WORKING_STYLES, ["Wool", "pulse"]],
@@ -912,7 +913,7 @@ describe("interface and terminal font minimums", () => {
     expect(DEFAULT_SETTINGS.uiFontSize).toBeNull();
     expect(DEFAULT_SETTINGS.terminalFontSize).toBeNull();
     expect(terminalFontSize(DEFAULT_SETTINGS, false)).toBe(14);
-    expect(terminalFontSize(DEFAULT_SETTINGS, true)).toBe(12);
+    expect(terminalFontSize(DEFAULT_SETTINGS, true)).toBe(13);
     for (const size of [9, 10, 13, 14, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
     expect(sanitizeSettings({ terminalFontSize: 1 }).terminalFontSize).toBe(9);
     expect(sanitizeSettings({ terminalFontSize: 99 }).terminalFontSize).toBe(22);
@@ -1459,11 +1460,11 @@ describe("shared settings", () => {
     expect([kept.agentNamedGroups, kept.agentGroupNames, kept.agentGroupOf]).toEqual([true, ["Tasks"], { "local:p1": "Tasks" }]);
   });
 
-  it("defaults terminal font size and line height by viewport (14px/1.1× desktop, 12px/1.0× mobile), clamps, and preserves choices", () => {
+  it("defaults terminal font size and line height by viewport (14px/1.1× desktop, 13px/1.0× mobile), clamps, and preserves choices", () => {
     expect(DEFAULT_SETTINGS.terminalLineHeight).toBeNull();
     expect(DEFAULT_SETTINGS.terminalFontSize).toBeNull();
     expect(terminalFontSize(DEFAULT_SETTINGS, false)).toBe(14);
-    expect(terminalFontSize(DEFAULT_SETTINGS, true)).toBe(12);
+    expect(terminalFontSize(DEFAULT_SETTINGS, true)).toBe(13);
     expect(terminalLineHeightSetting(DEFAULT_SETTINGS, false)).toBe(1.1);
     expect(terminalLineHeightSetting(DEFAULT_SETTINGS, true)).toBe(1.0);
     expect(SETTING_SCOPE.terminalLineHeight).toBe("device");
@@ -1504,31 +1505,58 @@ describe("shared settings", () => {
       expect(loadSettings().terminalFontSize).toBeNull();
       expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS).terminalFontSize).toBe(14);
       mobile = true;
-      expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS).terminalFontSize).toBe(12);
-      // Legacy ovis:settings carrying the old global 14px default falls back to mobile 12px until chosen explicitly
-      records.set("ovis:settings", JSON.stringify({ terminalFontSize: 14 }));
-      expect(loadSettings().terminalFontSize).toBeNull();
-      expect(terminalFontSize(loadSettings(), true)).toBe(12);
-      // An explicit 14px choice on mobile is kept across reloads
-      saveSettings(sanitizeSettings({ terminalFontSize: 14 }));
-      expect(JSON.parse(records.get(TERMINAL_FONT_SIZE_STORAGE_KEY) ?? "null")).toEqual({ value: 14, mirrored: 14 });
-      expect(loadSettings().terminalFontSize).toBe(14);
-      // Reset returns to unset (12px mirrored on mobile) and survives unrelated saves
+      expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS).terminalFontSize).toBe(13);
+      // Legacy ovis:settings carrying prior global defaults (13px in v0.5.17, 14px in #7183) fall back to mobile 13px until chosen explicitly
+      for (const legacySize of [13, 14]) {
+        records.set("ovis:settings", JSON.stringify({ terminalFontSize: legacySize }));
+        expect(loadSettings().terminalFontSize).toBeNull();
+        expect(terminalFontSize(loadSettings(), true)).toBe(13);
+        expect(terminalFontSize(loadSettings(), false)).toBe(14);
+      }
+      // Explicit choices matching prior defaults (13px or 14px) on mobile are kept across reloads
+      for (const explicitSize of [13, 14]) {
+        saveSettings(sanitizeSettings({ terminalFontSize: explicitSize }));
+        expect(JSON.parse(records.get(TERMINAL_FONT_SIZE_STORAGE_KEY) ?? "null")).toEqual({ value: explicitSize, mirrored: explicitSize });
+        expect(loadSettings().terminalFontSize).toBe(explicitSize);
+      }
+      // Reset returns to unset (13px mirrored on mobile) and survives unrelated saves
       saveSettings(sanitizeSettings({ terminalFontSize: null }));
       expect(loadSettings().terminalFontSize).toBeNull();
-      expect(JSON.parse(records.get("ovis:settings") ?? "{}").terminalFontSize).toBe(12);
+      expect(JSON.parse(records.get("ovis:settings") ?? "{}").terminalFontSize).toBe(13);
+      // A stale older tab overwriting ovis:settings with its loaded default (11, 12, 13, or 14) must not lock it in
+      for (const staleDefault of [11, 12, 13, 14]) {
+        oldSaveSettings({ ...oldSanitizeSettings(JSON.parse(records.get("ovis:settings") ?? "{}")), terminalFontSize: staleDefault });
+        expect(loadSettings().terminalFontSize).toBeNull();
+      }
+      // Prior #7261/#7276 automatic mobile records ({ value: null, mirrored: 11 | 12 }) migrate cleanly to 13px mobile / 14px desktop
+      for (const priorMobile of [11, 12]) {
+        records.set("ovis:settings", JSON.stringify({ terminalFontSize: priorMobile }));
+        records.set(TERMINAL_FONT_SIZE_STORAGE_KEY, JSON.stringify({ value: null, mirrored: priorMobile }));
+        expect(loadSettings().terminalFontSize).toBeNull();
+        expect(terminalFontSize(loadSettings(), true)).toBe(13);
+        expect(terminalFontSize(loadSettings(), false)).toBe(14);
+      }
+      // An explicit modern choice (13px) survives unrelated saves from stale older tabs writing 11, 12, 13, or 14
+      saveSettings(sanitizeSettings({ terminalFontSize: 13 }));
+      for (const staleDefault of [11, 12, 13, 14]) {
+        oldSaveSettings({ ...oldSanitizeSettings(JSON.parse(records.get("ovis:settings") ?? "{}")), terminalFontSize: staleDefault });
+        expect(loadSettings().terminalFontSize).toBe(13);
+      }
+      // Restore mobile mirror before line-height checks
+      saveSettings(sanitizeSettings({ terminalFontSize: null }));
 
       // Legacy bare 1.1 written by earlier builds migrates to unset (mobile takes 1.0×, desktop keeps 1.1×)
       records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "1.1");
       expect(loadSettings().terminalLineHeight).toBeNull();
       expect(terminalLineHeightSetting(loadSettings(), true)).toBe(1.0);
       expect(terminalLineHeightSetting(loadSettings(), false)).toBe(1.1);
-      // A newly saved explicit 1.1 is marked and preserved on mobile and desktop
+      // Newly saved explicit 1.1 is marked and preserved on mobile and desktop
       saveSettings(sanitizeSettings({ terminalLineHeight: 1.1 }));
       expect(JSON.parse(records.get(TERMINAL_LINE_HEIGHT_STORAGE_KEY) ?? "null")).toEqual({ value: 1.1 });
       expect(loadSettings().terminalLineHeight).toBe(1.1);
       expect(terminalLineHeightSetting(loadSettings(), true)).toBe(1.1);
 
+      // Existing bare 1.2 choice is preserved so explicit 1.2× users are not silently reset
       mobile = false;
       records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "1.2");
       expect(loadSettings().terminalLineHeight).toBe(1.2);

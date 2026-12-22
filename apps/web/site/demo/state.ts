@@ -363,7 +363,7 @@ export function conversationDelta(paneId: string, frame: Omit<Extract<ServerMess
   for (const socket of sockets) socket.push({ type: "conversation-delta", pane_id: paneId, ...frame });
 }
 
-export const DELTA_STREAM_AGENTS = new Set(["codex", "gemini", "opencode", "gjc", "copilot", "agy", "kimi", "kiro", "qwen", "prime-agent"]);
+export const DELTA_STREAM_AGENTS = new Set(["codex", "gemini", "opencode", "gjc", "copilot", "agy", "kimi", "kiro", "qwen"]);
 
 export function demoAnswerText(agent: string, userText: string): string {
   const base = `This is the demo, so nothing ran. In the real app that message went to ${agent} in this pane, and its answer would be written here as it arrives, with its commands and edits folded above it.`;
@@ -406,10 +406,23 @@ export function orderOf(machineId: string): DemoOrder {
   if (!order) { const epoch = crypto.randomUUID(); order = { epoch, seq: 0, legacy: false, accepted: epoch, cached: null }; orders.set(machineId, order); }
   return order;
 }
+/** the panes called as a project's Collie on this PC */
+export const collies = new Set<string>();
+/** As the host (apps/host/core/collies.ts): of two in one project, after a tab was moved there, the one called last. */
+function collieOfEach({ panes, workspaces }: SessionSnapshot): string[] {
+  const byProject = new Map<string, string>();
+  for (const id of collies) {
+    const pane = panes.find((each) => each.pane_id === id);
+    const workspace = pane && workspaces.find((each) => each.workspace_id === pane.workspace_id);
+    if (workspace) byProject.set(workspace.worktree?.repo_key ?? workspace.workspace_id, id);
+  }
+  return [...byProject.values()];
+}
 export function readSnapshot(machine: Machine): SessionSnapshot | null {
   if (!machine.snapshot) return null;
   const order = orderOf(machine.id);
-  return order.legacy ? structuredClone(machine.snapshot) : { ...structuredClone(machine.snapshot), order_epoch: order.epoch, read_seq: order.seq };
+  if (order.legacy) return structuredClone(machine.snapshot);
+  return { ...structuredClone(machine.snapshot), collies: collieOfEach(machine.snapshot), order_epoch: order.epoch, read_seq: order.seq };
 }
 export function readRoster(): Machine[] {
   return machines.map((machine) => {

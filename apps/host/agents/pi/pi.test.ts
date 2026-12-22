@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import {
   defaultPiSessionDir, fetchPiBridge, ownSocket, piExtensionCommands, piForegroundBridge, piPaneAgentDirs, piTranscriptInStore, piTranscriptPath,
-  piUnwrittenHeaderId, unwrittenSession, windowsPanePiProcesses,
+  piUnwrittenHeaderId, processArgv, unwrittenSession, windowsPanePiProcesses,
 } from "./pi.ts";
 import { piAskActivity } from "./pi-ask-bridge.ts";
 import { resolvePiRuns } from "./pi-subagents.ts";
@@ -577,6 +577,18 @@ it.skipIf(process.platform !== "linux")("recovers Pi argv and process HOME from 
   }
 });
 
+it.skipIf(process.platform !== "linux")("leaves empty arguments out of a live Pi's command line, and knows none of a process that is gone", async () => {
+  const child = Bun.spawn(["/bin/sh", "-c", "echo; read -r _", "", "--model", "", "x", ""], { argv0: "pi", stdin: "pipe", stdout: "pipe" });
+  try {
+    await child.stdout.getReader().read();
+    expect(processArgv(child.pid)).toEqual(["pi", "-c", "echo; read -r _", "--model", "x"]);
+  } finally {
+    await child.stdin.end();
+    await child.exited;
+  }
+  expect(processArgv(child.pid)).toBeNull();
+});
+
 it("keeps a custom Pi profile scoped to its current process and canonical store", async () => {
   const profile = join(root, "profile-identity");
   const profileStore = join(profile, "sessions");
@@ -868,6 +880,35 @@ it("reads the session the pane's pi names through the web UI's extension when he
     expect(await piTranscriptPath("core-pane", undefined, { ...options, processes: [{ pid: 830, argv: ["/usr/bin/pi"] }, { pid: 832, argv: ["/usr/bin/pi"] }] })).toBeNull();
   } finally {
     await server.stop(true);
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+it("tells a write check the pane's one pi has no pi extension only when nothing is where its socket would be (#6965)", async () => {
+  const profile = mkdtempSync(join(tmpdir(), "pin-"));
+  const sockets = join(profile, "herdr-web-ui-ask");
+  const agent = { agent: "pi", agent_status: "idle" } as never;
+  const pi = { pid: 860, argv: ["/usr/bin/pi"] };
+  const look = async (change: { processes?: { pid: number; argv: string[] }[]; agentDir?: string } = {}) => {
+    let none = false;
+    const found = await piTranscriptPath("pane", undefined, { agent, processes: change.processes ?? [pi], processesAfter: async () => [pi],
+      environOf: () => [`PI_CODING_AGENT_DIR=${change.agentDir ?? profile}`], home: root, confirmExtensionSession: true, requireBranch: true,
+      onNoExtension: () => { none = true; } });
+    return { found, none };
+  };
+  try {
+    expect(await look()).toEqual({ found: null, none: true });
+    // not the pane's one pi; and an agent directory so deep the extension opens no unix socket there
+    expect(await look({ processes: [pi, { pid: 861, argv: ["/usr/bin/pi"] }] })).toEqual({ found: null, none: false });
+    if (process.platform !== "win32") expect(await look({ agentDir: join(profile, "d".repeat(100)) })).toEqual({ found: null, none: false });
+    // an extension that answers without naming a session or branch, and something there that is no trusted socket
+    mkdirSync(sockets, { mode: 0o700 });
+    const server = serveTestPiBridge(join(sockets, "860.sock"), 860, () => Response.json({ version: 1, flows: [], openCalls: [], pid: 860, sessionFile: null }));
+    try { expect(await look()).toEqual({ found: null, none: false }); } finally { await server.stop(true); }
+    rmSync(join(sockets, "860.sock"), { force: true });
+    writeFileSync(join(sockets, "860.sock"), "");
+    expect(await look()).toEqual({ found: null, none: false });
+  } finally {
     rmSync(profile, { recursive: true, force: true });
   }
 });

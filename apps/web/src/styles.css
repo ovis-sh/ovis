@@ -1909,7 +1909,6 @@ button {
    render the same viewport and safe-area sizing without mounting App.tsx. */
 .app {
   --sidebar-shown-w: min(var(--sidebar-user-w, var(--sidebar-w)), 50vw);
-  --file-panel-shown-w: min(max(320px, min(var(--file-panel-user-w, min(42vw, 560px)), 60vw)), calc(100vw - var(--sidebar-shown-w) - 320px));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -2282,14 +2281,6 @@ button {
   .btn-ghost:hover:not(:disabled) {
     border-color: transparent;
   }
-}
-
-@keyframes badge-breathe {
-  0%,
-  40% { opacity: 1; }
-  50%,
-  90% { opacity: var(--breathe-min-opacity); }
-  100% { opacity: 1; }
 }
 
 /* The card keeps clear of the screen's

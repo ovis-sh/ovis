@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_JA: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "エージェントのプロンプトで /model を入力してください。ターミナルを開いても自動入力されません。",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "この下書きは別の Codex の会話で作成されました。元の会話に戻るか、ここで送るには下書きを編集してください。",
   "Deny": "拒否",
   "Next question": "次の質問",
@@ -24,7 +25,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Not sent: the page that started this agent left before it was ready. Send it now or discard it.": "未送信: このエージェントを起動したページが準備完了前に閉じられました。今すぐ送信するか破棄してください。",
   "Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.": "未送信: omp の起動中にターミナルへ入力がありました。ターミナルの入力行を確認してから、このメッセージを送信してください。",
   "Not sent: the agent started for this message has ended. Review the message before sending it.": "未送信: このメッセージのために起動したエージェントは終了しました。送信する前にメッセージを確認してください。",
-  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "この PC から選択した会話に送信できません。下書きは残っています。ターミナルを使ってください。",
   "Not sent: the pane's terminal or agent session changed. Review the message before sending it again.": "未送信: ペインのターミナルまたはエージェントセッションが変わりました。再送信する前にメッセージを確認してください。",
   "Skip question": "質問をスキップ",
   "Submit ({n})": "送信 ({n})",
@@ -237,8 +237,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Type your answer": "回答を入力",
   "Type your own answer": "回答を直接入力",
   "Search models": "モデルを検索",
-  "Show the {tab} tab": "{tab} タブを表示",
-  "{question}. {count} more models in this tab: search, or show another tab.": "{question}。このタブにはさらに {count} 個のモデルがあります。検索するか、別のタブを表示してください。",
   "Yes (y)": "はい (y)",
   "No (n)": "いいえ (n)",
   "Save the typed answer": "入力した回答を保存",
@@ -287,7 +285,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "Comments on the reply": "返答へのコメント",
   "Remove comment": "コメントを削除",
   "Too long with the comments: remove a comment or shorten the message.": "コメントを含めると長すぎます。コメントを削除するか、メッセージを短くしてください。",
-  "Update this PC to send comments on a reply. Your message and comments stayed here.": "返答へのコメントを送るには、このPCを更新してください。メッセージとコメントはここに残っています。",
+  "Update this PC to send this message. It stayed here.": "このメッセージを送るには、このPCを更新してください。メッセージはここに残っています。",
   "Not sent: the message is in the terminal's input line. Clear it there, or press Enter there to send it.": "未送信: メッセージはターミナルの入力行に入っています。そこで消すか、そこでEnterを押して送ってください。",
   "Not sent: no agent is running in this pane. Your message stayed here.": "未送信: このペインではエージェントが動いていません。メッセージはここに残っています。",
   "1 comment": "コメント1件",
@@ -336,4 +334,5 @@ export const COMPOSER_JA: Record<string, string> = {
   "Paste as text": "テキストとして貼り付け",
   "Attached 1 line ({chars} chars) as {name}.": "1 行（{chars} 文字）を {name} として添付しました。",
   "Approve": "承認",
+  "Reasoning": "推論",
 };

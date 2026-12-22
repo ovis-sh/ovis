@@ -48,6 +48,16 @@ function timedOutOpening() {
   return connection;
 }
 
+it("uses codex-text-paths only while the current bridge advertises it", () => {
+  using client = testClient();
+  const socket = openSocket(client, ["submit", "session-target", "codex-text-paths"]);
+  expect(client.codexTextPaths()).toBe(true);
+  const next = reconnectSocket(client, socket);
+  expect(client.codexTextPaths()).toBe(false);
+  next.receive(snapshot(["submit", "session-target"]));
+  expect(client.codexTextPaths()).toBe(false);
+});
+
 it.each([
   { code: "herdr_error", operation: "session.snapshot" },
   { code: "connect_failed", operation: "session.snapshot" },
@@ -2731,6 +2741,168 @@ it("pauses a probe when the page is hidden and pings again when it is shown", ()
   });
 });
 
+/** A page that comes back: `freezes` is a phone's, whose timers stand still; `runs` a desktop tab's, whose timers go on, at worst once a minute. */
+function awayPage(features = ["submit", "ping"]) {
+  const fixture = pageClient(features);
+  return Object.assign(fixture, {
+    freezes: (ms: number, wokeBefore = false): void => {
+      fixture.page.hide();
+      jest.setSystemTime(Date.now() + ms);
+      // its overdue timers can run before the page is told that it is shown
+      if (wokeBefore) jest.advanceTimersByTime(5_000);
+      fixture.page.show();
+    },
+    runs: (ms: number): void => {
+      fixture.page.hide();
+      for (let gone = 0; gone < ms; gone += 60_000) {
+        if (ms > 300_000) jest.setSystemTime(Date.now() + 55_000); else jest.advanceTimersByTime(55_000);
+        jest.advanceTimersByTime(5_000);
+      }
+      fixture.page.show();
+    },
+    /** ms from now until the socket is given up for a new one, or null when it still stands after 30 s */
+    givenUpAfter: (): number | null => {
+      const socket = FakeSocket.last;
+      for (let ms = 50; ms <= 30_000; ms += 50) {
+        jest.advanceTimersByTime(50);
+        if (FakeSocket.last !== socket) return ms;
+      }
+      return null;
+    },
+  });
+}
+
+it.each([[20_000, false], [20_000, true], [60_000, false], [3_600_000, false], [3_600_000, true]])("gives a dead socket up within 2 s after the page was frozen for %d ms, its timers first: %s", (ms, wokeBefore) => {
+  return withTimedClient(() => awayPage(), ({ client, socket, freezes, givenUpAfter }) => {
+    freezes(ms, wokeBefore);
+    expect(client.state).toBe("probing");
+    expect(givenUpAfter()).toBe(2_000);
+    expect(pings(socket)).toHaveLength(2);
+    FakeSocket.last.open();
+    expect(client.state).toBe("open");
+  });
+});
+
+it.each([50, 900, 1_900])("keeps a socket that answers %d ms after the page was frozen, and sends what waited once", (ms) => {
+  return withTimedClient(() => awayPage(), async ({ client, socket, freezes, givenUpAfter }) => {
+    freezes(60_000);
+    const submit = client.submit("w1:p1", "later", "later");
+    await settle();
+    jest.advanceTimersByTime(ms);
+    socket.receive({ type: "pong", id: 1 });
+    await settle();
+    expect(client.state).toBe("open");
+    expect(submissions(socket)).toHaveLength(1);
+    socket.receive({ type: "submit-result", id: submissions(socket)[0]!.id, pane_id: "w1:p1", ok: true });
+    expect(await submit).toMatchObject({ ok: true });
+    // and it is an ordinary connection again, with an ordinary probe
+    client.wake();
+    expect(givenUpAfter()).toBe(6_000);
+  });
+});
+
+it.each([60_000, 240_000, 1_200_000])("asks a tab that kept running behind another for %d ms as before, and drops none that answers", (ms) => {
+  return withTimedClient(() => awayPage(), ({ client, socket, runs }) => {
+    runs(ms);
+    jest.advanceTimersByTime(5_900);
+    expect(FakeSocket.last).toBe(socket);
+    socket.receive({ type: "pong", id: 2 });
+    expect(client.state).toBe("open");
+    runs(ms);
+    jest.advanceTimersByTime(6_000);
+    expect(FakeSocket.last).not.toBe(socket);
+  });
+});
+
+it("asks as before after a moment away", () => {
+  return withTimedClient(() => awayPage(), ({ freezes, givenUpAfter }) => {
+    freezes(10_000);
+    expect(givenUpAfter()).toBe(6_000);
+  });
+});
+
+it("asks as before where a relay carries the connection, whose transport asks its carrier itself", async () => {
+  setTransport({ ...nativeTransport, kind: "relay" });
+  try {
+    await withTimedClient(() => awayPage(), ({ freezes, givenUpAfter }) => {
+      freezes(60_000);
+      expect(givenUpAfter()).toBe(6_000);
+    });
+  } finally { setTransport(nativeTransport); }
+});
+
+it("gives a link known to be slow its four round trips after the page was frozen", () => {
+  return withTimedClient(() => awayPage(), ({ client, socket, freezes, givenUpAfter }) => {
+    client.wake();
+    jest.advanceTimersByTime(600);
+    socket.receive({ type: "pong", id: 1 });
+    expect(client.srttMs()).toBeCloseTo(600, 0);
+    freezes(60_000);
+    expect(givenUpAfter()).toBe(4_800);
+  });
+});
+
+it("gives a dead socket up as soon the second time the page was frozen, and lets its loss slow no other probe", () => {
+  return withTimedClient(() => awayPage(), ({ client, freezes, givenUpAfter }) => {
+    for (let round = 0; round < 3; round++) {
+      freezes(60_000);
+      expect(givenUpAfter()).toBe(2_000);
+      FakeSocket.last.open();
+      FakeSocket.last.receive(snapshot(["submit", "ping"]));
+    }
+    client.wake();
+    expect(givenUpAfter()).toBe(6_000);
+  });
+});
+
+it("still takes the socket for one from before the freeze when the page is hidden again before it answered", () => {
+  return withTimedClient(() => awayPage(), ({ page, socket, freezes, givenUpAfter }) => {
+    freezes(60_000);
+    jest.advanceTimersByTime(500);
+    page.hide();
+    jest.advanceTimersByTime(1_000);
+    expect(FakeSocket.last).toBe(socket);
+    page.show();
+    expect(givenUpAfter()).toBe(2_000);
+  });
+});
+
+it("asks a socket that opened after the freeze, while the page was still hidden, as before", () => {
+  return withTimedClient(() => awayPage(), ({ client, socket, page, givenUpAfter }) => {
+    page.hide();
+    jest.setSystemTime(Date.now() + 60_000);
+    jest.advanceTimersByTime(5_000);
+    socket.disconnect();
+    jest.advanceTimersByTime(250);
+    const fresh = FakeSocket.last;
+    expect(fresh).not.toBe(socket);
+    fresh.open();
+    fresh.receive(snapshot(["submit", "ping"]));
+    page.show();
+    expect(client.state).toBe("probing");
+    expect(givenUpAfter()).toBe(6_000);
+  });
+});
+
+it("sends nothing on the new connection that waited on, or was typed into, the one the freeze killed", () => {
+  return withTimedClient(() => awayPage(), async ({ client, socket, freezes, givenUpAfter }) => {
+    freezes(60_000);
+    const submit = client.submit("w1:p1", "later", "later");
+    expect(client.sendInput("w1:p1", "x")).toBe(false);
+    await settle();
+    expect(givenUpAfter()).toBe(2_000);
+    expect(await submit).toMatchObject({ ok: false, code: "not_transmitted" });
+    const fresh = FakeSocket.last;
+    fresh.open();
+    fresh.receive(snapshot(["input-ready", "submit", "ping"]));
+    fresh.receive({ type: "input-ready", pane_id: "w1:p1" });
+    await settle();
+    jest.advanceTimersByTime(10_000);
+    const typed = (from: FakeSocket) => from.sent.filter((frame) => ["submit", "input", "keys", "insert", "secret"].includes(frame.type));
+    expect([typed(socket), typed(fresh)]).toEqual([[], []]);
+  });
+});
+
 it("probes a reconnected socket whose snapshot never came, on a bridge that listed ping before", () => {
   return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     socket.disconnect();
@@ -3485,6 +3657,65 @@ it("tells the typing leases the moment the relay carrier drops, before any close
   }
 });
 
+/** A relay transport whose session resumes: `carrier(false)` takes the carrier from under an open stream, which then reads CLOSING; `carrier(true)` resumes it. */
+function resumingRelay() {
+  const listeners = new Set<() => void>();
+  const relay = {
+    ...nativeTransport, kind: "relay" as const, resumable: true, route: "relay" as "relay" | "direct" | undefined,
+    openSocket: (url: string) => new FakeSocket(url) as unknown as WebSocketLike,
+    onRouteChange: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+  setTransport(relay);
+  const carrier = (up: boolean, socket: FakeSocket): void => {
+    socket.readyState = up ? FakeSocket.OPEN : 2;
+    relay.route = up ? "relay" : undefined;
+    for (const listener of [...listeners]) listener();
+  };
+  return { carrier, [Symbol.dispose]: () => setTransport(nativeTransport) };
+}
+
+// #7255 review: the carrier went between the stream's accept and its open event, which then runs on a stream reading CLOSING
+it("keeps the role, attach and Chat interest a new stream replays while its relay carrier is already down, and sends them once it resumes", () => {
+  using relay = resumingRelay();
+  using client = testClient();
+  client.trustFeatures(() => true);
+  client.setMode("observe");
+  client.attach("w1:p1", 80, 24);
+  client.watchConversation("w1:p1", true);
+  // a first stream set the PC's role; the next one starts on the PC's own
+  openSocket(client).disconnect();
+  client.wake();
+  const socket = FakeSocket.last;
+  relay.carrier(false, socket);
+  (socket as unknown as { emit(type: string, event: unknown): void }).emit("open", {});
+  socket.receive({ type: "features", features: ["conversation-watch"], connection: "c2" });
+  expect(socket.sent).toEqual([]);
+  relay.carrier(true, socket);
+  expect(socket.sent).toMatchObject([{ type: "role", mode: "observe" }, { type: "attach", pane_id: "w1:p1" }, { type: "conversation-watch", pane_id: "w1:p1", enabled: true }]);
+});
+
+it("keeps a view's newer grid and its fence for the resume, so the replaced view's late end does not end the view", () => {
+  using relay = resumingRelay();
+  using client = testClient();
+  const ended: string[] = [];
+  client.on((message) => { if (message.type === "watch-end") ended.push(message.pane_id); });
+  const socket = openSocket(client, ["watch", "ping"]);
+  client.watch("w1:p1", 100, 30);
+  relay.carrier(false, socket);
+  client.watch("w1:p1", 120, 40);
+  client.watch("w1:p1", 130, 40);
+  const sent = socket.sent.length;
+  relay.carrier(true, socket);
+  // one view at the last grid, its fence right behind it
+  expect(socket.sent.slice(sent)).toEqual([{ type: "watch", pane_id: "w1:p1", cols: 130, rows: 40 }, { type: "ping", id: expect.any(Number) }]);
+  // the replaced view ended on its own before the PC read the new watch: the page asks again rather than end the view
+  socket.receive({ type: "watch-end", pane_id: "w1:p1" });
+  expect([ended, socket.sent.at(-1)]).toEqual([[], { type: "watch", pane_id: "w1:p1", cols: 130, rows: 40 }]);
+  // one view was replaced, so a second end is the view's own
+  socket.receive({ type: "watch-end", pane_id: "w1:p1" });
+  expect(ended).toEqual(["w1:p1"]);
+});
+
 it("forgets machine event capability on disconnect before a replacement subscriber can observe it", () => {
   using client = testClient();
   client.connect(); const socket = FakeSocket.last; socket.open();
@@ -3613,5 +3844,43 @@ it("coalesces pty-ack frames by byte threshold and quiet timer, flushing immedia
   } finally {
     client.close();
     jest.useRealTimers();
+  }
+});
+
+it("tracks smoothed RTT (srttMs) from ping/pong probes", () => {
+  let now = 1000;
+  const origNow = performance.now.bind(performance);
+  performance.now = () => now;
+  const page = fakePage();
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    const socket = openSocket(client);
+    socket.receive(snapshot(["ping"]));
+    expect(client.srttMs()).toBeUndefined();
+
+    client.wake();
+    const firstPing = pings(socket).at(-1)!;
+    now = 1240;
+    socket.receive({ type: "pong", id: firstPing.id });
+    expect(client.srttMs()).toBe(240);
+
+    client.wake();
+    const secondPing = pings(socket).at(-1)!;
+    now = 1640;
+    socket.receive({ type: "pong", id: secondPing.id });
+    // EWMA: 240 * 7/8 + 400 / 8 = 260
+    expect(client.srttMs()).toBe(260);
+
+    // A stale pong arriving after hiding the page pauses the probe (clearing probeIds) must not pollute srttMs.
+    client.wake();
+    const stalePing = pings(socket).at(-1)!;
+    page.hide();
+    now = 15_000;
+    socket.receive({ type: "pong", id: stalePing.id });
+    expect(client.srttMs()).toBe(260);
+  } finally {
+    client.close();
+    page.restore();
+    performance.now = origNow;
   }
 });

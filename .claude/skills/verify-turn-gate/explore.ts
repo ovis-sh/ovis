@@ -603,7 +603,13 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       }
       out.push([`Discard ${r.message.id}`, (_w, inst) => { inst.discard(item(inst, r.message.id)); }]);
     }
-    // ---- Native transcript confirms an uncertain row: pending.ts reconcileCodexDeliveries -> PendingInputs.confirmRecorded ----
+    // ---- Native transcript confirms an uncertain row: pending.ts reconcileCodexDeliveries and reconcileAgyDeliveries -> PendingInputs.confirmRecorded ----
+    // One step stands for both callers, each a task of the pane's lane (serialize) that calls confirmRecorded(item, ...)
+    // once its read is over, with no await between: so only while no other task of the lane is under way (free), never
+    // after the pane ended (holdPendingPane drops their receipts, and a read the end overtook confirms nothing: live),
+    // and only for an uncertain row of the pane not on its way (Agy's: the uncertain row the "agy shows no queued row of
+    // it to send now" step leaves). Neither confirms a row that moved, as its receipt went with the old id: offering
+    // that too, this step asks more than the code does.
     if (live && free(w0.pane)) for (const r of inst0.records.values()) {
       if (r.paneId !== w0.pane || r.inFlight || r.message.state !== "uncertain") continue;
       out.push([`${r.message.id}: native transcript confirms it (confirmRecorded)`, (_w, inst) => { inst.confirmRecorded(item(inst, r.message.id), () => true); }]);
@@ -731,7 +737,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
           // Includes sendCodexTextAsData losing the target before turn/start.
           add("refused before the paste: held", (w, inst, task) => { inst.settle(item(inst, task.id), F("pending_target_changed"), false, false); end(w, task); });
           add("a prompt is on the screen: put off (observe blocked)", putOff("agent_blocked", "blocked"));
-          // composer.ts refuseClaudeDialog: Claude's record names a dialog (ClaudeDialogRefusal), and its record is read again later
+          // claude-live-box.ts refuseClaudeDialog: Claude's record names a dialog (ClaudeDialogRefusal), and its record is read again later
           if (config.agent === "claude") add("Claude's record names a dialog: put off (observe blocked), its record read again later", (w, inst, task) => {
             const before = inst.current(task.lane);
             putOff("agent_blocked", "blocked")(w, inst, task);

@@ -18,9 +18,9 @@ import { withAccountDevice } from "../account/accountDevice.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../../../packages/mux/relay-mux.ts";
 import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayRefusedError, RelayUnreachableError } from "./channel.ts";
-import { probePc } from "../../../../../packages/mux/relay-channel.ts";
+import { probePc, serverOf } from "../../../../../packages/mux/relay-channel.ts";
 import { isFatalRelayError } from "./transport.ts";
-import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PENDING_FULL } from "../../../../../packages/protocol/relay-pass.ts";
+import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PENDING_FULL } from "../../../../../packages/protocol/relay-pass.ts";
 import type { RelaySocket } from "./channel.ts";
 import { failureOf } from "./shellState.ts";
 import { base64url, getDevice } from "./device.ts";
@@ -72,7 +72,7 @@ class FakeSocket implements RelaySocket {
 }
 
 async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" | "auth-ok" | "features" | "assigned" | "receipt" | "silence" | "protocol" | "early-welcome" | "account", onClose?: (error: Error) => void,
-  pc: { relay?: string; features?: readonly string[]; wrap?: (store: MemoryDeviceStore, device: RelayDevice) => RelayDeviceStore; pcOnline?: boolean } = {}, channel: Partial<RelayChannelOptions> = {}) {
+  pc: { relay?: string; features?: readonly string[]; wrap?: (store: MemoryDeviceStore, device: RelayDevice) => RelayDeviceStore; pcOnline?: boolean; version?: string } = {}, channel: Partial<RelayChannelOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "relay-channel-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const registry = new DeviceStore(dir);
@@ -88,7 +88,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
   }
   const nonce = new Uint8Array(32).fill(9);
   const trace: string[] = [];
-  let offered: readonly string[] = [];
+  let offered: readonly string[] = [], required: readonly string[] = [];
   const authSeen = Promise.withResolvers<void>();
   const allowAuth = Promise.withResolvers<void>();
   const httpSeen = Promise.withResolvers<string>();
@@ -143,7 +143,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
   void daemonOpening.catch(() => {});
   const welcome = () => ({ protocol: "ovis-mux" as const, version: 1 as const, features: pc.features ?? (attack === "features" ? ["unoffered"] : attack === "account" ? ["account"] : []),
     limits: { ...LIMITS_V1, max_streams: 2 }, nonce: attack === "nonce" ? base64url(nonce.slice(1)) : base64url(nonce),
-    server_version: "test", relay_protocol: attack === "protocol" ? 2 : 1, min_supported_client: "0.0.0" });
+    server_version: pc.version ?? "test", relay_protocol: attack === "protocol" ? 2 : 1, min_supported_client: "0.0.0" });
   const raw = (type: number, payload: unknown): Uint8Array => {
     const body = new TextEncoder().encode(JSON.stringify(payload));
     const bytes = new Uint8Array(8 + body.length);
@@ -152,7 +152,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
   };
   const handle = async (frame: MuxFrame): Promise<void> => {
     if (frame.type === FrameType.HELLO) {
-      offered = frame.payload.features;
+      offered = frame.payload.features; required = frame.payload.required_features;
       if (attack === "silence" || attack === "early-welcome") return;
       if (attack === "receipt") {
         await secure.send(encodeFrame({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: 99n }).slice().buffer);
@@ -199,7 +199,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     queueMicrotask(() => socket.deliver(JSON.stringify(attack === "assigned" ? { type: "wrong" } : { type: "assigned", connection_id: "ef".repeat(16), pc_online: pc.pcOnline })));
     return socket;
   } });
-  return { opening, trace, authSeen, allowAuth, httpSeen, receiptSeen, socket, store, offer, get offered() { return offered; } };
+  return { opening, trace, authSeen, allowAuth, httpSeen, receiptSeen, socket, store, offer, get offered() { return offered; }, get required() { return required; } };
 }
 
 for (const pairing of [false, true]) {
@@ -290,17 +290,19 @@ it("calls a relay that never assigns the connection unreachable, after ASSIGNMEN
 });
 
 it("calls a relay that turned this device away before assigning it (TRY_AGAIN, POLICY) a refusal, and a socket that failed saying nothing unreachable", async () => {
-  const failure = async (code: number) => {
+  const failure = async (code: number, reason = "") => {
     const socket = new SilentSocket();
     const created = Promise.withResolvers<void>();
     const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(generateKeyPair().publicKey), relay: "wss://relay.example" };
     const outcome = settled(openRelayChannel(offer, { store: new MemoryDeviceStore(), socket: () => { created.resolve(); return socket; } }));
     await created.promise;
-    socket.onclose?.(new CloseEvent("close", { code, reason: "too many clients for this server" }));
+    socket.onclose?.(new CloseEvent("close", { code, reason }));
     await flush();
     return failureOf(outcome.get()?.error, { code: false, paired: true });
   };
   expect([await failure(1013), await failure(1008), await failure(1006), await failure(1011)]).toEqual(["relay-refused", "relay-refused", "relay-unreachable", "relay-unreachable"]);
+  // all the PC's places at the relay are taken: waiting ends nothing, closing a window does. Its queue of sign-ins empties by itself.
+  expect([await failure(1013, RELAY_CLIENTS_FULL), await failure(1013, RELAY_PENDING_FULL), await failure(1008, RELAY_CLIENTS_FULL)]).toEqual(["pc-full", "relay-refused", "relay-refused"]);
 });
 
 it("tells a probe's PC that never came from a relay that turned this device away before assigning it and from a carrier that failed saying nothing", async () => {
@@ -315,16 +317,20 @@ it("tells a probe's PC that never came from a relay that turned this device away
     return (await found).kind;
   };
   const assigned = (socket: SilentSocket): void => socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ef".repeat(16) }));
-  const closed = (socket: SilentSocket, code: number): void => socket.onclose?.(new CloseEvent("close", { code }));
+  const closed = (socket: SilentSocket, code: number, reason = ""): void => socket.onclose?.(new CloseEvent("close", { code, reason }));
   expect({
     nobody: await probed(assigned),
     pcGone: await probed((socket) => { assigned(socket); closed(socket, 1012); }),
+    // the relay's own 1013 for a PC that is away, or that did not answer it in time: still the PC's absence
+    notConnected: await probed((socket) => { assigned(socket); closed(socket, 1013, "the server is not connected"); }),
+    roomFull: await probed((socket) => { assigned(socket); closed(socket, 1013, RELAY_CLIENTS_FULL); }),
+    pushedOut: await probed((socket) => { assigned(socket); closed(socket, 1013, RELAY_PENDING_FULL); }),
     busyBefore: await probed((socket) => closed(socket, 1013)),
     policy: await probed((socket) => closed(socket, 1008)),
     dropped: await probed((socket) => { assigned(socket); closed(socket, 1006); }),
     failed: await probed((socket) => { assigned(socket); socket.onerror?.(new Event("error")); }),
     unassigned: await probed((socket) => closed(socket, 1011)),
-  }).toEqual({ nobody: "silent", pcGone: "silent", busyBefore: "refused", policy: "refused", dropped: "unreachable", failed: "unreachable", unassigned: "unreachable" });
+  }).toEqual({ nobody: "silent", pcGone: "silent", notConnected: "silent", roomFull: "refused", pushedOut: "refused", busyBefore: "refused", policy: "refused", dropped: "unreachable", failed: "unreachable", unassigned: "unreachable" });
 });
 
 it("ends a relay probe within its offline grace once the relay says no PC is connected, and only then", async () => {
@@ -386,16 +392,16 @@ it("calls the PC offline when the relay assigned the connection but nothing answ
   expect(socket.closed).toBe(4000);
 });
 
-it("leaves a relay that says the PC is not connected at once when told it may, sending it nothing, and else waits PC_ANSWER_MS", async () => {
+it("waits PC_ANSWER_MS for the PC, whatever the relay says of it", async () => {
   jest.useFakeTimers();
   const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(generateKeyPair().publicKey), relay: "wss://relay.example", code: "ABCD-EFGH" };
   // how long, in fake time, until the open failed, whether anything reached the relay, and how it failed
-  const timed = async (assigned: Record<string, unknown>, leavePcOffline?: () => boolean) => {
+  const timed = async (assigned: Record<string, unknown>) => {
     const socket = new SilentSocket();
     const created = Promise.withResolvers<void>();
     let sentAny = false;
     void socket.sent.promise.then(() => { sentAny = true; });
-    const outcome = settled(openRelayChannel(offer, { store: new MemoryDeviceStore(), socket: () => { created.resolve(); return socket; }, ...(leavePcOffline ? { leavePcOffline } : {}) }));
+    const outcome = settled(openRelayChannel(offer, { store: new MemoryDeviceStore(), socket: () => { created.resolve(); return socket; } }));
     await created.promise;
     socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ef".repeat(16), ...assigned }));
     for (let ms = 0; ms <= PC_ANSWER_MS; ms += 500) {
@@ -406,11 +412,10 @@ it("leaves a relay that says the PC is not connected at once when told it may, s
     }
     return null;
   };
-  expect(await timed({ pc_online: false }, () => true)).toEqual({ ms: 0, offline: true, sentAny: false, closed: 4000 });
-  // the last relay to try keeps its full wait, as does one that has the PC or an older relay that says nothing
-  expect(await timed({ pc_online: false }, () => false)).toEqual({ ms: PC_ANSWER_MS, offline: true, sentAny: true, closed: 4000 });
-  expect(await timed({ pc_online: true }, () => true)).toEqual({ ms: PC_ANSWER_MS, offline: true, sentAny: true, closed: 4000 });
-  expect(await timed({}, () => true)).toEqual({ ms: PC_ANSWER_MS, offline: true, sentAny: true, closed: 4000 });
+  expect(await timed({ pc_online: false })).toEqual({ ms: PC_ANSWER_MS, offline: true, sentAny: true, closed: 4000 });
+  expect(await timed({ pc_online: true })).toEqual({ ms: PC_ANSWER_MS, offline: true, sentAny: true, closed: 4000 });
+  // an older relay says nothing
+  expect(await timed({})).toEqual({ ms: PC_ANSWER_MS, offline: true, sentAny: true, closed: 4000 });
 });
 
 it("reports the last relay's absent PC without closing the channel before the PC can authenticate", async () => {
@@ -487,6 +492,7 @@ it("names the relay's refusal of a new device (4403), on a code and on compared 
   expect(evicted).toBeInstanceOf(RelayRefusedError);
   expect(failureOf(evicted, { code: false, paired: true })).toBe("relay-refused");
   expect(isFatalRelayError(evicted)).toBe(false);
+  expect(failureOf(await run(1013, RELAY_CLIENTS_FULL), { code: false, paired: true })).toBe("pc-full");
   // The relay's own wait for the PC ending (1013 too) is not a refusal: the PC did not answer, as when the app's wait ends.
   const unanswered = await run(1013, "the server did not answer in time");
   expect(unanswered).toBeInstanceOf(MuxProtocolError);
@@ -560,12 +566,27 @@ it("names a stall after WELCOME in the auth phase, within the same admission bud
   expect(f.socket.closed).toBe(true);
 });
 
+it("keeps with a failed open the version its PC named, and none when it named none", async () => {
+  const refused = await fixture(false, "features");
+  expect(serverOf(await refused.opening.catch((caught: unknown) => caught))).toMatchObject({ version: "test" });
+  const unread = await fixture(false, "receipt");
+  expect(serverOf(await unread.opening.catch((caught: unknown) => caught))).toBeUndefined();
+});
+
+it("asks a PC its version as a device it does not know: a hello that requires nothing, and no credential", async () => {
+  const f = await fixture(false, undefined, undefined, { version: "0.5.18", wrap: () => new MemoryDeviceStore() });
+  const error = await f.opening.catch((caught: unknown) => caught);
+  expect(serverOf(error)?.version).toBe("0.5.18");
+  expect({ trace: f.trace, required: f.required, closed: f.socket.closed }).toEqual({ trace: ["client:HELLO", "server:WELCOME"], required: [], closed: true });
+});
+
 it("stops at a PC of another relay protocol before any credential, as an update", async () => {
-  const f = await fixture(false, "protocol");
+  const f = await fixture(false, "protocol", undefined, { version: "0.6.0" });
   const error = await f.opening.catch((caught: unknown) => caught);
   // Then the attempt ends on the update screen and no AUTH was sent.
   expect(error).toMatchObject({ code: "unsupported_version" });
-  expect(failureOf(error, { code: false, paired: true })).toBe("needs-update");
+  expect(serverOf(error)).toMatchObject({ version: "0.6.0", relayProtocol: 2 });
+  expect(["0.5.19", "0.6.0", "0.7.0"].map((app) => failureOf(error, { code: false, paired: true }, app))).toEqual(["app-older", "needs-update", "pc-older"]);
   expect(f.trace.filter((entry) => entry.startsWith("client:"))).toEqual(["client:HELLO"]);
   expect(f.socket.closed).toBe(true);
 });

@@ -1,8 +1,7 @@
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { SignInMethod } from "./account-devices-api.ts";
-export type { BackgroundTaskStart, NativeTask, TaskAssignRequest } from "./native-task.ts";
+export type { NativeTask, TaskAssignRequest } from "./native-task.ts";
 export type { PcLinks } from "./pc-links.ts";
-export type { FapTerminalQuery, FapTerminalResult, FapTerminalTarget } from "./fap-terminal.ts";
 /**
  * Ovis's own HTTP/WebSocket contract, shared by the Bun server and the React client.
  *
@@ -150,6 +149,8 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
    */
   order_epoch?: string;
   read_seq?: number;
+  /** The panes that run a project's Collie (apps/host/core/collies.ts), one of each project. Absent from a server that cannot call one. */
+  collies?: string[];
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
@@ -461,7 +462,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         404 no_model_control for any other pane)
  *  POST   /api/pane/model { pane_id, model } | { pane_id, effort } -> PaneModelChanged (one of the choices the
  *         GET listed, else 400 invalid_model_choice; what the agent reports after it; 409 model_change_failed when
- *         the agent refused it or did not answer)
+ *         the agent refused it or nothing was sent, 409 outcome_unknown when it went and nothing proves it applied)
  *  GET    /api/pane/plan?pane_id=       -> PanePlan (the plan the pane's Claude Code, Codex or OmO session
  *         keeps: its task list or checklist, read from the transcript; null when it keeps none)
  *  GET    /api/pane/files?pane_id=&q=&limit=  -> { files: string[] } (paths relative to the pane
@@ -539,9 +540,11 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
  *         omo, gjc, dsh-tui and cmd, which herdr cannot start, are typed into the root pane's shell)
- *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env? }
+ *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env?, collie? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
+ *         `collie: true` (with an agent) calls the project's Collie: SessionSnapshot.collies then names its pane;
+ *         409 collie_exists while the project has one or gets one.
  *         Both creates trim `label`; a blank one counts as not given, one over MAX_LABEL_CHARS
  *         (packages/protocol/labels.ts) is refused with 400 label_too_long. `env` ({ NAME: value }) is set in the
  *         new pane's shell, and so in an agent it starts: names are shell identifiers, values text
@@ -597,7 +600,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         (X-Herdr-Machine: 1 + same origin, a client that can drive: 403 invalid_origin / read_only;
  *         500 internal_error when the write fails, and then nothing was revoked)
  *  GET    /api/push                      -> PushKey (the VAPID application server key)
- *  POST   /api/push/subscribe { subscription }  -> 204 (a browser PushSubscription JSON; upsert by endpoint;
+ *  POST   /api/push/subscribe { subscription, replaces? }  -> 204 (a browser PushSubscription JSON; upsert by endpoint;
+ *         `replaces` is the endpoint it takes over from: dropped, its alert choices kept when none are sent,
+ *         and ignored unless the same sign-in registered it;
+ *         an older server ignores it and drops the old one when its push service refuses it;
  *         a browser without a stream key is issued one: "Browser stream keys" below)
  *         | 410 subscription_gone (its push service answered 404/410 for that endpoint since the server
  *         started: the browser must unsubscribe and subscribe anew; an older server never says it)

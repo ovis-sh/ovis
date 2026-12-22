@@ -14,15 +14,17 @@ import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/clau
 import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
+import { boxOnScreen } from "../dialogs/own-box.ts";
 import { withCheck } from "../herdr/channel.ts";
-import { HerdrError, type ProcessInfo } from "../herdr/client.ts";
+import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
-import { plainPosixShell } from "../platform/shell-quote.ts";
+import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
 import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
+import { queueBoxHolds } from "./native-queue.ts";
 import { omoRequiresLivePin, omoSwitchedFrom } from "./omo-target.ts";
 
 export const TARGET_CHANGED_FAULT = {
@@ -54,15 +56,17 @@ export function captureSubmittedTarget(
 ): SubmittedTarget {
   const agyOwned = !typed && agyOwnsPane(paneId);
   const codexServed = !typed && (servedSelection(paneId) !== null || servesCommands(paneId));
+  const omoDisplayedSession = typed ? null : omoSessionOf(paneId)?.sessionId ?? null;
   return {
     paneId,
     agyOwned,
     agyVisit: agyVisit(paneId),
-    claudeGeneration: typed ? undefined : claudeGeneration(paneId),
+    // a message sent from an OmO's conversation is for that OmO (verifyOmoArrival), never for the Claude it may run (#7020)
+    claudeGeneration: typed || omoDisplayedSession !== null ? undefined : claudeGeneration(paneId),
     codexServedAtArrival: codexServed,
     codexReport: typed || codexServed ? undefined : codexResumeHint(paneId) ?? undefined,
     codexSelection: codexServed ? (servedSelection(paneId)?.selection ?? null) : undefined,
-    omoDisplayedSession: typed ? null : omoSessionOf(paneId)?.sessionId ?? null,
+    omoDisplayedSession,
     pi: withPi ? submittedPi(paneId) : undefined,
   };
 }
@@ -143,7 +147,6 @@ export function verifyOmoArrival(
 const WINDOWS_SHELL = /(?:^|[\\/])(?:pwsh|powershell|cmd)(?:\.exe)?$/iu;
 const EXTRA_INTERACTIVE_SHELL = /(?:^|\/)-?(?:tcsh|csh|nu|elvish|xonsh)$/u;
 const EXTRA_SHELL_FLAGS = new Set(["-l", "--login", "-i", "--interactive"]);
-const POSIX_SHELL_NAME = /^-?(?:sh|bash|dash|zsh|ksh|mksh|ash|fish|tcsh|csh|nu|elvish|xonsh)$/u;
 
 function plainInteractiveShell(argv: readonly string[]): boolean {
   // Reuse herdr-core's `startShellOf` for Windows so default hc PowerShell panes
@@ -155,9 +158,9 @@ function plainInteractiveShell(argv: readonly string[]): boolean {
 }
 
 /**
- * When herdr reports no agent (`agent === null`), only a known interactive shell is an admissible
- * non-agent Chat target. An unknown foreground process (such as bare `node`/`bun`/`python`) may be
- * an unrecognized or starting agent and must fail closed instead of taking a generic paste + Enter (#6654).
+ * A known interactive shell, by its own program alone. An unknown foreground process (such as bare
+ * `node`/`bun`/`python`) may be an unrecognized or starting agent: where herdr reports no agent it takes
+ * no generic paste + Enter either (#6654), and is answered as a changed target, not as a pane without an agent.
  */
 export function isKnownShellForeground(processes: ProcessInfo | undefined, pid: number | null | undefined): boolean {
   if (pid == null) return false;
@@ -194,6 +197,20 @@ export async function windowsShellIdle(
     .every((entry) => CONSOLE_HOSTS.has(windowsProgram(entry.argv[0] ?? "")));
 }
 
+/**
+ * Only a shell takes what is typed there, with nothing below it on Windows: a chat message would run as a command. The
+ * pane's processes say so, not the page and not herdr, which can go on naming an agent that has exited (one its hooks
+ * reported) and names none a moment before the page hears of it. `recognized`: the agent's own program is in front. Any
+ * other program, such as a wrapper of the agent's, and processes that could not be read are no known shell. Nor is `cmd`
+ * anywhere but on Windows: it is Command Code's own command there. What else is listed beside a shell at its prompt is a
+ * helper of its own (`exec > >(tee log)`), and the shell still takes the line; a program it started has a job of its own.
+ */
+export async function onlyShellInFront({ processPid }: Pick<PendingIdentity, "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
+  const entry = processes?.foreground_processes?.find((candidate) => candidate.pid === processPid);
+  const commandCode = process.platform !== "win32" && /(?:^|\/)cmd$/u.test(entry?.argv?.[0] ?? entry?.name?.trim() ?? "");
+  return !recognized && !commandCode && isKnownShellForeground(processes, processPid) && await windowsShellIdle(processPid, processes);
+}
+
 export interface TargetWriterDeps {
   readonly currentLifetime?: (() => string | undefined) | undefined;
   readonly omoSessionOf: (paneId: string) => { sessionId: string } | null | undefined;
@@ -208,6 +225,8 @@ export interface TargetWriterOptions {
   readonly pane?: HerdrPane | (() => HerdrPane | undefined) | undefined;
   readonly agentOnly?: boolean | undefined;
   readonly submittedAgyVisit?: string | undefined;
+  /** The message itself: it tells Codex's box from a list where it starts like a row of one. */
+  readonly text?: string | undefined;
   /** True for slash commands (`/resume <id>`, `/compact`, etc.) targeting a standalone non-served Codex pane. */
   readonly standaloneCodexCommand?: boolean | undefined;
 }
@@ -230,7 +249,8 @@ export function isStandaloneCodexCommand(pane: HerdrPane | undefined, command: u
  * - Synchronous `stillCurrent()` (checked before async confirm, AFTER async confirm, in sync guard, and in `liveRequest`):
  *   Pi conflict, Codex `servedSelection`, Claude generation, Agy visit.
  * - Asynchronous `confirm()` (checked on the connected transport after connect / `hc attach`):
- *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, and foreground PID+birth (`stillInFront`).
+ *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, foreground PID+birth (`stillInFront`), and
+ *   on Windows Codex's own input box on the live screen.
  *
  * Centralizing these on `Writer` eliminates per-path bypasses (#6646, #6651, #6659, #6671).
  */
@@ -310,7 +330,7 @@ export function createTargetWriter(
       const live = await agySelection(paneId, identity.agyPasted).catch(() => null);
       if (live !== identity.agySelection) return fail(targetChanged("agy-selection-changed"));
     }
-    if (identity.requireProgram === true || identity.processPid != null) {
+    if (identity.requireProgram === true || identity.processPid != null || identity.farPid !== undefined) {
       try {
         await deps.stillInFront(paneId, identity.processPid, identity, options.agentOnly === true, pane);
       } catch (error) {
@@ -319,6 +339,14 @@ export function createTargetWriter(
         }
         return fail(error);
       }
+    }
+    // Windows names no foreground process group: herdr-core keeps Codex in front while the editor its Ctrl+G opens in the
+    // same console takes every key, a message's Enter too. Only Codex's own box on the screen read now tells them apart
+    const ownBox = boxOnScreen(identity.agent);
+    if (ownBox && ((deps.platform ?? process.platform) === "win32" || identity.farPid !== undefined)) {
+      const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
+      const holds = () => options.text !== undefined && queueBoxHolds(identity.agent, screen, options.text);
+      if (!ownBox.shown(screen, holds)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
     }
     if (identity.agent === null
       && !await windowsShellIdle(identity.processPid, undefined, deps.platform, deps.processTable)) {
@@ -352,16 +380,18 @@ export function createTargetWriter(
  * Chains a final live-screen/dialog confirmation AFTER the writer's own `targetGuard.confirm()`
  * (foreground PID/birth), so no async I/O yields between that final screen check and the
  * synchronous write guard (`stillCurrent` + `guard`) before transport bytes leave.
+ * `ask` takes that whole chain and may ask it again, never a part of it.
  */
-export function withFinalConfirm(writer: Writer, confirm?: () => Promise<boolean>): { writer: Writer; confirm?: (() => Promise<boolean>) | undefined } {
-  if (!confirm || writer.kind !== "ovis" || !writer.targetGuard?.confirm) return { writer, confirm };
+export function withFinalConfirm(writer: Writer, confirm?: () => Promise<boolean>, ask: (whole: () => Promise<boolean>) => Promise<boolean> = (whole) => whole()): { writer: Writer; confirm?: (() => Promise<boolean>) | undefined } {
+  if (!confirm) return { writer, confirm };
+  if (writer.kind !== "ovis" || !writer.targetGuard?.confirm) return { writer, confirm: () => ask(confirm) };
   const base = writer.targetGuard;
   return {
     writer: {
       ...writer,
       targetGuard: {
         ...base,
-        confirm: async () => await confirm() && await base.confirm!() && await confirm(),
+        confirm: () => ask(async () => await confirm() && await base.confirm!() && await confirm()),
       },
     },
   };

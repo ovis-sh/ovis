@@ -122,7 +122,7 @@ export interface Settings {
   lightTheme: ThemeId;
   customThemes: CustomThemes;
   markdownStyle: MarkdownStyle;
-  /** terminal text size in px on this device; null until chosen (12px on narrow/phone screens, 14px on desktop via terminalFontSize) */
+  /** terminal text size in px on this device; null until chosen (13px on narrow/phone screens, 14px on desktop via terminalFontSize) */
   terminalFontSize: number | null;
   /** vertical line-height multiplier for terminal rows on this device (1.0–1.6); null until chosen (1.0× on narrow/phone screens, 1.1× on desktop via terminalLineHeightSetting) and kept in its own key (TERMINAL_LINE_HEIGHT_STORAGE_KEY) */
   terminalLineHeight: number | null;
@@ -203,6 +203,8 @@ export interface Settings {
   /** the Side conversations chip in an OMP pane's composer, listing what was asked and answered with `/btw`; off until
    *  chosen, so the composer's row stays minimal */
   composerBtw: boolean;
+  /** a project's menu calls its Collie, whose tab stands first and whose row wears its face (lib/collie.ts) */
+  collie: boolean;
   /** on a touch screen, a chip above the message box offers the prompt the agent suggests next.
    * Not `showSuggestionChip`: that key was on by default until 0.4.9 and is still stored on phones */
   suggestionChip: boolean;
@@ -210,6 +212,8 @@ export interface Settings {
   expandThinking: boolean;
   foldWork: boolean;
   foldUpdates: boolean;
+  /** the tasks a pane handed to others, or was given, above its message box (DelegationCards.tsx); off until chosen */
+  showDelegatedTasks: boolean;
   keepScreenOn: boolean;
   language: LanguageSetting;
   alertsOn: boolean;
@@ -242,7 +246,6 @@ export interface Settings {
   reopenFileOnReturn: boolean;
   diffStyle: DiffStyle;
   fileOpen: FileOpenTarget;
-  filesPanel: boolean;
   webLinks: WebLinkTarget;
   reuseExternalLinkTab: boolean;
   /** the mode a Claude Code started from the new workspace, tab and worktree dialogs runs in (lib/agentLaunchMode.ts); default adds no flag */
@@ -269,7 +272,7 @@ export const DIFF_STYLES = ["unified", "split"] as const;
 export type DiffStyle = (typeof DIFF_STYLES)[number];
 
 export const TERMINAL_FONT_DEFAULT_DESKTOP = 14;
-export const TERMINAL_FONT_DEFAULT_MOBILE = 12;
+export const TERMINAL_FONT_DEFAULT_MOBILE = 13;
 export const TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP = 1.1;
 export const TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE = 1.0;
 
@@ -357,11 +360,13 @@ export const DEFAULT_SETTINGS: Settings = {
   composerPasteSend: false,
   composerAttachLongPaste: true,
   composerBtw: false,
+  collie: false,
   suggestionChip: false,
   showThinking: false,
   expandThinking: false,
   foldWork: true,
   foldUpdates: false,
+  showDelegatedTasks: false,
   keepScreenOn: false,
   language: "system",
   alertsOn: true,
@@ -388,8 +393,7 @@ export const DEFAULT_SETTINGS: Settings = {
   editTextFiles: false,
   reopenFileOnReturn: false,
   diffStyle: "unified",
-  fileOpen: "popup",
-  filesPanel: false,
+  fileOpen: "split",
   webLinks: "tab",
   reuseExternalLinkTab: false,
   claudeLaunchMode: "default",

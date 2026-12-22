@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from "react";
-import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, MessagesSquare, PanelLeft, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Eye, FolderOpen, Menu, MessageCircle, PanelLeft, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
 import { cn } from "./components/ui/cn.ts";
 import { badgeClasses } from "./components/ui/Badge.tsx";
 import { AgentMark } from "./components/AgentMark.tsx";
@@ -29,8 +29,7 @@ import type { useCommandPalette } from "./lib/useCommandPalette.ts";
 import type { useRenameRequest } from "./lib/useRenameRequest.ts";
 import type { addPcExit } from "./components/MachineSidebar.tsx";
 import type { PaneActions } from "./components/PaneCanvas.tsx";
-import type { useFilePanels } from "./lib/useFilePanels.ts";
-import type { HerdrIdentity } from "../../../packages/protocol/machines.ts";
+import { paneStorageId, type HerdrIdentity } from "../../../packages/protocol/machines.ts";
 import type { usePaneLens, usePaneViewPicks } from "./lib/usePaneLens.ts";
 import type { alertsBell } from "./lib/alertsBell.ts";
 import { SessionSummaryContext, type SessionSummary, type TabPosition } from "./lib/headerSessions.ts";
@@ -124,7 +123,7 @@ function SidebarBrand({ dark }: { dark: boolean }) {
 }
 
 /** a phone's header over its open drawer: the PC and workspace the list is on, not the pane's agent and name */
-function DrawerHeadTitle({ machine, workspace, connection, watching, pcSwitch }: { machine: string; workspace: string; connection: HeaderConnection; watching: boolean; pcSwitch: (name: string, className: string) => ReactNode }) {
+function DrawerHeadTitle({ machineId, machine, workspace, connection, watching, pcSwitch }: { machineId: string; machine: string; workspace: string; connection: HeaderConnection; watching: boolean; pcSwitch: (name: string, className: string) => ReactNode }) {
   const t = useT();
   const stacked = connection !== null || watching;
   return (
@@ -132,7 +131,7 @@ function DrawerHeadTitle({ machine, workspace, connection, watching, pcSwitch }:
       <div className={`${CONTEXT_TITLE_CLS}${stacked ? ` ${CONTEXT_TITLE_STACKED_CLS}` : ""}`}>{pcSwitch(machine, "context-title-text min-w-0 overflow-hidden text-ellipsis whitespace-nowrap")}</div>
       <div className={`${CONTEXT_SUB_LAYOUT_CLS} ${connection === null ? "text-text-dim" : `context-connection shrink min-w-0 max-w-full [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap is-${connection} ${connection === "connected" ? "text-status-done" : "text-text-dim"}`}${stacked ? ` ${CONTEXT_SUB_STACKED_CLS}` : ""}`}>
         {watching && <><span className="context-watch text-text-strong font-medium">{t("View only")}</span><span className="context-sep" aria-hidden="true">·</span></>}
-        <span>{connection === null ? workspace : connectionWord(connection, t)}</span>
+        <span>{connection === null ? workspace : connectionWord(connection, t, machineId)}</span>
       </div>
     </div>
   );
@@ -153,7 +152,7 @@ function Brand() {
 export function AppStarting() {
   const t = useT();
   return (
-    <div className="app [--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)] [--file-panel-shown-w:min(max(320px,min(var(--file-panel-user-w,min(42vw,560px)),60vw)),calc(100vw-var(--sidebar-shown-w)-320px))] flex flex-col h-[var(--app-height,100dvh)]">
+    <div className="app [--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)] flex flex-col h-[var(--app-height,100dvh)]">
       <header className="app-header">
         <Brand />
       </header>
@@ -201,7 +200,6 @@ export interface AppHeaderProps {
   clearCloseTabRequest: ReturnType<typeof useRenameRequest>["clearRenameRequest"];
   addPcTo: ReturnType<typeof addPcExit>;
   paneActionsRef: RefObject<PaneActions | null>;
-  filesDocked: ReturnType<typeof useFilePanels>["filesDocked"];
   guideShown: boolean;
   drawerHead: boolean;
   picks: ReturnType<typeof useSelectTarget>["picks"];
@@ -248,24 +246,20 @@ export interface AppHeaderProps {
   showWaiting: boolean;
   moreBase: string;
   moreCrumbGoal: string | null;
-  filesBeside: boolean;
+  /** what the Files button opened stands beside the pane; undefined where it opens a dialog */
+  filesBeside: boolean | undefined;
   toggleFiles: () => void;
-  fapAvailable?: boolean;
-  fapOpen?: boolean;
-  onToggleFap?: () => void;
-  onOpenPullRequests?: (() => void) | undefined;
 }
 
 /** The app's header and its More menus: what it draws comes from App, which owns all of it. */
 export function AppHeader({
   settings, resolvedTheme, auth, selectedMachineId, selectedMachine, snapshot, viewOnly, health, localFreshness, terminalPeek, note, drawerOpen, setDrawerOpen,
   toggleDrawerByButton, secondTapOfOpening, wideScreen, sidebarCollapsed, setSidebarCollapsed, peekToggleRef, peekToggleHandlers, openPalette, renameRequest,
-  clearRenameRequest, closeTabRequest, clearCloseTabRequest, addPcTo, paneActionsRef, filesDocked, guideShown, drawerHead, picks, selectPane, selectedPane,
+  clearRenameRequest, closeTabRequest, clearCloseTabRequest, addPcTo, paneActionsRef, guideShown, drawerHead, picks, selectPane, selectedPane,
   selectedWorkspace, targetHerdr, shownHerdr, selectedAgent, terminalAttach, view, pressPane, setView, alertsOffDot, headerConnection, chipConnected,
   connWord, session, sessionLines, sessionShort, position, actions, herdrPrefixWaiting, pcSwitch, shortcutTitle, isSheetWidth, tabsInHeader, tabSheet,
   toggleTabSheet, closeTabSheet, more, toggleMore, closeMore, moreGroup, closeMoreGroup, groupItems, moreItems, chatShown, preloadFiles, phoneTabRow,
-  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles,
-  fapAvailable = false, fapOpen = false, onToggleFap, onOpenPullRequests
+  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles
 }: AppHeaderProps) {
   const t = useT();
   const moreButton = <SessionSummaryContext.Consumer>{({ waiting }) => {
@@ -349,7 +343,7 @@ export function AppHeader({
                 }} />
             </PanePressContext.Provider>
             </RenderBoundary>
-            {phoneTabRow && headerConnection !== null && <span className={`header-tabs-connection is-${headerConnection} flex-[0_1_auto] min-w-0 mx-[var(--space-1)] overflow-hidden text-meta text-ellipsis whitespace-nowrap ${headerConnection === "connected" ? "text-status-done" : "text-text-dim"}`}>{connectionWord(headerConnection, t)}</span>}
+            {phoneTabRow && headerConnection !== null && <span className={`header-tabs-connection is-${headerConnection} flex-[0_1_auto] min-w-0 mx-[var(--space-1)] overflow-hidden text-meta text-ellipsis whitespace-nowrap ${headerConnection === "connected" ? "text-status-done" : "text-text-dim"}`}>{connectionWord(headerConnection, t, selectedMachineId)}</span>}
             {phoneTabRow && viewOnly(selectedMachineId) && <span className="header-tabs-watch inline-flex items-center flex-none text-text-dim [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]" title={t("View only")}><Eye aria-hidden="true" /><span className="visually-hidden">{t("View only")}</span></span>}
             {phoneTabRow && <button type="button" className="icon-button header-tabs-sheet flex-none gap-[var(--space-half)] w-auto min-w-[var(--touch-target)] h-[var(--touch-target)] px-[var(--space-1-5)] [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)]" aria-label={t("Tabs of {workspace}", { workspace: selectedWorkspace.label })}
               title={t("Tabs of {workspace}", { workspace: selectedWorkspace.label })} aria-haspopup="dialog" aria-expanded={tabSheet !== null} onClick={(event) => toggleTabSheet(event.currentTarget)}>
@@ -360,7 +354,7 @@ export function AppHeader({
         ) : note !== null ? null : selectedPane ? (
           <SessionSummaryContext.Consumer>{({ title, crumb }) => {
             if (!crumb) return null;
-            if (drawerHead) return <DrawerHeadTitle machine={crumb.machine} workspace={crumb.workspace} connection={headerConnection} watching={viewOnly(selectedMachineId)} pcSwitch={pcSwitch} />;
+            if (drawerHead) return <DrawerHeadTitle machineId={selectedMachineId} machine={crumb.machine} workspace={crumb.workspace} connection={headerConnection} watching={viewOnly(selectedMachineId)} pcSwitch={pcSwitch} />;
             const showWatch = viewOnly(selectedMachineId) && !statusBarShown;
             const stacked = headerConnection !== null || showWatch;
             const hasTabs = tabsInHeader && selectedWorkspace !== null && !guideShown;
@@ -380,7 +374,7 @@ export function AppHeader({
             </div>
             <div className={`${CONTEXT_SUB_LAYOUT_CLS} ${headerConnection === null ? "text-text-dim" : `context-connection shrink min-w-0 max-w-full [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap is-${headerConnection} ${headerConnection === "connected" ? "text-status-done" : "text-text-dim"}`}${stacked ? ` ${CONTEXT_SUB_STACKED_CLS}` : ""}`}>
               {showWatch && <><span className="context-watch text-text-strong font-medium">{t("View only")}</span><span className="context-sep" aria-hidden="true">·</span></>}
-              {headerConnection !== null ? <span>{connectionWord(headerConnection, t)}</span> : <>
+              {headerConnection !== null ? <span>{connectionWord(headerConnection, t, selectedMachineId)}</span> : <>
                 {(crumb.showMachine || addPcTo !== null) && <>{pcSwitch(crumb.machine, "machine-context-name")}<span className="context-sep" aria-hidden="true">›</span></>}
                 <span>{crumb.workspace}</span>
                 {crumb.folder !== null && (
@@ -426,27 +420,10 @@ export function AppHeader({
             <span className={cn("lens-thumb absolute top-[var(--space-half)] bottom-[var(--space-half)] left-[var(--space-half)] w-[calc(50%-var(--space-px-3))] bg-[var(--tab-open-bg)] rounded-sm shadow-[var(--shadow-thumb),var(--surface-highlight),inset_0_0_0_var(--hairline)_var(--tab-open-border)] [transition:transform_var(--dur-base)_var(--ease-spring)] motion-reduce:transition-none [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:right-[var(--space-half)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:w-auto [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:h-[calc(50%-var(--space-px-3))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:bottom-auto", view === "terminal" && "[transform:translateX(calc(100%+var(--space-half)))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:[transform:translateY(calc(100%+var(--space-half)))]")} aria-hidden="true" />
           </div>
         )}
-        {fapAvailable && onToggleFap && (
-          <button
-            type="button"
-            className={`${HEADER_UTIL_BTN_CLS} is-icon`}
-            title={t("Agents")}
-            aria-label={t("Agents")}
-            data-testid="fap-toggle-btn"
-            aria-pressed={fapOpen}
-            onClick={onToggleFap}
-          >
-            <MessagesSquare aria-hidden="true" />
-          </button>
-        )}
-        {onOpenPullRequests && wideScreen && (
-          <button type="button" className={`${HEADER_UTIL_BTN_CLS} is-icon`} aria-label={t("Pull requests")} title={t("Pull requests")} onClick={onOpenPullRequests}>
-            <GitPullRequest aria-hidden="true" />
-          </button>
-        )}
         {selectedPane && wideScreen && (
-          <button type="button" className={`${HEADER_UTIL_BTN_CLS} header-files-button is-icon`} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesDocked ? filesBeside : undefined} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
+          <button type="button" className={`${HEADER_UTIL_BTN_CLS} header-files-button is-icon [:root:not([data-fold-rail])_&]:w-auto [:root:not([data-fold-rail])_&]:px-[var(--space-2)] gap-[var(--space-1-5)] text-xs`} data-list-of={filesBeside ? paneStorageId(selectedMachineId, selectedPane.pane_id) : undefined} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesBeside} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
             <FolderOpen aria-hidden="true" />
+            <span className={LENS_LABEL_CLS}>{t("Files")}</span>
           </button>
         )}
         <div className="header-meta inline-flex items-center gap-[var(--space-2)] flex-none ml-auto text-meta [:root[data-fold-rail]_&]:ml-0 [:root[data-fold-rail=left]_&]:flex-col [:root[data-fold-rail=right]_&]:flex-col">

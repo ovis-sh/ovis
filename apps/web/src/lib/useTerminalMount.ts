@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { SettledCursor } from "./ghostty/settledCursor.ts";
 import { HerdrSocket } from "./ws.ts";
-import { PaneWaitList } from "./paneWaitList.ts";
+import { PaneWaitList, RESUME_HOLD_HINT_MS } from "./paneWaitList.ts";
 import { MachineSession, type MachineMessage, type MachineSessionRegistry } from "./machineSession.ts";
 import { terminalChord, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
 import type { InputDraft } from "./draft.ts";
@@ -30,7 +30,7 @@ import { visibleTerminalInputBounds } from "./terminalViewport.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import { takeTypeAhead, type CaughtKey } from "./typeAhead.ts";
-import { RESIZE_SETTLE_MS, IDLE_RELEASE_MS, RESUME_HOLD_HINT_MS, inUse, keepsCoreGrid as keptCoreGrid, connectedSockets, setTerminalTimeout } from "./paneTerminalShared.ts";
+import { RESIZE_SETTLE_MS, IDLE_RELEASE_MS, inUse, keepsCoreGrid as keptCoreGrid, connectedSockets, setTerminalTimeout } from "./paneTerminalShared.ts";
 import { isLayoutResizing, onLayoutResizing } from "./resizeHold.ts";
 import { herdrUiKnown, loadHerdrUi } from "./herdrUi.ts";
 import { GhosttyTerminal, type GhosttyFit } from "./ghostty/terminal.ts";
@@ -209,6 +209,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
   const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, keepWidthRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setResumeHeld, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontFamily = "", terminalFontSize, terminalLineHeight = TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP, wheelStateRef } = deps;
   const lineHeightRef = useRef(terminalLineHeight);
   lineHeightRef.current = terminalLineHeight;
+  const fontSizeRef = useRef(terminalFontSize);
+  fontSizeRef.current = terminalFontSize;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -287,6 +289,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // with a lease or without: the PC takes input this page sent outside its typing as the holder's own
         predictionUntyped: untyped,
         onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
+        syncHoldSrtt: () => socket.srttMs(),
       };
       const term = new GhosttyTerminal(termOptions);
       fitLineHeight(term, lineHeightRef.current);
@@ -339,6 +342,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       if (inputScreen) inputScreenResize.observe(inputScreen);
       // The state and functions the parts made below share (lib/terminalMountContext.ts): this effect owns it, and a part
       // reaches a function declared further down through its forwarder here, at call time, as the closures here did.
+      let panned = false;
+      let panGeneration = 0;
       const m: TerminalMount = {
         deps, host, term, fit, viewRef, holdPendingTextRef,
         get fold() { return fold; },
@@ -348,7 +353,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         get secretScreen() { return output.secretScreen; },
         get promptReads() { return output.promptReads; },
         isMac: /Mac|iPhone|iPad/.test(navigator.platform),
-        panned: false, keyboardHeld: false, heldForce: false, nativeFitPane: null,
+        get panned() { return panned; },
+        set panned(value: boolean) {
+          panned = value;
+          if (value) panGeneration++;
+        },
+        keyboardHeld: false, heldForce: false, nativeFitPane: null,
         copiedText: null, selectionGeneration: 0, disposed: false,
         outputGeneration: 0, outputOwner: 0, arrowModeEpoch: 0, arrowModeWitness: null, touchWheelDispatching: false,
         recovery: createOutputRecovery(() => invalidateArrowModes()), deferredAttach: false,
@@ -356,6 +366,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         lastActivity: 0, idleTimer: null, idleReleased: false, drainingWaitList: false, unreadyRetainStretch: null, unreadWatched: null,
         typedChord: null, composedChord: null, hangulUnderModifier: false, beganMark: null, pinch: null, pinchWatchPending: false,
         outputFramesReceived: 0, ownInputs: 0, foreignGrids: 0,
+        settingFontSize: () => fontSizeRef.current,
         syncInputViewport: () => syncInputViewport(),
         keepsCoreGrid: () => keepsCoreGrid(),
         adopted: () => adopted(),
@@ -771,11 +782,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           deferredRefitFrame = null;
         }
       };
-      const runRefit = (): void => {
+      const runRefit = (panAtSchedule?: number): void => {
         // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
-        // (a soft keyboard opening must not leave the prompt under it)
+        // (a soft keyboard opening must not leave the prompt under it, while a user pan made after
+        // the resize settled must not be undone by a still-pending settle timer)
         if (adopted()) {
-          m.panned = false;
+          if (panAtSchedule === undefined || panGeneration === panAtSchedule) m.panned = false;
           fold.sync();
           followCursor();
           return;
@@ -797,6 +809,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const scheduleRefit = (delay: number): void => {
         cancelDeferredRefit();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+        const panAtSchedule = panGeneration;
         if (keyboardUp()) {
           if (adopted()) {
             m.panned = false;
@@ -808,7 +821,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         resizeTimer = setTerminalTimeout(() => {
           resizeTimer = null;
           if (isLayoutResizing()) { deferredByLayoutDrag = true; return; }
-          runRefit();
+          runRefit(panAtSchedule);
         }, delay);
       };
       const onHostResize = (): void => {

@@ -18,8 +18,9 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   account service. The service lists a key as eligible when it hasn't been removed and that device's
   own sign-in is still live.
 - **A PC follows the account's list.** A PC in an account reads the service's snapshot of the account's
-  devices and lets in every eligible key, on every PC of the account, with nothing to approve. That
-  snapshot is the only gate. A new PC opens right away: there's no waiting day and nothing to press. A
+  devices and lets in every eligible key, on every PC of the account, with nothing to approve. One
+  thing stands above that snapshot: a key revoked on a PC itself stays out of that PC until it pairs there
+  again. A new PC opens right away: there's no waiting day and nothing to press. A
   device still finishing a pairing by code is let in once its link arrives.
 - **A PC that hasn't read your sign-in yet.** A PC reads the account again when it refuses a key it
   doesn't know, at most once every 4 seconds for all such keys together. The app waits and tries its
@@ -101,8 +102,10 @@ Local pairing is separate and unchanged: scan the PC's QR code or paste its `#of
   Nothing freezes it in the meantime.
 - **The account service decides who is in the account.** A PC lets in what the service lists. Whoever
   can sign in to the account (a phished GitHub device code, a stolen Google session) can add a device.
-- **A PC that was off** admits the devices of its last snapshot when it starts, before it reads a fresh
-  one. A device removed meanwhile can get in until that read, usually a few seconds.
+- **A PC that was off or asleep** admits the devices of its last snapshot before it reads a fresh one. A
+  device removed meanwhile can get in until that read, usually a few seconds: the PC reads when it
+  starts and when its relay connection is back after a loss, and a read the account service did not
+  answer is made again after about 2 seconds, then 4, 8 and so on, up to the five-minute check.
 - **A coding agent on the desktop app's machine** can use the window's sign-in, just as a browser on
   that machine signed in to app.ovis.sh could.
 
@@ -178,7 +181,8 @@ its verified email. `GET /v1/session` answers `{ "account", "own_sign_in", "sign
 | `GET /v1/pcs` | | `{ "pcs": [{ "server_id", "label", "public_key", "relay", "added_at", "last_seen_at" }] }` |
 | `PUT /v1/pcs/{server_id}` | `{ "label", "public_key", "relay", "challenge_id"?, "proof"? }` | `{ "pc" }`: lists or renames a PC in the directory |
 | `DELETE /v1/pcs/{server_id}` | | removes the PC from the account's directory |
-| `POST /v1/admissions` | `{ "server_id", "label", "key" }` | `{ "id" }`: admits a PC into the account (one press) |
+| `POST /v1/pcs/{server_id}/admit` | `{ "key_proof"? }` | `{ "account", "admitted_at" }`: admits a PC into the account (one press) |
+| `POST /v1/admissions` | `{ "server_id", "label", "key", "os"?, "quiet"? }` | `{ "id" }`: says a signed-in device waits at that PC with its account key |
 
 ### The PC, by server proof
 

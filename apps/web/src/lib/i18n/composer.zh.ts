@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_ZH: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "在智能体提示符下输入 /model。打开终端不会自动输入内容。",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "这份草稿属于另一个 Codex 对话。请切回原对话，或编辑草稿后在此发送。",
   "Deny": "拒绝",
   "Next question": "下一个问题",
@@ -24,7 +25,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Not sent: the page that started this agent left before it was ready. Send it now or discard it.": "未发送：启动此代理的页面在其就绪前已离开。请立即发送或丢弃。",
   "Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.": "未发送：omp 启动期间终端里有输入。请先检查终端的输入行，再发送这条消息。",
   "Not sent: the agent started for this message has ended. Review the message before sending it.": "未发送：为这条消息启动的代理已结束。发送前请先检查消息。",
-  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "这台电脑无法向所选的对话发送消息。草稿已保留。请使用终端。",
   "Not sent: the pane's terminal or agent session changed. Review the message before sending it again.": "未发送：窗格的终端或代理会话已更改。再次发送前请先检查消息。",
   "Skip question": "跳过问题",
   "Submit ({n})": "提交 ({n})",
@@ -237,8 +237,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Type your answer": "输入你的回答",
   "Type your own answer": "输入你自己的回答",
   "Search models": "搜索模型",
-  "Show the {tab} tab": "显示 {tab} 标签页",
-  "{question}. {count} more models in this tab: search, or show another tab.": "{question}。此标签页还有 {count} 个模型：请搜索或切换到其他标签页。",
   "Yes (y)": "是 (y)",
   "No (n)": "否 (n)",
   "Save the typed answer": "保存已输入的回答",
@@ -287,7 +285,7 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Comments on the reply": "对回复的评论",
   "Remove comment": "删除评论",
   "Too long with the comments: remove a comment or shorten the message.": "加上评论后太长：请删除一条评论或缩短消息。",
-  "Update this PC to send comments on a reply. Your message and comments stayed here.": "请更新这台电脑以发送对回复的评论。消息和评论仍保留在这里。",
+  "Update this PC to send this message. It stayed here.": "请更新这台电脑以发送这条消息。消息仍保留在这里。",
   "Not sent: the message is in the terminal's input line. Clear it there, or press Enter there to send it.": "未发送：消息在终端的输入行中。请在那里清除它，或在那里按 Enter 发送。",
   "Not sent: no agent is running in this pane. Your message stayed here.": "未发送：此窗格中没有运行的代理。消息仍保留在这里。",
   "1 comment": "1 条评论",
@@ -336,4 +334,5 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Paste as text": "改为粘贴文本",
   "Attached 1 line ({chars} chars) as {name}.": "已将 1 行（{chars} 个字符）作为 {name} 附加。",
   "Approve": "批准",
+  "Reasoning": "推理",
 };
