@@ -1,6 +1,5 @@
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { alignStatusRows, type PaneStatusMessage } from "../../../packages/protocol/pane-status.ts";
-import type { FinishAlert } from "../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, HerdrPane, PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { CardWaits } from "../panes/card-waits.ts";
 import type { CompletionTracker } from "../panes/completion.ts";
@@ -16,7 +15,7 @@ export type StatusDetails = Pick<PaneStatusMessage, "background_tasks" | "plan" 
 interface ViewSources {
   readonly roster: Pick<StatusRoster, "change">;
   readonly completions: Pick<CompletionTracker, "current">;
-  readonly finishes: Pick<Finishes, "current" | "epoch">;
+  readonly finishes: Pick<Finishes, "current" | "epoch" | "owners">;
   readonly failures: Pick<StatusFailures, "told" | "tracked" | "display">;
   readonly plans: Pick<SessionPlans, "known" | "summaryOf" | "contextOf">;
   readonly cards: Pick<CardWaits, "apply" | "status">;
@@ -27,8 +26,6 @@ interface ViewSources {
   transcriptFailed(pane: PaneReport): boolean;
   backgroundOf(id: string): number;
   waitingOn(id: string): boolean;
-  /** how a finish of the pane is alerted, where that is not as anybody's (worker-finish.ts) */
-  finishAlert(id: string): FinishAlert | undefined;
   hookContext(id: string, agent: string | null | undefined): PaneContext | null | undefined;
 }
 
@@ -57,7 +54,7 @@ export function statusViews(source: ViewSources) {
     const bound = source.plans.known(pane);
     const plan = bound ? source.plans.summaryOf(id) : null;
     const context = source.hookContext(id, pane.agent) ?? (bound ? source.plans.contextOf(id) : null);
-    const finish = source.finishAlert(id);
+    const finish = source.finishes.owners?.alertOf(id);
     if (!background && !waiting && !plan && !context && !finish) return pane;
     return {
       ...pane,
@@ -119,7 +116,7 @@ export function statusViews(source: ViewSources) {
   function frame(id: string, status: AgentStatus, finish: ReturnType<Finishes["status"]>, about?: StatusDetails): PaneStatusMessage {
     const shown = source.cards.status(id, failures.display(id, status));
     const failed = shown === "idle" && (failures.tracked(id, "frame") || failures.told(id));
-    const finishAlert = source.finishAlert(id);
+    const finishAlert = source.finishes.owners?.alertOf(id);
     return {
       type: "pane-status", pane_id: id, agent_status: shown, ...finish, ...about,
       ...(failed ? { turn_failed: true } : {}),

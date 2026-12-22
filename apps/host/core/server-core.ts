@@ -94,7 +94,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const { attachments, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId), reconcileAgyDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
   const stopConversationDeltas = onConversationDelta(notifyConversationDelta);
 
-  const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client), typed: (paneId) => workers.typed(paneId) });
+  const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, onTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage,
     attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries, reconcileAgyDeliveries } = agents.delivery({
@@ -104,7 +104,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     omo: { sessionOf: paneId => status.omo.sessionOf(paneId) },
     queueHeld: (paneId, fresh) => status.queueHeld(paneId, fresh),
     cardWaiting: paneId => status.cards.waiting(paneId),
-    personSent: paneId => workers.typed(paneId),
     SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS,
   });
 
@@ -133,6 +132,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     },
   });
   nativeTasks.onReport = ({ id }) => workers.reported(id);
+  onTyped((paneId) => workers.typed(paneId));
+  pendingFrames.tasks.onPersonSent = (paneId) => workers.typed(paneId);
   const jobs = new MachineJobs(options.stateDir);
   const collieRuntime: CollieRuntime = {
     roster: () => sessionSnapshot(),
@@ -178,8 +179,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
     observed: (message) => { delegations.observe(message); asks.observe(message); workers.observe(message); },
-    paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); workers.left(paneId); },
-    occupantLeft: (paneId) => workers.left(paneId), statusRead: (paneId, now) => workers.status(paneId, now, true), paneEnds: (paneId) => workers.ends(paneId), finishSeen: (paneId) => workers.seen(paneId), finishAlert: (paneId) => workers.alertOf(paneId) });
+    paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); workers.left(paneId); }, workers });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
   sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); asks.runtimeReplaced(); workers.clear(); });
   const { push, alertWebhook, finishRead, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;

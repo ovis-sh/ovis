@@ -28,7 +28,7 @@ function attachedReceipt(core: CoreAttachSession | null, receipt: Receipt, faile
   else void core.confirmInput().then(ok => { if (ok) receipt(true); else failed(); });
 }
 
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket, typed }: {
+export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket }: {
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
@@ -40,18 +40,18 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
   captureLifetime: () => () => boolean;
   mayType: (client: Client) => boolean;
   authorizeSocket: (client: Client) => void;
-  /** a person's key, text or press is on its way into the pane */
-  typed?: (paneId: string) => void;
 }) {
   const paneQueues = new Map<string, Promise<unknown>>();
   const lastTyped = new Map<string, number>();
   const typedInto = new Map<string, number>();
+  let typedListener: ((paneId: string) => void) | undefined;
+  /** A person's key, text or press is on its way into the pane. */
   const personTyped = (paneId: string): void => {
     const count = (typedInto.get(paneId) ?? 0) + 1;
     typedInto.delete(paneId);
     typedInto.set(paneId, count);
     if (typedInto.size > 256) typedInto.delete(typedInto.keys().next().value!);
-    typed?.(paneId);
+    typedListener?.(paneId);
   };
   /** panes whose last pty keystroke ended in an ESC, which herdr holds ~150ms: a key waits TYPED_SETTLE_MS there */
   const typedEscape = new Set<string>();
@@ -538,5 +538,6 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
     },
   };
 
-  return { serialize, laneBusy: (paneId: string) => paneQueues.has(paneId), settleAfterTyping, lastTyped, typedInto: (paneId: string): number => typedInto.get(paneId) ?? 0, personTyped, inputFrames };
+  return { serialize, laneBusy: (paneId: string) => paneQueues.has(paneId), settleAfterTyping, lastTyped, typedInto: (paneId: string): number => typedInto.get(paneId) ?? 0, personTyped,
+    onTyped: (listener: (paneId: string) => void): void => { typedListener = listener; }, inputFrames };
 }

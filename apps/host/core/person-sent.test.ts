@@ -15,7 +15,8 @@ function sender(mark: (data: SocketData) => unknown) {
   spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
   spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }] } as never);
   spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never);
-  const queue = attachedQueue(() => ({ pane_id: "p", terminal_id: "t", agent: "codex", agent_status: "working" }), () => {}, { personSent: (paneId) => { sent.push(paneId); } });
+  const queue = attachedQueue(() => ({ pane_id: "p", terminal_id: "t", agent: "codex", agent_status: "working" }), () => {});
+  queue.delivery.pendingFrames.tasks.onPersonSent = (paneId) => { sent.push(paneId); };
   mark(queue.owner.data);
   const submit = async (extra: object = {}): Promise<string[]> => {
     await queue.delivery.pendingFrames.submit(queue.owner, { type: "submit", id: 1, pane_id: "p", text: "stop", payload: "stop", delivery: "queue", ...extra });
