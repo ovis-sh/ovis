@@ -64,19 +64,46 @@ export type TlaTsModelName =
   | "output-deadlines"
   | "herdr-lifetime"
   | "relay-resume-policy"
+  | "relay-resume-adapter"
+  | "relay-resume-attempt"
+  | "relay-resume-table"
   | "mirror-scheduler"
   | "pane-wait-list"
   | "card-waits"
+  | "task-receipts"
+  | "status-collector"
+  | "hc-connection"
+  | "account-list"
   | "leftover-bridges";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
   readonly file: string;
   readonly target: string;
+  /** Its search takes more than about 15 s: `--fast` leaves it and its mutants out. */
+  readonly slow?: true;
 }
 
 /** Registered formal models, ordered heaviest-first so snake partitioning balances Node worker shards. */
 export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
+  "account-list": {
+    name: "account-list",
+    file: "formal/account-list.tla.ts",
+    target: "apps/web/src/lib/account/accountList.ts",
+    slow: true,
+  },
+  "relay-resume-table": {
+    name: "relay-resume-table",
+    file: "formal/relay-resume-table.tla.ts",
+    target: "apps/host/relay/resume-table.ts",
+    slow: true,
+  },
+  "relay-resume-adapter": {
+    name: "relay-resume-adapter",
+    file: "formal/relay-resume-adapter.tla.ts",
+    target: "packages/mux/relay-resume.ts",
+    slow: true,
+  },
   "pending-turn-gate": {
     name: "pending-turn-gate",
     file: "formal/pending-turn-gate.tla.ts",
@@ -96,6 +123,12 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "leftover-bridges",
     file: "formal/leftover-bridges.tla.ts",
     target: "apps/host/services/machines/leftover-bridges.ts",
+    slow: true,
+  },
+  "relay-resume-attempt": {
+    name: "relay-resume-attempt",
+    file: "formal/relay-resume-attempt.tla.ts",
+    target: "packages/mux/relay-resume.ts",
   },
   "typing-lease": {
     name: "typing-lease",
@@ -117,6 +150,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     file: "formal/ws-submit-probe.tla.ts",
     target: "apps/web/src/lib/wsSubmit.ts",
   },
+  "task-receipts": {
+    name: "task-receipts",
+    file: "formal/task-receipts.tla.ts",
+    target: "apps/host/core/task-receipts.ts",
+  },
   "relay-resume-policy": {
     name: "relay-resume-policy",
     file: "formal/relay-resume-policy.tla.ts",
@@ -126,6 +164,18 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "output-window",
     file: "formal/output-window.tla.ts",
     target: "apps/host/terminal/output-window.ts",
+  },
+  "status-collector": {
+    name: "status-collector",
+    file: "formal/status-collector.tla.ts",
+    target: "apps/host/herdr-host/collector.ts",
+    slow: true,
+  },
+  "hc-connection": {
+    name: "hc-connection",
+    file: "formal/hc-connection.tla.ts",
+    target: "packages/hc/connection.ts",
+    slow: true,
   },
   delegations: {
     name: "delegations",
@@ -145,6 +195,7 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
 };
 
 export const ALL_TLA_TS_MODEL_NAMES: readonly TlaTsModelName[] = Object.keys(TLA_TS_MODELS) as TlaTsModelName[];
+export const FAST_TLA_TS_MODEL_NAMES: readonly TlaTsModelName[] = ALL_TLA_TS_MODEL_NAMES.filter((name) => !TLA_TS_MODELS[name].slow);
 
 export type ConfigExpectation =
   | { readonly kind: "pass"; readonly cfg: string }
@@ -153,6 +204,8 @@ export type ConfigExpectation =
 export interface VerifyTlaOptions {
   readonly suites: readonly TlaSuiteName[];
   readonly tsModels: readonly TlaTsModelName[];
+  /** the models that have larger bounds (`formal/bounds.ts`) search them */
+  readonly full: boolean;
   readonly engine: TlaEngine;
   readonly workers: number;
   readonly configFilter: string | null;
@@ -426,6 +479,7 @@ export function parseCliArgs(
   const tsModels: TlaTsModelName[] = [];
   let explicitSelection = false;
   let explicitTs = false;
+  let full = false;
   let engine: TlaEngine = "tla-ts";
   let workers = defaultWorkers;
   let configFilter: string | null = null;
@@ -441,10 +495,15 @@ export function parseCliArgs(
       explicitSelection = true;
       explicitTs = true;
       suites.push("composer");
-      tsModels.push(...ALL_TLA_TS_MODEL_NAMES);
+      tsModels.push(...FAST_TLA_TS_MODEL_NAMES);
       continue;
     }
-    if (arg === "--full" || arg === "all") {
+    if (arg === "--full") {
+      full = true;
+      continue;
+    }
+    if (arg === "all") {
+      full = true;
       explicitSelection = true;
       explicitTs = true;
       suites.push("composer", "pending");
@@ -506,15 +565,17 @@ export function parseCliArgs(
     throw new Error(`--engine tlc (Java TLC) checks .tla specs only, not TypeScript formal/*.tla.ts models.`);
   }
 
-  return { suites: finalSuites, tsModels: finalTsModels, engine, workers, configFilter, help };
+  return { suites: finalSuites, tsModels: finalTsModels, full: full || !explicitSelection, engine, workers, configFilter, help };
 }
 
 const USAGE = [
   "Usage: bun run verify:tla [--fast | --full | all | composer | pending | ts | <model>...] [--workers <n>] [--engine tla-ts|tlc] [--config <file.cfg>]",
   "",
   "Runs Ovis's TLA+ specifications and TypeScript-native formal/*.tla.ts models.",
-  "  --fast    ComposerLease.tla (13 configs) + all formal/*.tla.ts models and their mutants",
-  "  --full    ComposerLease.tla + PendingLease.tla (8.9M states) + all formal/*.tla.ts models and their mutants (default)",
+  "  --fast    ComposerLease.tla (13 configs) + the formal/*.tla.ts models under about 15 s, at their smaller bounds, and",
+  "            their mutants",
+  "  --full    ComposerLease.tla + PendingLease.tla (8.9M states) + all formal/*.tla.ts models at their larger bounds and",
+  "            their mutants (default). With `ts` or a model named, the larger bounds of just those",
   "  ts        All formal/*.tla.ts models and their mutants across persistent Node workers",
   `  <model>   One or more of: ${ALL_TLA_TS_MODEL_NAMES.join(", ")}`,
   "",
@@ -937,9 +998,10 @@ async function runTsWorkerShard(
   nodeBin: string,
   workerPath: string,
   activeProcs: Set<Bun.Subprocess<"ignore", "pipe", "pipe">>,
+  full: boolean,
 ): Promise<boolean> {
   const proc = Bun.spawn(
-    [nodeBin, workerPath, "--tla", tlaIndexPath, "--workers", "1", ...runs.map((run) => run.file)],
+    [nodeBin, workerPath, "--tla", tlaIndexPath, "--workers", "1", ...(full ? ["--full"] : []), ...runs.map((run) => run.file)],
     { cwd: repo, stdout: "pipe", stderr: "pipe" },
   );
   activeProcs.add(proc);
@@ -1010,17 +1072,18 @@ async function runTsModels(
   modelNames: readonly TlaTsModelName[],
   workers: number,
   tlaIndexPath: string,
+  full: boolean,
 ): Promise<boolean> {
   const runs = tsRuns(modelNames, loadTsMutants());
   const shards = partitionTsRuns(runs, workers);
   const label = shards.length === 1 ? "1 persistent Node worker" : `${shards.length} persistent Node workers`;
-  console.log(`\n[ts] formal/*.tla.ts (${modelNames.length} models, ${runs.length - modelNames.length} mutants, ${label})`);
+  console.log(`\n[ts] formal/*.tla.ts (${modelNames.length} models${full ? " at their larger bounds" : ""}, ${runs.length - modelNames.length} mutants, ${label})`);
   const nodeBin = resolveNodeBinary();
   const workerPath = join(repo, "scripts", "verify-tla-ts-worker.mjs");
   const activeProcs = new Set<Bun.Subprocess<"ignore", "pipe", "pipe">>();
   try {
     const outcomes = await Promise.all(
-      shards.map((shard) => runTsWorkerShard(shard, tlaIndexPath, nodeBin, workerPath, activeProcs)),
+      shards.map((shard) => runTsWorkerShard(shard, tlaIndexPath, nodeBin, workerPath, activeProcs, full)),
     );
     return outcomes.every(Boolean);
   } catch (error) {
@@ -1066,7 +1129,7 @@ if (import.meta.main) {
   }
 
   if (options.tsModels.length > 0) {
-    if (!(await runTsModels(options.tsModels, options.workers, tlaTools!.indexPath))) allOk = false;
+    if (!(await runTsModels(options.tsModels, options.workers, tlaTools!.indexPath, options.full))) allOk = false;
   }
 
   const totalSecs = ((performance.now() - startedAt) / 1000).toFixed(2);
