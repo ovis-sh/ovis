@@ -181,8 +181,8 @@ export const NOT_BRIDGE_APPROVED = "Review the bridge update in this PC's dialog
  * Each read has that PC build its whole plan, so not more often.
  */
 export const MOVE_OFFER_MS = { idle: 60_000, active: 5000 };
-/** how often pages that only poll the PCs have a PC asked about its older bridges (MachineManager.rosterPolled) */
-export const LEFTOVER_POLL_MS = 60_000;
+/** how often pages have a PC asked about its older bridges (MachineManager.rosterShown); a PC that connects is asked at once */
+export const LEFTOVER_ASK_MS = 60_000;
 export const HC_MACHINE_MANAGED = "This PC is a machine of herdr-core: add, rename or remove it with `hc machine` or in the Herdr app.";
 export const SOURCE_CHECK_INTERVAL_MS = 1000;
 export const DEMANDED_RETRY_INTERVAL_MS = 5000;
