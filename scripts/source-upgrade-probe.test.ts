@@ -158,7 +158,7 @@ describe("a command the probe runs", () => {
 describe("the pull requests that run the probes", () => {
   // imported, and yet nothing an update does depends on them
   const LEFT_OUT: Record<string, string> = {
-    "apps/host/herdr/client.ts": "where herdr's socket is: the probes run without herdr",
+    "apps/host/herdr/client.ts": "passes on herdrMayListen, which the start asks: runtime-select.ts holds it and is in the paths",
     "packages/protocol/protocol.ts": "the default port alone: the probes name one",
     "scripts/no-heavy-here.ts": "keeps the probe off a maintainer's own PC",
     "scripts/pc-row-convention.ts": "a check of the source that an update leaves out",

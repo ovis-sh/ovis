@@ -10,6 +10,7 @@ on:
       - 'apps/host/services/updates/**'
       - 'apps/host/herdr-core/runtime-file.ts'
       - 'apps/host/herdr-core/start-check.ts'
+      - 'apps/host/herdr/runtime-select.ts'
       - 'apps/host/launch-plan.ts'
       - 'apps/host/managed.ts'
       - 'apps/host/supervisor.ts'
