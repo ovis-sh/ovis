@@ -268,23 +268,32 @@ export function queueBoxHolds(agent: string | null, screen: string, sent: string
   });
 }
 
+const inkIn = (box: DrawnBox | undefined): string => inkOf(box?.rows.join("") ?? "");
+
 /**
- * What the box shows once `sent` was typed behind what it held on the screen `before`: it ends with it, has it with more
- * behind it, or neither. One that shows what it did before never has it: a draft may end with the same words. The rows under
- * the box are left out: a status line may end with a short text too.
+ * Whether the box ends with `sent`, typed behind what it held on the screen `before`. One that shows what it did before does
+ * not: a draft may end with the same words. The rows under the box are left out: a status line may end with a short text too.
  */
-export function queueBoxEnds(agent: string | null, before: string, screen: string, sent: string): "ours" | "more" | "other" {
-  const inkIn = (rows: string[] = []): string => inkOf(rows.join(""));
+export function queueBoxEnds(agent: string | null, before: string, screen: string, sent: string): boolean {
   const ours = inkOf(sent), was = queueBoxes(agent, before), boxes = queueBoxes(agent, screen);
-  const isSign = (text: string): boolean => PASTE_SIGNS[agent!]!(sent).test(text);
-  const looks = boxes.filter(({ rows }) => rows.length === boxes[0]!.rows.length).map(({ rows, cut }) => {
-    const shown = inkIn(rows), sign = signOf(rows), first = inkOf(rows[0] ?? "");
+  return boxes.filter(({ rows }) => rows.length === boxes[0]!.rows.length).some((box) => {
+    const shown = inkIn(box), sign = signOf(box.rows);
     // the same reading of the box from before: with the sign of its hidden rows, or without
-    if (shown === inkIn((was.find((box) => box.cut === cut) ?? was[0])?.rows)) return "other";
-    if (shown.endsWith(ours) || (cut && shown !== "" && ours.endsWith(shown)) || isSign(sign.slice(sign.lastIndexOf("[")))) return "ours";
-    return shown.includes(ours) || (sign.match(/\[[^\]]*\]/gu) ?? []).some(isSign) || (cut && first !== "" && ours.includes(first)) ? "more" : "other";
+    if (shown === inkIn(was.find(({ cut }) => cut === box.cut) ?? was[0])) return false;
+    return shown.endsWith(ours) || (box.cut && shown !== "" && ours.endsWith(shown)) || PASTE_SIGNS[agent!]!(sent).test(sign.slice(sign.lastIndexOf("[")));
   });
-  return looks.find((look) => look !== "other") ?? "other";
+}
+
+/** Whether the box hides rows over the ones it shows. It holds a text then: an empty one has one row. */
+export const queueBoxCut = (agent: string | null, screen: string): boolean => queueBoxes(agent, screen).some(({ cut }) => cut);
+
+/**
+ * Whether the box still starts with all it held on the screen `held`, right before the Enter. One that shows what it did
+ * `before` our text came does not: that is the hint of an empty box, which may start with the same letters.
+ */
+export function queueBoxKeeps(agent: string | null, before: string, held: string, screen: string): boolean {
+  const [first, had, now] = [before, held, screen].map((text) => inkIn(queueBoxes(agent, text)[0])) as [string, string, string];
+  return now !== first && now.startsWith(had);
 }
 
 /** What a box that held our paste alone shows now: that, our paste with something typed after it, or neither. */

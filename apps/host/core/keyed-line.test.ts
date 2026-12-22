@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 import { createSubmitText } from "./composer.ts";
-import { queueBoxEnds } from "./native-queue.ts";
+import { queueBoxCut, queueBoxEnds, queueBoxKeeps } from "./native-queue.ts";
 import { WindowsCodex } from "./windows-codex.fake.ts";
 
 afterEach(() => mock.restore());
@@ -12,6 +12,7 @@ afterEach(() => mock.restore());
 const recorded = (name: string): string => readFileSync(join(import.meta.dir, "../fixtures", name), "utf8");
 
 const SHORT = "hello codex", LONG = "one line of some length ".repeat(16).trim();
+const BOXES = recorded("codex-boxes-windows-80.txt"), TALL = BOXES.slice(BOXES.indexOf("## rows60\n"), BOXES.indexOf("\n## rows60, sent"));
 const CARD = "  Would you like to run the following command?\n\n  $ dir\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel";
 
 /** `speed`: how much faster the clock of the waits runs, for the ones that go to their end. */
@@ -92,10 +93,30 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
 
   it("is not called sent while the box still holds it with more behind it, also where the hint of the empty box was a new one", async () => {
     using rig = setup({ speed: 8 });
-    rig.codex.hint = "Explain this codebase";
+    rig.codex.hint = HINT;
     rig.codex.swallows = true;
     const press = rig.codex.key.bind(rig.codex);
     rig.codex.key = (name) => { press(name); rig.codex.typed = " and more"; };
+    expect(await rig.type(SHORT)).toBe("pasted_not_sent");
+    expect(rig.codex.keys).toEqual(["Enter"]);
+  });
+
+  const HINT = "Explain this codebase";
+  it.each([["fix ", "e", HINT], ["fix ", "code", HINT], ["", "E", HINT], ["", "a", "Find and fix a bug"]])("is sent though the hint of the empty box has its letters (%s%s)", async (draft, line, next) => {
+    using rig = setup({ speed: 8, draft });
+    rig.codex.hint = HINT;
+    const press = rig.codex.key.bind(rig.codex);
+    rig.codex.key = (name) => { press(name); rig.codex.hint = next; };
+    expect(await rig.type(line)).toBe("ok");
+    expect(rig.codex.sent).toEqual([draft + line]);
+  });
+
+  // where Codex's box is full, each row more puts one out of sight over it
+  it.each([["a number", "1. step"], ["nothing", ""]])("is not called sent while a full box still holds it, though the first row to be seen has %s", async (_, first) => {
+    using rig = setup({ speed: 8 });
+    rig.codex.swallows = true;
+    const press = rig.codex.key.bind(rig.codex);
+    rig.codex.key = (name) => { press(name); rig.codex.over = TALL.replace("› row 47", `› ${first.padEnd(6)}`); };
     expect(await rig.type(SHORT)).toBe("pasted_not_sent");
     expect(rig.codex.keys).toEqual(["Enter"]);
   });
@@ -159,6 +180,13 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
   // the box is what it waits for: none of these has one, and their Enter comes after the fixed pause as it always did
   it.each([
     ["an answer to a question on Codex's screen", "1", CARD, "codex", 1],
+    // Codex draws these under the last message, which starts with the mark of its box
+    ["an answer to Codex's own question", "1", recorded("question-steps-codex-0.166.0-q1.txt"), "codex", 1],
+    ["an answer to the next one", "2", recorded("question-steps-codex-0.166.0-q2.txt"), "codex", 1],
+    ["an answer to one with no text of the agent over it", "1", recorded("codex-question-0.171.0.txt").replace(/^•.*\n/gmu, ""), "codex", 1],
+    // with its number it looks like a row of a list, and the box is not known
+    ["a line that starts with a number", "1. a", null, "codex", 0],
+    ["a long one that does", `1. ${LONG}`, null, "codex", 0],
     ["a line while a Side Chat is open, in front", SHORT, recorded("codex-btw-side-no-id-0.179.0.txt"), "codex", 1],
     ["a line while a Side Chat is open, behind", SHORT, recorded("codex-btw-main-no-id-0.179.0.txt"), "codex", 1],
     ["a line to a shell", SHORT, "PS C:\\work> ", null, 0],
@@ -182,42 +210,51 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
   });
 });
 
-describe("queueBoxEnds, on what Codex 0.179.0 drew on Windows", () => {
+describe("the box around the Enter of a line, on what Codex 0.179.0 drew on Windows", () => {
   const rule = "─".repeat(119), sign = "[Pasted Content 1200 chars]", line = "x".repeat(1200);
   const herdrCore = (box: string) => `• ok\n\n\n› ${box}\n\n  stub default · C:\\work · hello there\n${" ".repeat(74)}⚠ 2 warnings · f2 to view`;
   const herdr = (box: string) => `• ok\n\n${rule}\n› ${box}\n${rule}\n  stub default · C:\\work · hello there\n${" ".repeat(93)}⚠ 2 warnings · f2 to view`;
-  it.each([["herdr-core", herdrCore], ["Herdr 1", herdr]] as const)("tells a line behind a draft, twice the same length, and in front of a text (%s)", (_, drawn) => {
+  it.each([["herdr-core", herdrCore], ["Herdr 1", herdr]] as const)("ends with a line behind a draft and with one of the same length twice, not with one in front of a text (%s)", (_, drawn) => {
     const ends = (before: string, after: string, sent = line) => queueBoxEnds("codex", drawn(before), drawn(after), sent);
-    expect(ends("a draft,", `a draft, ${sign}`)).toBe("ours");
-    expect(ends(`a draft, ${sign}`, `a draft, ${sign}${sign} #2`)).toBe("ours");
+    expect(ends("a draft,", `a draft, ${sign}`)).toBe(true);
+    expect(ends(`a draft, ${sign}`, `a draft, ${sign}${sign} #2`)).toBe(true);
     // not drawn yet
-    expect(ends(`a draft, ${sign}`, `a draft, ${sign}`)).toBe("other");
-    expect(ends("a draft,", "a draft, [Pasted Content 1300 chars]")).toBe("other");
+    expect(ends(`a draft, ${sign}`, `a draft, ${sign}`)).toBe(false);
+    expect(ends("a draft,", "a draft, [Pasted Content 1300 chars]")).toBe(false);
     // Codex puts an unknown command back into the box with the cursor in front of it
-    expect(ends("/foo", "two rows/foo", "two rows")).toBe("more");
-    expect(ends("a draft,", "a draft, hello and more", "hello")).toBe("more");
-    expect(ends("a draft,", `a draft, ${sign} and more`)).toBe("more");
-    expect(ends("Ask Codex to do anything", "[Image #1] and more", "C:\\work\\photo.png")).toBe("more");
-    expect(ends("Explain this codebase", "hello codex and more", "hello codex")).toBe("more");
+    expect(ends("/foo", "two rows/foo", "two rows")).toBe(false);
     // once it went, the status line under the box may still end with it
-    expect(ends("Ask Codex to do anything", "Ask Codex to do anything", "hello there")).toBe("other");
+    expect(ends("Ask Codex to do anything", "Ask Codex to do anything", "hello there")).toBe(false);
+  });
+
+  it.each([["herdr-core", herdrCore], ["Herdr 1", herdr]] as const)("keeps a line while it starts with all it held at the Enter (%s)", (_, drawn) => {
+    const keeps = (before: string, held: string, after: string) => queueBoxKeeps("codex", drawn(before), drawn(held), drawn(after));
+    const hint = "Ask Codex to do anything", fresh = "Explain this codebase";
+    for (const held of ["a draft, hello", `a draft, ${sign}`, "[Image #1]", "say hello, hello"]) {
+      for (const before of [hint, fresh, "a draft,"]) {
+        expect([held, `${held}\n  `, `${held} and more`].map((after) => keeps(before, held, after))).toEqual([true, true, true]);
+        // sent: an empty box, or the next words somebody types into it
+        expect([hint, fresh, "and more"].map((after) => keeps(before, held, after))).toEqual([false, false, false]);
+      }
+    }
+    expect([keeps(fresh, "E", fresh), keeps("fix", "fix e", fresh)]).toEqual([false, false]);
   });
 
   describe("of a box taller than its room", () => {
-    const boxes = recorded("codex-boxes-windows-80.txt"), at = boxes.indexOf("## rows60\n");
-    const tall = boxes.slice(at, boxes.indexOf("\n## rows60, sent")), end = tall.lastIndexOf("row 60") + "row 60".length;
-    const typed = (more: string) => tall.slice(0, end) + more + tall.slice(end);
+    const end = TALL.lastIndexOf("row 60") + "row 60".length;
+    const typed = (more: string) => TALL.slice(0, end) + more + TALL.slice(end);
     const rows = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join("\n");
 
     it("sees no line in a draft that did not change, though it ends with the same words", () => {
-      expect(queueBoxEnds("codex", tall, tall, "row 60")).toBe("other");
-      expect(queueBoxEnds("codex", tall, typed("row 60"), "row 60")).toBe("ours");
-      expect(queueBoxEnds("codex", typed("\n  [Pasted Content 1200 chars]"), typed("\n  [Pasted Content 1200 chars]"), line)).toBe("other");
+      expect(queueBoxEnds("codex", TALL, TALL, "row 60")).toBe(false);
+      expect(queueBoxEnds("codex", TALL, typed("row 60"), "row 60")).toBe(true);
+      expect(queueBoxEnds("codex", typed("\n  [Pasted Content 1200 chars]"), typed("\n  [Pasted Content 1200 chars]"), line)).toBe(false);
     });
 
-    it("tells the line that is still there with more behind it", () => {
-      expect(queueBoxEnds("codex", herdrCore("Ask Codex to do anything"), tall, rows)).toBe("ours");
-      expect(queueBoxEnds("codex", herdrCore("Ask Codex to do anything"), typed(" and more"), rows)).toBe("more");
+    it("holds a text for as long as it hides rows", () => {
+      expect(queueBoxEnds("codex", herdrCore("Ask Codex to do anything"), TALL, rows)).toBe(true);
+      expect([TALL, typed(" and more"), herdrCore("a draft"), herdr("Ask Codex to do anything"), BOXES.slice(BOXES.indexOf("## rows60, sent"), BOXES.indexOf("\n## image\n"))]
+        .map((screen) => queueBoxCut("codex", screen))).toEqual([true, true, false, false, false]);
     });
   });
 });
