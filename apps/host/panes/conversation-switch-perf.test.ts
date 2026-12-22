@@ -10,7 +10,7 @@ import * as filePool from "../platform/file-pool.ts";
 import { claudeProjectDir } from "../agents/claude/claude-store.ts";
 import { paneConversation } from "./conversation.ts";
 import { ConversationMonitor } from "./conversation-monitor.ts";
-import { clearCommandsCache, scanPaneCommands, setCommandsCacheTtl } from "./commands.ts";
+import { clearCommandsCache, scanPaneCommands, setCommandsCacheTtl, setCommandsWait } from "./commands.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "./transcript-state.ts";
 
 const tempRoots: string[] = [];
@@ -370,6 +370,38 @@ describe("scanPaneCommands cache", () => {
       expect([askedSince > 0, asking]).toEqual([true, 0]);
       expect((await scanPaneCommands("claude", project)).map((command) => command.name)).toContain("beta");
     } finally {
+      if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
+    }
+  });
+
+  it("lists the commands though a folder's stat never answers, and keeps no list read without a stamp", async () => {
+    const root = tempDir("ovis-cmd-dead-");
+    const home = join(root, "home");
+    const project = join(root, "project");
+    const skill = (name: string) => {
+      mkdirSync(join(project, ".claude", "skills", name), { recursive: true });
+      writeFileSync(join(project, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: A skill\n---\n`);
+    };
+    skill("alpha");
+    const prevHome = process.env["HOME"];
+    process.env["HOME"] = home;
+    const taskSpy = spyOn(filePool, "fileTask");
+    const statSpy = spyOn(fsp, "stat").mockImplementation((() => new Promise(() => {})) as typeof fsp.stat);
+    const names = async () => (await scanPaneCommands("claude", project)).map((command) => command.name);
+    try {
+      // this request leaves while its folders are stamped, so it starts no scan when that wait ends, before the next one's
+      setCommandsWait(20, 60);
+      await expect(scanPaneCommands("claude", project)).rejects.toBeInstanceOf(filePool.FileBusyError);
+      setCommandsWait(undefined, 120);
+      expect(await names()).toContain("alpha");
+      expect(taskSpy.mock.calls.length).toBe(1);
+      statSpy.mockRestore();
+      skill("beta");
+      expect(await names()).toContain("beta");
+    } finally {
+      statSpy.mockRestore();
+      taskSpy.mockRestore();
+      setCommandsWait();
       if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
     }
   });
