@@ -11,14 +11,19 @@ import { pinTarget } from "./delegation-target.ts";
 
 export interface AskTarget { readonly paneId: string; readonly binding: string; readonly conversation: string }
 
+/** An Antigravity binding is a digest: its session is read beside it, and one that changed in between fails the send's own check. */
+const SESSION_BESIDE: Readonly<Record<string, (paneId: string) => Promise<string | undefined>>> = {
+  agy: async (paneId) => (await readAgyStore({ agent: "agy", pane_id: paneId }))?.session,
+};
+
 export async function askTarget(snapshot: SessionSnapshot, paneId: string): Promise<(AskTarget & { readonly agent: string; readonly terminal: string }) | null> {
   const target = await pinTarget(snapshot, paneId);
   if (!target) return null;
   const { binding, terminal } = target.pin;
-  if (target.agent !== "agy") return { paneId, binding, conversation: boundConversation(binding), agent: target.agent, terminal };
-  // an Antigravity binding is a digest: its session is read beside it, and one that changed in between fails the send's own check
-  const store = await readAgyStore({ agent: "agy", pane_id: paneId });
-  return store && { paneId, binding, conversation: JSON.stringify([terminal, "agy", store.session]), agent: "agy", terminal };
+  const { agent } = target, beside = SESSION_BESIDE[agent];
+  if (!beside) return { paneId, binding, conversation: boundConversation(binding), agent, terminal };
+  const session = await beside(paneId);
+  return session === undefined ? null : { paneId, binding, conversation: JSON.stringify([terminal, agent, session]), agent, terminal };
 }
 
 export const askRoster = ({ herdr_lifetime, panes }: Pick<SessionSnapshot, "herdr_lifetime" | "panes">): AskRoster =>

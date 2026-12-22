@@ -3,7 +3,7 @@
  * pane, a person's page answers. On this PC only. No other agent asks this way: one that nobody called as a Collie has a
  * person who reads its replies.
  */
-import { ASK_REFUSALS, ASKS_PATH, askFault, type Ask, type AskChoice } from "../../../packages/protocol/ask.ts";
+import { ASK_AGENTS, ASK_REFUSALS, ASKS_PATH, askFault, type Ask, type AskChoice } from "../../../packages/protocol/ask.ts";
 import { boundConversation } from "../../../packages/protocol/live-session.ts";
 import { TASK_AGENTS, type TaskAgent } from "../../../packages/protocol/native-task.ts";
 import { AskError, agentOf, askRoster, askTarget, type AskTarget } from "../core/index.ts";
@@ -57,7 +57,7 @@ async function change(route: RouteRequest, asks: Asks, action: string, body: Rec
     if (fault) throw invalid(fault);
     const snapshot = await passiveSnapshot();
     if (!snapshot.collies?.includes(from)) throw refused("ask_collie_only");
-    if (agentOf(snapshot, from) === "codex") throw refused("ask_agent_unsupported");
+    if (ASK_AGENTS[agentOf(snapshot, from) ?? ""] === "refused") throw refused("ask_agent_unsupported");
     const target = await askTarget(snapshot, from);
     if (!snapshot.herdr_lifetime || !target || !TASK_AGENTS.some(agent => agent === target.agent)) throw refused("ask_target_required");
     allowed();

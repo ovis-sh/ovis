@@ -12,6 +12,12 @@ const at = (conversation: string, paneId = "A") => ({ paneId, binding: `${conver
 const source = { ...at("talk-1"), terminal: "term-A", lifetime: "r1", agent: "claude" as const };
 const person = { device: "phone-id", label: "Phone", grant: { deviceId: "phone-id" } };
 
+/** Every port here answers in a microtask. */
+async function until(holds: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 10_000; turn++) { if (holds()) return; await Promise.resolve(); }
+  throw new Error("The book did not come to it");
+}
+
 function book(dir?: string) {
   const state = { now: 1_000, asks: [] as readonly Ask[], lifetime: "r1" as string | undefined, panes: [["term-A", "A"]] as [string, string][], gone: true, looks: 0, full: false, down: false };
   const orders: Parameters<AskPorts["send"]>[0][] = [];
@@ -31,7 +37,7 @@ function book(dir?: string) {
     roster: async () => { state.looks++; if (state.down) throw new Error("The runtime did not answer"); return { lifetime: state.lifetime, panes: new Map(state.panes) }; },
     gone: async () => state.gone,
   });
-  const end = async (result: SendResult) => { ends.at(-1)!.resolve(result); await Bun.sleep(0); };
+  const end = async (result: SendResult) => { ends.at(-1)!.resolve(result); await until(() => !state.asks.some((ask) => ask.state === "sending")); };
   return { asks, state, orders, end };
 }
 const refusal = (run: () => unknown) => { try { run(); } catch (error) { return (error as { code: string }).code; } return null; };
@@ -103,12 +109,10 @@ it("tells the page that a question expired, or is kept no longer, which nothing 
   asks.create("o", input, source);
   state.now += ASK_OPEN_MS;
   asks.observe({ type: "session-changed" });
-  await Bun.sleep(0);
-  expect(state.asks).toMatchObject([{ state: "expired" }]);
+  await until(() => state.asks[0]?.state === "expired");
   state.now += ASK_KEEP_MS + 10;
   asks.observe({ type: "session-changed" });
-  await Bun.sleep(0);
-  expect(state.asks).toEqual([]);
+  await until(() => state.asks.length === 0);
 });
 
 it("ends a question whose terminal closed while its answer was on its way", async () => {
@@ -117,10 +121,11 @@ it("ends a question whose terminal closed while its answer was on its way", asyn
   asks.answer({ id: ask.id, rev: 1, choice: 0 }, at("talk-1"), person);
   state.panes = [];
   asks.observe({ type: "pane-exited", pane_id: "A" });
-  await Bun.sleep(0);
+  await asks.settle();
   expect(asks.get(ask.id).state).toBe("sending");
   // nothing was typed, and no later change of the layout tells of this terminal again
   await end({ refused: { code: "pane_not_found", message: "" } });
+  await asks.settle();
   expect(state.asks).toMatchObject([{ state: "withdrawn", reason: "terminal_ended" }]);
 });
 
@@ -143,11 +148,11 @@ it("looks for the terminal again when a press does not find it", async () => {
   state.panes = [];
   state.lifetime = undefined;
   asks.observe({ type: "pane-exited", pane_id: "A" });
-  await Bun.sleep(0);
+  await asks.settle();
   state.lifetime = "r1";
   expect(refusal(() => asks.answer({ id: ask.id, rev: 1, choice: 0 }, undefined, person))).toBe("ask_unavailable");
-  await Bun.sleep(0);
-  expect(state.asks).toMatchObject([{ state: "withdrawn", reason: "terminal_ended" }]);
+  await until(() => state.asks[0]?.state === "withdrawn");
+  expect(state.asks).toMatchObject([{ reason: "terminal_ended" }]);
 });
 
 it("sends to another conversation only when it is the one the person saw", () => {

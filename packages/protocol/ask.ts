@@ -49,6 +49,10 @@ export interface AskCreate {
 /** POST /api/asks/answer, from a person's page only. */
 export interface AskAnswer { readonly id: string; readonly rev: number; readonly choice: number }
 
+type AskCards = "work" | "refused" | "untested";
+/** Whether question cards work with each agent that can be a Collie. Only one they work with is told to use them. */
+export const ASK_AGENTS: Readonly<Record<string, AskCards>> = { claude: "work", codex: "refused", agy: "untested", pi: "untested" } satisfies Record<TaskAgent, AskCards>;
+
 /** Why a question cannot be a card, in words the asking agent can act on: the host and the SDK say the same. */
 export const ASK_REFUSALS = {
   ask_collie_only: "Only a project's Collie asks with a card. Ask in your reply instead.",
