@@ -689,9 +689,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
                 { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" });
               clearedDraft = true;
             } catch (error) {
-              // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again.
-              // herdr-core answers connect_failed itself, also for a line lost after the keys went
-              if (keyRefused(error) || refusedFirstWrite(error) || (error instanceof HerdrError && error.code === "connect_failed" && !error.fromReply)) clearedDraft = false;
+              // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again
+              if (keyRefused(error) || refusedFirstWrite(error)) clearedDraft = false;
               if (!keyRefused(error)) throw error;
               inTime(reserve);
               const other = writerRefusal();

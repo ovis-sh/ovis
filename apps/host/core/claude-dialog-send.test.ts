@@ -599,9 +599,9 @@ it.skipIf(!linux).each([
 });
 
 it.skipIf(!linux).each([
-  ["pane_not_found", true, false], ["connect_failed", false, false],
+  ["pane_not_found", true, false], ["agent_blocked", true, false],
   // the keys may have gone
-  ["closed", false, true], ["connect_failed", true, true],
+  ["closed", false, true], ["connect_failed", false, true], ["connect_failed", true, true],
 ] as const)("answers Clear it and send for what happened when the runtime let the keys go and then says %s (from its reply: %s)", async (code, fromReply, gone) => {
   record("idle");
   await foregroundChoice("w:p1");
