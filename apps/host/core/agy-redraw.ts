@@ -1,11 +1,13 @@
-import { agyVisit } from "../agents/agy/agy-store.ts";
-import { agyMayBeDrawing, agySelection } from "../panes/agy-selection.ts";
+import { agyUnusedProcess, agyVisit } from "../agents/agy/agy-store.ts";
+import { agyStartScreenCleared } from "../agents/common/start-screen.ts";
+import { agySelection } from "../panes/agy-selection.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
-import { type ClaudeInputLook, RedrawWait } from "./claude-redraw.ts";
+import { type ClaudeInputLook, REDRAW_WAIT_MS, RedrawWait } from "./claude-redraw.ts";
 
 /**
- * agySelection for a send: an unused Agy caught drawing its start screen is looked at again (RedrawWait). Only a whole
- * look that passes gives a selection. Another conversation, a card, or somebody typing in the pane ends the wait.
+ * agySelection for a send: an unused Agy caught between clearing its start screen and drawing it again is looked at
+ * again (RedrawWait). The process seen at that first look is the only one a later look may select. Another process or
+ * conversation, any other screen, somebody typing in the pane, or a runtime that does not answer in time ends the wait.
  *
  * Herdr 1 keeps a column of a pane for its scrollbar and reports the pane's size without saying so. Ovis's first attach
  * to the pane, often the send's own, then makes the terminal a column wider, and Agy 1.6.2 clears its screen and draws
@@ -13,12 +15,28 @@ import { type ClaudeInputLook, RedrawWait } from "./claude-redraw.ts";
  */
 export async function agySelectionToSend(paneId: string, pasted?: string): Promise<string | null> {
   const typed = inputLedger.inputMark(paneId);
-  let visit: string | undefined, selection: string | null = null;
+  let screen: string | undefined;
+  const seen = (text: string): void => { screen = text; };
+  let selection = await agySelection(paneId, pasted, seen);
+  if (selection !== null) return selection;
+  const visit = agyVisit(paneId), until = performance.now() + REDRAW_WAIT_MS;
+  /** The answer, or null once the wait is over: a call to the runtime has a far longer limit of its own. */
+  const inTime = async <T>(answer: Promise<T>): Promise<T | null> => {
+    const late = Promise.withResolvers<null>();
+    const timer = setTimeout(() => late.resolve(null), Math.max(0, until - performance.now()));
+    return await Promise.race([answer, late.promise]).finally(() => clearTimeout(timer));
+  };
+  let unused: string | null = null;
   const look = async (): Promise<ClaudeInputLook> => {
-    selection = await agySelection(paneId, pasted);
-    visit ??= agyVisit(paneId);
-    if (selection !== null) return "ready";
-    return await agyMayBeDrawing(paneId) ? "redrawing" : "refused";
+    if (unused !== null) {
+      screen = undefined;
+      selection = await inTime(agySelection(paneId, pasted, seen));
+      if (selection !== null) return selection === `${unused}:${visit}` ? "ready" : "refused";
+    }
+    if (screen === undefined || !agyStartScreenCleared(screen)) return "refused";
+    const process = await inTime(agyUnusedProcess({ agent: "agy", pane_id: paneId }));
+    if (process === null || (unused ??= process) !== process) return "refused";
+    return "redrawing";
   };
   return await new RedrawWait().passes(look, () => agyVisit(paneId) === visit && inputLedger.inputMark(paneId) === typed) ? selection : null;
 }

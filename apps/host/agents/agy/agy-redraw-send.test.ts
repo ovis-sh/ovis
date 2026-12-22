@@ -11,7 +11,14 @@ const unused = `${start()}\n${footer}`;
 // What a pane read showed of Agy 1.6.2 on Herdr 0.9.5 while it drew itself again for a new width: the footer under the
 // shell's line for 166 ms, then nothing for 7 ms.
 const redraws = { footer: `$ agy --dangerously-skip-permissions\n${footer}`, blank: "" };
-const picker = `Switch Model\n\n> Gemini Neon\n  Gemini Pro\n\nKeyboard: ↑/↓ Navigate  enter Select  esc Close`;
+// The bottoms of Agy 1.6.2's own lists, opened with nothing said yet: none ends with the footer of its input at rest.
+const model = "                    Gemini Neon · high";
+const menus = {
+  "/model": `  Search:\n\n> Gemini Neon       (current)\n  Gemini Carbon\n\nKeyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back\n${model}`,
+  "/help": `>\n${rule}\nAntigravity CLI   general    commands    shortcuts   (←/→ or tab to cycle)\n\nKeyboard: ↑/↓ Navigate  ←/→ Switch View  esc Close\n${model}`,
+  "/config": `  Queued Messages              Queue\n  Shared Server                off\n  [1-16 of 24 items]\n\nKeyboard: ↑/↓ Navigate  ←/→ Change  enter Select  esc Clear Search/Exit\n${model}`,
+  "a menu Ovis does not know": "Something new\n\n  One\n  Two",
+};
 const text = "Reply with the word early.";
 const pasted = `A:pane.send_text:${text}`, enter = "A:pane.send_keys:Enter";
 
@@ -98,13 +105,39 @@ describe.if(process.platform === "linux")("a send that meets an unused Agy drawi
     expect(f.writes).toEqual([]);
   }));
 
-  it("does not wait on a list Agy has open", () => withOwner(async f => {
-    const target = await redrawing(f, picker, Number.POSITIVE_INFINITY), at = performance.now();
-    await send(f, target);
-    expect(performance.now() - at).toBeLessThan(REDRAW_WAIT_MS / 2);
-    expect(f.replies).toMatchObject([{ ok: false }]);
-    expect(f.writes).toEqual([]);
+  for (const [name, screen] of Object.entries(menus)) {
+    it(`refuses ${name} at once`, () => withOwner(async f => {
+      const target = await redrawing(f, screen, Number.POSITIVE_INFINITY), at = performance.now();
+      await send(f, target);
+      expect(performance.now() - at).toBeLessThan(REDRAW_WAIT_MS / 2);
+      expect(f.replies).toMatchObject([{ ok: false }]);
+      expect(f.writes).toEqual([]);
+    }));
+  }
+
+  it("refuses another Agy that starts in the pane behind the blank screen", () => withOwner(async f => {
+    const other = Bun.spawn(["sleep", "20"]);
+    try {
+      await redrawing(f, redraws.blank, 170);
+      setTimeout(() => { f.hooks.pid = () => other.pid; }, 60);
+      await send(f);
+      expect(f.replies).toMatchObject([{ ok: false, code: "pending_target_changed" }]);
+      expect(f.writes).toEqual([]);
+    } finally { other.kill(); }
   }));
+
+  for (const method of ["pane.read", "pane.process_info"]) {
+    it(`keeps its bound when Herdr stops answering ${method}`, () => withOwner(async f => {
+      let reads = 0;
+      const target = await redrawing(f, redraws.blank, Number.POSITIVE_INFINITY), at = performance.now();
+      f.hooks.read = () => { reads++; };
+      f.hooks.stalls = asked => reads > 0 && asked === method;
+      await send(f, target);
+      expect(performance.now() - at).toBeLessThan(REDRAW_WAIT_MS + 1_000);
+      expect(f.replies).toMatchObject([{ ok: false, code: "pending_target_changed" }]);
+      expect(f.writes).toEqual([]);
+    }));
+  }
 
   it("reads the screen once for anything but a send", () => withOwner(async f => {
     await redrawing(f, redraws.blank, 170);
