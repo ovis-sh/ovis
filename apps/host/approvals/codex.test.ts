@@ -376,15 +376,15 @@ if (args[0] === "app-server" && process.env.STUB_NO_SOCKET !== "1") {
   it("removes the folder though its viewer still writes there once it is told to stop", async () => {
     const dir = root();
     const viewer = join(dir, "viewer.ts");
-    writeFileSync(viewer, `import { mkdirSync, writeFileSync } from "node:fs";
+    writeFileSync(viewer, `import { mkdirSync } from "node:fs";
 const folder = process.argv[2]!;
 process.on("SIGTERM", () => {
   // each write lands while rm empties the folder, so its rmdir finds one more
   try { for (let at = 0, end = Date.now() + 200; Date.now() < end; at++) mkdirSync(folder + "/late-" + at); } catch {}
   process.exit(0);
 });
-setInterval(() => {}, 1000);
-writeFileSync(folder + "/viewing", "");
+// the launcher starts Codex once this socket is there; without it, it first waits out the seconds a viewer may take to start
+Bun.listen({ unix: folder + "/view.sock", socket: { data() {} } });
 `);
     const { folder, exited } = await run(dir, {}, [process.execPath, "--no-env-file", viewer]);
     expect(exited).toBe(0);

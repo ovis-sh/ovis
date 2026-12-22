@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
 import { act } from "react";
 
 import type { Machine } from "../../../packages/protocol/machines.ts";
@@ -177,24 +177,38 @@ it("says why, and opens nothing at home, when the workspace's folder is there bu
   }, closed);
 });
 
-it("lets the subscribed roster supply the new terminal without an extra machines read", async () => {
-  await renderApp(async (sent, wire) => {
-    await act(async () => { wire.open(); wire.snapshot(["machine-events"]); });
-    expect(wire.sent.some((frame) => frame.type === "machine-events")).toBe(true);
-    const reads = sent("/api/machines").length;
-    await act(async () => { page.one<HTMLButtonElement>("header .header-tabs .tab-strip-add").click(); });
-    expect(sent("/api/tab/create")).toHaveLength(1);
-    const created = {
-      ...snapshot,
-      panes: [...snapshot.panes, { ...snapshot.panes[2]!, pane_id: "p9", tab_id: "t9", terminal_id: "term9" }],
-      tabs: [...snapshot.tabs, { ...snapshot.tabs[1]!, tab_id: "t9", number: 3 }],
-    };
-    await act(async () => wire.read({ type: "machine-event", event: { type: "machines", machines: [
-      { id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: created },
-    ] } }));
-    expect(headerTab()).toBe("t9");
-    expect(sent("/api/machines").length - reads).toBe(0);
-  });
+it.each([
+  ["lets the subscribed roster supply the new terminal without an extra machines read", true],
+  ["reads the machines once when the subscribed roster does not bring the new terminal", false],
+] as const)("%s", async (_, brought) => {
+  // The page's own timers move only when told: the read a new tab asks for is due half a second after it, and a busy
+  // machine takes longer than that to come to the roster's push below.
+  jest.useFakeTimers();
+  try {
+    await renderApp(async (sent, wire) => {
+      const roster = (told: SessionSnapshot) => act(async () => wire.read({ type: "machine-event", event: { type: "machines", machines: [
+        { id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: told },
+      ] } }));
+      await act(async () => { wire.open(); wire.snapshot(["machine-events"]); });
+      expect(wire.sent.some((frame) => frame.type === "machine-events")).toBe(true);
+      await roster(snapshot); // a subscription is answered with the roster, and the page's own reads come every 30 s from then on
+      const reads = sent("/api/machines").length;
+      await act(async () => { page.one<HTMLButtonElement>("header .header-tabs .tab-strip-add").click(); });
+      expect(sent("/api/tab/create")).toHaveLength(1);
+      if (brought) {
+        await roster({
+          ...snapshot,
+          panes: [...snapshot.panes, { ...snapshot.panes[2]!, pane_id: "p9", tab_id: "t9", terminal_id: "term9" }],
+          tabs: [...snapshot.tabs, { ...snapshot.tabs[1]!, tab_id: "t9", number: 3 }],
+        });
+        expect(headerTab()).toBe("t9");
+      }
+      await act(async () => { jest.advanceTimersByTime(10_000); });
+      expect(sent("/api/machines").length - reads).toBe(brought ? 0 : 1);
+    });
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it("updates the waiting badge and selected title through the feed without committing any of the 21 peer tabs", async () => {
