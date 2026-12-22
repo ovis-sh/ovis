@@ -1,9 +1,10 @@
+import type { RoutePath } from "../services/access/route-table.ts";
+
 /**
- * Every route the host serves under /api/, by its path after `/api/`, with the methods its handler takes; `*` where the
- * handler does not look at the method. The paths are held to the code by route-paths.conventions.test.ts, and every
- * method not named here is asked of a real server by route-answers.test.ts.
+ * The methods each route's handler takes; `*` where it does not look at the method. Every method not named here is asked
+ * of a real server by route-answers.test.ts.
  */
-export const SERVED: Readonly<Record<string, string>> = {
+export const SERVED: Readonly<Record<RoutePath, string>> = {
   "access": "GET",
   "access/tailscale/open": "POST",
   "access/tailscale/serve": "POST",

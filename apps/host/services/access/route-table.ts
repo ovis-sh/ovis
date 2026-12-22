@@ -4,7 +4,8 @@
  * pc-browser-panels.ts) are made from these rows, so a path with no row is asked of no PC, and a row that leaves a field
  * out does not compile.
  *
- * What each path answers is recorded in apps/host/fixtures/route-answers.txt (routes/route-answers.test.ts).
+ * A new route gets its row here: route-paths.conventions.test.ts fails without it. What each path answers is recorded in
+ * apps/host/fixtures/route-answers.txt (routes/route-answers.test.ts).
  */
 import { BROWSER_PANEL_ID } from "../../../../packages/protocol/browser-panel.ts";
 

@@ -2,17 +2,17 @@ import { describe, expect, it } from "bun:test";
 import * as ts from "typescript/ast";
 import { HOME, fail, isTestCode, ofRoles, read } from "../../scripts/source-scan.ts";
 import { parseSourceFile } from "../../scripts/ts-api.ts";
-import { SERVED } from "./routes/served-routes.test-helpers.ts";
+import { ROUTES as TABLE } from "./services/access/route-table.ts";
 
 /**
- * The catalogue of the host's routes is held to the code, both ways: every path under /api/ that the host's code or the
- * protocol it shares writes out is in it, and everything in it is written in the code. A path is found where it is a
+ * The table of the host's routes is held to the code, both ways: every path under /api/ that the host's code or the
+ * protocol it shares writes out has a row, and every row is written in the code. A path is found where it is a
  * string, a template (a constant in it is read by its value) or, in the handlers that take a whole prefix and tell its
  * routes apart by the words after it (BY_WORD), one of those words. A regular expression over /api/ paths hides which
  * paths there are, so PATTERNS counts the ones there are now and no new one gets in.
  */
 const { host, shared } = HOME;
-const ROUTES = Object.keys(SERVED);
+const ROUTES = Object.keys(TABLE);
 
 /** OpenCode's own server, asked by the host, has an /api/ of its own. */
 const NOT_OURS = [`${host}/agents/opencode/opencode-service.ts`];
@@ -42,7 +42,8 @@ interface Found {
   readonly routes: Map<string, string>;
   /** what paths are made from or told by: `pane/`, `` for /api/ itself */
   readonly prefixes: Map<string, string>;
-  readonly words: Map<string, string>;
+  /** by `<prefix>/<word>`: a word is known under its own handler's prefix alone */
+  readonly words: Map<string, { word: string; under: string; at: string }>;
   readonly patterns: Map<string, number>;
 }
 const shape = (route: string): string => route.replace(/(^|\/):[^/]+/g, "$1:");
@@ -80,7 +81,9 @@ function scan(sources: ReadonlyMap<string, string>): Found {
       ts.isStringLiteralLikeNode(node) ? node.text : ts.isIdentifier(node) ? constants.get(node.text) ?? null : null;
     const word = (node: ts.Node): void => {
       const text = textOf(node)?.replace(/^\//, "");
-      if (text && !found.words.has(text)) found.words.set(text, at(node));
+      if (!text || byWord === undefined) return;
+      const key = `${byWord.under}/${text}`;
+      if (!found.words.has(key)) found.words.set(key, { word: text, under: byWord.under, at: at(node) });
     };
     const visit = (node: ts.Node): void => {
       if (ts.isStringLiteralLikeNode(node)) take(node.text, true, node);
@@ -111,14 +114,14 @@ function scan(sources: ReadonlyMap<string, string>): Found {
   return found;
 }
 
-/** What of `found` the catalogue `routes` does not know, as `where: what`. */
+/** What of `found` has no row among `routes`, as `where: what`. */
 function unknown(found: Found, routes: readonly string[]): string[] {
   const known = new Set([...routes, ...RETIRED].map(shape));
-  const under = routes.filter((route) => Object.values(BY_WORD).some((each) => route.startsWith(`${each.under}/`)));
   return [
     ...[...found.routes].filter(([route]) => !known.has(route)).map(([route, at]) => `${at}: /api/${route}`),
     ...[...found.prefixes].filter(([prefix]) => ![...known].some((route) => route.startsWith(prefix))).map(([prefix, at]) => `${at}: /api/${prefix}…`),
-    ...[...found.words].filter(([word]) => !known.has(word) && !under.some((route) => `/${route}/`.includes(`/${word}/`))).map(([word, at]) => `${at}: ${word}`),
+    ...[...found.words.values()].filter(({ word, under }) => !known.has(word) && !routes.some((route) => route.startsWith(`${under}/`) && `${route}/`.includes(`/${word}/`)))
+      .map(({ word, at }) => `${at}: ${word}`),
     ...[...found.patterns].filter(([file, count]) => count > (PATTERNS[file] ?? 0)).map(([file, count]) => `${file}: ${count} regular expressions over /api/ paths`),
   ];
 }
@@ -126,14 +129,24 @@ function unknown(found: Found, routes: readonly string[]): string[] {
 const sources = (): Map<string, string> => new Map([...ofRoles([host], "**/*.ts"), ...ofRoles([shared], "**/*.ts").filter((file) => file.startsWith(`${shared}/`))]
   .filter((file) => !isTestCode(file) && !NOT_OURS.includes(file)).map((file) => [file, read(file)]));
 
-describe("the host's route catalogue", () => {
-  it("has every path the code writes, and none it does not", () => {
-    const found = scan(sources());
-    fail(unknown(found, ROUTES), `these are in no route of ${host}/routes/served-routes.test-helpers.ts: add each there with its methods`);
+let scanned: Found | undefined;
+const ofTheHost = (): Found => scanned ??= scan(sources());
+
+describe("the table of host routes", () => {
+  it("has a row for every path the code writes, and none it does not", () => {
+    const found = ofTheHost();
+    fail(unknown(found, ROUTES), `these have no row in ${host}/services/access/route-table.ts: add one that says who may read it and whether another PC is asked`);
     // a route told by words is written nowhere whole: its last word is
-    const written = (route: string): boolean => found.routes.has(shape(route)) || found.words.has(route.split("/").at(-1)!);
-    fail(ROUTES.filter((route) => !written(route)), "no code writes these routes: take them out of the catalogue");
+    const written = (route: string): boolean => found.routes.has(shape(route)) || found.words.has(`${route.split("/")[0]}/${route.split("/").at(-1)}`);
+    fail(ROUTES.filter((route) => !written(route)), "no code writes these routes: take their rows out");
     expect(Object.fromEntries(found.patterns)).toEqual(PATTERNS);
+  }, 30_000);
+
+  it("fails for a new route with no row, and for a row taken out", () => {
+    const planted = `${host}/routes/planted.ts`;
+    expect(unknown(scan(new Map([[planted, `export const here = (pathname: string) => pathname === "/api/planted";`]])), ROUTES)).toEqual([`${planted}:1: /api/planted`]);
+    const found = ofTheHost();
+    expect(ROUTES.filter((route) => unknown(found, ROUTES.filter((other) => other !== route)).length === 0)).toEqual([]);
   }, 30_000);
 
   it("finds a path in each form it is written, and none in a sentence or another file's address", () => {
@@ -147,6 +160,8 @@ describe("the host's route catalogue", () => {
     expect(made(`const NEW = /^\\/api\\/new$/;`)).toEqual(["1 regular expressions over /api/ paths"]);
     expect(made(`if (parts[0] === "new" && parts.length === 1) go();\nif (parts[0] === "setup") go();`, `${host}/routes/machine-api.ts`)).toEqual(["new"]);
     expect(made(`if (["", "/start"].includes(action)) go();`, `${host}/routes/native-task-routes.ts`)).toEqual(["start"]);
+    // a word of one handler is not known by another's route
+    expect(made(`if (action === "setup") go();`, `${host}/routes/native-task-routes.ts`)).toEqual(["setup"]);
     expect(made(`fail("Use GET /api/new"); say("/api/new is gone"); get(\`\${url}/api/new\`); get("/api/pane/read?x=1"); // "/api/new"`)).toEqual([]);
   }, 30_000);
 });
