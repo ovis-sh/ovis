@@ -235,6 +235,7 @@ export class HerdrSocket {
 
   private changeLease(paneId: string): void {
     this.conn.leaseChanges.set(paneId, (this.conn.leaseChanges.get(paneId) ?? 0) + 1);
+    this.conn.noteInputChange();
   }
 
   get state(): ConnectionState {
@@ -942,6 +943,7 @@ export class HerdrSocket {
     this.conn.inputReady.delete(paneId);
     this.changeLease(paneId);
     this.conn.attached.delete(paneId);
+    this.conn.loseInput(paneId);
     const stream = this.conn.zstdStreams.get(paneId);
     if (stream) { delete stream.next; stream.retired = true; }
     this.send({ type: "detach", pane_id: paneId });
@@ -1140,6 +1142,7 @@ export class HerdrSocket {
     // an observer's attach promoted before the server finished it is no longer announced to
     if (mode === "interact") for (const state of this.conn.attached.values()) if (!state.keepSize) state.announcementOwed = false;
     this.conn.roleChanges += 1;
+    this.conn.noteInputChange();
     if (this.connected) this.sendRole();
   }
 
@@ -1194,12 +1197,13 @@ export class HerdrSocket {
    * `clearDraft`: an immediate send over the draft an input_draft refusal named (ClientMessage `clear_draft`)
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold
-   * `withheld`: Send it or Take it back on this same message, whose Enter into Claude Code was withheld (ClientMessage `withheld`) */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
+   * `withheld`: Send it or Take it back on this same message, whose Enter into Claude Code was withheld (ClientMessage `withheld`)
+   * `asked`: whether the person still wants this message as it is, for one that waits for the pane's terminal first */
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back", asked?: () => boolean): Promise<SubmitResult> | null {
     // where the PC keeps receipts, a chat send with no draft key of its own gets one, so it can be asked about too
     const receipts = this.answersLookups();
     const key = commandKey ?? (receipts && !typed && resendId === undefined ? newReceiptId() : undefined);
-    const sent = wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, key, onSent, selection, withheld);
+    const sent = wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, key, onSent, selection, withheld, asked);
     return sent === null || key === undefined || !receipts ? sent : sent.then((answer) => this.recovered(key, paneId, answer));
   }
 

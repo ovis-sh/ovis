@@ -129,7 +129,7 @@ const STEPS: readonly Step[] = [
     }
   }),
   on(["role-ack"], (message, conn) => {
-    conn.mode = message.mode; conn.hostMode = message.mode; conn.roleChanges += 1;
+    conn.mode = message.mode; conn.hostMode = message.mode; conn.roleChanges += 1; conn.noteInputChange();
     if (message.mode === "observe") for (const state of conn.attached.values()) if (state.fitOffered) state.keepSize = true;
   }),
   every((message, conn, _ports, frame) => {
@@ -233,6 +233,7 @@ const STEPS: readonly Step[] = [
   }),
   on(["input-ready", "pty-exit", "error"], (message, conn) => {
     if ((message.type === "input-ready" && message.ready === false) || message.type === "pty-exit" || (message.type === "error" && message.pane_id && ["attach_held", "input_not_ready"].includes(message.code))) conn.inputReady.delete(message.pane_id!);
+    if (message.type === "pty-exit" || (message.type === "error" && message.pane_id && message.code === "attach_held")) conn.loseInput(message.pane_id!);
   }),
   every((message, conn, ports, frame) => {
     if (frame.readyPane !== null && (message.type === "input-ready" || frame.wasReady !== conn.inputReady.has(frame.readyPane))) ports.changeLease(frame.readyPane);

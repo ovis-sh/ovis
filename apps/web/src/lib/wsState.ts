@@ -72,6 +72,9 @@ export class SocketState {
   readonly zstdStreams = new Map<string, { stream: string; offset: number; next?: (base64: string, bytes: number) => Uint8Array; retired?: true }>();
   readonly inputReady = new Set<string>();
   readonly leaseChanges = new Map<string, number>();
+  /** per pane, how often this page let its terminal go or lost it, to someone else or to its end: a message that waits for the terminal does not outlive one */
+  readonly inputLosses = new Map<string, number>();
+  private inputWaiters = Promise.withResolvers<void>();
   roleChanges = 0;
   readonly attached = new Map<string, AttachState>();
   readonly announcements = new WeakSet<ServerMessage>();
@@ -196,6 +199,20 @@ export class SocketState {
   watchFreeze(): void {
     this.ranAt = Date.now();
     this.stoodStill = 0;
+  }
+
+  /** Settles at the next change of what a message waiting for a pane's terminal goes by (wsSubmit.ts, untilInput). */
+  get inputChange(): Promise<void> { return this.inputWaiters.promise; }
+
+  noteInputChange(): void {
+    const { resolve } = this.inputWaiters;
+    this.inputWaiters = Promise.withResolvers<void>();
+    resolve();
+  }
+
+  loseInput(paneId: string): void {
+    this.inputLosses.set(paneId, (this.inputLosses.get(paneId) ?? 0) + 1);
+    this.noteInputChange();
   }
 
   noteRunning(): void {
