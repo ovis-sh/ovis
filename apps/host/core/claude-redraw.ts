@@ -67,23 +67,47 @@ const pause = (ms: number): Promise<void> => Bun.sleep(ms);
 const EMPTY_BOX = "❯";
 const compact = (box: string): string => box.replace(/\s+/gu, "");
 
+/** One wait for an agent to finish drawing its screen: every check that waits on the same one draws on the same second. */
+export class RedrawWait {
+  /** An earlier look met a redraw: to a later one, a missing box is no answer. */
+  waited = false;
+  private left = REDRAW_WAIT_MS;
+
+  constructor(private readonly now: () => number = () => performance.now(), private readonly wait: (ms: number) => Promise<void> = pause) {}
+
+  /**
+   * `check` is every check the write rests on, asked whole each time. `still` says whether the send may go on: asked
+   * before each new look, and once a write that waited passes. False (cancelled, another target, somebody typed) ends it.
+   */
+  async passes(check: () => Promise<ClaudeInputLook>, still: () => boolean): Promise<boolean> {
+    let look = await check();
+    if (look !== "redrawing") return look === "ready" && (!this.waited || still());
+    this.waited = true;
+    const until = this.now() + this.left;
+    while (look === "redrawing") {
+      const left = until - this.now();
+      if (left <= 0 || !still()) break;
+      await this.wait(Math.min(REDRAW_POLL_MS, left));
+      if (!still()) break;
+      look = await check();
+    }
+    this.left = Math.max(0, until - this.now());
+    return look === "ready" && still();
+  }
+}
+
 /**
  * One send's wait for Claude to finish drawing, and what the input box showed meanwhile. herdr-core asks a write's
  * check up to three times, and all of a send's checks draw on the same second.
  */
-export class ClaudeRedraw {
-  /** An earlier look of this write met a redraw: to a later one, a missing box is no answer. */
-  waited = false;
+export class ClaudeRedraw extends RedrawWait {
   /** What stood above the empty prompt before the paste, of a Claude that draws for a screen reader (claudeReaderPast). */
   past: readonly string[] | undefined;
   /** The paste went into a box, seen whole and with nothing typed in it, and not to a Claude whose box was not on the screen. */
   intoBox = false;
-  private left = REDRAW_WAIT_MS;
   private bare = EMPTY_BOX;
   /** The words the box showed since the paste: null for none, false for more than one kind. */
   private words: string | false | null = null;
-
-  constructor(private readonly now: () => number = () => performance.now(), private readonly wait: (ms: number) => Promise<void> = pause) {}
 
   /** The box as the paste found it, with nothing typed in it: empty, or Claude's own tip. */
   untyped(box: string | null): void {
@@ -105,25 +129,5 @@ export class ClaudeRedraw {
    */
   only(box: string | null): boolean {
     return box !== null && this.words === compact(box);
-  }
-
-  /**
-   * `check` is every check the write rests on, asked whole each time. `still` says whether the send may go on: asked
-   * before each new look, and once a write that waited passes. False (cancelled, another target, somebody typed) ends it.
-   */
-  async passes(check: () => Promise<ClaudeInputLook>, still: () => boolean): Promise<boolean> {
-    let look = await check();
-    if (look !== "redrawing") return look === "ready" && (!this.waited || still());
-    this.waited = true;
-    const until = this.now() + this.left;
-    while (look === "redrawing") {
-      const left = until - this.now();
-      if (left <= 0 || !still()) break;
-      await this.wait(Math.min(REDRAW_POLL_MS, left));
-      if (!still()) break;
-      look = await check();
-    }
-    this.left = Math.max(0, until - this.now());
-    return look === "ready" && still();
   }
 }

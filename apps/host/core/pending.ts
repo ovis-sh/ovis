@@ -17,7 +17,7 @@
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { type CodexServers } from "../approvals/codex-servers.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
-import { agySelection } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
 import { CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed } from "./claude-live-box.ts";
 import { AGENT_PICKER_MESSAGE, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
@@ -683,7 +683,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     base.reportRead = snapshotRead(pane.agent_session ?? null, asked);
     if (pinned) piSnapshotHolds(pinned, base);
     if (base.agent === "agy") {
-      const selection = await agySelection(paneId, pinned?.agyPasted);
+      const selection = await agySelectionToSend(paneId, pinned?.agyPasted);
       if (!selection) throw targetChanged("agy-selection-missing");
       base.agySelection = selection;
       base.agyVisit = agyVisit(paneId);
@@ -856,7 +856,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       await stillInFront(paneId, pinned.processPid, pinned, false, pane);
       return screen;
     }
-    if (pinned?.agySelection !== undefined && pinned.agySelection !== await agySelection(paneId, pinned.agyPasted)) {
+    if (pinned?.agySelection !== undefined && pinned.agySelection !== await agySelectionToSend(paneId, pinned.agyPasted)) {
       throw targetChanged("agy-selection-changed");
     }
     await sameStart(pinned);

@@ -204,8 +204,13 @@ function agyFirstScreen(screen: string, pasted?: string): boolean {
 }
 
 export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">, screen: string, pasted?: string): Promise<string | null> {
+  return agyFirstScreen(screen, pasted) ? await agyUnusedProcess(pane) : null;
+}
+
+/** The Agy in front of the pane that has begun no conversation, by its process alone: agyFreshSession asks for its screen too. */
+export async function agyUnusedProcess(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<string | null> {
   // Windows names held locks from a shared, cached scan: an empty answer there proves no absence
-  if (process.platform === "win32" || pane.agent !== "agy" || !agyFirstScreen(screen, pasted)) return null;
+  if (process.platform === "win32" || pane.agent !== "agy") return null;
   try {
     const owner = await agyPaneProcess(pane.pane_id);
     if (!owner || !agyStartedOnNoSession(owner)) return null;

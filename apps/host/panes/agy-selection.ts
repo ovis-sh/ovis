@@ -4,8 +4,9 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { paneRead } from "../herdr/client.ts";
 import { writtenSessions } from "./transcript-state.ts";
 import { FileBusyError } from "../platform/file-pool.ts";
+import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { agyCatalogOffThread, agyDatabasePath, AgyUnavailable } from "../agents/agy/agy.ts";
-import { agyFreshSession, agyOpeningVisit, agyVisit, agyVisitStore, resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
+import { agyFreshSession, agyOpeningVisit, agyUnusedProcess, agyVisit, agyVisitStore, resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
 import { agyFirstRequest } from "../agents/agy/agy-delivery.ts";
 
 /** An opaque send guard. A stale transcript or a runtime's last session report is insufficient. */
@@ -103,4 +104,12 @@ export async function agySelection(paneId: string, pasted?: string): Promise<str
   const screen = await paneRead({ paneId, source: "detection", format: "text" });
   const fresh = await agyFreshSession(pane, screen.text, pasted);
   return fresh && visit === agyVisit(paneId) ? `${fresh}:${visit}` : null;
+}
+
+/** Whether the pane's Agy, which gave no selection, may only be drawing its start screen: it has begun no conversation, and nothing on the screen waits for a person. */
+export async function agyMayBeDrawing(paneId: string): Promise<boolean> {
+  try {
+    const { text } = await paneRead({ paneId, source: "detection", format: "text" });
+    return !registry.waits("agy", text) && !agentPickerWaits("agy", text) && await agyUnusedProcess({ agent: "agy", pane_id: paneId }) !== null;
+  } catch { return false; }
 }

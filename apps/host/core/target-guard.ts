@@ -18,7 +18,8 @@ import { boxOnScreen } from "../dialogs/own-box.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
-import { agyBinding, agySelection } from "../panes/agy-selection.ts";
+import { agyBinding } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { codexChatShown, type ShownCodexChat } from "../panes/codex-chat-shown.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
@@ -337,7 +338,7 @@ export function createTargetWriter(
       if (!proven) return fail(targetChanged("omo-owner-unproven"));
     }
     if (identity.agySelection !== undefined) {
-      const live = await agySelection(paneId, identity.agyPasted).catch(() => null);
+      const live = await agySelectionToSend(paneId, identity.agyPasted).catch(() => null);
       if (live !== identity.agySelection) return fail(targetChanged("agy-selection-changed"));
     }
     if (identity.requireProgram === true || identity.processPid != null || identity.farPid !== undefined) {
