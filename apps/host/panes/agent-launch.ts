@@ -11,7 +11,6 @@ import type { ApprovalHub } from "../approvals/hub.ts";
 import type { CodexServers } from "../approvals/codex-servers.ts";
 import { launchArgsFault } from "../../../packages/protocol/launch-rules.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
-import { claudeProgram } from "../agents/claude/claude-program.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { beginPersonResume, storedSessionOfLaunch, type ResumeLock } from "./session-resume.ts";
@@ -128,8 +127,8 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       }
       // a Command Code started with the Ovis mod runs through its launcher (cmdLauncher) above
       // a Claude Code only its native install has (not on the pane's PATH) starts by that file, as an alias does
-      const native = kind === "claude" && aliased === null && launcher === undefined && coreCmdProgram === null && hasLauncher && local
-        ? await claudeProgram({ platform, ...(options.home !== undefined && { home: options.home }) })
+      const native = launch.file && aliased === null && launcher === undefined && coreCmdProgram === null && hasLauncher && local
+        ? await launch.file.toStart({ platform, ...(options.home !== undefined && { home: options.home }) })
         : null;
       const executable = launcher?.program ?? coreCmdProgram ?? undefined;
       if (kind === "codex" && options.codexStatuslineHome && local && socket === undefined && !executable && !aliased

@@ -12,7 +12,6 @@ import { SHELL_AGENTS, type ShellAgentLocator } from "../agents/shell-agents.ts"
 import { withCheck } from "../herdr/channel.ts";
 import { agentManifests, agentRename, HerdrError, paneProcessInfo, paneRead } from "../herdr/client.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
-import { nativeClaude } from "../agents/claude/claude-program.ts";
 import { requestFault } from "../herdr/worded-errors.ts";
 import { paneControl, terminalModelReason, type PaneLane } from "../pane-models/pane-control.ts";
 import { agentLaunch } from "../panes/agent-launch.ts";
@@ -123,8 +122,8 @@ export class AgentController {
     const agents = await Promise.all([...kinds].map(async (kind) => ({
       kind, label: AGENT_LABELS[kind] ?? kind,
       ...(!remote && { installed: shellStarted.has(kind) || Bun.which(kind, { PATH: pathEnv }) !== null || await check(kind)
-        // only herdr-core starts an agent by its file (claudeProgram); herdr types the name
-        || (kind === "claude" && capabilities().launcher && nativeClaude() !== null) }),
+        // only herdr-core starts an agent by its file; herdr types the name
+        || (capabilities().launcher && (agentDriver(kind).launch.file?.installed() ?? null) !== null) }),
     })));
     return agents.sort((left, right) => left.label.localeCompare(right.label) || left.kind.localeCompare(right.kind));
   }
