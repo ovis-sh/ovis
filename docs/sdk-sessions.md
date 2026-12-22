@@ -398,9 +398,10 @@ The host looks whether a worker's process still runs each time its pane is not a
 Once that process has ended, the person has 30 seconds to start the agent again in that tab. The same conversation in a new
 process keeps the task. It then waits at its prompt, which ends nothing: the task goes on with the next turn there, or reads
 `task_turn_unknown` after ten minutes without one. The report of a new process can be refused (`task_target_changed`): its
-result is then in its reply. For Antigravity the host cannot tell which conversation a new process
-shows, so any Antigravity started there keeps the task open the same way. A worker on another PC, or one whose process the
-host cannot read, is never called gone.
+result is then in its reply. For Antigravity the host cannot tell which conversation a new process shows. One started there
+is not called gone, but its turns do not end the task: it reads `task_turn_unknown` ten minutes after the old process ended,
+or at the end of a turn that runs longer. A worker on another PC, or one whose process the host cannot read, is never called
+gone.
 
 The report can say `completed`, `blocked` or `failed`. It accompanies the turn state, even
 when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks the

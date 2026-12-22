@@ -23,7 +23,7 @@ function world() {
     }
   })();
   const cards = new Map<string, { id: string; question: string; options: string[] }>();
-  const state = { clock: 0, up: true, busy: false, roster: true, dated: true as boolean | Error, connects: 0, lists: 0 };
+  const state = { clock: 0, up: true, busy: false, roster: true, dated: true as boolean | Error, silent: false, unanswered: 0, connects: 0, lists: 0 };
   let due: { at: number; run: () => void }[] = [];
   const at = (ms: number, run: () => void) => { due.push({ at: ms, run }); };
   const wakes = new Set<() => void>();
@@ -39,6 +39,15 @@ function world() {
     due.push(mine);
   };
   const reach = () => { if (!state.up) throw away(); };
+  /** A host that is `silent` takes a request and never answers it: only its caller ends it. */
+  const answers = async (signal?: AbortSignal) => {
+    reach();
+    if (!state.silent) return;
+    state.unanswered++;
+    await new Promise<void>((resolve) => { if (signal?.aborted) resolve(); else signal?.addEventListener("abort", () => { resolve(); }, { once: true }); });
+    state.unanswered--;
+    throw new OvisError({ kind: "timeout", code: "aborted", message: "The request was aborted." });
+  };
   const wait = (id: string, { signal }: { signal: AbortSignal }) => new Promise<NativeTask>((resolve, reject) => {
     if (!state.up) return reject(away());
     if (state.busy) return reject(new OvisError({ kind: "busy", code: "task_busy", message: "Too many task readers." }));
@@ -49,22 +58,24 @@ function world() {
       resolve(tasks.get(id)!);
     };
     wakes.add(wake);
-    timer(TASK_WAIT_MS, signal, () => { wakes.delete(wake); resolve(tasks.get(id)!); });
+    // over a link that went dead (`link.dies`) neither a change nor the host's own limit comes through: only the caller ends it
+    timer(TASK_WAIT_MS, undefined, () => { if (wakes.delete(wake)) resolve(tasks.get(id)!); });
+    signal.addEventListener("abort", () => { wakes.delete(wake); reject(new OvisError({ kind: "timeout", code: "aborted", message: "The request was aborted." })); }, { once: true });
     wake();
   });
   const client = {
-    tasks: { list: async () => { reach(); state.lists++; return [...tasks.values()]; }, wait },
+    tasks: { list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); state.lists++; return [...tasks.values()]; }, wait },
     sessions: {
-      list: async () => { reach(); if (!state.roster) throw away(); return [...panes].map(([paneId, pane]) => ({ paneId, ...pane })); },
-      get: (paneId: string) => ({ prompt: async () => {
-        reach();
+      list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); if (!state.roster) throw away(); return [...panes].map(([paneId, pane]) => ({ paneId, ...pane })); },
+      get: (paneId: string) => ({ prompt: async ({ signal }: { signal?: AbortSignal } = {}) => {
+        await answers(signal);
         if (paneId === "unreadable") throw away();
         const card = cards.get(paneId);
         return { prompt: card ? { id: card.id, title: "", question: card.question, body: null, options: card.options.map((label) => ({ label })) } : null };
       } }),
     },
-    machines: { list: async () => {
-      reach();
+    machines: { list: async ({ signal }: { signal?: AbortSignal } = {}) => {
+      await answers(signal);
       if (state.dated instanceof Error) throw state.dated;
       return { machines: [{ id: "other", snapshot: null }, { id: "local", snapshot: { panes: [...panes.keys()].map((pane_id) => ({ pane_id, ...(state.dated && changed.has(pane_id) ? { changed_at: changed.get(pane_id) } : {}) })) } }] };
     } },
@@ -90,7 +101,7 @@ function world() {
     }
     return { out, code, failed, next: /^ovis sdk follow (.+)$/m.exec(out)?.[1]?.split(" ") ?? [] };
   };
-  return { put, at, follow, state, panes, cards, tasks };
+  return { put, at, follow, state, panes, cards, tasks, link: { dies: () => { wakes.clear(); } } };
 }
 
 const report = (summary: string) => ({ state: "done" as const, report: { outcome: "completed" as const, summary, artifacts: [] } });
@@ -321,6 +332,13 @@ describe("ovis sdk follow", () => {
       const half = await restart();
       half.state.roster = false;
       expect((await half.follow(half.told.next)).failed).toMatchObject({ kind: "unreachable" });
+      // nor one that answers for both and not for the time of a prompt
+      const undated = await restart();
+      undated.state.dated = away();
+      undated.panes.set("w1:p2", { agent: "claude", status: "blocked" });
+      const since = undated.state.clock;
+      expect((await undated.follow(undated.told.next)).failed).toMatchObject({ kind: "unreachable" });
+      expect(undated.state.clock - since).toBeLessThan(FOLLOW_DOWN_MS + 10_000);
       // each absence has its own two minutes
       const twice = world();
       twice.put(A, {});
@@ -359,6 +377,29 @@ describe("ovis sdk follow", () => {
     expect([state.clock >= 10_000, state.clock < 12_000]).toEqual([true, true]);
     expect(out).toContain("Ovis gives no answer.");
     expect(next).toEqual([A]);
+  });
+
+  it("is not held by a host that takes its requests and never answers, and leaves none of them open", async () => {
+    for (const timeoutMs of [10_000, undefined]) {
+      const { put, follow, state } = world();
+      put(A, {});
+      state.silent = true;
+      const { failed, out, next } = await follow(A, { ...(timeoutMs && { timeoutMs }) });
+      expect(failed).toMatchObject({ kind: "timeout" });
+      expect(state.clock).toBeGreaterThanOrEqual(timeoutMs ?? FOLLOW_DOWN_MS);
+      expect(state.clock).toBeLessThan(timeoutMs ? timeoutMs + 1_500 : 2 * FOLLOW_DOWN_MS);
+      expect(out).toContain("Ovis gives no answer.");
+      expect([next, state.unanswered]).toEqual([[A], 0]);
+    }
+  });
+
+  it("asks anew where a wait never comes back, as over a link that went dead", async () => {
+    const { put, at, follow, state, link } = world();
+    put(A, {});
+    at(30_000, () => { link.dies(); });
+    at(40_000, () => { put(A, report("while the link was dead")); });
+    expect((await follow(A)).out).toContain("| while the link was dead");
+    expect(state.clock).toBeLessThan(TASK_WAIT_MS + 60_000);
   });
 
   it("looks again by itself while the host has no place for one more reader", async () => {

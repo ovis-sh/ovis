@@ -9,7 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { LOCAL_MACHINE } from "../../packages/protocol/machines.ts";
-import { taskNeedsAttention, type NativeTask } from "../../packages/protocol/native-task.ts";
+import { taskNeedsAttention, TASK_WAIT_MS, type NativeTask } from "../../packages/protocol/native-task.ts";
 import type { InteractivePrompt } from "../../packages/protocol/pane-prompt.ts";
 import { OvisError, toOvisError, type OvisClient } from "../../packages/sdk/index.ts";
 
@@ -45,6 +45,8 @@ export const FOLLOW_LOOK_MS = 5_000;
 export const FOLLOW_WAITS = 16;
 /** How long Ovis may not answer, as while it restarts. */
 export const FOLLOW_DOWN_MS = 120_000;
+/** How long one request may take: past it the host counts as one that does not answer. */
+const ANSWER_MS = 30_000;
 /** After a wake, what comes with it is told in one go: two workers that end together, a report and its turn's end. */
 const SETTLE_MS = 250;
 /** How long something has to stay so before it is told: a card not drawn yet, a rest between two steps, an agent being restarted. */
@@ -184,15 +186,26 @@ class Follow {
     await client?.close().catch(() => {});
   }
 
+  /**
+   * One read of the host, cancelled once ANSWER_MS or this run's own time is over: an SDK request has no limit itself. The
+   * last look comes when that time is over, and has a second all the same.
+   */
+  private async read<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const late = new AbortController();
+    const done = new AbortController();
+    void this.pause(Math.min(ANSWER_MS, Math.max(1_000, this.until - this.now())), AbortSignal.any([this.signal, done.signal])).then(() => { late.abort(); });
+    try { return await ask(AbortSignal.any([this.signal, late.signal])); } finally { done.abort(); }
+  }
+
   /** Reads every task as it is now. True once something was told; otherwise it waits for a change, or the next look. */
   private async round(client: OvisClient): Promise<boolean> {
-    const tasks = new Map((await client.tasks.list({ signal: this.signal })).map((task) => [task.id, task]));
+    const tasks = new Map((await this.read((signal) => client.tasks.list({ signal }))).map((task) => [task.id, task]));
     const seen: { readonly id: string; readonly seen: Seen }[] = [];
     // the panes of the workers whose turn Ovis lost in its restart: read once for all of them
     const roster = this.followed.some(({ id, told }) => told?.kind === "restart" && lostInRestart(tasks.get(id)))
-      ? await client.sessions.list({ signal: this.signal }) : [];
-    this.down = undefined;
+      ? await this.read((signal) => client.sessions.list({ signal })) : [];
     for (const { id, told } of this.followed) seen.push({ id, seen: await this.look(client, tasks.get(id), id, told, roster) });
+    this.down = undefined;
     // what each reads now goes on from here: a prompt that was answered is forgotten
     this.followed = seen.map(({ id, seen: { told } }) => ({ id, told }));
     const news = seen.filter((each) => each.seen.kind === "news");
@@ -235,7 +248,7 @@ class Follow {
   /** A task that waits for its worker's person. Told once for each asking: the task's change and the card name it. */
   private async asks(client: OvisClient, task: NativeTask, told: Told | null, where: string): Promise<Seen> {
     const before = told?.kind === "prompt" && told.at === task.updatedAt ? told : null;
-    const card = task.to ? await prompt(client, task.to, this.signal) : null;
+    const card = task.to ? await this.read((signal) => prompt(client, task.to!, signal)) : null;
     const key = card && hashOf(card.id);
     if (before && (key === null || key === before.card)) return { kind: "runs", told: before, held: false, where: `${where}, still asks` };
     // a card is drawn a moment after its pane says that it asks
@@ -267,8 +280,8 @@ class Follow {
     const status = row?.agent !== task.agent ? "gone" : row.displayStatus ?? row.status;
     if (row && status === "blocked") {
       // read before the card: a prompt that comes between the two is told again, never missed
-      const at = await paneChange(client, row.paneId, this.signal);
-      const card = await prompt(client, row.paneId, this.signal);
+      const at = await this.read((signal) => paneChange(client, row.paneId, signal));
+      const card = await this.read((signal) => prompt(client, row.paneId, signal));
       const key = card && hashOf(card.id);
       if (at === told.at ? key === null || key === told.card : key === null && !this.stays(task.id, `card:${at}`, CARD_MS)) return { kind: "runs", told, held: false, where: `${where}, asks` };
       return { kind: "news", told: { kind: "restart", at, card: key },
@@ -299,8 +312,8 @@ class Follow {
     const held = seen.filter((each) => each.seen.kind === "runs" && each.seen.held);
     const looks = held.length > FOLLOW_WAITS || seen.some((each) => each.seen.kind === "runs" && !each.seen.held);
     const waits: Promise<unknown>[] = held.slice(0, FOLLOW_WAITS).map(({ id }) => client.tasks.wait(id, { signal }));
-    if (looks) waits.push(this.pause(FOLLOW_LOOK_MS, signal));
-    if (this.until !== Infinity) waits.push(this.pause(Math.max(0, this.until - this.now()), signal));
+    // the host ends each wait itself: one that does not come back went down with its link
+    waits.push(this.pause(Math.min(looks ? FOLLOW_LOOK_MS : TASK_WAIT_MS + ANSWER_MS, Math.max(0, this.until - this.now())), signal));
     try {
       await Promise.race(waits);
     } catch (error) {

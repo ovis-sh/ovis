@@ -563,6 +563,26 @@ describe("delegation book", () => {
       }
     });
 
+    it("takes no turn of an Agy started again for its worker's: nothing tells which conversation that one shows", async () => {
+      for (const minutes of [2, 30]) {
+        const { env, status, pass, working, state } = harness();
+        const id = await working("agy-b", "agy");
+        env.dead.add(42);
+        env.next.set("term-agy-b", undefined);
+        status("agy-b", "idle");
+        await pass(60_000);
+        status("agy-b", "working");
+        await pass(minutes * 60_000);
+        expect(state(id)).toEqual(["working", undefined]);
+        status("agy-b", "done");
+        await pass(Math.max(0, DELEGATION_IDLE_MS - (minutes + 1) * 60_000 - 1_000));
+        // a turn that is over within ten minutes ends nothing by itself
+        expect(state(id)).toEqual(minutes < 10 ? ["working", undefined] : ["unknown", "lost"]);
+        await pass(2_000);
+        expect(state(id)).toEqual(["unknown", "lost"]);
+      }
+    });
+
     it("ends the task when the worker its person started again ends too", async () => {
       const { env, status, pass, working, state, pin } = harness();
       const id = await working("claude-b", "claude");
