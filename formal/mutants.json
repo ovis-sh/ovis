@@ -162,5 +162,72 @@
       "after": "answeredAt !== undefined",
       "breaks": "nothingWrongWasSeen"
     }
+  ],
+  "formal/status-collector.tla.ts": [
+    {
+      "name": "a-moved-pane-is-still-told-under-its-old-id",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "if (retired.has(parsed.paneId)) return;",
+      "after": "",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "only-the-first-structure-change-is-followed",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "cancelStructure = null;\n      handlers.onStructureChange();",
+      "after": "handlers.onStructureChange();",
+      "breaks": "atRestEveryPaneIsHeard"
+    },
+    {
+      "name": "a-focus-drops-the-finish-in-a-gap",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "replayFor = statusGeneration;\n        reconcilePending = true;",
+      "after": "",
+      "breaks": "atRestTheStatusWasTold"
+    },
+    {
+      "name": "a-focus-forgets-the-rest-before-new-work",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "heard.set(paneId, { ...told, seen: true });",
+      "after": "heard.delete(paneId);",
+      "breaks": "atRestTheStatusWasTold"
+    }
+  ],
+  "formal/hc-connection.tla.ts": [
+    {
+      "name": "a-short-call-ends-the-line-before-hello",
+      "target": "packages/hc/connection.ts",
+      "before": "waitingHello && line.pending.size === 1",
+      "after": "waitingHello",
+      "breaks": "aCallThatRunsOutEndsOnlyItself"
+    },
+    {
+      "name": "frames-before-the-reply-are-dropped",
+      "target": "packages/hc/connection.ts",
+      "before": "for (const frame of early) this.onFrame(line, frame);",
+      "after": "",
+      "breaks": "everyStreamIsHeardInOrderAndEndsOnce"
+    },
+    {
+      "name": "an-ended-line-leaves-its-calls-waiting",
+      "target": "packages/hc/connection.ts",
+      "before": "call.reject(new HcError(kind, message));",
+      "after": "",
+      "breaks": "atRestEveryAskIsSettled"
+    },
+    {
+      "name": "a-late-attach-keeps-its-viewer",
+      "target": "packages/hc/connection.ts",
+      "before": "line.transport.write(encodeFrame(channel, FRAME_CLOSE, new Uint8Array(0)));",
+      "after": "",
+      "breaks": "atRestBothSidesHoldTheSameStreams"
+    },
+    {
+      "name": "a-second-close-is-kept",
+      "target": "packages/hc/connection.ts",
+      "before": "![...line.pending.values()].some((call) => call.channel)",
+      "after": "false",
+      "breaks": "atRestNothingIsKeptForAStreamThatEnded"
+    }
   ]
 }
