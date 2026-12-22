@@ -297,7 +297,7 @@ export class NativeTasks {
     if (!REPORTABLE.has(task.state)) throw new NativeTaskError("task_target_changed", TASK_REPORT_REFUSALS.closed);
     if (task.report) {
       if (digest(task.report) !== digest(report)) throw new NativeTaskError("task_reported", "The task already has a report.");
-      return task;
+      return by === task.to ? task : this.update(row, { to: by }, task.reason);
     }
     if (uploads.length) {
       if (this.file) writePrivateState(this.artifactPath(id), uploads);

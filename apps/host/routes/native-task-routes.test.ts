@@ -1023,6 +1023,20 @@ describe("native task lifecycle", () => {
       expect(await client.tasks.read(id)).toMatchObject({ to: "C" });
     }));
 
+    it("tells where the worker is once it repeats its report from another pane, and keeps the report", () => withTempDir("task-report-", async dir => {
+      const { client, state, id, nativeTasks } = await after(dir, "claude", "restarted");
+      const told = await client.tasks.report(id, { by: "B", ...report });
+      expect(told.to).toBe("B");
+      Object.assign(state, { at: "C", given: true });
+      await expect(client.tasks.report(id, { by: "C", ...report, summary: "another" })).rejects.toMatchObject({ code: "task_reported" });
+      expect(await client.tasks.read(id)).toMatchObject({ to: "B" });
+      expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ to: "C", state: told.state, report: told.report });
+      expect(await client.tasks.read(id)).toMatchObject({ to: "C", report: told.report });
+      nativeTasks.stop();
+      mock.restore();
+      expect(await host(dir, "codex", "claude").client.tasks.read(id)).toMatchObject({ to: "C", report: told.report });
+    }));
+
     it("says so when the task takes no report", async () => {
       const { client, created, accepted } = host();
       created.resolve();

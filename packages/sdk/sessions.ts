@@ -11,7 +11,7 @@ import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../proto
 import type { HerdrPane, SessionSnapshot } from "../protocol/protocol.ts";
 import type { SlashCommand } from "../protocol/slash-commands.ts";
 import { openSessionEvents, type OvisEventsOptions, type SessionEventStream, type TrackEventStream } from "./events.ts";
-import { assertKnownKeys, OvisError } from "./errors.ts";
+import { assertKnownKeys, OvisError, toOvisError } from "./errors.ts";
 import { createSessionHistoryApi, type SessionHistoryApi } from "./session-history.ts";
 import { submitAgentMessageNow, type SessionSendOptions, type TerminalHandle, type TerminalsApi, type TerminalSendResult } from "./terminals.ts";
 import { conversationUrl, PAGE_KEYS, paneCommands, paneModel, readConversation, updatePaneModel, type ConversationPage } from "./session-requests.ts";
@@ -250,7 +250,10 @@ export function createSessionsApi(transport: OvisTransport, terminals: Terminals
       let matches = named(paneId);
       // Herdr gives a moved pane a new ID, its programs keep the old one, and Herdr answers for that with the pane as it is now
       if (paneId !== undefined && !panes.some(pane => pane.pane_id === paneId)) {
-        const read = await terminals.get(paneId).read({ source: "visible", lines: 1, signal }).catch(() => null);
+        const read = await terminals.get(paneId).read({ source: "visible", lines: 1, signal }).catch((error: unknown) => {
+          if (toOvisError(error).kind !== "not_found") throw error;
+          return null;
+        });
         if (read) matches = named(read.pane_id);
       }
       const own = matches.length === 1 ? matches[0] : undefined;
