@@ -610,12 +610,12 @@ describe("pane state per herdr lifetime", () => {
     expect(told).toBe(0);
   });
 
-  it("says that a PC's text went to recovery until the person has read so or has it back, and says nothing of a message on its way", () => {
+  it("says that a PC's text went to recovery until the person has read so or has it back, and says nothing of the copy of a row still shown", () => {
     const storage = new MemoryStorage();
     const lifetimes = page(storage), other = page(storage);
     for (const tab of [lifetimes, other]) tab.observe([pc("local", "herdr-a")], title);
     lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
-    lifetimes.keep("local", "w1:p1", "pending", "being sent", true);
+    lifetimes.keep("local", "w1:p1", "pending", "not confirmed", true);
     for (const key of storage.data.keys()) other.storageChanged(key);
     for (const tab of [lifetimes, other]) expect(tab.movedFrom("local")).toBe(false);
     lifetimes.observe([pc("local", "herdr-b")], title);
@@ -630,6 +630,23 @@ describe("pane state per herdr lifetime", () => {
     expect(lifetimes.movedFrom("local")).toBe(true);
     lifetimes.discard(lifetimes.unsent().find(({ kind }) => kind === "message")!.id);
     expect(lifetimes.movedFrom("local")).toBe(false);
+  });
+
+  it.each(["ovis:queue:w1:p1", "ovis:pending:w1:p1"])("says in every tab that waiting messages alone went to recovery (%s)", (list) => {
+    const storage = new MemoryStorage();
+    const [first, early, late] = [page(storage), page(storage), page(storage)];
+    for (const tab of [first, early, late]) tab.observe([pc("local", "herdr-a")], title);
+    first.paneStorage.setItem(list, JSON.stringify({ messages: [{ id: "one", text: "deploy it" }] }));
+    first.observe([pc("local", "herdr-b")], title);
+    // one tab hears of the record before it reads the new herdr itself, the other after
+    late.observe([pc("local", "herdr-b")], title);
+    for (const tab of [early, late]) for (const key of storage.data.keys()) tab.storageChanged(key);
+    early.observe([pc("local", "herdr-b")], title);
+    expect(storage.getItem(list)).toBeNull();
+    for (const tab of [first, early, late]) {
+      expect(tab.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:deploy it"]);
+      expect(tab.movedFrom("local")).toBe(true);
+    }
   });
 
   it("leaves all of a herdr's text to recovery when another one is named after a read that named none, what was typed meanwhile too", () => {
