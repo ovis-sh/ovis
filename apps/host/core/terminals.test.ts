@@ -16,7 +16,8 @@ import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { LIMITS_V1 } from "../../../packages/mux/relay-mux.ts";
 import { TERMINAL_ZSTD, TERMINAL_ZSTD_MIN_BYTES, zstdStream } from "../../../packages/protocol/terminal-zstd.ts";
-import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import { inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
+import { MIRROR_ACTIVE_MS } from "../terminal/mirror.ts";
 import { LEASE_MARGIN_MS, LEASE_TTL_MS, typingLeases } from "../terminal/typing-lease.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 
@@ -1821,6 +1822,86 @@ it("does not poll pane.read when a mirrored attach is abandoned before viewers j
     expect(reads).toBeGreaterThan(readsWhilePaused);
   } finally {
     snapshotGate.resolve();
+    registry.closeAttachments();
+    registry.conversations.stop();
+    jest.useRealTimers();
+  }
+});
+
+it("keeps an unscreened mirror viewer's first live frame at its read-time mark so a concurrent write's echo still reads as known foreign", async () => {
+  mock.restore();
+  jest.useFakeTimers();
+  const paneId = "m-unscreened";
+  let reads = 0;
+  const firstRead = Promise.withResolvers<void>();
+  spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({
+    workspaces: [],
+    tabs: [],
+    panes: [{ pane_id: paneId, workspace_id: "w1", tab_id: "t1", terminal_id: "term-m-unscreened", grid: { cols: 80, rows: 24 }, revision: 1 }],
+    agents: [],
+    layouts: [],
+  }) as unknown as Awaited<ReturnType<typeof herdr.sessionSnapshot>>);
+  spyOn(herdr, "paneRead").mockImplementation(async () => {
+    const step = ++reads;
+    if (step === 1) {
+      await firstRead.promise;
+      return { pane_id: paneId, workspace_id: "w1", tab_id: "t1", source: "visible", format: "ansi", text: "mirror-before", revision: step, truncated: false };
+    }
+    return { pane_id: paneId, workspace_id: "w1", tab_id: "t1", source: "visible", format: "ansi", text: "mirror-after-<a>", revision: step, truncated: false };
+  });
+
+  const makeClient = () => {
+    const frames: ServerMessage[] = [];
+    const client = {
+      data: connectionData({ deviceId: undefined, readOnly: false }),
+      readyState: WebSocket.OPEN,
+      getBufferedAmount: () => 0,
+      send: (raw: string) => { frames.push(JSON.parse(raw)); return raw.length; },
+      close() {},
+    };
+    return { client, frames };
+  };
+
+  const viewer = makeClient();
+  const other = makeClient();
+  const clients = new Set([viewer.client, other.client]);
+  const registry = createTerminalRegistry({
+    options: {}, clients, stopped: () => false, terminalAttach: async () => false,
+    holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+    holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end() {},
+  });
+
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  try {
+    const before = inputLedger.mark(paneId);
+    await registry.terminalFrames.attach(viewer.client, { type: "attach", pane_id: paneId, cols: 80, rows: 24, flow_control: "ack" });
+    await flush();
+    expect(reads).toBe(1);
+
+    // Another viewer writes while the unscreened viewer's first live read is still in flight.
+    inputLedger.record(paneId, typingOf(other.client.data.connectionId));
+    firstRead.resolve();
+    await flush();
+
+    // The next mirror read picks up the echo of that write.
+    jest.advanceTimersByTime(MIRROR_ACTIVE_MS);
+    await flush();
+    expect(reads).toBeGreaterThanOrEqual(2);
+
+    const output = coreOutput(viewer.frames);
+    expect(output.map((frame) => [
+      frame.data.includes("mirror-before") ? "before" : frame.data.includes("mirror-after-<a>") ? "after" : frame.data,
+      frame.replay ?? false,
+      frame.writes,
+    ])).toEqual([
+      ["before", true, { through: before, foreign: true, unknown: true }],
+      ["after", false, { through: before + 1, foreign: true }],
+    ]);
+  } finally {
+    firstRead.resolve();
     registry.closeAttachments();
     registry.conversations.stop();
     jest.useRealTimers();

@@ -311,7 +311,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         onData: (frame, read) => {
           if (attachments.get(paneId) !== attachment) return;
           const recipients = attachment.fit?.lease?.granted ? attachment.fit.passiveMirrors : attachment.clients;
-          for (const client of recipients) sendOutput(client, paneId, frame, attachment.unscreened.delete(client) ? "replay" : read);
+          for (const client of recipients) sendOutput(client, paneId, frame, attachment.unscreened.delete(client) ? { kind: "replay", at: read } : read);
           reconcileOutput(paneId);
         },
         onExit: (code) => {

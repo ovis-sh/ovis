@@ -67,8 +67,8 @@ describe("InputLedger stamps: someone else's write is known, everything else is 
     const ledger = new InputLedger();
     expect(read(ledger, "p", 0, "c")).toEqual({ through: 0, ...UNKNOWN });
     ledger.record("p", typingOf("d"));
-    expect(ledger.stamp("p", 0, "replay", "c")).toEqual({ through: 1, ...UNKNOWN });
-    expect(ledger.stamp("p", 0, "paint", "c")).toEqual({ through: 1, ...UNKNOWN });
+    expect(ledger.stamp("p", 0, { kind: "replay", at: ledger.mark("p") }, "c")).toEqual({ through: 1, ...UNKNOWN });
+    expect(ledger.stamp("p", 0, { kind: "paint", at: ledger.mark("p") }, "c")).toEqual({ through: 1, ...UNKNOWN });
   });
 
   test("a delayed paint or replay carrying its read-time mark never advances through past a later write", () => {
