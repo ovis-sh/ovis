@@ -17,6 +17,8 @@ import { SidebarFilterProvider } from "../lib/sidebarFilterContext.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
 import { clearAgentStep, drawnAgentList, stepAgent, syncAgentStep } from "../lib/adjacentTarget.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
+import { RosterContext, RosterStore } from "../lib/rosterStore.ts";
+import { PANE_LABEL_SETTLE_MS } from "../lib/paneLabelOverrides.ts";
 
 const fixture: Machine[] = JSON.parse(JSON.stringify(machinesFixture.machines));
 const paneId = "w1C:p1";
@@ -45,7 +47,8 @@ const one = (selector: string) => {
 const rowOf = (id: string) => one(`[data-machine="local"][data-pane="${id}"]`);
 const label = (element: { textContent: string | null }) => element.textContent ?? "";
 const pointer = (element: ReturnType<typeof one>, type: "pointerover" | "pointerout") => element.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true }));
-const menuItems = () => all('.row-sheet button[data-item]');
+// Rename… leads every online row's menu; "the agent's rename" below tests it, the other lists leave it out
+const menuItems = () => all('.row-sheet button[data-item]:not([data-item="rename-agent"])');
 const menuItem = (id: string) => one(`.row-sheet button[data-item="${id}"]`);
 const openRowMenu = () => act(async () => { one(`[data-machine="local"][data-pane="${paneId}"] .row-menu-toggle`).click(); });
 const expanded = (element: { getAttribute(name: string): string | null }): boolean => {
@@ -183,6 +186,92 @@ describe("AgentSidebar phone sheet live row", () => {
       await openRowMenu();
       expect(menuItems().map((item) => [item.dataset.item, item.getAttribute("aria-disabled")]).slice(-1)).toEqual([["new-agent-tab", "true"]]);
       expect(ids()).not.toContain("close-tab");
+    });
+  });
+
+  describe("the agent's rename", () => {
+    const renameView = (props: { watching?: boolean; arrange?: boolean; paneName?: boolean; machines?: Machine[]; selected?: string } = {}) => <SettingsProvider>
+      <AgentSidebar machines={props.machines ?? roster()} selectedMachineId="local" selectedPaneId={props.selected ?? null} watching={props.watching ?? false} stateWord={(machine) => machine.state} onSelect={() => {}}
+        appLayout={() => ({ rename: true, split: true, move: true, arrange: props.arrange ?? true, worktrees: true, ...(props.paneName ? { paneName: true } : {}) })} />
+    </SettingsProvider>;
+    /** as in the app: the roster store holds the same roster the list is given */
+    const inStore = (store: RosterStore, machines: Machine[], selected?: string) => {
+      store.setMachines(machines);
+      return <RosterContext.Provider value={store}>{renameView({ machines, ...(selected ? { selected } : {}) })}</RosterContext.Provider>;
+    };
+    const answering = (calls: unknown[]) => spyOn(globalThis, "fetch").mockImplementation((async (_url: unknown, init?: { body?: string }) => {
+      calls.push(JSON.parse(init?.body ?? "{}"));
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch);
+    const rename = async (id: string, name: string) => {
+      await act(async () => { one(`[data-machine="local"][data-pane="${id}"] .row-menu-toggle`).click(); });
+      await act(async () => { page.window.document.querySelector<HTMLButtonElement>('.row-sheet button[data-item="rename-agent"]')!.click(); });
+      const input = page.window.document.querySelector<HTMLInputElement>(".pane-rename-form input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(page.window.HTMLInputElement.prototype, "value")!.set!.call(input, name);
+        input.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+      });
+      await act(async () => { page.window.document.querySelector(".pane-rename-form")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true })); });
+    };
+    const titleOf = () => label(rowOf(paneId).querySelector(".agent-row")!);
+
+    it("renames the pane from the row menu and shows the name at once, over the roster store's own pane", async () => {
+      page.window.localStorage.setItem("ovis:agent-groups", "false");
+      page.window.localStorage.setItem("ovis:agent-sort", JSON.stringify({ by: "name", reverse: false }));
+      const calls: unknown[] = [];
+      const fetched = answering(calls);
+      const order = () => all('[data-machine][data-pane]').map((row) => row.getAttribute("data-pane"));
+      try {
+        const store = new RosterStore();
+        const machines = roster();
+        await page.render(inStore(store, machines));
+        expect(order()[0]).not.toBe(paneId);
+        await rename(paneId, "AAA renamed agent");
+        expect(calls).toContainEqual({ pane_id: paneId, label: "AAA renamed agent" });
+        expect(titleOf()).toContain("AAA renamed agent");
+        // and the list's own order reads the typed name too; another selection lets the rows leave their held places
+        await page.render(inStore(store, machines, "w1E:p1"));
+        expect(order()[0]).toBe(paneId);
+      } finally { fetched.mockRestore(); }
+    });
+
+    it("cleans up an earlier rename against the roster as it is then, keeping a later pane's name", async () => {
+      const other = "w1E:p1";
+      const cleanups: (() => void)[] = [];
+      const real = globalThis.setTimeout;
+      const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms !== PANE_LABEL_SETTLE_MS + 100) return real(run, ms, ...rest);
+        cleanups.push(run);
+        return 0;
+      }) as unknown as typeof setTimeout);
+      const fetched = answering([]);
+      const store = new RosterStore();
+      const labelled = (name: string) => roster().map((machine) => ({ ...machine, snapshot: machine.snapshot && {
+        ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === other ? { ...pane, label: name } : pane),
+      } }));
+      try {
+        await page.render(inStore(store, labelled("before")));
+        await rename(paneId, "First");
+        await page.render(inStore(store, labelled("theirs")));
+        await rename(other, "Second");
+        await act(async () => { cleanups[0]!(); });
+        expect(label(rowOf(other).querySelector(".agent-row")!)).toContain("Second");
+      } finally { fetched.mockRestore(); timers.mockRestore(); }
+    });
+
+    it("offers no Rename… to a watching device, or where the PC's layout names no pane", async () => {
+      const offered = async (props: Parameters<typeof renameView>[0]): Promise<number> => {
+        await page.render(renameView(props));
+        await openRowMenu();
+        const count = all('.row-sheet button[data-item="rename-agent"]').length;
+        await act(async () => { page.window.document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+        return count;
+      };
+      expect(await offered({ watching: true })).toBe(0);
+      expect(await offered({ arrange: false })).toBe(0);
+      // a core the Herdr app arranges still names a pane: its own label
+      expect(await offered({ arrange: false, paneName: true })).toBe(1);
+      expect(await offered({})).toBe(1);
     });
   });
 

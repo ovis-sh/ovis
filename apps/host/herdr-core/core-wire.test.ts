@@ -348,15 +348,15 @@ describe("herdr-core adapter", () => {
   it("says it is herdr-core, so the browser offers only what herdr-core can do", async () => {
     const { socket } = await setup([terminal("t1")]);
     expect(await ping(socket)).toEqual({ version: "0.1.23", protocol: 22, terminal_attach: true, runtime: "herdr-core",
-      ...(process.platform === "linux" || process.platform === "darwin" ? { restore_screen: true } : {}), layout: { rename: false, split: false, move: false, arrange: false, worktrees: false } });
+      ...(process.platform === "linux" || process.platform === "darwin" ? { restore_screen: true } : {}), layout: { rename: false, split: false, move: false, arrange: false, worktrees: false, pane_name: true } });
   });
 
   it("offers Ovis's own layout calls only on a core whose Herdr app document was never written", async () => {
     const { socket } = await setup([terminal("t1")], { "doc.get": () => ({ value: null, version: 0 }) });
-    expect((await ping(socket)).layout).toEqual({ rename: true, split: false, move: true, arrange: false, worktrees: true });
+    expect((await ping(socket)).layout).toEqual({ rename: true, split: false, move: true, arrange: false, worktrees: true, pane_name: true });
     // splits, zoom and order need a core that writes documents, as its hello says
     const writes = await setup([terminal("t1")], { "doc.get": () => ({ value: null, version: 0 }), "doc.set": () => ({ version: 1 }) });
-    expect((await ping(writes.socket)).layout).toEqual({ rename: true, split: true, move: true, arrange: true, worktrees: true });
+    expect((await ping(writes.socket)).layout).toEqual({ rename: true, split: true, move: true, arrange: true, worktrees: true, pane_name: true });
   });
 
   it("answers herdr's session snapshot with the app's spaces over hc's terminals", async () => {
@@ -3027,7 +3027,7 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     const foreign = documents();
     foreign.docs.set("ovis-layout", { value: { schema: 2 }, version: 3 });
     const refused = await core([labeled("t1")], foreign);
-    expect((await ping(refused.socket)).layout).toEqual({ rename: true, split: false, move: true, arrange: false, worktrees: true });
+    expect((await ping(refused.socket)).layout).toEqual({ rename: true, split: false, move: true, arrange: false, worktrees: true, pane_name: true });
     await expect(herdrRpc("pane.split", { target_pane_id: "t1", direction: "down" }, refused.socket)).rejects.toMatchObject({ code: "unsupported" });
     expect(refused.terminals.map((held) => held.address)).toEqual(["t1"]);
     const busy = await core([labeled("t1")], documents(2));
@@ -3055,6 +3055,17 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect((await paneGet("t1", socket)).label).toBe("logs");
     await herdrRpc("pane.rename", { pane_id: "t1", label: null }, socket);
     expect((await paneGet("t1", socket)).label).toBe("shell");
+  });
+
+  it("still names a pane where the Herdr app arranges the core, its document written: the name is a label of its own", async () => {
+    const store = documents();
+    store.docs.set("herdr-app", { value: { spaces: [] }, version: 1 });
+    const { socket, terminals } = await core([terminal("t1", { name: "shell" })], store);
+    await expect(workspaceRename("s1", "x", socket)).rejects.toMatchObject({ code: "unsupported" });
+    await herdrRpc("pane.rename", { pane_id: "t1", label: "logs" }, socket);
+    expect(terminals[0]!.labels).toMatchObject({ "ovis.pane": "logs" });
+    expect(store.writes).toEqual([]);
+    expect((await ping(socket)).layout).toMatchObject({ rename: false, arrange: false, pane_name: true });
   });
 
   // What each layout method asks hc today, in order: the behaviour of record for moving the layout

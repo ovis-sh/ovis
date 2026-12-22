@@ -41,7 +41,7 @@ import { displayPaneTitle } from "./SidebarParts.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { Button } from "./ui/Button.tsx";
-import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
+import { RenameDialog } from "./RenameDialog.tsx";
 import { cn } from "./ui/cn.ts";
 import "./PaneCanvas.css";
 
@@ -496,9 +496,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const target = menu ? snapshot?.panes.find((item) => item.pane_id === menu.paneId) : null;
   type MenuUse = (name: "split_by_menu" | "close_pane_by_menu") => void;
   const layoutItems = (target: HerdrPane, use: MenuUse): RowMenuItem[] => [
-    // herdr-core names no pane, and swaps, zooms and resizes none (lib/machineContext.tsx `arrange`)
-    ...(!appLayout.arrange ? [] : [{ id: "rename", label: t("Rename pane"), icon: Pencil, run: () => setRenaming(target) }]),
-    ...(appLayout.arrange && target.label ? [{ id: "clear-name", label: t("Clear pane name"), icon: Eraser, run: () => run(() => api.renamePane(target.pane_id, "")) }] : []),
+    // a herdr-core the Herdr app arranges swaps, zooms and resizes none, but may name one (lib/machineContext.tsx `arrange`, `paneName`)
+    ...(!(appLayout.arrange || appLayout.paneName) ? [] : [{ id: "rename", label: t("Rename pane"), icon: Pencil, run: () => setRenaming(target) }]),
+    ...((appLayout.arrange || appLayout.paneName) && target.label ? [{ id: "clear-name", label: t("Clear pane name"), icon: Eraser, run: () => run(() => api.renamePane(target.pane_id, "")) }] : []),
     ...(appLayout.arrange && pane && target.pane_id !== pane.pane_id ? [{ id: "swap-focused", label: t("Swap with focused pane"), icon: ArrowLeftRight,
       run: () => run(() => api.swapPaneWith(pane.pane_id, target.pane_id)) }] : []),
     ...(!appLayout.split || target.own_tab ? [] : [
@@ -953,46 +953,3 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   </div></PaneFindContext.Provider></PaneSubmitContext.Provider>;
 }
 
-function RenameDialog({ title, field, initial, placeholder, maxLength, required, onDraft, onClose, onCancel, onSave }: { title: string; field: string; initial: string; placeholder?: string; maxLength: number; required?: string; onDraft?: (value: string) => void; onClose: () => void; onCancel?: () => void; onSave: (label: string) => Promise<void> }) {
-  const t = useT();
-  const input = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<UserError | null>(null);
-  return (
-    <UiDialog open onClose={onClose} busy={busy} aria-label={title} initialFocus={input}>
-      <form
-        className="pane-rename-form flex min-h-0 flex-1 flex-col gap-[var(--space-3)]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (busy) return;
-          if (required !== undefined && value.trim() === "") { setError({ message: required, detail: null }); return; }
-          setBusy(true);
-          void onSave(value.trim()).then(onClose, (reason) => { setError(userErrorMessage(reason)); setBusy(false); });
-        }}
-      >
-        <UiDialogHeader><UiDialogTitle>{title}</UiDialogTitle></UiDialogHeader>
-        <UiDialogBody>
-          <label className="field mb-0">
-            <span className="field-label">{field}</span>
-            <input
-              ref={input}
-              className="input [@media(pointer:coarse)]:h-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]"
-              value={value}
-              placeholder={placeholder}
-              disabled={busy}
-              maxLength={maxLength}
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => { setValue(event.target.value); onDraft?.(event.target.value); }}
-            />
-          </label>
-          {error && <p role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}</p>}
-        </UiDialogBody>
-        <UiDialogFooter>
-          <Button className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" disabled={busy} onClick={onCancel ?? onClose}>{t("Cancel")}</Button>
-          <Button variant="primary" type="submit" className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" disabled={busy}>{t("Save")}</Button>
-        </UiDialogFooter>
-      </form>
-    </UiDialog>
-  );
-}

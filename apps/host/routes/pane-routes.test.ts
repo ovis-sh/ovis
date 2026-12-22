@@ -15,6 +15,7 @@ import { findLastIndex } from "../dialogs/shared.ts";
 import * as directories from "../services/files/directories.ts";
 import { AgentController, SessionManager } from "../core/index.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
+import { codexCommands } from "../agents/codex/codex-send.ts";
 import { handleSessionHistoryRequest } from "./session-history-routes.ts";
 import { createServer } from "../index.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
@@ -1450,6 +1451,30 @@ it("does not trip the omp start guard for empty HTTP /api/pane/input or /api/pan
   });
 });
 
+it("names a Codex pane's thread in the order its renames came, one at a time", async () => {
+  const renamed = spyOn(herdr, "paneRename").mockResolvedValue(undefined as never);
+  const got = spyOn(herdr, "paneGet").mockResolvedValue({ pane_id: "p1", agent: "codex" } as never);
+  const asked: string[] = [];
+  const answers: (() => void)[] = [];
+  const sent = spyOn(codexCommands, "send").mockImplementation(async (_target, route) => {
+    asked.push((route as { name: string }).name);
+    await new Promise<void>((resolve) => { answers.push(resolve); });
+    return null;
+  });
+  const rename = (label: string) => handlePaneRequest(new Request("http://ovis/api/pane/rename", { method: "POST", body: JSON.stringify({ pane_id: "p1", label }) }),
+    new URL("http://ovis/api/pane/rename"), "/api/pane/rename", {} as never, agents);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  try {
+    expect((await rename("older"))?.status).toBe(200);
+    expect((await rename("newer"))?.status).toBe(200);
+    await settle();
+    expect(asked).toEqual(["older"]);
+    answers[0]!();
+    await settle();
+    expect(asked).toEqual(["older", "newer"]);
+    answers[1]!();
+  } finally { renamed.mockRestore(); got.mockRestore(); sent.mockRestore(); }
+});
 // Letta Code and Prime Agent have no Chat: their panes are used in Terminal, as any agent nothing reads is
 for (const runtime of [HERDR, HERDR_CORE]) for (const agent of ["letta", "prime-agent"]) {
   it(`answers for a ${agent} pane as for an agent without Chat on ${runtime.runtime}`, async () => {
