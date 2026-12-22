@@ -127,7 +127,6 @@ export type ServerOptions = {
   herdrIdentity?: () => string | null;
   attachRetryForMs?: number;
   attachHeldRetryMs?: number;
-  attachAnswerMs?: number;
   attachRelookupForMs?: number;
   attachHoldMs?: number | undefined;
   piSessionDeadlineMs?: number | undefined;

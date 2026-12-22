@@ -1,10 +1,11 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "./index.ts";
 import { herdrRpc, paneSendText, paneSendKeys } from "./herdr/client.ts";
 import { OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_STALL_MS } from "./terminal/output-window.ts";
+import { AttachStartupProbes } from "./terminal/attach-output.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../packages/protocol/terminal-flow.ts";
 import type { ClientMessage, ServerMessage } from "../../packages/protocol/protocol.ts";
 
@@ -530,15 +531,15 @@ describe("herdr's attach-time terminal queries", () => {
     const previous = process.env["OVIS_HERDR_BIN"];
     process.env["OVIS_HERDR_BIN"] = path;
     // the shim waits 5 s for the answer, however late a busy machine starts it, where herdr waits 250 ms
-    const answering = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(dir, "state"), attachAnswerMs: 5_000 });
+    using _inTime = spyOn(AttachStartupProbes.prototype, "inTime").mockReturnValue(true);
     try {
       const paneId = await pane();
-      const first = await connect(paneId, true, false, answering.port);
+      const first = await connect(paneId);
       try {
         await until(() => first.state.tail.includes("\x1b[?1049h"), "the attach behind the queries paints");
         await until(() => existsSync(replies) && readFileSync(replies, "utf8").length === 18, "the bridge answered");
         expect(readFileSync(replies, "utf8")).toBe("\x1b[?1016;4$y\x1b[?1;2c");
-        const second = await connect(paneId, true, false, answering.port);
+        const second = await connect(paneId);
         try {
           for (const client of [first, second]) {
             expect(client.state.tail).not.toContain("1016$p");
@@ -550,7 +551,6 @@ describe("herdr's attach-time terminal queries", () => {
     } finally {
       if (previous === undefined) delete process.env["OVIS_HERDR_BIN"];
       else process.env["OVIS_HERDR_BIN"] = previous;
-      await answering.stop();
     }
   }, 30_000);
 });

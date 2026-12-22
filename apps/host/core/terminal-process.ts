@@ -122,14 +122,6 @@ export function screenGrid(update: string): { cols: number; rows: number } | nul
   return cols === null ? null : { cols, rows };
 }
 export const ATTACH_HELD_RETRY_MS = 3_000;
-/**
- * How long after its start an attach's questions (attach-output.ts STARTUP_PROBES) are still answered. herdr (0.9.5) waits
- * 250 ms for the answers, then goes on and types what comes later into the pane: a shell or an agent got
- * `ESC[?1016;4$yESC[?1;2c` as input whenever this server was slow to read the question. It cannot have asked before it
- * was started, so an answer this early is in time, with the rest left for its way there. Unanswered, herdr asks nothing
- * more and only attaches those 250 ms later.
- */
-export const ATTACH_ANSWER_MS = 150;
 const ATTACH_REFUSING_RE = /terminal attach failed[^\r\n]*\s*$/;
 const ATTACH_REFUSAL_EXIT_MS = 2_000;
 /**
@@ -231,7 +223,7 @@ export function paneGrid(snapshot: Pick<SessionSnapshot, "layouts">, pane: Pick<
   return rect ? { width: rect.width, height: rect.height } : null;
 }
 
-export function createSpawnAttachment({ attachments, retiringAttachments, terminalAttach, nativeControl, isStopped, closeAttachment, broadcast, sendOutput, reconcileOutput, holdPendingPane, inputReady, holdFor, heldRetry, retryFor, relookupFor, answerFor = ATTACH_ANSWER_MS, herdrFailure }: {
+export function createSpawnAttachment({ attachments, retiringAttachments, terminalAttach, nativeControl, isStopped, closeAttachment, broadcast, sendOutput, reconcileOutput, holdPendingPane, inputReady, holdFor, heldRetry, retryFor, relookupFor, herdrFailure }: {
   nativeControl?: ((socket: string) => Promise<string | null>) | undefined;
   herdrFailure?: HerdrFailureView | undefined;
   attachments: Map<string, PaneAttachment>;
@@ -250,7 +242,6 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
   heldRetry: number;
   retryFor: number;
   relookupFor: number;
-  answerFor?: number | undefined;
 }) {
   async function terminalInfoFor(paneId: string, timeoutMs?: number): Promise<{ terminalId: string; rect: { width: number; height: number } | null }> {
     const snapshot = await sessionSnapshot(undefined, timeoutMs);
@@ -731,7 +722,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
           if (probes && !holding && held !== null) {
             const before = held;
             const taken = probes.take(data, (text) => ATTACH_PREAMBLE_RE.test(before + text));
-            if (taken.replies && Date.now() - startedAt < answerFor) session.write(taken.replies);
+            if (taken.replies) session.write(taken.replies);
             data = taken.output;
           } else data = (probes?.flush() ?? "") + data;
           if (!data) return;
@@ -765,7 +756,6 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         },
         onExit: ended,
       };
-      const startedAt = Date.now();
       // on herdr-core the stream is a channel on the server's own hc connection: no `hc attach`, no PTY host
       const session: HerdrAttach | CoreAttachSession = history
         ? new CoreAttachSession({
