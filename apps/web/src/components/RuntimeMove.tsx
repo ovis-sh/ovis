@@ -79,16 +79,27 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
     void fetchBridgeHealth().then((health) => { from.current = health.web_ui?.boot_id ?? bootId; }, () => { from.current = bootId; });
     setOpen(true);
   }, [bootId]);
+  // a move started from the one-time suggestion: its wait, with Cancel, is shown as if it was started here. Taken as the
+  // read starts and kept by this page, so a page closed, or a read that failed, leaves nothing to open on a later visit
+  const progressAsked = useRef(false);
   useEffect(() => {
-    const asked = new AbortController();
+    let asked = new AbortController();
     const read = (): void => {
-      void fetchMovePlan(asked.signal).then((next) => {
-        if (asked.signal.aborted) return;
+      asked.abort();
+      const { signal } = asked = new AbortController();
+      if (takeMoveProgress()) progressAsked.current = true;
+      void fetchMovePlan(signal).then((next) => {
+        if (signal.aborted) return;
         setAnswer(next);
         setLookup({ boot: bootId, read: true });
-        // a move started from the one-time suggestion: its wait, with Cancel, is shown as if it was started here
-        if (takeMoveProgress()) openDialog();
-      }, () => { if (!asked.signal.aborted) setLookup({ boot: bootId, read: false }); });
+        // whatever the state: a move that can go at once still reads idle until its server has checked the core
+        if (progressAsked.current) openDialog();
+        progressAsked.current = false;
+      }, () => {
+        if (signal.aborted) return;
+        progressAsked.current = false;
+        setLookup({ boot: bootId, read: false });
+      });
     };
     read();
     window.addEventListener(MOVE_PROGRESS_EVENT, read);

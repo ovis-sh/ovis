@@ -40,7 +40,7 @@ export function openMovePage({ answer, rows = ON_HERDR, respond }: MovePageOptio
   }, { preconnect: () => {} }));
   const intervals = spyOn(globalThis, "setInterval").mockImplementation((() => 1) as unknown as typeof setInterval);
 
-  const render = () => page.render(createElement(SettingsProvider, null, createElement(RuntimeFacts, { ...rows, bootId: "boot-1", onOpenPane: () => {} })));
+  const render = (bootId = "boot-1") => page.render(createElement(SettingsProvider, null, createElement(RuntimeFacts, { ...rows, bootId, onOpenPane: () => {} })));
   return {
     page, fetch, intervals, render,
     /** Renders the rows and opens the dialog with the row's button `label`. */
