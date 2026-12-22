@@ -92,6 +92,11 @@ export function readToldModes(read: ((paneId: string) => ToldMode | null) | null
   toldMode = read ?? (() => null);
 }
 
+function withClaudeAccount(answer: RecognizedConversation, configDir: string | undefined): RecognizedConversation {
+  const key = configDir === undefined ? null : claudeUsageKey(configDir);
+  return key === null ? answer : { ...answer, usage_key: key };
+}
+
 /**
  * `answer` with the permission mode a hook told in `session`, the session the answer's transcript is: a mode told in
  * another one (before a /resume or a /clear, or by an agent no longer running there) leaves the transcript's.
@@ -267,8 +272,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if ((status === "working" && error.source !== "claude-transcript" && error.source !== "agy-transcript") || status === "blocked") throw error;
     const answer = await notBegun(error.source, `unwritten:${error.sessionId}`);
     // a Claude that has written nothing yet still runs as the account of its config dir
-    const usageKey = error.source === "claude-transcript" && error.configDir !== undefined ? claudeUsageKey(error.configDir) : null;
-    return usageKey === null ? answer : { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
+    return withClaudeAccount(answer, error.source === "claude-transcript" ? error.configDir : undefined);
   };
 
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
@@ -554,9 +558,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   if (resolved.source === "claude-transcript" && identity !== null) {
     rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
     answer = withToldMode(answer, toldMode(paneId), identity);
-    // the transcript is <config dir>/projects/<project>/<session>.jsonl: the config dir says which account this Claude is
-    const usageKey = claudeUsageKey(nodePath.dirname(nodePath.dirname(nodePath.dirname(resolved.path))));
-    if (usageKey !== null && usageKey !== answer.metadata.usage_key) answer = { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
+    answer = withClaudeAccount(answer, resolved.claudeStore);
   }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
     const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);

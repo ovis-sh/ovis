@@ -45,7 +45,7 @@ describe.each([["Herdr 1", served.HERDR], ["herdr-core", served.HERDR_CORE]] as 
     rmSync(root, { recursive: true, force: true });
   });
 
-  const keys = () => Promise.all(PANES.map(async ([pane]) => (await paneConversation(pane)).metadata.usage_key));
+  const keys = () => Promise.all(PANES.map(async ([pane]) => (await paneConversation(pane)).usage_key));
 
   it("is its own config directory's, before its first message and after it", async () => {
     expect(await keys()).toEqual(["claude:uuid-a", "claude:uuid-b"]);
@@ -60,14 +60,24 @@ describe.each([["Herdr 1", served.HERDR], ["herdr-core", served.HERDR_CORE]] as 
     expect(await keys()).toEqual(["claude:uuid-a", "claude:uuid-b"]);
   });
 
-  it("gives the answer another version once it changes, and none of it says the email or the folder", async () => {
+  it("is on the answer's own field alone, which the route holds back, never in its metadata", async () => {
     write("a");
-    const before = await paneConversation("pane-a");
-    expect((await paneConversation("pane-a")).version).toBe(before.version);
-    expect(JSON.stringify(before.metadata)).not.toMatch(/example\.com|\.claude-/);
-    writeFileSync(join(dir("a"), ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-after-login" } }));
-    const after = await paneConversation("pane-a");
-    expect(after.metadata.usage_key).toBe("claude:uuid-after-login");
-    expect(after.version).not.toBe(before.version);
+    const answer = await paneConversation("pane-a");
+    expect(answer.usage_key).toBe("claude:uuid-a");
+    expect(JSON.stringify({ ...answer, usage_key: undefined })).not.toMatch(/uuid-a|example\.com/);
+  });
+
+  it("is not known where the server's store stands in for the pane's, before its first message and after it", async () => {
+    const configured = process.env["CLAUDE_CONFIG_DIR"];
+    process.env["CLAUDE_CONFIG_DIR"] = dir("a");
+    claudeSessions.processDirs.set(`${PANES[1][1]}\0claude`, { read: { source: { state: "absent" }, legacy: null, home: join(root, "no-such-home") }, at: Date.now() });
+    try {
+      expect(await keys()).toEqual(["claude:uuid-a", undefined]);
+      write("a");
+      expect((await paneConversation("pane-b")).turns).toHaveLength(1);
+      expect(await keys()).toEqual(["claude:uuid-a", undefined]);
+    } finally {
+      if (configured === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = configured;
+    }
   });
 });

@@ -133,7 +133,8 @@ export interface ConversationMetadata {
   permission_mode?: string;
   /**
    * The usage-report key (`ProviderUsage.key`) of the account the pane's agent runs as, when the host can tell (a Claude
-   * Code whose config directory names its sign-in); absent otherwise. The composer's usage meter shows that account.
+   * Code whose config directory names its sign-in) and `GET /api/usage/shared` would list that account now; absent
+   * otherwise, as with Plan limits off or the account hidden. The composer's usage meter shows that account.
    */
   usage_key?: string;
 }

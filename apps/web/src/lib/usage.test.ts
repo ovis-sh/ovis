@@ -36,6 +36,9 @@ describe("usage meters", () => {
     expect(composerUsage(accounts, "claude", [], [], undefined, "manual", "session", NOW, "claude:b@x")?.account).toBe("b@x");
     expect(composerUsage(accounts, "claude", [], ["claude:b@x"], undefined, "manual", "session", NOW, "claude:b@x")).toBeUndefined();
     expect(composerUsage(accounts, "claude", [], [], undefined, "manual", "session", NOW, "claude:gone")).toBeUndefined();
+    // the one account listed stays, also when it is listed under a key the pane does not name (CLIProxy, another PC)
+    expect(composerUsage([accounts[0]!, accounts[2]!], "claude", [], [], undefined, "manual", "session", NOW, "claude:gone")?.account).toBe("a@x");
+    expect(composerUsage([accounts[0]!], "claude", [], ["claude:a@x"], undefined, "manual", "session", NOW, "claude:gone")).toBeUndefined();
     // two Claude accounts and none named: none is guessed; one account, or another provider, still is
     expect(composerUsage(accounts, "claude", [], [])).toBeUndefined();
     expect(composerUsage([accounts[0]!, accounts[2]!], "claude", [], [])?.account).toBe("a@x");

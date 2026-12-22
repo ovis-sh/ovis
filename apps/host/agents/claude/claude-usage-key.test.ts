@@ -113,4 +113,48 @@ describe("the usage key of a Claude config directory", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("takes no older account from around a ~/.claude that is signed out inside, in the server's own home too", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    const home = process.env["HOME"];
+    try {
+      const dir = join(root, ".claude");
+      mkdirSync(dir);
+      process.env["HOME"] = root;
+      writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-inside" } }));
+      expect(claudeUsageKey(dir)).toBe("claude:u-inside");
+      writeFileSync(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-older" } }));
+      writeFileSync(join(dir, ".claude.json"), JSON.stringify({ numStartups: 3 }));
+      expect(claudeUsageKey(dir)).toBeNull();
+    } finally {
+      if (home === undefined) delete process.env["HOME"]; else process.env["HOME"] = home;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads one that is no JSON or too large once, until it changes, and keeps no more than its last files", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      const config = join(root, ".claude.json");
+      using read = spyOn(modelCatalog, "readModelCatalogText");
+      for (const text of ["{ torn", " ".repeat(1024 * 1024 + 1)]) {
+        writeFileSync(config, text);
+        read.mockClear();
+        for (let i = 0; i < 3; i++) expect(claudeUsageKey(root)).toBeNull();
+        expect(read).toHaveBeenCalledTimes(1);
+      }
+      writeFileSync(config, JSON.stringify({ oauthAccount: { accountUuid: "u-1" } }));
+      expect(claudeUsageKey(root)).toBe("claude:u-1");
+      for (let i = 0; i < 64; i++) {
+        mkdirSync(join(root, `other-${i}`));
+        writeFileSync(join(root, `other-${i}`, ".claude.json"), "{}");
+        claudeUsageKey(join(root, `other-${i}`));
+      }
+      read.mockClear();
+      expect(claudeUsageKey(root)).toBe("claude:u-1");
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
