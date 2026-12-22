@@ -72,6 +72,8 @@ export interface RequestServices {
   /** this server's route table (handleRequest), which a relay session hands each request it does not refuse itself */
   readonly dispatch: typeof handleRequest;
   readonly options: ServerOptions;
+  /** this server's state folder, taken once as it started: `options.stateDir` where given, else the default of that moment */
+  readonly stateDir: string;
   readonly hostname: string;
   readonly token: string;
   readonly bridgeToken: string;

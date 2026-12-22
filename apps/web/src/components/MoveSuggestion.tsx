@@ -23,10 +23,13 @@ import { moveModeOf, type MoveMode } from "../lib/runtimeMove.ts";
 import { inDesktopApp } from "../lib/nativeApp.ts";
 import { shellMode } from "../lib/shellMode.ts";
 import { controlAfter } from "../lib/useFocusTrap.ts";
+import { usePageVisible } from "../lib/visibility.ts";
 import { MoveConfirm } from "./MoveSuggestionConfirm.tsx";
 
 /** a confirm open here reads the PC's answer this often, so one another device gave closes it */
 const POLL_MS = 2000;
+/** a line shown reads the PC again this often while the page shows, so a move or an answer from another device takes it away */
+const SHOWN_READ_MS = 10_000;
 /** an answer the PC did not take is sent again after this */
 const RESEND_MS = 5000;
 /** one sending of the answer is given up after this, and sent again */
@@ -70,6 +73,7 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
   pcNow.current = pc;
   const [read, setRead] = useState<{ answer: MovePlanResponse | null; suggest: boolean } | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const line = useRef<HTMLDivElement>(null);
   const [refocus, setRefocus] = useState(0);
   const anchor = useRef<HTMLSpanElement>(null);
   // where the focus goes once what held it went
@@ -92,6 +96,24 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
     );
     return () => asked.abort();
   }, [asking, here]);
+  const lineShown = asking && !confirming && read?.suggest === true;
+  const watching = usePageVisible() && lineShown;
+  useEffect(() => {
+    if (!watching || here === null) return;
+    const asked = new AbortController();
+    let reading = false;
+    const timer = setInterval(() => {
+      if (reading) return;
+      reading = true;
+      void Promise.all([fetchMovePlan(asked.signal), fetchMoveSuggestion(asked.signal)]).finally(() => { reading = false; }).then(([answer, facts]) => {
+        if (asked.signal.aborted) return;
+        const suggest = suggested(answer, facts, here);
+        if (!suggest && line.current?.contains(document.activeElement) === true) focusNext();
+        setRead({ answer, suggest });
+      }, () => {});
+    }, SHOWN_READ_MS);
+    return () => { asked.abort(); clearInterval(timer); };
+  }, [watching, here]);
   // a relay id that arrives after the first render may find this tab's copy of an answer a reload left pending
   useEffect(() => {
     if (!answerPending(pc)) return;
@@ -160,7 +182,7 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
     <>
       {createPortal(<span hidden data-move-suggestion={phase} />, document.body)}
       {phase === "shown" && (
-        <div className="update-notice" role="status" data-testid="move-suggestion">
+        <div ref={line} className="update-notice" role="status" data-testid="move-suggestion">
           <span>{here === "import"
             ? t("herdr on this PC has work open. Bring its workspaces, terminals and agents into the app?")
             : t("Use herdr-core for independent scrolling on each device. Review what would move from herdr.")}</span>

@@ -6,7 +6,7 @@
  * command can be ended there, all at once after a confirm, and an agent's pane opened), the steps,
  * and the end.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 import type { MovePane, MovePlan, MovePlanResponse, MoveStopAllOffer } from "../../../../packages/protocol/runtime-move.ts";
@@ -14,6 +14,7 @@ import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, reopenMoveAgents, startMove, stopMovePane } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
+import { MOVE_PROGRESS_EVENT, takeMoveProgress } from "../lib/moveProgressRequest.ts";
 import { moveInProgress, moveModeOf, runningCommands, said, type MoveMode } from "../lib/runtimeMove.ts";
 import { awaitRestart } from "../lib/runtimeSwitch.ts";
 import { MovingView, PlanView, ResultView, WaitingView, useFreshStartReview } from "./RuntimeMoveViews.tsx";
@@ -74,15 +75,25 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   const from = useRef<string | null>(bootId);
   const followed = useRef(false);
 
+  const openDialog = useCallback((): void => {
+    void fetchBridgeHealth().then((health) => { from.current = health.web_ui?.boot_id ?? bootId; }, () => { from.current = bootId; });
+    setOpen(true);
+  }, [bootId]);
   useEffect(() => {
     const asked = new AbortController();
-    void fetchMovePlan(asked.signal).then((next) => {
-      if (asked.signal.aborted) return;
-      setAnswer(next);
-      setLookup({ boot: bootId, read: true });
-    }, () => { if (!asked.signal.aborted) setLookup({ boot: bootId, read: false }); });
-    return () => asked.abort();
-  }, [bootId]);
+    const read = (): void => {
+      void fetchMovePlan(asked.signal).then((next) => {
+        if (asked.signal.aborted) return;
+        setAnswer(next);
+        setLookup({ boot: bootId, read: true });
+        // a move started from the one-time suggestion: its wait, with Cancel, is shown as if it was started here
+        if (takeMoveProgress()) openDialog();
+      }, () => { if (!asked.signal.aborted) setLookup({ boot: bootId, read: false }); });
+    };
+    read();
+    window.addEventListener(MOVE_PROGRESS_EVENT, read);
+    return () => { asked.abort(); window.removeEventListener(MOVE_PROGRESS_EVENT, read); };
+  }, [bootId, openDialog]);
   // while earlier moves' terminals hold the move back, the row has no action for a program it leaves alone: only reading
   // again shows it ended, and with it the shells' end or the move
   const previous = answer?.available === true && !open ? answer.previous ?? null : null;
@@ -96,10 +107,6 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   if (answer === null) return { pending, importing, offered: false, action: pending ? waiting : null, condition: null, dialog: null };
   const offered = answer.available || answer.install !== undefined;
   const { state } = answer.status;
-  const openDialog = (): void => {
-    void fetchBridgeHealth().then((health) => { from.current = health.web_ui?.boot_id ?? bootId; }, () => { from.current = bootId; });
-    setOpen(true);
-  };
   const dialog = open && (
     // herdr's panes are not the app's: an import opens none of them
     <RuntimeMoveDialog answer={answer} mode={mode} onAnswer={setAnswer} onClose={() => setOpen(false)} onSwitchOnly={() => { setOpen(false); onSwitchOnly(); }} onOpenPane={onOpenPane && !importing ? (paneId) => onOpenPane(LOCAL_MACHINE, paneId) : null} follow={() => {
