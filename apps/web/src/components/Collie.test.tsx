@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, type Mock } from "bun:test";
 import { act, type ReactNode } from "react";
 
+import { AGENT_CATALOG, catalogRow } from "../../../../packages/protocol/agent-catalog.ts";
+import { MAX_FIRST_MESSAGE_CHARS } from "../../../../packages/protocol/launch-rules.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { AppLayoutContext, appLayoutOf, ReorderContext } from "../lib/machineContext.tsx";
+import { collieMessage } from "../lib/collie.ts";
+import { t } from "../lib/i18n.ts";
 import { clearOptimisticRoster } from "../lib/optimisticRoster.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { loadSettings, PINNED_TABS_STORAGE_KEY, SettingsProvider } from "../lib/settings.ts";
@@ -61,6 +65,8 @@ describe("the Collie on this device", () => {
     setSidebarPins([]);
     fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/agent-catalog")) return Response.json({ platform: "linux", agents: AGENT_CATALOG.filter(({ id }) => id === "opencode" || id === "codex")
+        .map((entry) => catalogRow(entry, "linux", { installed: false, binary: null, on_path: null, version: null, version_error: null, meets_min_version: null })) });
       if (url.includes("/agents/models")) return Response.json({ models: [], efforts: [] });
       if (url.includes("/agents/catalog")) return Response.json({ agents: [] });
       if (url.includes("/agent/commands")) return Response.json({ commands: [] });
@@ -260,6 +266,37 @@ describe("the Collie on this device", () => {
       const offered = [...page.window.document.querySelectorAll('[role="option"]')].map((option) => option.textContent);
       expect(offered.join()).toContain("Codex");
       expect(offered.join()).not.toMatch(/OpenCode|Shell/);
+    });
+
+    it("offers to install the agents that can hand work on, and any agent for an ordinary new tab", async () => {
+      turnOn();
+      const offered = async (collie: boolean) => {
+        await dialog(collie, "claude");
+        await until(() => agent().textContent?.includes("Claude Code") === true, "the PC's agents");
+        await act(async () => { agent().click(); });
+        const list = [...page.window.document.querySelectorAll(".agent-picker-list button, [role=option]")] as unknown as HTMLElement[];
+        await act(async () => { list.find((row) => row.textContent?.includes("Add another agent"))!.click(); });
+        await until(() => page.window.document.querySelector(".setup-tile") !== null, "the agents to install");
+        const names = [...page.window.document.querySelectorAll(".setup-tile")].map((tile) => tile.textContent).join();
+        await page.render(null);
+        return [/Codex/.test(names), /OpenCode/.test(names)];
+      };
+      expect(await offered(true)).toEqual([true, false]);
+      expect(await offered(false)).toEqual([true, true]);
+    });
+
+    it("takes no more words than the PC does with what a Collie does before them", async () => {
+      turnOn();
+      const room = async (collie: boolean) => {
+        await dialog(collie, "claude");
+        await until(() => agent().textContent?.includes("Claude Code") === true, "the PC's agents");
+        const { maxLength } = field();
+        await page.render(null);
+        return maxLength;
+      };
+      const words = "x".repeat(await room(true));
+      expect(collieMessage(words, t)).toHaveLength(MAX_FIRST_MESSAGE_CHARS);
+      expect(await room(false)).toBe(MAX_FIRST_MESSAGE_CHARS);
     });
 
     it("says it in words when another device called one first, and keeps what was typed", async () => {

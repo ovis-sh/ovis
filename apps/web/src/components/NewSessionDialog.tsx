@@ -140,13 +140,13 @@ function directoryBasename(value: string): string {
 
 const skillToken = (skill: SlashCommand): string => `${skill.trigger ?? "/"}${skill.name}`;
 
-export function insertToken(text: string, at: number, token: string): { text: string; caret: number } {
+export function insertToken(text: string, at: number, token: string, room = MAX_COMPOSER_CHARS): { text: string; caret: number } {
   const before = text.slice(0, at);
   const after = text.slice(at);
   const lead = before !== "" && !/\s$/.test(before) ? " " : "";
   const trail = after === "" || !/^\s/.test(after) ? " " : "";
   const head = `${before}${lead}${token}${trail}`;
-  return { text: `${head}${after}`.slice(0, MAX_COMPOSER_CHARS), caret: Math.min(head.length, MAX_COMPOSER_CHARS) };
+  return { text: `${head}${after}`.slice(0, room), caret: Math.min(head.length, room) };
 }
 
 export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPending, onCreated, machineName, prefill = null, onDraft, worktrees = [], onOpenPane, watching = false, groupKept }: NewSessionDialogProps) {
@@ -170,6 +170,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const collie = tab?.collie === true;
   const offered = (kinds: AgentKind[]): AgentKind[] => collie ? kinds.filter(({ kind }) => canBeCollie(kind)) : kinds;
   const agents = offered(everyAgent);
+  // what a Collie does goes before the person's words, in the one message the PC takes
+  const promptRoom = MAX_COMPOSER_CHARS - (collie ? collieMessage("x", t).length - 1 : 0);
   const agentLaunch = useLaunchAgent(() => prefill?.agent ?? rememberedAgent(), settings, open && !watching);
   const agentKind = agentLaunch.kind;
   const [cwd, setCwd] = useState(defaultCwd ?? "");
@@ -367,7 +369,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const fieldsDisabled = pending || refreshing || createdPaneId !== null;
   const can = launchCapabilities(agentKind);
   const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind === "" ? "" : collie ? collieMessage(prompt, t) : prompt }, modes);
-  const launch = "fault" in launched || agentLaunch.checkingEffort || (collie && agentKind === "") ? null : launched;
+  const launch = "fault" in launched || agentLaunch.checkingEffort || (collie && !canBeCollie(agentKind)) ? null : launched;
   const pickerHints = Object.fromEntries(agents.flatMap((agent) => {
     const takes = launchCapabilities(agent.kind);
     return takes.model && takes.efforts.length > 0 ? [[agent.kind, t("model, effort")]] : [];
@@ -408,7 +410,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const insertSkill = (skill: SlashCommand): void => {
     const field = promptField.current;
     const at = field !== null && document.activeElement === field ? field.selectionEnd : prompt.length;
-    const next = insertToken(prompt, at, skillToken(skill));
+    const next = insertToken(prompt, at, skillToken(skill), promptRoom);
     // committed now and the caret placed in the same task, as the composer's completions are: a
     // placement deferred to the next frame would land behind a key typed right after the tap
     flushSync(() => setPrompt(next.text));
@@ -664,7 +666,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
         </button>
       </UiDialogHeader>
       {adding && !watching ? <UiDialogBody className="pb-2">
-        <AddAgentPanel onReady={addedAgent} onOpenTerminal={(paneId) => { if (onOpenPane) onOpenPane(paneId); else onClose(); }} onBack={() => setAdding(false)} />
+        <AddAgentPanel collie={collie} onReady={addedAgent} onOpenTerminal={(paneId) => { if (onOpenPane) onOpenPane(paneId); else onClose(); }} onBack={() => setAdding(false)} />
       </UiDialogBody> : <><UiDialogBody className="pb-2">
         <div className="field">
           <span className="field-label" id="new-session-agent">{t("Agent")}</span>
@@ -898,7 +900,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             className="input new-session-prompt h-auto min-h-[calc(var(--control-h)*2.5)] resize-y px-3 py-2 leading-[var(--lh-base)]"
             value={prompt}
             rows={3}
-            maxLength={MAX_COMPOSER_CHARS}
+            maxLength={promptRoom}
             disabled={fieldsDisabled}
             placeholder={t("Optional")}
             aria-describedby="new-session-prompt-hint"

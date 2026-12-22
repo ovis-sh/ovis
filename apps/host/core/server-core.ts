@@ -7,6 +7,7 @@ import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { hcMachine, heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import { launchedInFront, processesInFront } from "../panes/agent-process.ts";
+import { processAlive } from "../platform/process-start.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import type { OmpLookups } from "../panes/prompt-askings.ts";
@@ -121,6 +122,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       const info = await Promise.race([processesInFront(pane.pane_id, pane.agent), after(COLLIE_WAIT_MS, undefined, { ref: false })]);
       return info?.foreground_processes && { pids: info.foreground_processes.map(({ pid }) => pid), launched: launchedInFront(info, pane.agent)?.pid ?? null };
     },
+    gone: (pid) => !processAlive(pid),
   });
   const delegations = new DelegationBook({
     waiting: (paneId) => status.cards.waiting(paneId),

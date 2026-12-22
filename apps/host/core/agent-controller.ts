@@ -153,8 +153,11 @@ export class AgentController {
     }, (error: unknown) => { countRuntime("launch_failed"); throw error; });
   }
 
-  /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
-  async open(target: NewPane, agent?: AgentLaunch, first?: FirstMessage): Promise<WorkspaceCreated> {
+  /**
+   * Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile.
+   * `started` is awaited once the agent runs, before its first message is queued.
+   */
+  async open(target: NewPane, agent?: AgentLaunch, first?: FirstMessage, started?: (paneId: string) => Promise<void>): Promise<WorkspaceCreated> {
     const asked = agent && first ? first.ask(first.requester) : null;
     try {
       const current = this.sessions.captureLifetime();
@@ -168,6 +171,7 @@ export class AgentController {
       let pid: number | null = null;
       const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current, target.env);
       checkRuntime();
+      if (launched.agent_started) await started?.(paneId);
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };
       // The first send uses the same pending path and process binding as later messages.
