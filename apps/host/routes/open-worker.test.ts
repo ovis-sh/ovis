@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as claude from "../agents/claude/claude-selection.ts";
 import * as herdr from "../herdr/client.ts";
 import * as agy from "../panes/agy-selection.ts";
@@ -113,6 +115,30 @@ for (const runtime of [HERDR, HERDR_CORE]) describe(`a new worker's tab on ${run
     expect(opened).toMatchObject({ sent: true, reasons: [UNCONFIRMED, undefined, UNCONFIRMED, undefined] });
     between(opened.told[1]!.second, 60, 62);
     between(opened.second, 120, 122);
+  });
+
+  it.each(HARNESSES)("asks for a person again when nothing tells whether its resting %s is still the one it asked them for", async agent => {
+    const worked: Changes = [[0, { status: "blocked" }], [60, { named: true, status: "working" }], [90, { status: "idle", readable: false }]];
+    const opened = await open(runtime, agent, worked);
+    expect(opened).toMatchObject({ sent: false, state: "needs_terminal", reason: UNCONFIRMED, reasons: [UNCONFIRMED, undefined, UNCONFIRMED] });
+    between(opened.told[2]!.second, 90, 102);
+    const read = await open(runtime, agent, [...worked, [150, { readable: true }]]);
+    expect(read).toMatchObject({ sent: true, reasons: [UNCONFIRMED, undefined, UNCONFIRMED] });
+    between(read.second, 150, 152);
+  });
+
+  it.each(HARNESSES)("calls nobody over one missed read of which process runs its %s", async agent => {
+    for (const status of ["working", "idle"]) {
+      const opened = await open(runtime, agent, [[0, { status: "blocked" }], [60, { named: true, status: "working" }], [80, { status, readable: false }],
+        [83, { status: "working", readable: true }], [120, { status: "idle" }]]);
+      expect(opened).toMatchObject({ sent: true, reasons: [UNCONFIRMED, undefined] });
+    }
+  });
+
+  it("names the folder trust of its agy no longer once that is given, also while its process cannot be read", async () => {
+    const trust = readFileSync(join(import.meta.dir, "../fixtures/agy-1.5.20-trust.txt"), "utf8");
+    expect(await open(runtime, "agy", [[0, { status: "blocked", screen: trust }], [60, { named: true, status: "idle", readable: false, screen: "" }]]))
+      .toMatchObject({ sent: false, state: "needs_terminal", reason: UNCONFIRMED, reasons: ["task_folder_trust", UNCONFIRMED] });
   });
 
   it.skipIf(windows)("never refuses a Codex for its version on herdr, where that decides nothing, and does on herdr-core", async () => {

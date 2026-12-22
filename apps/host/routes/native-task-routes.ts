@@ -224,13 +224,13 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
       waiting ??= { reason, since: now, run: await agentInFront(to, input.agent) ?? undefined };
       waiting.reason = reason;
       if (reason !== before) held(reason);
-    } else if (waiting && seen?.confirmed && (seen.busy || waiting.reason === CODEX_FIRST_PROMPT)) {
+    } else if (waiting && seen?.confirmed && (!seen.same || seen.busy || waiting.reason === CODEX_FIRST_PROMPT)) {
       // the person did their part, unless nothing tells whether this is still the agent they were asked for
-      const reason = seen.same ? undefined : "task_target_unconfirmed";
+      const reason = seen.same || (!waiting.reason && now + delay < confirmBy) ? undefined : "task_target_unconfirmed";
       if (reason !== waiting.reason) held?.(reason);
       waiting.reason = reason;
-      // one missed read of its conversation from here on calls nobody
-      confirmBy = now + CONFIRM_MS;
+      // one missed read of its conversation or its process from here on calls nobody
+      if (seen.same) confirmBy = now + CONFIRM_MS;
     }
     await clock.sleep(delay);
   }

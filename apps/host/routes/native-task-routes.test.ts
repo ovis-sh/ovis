@@ -424,6 +424,26 @@ describe("native task lifecycle", () => {
     expect(orders).toHaveLength(1);
   });
 
+  it("keeps every other task out of its new tab from the start, before a person is asked for anything", async () => {
+    const { client, state, orders, created, accepted, snapshot } = host();
+    state.status = "unknown";
+    const { look, paused } = stepLooks();
+    created.resolve();
+    const task = await client.tasks.start(input);
+    await paused();
+    expect(await client.tasks.read(task.id)).toMatchObject({ state: "opening", to: "B" });
+    expect((await client.tasks.read(task.id)).waiting).toBeFalsy();
+    // the agent is ready before the host looks again
+    state.status = "idle";
+    const binding = (await pinTarget(await snapshot(), "B"))!.pin.binding;
+    const other = await client.tasks.assign({ ...assignment, agent: "codex", key: "other", target: { ...assignment.target, binding } });
+    expect(await client.tasks.wait(other.id, { waitMs: 1000 })).toMatchObject({ state: "needs_terminal", reason: "task_worker_busy" });
+    await look();
+    await accepted;
+    expect(await client.tasks.read(task.id)).toMatchObject({ to: "B", state: "accepted" });
+    expect(orders).toHaveLength(1);
+  });
+
   it("holds the tab for its waiting task, and leaves it to a task another caller handed it meanwhile", async () => {
     const { client, state, orders, task, answer, delegations } = await atTrust();
     const other = await client.tasks.assign({ ...assignment, key: "other" });
