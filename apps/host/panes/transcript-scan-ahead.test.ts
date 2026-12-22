@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import { claudeProjectDir } from "../agents/claude/claude-store.ts";
+import * as herdr from "../herdr/client.ts";
+import { paneConversation } from "./conversation.ts";
 import { transcriptPage } from "./transcript-pages.ts";
-import { clearScans, forgetTranscriptState } from "./transcript-state.ts";
-import { readSettled, scanAheadForTests } from "./transcript-stream.ts";
+import { clearScans, forgetPaneTranscriptState, forgetTranscriptState, transcriptRevisions } from "./transcript-state.ts";
+import { longTranscriptForTests, readSettled, scanAheadForTests } from "./transcript-stream.ts";
 import { transcriptImageAsync } from "./transcript-images.ts";
 
 const MB = 1024 * 1024;
@@ -158,6 +162,31 @@ describe("the first look at a long transcript", () => {
     expect(clearScans.has(path)).toBe(false);
   }, 30_000);
 
+  it("keeps nothing of a pane closed after the page that asked for it was gone", async () => {
+    const home = sessionPath(), cwd = join(home, "project"), session = "1a2b3c4d-5e6f-4789-abcd-0123456789ab";
+    const project = join(home, "projects", claudeProjectDir(cwd)), path = join(project, `${session}.jsonl`);
+    mkdirSync(project, { recursive: true });
+    writeFileSync(path, talk(2000, 20_000));
+    const pane = { pane_id: "scan-ahead-1", terminal_id: "scan-ahead-1", workspace_id: "w1", tab_id: "t1", cwd, foreground_cwd: cwd, agent: "claude", agent_status: "idle",
+      agent_session: { agent: "claude", source: "herdr:claude", kind: "id", value: session }, focused: true } as HerdrPane;
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ panes: [pane], agents: [] } as unknown as SessionSnapshot);
+    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    const config = process.env["CLAUDE_CONFIG_DIR"];
+    process.env["CLAUDE_CONFIG_DIR"] = home;
+    try {
+      const gone = new AbortController();
+      const asked = await judged(async () => expect(await paneConversation(pane.pane_id, undefined, {}, undefined, undefined, undefined, undefined, undefined, gone.signal).catch((error: Error) => error.message)).toBe("the page that asked is gone"), () => gone.abort());
+      expect(asked.all).toBeGreaterThan(MB);
+      expect(clearScans.has(path)).toBe(true);
+      forgetPaneTranscriptState(pane.pane_id);
+      expect({ scan: clearScans.has(path), revision: transcriptRevisions.has(path) }).toEqual({ scan: false, revision: false });
+    } finally {
+      snapshot.mockRestore();
+      rpc.mockRestore();
+      if (config === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = config;
+    }
+  }, 30_000);
+
   it("lets everything else run when it reads one that was rewritten in place", async () => {
     const path = sessionPath();
     writeFileSync(path, talk(120, 100_000));
@@ -212,6 +241,76 @@ describe("a transcript that changes while it is scanned", () => {
       expect(places).toBeGreaterThan(5);
     });
   }
+
+  /** two windows of 16 MiB and what is written over them: the scan has read the first when the second is another file's */
+  const early = talk(9, 2 * MB), late = talk(6, 10, 40, 19);
+  const long = early + talk(10, 2 * MB, 10, 9) + late;
+  const rewritten: Record<string, string> = {
+    "a /clear is put into its first window": early + clear(30, 9) + talk(10, 2 * MB, 10, 30) + late + user(70, 45, "one more"),
+    "its first record is another one": user(1, null, "another start") + long.slice(long.indexOf("\n") + 1) + user(70, 45, "one more"),
+  };
+  for (const [name, text] of Object.entries(rewritten)) {
+    it(`shows what a new reader finds of a long one, whenever ${name}`, async () => {
+      const path = sessionPath();
+      writeFileSync(path, text);
+      const whole = shown(afresh(path));
+      forgetTranscriptState();
+      writeFileSync(path, long);
+      let turns = 0, counting = true;
+      const count = (): void => { turns += 1; if (counting) setImmediate(count); };
+      setImmediate(count);
+      await look(path);
+      counting = false;
+      // the first change comes once the first window is read and the second is not; the others spread over all of it
+      for (let part = -1; part < 10; part += 1) {
+        const place = part === -1 ? -1 : Math.floor(part * turns / 10);
+        forgetTranscriptState();
+        writeFileSync(path, long);
+        let turn = 0, changed = false, on = true;
+        const other = (): void => {
+          if (!on) return;
+          if (turn++ === place) { writeFileSync(path, text); changed = true; }
+          else setImmediate(other);
+        };
+        setImmediate(other);
+        let read: Awaited<ReturnType<typeof look>> | string;
+        await judged(async () => { read = await look(path).catch((error: Error) => error.name); }, () => { if (place === -1) { writeFileSync(path, text); changed = true; } });
+        on = false;
+        if (part === -1) expect(changed).toBe(true);
+        if (!changed) continue;
+        if (typeof read! === "string") expect({ place, read }).toEqual({ place, read: "ConversationReadPending" });
+        else expect({ place, page: shown(read) }).toEqual({ place, page: whole });
+        expect({ place, page: shown(await look(path)) }).toEqual({ place, page: whole });
+      }
+    }, 60_000);
+  }
+
+  it("keeps the scan of a long one that only grows meanwhile", async () => {
+    const path = sessionPath();
+    writeFileSync(path, long);
+    const still = await judged(() => look(path));
+    forgetTranscriptState();
+    const read = await judged(() => look(path), () => appendFileSync(path, user(70, 45, "one more")));
+    expect(read.all).toBeLessThan(still.all + 2 * MB);
+    expect(shown(await look(path))).toEqual(shown(afresh(path)));
+  }, 30_000);
+
+  it("serves the picture the file holds by now to a lookup that waits for the scan", async () => {
+    const ordinary = longTranscriptForTests(1);
+    try {
+      const picture = (data: string) => [{ type: "image", source: { type: "base64", media_type: "image/png", data } }];
+      const png = (text: string) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(text)]).toString("base64");
+      const end = user(70, 45, picture(png("old"))) + answer(71, 70, "seen");
+      const path = sessionPath();
+      writeFileSync(path, long + end);
+      let lookup: ReturnType<typeof transcriptImageAsync> | undefined;
+      await judged(() => look(path), () => {
+        writeFileSync(path, user(70, null, picture(png("new"))) + long + end + user(72, 71, "one more"));
+        lookup = transcriptImageAsync(path, `${id(70)}:0`);
+      });
+      expect(Buffer.from((await lookup)!.bytes).toString("base64")).toBe(png("new"));
+    } finally { ordinary(); }
+  }, 30_000);
 
   it("serves the picture a lookup beside it asks for", async () => {
     threshold = scanAheadForTests(4096);

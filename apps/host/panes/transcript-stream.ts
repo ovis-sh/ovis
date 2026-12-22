@@ -196,6 +196,18 @@ export async function readSettled<T>(target: RevisionTarget, read: () => T): Pro
   }
 }
 
+/** Whether the file still holds what the scan of `stream` read of it, digested in the windows it was read in, each in its turn. */
+export function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
+  const raw = { ...stream, hidden: undefined };
+  let digest = 0n;
+  for (let position = stream.seen!.from; position < stream.length; position += TRANSCRIPT_WINDOW_BYTES) {
+    if (stream.turn) yield* awaited(stream.turn());
+    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES)), digest);
+    yield;
+  }
+  return digest === stream.seen!.digest;
+}
+
 /** The agents whose page read scans the whole file for its boundary and lays it out as it is written (transcriptStream). */
 const SCANNED_AHEAD = new Set<StreamSource | undefined>(["claude-transcript", "copilot-transcript", "omp-transcript", "omo-transcript", "gjc-transcript", "kimi-transcript", "gemini-transcript"]);
 /** A page read scans this much itself, in one go. */
@@ -253,8 +265,14 @@ async function scanAhead({ path, source, live, signal }: RevisionTarget, authori
         endTurn = await windowTurns.take();
         return wanted();
       };
-      // what a forgotten pane read is not kept
-      stream.current = function* () { return (yield* awaited(opened.stat())).size >= stream.length && (live?.() ?? true); };
+      stream.seen = { from: 0, digest: 0n };
+      // Kept only as one state of the file: rewritten between two windows it was read in, it would be part one file and
+      // part another, with the end of the new one to vouch for it. What a forgotten pane read is not kept either.
+      stream.current = function* () {
+        const after = yield* awaited(opened.stat());
+        const still = after.size === now.size && after.mtimeMs === now.mtimeMs && after.ctimeMs === now.ctimeMs;
+        return (still || (yield* seenBytesStandSteps(stream))) && (live?.() ?? true);
+      };
       await finishAsync(applyHistoryBoundarySteps(path, stream, source, true));
       return true;
     } catch { return false; }

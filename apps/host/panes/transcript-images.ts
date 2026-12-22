@@ -11,12 +11,12 @@ import { GROK_IMAGE_REF, grokImage } from "../agents/grok/grok.ts";
 import { AGY_MEDIA_REF, agyImage } from "../agents/agy/agy.ts";
 import { piBranchRecords } from "../agents/pi/pi-tree.ts";
 import { COPILOT_IMAGE_REF, copilotImage } from "../agents/copilot/copilot.ts";
-import { boundSteps, checkBoundFile, ConversationUnavailable, type FileIdentity, readBound, TRANSCRIPT_WINDOW_BYTES } from "../agents/common/conversation-shared.ts";
+import { boundSteps, checkBoundFile, ConversationUnavailable, type FileIdentity, readBound } from "../agents/common/conversation-shared.ts";
 import { isContextClear, omoTaskResults, PI_IMAGE_REF, PI_PROMPT_IMAGE_REF, piImageBlock, piMessage, piNotice, piPromptImages, piResults } from "../agents/common/transcript-records.ts";
 import { skillPromptMessage } from "../agents/common/skill-activity.ts";
 import { CLAUDE_IMAGE_REF, claudeImageType, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { clearScans, rememberPaneRead, pictureChecks } from "./transcript-state.ts";
-import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore, scanTurn } from "./transcript-stream.ts";
+import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore, scanTurn, seenBytesStandSteps } from "./transcript-stream.ts";
 import { type ResolvedTranscript, resolveTranscript } from "./transcript-paths.ts";
 
 export async function conversationImage(paneId: string, ref: string, codexHome?: string, opencodeDb?: string, grokHome?: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
@@ -445,17 +445,6 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
 
 const samePicture = (left: TranscriptPicture | null, right: TranscriptPicture | null): boolean => left === null || right === null ? left === right
   : left.mediaType === right.mediaType && Buffer.from(left.bytes).equals(right.bytes);
-
-/** Whether the file still holds what the scan of `stream` read of it, digested in the windows it was read in. */
-function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
-  const raw = { ...stream, hidden: undefined };
-  let digest = 0n;
-  for (let position = stream.seen!.from; position < stream.length; position += TRANSCRIPT_WINDOW_BYTES) {
-    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES)), digest);
-    yield;
-  }
-  return digest === stream.seen!.digest;
-}
 
 /** Where the bytes to check start for a lookup the record at `decided` decides (longTranscript). `undefined`: it searched the file. */
 const checkFrom = (stream: TranscriptStream, bytes: PictureBytes, decided: number | undefined): number =>

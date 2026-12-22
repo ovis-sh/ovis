@@ -385,6 +385,8 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   const transcript = resolved;
   const forgetsBefore = forgets;
   const live = (): boolean => herdrSocketPath() === socket && !forgottenSince(paneId, forgetsBefore);
+  // before the read: one given up part way keeps what it read of the file until the pane is forgotten
+  rememberPaneRead(paneId, transcript.path);
   let history = null as string | null;
   let prefix = null as string | null;
   // the Agy ledger readSettled authorized (its page handle's file): every read of it below reads only that file
@@ -394,7 +396,6 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   const agyWritten = transcript.source === "agy-transcript" ? await agyWriteStamp(transcript.path) : null;
   try {
     const settled = await readSettled({ path: transcript.path, checkWindow: transcript.source === "muse-transcript", live, noLinks: transcript.source === "agy-transcript", source: transcript.source, signal }, () => {
-      rememberPaneRead(paneId, transcript.path);
       if (transcript.source === "agy-transcript") {
         const opened = fstatSync(pageFile!.fd);
         ledger = { dev: opened.dev, ino: opened.ino };
