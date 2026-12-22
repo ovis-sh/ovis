@@ -820,12 +820,14 @@ async function jobWorkers(configDir: string, job: string): Promise<JobWorker[]> 
 
 /**
  * What a transcript was found to say of its moving to a job: the session that job began with, for good, as Claude never
- * takes such a record back; or nothing, in the file as it was then.
+ * takes such a record back; or nothing, in that file up to `searched`.
  */
-const moves = new Map<string, { first: string } | { nothingIn: string }>();
+const moves = new Map<string, { first: string } | { file: string; searched: number }>();
 
 /** How much of an old transcript's end is searched for its move, after which a Claude that resumed it may have written on. */
 const MOVED_SEARCH_BYTES = 4 * 1024 * 1024;
+/** How far a later look goes back into what was searched: that may have ended in the middle of the record. */
+const MOVED_OVERLAP_BYTES = 64 * 1024;
 
 /** The session job `job` began with, by the last record in this transcript that says `session` continues in that job. */
 async function moveIn(path: string, session: string, job: string): Promise<string | null> {
@@ -836,9 +838,10 @@ async function moveIn(path: string, session: string, job: string): Promise<strin
   if (file === null) return null;
   try {
     const info = await file.stat({ bigint: true });
-    const version = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`;
-    if (known?.nothingIn === version) return null;
-    const size = Number(info.size), start = Math.max(0, size - MOVED_SEARCH_BYTES);
+    const id = `${info.dev}:${info.ino}`, size = Number(info.size);
+    const searched = known?.file === id && known.searched <= size ? known.searched : 0;
+    if (known !== undefined && searched === size) return null;
+    const start = Math.max(0, size - MOVED_SEARCH_BYTES, searched - MOVED_OVERLAP_BYTES);
     const bytes = Buffer.alloc(size - start);
     const { bytesRead } = await file.read(bytes, 0, bytes.length, start);
     const end = bytes.subarray(0, bytesRead);
@@ -851,7 +854,7 @@ async function moveIn(path: string, session: string, job: string): Promise<strin
       moves.set(key, { first: next });
       return next;
     }
-    if (bytesRead === bytes.length) moves.set(key, { nothingIn: version });
+    if (bytesRead === bytes.length) moves.set(key, { file: id, searched: size });
     return null;
   } finally { await file.close(); }
 }

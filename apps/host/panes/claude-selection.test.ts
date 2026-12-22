@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
@@ -328,6 +328,18 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
 
     it("finds the move far back in an old conversation that went on elsewhere", async () => {
       old({ said: "before the move" }, { to: moved }, ...Array.from({ length: 30 }, () => ({ said: "x".repeat(100_000) })));
+      expect((await foregroundChoice(pane))?.value).toBe(moved);
+    });
+
+    it("looks again only at what was written since, a link cut in two included", async () => {
+      const file = path(original), link = JSON.stringify({ type: "continued-in", sessionId: original, continuedInSessionId: moved });
+      old({ said: "x".repeat(200_000) });
+      expect(await foregroundChoice(pane)).toBeNull();
+      // Claude writes nothing there: only a second look at the whole file finds it
+      writeFileSync(file, readFileSync(file, "utf8").replace(/^.*$/m, line => `${link}\n${line.slice(link.length + 1)}`));
+      appendFileSync(file, link.slice(0, -20));
+      expect(await foregroundChoice(pane)).toBeNull();
+      appendFileSync(file, `${link.slice(-20)}\n`);
       expect((await foregroundChoice(pane))?.value).toBe(moved);
     });
 
