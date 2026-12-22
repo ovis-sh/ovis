@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { HerdrError, type EventFrame } from "../herdr/client.ts";
-import { parseFocusFrame, parseStatusFrame, parseStructureFrame, startStatusCollector, type StatusCollectorDeps, type StatusCollectorHandlers } from "./collector.ts";
+import { parseFocusFrame, parseStatusFrame, parseStructureFrame, startStatusCollector, type CollectorHerdr, type StatusCollectorDeps, type StatusCollectorHandlers } from "./collector.ts";
 import { HerdrLifetime } from "./herdr-lifetime.ts";
 
 /**
@@ -711,7 +711,7 @@ function fakeHerdr(initial: HerdrPane[]) {
   const snapshots: { at: number; resolve: () => void }[] = [];
   let calls = 0;
   let autoAnswer = true;
-  const deps: Partial<StatusCollectorDeps> = {
+  const deps: CollectorHerdr & Partial<StatusCollectorDeps> = {
     reconnectMinMs: 5,
     reconnectMaxMs: 40,
     backstopMs: 60_000,
@@ -753,6 +753,7 @@ function fakeHerdr(initial: HerdrPane[]) {
     setPanes: (next: HerdrPane[]) => { panes = next; },
     hold: () => { autoAnswer = false; },
     answerAll: () => { for (const s of snapshots.splice(0)) s.resolve(); },
+    release: () => { autoAnswer = true; for (const s of snapshots.splice(0)) s.resolve(); },
     status: () => subscriptions.filter((s) => s.types[0] === "pane.agent_status_changed" && !s.closedByCollector).at(-1),
     lifecycle: () => subscriptions.filter((s) => s.types.includes("pane.created")).at(-1)!,
     lifecycles: () => subscriptions.filter((s) => s.types.includes("pane.created")),
