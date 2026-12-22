@@ -1332,7 +1332,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           if (error.code !== "agent_not_found" && error.code !== "agent_not_ready" && !queuedOnly) throw error;
         }
       }
-      const line = fromTerminal ? await keyedLine(paneId, closeMention(sentText)) : undefined;
+      const line = fromTerminal ? await keyedLine(paneId, closeMention(sentText), authorize) : undefined;
       if (fromTerminal && !line && !sentText.includes("\n") && sentText.length > TYPED_LINE_MAX) {
         try {
           inTime();
@@ -1352,7 +1352,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
       const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;
       inTime();
-      await settlePaste(inputController.sendText(activeWriter, paneId, shaped, { guard: fromTerminal ? mayType : mayStart, confirm: codexTarget ? confirmTarget : undefined }).catch(firstWriteFailure));
+      await settlePaste(inputController.sendText(activeWriter, paneId, shaped, { guard: fromTerminal ? mayType : mayStart, confirm: codexTarget ? confirmTarget : undefined }).then(line?.typed).catch(firstWriteFailure));
       if (pickerAgent !== undefined) {
         try {
           if (pickerAgent === "codex") await freeCodexInput(paneId);

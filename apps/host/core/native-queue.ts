@@ -269,17 +269,20 @@ export function queueBoxHolds(agent: string | null, screen: string, sent: string
 }
 
 /**
- * What the box shows once `sent` was typed behind what it held on the screen `before`: it ends with it, has more behind it,
- * or neither. The rows under the box are left out: a status line may end with a short text too.
+ * What the box shows once `sent` was typed behind what it held on the screen `before`: it ends with it, has it with more
+ * behind it, or neither. One that shows what it did before never has it: a draft may end with the same words. The rows under
+ * the box are left out: a status line may end with a short text too.
  */
 export function queueBoxEnds(agent: string | null, before: string, screen: string, sent: string): "ours" | "more" | "other" {
   const inkIn = (rows: string[] = []): string => inkOf(rows.join(""));
-  const held = inkIn(queueBoxes(agent, before)[0]?.rows), ours = inkOf(sent), boxes = queueBoxes(agent, screen);
+  const ours = inkOf(sent), was = queueBoxes(agent, before), boxes = queueBoxes(agent, screen);
+  const isSign = (text: string): boolean => PASTE_SIGNS[agent!]!(sent).test(text);
   const looks = boxes.filter(({ rows }) => rows.length === boxes[0]!.rows.length).map(({ rows, cut }) => {
-    const shown = inkIn(rows), sign = signOf(rows);
-    if (shown === held) return "other";
-    if (shown.endsWith(ours) || (cut && shown !== "" && ours.endsWith(shown)) || PASTE_SIGNS[agent!]!(sent).test(sign.slice(sign.lastIndexOf("[")))) return "ours";
-    return shown.startsWith(held + ours) ? "more" : "other";
+    const shown = inkIn(rows), sign = signOf(rows), first = inkOf(rows[0] ?? "");
+    // the same reading of the box from before: with the sign of its hidden rows, or without
+    if (shown === inkIn((was.find((box) => box.cut === cut) ?? was[0])?.rows)) return "other";
+    if (shown.endsWith(ours) || (cut && shown !== "" && ours.endsWith(shown)) || isSign(sign.slice(sign.lastIndexOf("[")))) return "ours";
+    return shown.includes(ours) || (sign.match(/\[[^\]]*\]/gu) ?? []).some(isSign) || (cut && first !== "" && ours.includes(first)) ? "more" : "other";
   });
   return looks.find((look) => look !== "other") ?? "other";
 }
