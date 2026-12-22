@@ -56,6 +56,15 @@ export interface SdkCommandDeps {
   readonly ownHost?: () => ReturnType<typeof commandServer>;
 }
 
+/** The `--restart-wait SECONDS` of a command: how long its calls wait for an Ovis that restarts, 0 for the error at once. */
+export function parseRestartWait(value: string): number {
+  const seconds = Number(value);
+  if (value.trim() === "" || !Number.isFinite(seconds) || seconds < 0 || seconds > 600) {
+    throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "--restart-wait takes a number of seconds from 0 to 600. 0 tells the error at once." });
+  }
+  return seconds * 1000;
+}
+
 /**
  * The client of a command. With neither --url nor OVIS_URL, its host is its own Ovis (`ownHost`, as `ovis status` finds
  * it); where a host is named, nothing local is looked up, so a settings file that cannot be read never stops it, and the
@@ -69,13 +78,24 @@ export interface SdkCommandDeps {
  * Ovis answers, with host_unverified. A request that fails to reach it, and a socket
  * to it that closes or fails, has it asked again. A shape check, not a proof: it keeps the token from another program on
  * a port named by mistake, not from one that answers as an Ovis, nor from one that took the port between two requests.
+ *
+ * A call that loses its Ovis waits for it at the same address (packages/sdk/restart.ts), for `restartWaitMs` where the
+ * command names it, and says so in one line on stderr. A desktop app's command has no such wait: the listener it found is
+ * gone for good.
  */
-export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, caller?: HttpTransportOptions["client"]): Promise<OvisClient> {
+export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, caller?: HttpTransportOptions["client"], restartWaitMs?: number): Promise<OvisClient> {
   const env = deps.env ?? process.env;
   const named = flags.url !== undefined || (env["OVIS_URL"]?.trim() ?? "") !== "";
   const host = named ? undefined : await deps.ownHost?.();
   // the name the host's remote action log records for this command (docs/remote-audit.md)
-  const connection = { ...resolveOvisConnection(flags, env, host?.origin), ...(caller === undefined ? {} : { client: caller }) };
+  const connection: OvisClientHttpOptions = {
+    ...resolveOvisConnection(flags, env, host?.origin), ...(caller === undefined ? {} : { client: caller }),
+    ...(restartWaitMs === undefined ? {} : { restartWaitMs }),
+    onRestartWait: ({ url, waitMs }) => {
+      (deps.stderr ?? ((text: string) => { process.stderr.write(text); }))(
+        `ovis: ${url} does not answer, as while Ovis restarts. Asking again for up to ${Math.round(waitMs / 1000)} s.\n`);
+    },
+  };
   const desktop = host?.desktop ?? null;
   const given = flags.token !== undefined || flags.tokenEnv !== undefined || flags.deviceToken !== undefined || flags.deviceTokenEnv !== undefined;
   const found = !named && desktop === null && !given && (connection.token !== undefined || connection.deviceToken !== undefined);
@@ -86,23 +106,28 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const direct = (init?: RequestInit) => ({ ...init, proxy: false, redirect: "error" as const });
   let listener: { now(): Promise<void>; open(path: string): OvisWebSocketLike; lost(): void };
   if (desktop === null) {
-    const { bridgeHealth } = await import("./plugin-server.ts");
+    const { bridgeAnswer } = await import("./plugin-server.ts");
+    let stranger = false;
     const unverified = () => new OvisError({
       kind: "unreachable",
       code: "host_unverified",
       message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
       hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
+      // another program holds the port: no restart of Ovis to wait for (packages/sdk/transport.ts awayAtAddress)
+      ...(stranger ? { details: { answered: true } } : {}),
     });
     let verified = false;
     let asking: Promise<boolean> | null = null;
     const ask = (): Promise<boolean> => {
       if (asking !== null) return asking;
-      const asked = bridgeHealth(transport.baseUrl, direct()).then((health) => {
+      const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {
+        const ovis = answer !== null && answer !== "stranger";
         if (asking === asked) {
-          verified = health !== null;
+          verified = ovis;
+          stranger = answer === "stranger";
           if (!verified) asking = null;
         }
-        return health !== null;
+        return ovis;
       });
       return asking = asked;
     };
@@ -140,6 +165,7 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   return createOvisClient({
     transport: {
       baseUrl: connection.url,
+      ...(desktop === null && transport.restart && { restart: transport.restart }),
       async fetch(path, init) {
         await listener.now();
         try {
@@ -572,6 +598,7 @@ interface ParsedCallCommand {
   readonly toolName: string;
   readonly input: Record<string, unknown>;
   readonly connectionFlags: ConnectionFlagInput;
+  readonly restartWaitMs: number | undefined;
   readonly readOnly: boolean;
 }
 
@@ -584,6 +611,7 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
   let tokenEnv: string | undefined;
   let deviceToken: string | undefined;
   let deviceTokenEnv: string | undefined;
+  let restartWaitMs: number | undefined;
   let readOnly = false;
   let readOnlySetting: boolean | undefined;
   let toolFlagsOnly = false;
@@ -642,6 +670,12 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
       if (name === "--device-token-env") {
         const res = readFlagValue(args, i, "--device-token-env", inlineValue);
         deviceTokenEnv = res.value;
+        i = res.nextIndex;
+        continue;
+      }
+      if (name === "--restart-wait") {
+        const res = readFlagValue(args, i, "--restart-wait", inlineValue);
+        restartWaitMs = parseRestartWait(res.value);
         i = res.nextIndex;
         continue;
       }
@@ -771,7 +805,7 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
     ...(deviceTokenEnv !== undefined ? { deviceTokenEnv } : {}),
   };
 
-  return { toolName, input, connectionFlags, readOnly };
+  return { toolName, input, connectionFlags, restartWaitMs, readOnly };
 }
 
 function handleInspect(command: "list" | "describe", args: readonly string[], stdout: (text: string) => void): number {
@@ -858,7 +892,7 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
   }
 
   const parsed = parseCallArgs(args);
-  const client = await commandClient(parsed.connectionFlags, deps, { name: "ovis-sdk", tool: parsed.toolName });
+  const client = await commandClient(parsed.connectionFlags, deps, { name: "ovis-sdk", tool: parsed.toolName }, parsed.restartWaitMs);
   try {
     const surface = createSurface(client, { readOnly: parsed.readOnly });
     const result = await surface.call(parsed.toolName, parsed.input, deps.signal);
@@ -902,7 +936,7 @@ async function handleFollow(args: readonly string[], deps: SdkCommandDeps, stdou
   if (tasks.length === 0) throw new OvisError({ kind: "usage", code: "missing_argument", message: "ovis sdk follow requires at least one task ID." });
   // a flag that names no host or a token that is not there is this command's fault, not a host that is away
   resolveOvisConnection(flags, deps.env ?? process.env);
-  return followTasks({ tasks, connect: () => commandClient(flags, deps, { name: "ovis-sdk", tool: "tasks.wait" }), stdout, stderr,
+  return followTasks({ tasks, connect: () => commandClient(flags, deps, { name: "ovis-sdk", tool: "tasks.wait" }, 0), stdout, stderr,
     timeoutMs, flags: Object.keys(flags).length > 0 || timeoutMs !== undefined, signal: deps.signal });
 }
 

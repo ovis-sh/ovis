@@ -446,6 +446,35 @@ describe("ovis sdk CLI", () => {
     expect(JSON.parse(fileReadBlocked.stderr)).toMatchObject({ error: { kind: "forbidden", code: "read_only" } });
   });
 
+  it("waits for an Ovis that restarts and says so on stderr alone, or tells the error at once with --restart-wait 0", async () => {
+    const serve = (port: number) => Bun.serve({ port, hostname: "127.0.0.1", fetch: (request) =>
+      Response.json(new URL(request.url).pathname === "/api/health" ? { ok: true, bridge_protocol: 1 } : { tasks: [] }) });
+    const first = serve(0);
+    const port = first.port!;
+    const url = `http://127.0.0.1:${port}`;
+    await first.stop(true);
+    const at = ["call", "tasks.list", "--url", url];
+    const down = await runCaptured([...at, "--restart-wait", "0"]);
+    expect([down.code, down.stdout]).toEqual([1, ""]);
+    expect(JSON.parse(down.stderr)).toEqual({ error: {
+      kind: "unreachable", code: "upstream_error", message: `Ovis at ${url} did not answer.`,
+      hint: "A read changes nothing. `ovis status` says whether Ovis runs.", retryable: true,
+    } });
+    const told: string[] = [];
+    const printed: string[] = [];
+    const says = Promise.withResolvers<void>();
+    const waiting = runSdkCommand([...at, "--restart-wait=5"], { env: {}, stdout: (text) => { printed.push(text); }, stderr: (text) => { told.push(text); says.resolve(); } });
+    await says.promise;
+    const back = serve(port);
+    try {
+      expect([await waiting, printed, told]).toEqual([0, ["[]\n"], [`ovis: ${url} does not answer, as while Ovis restarts. Asking again for up to 5 s.\n`]]);
+    } finally { await back.stop(true); }
+    for (const value of ["soon", "-1", "", "601"]) {
+      const refused = await runCaptured([...at, `--restart-wait=${value}`]);
+      expect([refused.code, JSON.parse(refused.stderr).error.code]).toEqual([2, "invalid_arguments"]);
+    }
+  });
+
   it("rejects flag swallowing, conflicting --read-only switches, prototype pollution, and secret leaks in errors", async () => {
     let clientCreated = 0;
     let capturedBody = "";

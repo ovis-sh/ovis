@@ -167,15 +167,21 @@ export async function health(): Promise<boolean> {
  * app's own. `init` adds to the request, as `ovis sdk` asks with no proxy and no redirect before a token goes to a host it found.
  */
 export async function bridgeHealth(at = origin, init: RequestInit = {}): Promise<{ readonly runtime: string | null } | null> {
+  const answer = await bridgeAnswer(at, init);
+  return answer === "stranger" ? null : answer;
+}
+
+/** As bridgeHealth, with `stranger` for another program that answers at the address. null: nothing does, or a server error says so. */
+export async function bridgeAnswer(at: string, init: RequestInit = {}): Promise<{ readonly runtime: string | null } | "stranger" | null> {
   try {
     const response = await fetch(`${at}/api/health?scope=bridge`, { ...init, signal: AbortSignal.timeout(1500) });
-    if (!response.ok) return null;
+    if (!response.ok) return response.status >= 500 ? null : "stranger";
     // another program's JSON can say ok too: only the app's own answer (apps/host/index.ts) counts
-    const body = (await response.json()) as { ok?: unknown; auth?: unknown; bridge_protocol?: unknown; runtime?: unknown };
-    if (body.ok !== true || !Number.isInteger(body.bridge_protocol) || !appAuth(body.auth)) return null;
+    const body = (await response.json()) as { ok?: unknown; auth?: unknown; bridge_protocol?: unknown; runtime?: unknown } | null;
+    if (body?.ok !== true || !Number.isInteger(body.bridge_protocol) || !appAuth(body.auth)) return "stranger";
     return { runtime: typeof body.runtime === "string" ? body.runtime : null };
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof SyntaxError ? "stranger" : null;
   }
 }
 
