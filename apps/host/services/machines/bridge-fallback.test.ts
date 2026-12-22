@@ -507,33 +507,45 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       expect(made.job(job.id)?.error ?? null).toBeNull();
       const id = job.machine_id;
       const row = () => pc(made.list(), id)!;
-      const asked = async (count: number) => { for (let i = 0; i < 500 && fixture.leftoverAsked.length < count; i++) await Bun.sleep(5); expect(fixture.leftoverAsked).toHaveLength(count); await Bun.sleep(5); };
-      await asked(1);
+      const asked = async (count: number) => {
+        const deadline = Date.now() + 5_000;
+        while (fixture.leftoverAsked.length < count && Date.now() < deadline) await Bun.sleep(5);
+        expect(fixture.leftoverAsked).toHaveLength(count);
+      };
+      /** the PC was asked `count` times in all, and no check is under way any more */
+      const answered = async (count: number) => {
+        await asked(count);
+        const deadline = Date.now() + 5_000, checks = made.machines.get(id)!.leftovers as unknown as { round: object | undefined };
+        while (checks.round && Date.now() < deadline) await Bun.sleep(5);
+        expect(checks.round).toBeUndefined();
+        expect(fixture.leftoverAsked).toHaveLength(count);
+      };
+      await answered(1);
       expect(row().leftover_bridge).toEqual({ command: leftoverStopCommand(older, "posix") });
       /** a page opens, and closes again */
       const page = () => { made.subscribe(() => {})(); };
       const reconnect = async () => { made.patch(id, { enabled: false }); made.patch(id, { enabled: true }); await until(made, (all) => pc(all, id)?.state === "connected"); };
-      return { fixture, made, id, said, row, asked, page, reconnect, older };
+      return { fixture, made, id, said, row, asked, answered, page, reconnect, older };
     }
 
     for (const runtime of [undefined, "herdr-core"] as const) {
       it(`goes for every page once a page asks and that process is gone, on ${runtime ?? "herdr"}`, async () => {
-        const { made, id, said, row, asked, page } = await besideOlder(`gone-${runtime ?? "herdr"}`, runtime);
+        const { made, id, said, row, answered, page } = await besideOlder(`gone-${runtime ?? "herdr"}`, runtime);
         page();
-        await asked(2);
+        await answered(2);
         expect(row().leftover_bridge).toBeDefined();
         said.now = "none";
         page();
         await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
         // nothing left to ask about
         page();
-        await asked(3);
+        await answered(3);
       });
     }
 
     it("goes when the PC connects again and the process is gone, and stays while it runs", async () => {
-      const { made, id, said, row, asked, reconnect } = await besideOlder("reconnects");
-      await reconnect(); await asked(2);
+      const { made, id, said, row, answered, reconnect } = await besideOlder("reconnects");
+      await reconnect(); await answered(2);
       expect(row().leftover_bridge).toBeDefined();
       said.now = "none";
       await reconnect();
@@ -541,33 +553,32 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     });
 
     it("stays when the PC gives no answer, and is not asked again until something asks", async () => {
-      const { made, said, row, asked, page } = await besideOlder("silent");
+      const { made, said, row, answered, page } = await besideOlder("silent");
       said.now = "";
-      page(); await asked(2);
+      page(); await answered(2);
       said.now = Promise.reject(new Error("the command did not answer")); (said.now as Promise<string>).catch(() => {});
-      page(); await asked(3);
+      page(); await answered(3);
       // this server's own listeners ask nothing
       made.subscribe(() => {}, { internal: true })();
-      await Bun.sleep(50);
-      await asked(3);
+      await answered(3);
       expect(row().leftover_bridge).toBeDefined();
     });
 
     it("stays when the PC goes away while it is asked, whatever a late answer says", async () => {
-      const { made, id, said, row, asked, page } = await besideOlder("leaves");
+      const { made, id, said, row, asked, answered, page } = await besideOlder("leaves");
       const late = Promise.withResolvers<string>();
       said.now = late.promise;
       page(); await asked(2);
       made.patch(id, { enabled: false });
       late.resolve("none");
-      await Bun.sleep(20);
+      await answered(2);
       expect(row().leftover_bridge).toBeDefined();
       // away, it is asked nothing
-      page(); await asked(2);
+      page(); await answered(2);
     });
 
     it("asks once more for a page that asked during a check: the bridge may have been stopped just after it", async () => {
-      const { made, id, said, asked, page } = await besideOlder("stopped-since");
+      const { made, id, said, asked, answered, page } = await besideOlder("stopped-since");
       const first = Promise.withResolvers<string>();
       said.now = first.promise;
       page(); await asked(2);
@@ -575,7 +586,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       page(); page();
       first.resolve(born(OLD));
       await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
-      await asked(3);
+      await answered(3);
     });
 
     it("names a second older bridge once the first is gone", async () => {
@@ -594,15 +605,16 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     for (const runtime of [undefined, "herdr-core"] as const) {
       it(`names the one an older Ovis elsewhere started again under a new pid, until that one is gone, on ${runtime ?? "herdr"}`, async () => {
         const name = `again-${runtime ?? "herdr"}`;
-        const { fixture, made, id, older, page, row } = await besideOlder(name, runtime);
+        const { fixture, made, id, older, page, row, answered } = await besideOlder(name, runtime);
         const again = { ...older, pid: 32001, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:32001" } };
         fixture.cameBack.set(name, again);
         fixture.leftovers.set(name, (pid) => pid === OLD ? "none" : born(pid));
         page();
         await until(made, (all) => pc(all, id)!.leftover_bridge?.command === leftoverStopCommand(again, "posix"));
         fixture.cameBack.delete(name);
+        const before = fixture.leftoverAsked.length;
         page();
-        await Bun.sleep(20);
+        await answered(before + 1);
         expect(row().leftover_bridge).toBeDefined();
         fixture.leftovers.set(name, () => "none");
         page();
@@ -611,25 +623,25 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     }
 
     it("takes no answer over a connection whose ssh has ended, though nothing has told so yet", async () => {
-      const { said, row, asked, page } = await besideOlder("master-gone");
+      const { said, row, answered, page } = await besideOlder("master-gone");
       said.now = "none";
       const ended = spyOn(SshConnection.prototype, "connected").mockReturnValue(false);
-      page(); await asked(2);
+      page(); await answered(2);
       expect(row().leftover_bridge).toBeDefined();
       ended.mockReturnValue(true);
     });
 
     it("ends a check after its second turn, however often pages ask", async () => {
-      const { said, asked, page } = await besideOlder("asks-on");
+      const { said, asked, answered, page } = await besideOlder("asks-on");
       const turns = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
       said.now = turns[0]!.promise;
       page(); await asked(2);
       said.now = turns[1]!.promise;
       page(); page(); turns[0]!.resolve(born(OLD)); await asked(3);
       page(); page(); turns[1]!.resolve(born(OLD));
-      await Bun.sleep(30); await asked(3);
+      await answered(3);
       // the next one asks anew
-      page(); await asked(4);
+      page(); await answered(4);
     });
 
     it("is kept through a move to another session of that PC, and asked there only once the move is saved", async () => {

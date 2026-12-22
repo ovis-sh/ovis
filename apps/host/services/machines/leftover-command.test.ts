@@ -64,13 +64,24 @@ describe.skipIf(process.platform === "win32")("the older helper's stop command",
   });
 
   it("leaves a process of another start time, or one that is no Ovis helper, running", async () => {
-    const child = await helper();
-    run(asDrawn(leftoverStopCommand(registered(child.pid, LONG_AGO), "posix")!));
-    const other = Bun.spawn(["sleep", "30"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    cleanups.push(async () => { other.kill(9); await other.exited; });
-    run(asDrawn(leftoverStopCommand(registered(other.pid, { platform: "darwin", value: lstart(other.pid) }), "posix")!));
-    await Bun.sleep(200);
-    expect([running(child.pid), running(other.pid)]).toEqual([true, true]);
+    // one that sends back what it is sent: an answer after the command ran shows that no signal was on its way
+    const echo = (...args: string[]) => {
+      const child = Bun.spawn(["sh", "-c", 'while read -r line; do echo "$line"; done', ...args], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+      cleanups.push(async () => { child.kill(9); await child.exited; });
+      const reader = child.stdout.getReader();
+      return { child, answers: async () => { void child.stdin.write("here\n"); await child.stdin.flush(); return new TextDecoder().decode((await reader.read()).value); } };
+    };
+    const old = echo("/fixture/remote-v60/ovis-server", "remote"), other = echo();
+    expect([await old.answers(), await other.answers()]).toEqual(["here\n", "here\n"]);
+    const stop = (pid: number, birth: ProcessBirth) => run(asDrawn(leftoverStopCommand(registered(pid, birth), "posix")!));
+    const started = (pid: number): ProcessBirth => ({ platform: "darwin", value: lstart(pid) });
+    stop(old.child.pid, LONG_AGO);
+    stop(other.child.pid, started(other.child.pid));
+    expect([await old.answers(), await other.answers()]).toEqual(["here\n", "here\n"]);
+    // the first is one the command stops, by its own start time
+    stop(old.child.pid, started(old.child.pid));
+    await old.child.exited;
+    expect(old.child.signalCode).toBe("SIGTERM");
   });
 
   it("holds no run of spaces a page would draw as one, on any platform", () => {
