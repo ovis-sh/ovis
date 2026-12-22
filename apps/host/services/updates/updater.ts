@@ -576,7 +576,7 @@ export class Updater {
           await run([this.bun, "run", "build"]);
           // the release's Rust PTY host, checked against its manifest; without it the release mirrors herdr's terminals
           if (existsSync(join(directory, "scripts", "pty-sidecar.ts"))) {
-            try { console.log((await run([this.bun, "scripts/pty-sidecar.ts", "install"], 120_000))); }
+            try { console.log((await run([process.execPath, "scripts/pty-sidecar.ts", "install"], 120_000))); }
             catch (error) { console.error("Rust PTY host install failed; the release mirrors herdr's terminals until it is installed", error); }
           }
         }
