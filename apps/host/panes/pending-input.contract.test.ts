@@ -409,6 +409,10 @@ describe("connection-owned pending input", () => {
     const f = await setup("menu", "codex", approval);
     f.socket.send({ type: "submit", id: 1, pane_id: f.pane, text: "no", payload: "no", delivery: "queue" });
     expect(await f.socket.result(1)).toMatchObject({ ok: false, code: "agent_blocked" });
+    // the server's own read of the screen has now found the menu too: the answer stays the same
+    await f.socket.wait((frame) => frame.type === "pane-status" && frame.pane_id === f.pane && frame.agent_status === "blocked");
+    f.socket.send({ type: "submit", id: 4, pane_id: f.pane, text: "no", payload: "no", delivery: "queue" });
+    expect(await f.socket.result(4)).toMatchObject({ ok: false, code: "agent_blocked" });
     for (const [id, delivery, typed] of [[2, "bad", false], [3, "queue", true]] as const) {
       f.socket.send({ type: "submit", id, pane_id: f.pane, text: "no", payload: "no", delivery, typed });
       expect(await f.socket.result(id)).toMatchObject({ ok: false, code: "invalid_delivery" });
@@ -451,9 +455,10 @@ describe("connection-owned pending input", () => {
 
   it("waits behind a message Claude Code holds for its invisible characters, with no hint left on screen", async () => {
     const f = await setup("held");
-    await f.queue(1, "first\u200bmessage");
+    // a mark the terminal keeps: the Enter goes only to a box that shows the message
+    await f.queue(1, "first\u0336message");
     await f.state("idle");
-    await f.waitBytes(`${paste("first\u200bmessage")}\r`);
+    await f.waitBytes(`${paste("first\u0336message")}\r`);
     // Claude took the character out and kept the message in its box; its hint has gone
     const rule = "\u2500".repeat(60);
     await f.state("working");
@@ -481,9 +486,9 @@ describe("connection-owned pending input", () => {
 
   it("sends the same words again after a held message was dealt with: its own paste is no held message", async () => {
     const f = await setup("held-again", "claude", "› Message\n", { submitDelayMs: 3_000 });
-    const first = await f.queue(1, "same\u200bmessage");
+    const first = await f.queue(1, "same\u0336message");
     await f.state("idle"); await f.removed(first.id);
-    await f.waitBytes(`${paste("same\u200bmessage")}\r`);
+    await f.waitBytes(`${paste("same\u0336message")}\r`);
     await f.state("working");
     const second = await f.queue(2, "samemessage");
     await f.state("idle");
