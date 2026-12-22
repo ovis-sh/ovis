@@ -104,7 +104,8 @@ process.stdout.write(Array.from({ length: 400 }, (_, n) => "history " + n + "\\r
     const frame: ServerMessage = JSON.parse(String(payload));
     if (frame.type === "pane-status" && frame.pane_id === settledPane && frame.agent_status === "working") settled.resolve();
   }));
-  for (const fixture of fixtures) {
+  for (const [index, fixture] of fixtures.entries()) {
+    const firstLoad = index === 0;
     const { pane, omo, log } = fixture;
     const releaseMetrics = Promise.withResolvers<void>();
     const delayed = omo && !baseline;
@@ -112,16 +113,21 @@ process.stdout.write(Array.from({ length: 400 }, (_, n) => "history " + n + "\\r
       await releaseMetrics.promise;
       await route.continue();
     });
-    const metrics = delayed ? null : page.waitForResponse(response => response.url().includes("/pane/scroll?"), { timeout: FIRST_LOAD_TIMEOUT_MS });
-    await gotoFirstLoad(page, `http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(pane)}`);
-    if (!delayed) await metrics;
+    const metrics = delayed ? null : page.waitForResponse(
+      response => response.url().includes("/pane/scroll?"),
+      firstLoad ? { timeout: FIRST_LOAD_TIMEOUT_MS } : undefined,
+    );
+    const navigate = gotoFirstLoad(page, `http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(pane)}`);
+    if (metrics) await Promise.all([metrics, navigate]);
+    else await navigate;
     const body: { snapshot: SessionSnapshot } = await (await page.request.get(`http://127.0.0.1:${server.port}/api/session`)).json();
     const reported = body.snapshot.panes.find((item: { pane_id: string }) => item.pane_id === pane);
     assert.ok(reported);
     if (omo) assert.equal(reported.agent, "omo");
     else assert.equal(reported.agent, undefined);
     if (omo) assert.equal(reported.agent_status, "blocked");
-    await waitForFirstLoad(page);
+    if (firstLoad) await waitForFirstLoad(page);
+    else await page.locator(".conn-live").waitFor();
     await page.getByText("Waiting for terminal input…", { exact: true }).waitFor({ state: "hidden" });
     await page.locator(shownRows(), { hasText: "FIXTURE_READY" }).waitFor();
     const screen = page.locator(".xterm-screen").first();

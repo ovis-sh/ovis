@@ -21,6 +21,14 @@ export const FIRST_LOAD_TIMEOUT_MS = 45_000;
 
 /** Pages of an appContext context that have not been sent anywhere yet: no goto, no setContent. */
 const fresh = new WeakSet<Page>();
+/** Pages whose first navigation (or setContent) has already started: never given the first-load budget twice. */
+const loaded = new WeakSet<Page>();
+
+/** Whether `page` has not started its first navigation yet. */
+export const isBeforeFirstLoad = (page: Page): boolean => !loaded.has(page) && page.url() === "about:blank";
+
+/** Marks `page` as having started its first load so later calls keep the page's own default timeout. */
+export const markFirstLoad = (page: Page): void => { loaded.add(page); };
 
 /**
  * The terminal renderer a run asks every page for, as Settings > Terminal stores it: `OVIS_TEST_RENDERER=webgl2|dom` runs
@@ -54,10 +62,11 @@ export async function appContext(browser: Browser, overrides: BrowserContextOpti
     const goto = page.goto.bind(page);
     page.goto = (url, options) => {
       const first = fresh.delete(page);
+      markFirstLoad(page);
       return goto(url, first && options?.timeout === undefined ? { ...options, timeout: FIRST_LOAD_TIMEOUT_MS } : options);
     };
     const setContent = page.setContent.bind(page);
-    page.setContent = (html, options) => { fresh.delete(page); return setContent(html, options); };
+    page.setContent = (html, options) => { fresh.delete(page); markFirstLoad(page); return setContent(html, options); };
   });
   return context;
 }

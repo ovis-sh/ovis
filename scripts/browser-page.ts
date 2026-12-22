@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page, type PageScreenshotOptions } from "playwright-core";
-import { appContext, FIRST_LOAD_TIMEOUT_MS } from "./app-context.ts";
+import { appContext, FIRST_LOAD_TIMEOUT_MS, isBeforeFirstLoad, markFirstLoad } from "./app-context.ts";
 import { chromePath } from "./chrome-path.ts";
 
 export { FIRST_LOAD_TIMEOUT_MS };
@@ -92,11 +92,19 @@ export async function gotoFirstLoad(
   url: string,
   options: FirstLoadWaitOptions = {},
 ): Promise<void> {
-  const timeout = options.timeoutMs ?? FIRST_LOAD_TIMEOUT_MS;
-  await page.goto(url, options.waitUntil ? { waitUntil: options.waitUntil, timeout } : { timeout });
+  const first = isBeforeFirstLoad(page);
+  markFirstLoad(page);
+  const timeout = options.timeoutMs ?? (first ? FIRST_LOAD_TIMEOUT_MS : undefined);
+  const gotoOptions = options.waitUntil !== undefined || timeout !== undefined
+    ? { ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}), ...(timeout !== undefined ? { timeout } : {}) }
+    : undefined;
+  await page.goto(url, gotoOptions);
   if (options.waitFor !== undefined) {
     const locator = typeof options.waitFor === "string" ? page.locator(options.waitFor) : options.waitFor;
-    await waitForFirstLoad(locator, { state: options.state, timeoutMs: timeout });
+    const waitOptions = options.state !== undefined || timeout !== undefined
+      ? { ...(options.state ? { state: options.state } : {}), ...(timeout !== undefined ? { timeout } : {}) }
+      : undefined;
+    await locator.waitFor(waitOptions);
   }
 }
 

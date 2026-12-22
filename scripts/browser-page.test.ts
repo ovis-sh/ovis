@@ -146,4 +146,30 @@ describe("first-load wait budget", () => {
       { kind: "waitFor", target: ".later-check", options: undefined },
     ]);
   });
+
+  it("keeps the page default timeout on a second gotoFirstLoad call or after an earlier navigation", async () => {
+    const { browser, calls } = fakeBrowser();
+    const context = await appContext(browser);
+    const reused = await context.newPage();
+    reused.setDefaultTimeout(10_000);
+    await gotoFirstLoad(reused, "http://127.0.0.1:4123/first", { waitFor: ".conn-live", state: "attached" });
+    await gotoFirstLoad(reused, "http://127.0.0.1:4123/second", { waitUntil: "domcontentloaded", waitFor: ".conn-live", state: "attached" });
+
+    const alreadyLoaded = await context.newPage();
+    alreadyLoaded.setDefaultTimeout(10_000);
+    await alreadyLoaded.goto("http://127.0.0.1:4123/initial");
+    await gotoFirstLoad(alreadyLoaded, "http://127.0.0.1:4123/later", { waitFor: ".conn-live" });
+
+    expect(calls).toEqual([
+      { kind: "setDefaultTimeout", options: 10_000 },
+      { kind: "goto", target: "http://127.0.0.1:4123/first", options: { timeout: 45_000 } },
+      { kind: "waitFor", target: ".conn-live", options: { state: "attached", timeout: 45_000 } },
+      { kind: "goto", target: "http://127.0.0.1:4123/second", options: { waitUntil: "domcontentloaded" } },
+      { kind: "waitFor", target: ".conn-live", options: { state: "attached" } },
+      { kind: "setDefaultTimeout", options: 10_000 },
+      { kind: "goto", target: "http://127.0.0.1:4123/initial", options: { timeout: 45_000 } },
+      { kind: "goto", target: "http://127.0.0.1:4123/later", options: undefined },
+      { kind: "waitFor", target: ".conn-live", options: undefined },
+    ]);
+  });
 });

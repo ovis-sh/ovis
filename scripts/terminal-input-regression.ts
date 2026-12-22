@@ -73,7 +73,7 @@ export async function checkTerminalInput(browser: Browser, origin: string, pane:
     while (!(await check())) { assert(Date.now() < deadline, timedOut()); await new Promise((r) => setTimeout(r, 25)); }
   };
   try {
-    await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
+    await gotoFirstLoad(page, `${origin}/?pane=${encodeURIComponent(pane)}`);
     await page.locator(".view-switch").getByRole("button", { name: "Terminal", exact: true }).click();
     assert.equal(await page.locator(".key-bar").isVisible(), false, "a desktop shows no key bar under the terminal");
     // a phone keyboard's autocorrect would swap a flag or path for a dictionary word before Send
@@ -646,7 +646,7 @@ export async function checkLineImagePaste(browser: Browser, origin: string, pane
   };
   const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   try {
-    await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
+    await gotoFirstLoad(page, `${origin}/?pane=${encodeURIComponent(pane)}`);
     const line = page.locator(".terminal-input-text");
     const note = page.locator(".terminal-input-note[role=alert]");
     const paste = page.locator('.key-bar [data-key="paste"]');
@@ -901,7 +901,7 @@ async function checkKeyBarWhileLineComposes(browser: Browser, origin: string, pa
     while (!(await check())) { assert(Date.now() < deadline, `timed out: ${label}`); await new Promise((r) => setTimeout(r, 25)); }
   };
   try {
-    await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
+    await gotoFirstLoad(page, `${origin}/?pane=${encodeURIComponent(pane)}`);
     const line = page.locator(".terminal-input-text");
     const esc = page.locator('.key-bar [data-key="Escape"]');
     const interrupt = page.locator('.key-bar [data-key="ctrl-c"]');
