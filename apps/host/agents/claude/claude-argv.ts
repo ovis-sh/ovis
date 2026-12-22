@@ -209,3 +209,13 @@ export function claudePrints(argv: readonly string[] | null | undefined): boolea
   }
   return false;
 }
+
+/**
+ * Whether this Claude is an MCP server on its stdin (`claude mcp serve`), read as claudeAttachArgs reads a subcommand.
+ * An argv that cannot be read says no.
+ */
+export function claudeServesMcp(argv: readonly string[] | null | undefined): boolean {
+  const args = (argv ?? []).slice(isNodeExecutable(argv?.[0]) ? 2 : 1);
+  const at = firstOperand(args);
+  return at !== -1 && args[at - 1] !== "--" && args[at] === "mcp" && args[at + 1] === "serve";
+}

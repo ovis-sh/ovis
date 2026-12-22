@@ -74,6 +74,7 @@ describe.skipIf(process.platform === "win32")("another program that may take an 
     ["a Claude that reads the terminal", ["claude"], true],
     ["a Claude whose command line cannot be read", [], true],
     ["a Claude that prints, not started by the OmO", ["claude", "-p", "hi"], true],
+    ["a Claude MCP server, not started by the OmO", ["claude", "mcp", "serve"], true],
     ["a shell tool", ["bash", "-c", "ls"], false],
   ])("%s", (_what, argv, expected) => {
     const name = argv[0] === "bash" ? "bash" : "claude";

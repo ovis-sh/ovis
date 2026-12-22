@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { claudeFedByProgram, claudePrints } from "../agents/claude/claude-argv.ts";
+import { claudeFedByProgram, claudePrints, claudeServesMcp } from "../agents/claude/claude-argv.ts";
 import { isClaudeProcess } from "../agents/claude/claude-sessions.ts";
 import { isOmoProcess, type OmoForegroundSession } from "../agents/omo/omo.ts";
 import { isPiProcess, processArgv } from "../agents/pi/pi.ts";
@@ -52,8 +52,8 @@ export const OMO_PANE_LABELS: Readonly<Partial<Record<string, { readonly mustPro
  * Whether a program other than the OmO `holder` may take the keys meant for it, by the command lines of its foreground job
  * as they are now. The holder's record outlives an exec at its PID: a shell, a Claude or another agent's program there is
  * no OmO, nor is one that cannot be read; a program that says nothing either way may be a custom OmO. Beside it a Claude
- * may take them, unless another program feeds it, as OmO does its own, or the OmO started it to print; and so may another
- * agent's program, unless the OmO started it (an MCP server, a tool). Not for Windows, which names no such job.
+ * may take them, unless another program feeds it, as OmO does its own, or the OmO started it to print or as an MCP
+ * server; and so may another agent's program, unless the OmO started it. Not for Windows, which names no such job.
  */
 export function otherReaderBeside(holder: number, foreground: readonly {
   pid: number; name?: string | undefined; argv0?: string | null | undefined; argv?: readonly string[] | null | undefined;
@@ -68,7 +68,7 @@ export function otherReaderBeside(holder: number, foreground: readonly {
     if (entry.pid === holder) {
       return claude || !argv[0] || (!isOmoProcess(argv) && (otherAgentProgram(argv) || POSIX_SHELL_NAME.test(basename(argv[0]))));
     }
-    if (claude) return !claudeFedByProgram(argv) && !(claudePrints(argv) && below(entry.pid));
+    if (claude) return !claudeFedByProgram(argv) && !((claudePrints(argv) || claudeServesMcp(argv)) && below(entry.pid));
     return !isOmoProcess(argv) && otherAgentProgram(argv) && !below(entry.pid);
   });
 }

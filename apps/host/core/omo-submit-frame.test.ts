@@ -189,6 +189,8 @@ describe.skipIf(process.platform !== "linux").each(ways)("a submit frame for an 
   it.each<[string, string[]]>([
     ["a Claude that prints", ["claude", "-p", "hi"]],
     ["a Claude that prints, by the long option,", ["claude", "--model", "opus", "--print", "hi"]],
+    ["a Claude MCP server", ["claude", "mcp", "serve"]],
+    ["a Claude MCP server under node", ["node", "/x/node_modules/@anthropic-ai/claude-code/cli.js", "mcp", "serve"]],
     ["a Codex MCP server", ["codex", "mcp-server"]],
   ])("arrives while %s runs that the OmO started itself", async (_what, argv) => {
     const { app, own, fed } = await shown();
@@ -211,6 +213,7 @@ describe.skipIf(process.platform !== "linux").each(ways)("a submit frame for an 
     ["the OmO execed Codex", async (own, fed) => [await execs(own, "codex"), fed]],
     ["the OmO's own PID now runs a Claude another program feeds", async (own) => [{ ...own, name: "claude", argv: [...FED] }]],
     ["a person's Claude prints beside the OmO", async (own, fed) => [own, fed, await claude(["claude", "-p", "hi"])]],
+    ["a Claude MCP server the OmO did not start runs beside it", async (own, fed) => [own, fed, await claude(["claude", "mcp", "serve"])]],
     ["the OmO is gone and its Claude is left", async (own, fed) => { rmSync(holder(SESSION, own.pid)); return [fed]; }],
     ["the OmO went to another session", async (own, fed) => { rmSync(holder(SESSION, own.pid)); hold(OTHER, own.pid); return [own, fed]; }],
   ];
