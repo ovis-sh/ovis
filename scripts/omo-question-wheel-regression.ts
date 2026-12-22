@@ -10,7 +10,7 @@ import { herdrRpc, paneScrollInfo, workspaceClose, workspaceCreate } from "../ap
 import { omoSessionFolder } from "../apps/host/agents/omo/omo.ts";
 import { KEY_BAR_FULL_ITEMS } from "../apps/web/src/lib/keyBar.ts";
 import { FLING_STOPPED_MS } from "../apps/web/src/lib/touchFling.ts";
-import { gotoFirstLoad, waitForFirstLoad } from "./browser-page.ts";
+import { FIRST_LOAD_TIMEOUT_MS, gotoFirstLoad, waitForFirstLoad } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { unlessGone } from "./response-gone.ts";
 import { shownRows } from "./shown-rows.ts";
@@ -112,7 +112,7 @@ process.stdout.write(Array.from({ length: 400 }, (_, n) => "history " + n + "\\r
       await releaseMetrics.promise;
       await route.continue();
     });
-    const metrics = delayed ? null : page.waitForResponse(response => response.url().includes("/pane/scroll?"));
+    const metrics = delayed ? null : page.waitForResponse(response => response.url().includes("/pane/scroll?"), { timeout: FIRST_LOAD_TIMEOUT_MS });
     await gotoFirstLoad(page, `http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(pane)}`);
     if (!delayed) await metrics;
     const body: { snapshot: SessionSnapshot } = await (await page.request.get(`http://127.0.0.1:${server.port}/api/session`)).json();
