@@ -1163,6 +1163,74 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     }
   });
 
+  it.each(["arrives", "leaves", "arrives and leaves"])("gives an answer to its request when another one, not in its dialog, %s meanwhile", async change => {
+    const { approvals, held, second, ask, send } = launch();
+    const other = () => send({ session_id: original, permission_mode: "default", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "echo other" } });
+    const first = ask(original);
+    await held;
+    let reply: ReturnType<typeof other> | undefined;
+    if (change === "leaves") {
+      reply = other();
+      await second;
+    }
+    const card = approvals.shown(pane, { command });
+    if (card?.command !== command) throw new Error("Missing first approval");
+    const read = await pauseRead(pane);
+    const answer = approvals.answer(pane, { command }, card.id, "allow");
+    await read.started;
+    if (change !== "leaves") {
+      reply = other();
+      await second;
+    }
+    const beside = approvals.held(pane).find(request => request.command === "echo other")!;
+    if (change !== "arrives") approvals.settle(pane, beside.id, null);
+    read.release();
+    expect(await answer).toBe(true);
+    expect(JSON.parse(await first ?? "null")).toMatchObject({ hookSpecificOutput: { decision: { behavior: "allow" } } });
+    // the other request got none of it
+    if (change === "arrives") {
+      expect(approvals.held(pane).map(({ id }) => id)).toEqual([beside.id]);
+      approvals.settle(pane, beside.id, null);
+    }
+    expect(await reply).toBe("{}");
+  });
+
+  it.each(["same words", "clipped"])("gives no decision when a request its dialog may show leaves while the answer is checked (%s)", async screen => {
+    const { approvals, held, second, ask, send } = launch();
+    const older = screen === "clipped" ? send({ session_id: original, hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "echo other" } }) : ask(original);
+    await held;
+    const earlier = approvals.held(pane)[0]!;
+    const newer = ask(original);
+    await second;
+    const dialog = { command: screen === "clipped" ? null : command };
+    const card = approvals.shown(pane, dialog);
+    if (!card || card.id === earlier.id) throw new Error("Missing the newer approval");
+    const read = await pauseRead(pane);
+    const answer = approvals.answer(pane, dialog, card.id, "allow");
+    await read.started;
+    approvals.settle(pane, earlier.id, null);
+    read.release();
+    expect(await answer).toBe(false);
+    expect([await older, await newer]).toEqual(["{}", "{}"]);
+  });
+
+  it.each(["answered twice", "withdrawn"])("gives at most one decision, and none to a request that is gone (%s while its answer is checked)", async state => {
+    const { approvals, held, ask } = launch();
+    const reply = ask(original);
+    await held;
+    const card = approvals.shown(pane, { command });
+    if (!card) throw new Error("Missing approval");
+    const read = await pauseRead(pane);
+    const allow = approvals.answer(pane, { command }, card.id, "allow");
+    await read.started;
+    const deny = state === "answered twice" ? approvals.answer(pane, { command }, card.id, "deny") : approvals.settle(pane, card.id, null) && false;
+    read.release();
+    const given = await Promise.all([allow, deny]);
+    expect(given.filter(Boolean)).toHaveLength(state === "answered twice" ? 1 : 0);
+    const told = JSON.parse(await reply ?? "null") as { hookSpecificOutput?: { decision: { behavior: string } } };
+    expect(told.hookSpecificOutput?.decision.behavior).toBe(given[0] ? "allow" : given[1] ? "deny" : undefined);
+  });
+
   it.each(["branch from a third session", "selected vs displayed branch"])("%s", async scenario => {
     writeFileSync(path(next), JSON.stringify({ type: "user", sessionId: next, forkedFrom: { sessionId: crypto.randomUUID() }, message: { content: "B" } }) + "\n");
     select(next);
