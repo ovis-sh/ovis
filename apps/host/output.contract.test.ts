@@ -550,6 +550,7 @@ describe("herdr's attach-time terminal queries", () => {
     } finally {
       if (previous === undefined) delete process.env["OVIS_HERDR_BIN"];
       else process.env["OVIS_HERDR_BIN"] = previous;
+      await answering.stop();
     }
   }, 30_000);
 });
