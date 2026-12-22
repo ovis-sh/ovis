@@ -183,14 +183,42 @@
       "target": "apps/host/herdr-host/collector.ts",
       "before": "replayFor = statusGeneration;\n        reconcilePending = true;",
       "after": "",
+      "breaks": "atRestAFinishSomebodyCameToIsNotMarked"
+    },
+    {
+      "name": "a-focus-hides-the-work-begun-after-it",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "before?.seen && !isAgentBusy(pane.agent_status) &&",
+      "after": "before?.seen &&",
       "breaks": "atRestTheStatusWasTold"
     },
     {
-      "name": "a-focus-forgets-the-rest-before-new-work",
+      "name": "a-finish-somebody-came-to-is-told-as-any",
       "target": "apps/host/herdr-host/collector.ts",
-      "before": "heard.set(paneId, { ...told, seen: true });",
-      "after": "heard.delete(paneId);",
-      "breaks": "atRestTheStatusWasTold"
+      "before": "...(seen ? { seen } : {})",
+      "after": "",
+      "breaks": "atRestAFinishSomebodyCameToIsNotMarked"
+    },
+    {
+      "name": "herdrs-word-of-a-finish-somebody-came-to-is-a-finish-in-front",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "cameUnheard === parsed.paneId && parsed.status === \"idle\"",
+      "after": "false",
+      "breaks": "atRestAFinishSomebodyCameToIsNotMarked"
+    },
+    {
+      "name": "a-finish-in-front-is-seen-although-its-work-was-heard-again",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "before.status === pane.agent_status)))) cameUnheard = null;",
+      "after": "before.status === pane.agent_status)))) {}",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "a-finish-is-replayed-without-the-work-before-it",
+      "target": "apps/host/herdr-host/collector.ts",
+      "before": "{ before: before.status, agent: before.agent, askedAt",
+      "after": "{ before: pane.agent_status, agent: before.agent, askedAt",
+      "breaks": "atRestAFinishNobodyCameToIsMarked"
     }
   ],
   "formal/hc-connection.tla.ts": [

@@ -5,20 +5,32 @@
  * Imports and drives the production collector directly, with its real 500 ms debounce, 150 ms settle wait and
  * reconcile loop. The model is herdr (two streams, the snapshot call, the panes) and the clock. A pane opens beside the
  * agent's, so the status stream was closed and its successor asked for; the search begins there, with the agent last
- * told as working or as at rest (`unknown`, which is how Codex at rest reads).
+ * told as working or as at rest. Codex at rest always reads `unknown`; Claude reads `done` until its pane comes to the
+ * front, then `idle`, and one that finishes in front reads `idle` at once.
  *
  * Verifies:
  * - `nothingWrongWasTold`: no change is told twice, out of order, under an address the agent left, or as a silent
- *   correction, and a moved pane is never reported ended;
+ *   correction, a moved pane is never reported ended, and a finish is told as seen only when the person was there as the
+ *   snapshot that tells it was read, and had come after it as far as anything read can tell (`seenIsRight`);
  * - `atRestEveryPaneIsHeard`: once nothing is on its way, a live status subscription names exactly the panes there are;
- * - `atRestTheStatusWasTold`: once nothing is on its way, the last status told is the one the agent has, at its address.
+ * - `atRestTheStatusWasTold`: once nothing is on its way, the last status told is the one the agent has, at its address;
+ * - `atRestAFinishSomebodyCameToIsNotMarked`: once nothing is on its way, a finish is not `done` while the person who
+ *   came to it is still there;
+ * - `atRestAFinishNobodyCameToIsMarked`: once nothing is on its way, a finish nobody came to since is `done`, also in a
+ *   pane that was in front all along (`apps/host/panes/completion.ts` says why), unless they came in the gap it ended in,
+ *   with nothing read that shows which was first.
  *
- * Bounds: 2 panes; `CHANGES` of these in any order: a status change (2 at most), the pane's move, its coming to the front.
+ * Bounds: 2 panes; `CHANGES` of these in any order: a status change (2 at most), the pane's move, the person coming to
+ * it. Once they came, they can leave as well.
  * A snapshot answers with any roster herdr held between the question and the answer.
  * Assumes: what herdr sent before a question was asked, or before a settle wait began, is read before that answer or
- * that wait's end; a timer never ends before an earlier one that is no longer; a focus sends no status event.
+ * that wait's end; a timer never ends before an earlier one that is no longer. So a person's leaving is always read in
+ * time here; `apps/host/core/status.test.ts` has the one read late, which herdr's own answer (`focused`) tells.
+ * What `status.ts` makes of the collector's words (`done` or not) is written out here, as `CompletionTracker` and
+ * `onFocus` do it; `apps/host/core/status.test.ts` runs the real ones.
  * Left out: the start, a lost stream (`events_lost`), a snapshot that fails, a herdr that is replaced, exits, closes and
- * reused pane IDs (`verify-status-collector` covers opens, closes and lost streams), the 60 s backstop, `done`.
+ * reused pane IDs (`verify-status-collector` covers opens, closes and lost streams), the 60 s backstop; and a focus read
+ * before the event of a finish herdr sent earlier, both within one of its 100 ms ticks: that finish is told as any is.
  *
  * Traceability: `apps/host/herdr-host/collector.ts`
  */
@@ -26,7 +38,8 @@ import { startStatusCollector, type CollectorHerdr } from "../apps/host/herdr-ho
 import { HerdrLifetime } from "../apps/host/herdr-host/herdr-lifetime.ts";
 import type { HerdrPane } from "../packages/protocol/protocol.ts";
 
-type Status = "working" | "unknown";
+type Status = "working" | "unknown" | "done" | "idle";
+type Start = "codex working" | "codex unknown" | "claude working" | "claude done";
 type Frame = Record<string, unknown>;
 interface Stream {
   readonly ids: readonly string[];
@@ -40,40 +53,72 @@ interface Wait { lifecycle: number; status: number }
 const CHANGES = 2;
 const SETTLE_MS = 150;
 
-const agent: { pane: "p1" | "p2"; status: Status; turn: number } = { pane: "p1", status: "working", turn: 0 };
+const agent: { kind: "codex" | "claude"; pane: "p1" | "p2"; status: Status; turn: number } = { kind: "codex", pane: "p1", status: "working", turn: 0 };
+/** whether the person is at the agent's pane, whether they came since its turn ended (or that was read after its end was told), and whether they are there since */
 let focused = false;
+let visited = false;
+let came = false;
+/** they were there as its turn ended */
+let endedInFront = false;
+/** what Ovis read of it: that they came, and that the agent was at work with them there. Without the latter, what was first in a gap is anybody's guess */
+let comingRead = false;
+let atWorkInFront = false;
+/** the focus was read before the events of an earlier finish */
+let overtaken = false;
 let changes = 0;
 
 let lifecycle: Stream | null = null;
 let status: (Stream & { readonly after: Wait }) | null = null;
+interface Seen { readonly focused: boolean; readonly visited: boolean; readonly came: boolean; readonly working: boolean }
+interface Roster extends Seen { panes: HerdrPane[] }
 /** `rosters`: what herdr held at any time since it was asked; the answer is one of them */
-let asked: { readonly answer: (roster: { panes: HerdrPane[] }) => void; readonly after: Wait; readonly rosters: { panes: HerdrPane[] }[] } | null = null;
+let asked: { readonly answer: (roster: Roster) => void; readonly after: Wait; readonly rosters: Roster[] } | null = null;
+let answered: Seen = { focused: false, visited: false, came: false, working: false };
+/** whether the pane is listened to and a snapshot asked for since was answered: no change of it is unread then but in an event */
+let current = false;
 const timers: { readonly ms: number; readonly after: Wait; readonly run: () => void }[] = [];
+let askedLive = false;
 let caughtUp = false;
 let booted = false;
 
 /** what the person was told last of the agent, and under which pane */
 let told: { pane: string; status: string; turn: number } = { pane: "p1", status: "working", turn: 0 };
+/** `done` as status.ts shows it: herdr's own, or a rest after work that it takes for a finish */
+let marked: "herdr" | "ovis" | null = null;
 let wrong: string | null = null;
 
-const roster = (): { panes: HerdrPane[] } => ({
+const busy = (status: string): boolean => status === "working";
+const roster = (): Roster => ({
   panes: [
-    { pane_id: agent.pane, agent_status: agent.status, agent: `turn ${String(agent.turn)}` },
-    { pane_id: "p3", agent_status: "idle", agent: null },
+    { pane_id: agent.pane, agent_status: agent.status, agent: `turn ${String(agent.turn)}`, focused },
+    { pane_id: "p3", agent_status: "idle", agent: null, focused: false },
   ] as unknown as HerdrPane[],
+  focused,
+  visited,
+  came,
+  working: busy(agent.status),
 });
+const seenIsRight = (): boolean => answered.focused && (answered.came || !atWorkInFront);
 const turnOf = (name: string | null | undefined): number => Number((name ?? "turn 0").slice(5));
 const sentSoFar = (): Wait => ({ lifecycle: lifecycle?.frames.length ?? 0, status: status?.frames.length ?? 0 });
 const over = (wait: Wait): boolean => wait.lifecycle === 0 && wait.status === 0;
 
 const collector = startStatusCollector(
   {
-    onStatus: (paneId, next, name) => {
+    onStatus: (paneId, next, name, replay) => {
       const turn = turnOf(name);
-      if (!booted) { told = { pane: paneId, status: next, turn }; return; }
-      if (paneId !== told.pane) wrong ??= `told ${paneId} of the agent in ${told.pane}`;
-      if (turn <= told.turn) wrong ??= `turn ${String(turn)} told after turn ${String(told.turn)}`;
+      const finish = busy(replay?.before ?? told.status) && !busy(next);
+      if (booted) {
+        if (paneId !== told.pane) wrong ??= `told ${paneId} of the agent in ${told.pane}`;
+        // herdr says `idle` of the same turn once the person came to its finish
+        if (turn < told.turn || (turn === told.turn && next !== "idle")) wrong ??= `turn ${String(turn)} told after turn ${String(told.turn)}`;
+        if (replay?.seen && !(finish ? seenIsRight() : answered.visited)) wrong ??= "a finish was told as seen, but nobody had come to it and stayed";
+      }
       told = { pane: paneId, status: next, turn };
+      if (busy(next)) marked = null;
+      else if (next === "done") marked = "herdr";
+      else if (finish) marked = replay?.seen ? null : "ovis";
+      else if (marked === "herdr" || replay?.seen) marked = null;
     },
     onBaseline: () => {},
     onResync: () => { wrong ??= "a change was corrected without telling it, though no connection was lost"; },
@@ -82,7 +127,7 @@ const collector = startStatusCollector(
       if (from !== told.pane) wrong ??= `${from} moved, but the agent was in ${told.pane}`;
       told = { pane: to, status: next === "working" ? next : told.status, turn: told.turn };
     },
-    onFocus: () => {},
+    onFocus: (paneId) => { if (paneId === told.pane && marked === "ovis") marked = null; },
     onStructureChange: () => {},
     herdrLive: { boundary: new HerdrLifetime(() => "herdr", () => "epoch"), identity: () => "herdr", onChange: () => {} },
   },
@@ -97,12 +142,14 @@ const collector = startStatusCollector(
       return { close: () => {
         if (status !== stream) return;
         status = null;
+        current = askedLive = false;
         if (asked !== null) asked.after.status = 0;
         for (const timer of timers) timer.after.status = 0;
       } };
     },
     snapshot: () => {
       if (!booted) return Promise.resolve({ panes: roster().panes.slice(0, caughtUp ? 2 : 1) });
+      askedLive = status?.live === true;
       return new Promise((answer) => { asked = { answer, after: sentSoFar(), rosters: [roster()] }; });
     },
     clock: {
@@ -119,12 +166,14 @@ const collector = startStatusCollector(
 );
 
 const gapOpens = Promise.withResolvers<void>();
-/** p3 opens beside the agent's pane, last told as `as`: the status stream is closed for it and its successor asked for. The rest begins there. */
-export const anotherPaneOpens = async (as: Status): Promise<void> => {
+/** p3 opens beside the agent's pane, last told as `as` says: the status stream is closed for it and its successor asked for. The rest begins there. */
+export const anotherPaneOpens = async (as: Start): Promise<void> => {
   if (booted) return;
   await collector.ready;
-  agent.status = as;
-  if (as !== told.status) sendStatus();
+  const [kind, last] = as.split(" ") as ["codex" | "claude", Status];
+  agent.kind = kind;
+  agent.status = last;
+  if (last !== told.status) sendStatus();
   while (status!.frames.length > 0) status!.handlers.onEvent(status!.frames.shift() as never);
   caughtUp = true;
   lifecycle!.handlers.onEvent({ event: "pane_created", data: { type: "pane_created", pane: { pane_id: "p3", agent_status: "idle" } } });
@@ -146,7 +195,9 @@ const sendStatus = (): void => {
 export const agentTurns = (): void => {
   happens(agent.turn < 2, () => {
     agent.turn += 1;
-    agent.status = agent.status === "working" ? "unknown" : "working";
+    agent.status = !busy(agent.status) ? "working" : agent.kind === "codex" ? "unknown" : focused ? "idle" : "done";
+    visited = came = overtaken = false;
+    endedInFront = focused && !busy(agent.status);
     sendStatus();
   });
 };
@@ -158,18 +209,41 @@ export const paneMoves = (): void => {
   });
 };
 
-/** herdr sends no status event with it: Codex at rest reads `unknown`, in front or not (measured, herdr 0.9.5) */
-export const paneComesToTheFront = (): void => {
+/** herdr reads a `done` that was come to as `idle`, and says so in an event; Codex at rest reads `unknown` either way (measured, herdr 0.9.5) */
+export const personComes = (): void => {
   happens(!focused, () => {
-    focused = true;
+    focused = visited = true;
+    came = !busy(agent.status);
+    atWorkInFront = false;
+    if (agent.status === "done") { agent.status = "idle"; sendStatus(); }
     lifecycle!.frames.push({ event: "pane_focused", data: { type: "pane_focused", pane_id: agent.pane } });
   });
+};
+
+/** To another pane, which is brought to the front instead. */
+export const personLeaves = (): void => {
+  if (!focused) return;
+  focused = came = false;
+  asked?.rosters.push(roster());
+  lifecycle!.frames.push({ event: "pane_focused", data: { type: "pane_focused", pane_id: "p3" } });
 };
 
 export const frameArrives = (on: "lifecycle" | "status"): void => {
   const stream = on === "lifecycle" ? lifecycle : status;
   const frame = stream?.frames.shift();
   if (!stream || !frame) return;
+  const data = frame["data"] as { pane_id?: string; agent_status?: string };
+  if (frame["event"] === "pane_focused") {
+    comingRead = data.pane_id !== "p3";
+    if (comingRead && told.turn === agent.turn && !busy(told.status)) visited = true;
+    if (comingRead && current && answered.working && status!.ids.includes(agent.pane) && busy(told.status)) atWorkInFront = true;
+    // the `idle` that the coming itself makes of a `done` is no earlier event
+    if (came && status !== null && status.frames.some((unread) => {
+      const { agent: name, agent_status } = unread["data"] as { agent: string; agent_status: string };
+      return turnOf(name) > told.turn && agent_status !== "idle";
+    })) overtaken = true;
+  }
+  if (on === "status" && comingRead && data.agent_status === "working") atWorkInFront = true;
   for (const wait of [status?.after, asked?.after, ...timers.map((timer) => timer.after)]) if (wait && wait[on] > 0) wait[on] -= 1;
   stream.handlers.onEvent(frame as never);
 };
@@ -191,6 +265,9 @@ export const snapshotArrives = (as: 0 | 1 | 2 | 3): void => {
   if (asked === null || read === undefined || !over(asked.after)) return;
   const { answer } = asked;
   asked = null;
+  answered = { focused: read.focused, visited: read.visited, came: read.came, working: read.working };
+  if (askedLive) current = true;
+  if (read.focused && read.working) atWorkInFront = true;
   answer(read);
 };
 
@@ -207,4 +284,6 @@ const atRest = (): boolean => booted && timers.length === 0 && asked === null &&
 
 export const nothingWrongWasTold = (): boolean => wrong === null;
 export const atRestEveryPaneIsHeard = (): boolean => !atRest() || (status !== null && status.ids.includes(agent.pane) && status.ids.length === 2);
-export const atRestTheStatusWasTold = (): boolean => !atRest() || (told.status === agent.status && told.pane === agent.pane);
+export const atRestTheStatusWasTold = (): boolean => !atRest() || (busy(told.status) === busy(agent.status) && told.pane === agent.pane);
+export const atRestAFinishSomebodyCameToIsNotMarked = (): boolean => !atRest() || !came || overtaken || marked === null;
+export const atRestAFinishNobodyCameToIsMarked = (): boolean => !atRest() || busy(agent.status) || agent.turn === 0 || visited || (endedInFront && !atWorkInFront) || marked !== null;
