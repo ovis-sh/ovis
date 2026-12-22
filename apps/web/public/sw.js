@@ -537,10 +537,16 @@ async function withPendingPush(serverId, change) {
   }
 }
 
+/** Newest first. The PC may have taken a kept one and its answer been lost, so either can be the one it knows. */
+const replacedBy = (endpoint, earlier) => (endpoint ? [endpoint, ...earlier] : []);
+
 function keepPendingPush(serverId, subscription, oldEndpoint) {
   return withPendingPush(serverId, (held, store) => {
-    const old = held && held.subscription.endpoint === oldEndpoint ? held.old_endpoint : oldEndpoint;
-    const row = { server_id: serverId, subscription, old_endpoint: old };
+    const again = held && held.subscription.endpoint === oldEndpoint;
+    const row = {
+      server_id: serverId, subscription, old_endpoint: again ? held.old_endpoint : oldEndpoint,
+      ...(serverId === OWN_PC ? { replaces: replacedBy(oldEndpoint, again ? held.replaces : []) } : {}),
+    };
     store.put(row);
     return row;
   });
@@ -556,19 +562,24 @@ const NOT_TAKEN = "the PC did not take the new push subscription";
 
 /** Whether nothing is left to tell. Only the PC takes (204) or refuses (4xx) it: with no answer, or one from what stands before the PC, it is tried again. */
 async function handOver(row) {
-  const live = await self.registration.pushManager.getSubscription();
-  // alerts were turned off, or the browser replaced it again, since it was kept
-  if (live && live.endpoint === row.subscription.endpoint) {
+  // each is told apart, as the PC takes one at a time; one it does not know changes nothing
+  for (const replaces of row.replaces.length > 0 ? row.replaces : [undefined]) {
+    const live = await self.registration.pushManager.getSubscription();
+    // alerts were turned off, or the browser replaced it again, since it was kept
+    if (!live || live.endpoint !== row.subscription.endpoint) break;
     let status = 0;
     try {
       status = (await fetch("/api/push/subscribe", {
         method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ subscription: row.subscription, ...(row.old_endpoint ? { replaces: row.old_endpoint } : {}) }),
+        body: JSON.stringify({ subscription: row.subscription, ...(replaces ? { replaces } : {}) }),
       })).status;
     } catch {
     }
     if (status !== 204 && (status < 400 || status >= 500)) return false;
-    if (status !== 204) console.warn(`${NOT_TAKEN}: ${status}`);
+    if (status !== 204) {
+      console.warn(`${NOT_TAKEN}: ${status}`);
+      break;
+    }
   }
   await withPendingPush(OWN_PC, (held, store) => { if (held && held.subscription.endpoint === row.subscription.endpoint) store.delete(OWN_PC); }).catch(() => undefined);
   return true;
@@ -615,10 +626,11 @@ self.addEventListener("pushsubscriptionchange", (event) => {
         fresh = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       }
       const old = previous ? previous.endpoint : null;
-      const row = await keepPendingPush(OWN_PC, fresh.toJSON(), old).catch(() => ({ subscription: fresh.toJSON(), old_endpoint: old }));
+      const row = await keepPendingPush(OWN_PC, fresh.toJSON(), old).catch(() => ({ subscription: fresh.toJSON(), replaces: replacedBy(old, []) }));
+      if (await handOver(row)) return;
       await self.registration.sync?.register(HAND_OVER_SYNC).catch(() => undefined);
-      for (const wait of [0, ...HAND_OVER_AGAIN_MS]) {
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      for (const wait of HAND_OVER_AGAIN_MS) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
         if (await handOver(row)) return;
       }
       throw new Error(NOT_TAKEN);

@@ -141,6 +141,7 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
   // could not be ended is tried again when the page is back in view.
   useEffect(() => {
     if (locked !== false || alertsOn) return;
+    resetPushHealth();
     const retry = () => {
       if (alertsOnRef.current) return;
       setPushOn(false);
@@ -178,6 +179,8 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
           const stands = await pushStillStands();
           if (cancelled) return;
           setPushOn(stands);
+          // two tries can share one registration, and fail with it
+          clearTimeout(again);
           if (pcAway(error)) again = setTimeout(register, REGISTER_AGAIN_MS);
         })
         .finally(() => {

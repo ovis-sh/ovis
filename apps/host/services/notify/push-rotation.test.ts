@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runInThisContext } from "node:vm";
 
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
+import { fakeIndexedDB } from "../../../web/src/lib/indexedDB.fake.ts";
 import { startFakePushService, type FakePushService } from "./push.fake.ts";
 import type { PushService, PushSubscriptionRecord } from "./push-payload.ts";
 import { handlePushRequest } from "./push-requests.ts";
@@ -40,21 +41,21 @@ const stored = (): PushSubscriptionRecord[] => JSON.parse(readFileSync(join(stat
 const inBrowser = (subscription: { endpoint: string; keys: unknown }) => ({ endpoint: subscription.endpoint, options: { applicationServerKey: null }, toJSON: () => subscription });
 
 /** `live`: what the browser holds as the worker asks (the new subscription unless told otherwise) */
-async function rotate(next: { endpoint: string; keys: unknown }, { answer, live, ...by }: { device?: string | null | undefined; answer?: (path: string) => Response | null; live?: () => { endpoint: string } | null } = {}): Promise<unknown> {
+async function rotate(next: { endpoint: string; keys: unknown }, { answer, live, synced, from = fake.subscription, ...by }: { device?: string | null | undefined; answer?: (path: string, request: Request) => Response | null | Promise<Response | null>; live?: () => { endpoint: string } | null; synced?: () => void; from?: { endpoint: string; keys: unknown } } = {}): Promise<unknown> {
   const device = "device" in by ? by.device : "phone";
   const pc = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
     const { pathname } = new URL(request.url);
-    return answer?.(pathname) ?? (await handlePushRequest(request, pathname, push, device, [NEW_KEY])) ?? new Response(null, { status: 404 });
+    return (await answer?.(pathname, request.clone())) ?? (await handlePushRequest(request, pathname, push, device, [NEW_KEY])) ?? new Response(null, { status: 404 });
   } });
   const listeners = new Map<string, (event: unknown) => void>();
   const self = {
-    registration: { scope: pc.url.href, pushManager: { getSubscription: async () => live ? live() : next } },
+    registration: { scope: pc.url.href, ...(synced ? { sync: { register: async () => { synced(); } } } : {}), pushManager: { getSubscription: async () => live ? live() : next } },
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
   };
   startWorker(self, (path, init) => fetch(new URL(path, pc.url), init), (run) => { setImmediate(run); });
   let work: Promise<unknown> = Promise.resolve();
   listeners.get("pushsubscriptionchange")!({
-    oldSubscription: inBrowser(fake.subscription), newSubscription: inBrowser(next), waitUntil: (done: Promise<unknown>) => { work = done; },
+    oldSubscription: inBrowser(from), newSubscription: inBrowser(next), waitUntil: (done: Promise<unknown>) => { work = done; },
   });
   try {
     return await work.then(() => null, (error: unknown) => error);
@@ -84,6 +85,36 @@ it("reaches a PC that was off as the browser replaced the subscription, once it 
   let asked = 0;
   expect(await rotate(replacement(), { answer: () => ++asked < 3 ? new Response(null, { status: 502 }) : null })).toBeNull();
   expect(stored()).toEqual([{ ...replacement(), alerts: CHOSEN, device_id: "phone", browser_keys: [OLD_KEY, NEW_KEY] }]);
+});
+
+it.each([
+  ["took the first but its answer was lost", true],
+  ["never heard of the first", false],
+])("keeps the alert choices when the browser replaces the subscription twice and the PC %s", async (_, took) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDB().factory });
+  try {
+    const second = { ...replacement(), endpoint: `${fake.subscription.endpoint}-second` };
+    expect(await rotate(replacement(), { answer: async (path, request) => {
+      if (took) await handlePushRequest(request, path, push, "phone", [NEW_KEY]);
+      return new Response(null, { status: 502 });
+    } })).toBeInstanceOf(Error);
+    expect(await rotate(second, { from: replacement() })).toBeNull();
+    expect(stored()).toEqual([{ ...second, alerts: CHOSEN, device_id: "phone", browser_keys: [OLD_KEY, NEW_KEY] }]);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "indexedDB", before);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+  }
+});
+
+it("is told once to a PC that answers, and left to Background Sync only after a first try that failed", async () => {
+  const seen: string[] = [];
+  const synced = () => { seen.push("sync"); };
+  expect(await rotate(replacement(), { synced, answer: () => { seen.push("post"); return null; } })).toBeNull();
+  expect(seen).toEqual(["post"]);
+  seen.length = 0;
+  expect(await rotate(replacement(), { synced, answer: () => { seen.push("post"); return new Response(null, { status: 502 }); } })).toBeInstanceOf(Error);
+  expect(seen).toEqual(["post", "sync", "post", "post", "post"]);
 });
 
 it("is not told to the PC once alerts were turned off meanwhile", async () => {
