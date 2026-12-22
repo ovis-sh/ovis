@@ -10,6 +10,7 @@ import * as served from "../runtime/capabilities.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
 import { createSubmitText, freeClaudeBox, InputDraftError, WithheldEnterError } from "./composer.ts";
 import { attachedQueue } from "./pending.fake.ts";
+import recordedPastes from "../fixtures/claude-paste-rows.json";
 
 /**
  * A Chat send to a Claude Code pane whose terminal shows a dialog no reader makes out, in its input box's place: herdr
@@ -548,6 +549,33 @@ it.skipIf(!linux).each(["matching", "wrong-lines", "extra-words"] as const)(
     expect(typed().map(call => call.method)).toEqual(mode === "matching" ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
   },
 );
+
+const longPaste = (scrolled: boolean) => recordedPastes.find(paste => paste.scrolled === scrolled)!;
+const pasteBox = (width: number, rows: readonly string[]) => ["─".repeat(width), ...rows, "─".repeat(width)].join("\n");
+
+it.skipIf(!linux).each([
+  ["whole", false, false], ["whole, then edited", false, true], ["scrolled", true, false], ["scrolled, then edited", true, true],
+] as const)("presses Enter on a long paste Claude shows %s only when it is that paste (#6966)", async (_, scrolled, edited) => {
+  const { width, sent, rows } = longPaste(scrolled);
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = pasteBox(width, ["❯ "]);
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = pasteBox(width, edited ? [...rows.slice(0, -1), `${rows.at(-1)}x`] : rows);
+  };
+  const send = submit()("w:p1", sent, sent, Date.now());
+  if (edited) await expect(send).rejects.toMatchObject({ code: "submit_partial" });
+  else await send;
+  expect(typed().map(call => call.method)).toEqual(edited ? ["pane.send_text"] : ["pane.send_text", "pane.send_keys"]);
+});
+
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s leaves a scrolled paste to Terminal, as its first rows are not on screen (#6966)", async action => {
+  const { width, sent, rows } = longPaste(true);
+  const again = await withheldPaste(sent, "❯ hello extra");
+  screen = pasteBox(width, rows);
+  await expect(submit()("w:p1", sent, sent, Date.now(), false, undefined, again(action))).rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
+});
 
 it.skipIf(!linux).each(["wrapped", "edited"] as const)(
   "allows display wrapping on Send anyway while refusing edits (%s)", async mode => {
