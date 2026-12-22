@@ -431,7 +431,7 @@ export async function claudeBoxReads(paneId: string, reads: string[] = []): Prom
   const boxRows = claudeBoxRows(live);
   if (!viewportShowsLive(scrollBefore, scrollAfter, colors, before, live, boxRows)
     && !(scrollBefore === null && scrollAfter === null && capabilities().attach === "hc"
-      && before === live && hcWrappedAboveClaudeBox(colors, live, boxRows))) return [live, null];
+      && samePlainBottom(before, live, boxRows) && hcWrappedAboveClaudeBox(colors, live, boxRows))) return [live, null];
   const colorsAfter = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
   return [live, sameAnsiBottom(colorsAfter, colors, boxRows) ? colors : null];
 }

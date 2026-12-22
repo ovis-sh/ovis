@@ -540,7 +540,8 @@ export function viewportShowsLive(scrollBefore: { offset_from_bottom: number } |
  */
 function uncounted(rows: readonly string[], from: number): string {
   const shown = rows.slice(-from);
-  const bottom = shown.findLastIndex((row) => isRule(Bun.stripANSI(row)));
+  let bottom = shown.length - 1;
+  while (bottom >= 0 && !isRule(Bun.stripANSI(shown[bottom]!))) bottom--;
   return shown.map((row, index) => bottom >= 0 && index > bottom ? row.replace(/(\u001b\[[\d;:]*m)|\d+/g, (_, color?: string) => color ?? "0") : row).join("\n");
 }
 
