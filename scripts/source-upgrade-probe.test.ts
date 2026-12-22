@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bunFloor } from "../packages/protocol/bun-requirement.ts";
 import { HC_UPDATE_FIRST, HC_UPDATE_REQUIRED, MIN_HC_VERSION } from "../packages/protocol/hc-version.ts";
-import { bunAsset, BUNS, bunSum, download, exitCode, FIRST_FLOOR, NoAnswer, refusalsDue, run, TimedOut, unanswered, verdictOf } from "./source-upgrade-probe.ts";
+import { bunAsset, BUNS, bunSum, download, exitCode, FIRST_FLOOR, NoAnswer, npmUnreachable, refusalsDue, run, TimedOut, unanswered, verdictOf } from "./source-upgrade-probe.ts";
 
 const sentence = "Ovis 0.5.19 needs Bun 1.5 or newer; this PC has 1.4.2. Run `bun upgrade` on the PC, then press Update and restart.";
 const ran = "/home/u/.bun/bin/bun --bun run failed: $ bun scripts/typecheck.ts\n";
@@ -112,7 +112,23 @@ describe("GitHub or npm not answering", () => {
       expect(unanswered(`/home/u/.bun/bin/bun install --frozen-lockfile failed: ${said}`)).toBe(true);
     }
     for (const said of ["error: GET https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz - 404", "error: lockfile had changes, but lockfile is frozen", "error: Integrity check failed for tarball: left-pad",
-      "error: postinstall script from \"x\" exited with 1"]) expect(unanswered(said)).toBe(false);
+      "error: postinstall script from \"x\" exited with 1", "error: InvalidURL downloading tarball left-pad@1.3.0", "Usage: bun install [flags]"]) {
+      expect(unanswered(said)).toBe(false);
+      // nor is a failure of its own among others
+      expect(unanswered(`error: ConnectionRefused downloading tarball ms@2.0.0\n${said}\nerror: ConnectionRefused downloading tarball which@2.0.2`)).toBe(said.startsWith("Usage"));
+    }
+  });
+
+  it("is read from the server's log for the update's own install alone, and with no step seen", () => {
+    const refused = "error: ConnectionRefused downloading tarball which@2.0.2";
+    const install = "Update failed: /home/u/.bun/bin/bun install --frozen-lockfile failed: ";
+    for (const log of [`${install}${refused}\n`, `Ovis listening on http://127.0.0.1:7317\n${install}${refused}\n${install}${refused}\n`,
+      // an updater keeps the last 8000 characters of what the install said
+      `${install}@9.0.0\n${refused}\n{"event":"herdr.rpc.failed"}\n`]) expect(npmUnreachable(log)).toBe(true);
+    for (const log of ["", `${refused}\n`, `${install}error: lockfile had changes, but lockfile is frozen\n`,
+      // another step that fetches something, and a failure before one: the update's own to answer for
+      `Update failed: /home/u/.bun/bin/bun run build failed: ${refused}\n`, `Update failed: /home/u/.bun/bin/bun --bun run failed: $ bun scripts/typecheck.ts\n${refused}\n`,
+      `Update failed: git fetch --quiet failed: 128\n${install}${refused}\n`]) expect(npmUnreachable(log)).toBe(false);
   });
 });
 

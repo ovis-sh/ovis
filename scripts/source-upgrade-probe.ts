@@ -11,7 +11,7 @@
  * it says one of:
  *
  *   INSTALLED  the old updater switched to the candidate, and the candidate's server and page answer
- *   TOLD       the candidate does not run on this PC, and the app says so in its one sentence and serves the old version on
+ *   TOLD       the candidate does not run on this PC: the app says so in its one sentence, and the old version still serves
  *   NO ANSWER  GitHub or npm did not answer in time: nothing is known about the update, so run it again
  *   NOT RUN    the probe itself could not run
  *   FAILED     anything else, with the text the app shows
@@ -111,8 +111,23 @@ export function verdictOf(error: string, due: readonly string[] | null): "TOLD" 
   return before === "" || /^\S+ --bun run failed: \$ bun scripts\/typecheck\.ts\s+$/.test(before) ? "TOLD" : "FAILED";
 }
 
-/** Whether `bun install` says it could not reach the registry, or that the registry is out of order. */
-export const unanswered = (output: string): boolean => /^\s*(?:\S.*: )?error: (?:\w+ downloading |GET \S+ - (?:5\d\d|429)\b)/m.test(output);
+/**
+ * Whether a `bun install` failed only because the registry could not be reached or is out of order. Any other error in
+ * its output is a failure of its own, and one word alone does not tell: `error: InvalidURL downloading tarball` is one.
+ */
+export function unanswered(output: string): boolean {
+  const errors = [...output.matchAll(/^(?:.*?: )?error: (.*)$/gm)].map((line) => line[1]!);
+  return errors.length > 0 && errors.every((error) => /^(?:Connection\w+|\w*Timeout|TimedOut|DNSResolveFailed|FailedToOpenSocket|\w+Unreachable) downloading |^GET \S+ - (?:5\d\d|429)$/.test(error));
+}
+
+/**
+ * Whether an update ended because npm did not answer, by the server's log since it began. Every updater logs the command
+ * that failed, with its output, before the app shows the failure; the step in the update's status may be over between two looks at it.
+ */
+export function npmUnreachable(log: string): boolean {
+  const failure = log.split(/^Update failed: /m)[1] ?? "";
+  return /^\S+ install --frozen-lockfile failed: /.test(failure) && unanswered(failure);
+}
 
 export function bunAsset(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string {
   if ((platform !== "linux" && platform !== "darwin") || (arch !== "x64" && arch !== "arm64")) throw new Error(`The probe runs on Linux and macOS, not ${platform} ${arch}`);
@@ -145,9 +160,13 @@ export async function run(argv: string[], { cwd = root, env = process.env, secon
 }
 const git = (...args: string[]) => run(["git", ...args]);
 
-/** `run` for a command that fetches packages: npm or crates.io not answering is not its failure. */
-async function fetching(argv: string[], options: { cwd: string; env?: Record<string, string> }): Promise<void> {
-  try { await run(argv, { ...options, seconds: PACKAGES_S }); }
+/**
+ * `run` for a command that fetches packages: npm or crates.io not answering is not its failure. One that fails runs once
+ * more, since a transfer that broke may read as anything (Bun 1.4.0: `Fail extracting tarball`).
+ */
+async function fetching(argv: string[], options: { cwd: string; env: Record<string, string | undefined> }): Promise<void> {
+  const attempt = () => run(argv, { ...options, seconds: PACKAGES_S });
+  try { await attempt().catch((error: unknown) => { if (error instanceof TimedOut) throw error; return attempt(); }); }
   catch (error) { throw error instanceof TimedOut || unanswered((error as Error).message) ? new NoAnswer((error as Error).message) : error; }
 }
 
@@ -215,11 +234,11 @@ async function buildLauncher(upstream: string, tag: string, into: string): Promi
   mkdirSync(into);
   await git("--git-dir", upstream, "archive", "--output", join(into, "source.tar"), tag, "crates/ovis-launcher");
   await run(["tar", "-xf", "source.tar"], { cwd: into });
-  await fetching(["cargo", "build", "--locked", "--quiet", "--target-dir", join(into, "target")], { cwd: join(into, "crates", "ovis-launcher") });
+  await fetching(["cargo", "build", "--locked", "--quiet", "--target-dir", join(into, "target")], { cwd: join(into, "crates", "ovis-launcher"), env: { ...process.env, CARGO_HOME: join(into, "cargo") } });
   return join(into, "target", "debug", "ovis-launcher");
 }
 
-interface Plan { work: string; upstream: string; from: string; candidate: { version: string; revision: string; manifest: string }; hc: { bin: string; version: string } | null; launcher: string | null }
+interface Plan { work: string; upstream: string; from: string; old: string; candidate: { version: string; revision: string; manifest: string }; hc: { bin: string; version: string } | null; launcher: string | null }
 
 async function probe(bunVersion: string, plan: Plan): Promise<{ verdict: Verdict; said: string }> {
   const { upstream, candidate, from } = plan;
@@ -294,14 +313,21 @@ async function probe(bunVersion: string, plan: Plan): Promise<{ verdict: Verdict
     const ended = await until("the install ends", 600, server, async () => {
       const now = await status();
       if (now?.step && now.step !== step) { say(`  ${((Date.now() - since) / 1000).toFixed(0)} s: ${step = now.step}`); fetchingSince = Date.now(); }
-      if (step === "dependencies" && now?.phase !== "error" && Date.now() - fetchingSince > within(PACKAGES_S)) throw new NoAnswer(`the update's dependencies were not there after ${PACKAGES_S} s`);
+      if (step === "dependencies" && now?.phase !== "error" && Date.now() - fetchingSince > within(PACKAGES_S)) {
+        const late = `the update's bun install was not done after ${Math.round((Date.now() - fetchingSince) / 1000)} s`;
+        throw await npmAnswers() ? new Error(`${late}, and npm answers`) : new NoAnswer(late);
+      }
       if (now?.phase === "error" && now.error) return now;
       return now?.current_revision === candidate.revision && now.phase === "idle" ? now : null;
     });
     if (ended.phase === "error") {
-      // from 0.5.19 on the app shows a sentence of Ovis's own for this step, and what `bun install` said is in the log
-      if (step === "dependencies" && unanswered(`${ended.error}\n${readFileSync(log, "utf8").slice(logged)}`)) throw new NoAnswer(ended.error!);
+      const failure = readFileSync(log, "utf8").slice(logged);
+      if (npmUnreachable(failure)) throw new NoAnswer(failure.trim());
       const verdict = verdictOf(ended.error!, due);
+      if (verdict === "TOLD") {
+        const [health, now] = await Promise.all([get("/api/health?scope=bridge"), status()]);
+        if (health?.status !== 200 || now?.current_revision !== plan.old) return { verdict: "FAILED", said: `v${from} does not serve any more: /api/health answers ${health?.status}, and ${now?.current_revision} runs. The app says: ${ended.error}` };
+      }
       return { verdict, said: verdict === "FAILED" && due !== null ? `the app shows\n${ended.error}\nin place of\n${due[0]}` : ended.error! };
     }
     if (due !== null) return { verdict: "FAILED", said: `installed, where the app must say: ${due[0]}` };
@@ -324,6 +350,8 @@ async function probe(bunVersion: string, plan: Plan): Promise<{ verdict: Verdict
     if (core !== null) await stopTestCores(core.bin, [{ env: core.env, pids }]);
   }
 }
+
+const npmAnswers = (): Promise<boolean> => fetch("https://registry.npmjs.org/-/ping", { signal: AbortSignal.timeout(10_000) }).then((response) => response.ok, () => false);
 
 const notRun = (error: unknown): Verdict => (error instanceof NoAnswer ? "NO ANSWER" : "NOT RUN");
 /** npm not answering is a line for every package */
@@ -357,7 +385,7 @@ async function main(argv: string[]): Promise<number> {
     const launcher = values.launcher ? await buildLauncher(upstream, `v${from}`, join(work, "launcher")) : null;
     // each to its end: one that cannot run leaves no server of another's behind
     const results = await Promise.all(buns.map(async (bun) => {
-      try { return { bun, ...await probe(bun, { work, upstream, from, candidate: { version, revision, manifest }, hc, launcher }) }; }
+      try { return { bun, ...await probe(bun, { work, upstream, from, old, candidate: { version, revision, manifest }, hc, launcher }) }; }
       catch (error) { return { bun, verdict: notRun(error), said: firstLines(error) }; }
     }));
     for (const { bun, verdict, said } of results) console.log(`${verdict}  Bun ${bun}: ${said}`);
