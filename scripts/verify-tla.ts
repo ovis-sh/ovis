@@ -76,7 +76,9 @@ export type TlaTsModelName =
   | "status-collector"
   | "hc-connection"
   | "account-list"
-  | "leftover-bridges";
+  | "leftover-bridges"
+  | "spare-channels"
+  | "add-pc-wait";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -92,6 +94,12 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "account-list",
     file: "formal/account-list.tla.ts",
     target: "apps/web/src/lib/account/accountList.ts",
+    slow: true,
+  },
+  "add-pc-wait": {
+    name: "add-pc-wait",
+    file: "formal/add-pc-wait.tla.ts",
+    target: "apps/web/src/lib/account/addPcWait.ts",
     slow: true,
   },
   "relay-resume-table": {
@@ -135,6 +143,12 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "leftover-bridges",
     file: "formal/leftover-bridges.tla.ts",
     target: "apps/host/services/machines/leftover-bridges.ts",
+    slow: true,
+  },
+  "spare-channels": {
+    name: "spare-channels",
+    file: "formal/spare-channels.tla.ts",
+    target: "apps/host/services/machines/spare-channels.ts",
     slow: true,
   },
   "relay-resume-attempt": {

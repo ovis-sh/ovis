@@ -358,6 +358,64 @@
       "breaks": "aRunningOneIsNamed"
     }
   ],
+  "formal/spare-channels.tla.ts": [
+    {
+      "name": "age-is-left-to-the-timer",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "if (now - spare.since >= SPARE_MS) this.letGo(spare);",
+      "after": "if (now < spare.since) this.letGo(spare);",
+      "breaks": "noRequestMeetsAQuietClose"
+    },
+    {
+      "name": "a-spare-spoken-on-is-kept",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "if (spare.taker) spare.taker.onMessage(data); else this.letGo(spare);",
+      "after": "spare.taker?.onMessage(data);",
+      "breaks": "aChannelCarriesOneRequest"
+    },
+    {
+      "name": "a-taken-spare-stays",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "      this.remove(ready);\n",
+      "after": "",
+      "breaks": "aRequestKeepsItsChannel"
+    },
+    {
+      "name": "one-more-is-opened",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "this.spares.length < SPARES",
+      "after": "this.spares.length <= SPARES",
+      "breaks": "neverMoreThanTheSpares"
+    },
+    {
+      "name": "one-that-opened-late-is-forgotten",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "{ channel.close(); return; }",
+      "after": "return;",
+      "breaks": "neverMoreThanTheSpares"
+    },
+    {
+      "name": "removal-leaves-one-still-opening",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "    for (const spare of [...this.spares]) this.letGo(spare);\n",
+      "after": "    for (const spare of [...this.spares]) if (spare.channel) this.letGo(spare);\n",
+      "breaks": "nothingStaysOpenAfterRemoval"
+    },
+    {
+      "name": "opened-again-after-removal",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "!this.stopped && ",
+      "after": "",
+      "breaks": "nothingStaysOpenAfterRemoval"
+    },
+    {
+      "name": "the-end-is-not-passed-on",
+      "target": "apps/host/services/machines/spare-channels.ts",
+      "before": "if (spare.taker) spare.taker.onClose(); else this.letGo(spare);",
+      "after": "this.letGo(spare);",
+      "breaks": "aRequestKeepsItsChannel"
+    }
+  ],
   "formal/relay-resume-adapter.tla.ts": [
     {
       "name": "a-copy-goes-before-its-receipt",
@@ -692,6 +750,113 @@
       "before": "      if (changes !== this.changes) continue;\n",
       "after": "",
       "breaks": "nothingWrongWasSeen"
+    }
+  ],
+  "formal/add-pc-wait.tla.ts": [
+    {
+      "name": "an-enrollment-ends-whoever-is-signed-in",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "return account === settling ? await this.joinedAs(account, enrolling) :",
+      "after": "return account === settling ? { kind: \"done\", account, enrolling } :",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "two-copies-list-the-pc-each",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "const flying = shared && relistOnItsWay?.token === token ? relistOnItsWay : null;",
+      "after": "const flying = null as typeof relistOnItsWay;",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "a-poll-past-its-deadline-goes-on",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "this.host.later(() => { late = true; over.reject",
+      "after": "this.host.later(() => { over.reject",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "an-unfinished-add-is-asked-about-only-as-the-page-shows",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "const cancels = [host.every(ask, host.pollMs), host.turned(ask)];",
+      "after": "const cancels = [host.turned(ask)];",
+      "breaks": "anUnfinishedAddIsAskedAbout"
+    },
+    {
+      "name": "a-reloaded-screen-reads-the-sign-in-before-the-pc",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "await this.bounded(ANSWER_MS, () => host.answers(kept.serverId)) && await signedInAs() === account;",
+      "after": "await signedInAs() === account && await this.bounded(ANSWER_MS, () => host.answers(kept.serverId));",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "a-stopped-wait-is-taken-up-again",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "if (withdrawn()) { left(); return; }\n        if (membership !== undefined)",
+      "after": "if (membership !== undefined)",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "a-stopped-wait-is-listed-again",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "running: (): boolean => live && !withdrawn(),",
+      "after": "running: (): boolean => live,",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "a-poll-beside-another",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "if (expired() || host.hidden() || asking) return;\n      asking = true;\n      this.bounded(ANSWER_MS, async (late)",
+      "after": "if (expired() || host.hidden()) return;\n      asking = true;\n      this.bounded(ANSWER_MS, async (late)",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "the-poll-asks-for-an-add-after-a-stop",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "if (validForBind && !withdrawn() && !expired()) {",
+      "after": "if (validForBind && !expired()) {",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "the-poll-asks-for-an-add-under-another-sign-in",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "validForBind = samePc && signedIn;",
+      "after": "validForBind = samePc;",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "another-accounts-pc-is-said-to-be-added",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "return await this.host.signedInAs() === account ?",
+      "after": "return await this.host.signedInAs() !== undefined ?",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "a-listing-that-failed-is-never-tried-again",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "if (live && relisting === null) relisting = host.later(relist, ok ? due() || RELIST_MS : REOPEN_MS);",
+      "after": "if (live && relisting === null && ok) relisting = host.later(relist, due() || RELIST_MS);",
+      "breaks": "aWaitGoesOnAndEnds"
+    },
+    {
+      "name": "a-closed-screen-goes-on",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "return () => { this.screen = null; this.finish(); };",
+      "after": "return () => { this.screen = null; };",
+      "breaks": "nothingRunsForNobody"
+    },
+    {
+      "name": "a-wait-has-no-end",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "host.later(expired, Math.max(0, until - host.now())),",
+      "after": "",
+      "breaks": "aWaitGoesOnAndEnds"
+    },
+    {
+      "name": "a-wait-left-keeps-its-polls",
+      "target": "apps/web/src/lib/account/addPcWait.ts",
+      "before": "for (const cancel of cancels) cancel();\n      relisting?.();",
+      "after": "relisting?.();",
+      "breaks": "nothingRunsForNobody"
     }
   ]
 }
