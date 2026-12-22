@@ -125,10 +125,45 @@ function place(seeds: Base16, text: string): { elevated: string; hover: string; 
     if (near !== null) crowded.push(near);
     return moved;
   };
+  // the page's own mix for a sent message's bubble (:root's --bubble-bg), or a step to the other side where the text cannot be read on that
   return { elevated: settle(seeds.base01, RAISED, false), hover: settle(seeds.base02, ROW, true), bubble: settle(blend(text, bg, BUBBLE_TINT), RAISED, false), crowded };
 }
 
 const NOTICE_TINT = { dark: 0.12, light: 0.06 } as const;
+/** How strongly the accent may wash the ground under text: a quote in Chat is washed with less (ChatView.css). */
+const WASH = 0.08;
+
+function fitWashAccent(seed: string, bg: string, text: string): string {
+  const bgRgb = rgb(bg);
+  const bgLum = luminance(bgRgb);
+  const textLum = luminance(rgb(text));
+  const passes = (candidate: Vector, margin = 0): boolean => {
+    if (ratio(luminance(candidate), bgLum) < INDICATOR_FLOOR + margin) return false;
+    const washedLum = luminance(drawn(over(candidate, bgRgb, WASH)));
+    return ratio(textLum, washedLum) >= TEXT_FLOOR + margin;
+  };
+  const own = rgb(seed);
+  if (passes(own)) return seed;
+  const [L, a, b] = lab(own);
+  for (const scale of CHROMA) {
+    const at = (l: number): Vector => drawn(fromLab([l, a * scale, b * scale]));
+    for (let step = 1; step <= STEPS; step++) {
+      for (const direction of [1, -1]) {
+        const l = L + direction * step / STEPS;
+        if (l < 0 || l > 1 || !passes(at(l), MARGIN)) continue;
+        let passing = l, failing = l - direction / STEPS;
+        for (let i = 0; i < 12; i++) {
+          const mid = (passing + failing) / 2;
+          if (passes(at(mid), MARGIN)) passing = mid;
+          else failing = mid;
+        }
+        return hex(at(passing));
+      }
+    }
+  }
+  return passes([255, 255, 255]) ? "#ffffff" : "#000000";
+}
+
 /** The most OKLab chroma a primary button keeps of the text colour: the built-in themes' neutral ink (neutralInk in scripts/herdr-theme-proposal.ts). */
 const INK_CHROMA = 0.025;
 
@@ -149,20 +184,48 @@ export const INDICATORS: Readonly<Record<Mode, Readonly<Record<(typeof INDICATOR
 
 export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName, string> } {
   const bg = seeds.base00;
-  const accent = fit(seeds.base0D, [ground(bg, INDICATOR_FLOOR)]);
+  let accent = fit(seeds.base0D, [ground(bg, INDICATOR_FLOOR)]);
+  let washed = blend(accent, bg, WASH);
   const onGround = [ground(bg, TEXT_FLOOR)];
   const plain = fit(seeds.base05, onGround);
-  // a sent message's bubble is tinted with the text's own colour, so it moves with the text
-  const onBubble = ground((candidate) => over(candidate, rgb(bg), BUBBLE_TINT), TEXT_FLOOR);
-  let text = [[seeds.base01, seeds.base02], [seeds.base01], []]
+  let text = [[seeds.base01, seeds.base02], [seeds.base01]]
     .map((kept) => [...onGround, ...kept.map((surface) => ground(surface, TEXT_FLOOR))])
-    .flatMap((grounds) => [[...grounds, onBubble], grounds])
     .map((grounds) => ({ grounds, candidate: fit(seeds.base05, grounds) }))
     .find(({ grounds, candidate }) => clears(candidate, grounds) && deltaE(plain, candidate) <= TEXT_STEP)?.candidate ?? plain;
   let surfaces = place(seeds, text);
   if (surfaces.crowded.length > 0) {
     text = fit(text, [...onGround, ...surfaces.crowded.map((surface) => ground(surface, TEXT_FLOOR))]);
     surfaces = place(seeds, text);
+  }
+  // Chat washes the ground of a quote with the accent; keep text readable on such a wash without
+  // flipping the scheme's dark/light polarity.
+  if (contrast(text, washed) < TEXT_FLOOR) {
+    const darkSide = luminance(rgb(text)) > luminance(rgb(bg));
+    const sameSide = (candidate: string): boolean => (luminance(rgb(candidate)) > luminance(rgb(bg))) === darkSide;
+    const onWash = [...onGround, ground(washed, TEXT_FLOOR)];
+    const withSurfaces = [...onWash, ground(surfaces.elevated, TEXT_FLOOR), ground(surfaces.hover, TEXT_FLOOR)];
+    const keptSurfaces = fit(text, withSurfaces);
+    if (clears(keptSurfaces, withSurfaces) && sameSide(keptSurfaces) && deltaE(text, keptSurfaces) <= TEXT_STEP) {
+      text = keptSurfaces;
+    } else {
+      const moved = fit(text, onWash);
+      if (clears(moved, onWash) && sameSide(moved)) {
+        text = moved;
+        surfaces = place(seeds, text);
+        if (surfaces.crowded.length > 0) {
+          const extra = [...onWash, ...surfaces.crowded.map((surface) => ground(surface, TEXT_FLOOR))];
+          const tightened = fit(text, extra);
+          if (clears(tightened, extra) && sameSide(tightened)) {
+            text = tightened;
+            surfaces = place(seeds, text);
+          }
+        }
+      }
+    }
+    if (contrast(text, washed) < TEXT_FLOOR) {
+      accent = fitWashAccent(seeds.base0D, bg, text);
+      washed = blend(accent, bg, WASH);
+    }
   }
   const { elevated, hover, bubble } = surfaces;
   const dark = luminance(rgb(text)) > luminance(rgb(bg));
@@ -185,7 +248,7 @@ export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName,
   const indicator = [...onSurfaces(INDICATOR_FLOOR), ground(noticeTint, INDICATOR_FLOOR)];
   const statusText = [...onSurfaces(TEXT_FLOOR), ground(noticeTint, TEXT_FLOOR)];
 
-  const textDim = fit(seeds.base04, [...onSurfaces(TEXT_FLOOR), ground(bubble, TEXT_FLOOR), ground(noticeTint, INDICATOR_FLOOR)]);
+  const textDim = fit(seeds.base04, [...onSurfaces(TEXT_FLOOR), ground(washed, TEXT_FLOOR), ground(bubble, TEXT_FLOOR), ground(noticeTint, INDICATOR_FLOOR)]);
   const working = fit(seeds.base0D, statusText);
   const blocked = fit(seeds.base08, statusText);
   const done = fit(seeds.base0B, statusText);

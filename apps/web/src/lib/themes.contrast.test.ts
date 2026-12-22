@@ -111,6 +111,25 @@ describe("theme contrast", () => {
     checkContrast("editorial code", paint(inline["color"]!, colors), paint(inline["background"]!, colors));
   });
 
+  it("keeps quotes and inline code readable in imported themes with a middle ground or a strong panel color", () => {
+    const paperColor = ["1c1c1c", "af005f", "5faf00", "d7af5f", "5fafd7", "808080", "d7875f", "d0d0d0", "585858", "5faf5f", "afd700", "af87d7", "ffaf00", "ff5faf", "00afaf", "5f8787"];
+    const files = [
+      { name: "Middle grey", base00: "757575", base05: "ffffff" },
+      { name: "Middle blue", base00: "5878a8", base05: "081020" },
+      { name: "Middle rose", base00: "a86878", base05: "10080c" },
+      { name: "PaperColor Dark", ...Object.fromEntries(BASE16_KEYS.map((key, at) => [key, paperColor[at]!])) },
+    ];
+    const { parts } = markdown.find(({ style }) => style === "editorial")!;
+    for (const file of files) {
+      const read = readThemeFile(JSON.stringify(file));
+      if (!("theme" in read)) throw new Error(`${file.name} did not import: ${read.error}`);
+      const { vars } = deriveTheme((read.theme.dark ?? read.theme.light)!);
+      const colors = Object.fromEntries(Object.entries(vars).map(([role, value]) => [`--${role}`, value]));
+      for (const part of ["quote", "code"]) checkContrast(`${file.name} ${part}`, paint(parts[part]!["color"]!, colors), paint(parts[part]!["background"]!, colors));
+      checkContrast(`${file.name} bubble`, vars.text, vars["bubble-bg"]);
+    }
+  });
+
   it("requires AA contrast for row text, indicators, syntax and light terminal colors", () => {
     const surfaces = ["bg", "bg-panel", "bg-elevated", "bg-input", "bg-hover"];
     const rows = [...surfaces, "notice-tint"];
