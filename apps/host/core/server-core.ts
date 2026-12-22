@@ -150,6 +150,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const passiveSnapshot = batchUntilReadStarts(status.passiveSnapshot);
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
+    presenceChanged: () => push.windowsChanged(),
     delegations: () => delegations.list(),
     typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,

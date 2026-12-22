@@ -27,6 +27,12 @@
       "breaks": "nothingWrongWasTold"
     },
     {
+      "name": "a-short-visit-is-not-seen",
+      "before": "if (this.report === null || !this.readBySomeone()) return;",
+      "after": "return;",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
       "name": "tried-again-after-the-roster-denied-it",
       "before": "if (this.refuted !== refuted) return;",
       "after": "",

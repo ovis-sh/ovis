@@ -47,8 +47,10 @@ function watchablePane(paneId: unknown): paneId is string {
   return typeof paneId === "string" && paneId.length <= 256 && paneId.trim() !== "" && !paneId.trim().startsWith("-") && !/[\u0000-\u001f\u007f]/.test(paneId);
 }
 
-export function createSocket({ typingLease = () => false, clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, delegations = () => [], accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0" }: {
+export function createSocket({ typingLease = () => false, clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, presenceChanged, delegations = () => [], accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0" }: {
   chatLeft?: (() => void) | undefined;
+  /** a page said that its window came into use, or no longer is: not that its connection closed */
+  presenceChanged?: () => void;
   /** the delegated tasks a page is told when it connects, after its snapshot; none, nothing is sent */
   delegations?: () => readonly Delegation[];
   /** whether this server grants typing leases (`typing-lease`): only while it is the one Ovis on its runtime (lease-frames.ts) */
@@ -206,10 +208,12 @@ export function createSocket({ typingLease = () => false, clients, present, stop
       try {
         if (stopped() || connectionOf(client).closing) return;
         const presence = presenceOf(raw);
+        const was = present.has(client);
         if (presence === true) {
           present.add(client);
           if (!client.data.relay) countVisit(undefined, { surface: client.data.surface, ingress: client.data.ingress });
         } else if (presence === false) present.delete(client);
+        if (present.has(client) !== was) presenceChanged?.();
         if (client.data.relay) { client.data.relay.message(raw); return; }
         if (presence !== null) return;
         let message: ClientMessage;

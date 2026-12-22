@@ -105,6 +105,13 @@ export class AlertRun<T> {
     this.cancel();
   }
 
+  /** A page said that its window came into use or no longer is: a visit between two looks counts too. */
+  windowsChanged(): void {
+    if (this.report === null || !this.readBySomeone()) return;
+    this.report.sure = true;
+    this.cancel();
+  }
+
   /** In use says that a key or pointer came within PAGE_USE_LASTS_MS: that much later, or after a time out of use, it came after the report. */
   private readBySomeone(): boolean {
     const { report } = this;

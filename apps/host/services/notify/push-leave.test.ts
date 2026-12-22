@@ -88,6 +88,15 @@ describe("an alert while somebody is at a window", () => {
     expect(fake.tries).toBe(0);
   });
 
+  it.each(["ended", "terminals lost"] as const)("%s is told though the runtime was replaced meanwhile: it is still so", async (kind) => {
+    const { push, clock, at, received } = desk();
+    await KINDS[kind][1](push);
+    push.resetLocal();
+    at.inUse = false;
+    await clock.to(MINUTE);
+    expect(await received(1)).toEqual([KINDS[kind][0]]);
+  });
+
   it("a terminal's end is not told over what the next program in its pane asks", async () => {
     const { push, clock, at, received } = desk();
     await push.onEnded("w1:p1");
@@ -153,6 +162,49 @@ describe("a finish that was read", () => {
     at.inUse = false;
     await clock.to(60 * MINUTE);
     expect(fake.tries).toBe(0);
+  });
+
+  const LEFT = false, BACK = true;
+  it.each([
+    ["with nobody at any window as it finished", false, [BACK, LEFT], []],
+    ["after they had left the pane in front", true, [LEFT, BACK, LEFT], []],
+    ["unless they only left", true, [LEFT], ["work finished"]],
+  ] as const)("is not told to whoever was at a window again and left before the alert was due, %s", async (_when, inUse, windows, told) => {
+    const { push, clock, at, received } = desk();
+    at.inUse = inUse;
+    await push.onStatus("w1:p1", "done");
+    push.finishRead("w1:p1", LEFT_IN_FRONT);
+    await clock.to(3_000);
+    for (const now of windows) { at.inUse = now; push.windowsChanged(); }
+    await clock.to(60 * MINUTE);
+    expect(await received(told.length)).toEqual([...told]);
+    expect(fake.tries).toBe(told.length);
+  });
+
+  /** Whether the chat webhook would still send, some time after somebody brought the finish into view and left. */
+  async function chatAfterReading(happens: (push: ReturnType<typeof desk>["push"]) => Promise<void>): Promise<(boolean | undefined)[]> {
+    const tries: (() => boolean)[] = [];
+    const { push, clock, at } = desk({ webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, send: ({ current }) => { tries.push(current!); } } });
+    at.inUse = false;
+    await happens(push);
+    await clock.to(MINUTE);
+    const before = tries.map((current) => current());
+    at.inUse = true;
+    push.finishRead("w1:p1", SHOWN);
+    at.inUse = false;
+    return [...before, ...tries.map((current) => current())];
+  }
+
+  it.each([["Herdr 1", false], ["herdr-core", true]] as const)("is not sent to chat again once it was brought into view (%s)", async (_runtime, marked) => {
+    expect(await chatAfterReading(async (push) => {
+      await push.onStatus("w1:p1", "done");
+      push.finishRead("w1:p1", { shown: false, marked });
+      if (marked) await push.onStatus("w1:p1", "idle");
+    })).toEqual([true, false]);
+  });
+
+  it("leaves an error's message to chat alone", async () => {
+    expect(await chatAfterReading(KINDS.error[1])).toEqual([true, true]);
   });
 
   it("is not told when it was read in the Herdr app, which says idle by itself", async () => {

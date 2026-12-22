@@ -56,8 +56,13 @@ async function openWindow() {
   const base = `http://127.0.0.1:${app.port}`;
   const { push, clientSnapshot } = app.context.services.core;
   push.subscribe(phone.subscription, { input: true, done: "always" });
-  const ws = new WebSocket(`${base.replace("http", "ws")}/ws`, { headers: { origin: base } } as never);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  const connect = async (): Promise<WebSocket> => {
+    const socket = new WebSocket(`${base.replace("http", "ws")}/ws`, { headers: { origin: base } } as never);
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    return socket;
+  };
+  let ws = await connect();
+  const close = (): Promise<unknown> => new Promise((resolve) => { ws.onclose = resolve; ws.close(); });
   const inUse = async (active: boolean): Promise<void> => {
     // answered in order: once the pong is here, the server knows
     const answered = new Promise((resolve) => { ws.onmessage = ({ data }) => { if (String(data).includes('"pong"')) resolve(null); }; });
@@ -83,7 +88,7 @@ async function openWindow() {
     await push.settled();
     return phone.received.map(({ payload }) => payload.body);
   };
-  return { push, ws, inUse, read, finish, bodies };
+  return { push, ws, inUse, read, finish, bodies, close, reconnect: async () => { await close(); ws = await connect(); } };
 }
 
 it("does not push a finish read in the open window", async () => {
@@ -116,6 +121,27 @@ it("pushes one the page reports by itself, for a pane left in front of nobody", 
   jest.advanceTimersByTime(MINUTE);
   expect(await bodies()).toEqual(["work finished"]);
   ws.close();
+}, 20_000);
+
+it("does not push one the page reported, once the window was left and used again before the push was due", async () => {
+  const { inUse, read, finish, bodies, close } = await openWindow();
+  jest.useFakeTimers();
+  await read({ pc: "local", ...await finish(), presented: "held" });
+  for (const active of [false, true, false]) await inUse(active);
+  jest.advanceTimersByTime(2 * MINUTE);
+  expect(await bodies()).toEqual([]);
+  await close();
+}, 20_000);
+
+it("pushes one the page reported when its connection only dropped and came back", async () => {
+  const { inUse, read, finish, bodies, close, reconnect } = await openWindow();
+  jest.useFakeTimers();
+  await read({ pc: "local", ...await finish(), presented: "held" });
+  await reconnect();
+  for (const active of [true, false]) await inUse(active);
+  jest.advanceTimersByTime(2 * MINUTE);
+  expect(await bodies()).toEqual(["work finished"]);
+  await close();
 }, 20_000);
 
 it("takes a late report of an earlier finish for that one only", async () => {

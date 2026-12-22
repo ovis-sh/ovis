@@ -484,7 +484,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     const current = machineId === "local" ? options.localLifetime?.() : undefined;
     const workspace = workspaces.get(key);
     const at = epochs.get(key) ?? 0;
-    hooked.set(key, { machineId, paneId, ...(presenceAt === undefined ? {} : { deferredKind: message.kind }) });
+    hooked.set(key, { machineId, paneId, kind: message.kind, ...(presenceAt === undefined ? {} : { deferredKind: message.kind }) });
     options.webhook?.send({
       kind: message.kind ?? "input", title: message.title, body: message.body, pane_id: paneId,
       // a terminal that ended stays ended: what changes the pane after it (closed, gone from a snapshot) does not call it off
@@ -497,7 +497,8 @@ export function createPushService(options: PushServiceOptions): PushService {
   }
 
   const epochs = new Map<string, number>();
-  const hooked = new Map<string, { machineId: string; paneId: string; deferredKind?: AlertKind }>();
+  /** what the chat webhook was last sent of each pane */
+  const hooked = new Map<string, { machineId: string; paneId: string; kind: AlertKind | undefined; deferredKind?: AlertKind }>();
   const bump = (key: string): void => { epochs.set(key, (epochs.get(key) ?? 0) + 1); };
 
   function callOff(key: string): void {
@@ -594,6 +595,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       cancel: () => { for (const run of runs) run.cancel(); },
       dropLate: () => { for (const run of runs) run.dropLate(); },
       ...(about.finish ? { read: (shown: boolean) => { for (const run of runs) run.read(shown); } } : {}),
+      windowsChanged: () => { for (const run of runs) run.windowsChanged(); },
     };
     waiting.set(key, entry);
     unsent.add(entry);
@@ -1008,8 +1010,12 @@ export function createPushService(options: PushServiceOptions): PushService {
         if (marked) entry.marked = true;
         entry.read(shown);
       }
-      // the chat webhook may still be trying: nothing but the finish went to it since the pane is done
-      if (shown && windowInUse() && lastStatus.get(key) === "done") bump(key);
+      // the chat webhook may still be trying. On herdr-core the pane says idle by now, as it does for an error
+      if (shown && windowInUse() && hooked.get(key)?.kind === "done") bump(key);
+    },
+
+    windowsChanged() {
+      for (const entry of [...unsent]) entry.windowsChanged();
     },
 
     async onFailed(paneId, machineId = "local", failedBeforeQueuedTurn) {

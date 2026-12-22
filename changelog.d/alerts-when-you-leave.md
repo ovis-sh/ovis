@@ -3,8 +3,9 @@
   five minutes. A window counts as in use only after a key, a pointer move or a touch in the last two minutes, so one
   left open on the PC no longer keeps your phone quiet.
 - A finish you read in Ovis no longer rings your phone afterwards.
-- For a phone that was off for a while, the push service keeps only the last alert of a pane, and drops a finish after
-  an hour.
+- For a browser that was off for a while, the push service keeps only the last alert of a pane, for up to four panes. The
+  phone app still gets each one.
+- The push service drops a finish that a device did not get within an hour.
 
 ### Fixed
 - An agent's error, an ended terminal or a lost terminal that comes while a window is open is held back and then told,

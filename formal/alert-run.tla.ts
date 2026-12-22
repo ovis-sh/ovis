@@ -3,15 +3,16 @@
  *
  * Imports and drives the production `AlertRun` class directly, for one finish told to one phone, with a clock of its own.
  * `timePasses` runs the timers that come due, each at its exact time, up to the next minute or the next try, so the
- * two-second looks of a held alert run as they do in the app. A person uses a window, leaves it, comes back; the page
+ * two-second looks of a held alert run as they do in the app. A person uses a window, leaves it, comes back, and the page
+ * tells each of these, as it tells that nobody used it for a while (`windowsChanged`); the page
  * reports the finish as read, by itself or because it was just brought into view; the pane goes on; a roster says that
  * the finish is over; the push service takes the alert or not. A try has three parts: `send` begins to read what to say,
  * `speaks` keeps the order of the checks in `alertFor` (`apps/host/services/notify/push.ts`), and `pushAnswered` ends it.
  *
  * Verifies:
  * - `nothingWrongWasTold`, judged as a push leaves: none leaves while a window is in use, unless it was held for as long
- *   as an alert is; none after the finish was brought into view, or a window was seen in use after the page's report; none
- *   but a first one already being written after the pane went on or the roster denied it; none after one was taken.
+ *   as an alert is; none after the finish was brought into view, or a window was used again after the page's report, however
+ *   short that was; none but a first one already being written after the pane went on or the roster denied it; none after one was taken.
  * - `whoLeftIsTold`: an alert that ends untold had a reason, and "the page reported it" is one only where somebody used
  *   a window after that report.
  * - `heldNoLongerThanNeeded`: held no longer than LEFT_MS and one look after the last use ended, and never past `HELD_UNTIL`.
@@ -23,9 +24,6 @@
  * (with `--full` it is also left, or the page reports). `inUse` is one page's: PAGE_USE_LASTS_MS after the last key or
  * pointer, or until it is left. Left out: other lengths of the first wait and a roster's word during it, several phones
  * (each has its own waits), the wait a push service asks for, muting, and two pages at once.
- *
- * Known weakness, kept out of the rule: while a further try waits nobody looks, so a use that began and ended in that
- * minute, after a page's own report made during another use, does not count as reading. The alert then rings once more.
  *
  * Traceability: `apps/host/services/notify/alert-run.ts`, `apps/host/services/notify/push.ts`
  */
@@ -54,7 +52,7 @@ let denied = false;
 let reportedAt: number | null = null;
 let usedSinceReport = false;
 let awaySinceReport = false;
-/** a window was in use again after a look that found none, both after the report */
+/** a window was in use again after none was, both after the report */
 let cameBack = false;
 let broughtIntoView = false;
 
@@ -78,6 +76,7 @@ function lookAtTheWindow(): void {
     return;
   }
   if (heldSince !== null) awaySince ??= now;
+  if (reportedAt !== null) awaySinceReport = true;
   if (usedAt !== null) usedAt = IDLE;
 }
 
@@ -134,14 +133,19 @@ export const timePasses = (): void => {
   while (trying === null) {
     let next = -1;
     for (let i = 0; i < timers.length; i += 1) if (timers[i]!.at <= until && (next < 0 || timers[i]!.at < timers[next]!.at)) next = i;
+    // the page says by itself that nobody used it for a while
+    const idleAt = inUse() ? usedAt! + PAGE_USE_LASTS_MS : -1;
+    if (idleAt >= 0 && idleAt <= until && (next < 0 || idleAt <= timers[next]!.at)) {
+      now = idleAt;
+      lookAtTheWindow();
+      run?.windowsChanged();
+      continue;
+    }
     if (next < 0) { now = until; break; }
     const [timer] = timers.splice(next, 1);
     now = timer!.at;
     lookAtTheWindow();
-    if (heldSince !== null) {
-      if (now > HELD_UNTIL || (awaySince !== null && now - awaySince > LEFT_MS + HELD_LOOK_MS)) heldTooLong = true;
-      if (reportedAt !== null && !inUse()) awaySinceReport = true;
-    }
+    if (heldSince !== null && (now > HELD_UNTIL || (awaySince !== null && now - awaySince > LEFT_MS + HELD_LOOK_MS))) heldTooLong = true;
     timer!.run();
   }
   lookAtTheWindow();
@@ -150,15 +154,19 @@ export const timePasses = (): void => {
 export const usesAWindow = (): void => {
   if (!onAMark() || uses >= 2 || usedAt === now) return;
   uses += 1;
+  const was = inUse();
   usedAt = now;
   if (reportedAt !== null) usedSinceReport = true;
   lookAtTheWindow();
+  if (!was) run?.windowsChanged();
 };
 
 export const leavesIt = (): void => {
-  if (!onAMark() || usedAt === null || usedAt === now || (trying !== null && !FULL)) return;
+  if (!onAMark() || usedAt === null || (trying !== null && !FULL)) return;
+  const was = inUse();
   usedAt = null;
   lookAtTheWindow();
+  if (was) run?.windowsChanged();
 };
 
 export const pageReportsIt = (): void => {
@@ -173,6 +181,7 @@ export const isBroughtIntoView = (): void => {
   if (inUse()) broughtIntoView = true;
   else if (reportedAt === null) reportedAt = now;
   else return;
+  lookAtTheWindow();
   run?.read(true);
 };
 
@@ -200,7 +209,7 @@ export const speaks = (): void => {
   if (inUse() && now < HELD_UNTIL) violation ??= "told while a window is in use";
   if (broughtIntoView) violation ??= "told after it was brought into view";
   if (inUse() && reportedAt !== null && now - reportedAt >= PAGE_USE_LASTS_MS) violation ??= "told after a window was used long after the report";
-  if (inUse() && cameBack) violation ??= "told after somebody came back to a window that has it";
+  if (cameBack) violation ??= "told after somebody came back to a window that has it";
   if (wasOver || (!first && (finish > 1 || denied))) violation ??= "told though it is over";
   if (taken) violation ??= "told twice";
   trying = { ...trying, stage: "sent" };
