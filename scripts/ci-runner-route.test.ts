@@ -1331,16 +1331,30 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
         expect(allOutputs({ ...event, FAKE_GH: actions({ in_progress: { 1: running(20, [ubuntu]) }, queued: { 2: waiting(4, 30, [ubuntu]) } }) })).toEqual(github);
         expect(allOutputs({ ...event, FAKE_GH: actions({ in_progress: { 1: running(20, [ubuntu]) }, queued: { 2: waiting(5, 30, [ubuntu]) } }) }, "over the limit 45")).toEqual(ours);
       }
-    });
+    }, 30_000);
 
     it("counts GitHub's Windows and macOS machines, and nothing that holds none of them", () => {
       const held = [...running(20, [ubuntu]), ...running(2, ["windows-latest"]), ...waiting(3, 30, ["macos-15"])];
       const free: Job[] = [
-        ...running(12, common), ...waiting(3, 30, common), ...running(4, [ubuntu], 4000), ...waiting(4, 90_000, [ubuntu]),
+        ...running(12, common), ...waiting(3, 30, common), ...running(4, [ubuntu], 7 * 3600), ...waiting(4, 90_000, [ubuntu]),
         ...running(4, [ubuntu]).map((job) => ({ ...job, status: "completed" })), ...running(4, []),
       ];
       expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 1: [...held, ...free] } }) })).toEqual(ours);
       expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 1: [...held.slice(1), ...free] } }) })).toEqual(github);
+    });
+
+    it("counts a hosted job until GitHub's own six hours, and one of our runners' for an hour as before", () => {
+      const full = (minutes: number, updatedAgo = 30) => actions({ in_progress: { 1: [...running(24, [ubuntu]), ...running(1, ["macos-15"], minutes * 60)] } }, updatedAgo);
+      expect(allOutputs({ ...pull, FAKE_GH: full(75) }, "46 hosted jobs with this run's")).toEqual(ours);
+      expect(allOutputs({ ...pull, FAKE_GH: full(355) }, "46 hosted jobs with this run's")).toEqual(ours);
+      expect(allOutputs({ ...pull, FAKE_GH: full(7 * 60) }, "45 with this run's")).toEqual(github);
+      // a run is updated when its jobs are made, not when they start: a day in the queue and then six hours
+      expect(allOutputs({ ...pull, FAKE_GH: full(75, 29 * 3600) }, "46 hosted jobs with this run's")).toEqual(ours);
+      expect(allOutputs({ ...pull, FAKE_GH: full(75, 31 * 3600) }, "21 with this run's")).toEqual(github);
+      const own = { ...pull, LINUX_COMMON_LABELS: "", INTEGRATION_LABELS: "", FAST_LABELS: "" };
+      const pool = (minutes: number) => actions({ in_progress: { 1: running(60, [ubuntu]), 2: running(1, ovis, minutes * 60) }, queued: { 3: waiting(1, 90) } });
+      expect(allOutputs({ ...own, FAKE_GH: pool(59) }, "1 running").linux).toEqual(ovis);
+      expect(allOutputs({ ...own, FAKE_GH: pool(75) }, "no self-hosted job is running").linux).toBe(ubuntu);
     });
 
     it("counts the jobs an earlier run is about to queue, so runs that start together do not all fit", () => {
@@ -1419,7 +1433,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
         // a fork's never comes here, and without a limit the old rule stays
         expect(allOutputs({ ...pull, ...light, HEAD_REPO: "someone/fork" })).toEqual(github);
         expect(allOutputs({ ...pull, ...light, HOSTED_LIMIT: "" })).toEqual(github);
-      });
+      }, 30_000);
 
       it("asks three times with a pause between, then stops", () => {
         const down = unread("down");

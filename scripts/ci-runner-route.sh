@@ -32,6 +32,8 @@ main_configured="${MAIN_LABELS:-}"
 queue_limit=240
 offline_wait=60
 live_job=3600
+# GitHub ends a hosted job after six hours (the default timeout-minutes, 360), and drops a queued job after a day
+hosted_job=21600
 # The Rust PTY host job asks for a label only the runners whose image has the Rust toolchain carry (one slot each
 # on the hosts that run them, scripts/self-hosted-runner/README.md "Routing jobs to it"). It takes about a minute on
 # either side, and GitHub's hosted queue holds it for seconds: once one has waited a minute for those runners (busy),
@@ -108,7 +110,10 @@ overflow_jobs=8
 # neither room nor a full house: route_pull_request then takes our runners, which run one job each whatever is queued.
 run_jobs=21
 hosted_limit=0
-if [[ "${HOSTED_LIMIT:-}" =~ ^[1-9][0-9]{0,2}$ ]]; then hosted_limit=$HOSTED_LIMIT; fi
+# a run that nothing has updated for this long is not read. GitHub updates a run when its jobs are made, not when they
+# start, so a hosted job that counts can belong to a run last updated a day in the queue and its own six hours ago.
+stale_run=86400
+if [[ "${HOSTED_LIMIT:-}" =~ ^[1-9][0-9]{0,2}$ ]]; then hosted_limit=$HOSTED_LIMIT; stale_run=$((86400 + hosted_job)); fi
 if jq -se 'length == 1 and (.[0] | type == "array" and length == 2 and all(.[]; type == "string")
       and ([.[] | ascii_downcase] | sort) == ["ovis-linux","self-hosted"])' <<<"${LINUX_COMMON_LABELS:-}" >/dev/null 2>&1; then
   linux_labels='["self-hosted","ovis-linux"]'
@@ -186,7 +191,7 @@ api() {
 # pool's label and started within the last hour are running, the seconds the longest-waiting queued job that
 # asks for the Rust runners' label has waited, and how many jobs that name winvm's label are queued, or started
 # within the last hour and running. A job "in progress" for longer is a stale record (some stay so for days), not
-# a runner; so is a run nothing has updated for a day, which is not read. One read serves all three routes. Then, for
+# a runner; so is a run nothing has updated for stale_run, which is not read. One read serves all three routes. Then, for
 # the preferred labels of Fast checks and of Integration tests and for the VM runners' labels, "<longest wait> <live>"
 # of the jobs that ask for one of their own labels (0 0 when none are set); then how many jobs asking for the VM runners'
 # labels are queued, then how many jobs asking for Integration tests' preferred labels are; then the last tier's
@@ -196,7 +201,7 @@ api() {
 # "<longest wait> <live>" of the jobs asking for the shared VM label alone and of those asking for the CI-only one; then,
 # how many jobs asking for the common label are queued and started since that count (counted with CI_LINUX_COMMON_LABELS
 # deleted too: jobs it routed there before still hold CI-only runners); last, how many jobs run or wait on GitHub's machines
-# (not this run's own Detect changes, which ends before its jobs start), and how many runs older than this one have not
+# (one runs up to hosted_job there; not this run's own Detect changes, which ends before its jobs start), and how many runs older than this one have not
 # decided yet: still in Detect changes, or with no job made (one CI run in ten has none for 47 s or longer); a later one
 # counts this run itself. A run whose Detect changes ended with nothing after it yet (up to 27 s), or whose answer lists
 # fewer jobs than it says there are, counts as run_jobs hosted jobs: too many for a moment rather than too few.
@@ -206,14 +211,14 @@ pool_jobs() {
   # whose six VM jobs had run for 70 s was missing; github.com/orgs/community/discussions/53266), so the newest runs,
   # unfiltered, are read too.
   ids=$( { for status in in_progress queued; do
-    api "repos/$REPOSITORY/actions/runs?status=$status&per_page=100" | jq '.workflow_runs[] | select(now - (.updated_at | fromdateiso8601) < 86400) | .id' || exit 1
+    api "repos/$REPOSITORY/actions/runs?status=$status&per_page=100" | jq --argjson stale "$stale_run" '.workflow_runs[] | select(now - (.updated_at | fromdateiso8601) < $stale) | .id' || exit 1
   done
-  api "repos/$REPOSITORY/actions/runs?per_page=100" once | jq '.workflow_runs[] | select(.status == "in_progress" or .status == "queued")
-    | select(now - (.updated_at | fromdateiso8601) < 86400) | .id' || exit 1
+  api "repos/$REPOSITORY/actions/runs?per_page=100" once | jq --argjson stale "$stale_run" '.workflow_runs[] | select(.status == "in_progress" or .status == "queued")
+    | select(now - (.updated_at | fromdateiso8601) < $stale) | .id' || exit 1
   } | sort -nu) || return 1
   for id in $ids; do
     jobs=$(api "repos/$REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100") || return 1
-    counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_count_labels" --argjson overflow "$overflow_labels" --argjson since "$vm_counted_at" --argjson overflow_age "$overflow_age" --argjson common '["ovis-linux"]' --argjson run_jobs "$run_jobs" --argjson self "$([[ "$id" == "${GITHUB_RUN_ID:-}" ]] && echo true || echo false)" '# a missing time counts as now: no wait, and a running job that is live
+    counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_count_labels" --argjson overflow "$overflow_labels" --argjson since "$vm_counted_at" --argjson overflow_age "$overflow_age" --argjson common '["ovis-linux"]' --argjson run_jobs "$run_jobs" --argjson hosted_job "$hosted_job" --argjson self "$([[ "$id" == "${GITHUB_RUN_ID:-}" ]] && echo true || echo false)" '# a missing time counts as now: no wait, and a running job that is live
       def age(t): if t == null then 0 else now - (t | fromdateiso8601) end;
       # the longest wait and the live count of the jobs that ask for a label of $want other than self-hosted: the
       # label of that machine alone, which only its runners carry
@@ -235,7 +240,7 @@ pool_jobs() {
       | (([.[].total_count // 0] | max // 0) > ($all | length)) as $cut
       | (($all | length) > 0 and all($all[]; .name == "Detect changes" and .status == "completed")) as $ended
       | (if $self then 0 else [$all[] | select((.labels | length) > 0 and ([.labels[] | ascii_downcase] | index("self-hosted") == null))
-          | select((.status == "queued" and age(.created_at) < 86400) or (.status == "in_progress" and age(.started_at) < $live))] | length
+          | select((.status == "queued" and age(.created_at) < 86400) or (.status == "in_progress" and age(.started_at) < $hosted_job))] | length
           | if $cut or $ended then [., $run_jobs] | max else . end end) as $hosted
       | (if $cut then 0 elif ($all | length) == 0 or any($all[]; .name == "Detect changes" and (.status == "queued" or .status == "in_progress")) then 1 else 0 end) as $detecting
       | [$all[] | select([.labels[] | ascii_downcase] | length > 0 and all(.[]; . as $x | $pool | index($x) != null))] as $ours
