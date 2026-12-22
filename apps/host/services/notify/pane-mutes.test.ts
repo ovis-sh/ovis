@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -159,6 +159,39 @@ describe("the mute of a pane (M7)", () => {
 
   const pc = (state: Machine["state"], ...panes: ReturnType<typeof pane>[]): MachineEvent =>
     ({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "ssh", enabled: true, state, error: null, snapshot: { panes } } as unknown as Machine] });
+
+  it("is the terminal's that the pages show, also before a roster of the collector has it", () => {
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences);
+    const shown = (...panes: ReturnType<typeof pane>[]): void => { mutes.heard({ type: "machines", machines: [{ id: "local", name: "here", kind: "local", enabled: true, state: "connected", error: null, snapshot: { panes } } as unknown as Machine] }); };
+    mutes.roster("local", [pane("w1:p1", "t1")], 0);
+    shown(pane("w1:p1", "t2"), pane("w1:p2", "t3"));
+    preferences.set({ settings: {}, muted_panes: ["w1:p1", "w1:p2"] });
+    // asked for before the pages showed the two
+    mutes.roster("local", [pane("w1:p1", "t1")], Date.now() - 1_000);
+    expect(preferences.get().muted_panes).toEqual(["w1:p1", "w1:p2"]);
+    mutes.roster("local", [pane("w1:p1", "t2"), pane("w2:p1", "t3")], Date.now() + 1_000);
+    expect(preferences.get().muted_panes).toEqual(["w1:p1", "w2:p1"]);
+    mutes.stop();
+  });
+
+  it("writes the terminals of the mutes again, with nothing changed, once a write of them failed", () => {
+    const dir = folder();
+    const file = join(dir, "muted-terminals.json");
+    const preferences = new PreferenceStore(dir);
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      mkdirSync(file);
+      const mutes = keepPaneMutes(dir, preferences);
+      mutes.roster("local", [pane("w1:p1", "t1")]);
+      preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+      expect(warned).toHaveBeenCalled();
+      rmSync(file, { recursive: true });
+      mutes.roster("local", [pane("w1:p1", "t1")]);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ terminals: { "w1:p1": "t1" } });
+      mutes.stop();
+    } finally { warned.mockRestore(); }
+  });
 
   it("does not pass to a new terminal on a PC this server reaches, for the first mute there too", () => {
     const preferences = new PreferenceStore(folder());

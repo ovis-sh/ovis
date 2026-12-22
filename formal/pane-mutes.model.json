@@ -10,7 +10,7 @@
     },
     {
       "name": "a-press-names-no-terminal",
-      "before": "else if (terminal !== \"\") terminals.set(key, terminal);",
+      "before": "if (terminal !== undefined && terminal !== \"\") terminals.set(key, terminal);",
       "after": "",
       "breaks": "aMuteStaysWithItsPane"
     },

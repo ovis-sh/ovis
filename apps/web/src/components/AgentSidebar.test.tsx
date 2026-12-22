@@ -152,7 +152,7 @@ describe("AgentSidebar phone sheet live row", () => {
     const other = otherPcId("sidebar-mute-pc");
     const machines = roster().map((machine) => machine.id === "local" ? { ...machine, id: other, kind: "relay" as const, state: "connected" as const } : machine);
     const row = () => one(`[data-machine="${other}"][data-pane="${paneId}"]`);
-    const shown = <SettingsProvider><AgentSidebar machines={machines} selectedMachineId={null} selectedPaneId={null} stateWord={(machine) => machine.state} onSelect={() => {}} /></SettingsProvider>;
+    const shown = <SettingsProvider><AgentSidebar machines={machines} selectedMachineId={other} selectedPaneId={null} stateWord={(machine) => machine.state} onSelect={() => {}} /></SettingsProvider>;
     const open = () => act(async () => { row().querySelector<HTMLElement>(".row-menu-toggle")!.click(); });
     const ids = () => menuItems().map((item) => item.dataset.item);
     const puts: unknown[] = [];

@@ -15,19 +15,27 @@ export interface PaneMutesPorts {
   mute(keys: string[]): void;
   /** the terminals kept by an earlier start, by the muted pane's key */
   terminals(): Readonly<Record<string, string>>;
-  keep(terminals: Readonly<Record<string, string>>): void;
+  /** whether they were saved */
+  keep(terminals: Readonly<Record<string, string>>): boolean;
 }
 
 const same = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every((key, index) => key === right[index]);
 const onPc = (key: string, machineId: string): boolean => machineId === LOCAL_MACHINE ? !key.startsWith("remote:") : key.startsWith(paneStorageId(machineId, ""));
 
+/** the terminal under each pane, by the pane's key: "" where it has none */
+const terminalsOf = (machineId: string, panes: readonly MuteRow[]): Map<string, string> => new Map(panes.map((pane) => [paneStorageId(machineId, pane.pane_id), pane.terminal_id ?? ""]));
+
 export class PaneMutes {
   private listed: readonly string[];
   private terminals: ReadonlyMap<string, string>;
+  /** the last save of them failed: the next roster tries again */
+  private unsaved = false;
   /** when each pane no roster has shown yet was muted: a roster asked for before then says nothing of it */
   private readonly unseen = new Map<string, number>();
   /** the terminal under each pane as last told, by the pane's key */
   private readonly shown = new Map<string, ReadonlyMap<string, string>>();
+  /** the same for this PC as its pages were last shown it: they read it on their own, and can be ahead of the collector's roster */
+  private onPages: ReadonlyMap<string, string> = new Map();
 
   constructor(private readonly ports: PaneMutesPorts) {
     this.listed = [...ports.muted()];
@@ -41,9 +49,10 @@ export class PaneMutes {
     const terminals = new Map([...this.terminals].filter(([key]) => next.includes(key)));
     for (const key of next) {
       if (this.listed.includes(key)) continue;
-      const terminal = [...this.shown.values()].find((panes) => panes.has(key))?.get(key);
-      if (terminal === undefined) this.unseen.set(key, at);
-      else if (terminal !== "") terminals.set(key, terminal);
+      const rostered = [...this.shown.values()].find((panes) => panes.has(key))?.get(key);
+      const terminal = this.onPages.get(key) ?? rostered;
+      if (rostered === undefined || terminal !== rostered) this.unseen.set(key, at);
+      if (terminal !== undefined && terminal !== "") terminals.set(key, terminal);
     }
     this.listed = [...next];
     this.bind(terminals);
@@ -55,12 +64,8 @@ export class PaneMutes {
    * news. A roster with no pane at all changes nothing: a herdr that is starting has none yet.
    */
   roster(machineId: string, panes: readonly MuteRow[], askedAt = Infinity): void {
-    const at = new Map<string, string>(), where = new Map<string, string>();
-    for (const pane of panes) {
-      const key = paneStorageId(machineId, pane.pane_id), terminal = pane.terminal_id ?? "";
-      at.set(key, terminal);
-      if (terminal !== "" && !where.has(terminal)) where.set(terminal, key);
-    }
+    const at = terminalsOf(machineId, panes), where = new Map<string, string>();
+    for (const [key, terminal] of at) if (terminal !== "" && !where.has(terminal)) where.set(terminal, key);
     this.shown.set(machineId, at);
     if (panes.length === 0) return;
     const next = new Set<string>(), terminals = new Map(this.terminals);
@@ -87,11 +92,15 @@ export class PaneMutes {
   /** The PCs this server reaches: its list also holds the mutes of their panes, whose terminals are known before the first mute. One that is away keeps its own. */
   heard(event: MachineEvent): void {
     if (event.type !== "machines") return;
-    for (const machine of event.machines) if (machine.id !== LOCAL_MACHINE && machine.state === "connected" && machine.snapshot !== null) this.roster(machine.id, machine.snapshot.panes);
+    for (const { id, state, snapshot } of event.machines) {
+      if (state !== "connected" || snapshot === null) continue;
+      if (id === LOCAL_MACHINE) this.onPages = terminalsOf(id, snapshot.panes);
+      else this.roster(id, snapshot.panes);
+    }
   }
 
   /** Another herdr runs here now: the terminals told of were the former one's, and none is known until its first roster. */
-  resetLocal(): void { this.shown.delete(LOCAL_MACHINE); }
+  resetLocal(): void { this.shown.delete(LOCAL_MACHINE); this.onPages = new Map(); }
 
   private save(next: string[], terminals: ReadonlyMap<string, string>): void {
     const before = this.listed;
@@ -108,8 +117,8 @@ export class PaneMutes {
   private bind(terminals: ReadonlyMap<string, string>): void {
     for (const key of this.unseen.keys()) if (!this.listed.includes(key)) this.unseen.delete(key);
     const before = this.terminals;
-    if (before.size === terminals.size && [...terminals].every(([key, terminal]) => before.get(key) === terminal)) return;
+    if (!this.unsaved && before.size === terminals.size && [...terminals].every(([key, terminal]) => before.get(key) === terminal)) return;
     this.terminals = terminals;
-    this.ports.keep(Object.fromEntries(terminals));
+    this.unsaved = !this.ports.keep(Object.fromEntries(terminals));
   }
 }

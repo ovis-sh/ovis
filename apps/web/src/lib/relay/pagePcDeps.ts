@@ -16,15 +16,18 @@ export function pagePcDeps(): Omit<OtherPcsDeps, "open" | "account"> {
     events: (machineId, transport, events) => {
       // that PC's rows as shown, its pane statuses on them: every roster of the feed goes through `ledger` onto them
       let shown: Machine[] = [];
+      // the roster is read, not pushed: the PC's events, which tell its mutes, do not come either
+      let reads = false;
       const ledger = new RosterLedger();
       const socket = new HerdrSocket(defaultUrl(machineId, currentSurface()));
       const stop = keepRosterFeed(socket, transport, {
         ledger,
-        opened: () => events.live(true), lost: () => events.live(false), closed: () => events.live(false), polling: (on) => { if (on) void readOtherPcMutes(machineId); events.polling(on); },
+        opened: () => events.live(true), lost: () => events.live(false), closed: () => events.live(false), polling: (on) => { reads = on; events.polling(on); },
         message: (payload, _kept, answer) => {
           if (payload.type === "machines" && answer !== undefined) {
             shown = answer.over(shown);
             events.machines(shown);
+            if (reads) void readOtherPcMutes(machineId);
           } else if (payload.type === "machine-message") {
             const status = payload.message;
             if (status.type === "pane-status") shown = shown.map((machine) => machine.id === payload.machine_id ? machineWithPaneStatus(machine, status) : machine);

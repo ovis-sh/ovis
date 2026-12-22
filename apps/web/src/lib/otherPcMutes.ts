@@ -3,7 +3,7 @@
  * mute of one of them is saved in that PC's list, not in the page PC's (lib/paneMutes.ts). Each list is known as that PC
  * last told it; from a PC too old to keep one there is none, and its rows offer no mute.
  */
-import { LOCAL_MACHINE, machinePath, paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
+import { machinePath, paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import { parsePreferencesConflict, type PreferencesPut, type SharedPreferences } from "../../../../packages/protocol/preferences.ts";
 import { apiFetch } from "./host.ts";
 import { currentPaneMutes, prunePaneMutes, setPaneMutes, subscribePaneMutes, togglePaneMute } from "./paneMutes.ts";
@@ -58,9 +58,9 @@ export function togglePaneAlerts(machineId: string, paneId: string, machines: re
     return Promise.resolve();
   }
   const mute = !muted.includes(paneId);
-  const own = machines.filter((machine) => machine.id === machineId).map((machine) => ({ ...machine, id: LOCAL_MACHINE }));
   const next = (changing.get(machineId) ?? Promise.resolve()).then(() => save(machineId, (keys) => {
-    const kept = prunePaneMutes(keys, own).filter((key) => key !== paneId);
+    // nothing else leaves the list: that PC keeps it in step with its panes, and this page's roster can be older than it
+    const kept = keys.filter((key) => key !== paneId);
     return mute ? [...kept, paneId] : kept;
   })).catch((error: unknown) => { console.warn("Ovis: the other PC did not save the mute", error instanceof Error ? error.message : error); });
   changing.set(machineId, next);
@@ -89,8 +89,12 @@ async function save(machineId: string, change: (keys: readonly string[]) => stri
 
 /** For a PC whose roster is read, not streamed: its events, which tell the list, do not come. */
 export async function readOtherPcMutes(machineId: string): Promise<void> {
+  const before = told.get(machineId);
   try {
     const response = await apiFetch(machinePath(machineId, "preferences"));
-    if (response.ok) otherPcMutesTold(machineId, (await response.json()) as SharedPreferences);
+    if (!response.ok) return;
+    const read = (await response.json()) as SharedPreferences;
+    // what was told while the read was out is newer
+    if (told.get(machineId) === before && read.revision !== before?.revision) otherPcMutesTold(machineId, read);
   } catch { /* its rows offer no mute until it answers */ }
 }

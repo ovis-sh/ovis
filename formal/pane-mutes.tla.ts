@@ -14,7 +14,8 @@
  * Bounds: 2 numbers, 2 terminals, and 4 more steps in all of: a third terminal, 2 moves, 2 presses, and 1 stop of Ovis or
  * failed save. Left out: a press on a number whose terminal changed since the last roster; and before a roster showed a
  * pane just muted, that pane moving, its number given out again or Ovis stopping (until then a mute goes by the number
- * alone). The panes of other PCs, whose rosters come through the same calls, are in pane-mutes.test.ts.
+ * alone). The panes of other PCs, whose rosters come through the same calls, are in pane-mutes.test.ts, as are a page shown a
+ * pane before the collector's roster has it, and a failed write of the terminals.
  *
  * Traceability: `apps/host/services/notify/pane-mutes.ts`, `apps/host/core/status-collector.ts`
  */
@@ -49,7 +50,7 @@ const start = (): PaneMutes => new PaneMutes({
   muted: () => saved,
   mute: (keys) => { if (failing) { failing = false; throw new Error("EACCES"); } saved = keys; mutes.changed(clock); },
   terminals: () => kept,
-  keep: (terminals) => { kept = terminals; },
+  keep: (terminals) => { kept = terminals; return true; },
 });
 let mutes = start();
 

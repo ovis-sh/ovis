@@ -23,8 +23,8 @@ export function keepPaneMutes(stateDir: string, preferences: PreferenceStore) {
       } catch (error) { console.warn(`Cannot read ${path}:`, error); return {}; }
     },
     keep: (terminals) => {
-      try { writeStateDocument(path, `${JSON.stringify({ terminals }, null, 2)}\n`, false); }
-      catch (error) { console.warn(`Cannot save ${path}:`, error); }
+      try { writeStateDocument(path, `${JSON.stringify({ terminals }, null, 2)}\n`, false); return true; }
+      catch (error) { console.warn(`Cannot save ${path}:`, error); return false; }
     },
   });
   return {
