@@ -18,7 +18,7 @@ import { codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
 import { onServedStatus, servedSelection, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
-import { startStatusCollector } from "../herdr-host/collector.ts";
+import { startStatusCollector, type StatusReplay } from "../herdr-host/collector.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
@@ -686,7 +686,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 
   let bridgeAgents: AgentNews = lifetime.store(() => new AgentNews(), next => { bridgeAgents = next; });
 
-  function onStatus(paneId: string, read: AgentStatus, agent: string | null, replay?: { before: AgentStatus; agent: string | null; askedAt?: number }, time?: CoreStatusTime): void {
+  function onStatus(paneId: string, read: AgentStatus, agent: string | null, replay?: StatusReplay, time?: CoreStatusTime): void {
     lifetime.observe();
     // Provider aliases of a recognized OmO are not a change of agent; a shell or another kind is.
     options.observeHookAgent?.(paneId, agent !== null && OMO_ALIASES.includes(agent) && omo.runs(paneId) ? "omo" : agent);
@@ -737,7 +737,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       waits.forget(paneId);
       return;
     }
-    reportStatus(paneId, raw, agent, { askedAt: replay?.askedAt, time });
+    reportStatus(paneId, raw, agent, { askedAt: replay?.askedAt, seen: replay?.seen, time });
   }
 
   /**
@@ -848,8 +848,11 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     };
   });
 
-  /** `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`) */
-  function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time }: { askedAt?: number | undefined; time?: CoreStatusTime | undefined } = {}): void {
+  /**
+   * `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`).
+   * `seen`: a person came to the pane after its turn ended, as a focus would tell of a finish already known (`onFocus`)
+   */
+  function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, seen, time }: { askedAt?: number | undefined; seen?: boolean | undefined; time?: CoreStatusTime | undefined } = {}): void {
     const valid = lifetime.capture();
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
@@ -872,7 +875,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const claudeAnswered = claudeEnd === "answered" && turns.get(paneId)?.claudeFailed;
     if (claudeAnswered) turns.forPane(paneId).claudeFailed = false;
     const failedRest = possibleRest(raw) && (codex.failed(paneId) || (agent === "claude" && turns.get(paneId)?.claudeFailed));
-    const status = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
+    const observed = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
+    const status = seen && completions.seen(paneId) ? "idle" : observed;
     if (askedAt === undefined) pending.status(paneId, queueStatus(paneId, status)); else pending.baseline(paneId, queueStatus(paneId, status), askedAt);
     drainPending(paneId);
     const tracker = omo.runs(paneId) ? null : agent === "claude" ? claudeAgents : agent === "opencode" ? opencodeAgents : holdsTaskTurn(agent) ? taskAgents : null;

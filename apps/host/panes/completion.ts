@@ -139,9 +139,10 @@ export class CompletionTracker {
   /**
    * Between two statuses at rest it is news only while the pane is shown as working (`unknown`
    * under another agent's name reads as work going on): herdr reads a finish nobody saw
-   * as `done` in one place and `idle` in another, and that difference must not undo a DONE.
+   * as `done` in one place and `idle` in another, and that difference must not undo a DONE,
+   * unless a person came to the pane (`seen`): a page's own read may show that rest already, with the alert still to go.
    */
-  replayed(paneId: string, status: AgentStatus, before: { before: AgentStatus; agent: string | null }): boolean {
+  replayed(paneId: string, status: AgentStatus, before: { before: AgentStatus; agent: string | null; seen?: boolean }): boolean {
     const shown = this.reported.get(paneId);
     const unseenWork = isAgentBusy(before.before) && !isAgentBusy(status) && !this.worked.has(paneId) && !this.finished.has(paneId) && (shown === undefined || !isAgentBusy(shown));
     if (shown === undefined || unseenWork) {
@@ -149,7 +150,7 @@ export class CompletionTracker {
       return true;
     }
     if (this.reportedOnly() && status !== shown) return true;
-    return isAgentBusy(shown) || isAgentBusy(status) || isAgentBusy(before.before);
+    return isAgentBusy(shown) || isAgentBusy(status) || isAgentBusy(before.before) || before.seen === true;
   }
 
   resync(panes: readonly { pane_id: string; agent_status: AgentStatus; agent?: string | null }[], newer: ReadonlySet<string>): void {
