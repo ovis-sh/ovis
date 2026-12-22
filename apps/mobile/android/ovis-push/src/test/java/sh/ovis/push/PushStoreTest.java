@@ -191,32 +191,32 @@ public class PushStoreTest {
     @Test public void keepsWhatAnAppFromBeforeTheSlotsKept() throws org.json.JSONException {
         MemoryPreferences prefs = new MemoryPreferences();
         prefs.values.put("endpoints", "{\"https://app.ovis.sh\":{\"endpoint\":\"https://push.ovis.sh/v1/push/b\",\"token\":\"t\",\"vapidKey\":\"k\"}}");
-        assertEquals("https://push.ovis.sh/v1/push/b", PushStore.slots(prefs).of("k").endpoint);
+        assertEquals("https://push.ovis.sh/v1/push/b", PushStore.slots(prefs).of("k", "https://app.ovis.sh").endpoint);
         // read only: the first save writes the slots and drops the old form
         assertEquals(0, prefs.commits);
         String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
-        PushStore.saveSlot(prefs, scope, "https://push.ovis.sh/v1/push/c", "t", "k2", 7);
+        PushStore.saveSlot(prefs, scope, "https://push.ovis.sh/v1/push/c", "t", "k2", 7, true);
         assertNull(prefs.values.get("endpoints"));
-        assertEquals("https://push.ovis.sh/v1/push/b", PushStore.slots(prefs).of("k").endpoint);
+        assertEquals("https://push.ovis.sh/v1/push/b", PushStore.slots(prefs).of("k", "https://app.ovis.sh").endpoint);
         assertEquals("https://push.ovis.sh/v1/push/c", PushStore.slots(prefs).at(scope).endpoint);
         PushStore.forget(prefs, scope);
         assertNull(PushStore.slots(prefs).at(scope));
-        assertEquals("https://push.ovis.sh/v1/push/b", PushStore.slots(prefs).of("k").endpoint);
+        assertEquals("https://push.ovis.sh/v1/push/b", PushStore.slots(prefs).of("k", "https://app.ovis.sh").endpoint);
     }
 
     @Test public void anotherTokenLeavesEveryPcsEndpointDeadUntilThatPcIsOpened() throws org.json.JSONException {
         MemoryPreferences prefs = new MemoryPreferences();
         PushStore.saveToken(prefs, "first");
         assertFalse(PushStore.anyDead(prefs));
-        PushStore.saveSlot(prefs, "http://a.lan", "https://push.ovis.sh/v1/push/a", "first", "ka", 1);
-        PushStore.saveSlot(prefs, "http://b.lan", "https://push.ovis.sh/v1/push/b", "first", "kb", 1);
+        PushStore.saveSlot(prefs, "http://a.lan", "https://push.ovis.sh/v1/push/a", "first", "ka", 1, true);
+        PushStore.saveSlot(prefs, "http://b.lan", "https://push.ovis.sh/v1/push/b", "first", "kb", 1, true);
         assertFalse(PushStore.anyDead(prefs));
         PushStore.saveToken(prefs, "second");
         assertTrue(PushStore.dead(prefs, PushStore.slots(prefs).at("http://a.lan")));
-        PushStore.saveSlot(prefs, "http://a.lan", "https://push.ovis.sh/v1/push/a2", "second", "ka", 2);
+        PushStore.saveSlot(prefs, "http://a.lan", "https://push.ovis.sh/v1/push/a2", "second", "ka", 2, true);
         assertFalse(PushStore.dead(prefs, PushStore.slots(prefs).at("http://a.lan")));
         assertTrue(PushStore.anyDead(prefs));
-        PushStore.saveSlot(prefs, "http://b.lan", "https://push.ovis.sh/v1/push/b2", "second", "kb", 2);
+        PushStore.saveSlot(prefs, "http://b.lan", "https://push.ovis.sh/v1/push/b2", "second", "kb", 2, true);
         assertFalse(PushStore.anyDead(prefs));
     }
 

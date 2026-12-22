@@ -116,7 +116,11 @@ public class AlertsOnThePhoneTest {
             PushPhone.arrives(context, question("a", A_ENDPOINT, A_ID, "w1:p1"), sent + 1);
             plugin(scenario, "dismiss", new JSONObject().put("ids", new JSONArray().put(mine.getString("id"))).toString());
             assertEquals("[a-w1:p1, b-w1:p1, old-w1:p1]", PushPhone.up(context, 3).keySet().toString());
-            JSONObject next = plugin(scenario, "listAlerts", "{}").getJSONObject("said").getJSONArray("alerts").getJSONObject(0);
+            // the system lists the one before for a moment
+            JSONObject next = mine;
+            for (int tries = 0; tries < 50 && next.getString("id").equals(mine.getString("id")); tries++) {
+                next = plugin(scenario, "listAlerts", "{}").getJSONObject("said").getJSONArray("alerts").getJSONObject(0);
+            }
             plugin(scenario, "dismiss", new JSONObject().put("ids", new JSONArray().put(next.getString("id"))).toString());
             assertEquals("[b-w1:p1, old-w1:p1]", PushPhone.up(context, 2).keySet().toString());
             // the app's own page or no PC's page: nobody's alerts, nobody's endpoint
@@ -163,6 +167,36 @@ public class AlertsOnThePhoneTest {
             awaitPage(scenario, B);
             plugin(scenario, "unsubscribe", "{}");
             assertEquals(0, PushPhone.up(context, 0).size());
+        }
+    }
+
+    @Test
+    public void aPageThatCameUpMeanwhileIsNotGivenAnotherPcsAddress() {
+        assertEquals("no_pc", PushPhone.subscribes(context, A, B, "keyA"));
+        assertEquals(B_ENDPOINT, PushPhone.endpointOf(context, B));
+        assertNull(PushPhone.subscribes(context, A, A, "keyA"));
+        assertEquals(A_ENDPOINT, PushPhone.endpointOf(context, A));
+    }
+
+    @Test
+    public void aRemovedPcAsksForNothing() throws Exception {
+        PushPhone.newToken(context, "t2");
+        assertEquals(1, PushPhone.up(context, 1).size());
+        PCStore.forget(context, A);
+        PCStore.forget(context, B);
+        assertEquals(0, PushPhone.up(context, 0).size());
+        PushPhone.newToken(context, "t3");
+        assertEquals(0, PushPhone.up(context, 0).size());
+    }
+
+    @Test
+    public void afterTheUpdateARelayPageStillTurnsOffWhatTheAppBeforeKept() throws Exception {
+        PushPhone.keptBefore(context, new JSONObject().put(BuildConfig.APP_ORIGIN, new JSONObject().put("endpoint", A_ENDPOINT).put("token", "t1").put("vapidKey", "keyA")));
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitPage(scenario, A);
+            assertEquals(A_ENDPOINT, endpoint(plugin(scenario, "getSubscription", "{ endpointOnly: true }")));
+            plugin(scenario, "unsubscribe", "{}");
+            assertNull(endpoint(plugin(scenario, "getSubscription", "{ endpointOnly: true }")));
         }
     }
 

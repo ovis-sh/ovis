@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import sh.ovis.push.AlertPages;
 
 /**
  * The PCs this app knows, kept in SharedPreferences, as PCStore in the iOS app keeps them in
@@ -504,6 +505,12 @@ final class PCStore {
 
     static synchronized void forget(Context context, String key) {
         forget(prefs(context), key);
+        AlertPages.forget(context, key, lastRelayPc(saved(context), key));
+    }
+
+    /** Whether `key` was the last relay PC the app had saved at its origin: no `saved` one is left there. */
+    static boolean lastRelayPc(List<String> saved, String key) {
+        return scoped(key) && saved.stream().noneMatch((other) -> scoped(other) && sameOrigin(other, key));
     }
 
     /** Forgets `key` in `prefs`: off the saved list, with its name and the relay ID its page said, and as current or last. */

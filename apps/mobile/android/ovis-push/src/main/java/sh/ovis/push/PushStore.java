@@ -92,9 +92,14 @@ final class PushStore {
         return page == null ? null : slots(prefs(context)).at(page);
     }
 
-    /** The endpoint of the PC with this key, or null. */
-    static synchronized PcSlots.Slot slotOf(Context context, String vapidKey) {
-        return slots(prefs(context)).of(vapidKey);
+    /** What is held for the PC `page` leads to, also from before the slots (PcSlots.held), or null. */
+    static synchronized PcSlots.Slot heldAt(Context context, String page) {
+        return page == null ? null : slots(prefs(context)).held(page);
+    }
+
+    /** The endpoint of the PC with this key, for `page`, or null. */
+    static synchronized PcSlots.Slot slotOf(Context context, String vapidKey, String page) {
+        return slots(prefs(context)).of(vapidKey, page);
     }
 
     /** The pages of the PC an alert sent to `endpoint` came from, the last used first; none for an address this phone does not know. */
@@ -103,14 +108,15 @@ final class PushStore {
         return sender == null ? Collections.emptyList() : sender.pages;
     }
 
-    static synchronized void saveSlot(Context context, String page, String endpoint, String token, String vapidKey, long now) throws JSONException {
-        saveSlot(prefs(context), page, endpoint, token, vapidKey, now);
+    static synchronized PcSlots.Slot saveSlot(Context context, String page, String endpoint, String token, String vapidKey, long now, boolean one) throws JSONException {
+        return saveSlot(prefs(context), page, endpoint, token, vapidKey, now, one);
     }
 
-    static void saveSlot(SharedPreferences prefs, String page, String endpoint, String token, String vapidKey, long now) throws JSONException {
+    static PcSlots.Slot saveSlot(SharedPreferences prefs, String page, String endpoint, String token, String vapidKey, long now, boolean one) throws JSONException {
         PcSlots all = slots(prefs);
-        all.save(vapidKey, page, endpoint, token, now);
+        PcSlots.Slot saved = all.save(vapidKey, page, endpoint, token, now, one);
         prefs.edit().putString("pcs", all.write()).putString("token", token).remove("endpoints").apply();
+        return saved;
     }
 
     static synchronized void forget(Context context, String page) throws JSONException {
@@ -120,6 +126,17 @@ final class PushStore {
     static void forget(SharedPreferences prefs, String page) throws JSONException {
         PcSlots all = slots(prefs);
         all.remove(page);
+        prefs.edit().putString("pcs", all.write()).remove("endpoints").apply();
+    }
+
+    /** The person removed the saved PC `page` (PcSlots.forget). */
+    static synchronized void forgetPage(Context context, String page, boolean lastOfOrigin) throws JSONException {
+        forgetPage(prefs(context), page, lastOfOrigin);
+    }
+
+    static void forgetPage(SharedPreferences prefs, String page, boolean lastOfOrigin) throws JSONException {
+        PcSlots all = slots(prefs);
+        all.forget(page, lastOfOrigin);
         prefs.edit().putString("pcs", all.write()).remove("endpoints").apply();
     }
 

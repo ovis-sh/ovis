@@ -196,16 +196,17 @@ async function subscribeDevice(alerts?: AlertPrefs, handedOver: Recovered | null
 
 /**
  * `renew`: the app may give another endpoint than before, as the push relay drops one after 60 quiet days and the app
- * replaces it in time. The PC took the one before (`pcTook`) and would go on pushing there too, so it drops that first:
- * an older PC rings a phone once for each endpoint it holds, and a newer one ends all the phone's when one is dropped.
+ * replaces it in time. The PC would go on pushing to those before, so it drops them first: the one it took from this page
+ * (`pcTook`), and `earlier`, what the app knows it had, also by another address of the PC. An older PC rings a phone once
+ * for each endpoint it holds, and a newer one ends all the phone's when one is dropped.
  */
 async function subscribeApp(alerts?: AlertPrefs): Promise<string> {
   const applicationServerKey = await fetchPushKey();
-  const subscribe = async () => (await callNative<{ subscription: AppSubscription }>(PUSH_PLUGIN, "subscribe", { applicationServerKey, renew: true })).subscription;
-  let subscription = await subscribe();
+  const subscribe = () => callNative<{ subscription: AppSubscription; earlier?: string[] }>(PUSH_PLUGIN, "subscribe", { applicationServerKey, renew: true });
+  let { subscription, earlier = [] } = await subscribe();
   const before = pcTaken();
-  if (before !== null && before !== subscription.endpoint) {
-    await unregisterPushSubscription(before);
+  if (before !== subscription.endpoint) {
+    for (const endpoint of new Set([...(before === null ? [] : [before]), ...earlier])) await unregisterPushSubscription(endpoint);
     pcTook(null);
   }
   try {
@@ -216,7 +217,7 @@ async function subscribeApp(alerts?: AlertPrefs): Promise<string> {
     if (!(error instanceof ApiError && error.code === "subscription_gone")) throw error;
     pcTook(null);
     await callNative(PUSH_PLUGIN, "unsubscribe");
-    subscription = await subscribe();
+    ({ subscription } = await subscribe());
     await registerPushSubscription(subscription, alerts);
   }
   return subscription.endpoint;
@@ -285,11 +286,11 @@ export async function removeOtherPushSubscriptions(off: () => boolean): Promise<
 async function unsubscribeDevice(): Promise<void> {
   if (appPush()) {
     // Removal needs the kept endpoint even when the phone's decryption keys are damaged.
-    const { subscription } = await callNative<{ readonly subscription: Pick<AppSubscription, "endpoint"> | null }>(
+    const { subscription, earlier = [] } = await callNative<{ readonly subscription: Pick<AppSubscription, "endpoint"> | null; readonly earlier?: string[] }>(
       PUSH_PLUGIN, "getSubscription", { endpointOnly: true },
     );
     // what this PC took last goes too where the app gives another or none: a renewal the PC was never told of
-    const held = new Set([pcTaken(), subscription?.endpoint ?? null].filter((endpoint) => endpoint !== null));
+    const held = new Set([pcTaken(), subscription?.endpoint ?? null, ...earlier].filter((endpoint) => endpoint !== null));
     // the app forgets its endpoint only once the PC has: unlike a browser's, an endpoint the app
     // drops stays live at the relay, so the phone would go on getting this PC's alerts with nothing
     // left here to remove them by. A removal the PC did not take is tried again (lib/useNotifications.ts).

@@ -118,7 +118,7 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
         return Home.alertsPc(shown.webView?.url, current: PCStore.current, appOrigin: PCStore.shellOrigin)
     }
 
-    /// `renew`: the page has its PC drop the endpoint it had when it is given another (apps/web/src/lib/push.ts
+    /// `renew`: the page has its PC drop the endpoints it had before (`earlier` in the answer, apps/web/src/lib/push.ts
     /// subscribeApp), so one that grows old is replaced before the relay drops it. A page that does not say so keeps the
     /// old one: its PC would ring twice.
     @objc func subscribe(_ call: CAPPluginCall) {
@@ -143,15 +143,16 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
                     return
                 }
                 let keys = try keyStore().getOrCreate()
-                let entry = try await pcEndpoint(for: vapidKey, page: page, renew: call.getBool("renew") == true)
+                let renew = call.getBool("renew") == true
+                let entry = try await pcEndpoint(for: vapidKey, page: page, renew: renew)
                 guard shownPc == page else {
                     call.reject("Push needs an open PC", "no_pc")
                     return
                 }
                 var slots = Self.slots()
-                slots.save(vapidKey, page: page, endpoint: entry.endpoint, token: entry.token, environment: entry.environment, now: Date().timeIntervalSince1970)
+                let saved = slots.save(vapidKey, page: page, endpoint: entry.endpoint, token: entry.token, environment: entry.environment, now: Date().timeIntervalSince1970, one: renew)
                 try Self.keep(slots)
-                call.resolve(["subscription": subscription(entry.endpoint, keys)])
+                call.resolve(["subscription": subscription(entry.endpoint, keys), "earlier": saved.was])
             } catch { call.reject("Could not set up push", "failed") }
         }
     }
@@ -221,22 +222,22 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
     /// The PC's endpoint: the kept one while it was made for this device token and environment, and with `renew` a new one
     /// in time, where the relay gives it.
     @MainActor private func pcEndpoint(for vapidKey: String, page: String, renew: Bool) async throws -> Endpoint {
-        let kept = Self.slots().of(vapidKey)
+        let kept = Self.slots().of(vapidKey, page: page)
         let saved = kept.map { Endpoint(endpoint: $0.endpoint, token: $0.token, vapidKey: vapidKey, environment: $0.environment) }
         let entry = try await endpoint(for: vapidKey, saved: saved)
-        guard renew, let kept, entry.endpoint == kept.endpoint, kept.renews(page, Date().timeIntervalSince1970) else { return entry }
+        guard renew, let kept, entry.endpoint == kept.endpoint, kept.ageing(Date().timeIntervalSince1970) else { return entry }
         return (try? await endpoint(for: vapidKey, saved: nil)) ?? entry
     }
 
     @objc func getSubscription(_ call: CAPPluginCall) {
         Task { @MainActor in
             do {
-                guard let page = shownPc, let saved = Self.slots().at(page) else {
+                guard let page = shownPc, let saved = Self.slots().held(page) else {
                     call.resolve(["subscription": NSNull()])
                     return
                 }
                 if call.getBool("endpointOnly") == true {
-                    call.resolve(["subscription": ["endpoint": saved.endpoint]])
+                    call.resolve(["subscription": ["endpoint": saved.endpoint], "earlier": saved.was])
                     return
                 }
                 guard let keys = try keyStore().read() else {

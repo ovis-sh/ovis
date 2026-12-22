@@ -5,6 +5,8 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import com.google.firebase.messaging.RemoteMessage;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +37,32 @@ public final class PushPhone {
     }
 
     public static void subscribed(Context context, String page, String vapidKey, String endpoint, String token) throws Exception {
-        PushStore.saveSlot(context, page, endpoint, token, vapidKey, System.currentTimeMillis());
+        PushStore.saveSlot(context, page, endpoint, token, vapidKey, System.currentTimeMillis(), true);
+    }
+
+    /** What an app from before the slots kept: `entries`, by page origin. */
+    public static void keptBefore(Context context, JSONObject entries) {
+        context.getSharedPreferences("ovis_push", Context.MODE_PRIVATE).edit().remove("pcs").putString("endpoints", entries.toString()).commit();
+    }
+
+    /** The code of the refusal, or null, as `asking`'s page subscribes for `vapidKey` and `shown` is up once it is answered. */
+    public static String subscribes(Context context, String asking, String shown, String vapidKey) {
+        String[] refused = { null };
+        OvisPushPlugin plugin = new OvisPushPlugin() {
+            @Override public Context getContext() { return context; }
+            @Override String shownPc() { return shown; }
+            @Override String fcmToken() { return "t1"; }
+        };
+        plugin.register(new PluginCall(null, "OvisPush", "1", "subscribe", new JSObject().put(OvisPushPlugin.ASKED_BY, asking).put("applicationServerKey", vapidKey)) {
+            @Override public void resolve(JSObject data) {}
+            @Override public void reject(String message, String code, Exception error, JSObject data) { refused[0] = code; }
+        }, false);
+        return refused[0];
+    }
+
+    public static String endpointOf(Context context, String page) {
+        PcSlots.Slot slot = PushStore.slotAt(context, page);
+        return slot == null ? null : slot.endpoint;
     }
 
     public static void newToken(Context context, String token) {

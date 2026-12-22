@@ -265,7 +265,7 @@ it("still cleans up the browser subscription when registration fails", async () 
 describe("in the phone app", () => {
   /** The page has no service worker and no Notification. */
   const KEYS = { p256dh: Buffer.from(new Uint8Array(65).fill(9)).toString("base64url"), auth: Buffer.from(new Uint8Array(16).fill(3)).toString("base64url") };
-  let app: { permission: string; answer: string; saved: string | null; made: number; calls: string[]; checkGate: Promise<void> | null };
+  let app: { permission: string; answer: string; saved: string | null; earlier?: string[]; made: number; calls: string[]; checkGate: Promise<void> | null };
   let sent: Array<{ url: string; method: string | undefined; body: unknown }>;
   const subscription = (endpoint: string) => ({ endpoint, expirationTime: null, keys: KEYS });
 
@@ -287,9 +287,9 @@ describe("in the phone app", () => {
         if (method === "subscribe") {
           expect(options).toEqual({ applicationServerKey: SERVER_KEY, renew: true });
           app.saved ??= `https://push.ovis.sh/v1/push/${++app.made}`;
-          return { subscription: subscription(app.saved) };
+          return { subscription: subscription(app.saved), ...(app.earlier && { earlier: app.earlier }) };
         }
-        if (method === "getSubscription") return { subscription: app.saved === null ? null : subscription(app.saved) };
+        if (method === "getSubscription") return { subscription: app.saved === null ? null : subscription(app.saved), ...(app.saved !== null && app.earlier && { earlier: app.earlier }) };
         if (method === "unsubscribe") app.saved = null;
         return undefined;
       },
@@ -416,6 +416,30 @@ describe("in the phone app", () => {
           expect(pc.held()).toEqual([endpoint!]);
         });
       }
+
+      it("has the PC drop what the app knows it had, where this page does not know it", async () => {
+        const pc = pcOf(kind);
+        const relay = await ensurePushSubscription();
+        window.localStorage.clear(); // another address of the PC, or the site's storage was cleared
+        app.saved = null;
+        const tailnet = await ensurePushSubscription();
+        window.localStorage.clear();
+        app.saved = null;
+        app.earlier = [tailnet!, relay!];
+        const renewed = await ensurePushSubscription();
+        expect(pc.held()).toEqual([renewed!]);
+      });
+
+      it("ends all the app knows the PC had when alerts go off", async () => {
+        const pc = pcOf(kind);
+        const relay = await ensurePushSubscription();
+        window.localStorage.clear();
+        app.saved = null;
+        await ensurePushSubscription();
+        app.earlier = [relay!];
+        await removePushSubscription();
+        expect(pc.held()).toEqual([]);
+      });
 
       it("ends the endpoint the PC took when alerts go off before it heard of the renewed one", async () => {
         const pc = pcOf(kind);

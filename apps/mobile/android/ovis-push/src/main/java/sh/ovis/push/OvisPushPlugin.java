@@ -44,21 +44,24 @@ import org.json.JSONObject;
 )
 public class OvisPushPlugin extends Plugin {
     private static final int RELAY_TIMEOUT_MS = 15_000;
+    /** where a `subscribe` call keeps the page that asked: another PC's may be up once the person answered the permission */
+    static final String ASKED_BY = "ovis.askedBy";
 
     /**
      * The open PC's subscription, or null: also for an endpoint that takes nothing any more, as FCM replaced this phone's
-     * token, so the page subscribes again. With `endpointOnly` that one is given too, for the PC to drop.
+     * token, so the page subscribes again. With `endpointOnly` that one is given too, for the PC to drop, with those before it.
      */
     @PluginMethod
     public void getSubscription(PluginCall call) {
         boolean endpointOnly = Boolean.TRUE.equals(call.getBoolean("endpointOnly", false));
-        PcSlots.Slot saved = PushStore.slotAt(getContext(), shownPc());
+        PcSlots.Slot saved = PushStore.heldAt(getContext(), shownPc());
         if (saved != null && !endpointOnly && PushStore.dead(getContext(), saved)) saved = null;
         try {
             JSObject result = new JSObject();
             if (saved == null) result.put("subscription", JSONObject.NULL);
             else if (endpointOnly) {
                 result.put("subscription", new JSObject().put("endpoint", saved.endpoint));
+                result.put("earlier", new JSArray(saved.was));
             } else {
                 PushKeys keys = PushStore.stored(getContext());
                 result.put("subscription", keys == null ? JSONObject.NULL : subscription(saved.endpoint, keys));
@@ -77,16 +80,18 @@ public class OvisPushPlugin extends Plugin {
      * Asks for notifications (Android 13 and later), then gets this PC an endpoint, reusing the saved
      * one while its FCM token and PC key are unchanged. `applicationServerKey`: the PC's VAPID public
      * key (its GET /api/push), base64url, as a browser's pushManager.subscribe takes it; the relay pins
-     * the endpoint to it. `renew`: the page has its PC drop the endpoint it had when it is given another
-     * (apps/web/src/lib/push.ts subscribeApp), so one that grows old is replaced before the relay drops it.
+     * the endpoint to it. `renew`: the page has its PC drop the endpoints it had before (`earlier` in the answer,
+     * apps/web/src/lib/push.ts subscribeApp), so one that grows old is replaced before the relay drops it.
      * A page that does not say so keeps the old one: its PC would ring twice.
      */
     @PluginMethod
     public void subscribe(PluginCall call) {
-        if (shownPc() == null) {
+        String page = shownPc();
+        if (page == null) {
             call.reject("Push needs an open PC", "no_pc");
             return;
         }
+        call.getData().put(ASKED_BY, page);
         if (!isPublicKey(call.getString("applicationServerKey"))) {
             call.reject("applicationServerKey must be the PC's VAPID public key", "invalid_key");
             return;
@@ -219,7 +224,7 @@ public class OvisPushPlugin extends Plugin {
     }
 
     /** The saved PC whose page is loaded now (PcPage), or null; asked on the UI thread, as only it reads the WebView. */
-    private String shownPc() {
+    String shownPc() {
         Activity activity = getActivity();
         if (!(activity instanceof PcPage)) return null;
         CompletableFuture<String> shown = new CompletableFuture<>();
@@ -234,31 +239,36 @@ public class OvisPushPlugin extends Plugin {
         }
     }
 
+    String fcmToken() throws ExecutionException, InterruptedException, TimeoutException {
+        FirebaseMessaging messaging = FirebaseMessaging.getInstance();
+        // keeps the token fresh from now on; the manifest leaves it off until a PC subscribes
+        messaging.setAutoInitEnabled(true);
+        return Tasks.await(messaging.getToken(), 30, TimeUnit.SECONDS);
+    }
+
     /** `account`: the doorbell's slot (subscribeAccount), else the open PC's. */
-    private void register(PluginCall call, boolean account) {
-        String page = account ? null : shownPc();
-        if (!account && page == null) {
-            call.reject("Push needs an open PC", "no_pc");
-            return;
-        }
+    void register(PluginCall call, boolean account) {
         String vapidKey = call.getString("applicationServerKey").replace("=", "");
         try {
-            FirebaseMessaging messaging = FirebaseMessaging.getInstance();
-            // keeps the token fresh from now on; the manifest leaves it off until a PC subscribes
-            messaging.setAutoInitEnabled(true);
-            String token = Tasks.await(messaging.getToken(), 30, TimeUnit.SECONDS);
+            String token = fcmToken();
             String endpoint;
+            JSObject result = new JSObject();
             if (account) {
                 PushStore.Endpoint saved = PushStore.accountEndpoint(getContext());
                 boolean live = saved != null && token.equals(saved.token) && vapidKey.equals(saved.vapidKey.replace("=", ""));
                 endpoint = live ? saved.endpoint : registerWithRelay(token, vapidKey);
                 PushStore.saveAccountEndpoint(getContext(), endpoint, token, vapidKey);
             } else {
-                endpoint = pcEndpoint(page, token, vapidKey, Boolean.TRUE.equals(call.getBoolean("renew", false)));
-                PushStore.saveSlot(getContext(), page, endpoint, token, vapidKey, System.currentTimeMillis());
+                String page = call.getData().optString(ASKED_BY);
+                boolean renew = Boolean.TRUE.equals(call.getBoolean("renew", false));
+                endpoint = pcEndpoint(page, token, vapidKey, renew);
+                if (!page.equals(shownPc())) {
+                    call.reject("Push needs an open PC", "no_pc");
+                    return;
+                }
+                result.put("earlier", new JSArray(PushStore.saveSlot(getContext(), page, endpoint, token, vapidKey, System.currentTimeMillis(), renew).was));
                 OvisMessagingService.settleMoved(getContext());
             }
-            JSObject result = new JSObject();
             result.put("subscription", subscription(endpoint, PushStore.keys(getContext())));
             call.resolve(result);
         } catch (InterruptedException e) {
@@ -271,9 +281,9 @@ public class OvisPushPlugin extends Plugin {
 
     /** The PC's endpoint: the kept one while it was made for this token, and with `renew` a new one in time, where the relay gives it. */
     private String pcEndpoint(String page, String token, String vapidKey, boolean renew) throws IOException, JSONException {
-        PcSlots.Slot saved = PushStore.slotOf(getContext(), vapidKey);
+        PcSlots.Slot saved = PushStore.slotOf(getContext(), vapidKey, page);
         if (saved == null || !token.equals(saved.token)) return registerWithRelay(token, vapidKey);
-        if (!renew || !saved.renews(page, System.currentTimeMillis())) return saved.endpoint;
+        if (!renew || !saved.ageing(System.currentTimeMillis())) return saved.endpoint;
         try {
             return registerWithRelay(token, vapidKey);
         } catch (IOException | JSONException later) {

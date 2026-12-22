@@ -56,6 +56,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import sh.ovis.push.AccountRing;
+import sh.ovis.push.AlertPages;
 import sh.ovis.push.AlertProof;
 import sh.ovis.push.OvisMessagingService;
 import sh.ovis.push.PcPage;
@@ -1307,7 +1308,7 @@ public class MainActivity extends BridgeActivity implements PcPage {
             PCStore.saved(this),
             PCStore.current(this),
             shown,
-            alertPages(intent),
+            AlertPages.of(intent),
             PCStore.ids(this),
             intent.getStringExtra(OvisMessagingService.EXTRA_SERVER_ID),
             intent.getStringExtra(OvisMessagingService.EXTRA_MACHINE),
@@ -1326,14 +1327,6 @@ public class MainActivity extends BridgeActivity implements PcPage {
         PCStore.fail(null, null);
         PCStore.redirects = 0;
         return true;
-    }
-
-    /** The pages that lead to the PC of a tapped alert; an alert shown before the app was updated names one. */
-    private static List<String> alertPages(Intent intent) {
-        String[] pages = intent.getStringArrayExtra(OvisMessagingService.EXTRA_PAGES);
-        if (pages != null) return Arrays.asList(pages);
-        String origin = intent.getStringExtra(OvisMessagingService.EXTRA_ORIGIN);
-        return origin == null ? Collections.emptyList() : Collections.singletonList(origin);
     }
 
     /**
