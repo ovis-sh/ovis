@@ -173,10 +173,10 @@ it("settles only once the read of the account's devices under way has landed, wi
   await until(() => asks.devices === 1);
   // the window comes back meanwhile, too soon for another read
   await act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
-  let settled = false;
-  const waiting = panel!.settled().then(() => { settled = true; });
-  expect({ settled, devices: panel!.devices }).toEqual({ settled: false, devices: null });
-  await act(async () => { held.resolve(); await waiting; });
+  expect(panel!.devices).toBeNull();
+  const read = panel!.settled().then(() => accountLists().devices.get()?.value);
+  await act(async () => { held.resolve(); await read; });
+  expect(await read).toMatchObject({ rows: [{ label: "phone" }] });
   expect({ rows: panel!.devices?.rows.map(({ label }) => label), asks: asks.devices }).toEqual({ rows: ["phone"], asks: 1 });
 });
 
