@@ -9,6 +9,7 @@ import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, st
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import { darwinProcess } from "../../platform/darwin-process.ts";
+import { statWords } from "../../platform/linux-process.ts";
 import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { processAlive, processStartUpperBoundAsync } from "../../platform/process-start.ts";
@@ -442,9 +443,7 @@ export async function claudeProcessRecord(
       !("procStart" in record) || typeof record.procStart !== "string") return null;
     if (platform === "linux") {
       if (!/^\d+$/.test(record.procStart)) return null;
-      const processStat = await readFile(`/proc/${pid}/stat`, "utf8");
-      const fields = processStat.slice(processStat.lastIndexOf(") ") + 2).split(" ");
-      if (fields[19] !== record.procStart) return null;
+      if (statWords(await readFile(`/proc/${pid}/stat`, "utf8"))?.[19] !== record.procStart) return null;
     } else if (platform === "win32") {
       const started = fileTimeMs(record.procStart);
       if (started === null || (await table()).find((row) => row.pid === pid)?.started !== started) return null;
