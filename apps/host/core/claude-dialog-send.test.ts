@@ -9,6 +9,7 @@ import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
 import { inputController, inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
 import { createSubmitText, freeClaudeBox, InputDraftError, WithheldEnterError } from "./composer.ts";
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { attachedFacts, attachedQueue } from "./pending.fake.ts";
 import recordedPastes from "../fixtures/claude-paste-rows.json";
 
@@ -432,6 +433,87 @@ it.skipIf(!linux).each(["first", "second", "space", "blank", "stable"])("checks 
   expect(escapes).toBe(when === "stable" ? 2 : when === "first" ? 0 : 1);
   expect(cleared).toBe(when === "stable");
 });
+
+const box = (text: string) => [RULE, `❯ ${text}`, RULE].join("\n");
+/** The three ways Ovis empties Claude's box: the text it was asked to take out, and what is asked for with that text there */
+const CLEARS = {
+  "the copy of a cancelled message": { text: "previous", ask: async () => () => freeClaudeBox(ovisWriter("composer"), "w:p1", false, () => {}, Date.now() + 30_000, false, "previous") },
+  "a paste taken back": { text: "hello", ask: async () => {
+    const again = await withheldPaste("hello", "❯ hello extra");
+    return () => submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again("take_back"));
+  } },
+  "a draft for Clear it and send": { text: "a draft", ask: async () => {
+    screen = box("a draft");
+    const refused = await submit()("w:p1", "chat", "chat", Date.now()).then(() => null, error => error);
+    if (!(refused instanceof InputDraftError) || !refused.identity) throw new Error("Expected InputDraftError");
+    const confirmation = { draft: refused.draft, identity: refused.identity, box: refused.box };
+    return () => submit()("w:p1", "chat", "chat", Date.now(), false, undefined, { clearDraft: "a draft", confirmation });
+  } },
+} as const;
+const ESC = { [PAINTS.kitty]: "\x1b[27u", [PAINTS.legacy]: "\x1b" };
+const CTRL_K_U = { [PAINTS.kitty]: "\x1b[107;5u\x1b[117;5u", [PAINTS.legacy]: "\x0b\x15" };
+/** What the person has done by the time herdr-core presses a key it holds */
+const MEANWHILE = {
+  "cleared the box": () => box(""), "typed on": (text: string) => box(`${text}, and more`),
+  "opened a dialog": () => [RULE, " Bash command", "   touch later", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"].join("\n"),
+};
+
+for (const [what, { text, ask }] of Object.entries(CLEARS)) {
+  const chords = text === "a draft";
+  /** Asks for it with `text` in the box. `press` is told of each key, and empties the box as Claude does. */
+  const asked = async () => {
+    record("idle");
+    await foregroundChoice("w:p1");
+    const clear = await ask();
+    screen = box(text);
+    calls.length = 0;
+    let presses = 0;
+    return { clear, press: () => { if (chords || ++presses === 2) screen = box(""); } };
+  };
+  const onCore = async (options: Parameters<typeof holdingCore>[1]) => {
+    const { clear, press } = await asked();
+    const pressed: string[] = [];
+    let typed = 0;
+    using _core = holdingCore(join(root, "core"), { ...options, herdr: join(root, "herdr.sock"),
+      pasted: () => { screen = box("chat"); },
+      typed: () => { typed++; },
+      reached: key => {
+        if (key === JSON.stringify("\r")) { screen = box(""); return; }
+        pressed.push(`${key} on ${screen === box(text) ? "the box it was checked for" : "another screen"}`);
+        press();
+      } });
+    const failed = await clear().then(() => null, (error: unknown) => error);
+    return { failed, pressed, typed };
+  };
+
+  it.skipIf(!linux).each([["cleared the box", PAINTS.kitty], ["typed on", PAINTS.legacy], ["opened a dialog", PAINTS.kitty]] as const)(
+    `takes ${what} out of the box on herdr-core before anyone has %s there, however lately someone typed`, async (meanwhile, paint) => {
+      // a key sent by name waits until nobody has typed for 3 s, and by then the screen is another
+      const { failed, pressed, typed } = await onCore({ paint, held: () => { screen = MEANWHILE[meanwhile](text); } });
+      const keys = chords ? [CTRL_K_U[paint]!] : [ESC[paint]!, ESC[paint]!];
+      expect({ failed, pressed }).toEqual({ failed: null, pressed: keys.map(key => `${JSON.stringify(key)} on the box it was checked for`) });
+      // as the person's own keys: hc would hold the next message for the draft it still believes in after automatic ones
+      expect(typed).toBe(pressed.length + (chords ? 1 : 0));
+    });
+
+  it.skipIf(!linux).each(Object.keys(MEANWHILE) as (keyof typeof MEANWHILE)[])(
+    `presses no key for ${what} on herdr-core once someone has %s right before it goes`, async meanwhile => {
+      const { failed, pressed } = await onCore({ painted: () => { screen = MEANWHILE[meanwhile](text); } });
+      expect(failed).toBeInstanceOf(HerdrError);
+      expect(pressed).toEqual([]);
+    });
+
+  it.skipIf(!linux)(`has herdr press the keys for ${what} by name, as before`, async () => {
+    const { clear, press } = await asked();
+    onCall = call => {
+      if (call.method === "pane.send_text") screen = box("chat");
+      if (call.method === "pane.send_keys") press();
+    };
+    await clear();
+    expect(typed().filter(call => call.method === "pane.send_keys").map(call => call.params))
+      .toEqual((chords ? [["ctrl+k", "ctrl+u"], ["Enter"]] : [["esc"], ["esc"]]).map(keys => ({ pane_id: "w:p1", keys })));
+  });
+}
 
 it.skipIf(!linux)("commits Claude's echoed paste ending in a backslash after its protective space", async () => {
   const text = "line" + "\\";

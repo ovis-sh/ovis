@@ -523,12 +523,14 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   // the read proved the box holds the copy: a lone Esc on an EMPTY box would open Claude's
   // rewind dialog instead
   const esc = withFinalConfirm(writer, confirm);
+  // hc holds a key sent by name until nobody has typed for 3 s, and this look is long past by then: there it goes at once
+  const direct = capabilities().attach === "hc";
   authorize();
-  await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm }).catch(refusal);
+  await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm, direct }).catch(refusal);
   // fixed wait: Claude Code takes the second Esc only after a gap
   await Bun.sleep(RESTORED_CLEAR_GAP_MS);
   authorize();
-  await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm }).catch(refusal);
+  await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm, direct }).catch(refusal);
   // fixed wait: the box redraws after the two Esc presses before it reads empty
   await Bun.sleep(RESTORED_CLEAR_SETTLE_MS);
   if (claudeInputDraft(...await claudeBoxReads(paneId))) throw new HerdrError("input_draft", CLAUDE_INPUT_DRAFT_MESSAGE);
@@ -993,7 +995,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
               const confirm = target ? () => target.confirm(() =>
                 claudeInputReady(paneId, attachments.get(paneId)?.cols, { clear: clearDraft })).catch(() => false) : undefined;
               const clear = withFinalConfirm(activeWriter, confirm);
-              await inputController.sendKeys(clear.writer, paneId, CLAUDE_CLEAR_INPUT_KEYS, { guard: allowed, confirm: clear.confirm });
+              await inputController.sendKeys(clear.writer, paneId, CLAUDE_CLEAR_INPUT_KEYS,
+                { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" }); // freeClaudeBox's Esc says why
             } catch (error) {
               if (error instanceof HerdrError && error.code === "cancelled") inTime(reserve);
               throw error;
