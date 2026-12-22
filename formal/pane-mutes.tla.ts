@@ -3,7 +3,7 @@
  *
  * Imports and drives the production `PaneMutes` class directly, on one PC. herdr opens, moves and closes panes and gives
  * a free number out again, each to a terminal of its own. It can stop and start again, with every pane back under its
- * number in a terminal of a new name, or give way to another herdr with panes of the same numbers. A roster is asked for
+ * number in a terminal of a new name, or give way to another herdr with panes and terminals of the same names. A roster is asked for
  * by one action and answered by another, so that anything falls between, and another follows every change, as herdr's
  * word of a change makes the collector ask. A browser mutes or unmutes a pane at any moment, Ovis stops and starts again
  * on what it saved, and a save can fail.
@@ -14,14 +14,15 @@
  * - `noMuteIsLeftBehind`: by then the list names no pane that is gone.
  *
  * Bounds: 2 numbers, 2 terminals, and any 3 more steps of these: a third terminal, a move, a press, a stop of Ovis, a
- * failed save, and at most once a new start of herdr or another herdr. `--full` takes 4 steps, for which the 2 GB a pull
- * request's runner gives Node are too few. Left out: a press on a number whose terminal changed since the last roster;
- * before a roster showed a pane just muted, that pane moving, its number given out again, or Ovis or herdr stopping (until
- * then a mute goes by the number alone); a change herdr made and stopped before any roster had it; and between herdr's new
- * start and its first roster, a pane that moves, and one that closes and whose number is given out again: nothing tells
- * the new terminal under that number from the old one come back, so it starts muted. The panes of other PCs, whose rosters
- * come through the same calls, are in pane-mutes.test.ts, as are a page shown a pane before the collector's roster has it,
- * and a failed write of the terminals.
+ * failed save, and at most once a new start of herdr or another herdr. `--full` takes 4 steps without the third
+ * terminal: with it, Node's 4 GB are too few. A pull request's runner gives Node 2. Left out: a press on a number whose
+ * terminal changed since the last roster; before a roster showed a pane just muted, that pane moving, its number given
+ * out again, or Ovis or herdr stopping (until then a mute goes by the number alone); a change herdr made and stopped
+ * before any roster had it; and between herdr's new start and its first roster, a pane that moves, and one that closes
+ * and whose number is given out again: nothing tells the new terminal under that number from the old one come back, so
+ * it starts muted. The panes of other PCs, whose rosters come through the same calls, are in pane-mutes.test.ts, as are
+ * a page shown a pane before the collector's roster has it, a failed write of the terminals, and an update of herdr
+ * that hands its terminals on under their names.
  *
  * Traceability: `apps/host/services/notify/pane-mutes.ts`, `apps/host/core/status-collector.ts`
  */
@@ -29,7 +30,7 @@ import { type HerdrLife, type KeptTerminals, PaneMutes, type PaneMutesPorts } fr
 import { FULL } from "./bounds.ts";
 
 type Pane = "p1" | "p2";
-const TERMINALS = 3;
+const TERMINALS = FULL ? 2 : 3;
 const IN_ALL = FULL ? 4 : 3;
 
 /** the terminal under each number now (0: none) */
@@ -57,8 +58,8 @@ let current = false;
 
 let saved: string[] = [];
 let kept: KeptTerminals = { terminals: {}, herdrs: {} };
-/** a terminal's ID, new in each life of herdr */
-const named = (terminal: number): string => `t${restarts}-${terminal}`;
+/** a terminal's ID: new in each life of a herdr, but the other herdr has given out the same ones as the first */
+const named = (terminal: number): string => `t${place === 1 ? 0 : restarts}-${terminal}`;
 /** as a file has them: nothing in it is the very object that was written */
 const copied = ({ terminals, herdrs }: KeptTerminals): KeptTerminals =>
   ({ terminals: { ...terminals }, herdrs: Object.fromEntries(Object.entries(herdrs).map(([machineId, { place: at, life }]) => [machineId, { place: at, life }])) });

@@ -22,26 +22,20 @@
     },
     {
       "name": "a-gone-panes-mute-stays",
-      "before": "if (terminal === undefined || moved === undefined) continue;",
+      "before": "if (terminal === undefined || moved === undefined) { gone.set(key, GONE); continue; }",
       "after": "if (terminal === undefined || moved === undefined) { next.add(key); continue; }",
       "breaks": "noMuteIsLeftBehind"
     },
     {
       "name": "a-herdr-that-starts-again-loses-the-mutes",
-      "before": "if (before?.place === herdr.place) this.rename(",
-      "after": "if (before === undefined) this.rename(",
+      "before": "before.life !== herdr.life) this.rename(",
+      "after": "before.life === herdr.life) this.rename(",
       "breaks": "aMuteStaysWithItsPane"
     },
     {
       "name": "another-herdrs-pane-takes-the-mute",
-      "before": "if (before?.place === herdr.place) this.rename(",
-      "after": "if (before !== undefined) this.rename(",
-      "breaks": "noPaneIsMuteFromBirth"
-    },
-    {
-      "name": "a-pane-gone-before-herdr-starts-again-comes-back",
-      "before": "last === undefined || unseen !== undefined ? key : last.get(terminal)",
-      "after": "key as string | undefined",
+      "before": "before.place === herdr.place ? at : undefined, where",
+      "after": "at, where",
       "breaks": "noPaneIsMuteFromBirth"
     },
     {
