@@ -44,6 +44,8 @@ const left = new Map<string, string | null>();
 
 export class UploadWait {
   private pressed: Press | null = null;
+  /** the box's last look at which a conversation was named, or another agent or draft shown */
+  private named: UploadWaitView | null = null;
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -52,10 +54,14 @@ export class UploadWait {
   };
   readonly waiting = (): boolean => this.pressed !== null;
 
-  /** The first press counts, as it would with no upload: a second one, plain where the first was a hold, changes nothing. */
+  /**
+   * The first press counts, as it would with no upload: a second one, plain where the first was a hold, changes nothing.
+   * One made while the host names no conversation is for the one the box showed before, and goes once that is named again.
+   */
   press(view: UploadWaitView, files: readonly UploadWaitFile[], how: { readonly now: boolean; readonly hold: boolean }): void {
     if (this.pressed !== null) return;
-    this.pressed = { ...view, ...how, files: files.map(({ id }) => id), uploads: files.filter(({ state }) => state === "uploading").map(({ id }) => id) };
+    const conversation = view.conversation ?? this.named?.conversation ?? null;
+    this.pressed = { ...view, ...how, conversation, files: files.map(({ id }) => id), uploads: files.filter(({ state }) => state === "uploading").map(({ id }) => id) };
     this.tell();
   }
 
@@ -74,6 +80,7 @@ export class UploadWait {
 
   /** What becomes of the press, for the box as it is now. Anything but `waiting` ends the wait, before the message goes. */
   next(view: UploadWaitView, connected: boolean, files: readonly UploadWaitFile[]): UploadWaitStep {
+    if (view.conversation !== null || view.agent !== this.named?.agent || view.draftKey !== this.named.draftKey) this.named = view;
     const pressed = this.pressed;
     if (pressed === null) return { is: "none" };
     const step = judge(pressed, view, connected, files);
@@ -96,14 +103,13 @@ function judge(pressed: Press, view: UploadWaitView, connected: boolean, files: 
   const moved = view.conversation !== pressed.conversation;
   if (VIEW.some((name) => pressed[name] !== view[name]) || (moved && view.conversation !== null)
     || files.length !== pressed.files.length || !files.every(({ id }) => pressed.files.includes(id))) return { is: pressed.text !== "" && view.text === "" ? "told" : "changed" };
-  // the host names no conversation for a moment while it looks again: that ends no wait, but nothing goes until it does
-  if (files.some(({ state }) => state === "uploading")) return { is: "waiting" };
-  if (moved) return { is: "changed" };
+  // the host can name no conversation for a moment, while it looks again: that ends no wait, but nothing goes until it does
+  if (moved || files.some(({ state }) => state === "uploading")) return { is: "waiting" };
   return { is: "send", now: pressed.now, hold: pressed.hold };
 }
 
-/** Whether a press waited in this draft's box when it left the page, for the conversation shown now. Told once. */
+/** Whether a press waited in this draft's box when it left the page, unless the pane shows another conversation by now. Told once. */
 export function takeLeft(draftKey: string, conversation: string | null): boolean {
   const kept = left.get(draftKey);
-  return left.delete(draftKey) && kept === conversation;
+  return left.delete(draftKey) && (conversation === null || kept === conversation);
 }

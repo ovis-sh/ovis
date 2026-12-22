@@ -290,20 +290,58 @@ it.each([
   expect(sent).toHaveLength(0);
 });
 
-it("goes on waiting while the PC names no conversation for a moment, and sends only once it does", async () => {
+it("goes on waiting while the PC names no conversation for a moment, and sends once it names the same one", async () => {
   await page.render(<Composer {...props} conversation="one" />);
   await paste();
   await press("Enter");
   await page.render(<Composer {...props} conversation={null} />);
+  await finish();
+  expect(sent).toHaveLength(0);
   expect(note()).toContain("Sends when the upload finishes.");
   await page.render(<Composer {...props} conversation="one" />);
-  await finish();
   expect(sent).toHaveLength(1);
+});
+
+it("sends a message pressed while the PC names no conversation once it names the one shown before, and to no other", async () => {
+  for (const [named, times] of [["one", 1], ["two", 0]] as const) {
+    sent = [];
+    await page.render(<Composer {...props} conversation="one" />);
+    await page.render(<Composer {...props} conversation={null} />);
+    await paste();
+    await press("Enter");
+    await finish(uploads.length - 1);
+    expect(sent).toHaveLength(0);
+    await page.render(<Composer {...props} conversation={named} />);
+    expect(sent).toHaveLength(times);
+  }
+  expect(note()).toContain("Not sent. Send it again.");
+});
+
+it("says the message was not sent when the PC names no conversation for ten seconds after the upload", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
   await paste();
   await press("Enter");
   await page.render(<Composer {...props} conversation={null} />);
-  await finish(1);
-  expect(sent).toHaveLength(1);
+  jest.useFakeTimers({ doNotFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    await finish();
+    await act(async () => { jest.advanceTimersByTime(9_000); });
+    expect(note()).toContain("Sends when the upload finishes.");
+    await act(async () => { jest.advanceTimersByTime(1_000); });
+  } finally { jest.useRealTimers(); }
+  expect(note()).toContain("Not sent. Send it again.");
+  await page.render(<Composer {...props} conversation="one" />);
+  expect(sent).toHaveLength(0);
+});
+
+it("does not send when the PC names another conversation after a moment without one", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
+  await paste();
+  await press("Enter");
+  await page.render(<Composer {...props} conversation={null} />);
+  await finish();
+  await page.render(<Composer {...props} conversation="two" />);
+  expect(sent).toHaveLength(0);
   expect(note()).toContain("Not sent. Send it again.");
 });
 

@@ -9,8 +9,14 @@
     },
     {
       "name": "it-goes-while-no-conversation-is-named",
-      "before": "  if (moved) return { is: \"changed\" };\n",
-      "after": "",
+      "before": "  if (moved || files",
+      "after": "  if (files",
+      "breaks": "nothingWrongWasDone"
+    },
+    {
+      "name": "a-press-made-meanwhile-is-for-any-conversation",
+      "before": "view.conversation ?? this.named?.conversation ?? null",
+      "after": "view.conversation",
       "breaks": "nothingWrongWasDone"
     },
     {
@@ -39,8 +45,8 @@
     },
     {
       "name": "a-second-press-takes-the-first-ones-place",
-      "before": "    if (this.pressed !== null) return;\n    this.pressed = { ...view",
-      "after": "    this.pressed = { ...view",
+      "before": "    if (this.pressed !== null) return;\n    const conversation",
+      "after": "    const conversation",
       "breaks": "nothingWrongWasDone"
     },
     {
@@ -69,7 +75,7 @@
     },
     {
       "name": "another-conversation-is-told-of-it",
-      "before": "return left.delete(draftKey) && kept === conversation;",
+      "before": "return left.delete(draftKey) && (conversation === null || kept === conversation);",
       "after": "return left.delete(draftKey);",
       "breaks": "nothingWrongWasDone"
     }

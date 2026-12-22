@@ -10,6 +10,8 @@ import { takeLeft, type UploadWait, type UploadWaitView } from "../lib/uploadWai
 import type { Attachment, ComposerNote, PastedAttachmentNote } from "./ComposerAttachments.tsx";
 
 const COMMIT_WAIT_MS = 300;
+/** Two looks at the PC (useMachineRoster's 5 s): a conversation it names no more by then is not only being looked for. */
+const NAME_WAIT_MS = 10_000;
 
 /** The empty box's touch handlers: a forward swipe across it calls `accept`, as Tab takes the suggestion. */
 export function useAcceptSwipe(swipeable: boolean, accept: RefObject<() => void>) {
@@ -154,7 +156,14 @@ export function useUploadWait({ wait, view, connected, attachments, note, sendRe
     if (takeLeft(draftKey, conversation)) setNote(t("Not sent: the upload did not finish. Attach the file again."));
     return () => wait.leave();
   }, [draftKey, wait]);
-  return useSyncExternalStore(wait.subscribe, wait.waiting);
+  const waiting = useSyncExternalStore(wait.subscribe, wait.waiting);
+  const unnamed = waiting && !attachments.some(({ state }) => state === "uploading");
+  useEffect(() => {
+    if (!unnamed) return;
+    const timer = setTimeout(() => { if (wait.end()) setNote(t("Not sent. Send it again.")); }, NAME_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [setNote, t, unnamed, wait]);
+  return waiting;
 }
 
 export interface PasteAndSendInput {

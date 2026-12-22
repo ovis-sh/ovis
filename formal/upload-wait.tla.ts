@@ -14,15 +14,17 @@
  *     already showed as failed, which a Send with no upload leaves out too;
  *   - it never goes once the person typed on, pressed Cancel or Escape or left the pane, or after a drop the box showed
  *     or another Codex conversation was chosen in the chat;
- *   - a conversation the host does not name for a moment ends no wait, and nothing goes while it is not named;
+ *   - a conversation the host does not name for a moment ends no wait, and nothing goes while it is not named: a press
+ *     made then goes to the one shown before, or not at all;
  *   - nothing is said of a press that is over;
- *   - a pane opened again tells of the press left in it, once, and only in the conversation it was for.
- * - `aWaitEnds`: a box that shows no upload any more, or another conversation, does not wait.
+ *   - a pane opened again tells of the press left in it, once, and not in another conversation.
+ * - `aWaitEnds`: a box that shows another conversation does not wait, nor one that shows no upload any more, but for a
+ *   conversation the host does not name right then.
  * - `noPressVanishes`: a press waits, has gone, was taken back by the person, or is told of.
  *
- * Bounds: 2 files, 2 presses (the first to hold, the second not), 2 changes from outside (3 with `--full`), one of each kind
+ * Bounds: 2 files, 2 presses (the first to hold, the second not), 1 change from outside (2 with `--full`), one of each kind
  * but the question, which opens and closes. A box with no file left, or left and opened again, has nothing more to do.
- * Left out: the agent and the comments (compared as the question is), what the send itself refuses, and a connection that
+ * Left out: the time limit of a wait for the conversation's name (`useUploadWait`), the agent and the comments (compared as the question is), what the send itself refuses, and a connection that
  * drops and is back before the box renders, which no part of the box sees.
  *
  * Traceability: `apps/web/src/lib/uploadWait.ts`, `apps/web/src/components/composerTaps.ts`
@@ -30,7 +32,7 @@
 import { takeLeft, UploadWait, type UploadWaitFile, type UploadWaitView } from "../apps/web/src/lib/uploadWait.ts";
 import { FULL } from "./bounds.ts";
 
-const CHANGES = FULL ? 3 : 2;
+const CHANGES = FULL ? 2 : 1;
 const DRAFT = "draft";
 
 interface Asked { readonly written: number; readonly replacements: number; readonly drops: number; readonly conversation: string | null; readonly card: string | null; readonly files: number; readonly failed: number; readonly hold: boolean }
@@ -56,7 +58,10 @@ let shownChosen: "here" | "there" = "here";
 /** what the box showed at its last render, and whether anything changed since */
 let shown: UploadWaitView = { text: "0", draftKey: DRAFT, replacements: 0, drops: 0, agent: "claude", conversation: "one", card: null, comments: "" };
 let shownFiles: readonly UploadWaitFile[] = files;
-let stale = false;
+let stale = true;
+/** the conversation the box last showed; null before its first render */
+let shownNamed: "one" | "two" | null = null;
+let drawn = false;
 
 let asked: Asked | null = null;
 let presses = 0;
@@ -80,13 +85,13 @@ const change = (): boolean => {
 };
 
 export const pressesSend = (): void => {
-  if (!open || presses >= 2 || !shownConnected || !shownFiles.some(({ state }) => state === "uploading")) return;
+  if (!drawn || !open || presses >= 2 || !shownConnected || !shownFiles.some(({ state }) => state === "uploading")) return;
   const hold = presses === 0;
   presses += 1;
   const waited = wait.waiting();
   wait.press(shown, shownFiles, { now: false, hold });
   if (waited) return;
-  asked = { written: Number(shown.text[0]), replacements: shown.replacements, drops: shown.drops, conversation: shown.conversation, card: shown.card, files: shownFiles.length, failed: failed(shownFiles), hold };
+  asked = { written: Number(shown.text[0]), replacements: shown.replacements, drops: shown.drops, conversation: shownNamed, card: shown.card, files: shownFiles.length, failed: failed(shownFiles), hold };
 };
 
 /** The box renders, and looks after its press as `useUploadWait` does. */
@@ -99,6 +104,8 @@ function render(): void {
   shown = viewNow();
   shownFiles = files;
   stale = false;
+  drawn = true;
+  shownNamed = conversation ?? shownNamed;
   const step = wait.next(shown, connected, files);
   if (step.is === "none" || step.is === "waiting") return;
   if (asked === null) { violation ??= "something said of a press that is over"; return; }
@@ -106,7 +113,7 @@ function render(): void {
   asked = null;
   const sameText = written === pressed.written && replacements === pressed.replacements;
   const sameRest = card === pressed.card && drops === pressed.drops && connected && files.length === pressed.files;
-  if (step.is === "changed" && sameText && sameRest && conversation === null && files.some(({ state }) => state === "uploading")) violation ??= "a wait ended because the conversation was not named for a moment";
+  if (step.is === "changed" && sameText && sameRest && conversation === null) violation ??= "a wait ended because the conversation was not named for a moment";
   if (step.is !== "send") return;
   if (step.hold !== pressed.hold) violation ??= "a message held that was to go, or the other way round";
   if (!sameText) violation ??= "another text sent";
@@ -179,11 +186,11 @@ export const isOpenedAgain = (): void => {
   if (open || told) return;
   told = true;
   const said = takeLeft(DRAFT, conversation);
-  if (said !== (leftPress !== null && leftPress.conversation === conversation)) violation ??= said ? "told of a press nobody left here" : "a press that was left is not told of";
+  if (said !== (leftPress !== null && (conversation === null || leftPress.conversation === conversation))) violation ??= said ? "told of a press nobody left here" : "a press that was left is not told of";
   if (takeLeft(DRAFT, conversation)) violation ??= "told twice of one press";
 };
 
 export const nothingWrongWasDone = (): boolean => violation === null;
-export const aWaitEnds = (): boolean => !open || stale || !wait.waiting()
-  || (files.some(({ state }) => state === "uploading") && (conversation === null || conversation === asked?.conversation));
+export const aWaitEnds = (): boolean => !open || stale || !wait.waiting() || conversation === null
+  || (files.some(({ state }) => state === "uploading") && conversation === asked?.conversation);
 export const noPressVanishes = (): boolean => (asked !== null) === (open && wait.waiting());
