@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AGY_CATALOG_BYTES, AGY_MEDIA_REF, AgyUnavailable, agyCatalog, agyDatabasePath, agyImage, forgetAgyState, parseAgyTranscript, withAgyHistory } from "./agy.ts";
+import { LEDGERS_KEPT } from "../common/history-kept.ts";
 
 /** Writes a WAL catalog from a process that then dies without closing it, as agy does when killed:
  * nothing checkpoints, and no handle stays open, so a test may delete side files on any platform. */
@@ -901,6 +902,7 @@ it("takes no copy again when the database was replaced, its WAL came or went, or
 
 it("keeps revision stable across index cache eviction on unchanged or appended ledgers, and rotates it on rewind or rewrite", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-revision-eviction-")));
+  const kept = LEDGERS_KEPT.entries;
   try {
     const step = (index: number, type: string, content: string) => `${JSON.stringify({ step_index: index, type, status: "DONE", content })}\n`;
     const makeSession = (name: string, lines: string, stepIds: number[]) => {
@@ -917,10 +919,11 @@ it("keeps revision stable across index cache eviction on unchanged or appended l
     };
 
     const target = makeSession("s0", step(0, "USER_INPUT", "hello") + step(1, "PLANNER_RESPONSE", "world"), [0, 1]);
-    // Enough distinct sessions to evict s0 from the bounded index cache (> MAX_INDEXES = 64).
-    const others = Array.from({ length: 66 }, (_, i) => makeSession(`other-${i}`, step(0, "USER_INPUT", `msg-${i}`), [0]));
+    // With no room for a second index, reading any other session evicts s0's.
+    LEDGERS_KEPT.entries = 0;
+    const other = makeSession("other", step(0, "USER_INPUT", "msg"), [0]);
     const evictTarget = async () => {
-      for (const other of others) await withAgyHistory(other.transcript, (projection) => projection.revision);
+      await withAgyHistory(other.transcript, (projection) => projection.revision);
     };
 
     const rev0 = await withAgyHistory(target.transcript, (projection) => projection.revision);
@@ -967,6 +970,11 @@ it("keeps revision stable across index cache eviction on unchanged or appended l
     const revAfterRewrite = await withAgyHistory(target.transcript, (projection) => projection.revision);
     expect(revAfterRewrite).not.toBe(revAfterRetire);
 
+    // 4b. The same with every line as long as it was: only the bytes tell.
+    await evictTarget();
+    fs.writeFileSync(target.transcript, fs.readFileSync(target.transcript, "utf8").replaceAll("rewritten", "different"));
+    expect(await withAgyHistory(target.transcript, (projection) => projection.revision)).not.toBe(revAfterRewrite);
+
     // 5. Large ledger (> SCAN_BYTES = 32 MiB) spanning multiple scan attempts keeps revision across eviction.
     const bigPayload = "x".repeat(4 * 1024 * 1024);
     const bigLines = Array.from({ length: 9 }, (_, i) => step(i, i === 0 ? "USER_INPUT" : "PLANNER_RESPONSE", bigPayload)).join("");
@@ -981,5 +989,59 @@ it("keeps revision stable across index cache eviction on unchanged or appended l
     const bigRev0 = await readMultiScan();
     await evictTarget();
     expect(await readMultiScan()).toBe(bigRev0);
-  } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
+  } finally { LEDGERS_KEPT.entries = kept; rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
+});
+
+/** What a chat is told of one session while its ledger and database change, read for read: the steps, and whether the history is still the same one. */
+async function agyTrace(seed: number, evicts: boolean): Promise<string[]> {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-trace-")));
+  const kept = LEDGERS_KEPT.entries;
+  LEDGERS_KEPT.entries = evicts ? 0 : kept;
+  let state = seed;
+  const random = (below: number) => { state = (Math.imul(state, 1103515245) + 12345) >>> 0; return (state >>> 8) % below; };
+  const session = (name: string) => {
+    const transcript = join(dir, "brain", name, ".system_generated", "logs", "transcript_full.jsonl");
+    mkdirSync(dirname(transcript), { recursive: true });
+    mkdirSync(dirname(agyDatabasePath(transcript)), { recursive: true });
+    const db = new Database(agyDatabasePath(transcript));
+    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3)");
+    return { transcript, db };
+  };
+  const { transcript, db } = session("shown"), other = session("other");
+  try {
+    let written = 0;
+    const line = (index: number) => `${JSON.stringify({ step_index: index, type: index % 3 ? "PLANNER_RESPONSE" : "USER_INPUT", status: "DONE", content: `text ${written++}` })}\n`;
+    fs.writeFileSync(other.transcript, line(0));
+    other.db.exec("INSERT INTO steps(idx) VALUES (0)");
+    fs.writeFileSync(transcript, line(0));
+    db.exec("INSERT INTO steps(idx) VALUES (0)");
+    let next = 1;
+    let revision = "";
+    const trace: string[] = [];
+    for (let at = 0; at < 60; at++) {
+      const op = random(10);
+      if (op < 4) { fs.appendFileSync(transcript, line(next)); db.query("INSERT OR IGNORE INTO steps(idx) VALUES (?)").run(next++); }
+      else if (op === 4) fs.appendFileSync(transcript, line(next++));
+      else if (op === 5) db.query("INSERT OR IGNORE INTO steps(idx) VALUES (?)").run(random(next));
+      else if (op === 6) { next = Math.max(1, next - 1 - random(3)); db.query("DELETE FROM steps WHERE idx >= ?").run(next); }
+      else if (op === 7) fs.appendFileSync(transcript, line(random(next)));
+      else if (op === 8 && random(4) === 0) fs.writeFileSync(transcript, Array.from({ length: next }, (_, index) => line(index)).join(""));
+      if (random(3) === 0) continue;
+      const read = withAgyHistory(transcript, (projection) => ({ indices: projection.indices, segments: projection.segments, revision: projection.revision }));
+      // the other's read lets the index go before this read, during it or after it
+      if (evicts) await Promise.all([read, withAgyHistory(other.transcript, () => {})]);
+      const shown = await read;
+      trace.push(`${op} ${JSON.stringify([shown.indices, shown.segments])} ${shown.revision === revision ? "same" : "another"}`);
+      revision = shown.revision;
+    }
+    return trace;
+  } finally {
+    LEDGERS_KEPT.entries = kept;
+    db.close(); other.db.close();
+    rmSync(dir, { recursive: true, force: true }); forgetAgyState();
+  }
+}
+
+it.each([1, 2, 3, 4])("tells a chat the same when its index is let go between and during reads (seed %d)", async (seed) => {
+  expect(await agyTrace(seed, true)).toEqual(await agyTrace(seed, false));
 });

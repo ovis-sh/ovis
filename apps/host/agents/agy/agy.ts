@@ -1,5 +1,5 @@
 /** Agy's append-only step ledger, reduced in physical order before shared paging. */
-import { remember } from "../../platform/remember.ts";
+import { remember, rememberWeighed } from "../../platform/remember.ts";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { closeSync, fstatSync, openSync, read as readFd, readSync, realpathSync, statSync } from "node:fs";
@@ -10,6 +10,7 @@ import type { ConversationPart, ConversationTurn } from "../../../../packages/pr
 import { readAgyTask, type AgyTaskState } from "./agy-task-ledger.ts";
 import { imageType, MAX_IMAGE_BYTES } from "../common/codex-images.ts";
 import { ConversationReadPending } from "../common/conversation-shared.ts";
+import { HISTORY_IDS_KEPT, LEDGER_BASE, LEDGERS_KEPT } from "../common/history-kept.ts";
 import { readSqliteSnapshot, type SnapshotCache } from "../../platform/sqlite-snapshot.ts";
 import type { AgyPendingStep } from "../../dialogs/agy-record.ts";
 import { FileBusyError, fileTask, type FileOperation } from "../../platform/file-pool.ts";
@@ -33,22 +34,45 @@ const record = (value: unknown): Record<string, unknown> => value !== null && ty
 export class AgyUnavailable extends Error { constructor() { super("Agy history is unavailable"); } }
 interface StepModel { model: string; reasoning_effort: string | null; source: "settings" | "planner" }
 interface Step { index: number; start: number; end: number; type: string; status: string; digest: string; activity?: "working" | "idle" | undefined; model?: StepModel | undefined; compact?: true | undefined }
-interface RetainedRevision { identity: string; scanned: number; prefixDigest: string; visibleCount: number; visibleDigest: string; retired: number[]; revision: string }
-interface Index { identity: string; size: number; changed: string; scanned: number; prefix: Hash; revision: string; steps: Step[]; visible: Step[]; retired: Set<number>; pendingRetain?: { prev: RetainedRevision; prefixMatched: boolean } | undefined; retained?: { revision: string; visibleCount: number; visibleDigest: string } | undefined }
-const MAX_INDEXES = 64;
-const MAX_REVISIONS = 512;
+interface Index { identity: string; size: number; changed: string; scanned: number; prefix: Hash; revision: string; steps: Step[]; visible: Step[]; retired: Set<number>; resume?: LeftIndex | undefined }
 const indexes = new Map<string, Index>();
-const revisions = new Map<string, RetainedRevision>();
+/**
+ * What an index let go from memory leaves behind: the state no file holds (the revision, which steps were shown, which
+ * a rewind retired), and the digest of the bytes it stands for. The next index of that file takes it up once it has
+ * read the same bytes (resumeIndex), and goes on as if it had never been let go.
+ */
+interface LeftIndex { identity: string; scanned: number; digest: string; visible: Float64Array; retired: number[]; revision: string }
+const leftIndexes = new Map<string, LeftIndex>();
+
+// an index let go before it has read as far as the one it takes over from still stands for that one
+const leaveIndex = (index: Index): LeftIndex => index.resume ?? {
+  identity: index.identity, scanned: index.scanned, digest: index.prefix.copy().digest("hex"),
+  visible: Float64Array.from(index.visible, (step) => step.start), retired: [...index.retired], revision: index.revision,
+};
+
+function keepIndex(path: string, index: Index): void {
+  leftIndexes.delete(path);
+  rememberWeighed(indexes, path, index, LEDGERS_KEPT.entries, (kept) => LEDGER_BASE + kept.steps.length,
+    (other, gone) => remember(leftIndexes, other, leaveIndex(gone), HISTORY_IDS_KEPT));
+}
+
+/** Takes up `index.resume` when the scan stands where it ended, if the bytes read so far are the ones it stands for. */
+function resumeIndex(index: Index): void {
+  const left = index.resume;
+  if (left === undefined || index.scanned < left.scanned) return;
+  index.resume = undefined;
+  if (index.scanned !== left.scanned || index.prefix.copy().digest("hex") !== left.digest) return;
+  const shown = new Set(left.visible);
+  const visible = index.steps.filter((step) => shown.has(step.start));
+  if (visible.length !== shown.size) return;
+  index.visible = visible;
+  index.retired = new Set(left.retired);
+  index.revision = left.revision;
+}
 const catalogs = new Map<string, { key: string; rows: AgyCatalogRows }>();
 const MAX_CATALOGS = 32;
 export function forgetAgyState(path?: string): void {
-  if (path === undefined) { indexes.clear(); revisions.clear(); catalogs.clear(); pendings.clear(); } else { indexes.delete(path); revisions.delete(path); catalogs.delete(agyDatabasePath(path)); pendings.delete(agyDatabasePath(path)); }
-}
-
-function visibleRangesDigest(steps: readonly Step[], count = steps.length): string {
-  const digest = createHash("sha256");
-  for (let i = 0; i < count; i++) digest.update(`${steps[i]!.start}:${steps[i]!.end}\n`);
-  return digest.digest("hex");
+  if (path === undefined) { indexes.clear(); leftIndexes.clear(); catalogs.clear(); pendings.clear(); } else { indexes.delete(path); leftIndexes.delete(path); catalogs.delete(agyDatabasePath(path)); pendings.delete(agyDatabasePath(path)); }
 }
 
 export function agyDatabasePath(path: string): string {
@@ -247,7 +271,8 @@ async function agyScanOnce(path: string, fd: number): Promise<Index> {
   const stat = fstatSync(fd);
   const identity = `${stat.dev}:${stat.ino}`;
   const changed = `${stat.mtimeMs}:${stat.ctimeMs}`;
-  let index = indexes.get(path);
+  const held = indexes.get(path);
+  let index = held;
   if (index?.identity === identity && index.scanned > 0 && stat.size > index.size) {
     // A rewrite can preserve the old tail but move earlier rows. Verify every consumed byte
     // through the held descriptor, in chunks off the server thread's synchronous I/O path.
@@ -266,14 +291,13 @@ async function agyScanOnce(path: string, fd: number): Promise<Index> {
     if (prefix.digest("hex") !== index.prefix.copy().digest("hex")) index = undefined;
   }
   if (!index || index.identity !== identity || stat.size < index.size || (stat.size === index.size && changed !== index.changed)) {
-    const prev = revisions.get(path);
-    const pendingRetain = prev !== undefined && prev.identity === identity && stat.size >= prev.scanned
-      ? { prev, prefixMatched: prev.scanned === 0 }
-      : undefined;
-    index = { identity, size: stat.size, changed, scanned: 0, prefix: createHash("sha256"), revision: randomUUID(), steps: [], visible: [], retired: new Set(), pendingRetain };
+    index = { identity, size: stat.size, changed, scanned: 0, prefix: createHash("sha256"), revision: randomUUID(), steps: [], visible: [], retired: new Set() };
+    const left = held === undefined ? leftIndexes.get(path) : leaveIndex(held);
+    if (left?.identity === identity && left.scanned <= stat.size) index.resume = left;
+    resumeIndex(index);
   }
   index.size = stat.size; index.changed = changed;
-  remember(indexes, path, index, MAX_INDEXES);
+  keepIndex(path, index);
   let position = index.scanned;
   let carry: Buffer[] = [];
   let carried = 0;
@@ -323,10 +347,7 @@ async function agyScanOnce(path: string, fd: number): Promise<Index> {
       }
       index.prefix.update(rawLine);
       index.scanned = lineEnd;
-      if (index.pendingRetain !== undefined && lineEnd === index.pendingRetain.prev.scanned && index.prefix.copy().digest("hex") === index.pendingRetain.prev.prefixDigest) {
-        index.pendingRetain.prefixMatched = true;
-        for (const retiredStart of index.pendingRetain.prev.retired) index.retired.add(retiredStart);
-      }
+      resumeIndex(index);
       start = newline + 1;
     }
     if (start < bytes.length) { carry.push(bytes.subarray(start)); carried += bytes.length - start; }
@@ -334,18 +355,12 @@ async function agyScanOnce(path: string, fd: number): Promise<Index> {
     position += read;
   }
   if (position < stat.size) throw new AgyUnavailable();
-  if (index.pendingRetain !== undefined) {
-    const { prev, prefixMatched } = index.pendingRetain;
-    index.pendingRetain = undefined;
-    if (prefixMatched) {
-      index.retained = { revision: prev.revision, visibleCount: prev.visibleCount, visibleDigest: prev.visibleDigest };
-    }
-  }
+  index.resume = undefined;
   return index;
 }
 
 /** The scanned steps the catalog keeps, read after the scan as Agy writes the ledger first. */
-function agyReduce(path: string, index: Index, { indices: catalog, stopped }: { indices: Set<number>; stopped: number | null }): AgyProjection {
+function agyReduce(index: Index, { indices: catalog, stopped }: { indices: Set<number>; stopped: number | null }): AgyProjection {
   // Native idle rewind updates the DB before any replacement ledger lines arrive.
   // DB-only steps are normal; equality or a strict prefix would reject healthy logs.
   const physicalStarts = new Set(index.steps.map((step) => step.start));
@@ -353,25 +368,8 @@ function agyReduce(path: string, index: Index, { indices: catalog, stopped }: { 
   for (const step of index.visible) if (!catalog.has(step.index) && physicalStarts.has(step.start)) index.retired.add(step.start);
   const retained = index.steps.filter((step) => catalog.has(step.index) && !index.retired.has(step.start));
   const visible = retained.at(-1)?.status !== "DONE" ? retained.slice(0, -1) : retained;
-  if (index.retained !== undefined) {
-    const prev = index.retained;
-    index.retained = undefined;
-    if (visible.length >= prev.visibleCount && visibleRangesDigest(visible, prev.visibleCount) === prev.visibleDigest) {
-      index.revision = prev.revision;
-    }
-  } else if (index.visible.some((step, at) => visible[at]?.start !== step.start || visible[at]?.end !== step.end)) {
-    index.revision = randomUUID();
-  }
+  if (index.visible.some((step, at) => visible[at]?.start !== step.start || visible[at]?.end !== step.end)) index.revision = randomUUID();
   index.visible = visible;
-  remember(revisions, path, {
-    identity: index.identity,
-    scanned: index.scanned,
-    prefixDigest: index.prefix.copy().digest("hex"),
-    visibleCount: visible.length,
-    visibleDigest: visibleRangesDigest(visible),
-    retired: [...index.retired],
-    revision: index.revision,
-  }, MAX_REVISIONS);
   const segments: AgyProjection["segments"] = [];
   const promptStarts: number[] = [], indices: number[] = [];
   let length = 0;
@@ -432,10 +430,9 @@ async function agyHistoryRead<T>(path: string, read: (projection: AgyProjection,
     if (realpathSync(path) !== path) throw authorized !== undefined ? new ConversationReadPending() : new AgyUnavailable();
     const index = await agyScan(path, fd);
     const catalog = await agyCatalogOffThread(path);
-    if (indexes.get(path) !== index) {
-      remember(indexes, path, index, MAX_INDEXES);
-    }
-    const projection = agyReduce(path, index, catalog);
+    // written again: the scan made it heavier, and another conversation's read may have let it go meanwhile
+    keepIndex(path, index);
+    const projection = agyReduce(index, catalog);
     const result = read(projection, fd);
     const current = await agyCatalogOffThread(path);
     if (realpathSync(path) !== path) throw authorized !== undefined ? new ConversationReadPending() : new AgyUnavailable();
