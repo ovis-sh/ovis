@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, type Machine, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
+import { MIN_HC_VERSION } from "../../../../packages/protocol/hc-version.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { bridgeTransport, channelReady, leftoverStopCommand } from "./bridge-proof.ts";
@@ -39,6 +40,11 @@ function pcs() {
   const legacyAsked: string[] = [];
   /** every command the PCs were asked */
   const asked: string[] = [];
+  /** what each PC says runs at an older bridge's pid (bridge-proof.ts leftoverGone), and how often it was asked */
+  const leftovers = new Map<string, (pid: number) => string | Promise<string>>();
+  const leftoverAsked: number[] = [];
+  /** the runtime each PC's bridge serves; herdr where none is named */
+  const runtimes = new Map<string, "herdr-core">();
   /** how many pins the store held when each PC's bridge was first asked something */
   const pinsAtFirstAsk = new Map<string, number>();
   let pinsFile = "";
@@ -50,6 +56,8 @@ function pcs() {
   cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
   mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
     asked.push(script);
+    const at = /^p=(\d+); case/.exec(script);
+    if (at) { leftoverAsked.push(Number(at[1])); return (leftovers.get(this.target.destination) ?? (() => ""))(Number(at[1])); }
     const descriptor = bridges.get(this.target.destination)!;
     const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
     const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : descriptor ? registryLine(descriptor) : "";
@@ -85,7 +93,7 @@ function pcs() {
       thisForward.push(authorization);
       if (authorization !== `Bearer ${descriptor.token}`) return new Response("unauthorized", { status: 401 });
       const path = new URL(request.url).pathname;
-      if (path === "/api/bridge") return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: { version: "0.9.3", protocol: 22 } });
+      if (path === "/api/bridge") return Response.json({ ...descriptor, socket_id: "fixture:1", herdr: runtimes.has(at) ? { version: MIN_HC_VERSION, protocol: 22, runtime: runtimes.get(at) } : { version: "0.9.3", protocol: 22 } });
       // a bridge's session as it sends one: panes and agents, both lists (remote-frames.ts remoteSnapshot)
       if (path === "/api/session") return Response.json({ snapshot: { panes: [], agents: [], workspaces: [] } });
       if (path === "/ws" && server.upgrade(request)) return;
@@ -95,7 +103,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { port: front.port, listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, carried, hostKeys, junk, unsafe, legacy, legacyAsked, asked, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
+  return { bridges, heard, forwards, carried, hostKeys, junk, unsafe, legacy, legacyAsked, asked, leftovers, leftoverAsked, runtimes, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -462,5 +470,129 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(windows).toContain("Stop-Process -Id 4321");
     // no start time it can check: no command, only a restart
     expect(leftoverStopCommand({ pid: 4321 }, "posix")).toBeNull();
+  });
+
+  describe("the notice of an older bridge left running", () => {
+    const OLD = 31024;
+    const born = (pid: number): string => `linux S 00000000-0000-4000-8000-000000000000:${pid}`;
+    /** a PC updated while its older bridge ran on beside the new one, connected, its row saying so */
+    async function besideOlder(name: string, runtime?: "herdr-core") {
+      const fixture = pcs();
+      const said = { now: born(OLD) as string | Promise<string> };
+      fixture.leftovers.set(name, () => said.now);
+      if (runtime) fixture.runtimes.set(name, runtime);
+      const older = { ...bridge(OLD, "e".repeat(64), false), bundle_version: String(Number(REMOTE_BUNDLE_VERSION) - 1) };
+      fixture.legacy.set(name, older);
+      const mocks = [
+        spyOn(posixHost, "installBundle").mockResolvedValue(undefined as never),
+        spyOn(posixHost, "start").mockImplementation(async () => { fixture.bridges.set(name, bridge(31025, "f".repeat(64), true)); }),
+        spyOn(console, "warn").mockImplementation(() => {}),
+      ];
+      cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
+      const made = manager(temporary(name));
+      const approved = spyOn(made as unknown as { wait(job: unknown): Promise<string> }, "wait").mockResolvedValue("approve");
+      cleanups.push(() => approved.mockRestore());
+      const job = made.setup({ destination: name, update_remote: true }, { auto: true });
+      await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+      expect(made.job(job.id)?.error ?? null).toBeNull();
+      const id = job.machine_id;
+      const row = () => pc(made.list(), id)!;
+      const asked = async (count: number) => { for (let i = 0; i < 500 && fixture.leftoverAsked.length < count; i++) await Bun.sleep(5); expect(fixture.leftoverAsked).toHaveLength(count); await Bun.sleep(5); };
+      await asked(1);
+      expect(row().leftover_bridge).toEqual({ command: leftoverStopCommand(older, "posix") });
+      /** a page opens, and closes again */
+      const page = () => { made.subscribe(() => {})(); };
+      const reconnect = async () => { made.patch(id, { enabled: false }); made.patch(id, { enabled: true }); await until(made, (all) => pc(all, id)?.state === "connected"); };
+      return { fixture, made, id, said, row, asked, page, reconnect, older };
+    }
+
+    for (const runtime of [undefined, "herdr-core"] as const) {
+      it(`goes for every page once a page asks and that process is gone, on ${runtime ?? "herdr"}`, async () => {
+        const { made, id, said, row, asked, page } = await besideOlder(`gone-${runtime ?? "herdr"}`, runtime);
+        page();
+        await asked(2);
+        expect(row().leftover_bridge).toBeDefined();
+        said.now = "none";
+        page();
+        await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
+        // nothing left to ask about
+        page();
+        await asked(3);
+      });
+    }
+
+    it("goes when the PC connects again and the process is gone, and stays while it runs", async () => {
+      const { made, id, said, row, asked, reconnect } = await besideOlder("reconnects");
+      await reconnect(); await asked(2);
+      expect(row().leftover_bridge).toBeDefined();
+      said.now = "none";
+      await reconnect();
+      await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
+    });
+
+    it("stays when the PC gives no answer, and is not asked again until something asks", async () => {
+      const { made, said, row, asked, page } = await besideOlder("silent");
+      said.now = "";
+      page(); await asked(2);
+      said.now = Promise.reject(new Error("the command did not answer")); (said.now as Promise<string>).catch(() => {});
+      page(); await asked(3);
+      // this server's own listeners ask nothing
+      made.subscribe(() => {}, { internal: true })();
+      await Bun.sleep(50);
+      await asked(3);
+      expect(row().leftover_bridge).toBeDefined();
+    });
+
+    it("stays when the PC goes away while it is asked, whatever a late answer says", async () => {
+      const { made, id, said, row, asked, page } = await besideOlder("leaves");
+      const late = Promise.withResolvers<string>();
+      said.now = late.promise;
+      page(); await asked(2);
+      made.patch(id, { enabled: false });
+      late.resolve("none");
+      await Bun.sleep(20);
+      expect(row().leftover_bridge).toBeDefined();
+      // away, it is asked nothing
+      page(); await asked(2);
+    });
+
+    it("asks once more for a page that asked during a check: the bridge may have been stopped just after it", async () => {
+      const { made, id, said, asked, page } = await besideOlder("stopped-since");
+      const first = Promise.withResolvers<string>();
+      said.now = first.promise;
+      page(); await asked(2);
+      said.now = "none";
+      page(); page();
+      first.resolve(born(OLD));
+      await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
+      await asked(3);
+    });
+
+    it("names a second older bridge once the first is gone", async () => {
+      const { fixture, made, id, older, page } = await besideOlder("second");
+      const second = { pid: 31999, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:31999" } };
+      const first = Promise.withResolvers<string>();
+      fixture.leftovers.set("second", (pid) => pid === OLD ? first.promise : born(pid));
+      page();
+      // found while the PC is asked about the first (pc-install.ts leftRunning)
+      (made as unknown as { leftRunning(id: string, left: typeof second): void }).leftRunning(id, second);
+      expect(pc(made.list(), id)!.leftover_bridge).toEqual({ command: leftoverStopCommand(older, "posix") });
+      first.resolve("none");
+      await until(made, (all) => pc(all, id)!.leftover_bridge?.command === leftoverStopCommand(second, "posix"));
+    });
+
+    it("is kept through a move to another session of that PC, and asked there only once the move is saved", async () => {
+      const { fixture, made, id, row, said } = await besideOlder("moves");
+      const persist = spyOn(made, "persist").mockImplementation(() => { throw new Error("disk full"); });
+      said.now = "none";
+      const failed = made.setup({ destination: "moves", machine_id: id, session: "other" }, { auto: true });
+      await until(made, () => ["failed", "connected"].includes(made.job(failed.id)?.phase ?? ""));
+      persist.mockRestore();
+      expect([made.job(failed.id)?.phase, row().leftover_bridge !== undefined, fixture.leftoverAsked.length]).toEqual(["failed", true, 1]);
+      const moved = made.setup({ destination: "moves", machine_id: id, session: "other" }, { auto: true });
+      await until(made, () => ["failed", "connected"].includes(made.job(moved.id)?.phase ?? ""));
+      expect(made.job(moved.id)?.phase).toBe("connected");
+      await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
+    });
   });
 });

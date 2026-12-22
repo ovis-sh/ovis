@@ -11,7 +11,7 @@ import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge-channel.ts";
 import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
-import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
+import { parseBirth, parseLstart, type ProcessBirth, recordedBirthMatch } from "../../platform/process-owner.ts";
 import { bornAs, posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
 import { BUNDLE_DIR, type RemoteHost, WINDOWS_BRIDGES, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
@@ -180,6 +180,62 @@ export function leftoverStopCommand(descriptor: Pick<BridgeDescriptor, "pid" | "
   const pid = descriptor.pid;
   if (kind === "windows") return `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value} -and $p.CommandLine -like '*ovis-server*remote*') { Stop-Process -Id ${pid} }`;
   return `${bornAs(pid, birth)} && case "$(ps -o args= -p ${pid})" in *ovis-server*remote*) kill ${pid};; esac`;
+}
+
+/** An older bridge left running on a PC (leftover-bridges.ts), as its registration named it. */
+export interface LeftoverBridge {
+  readonly kind: RemoteHost["kind"];
+  readonly pid: number;
+  /** the birth it recorded, where this PC can read one back; else the birth of the process first seen at its pid (leftoverGone) */
+  birth: ProcessBirth | null;
+  /** leftoverStopCommand's */
+  readonly command: string | null;
+}
+export const leftoverBridge = (descriptor: Pick<BridgeDescriptor, "pid" | "birth">, kind: RemoteHost["kind"]): LeftoverBridge =>
+  ({ kind, pid: descriptor.pid, birth: pinnedBirth(descriptor, kind), command: leftoverStopCommand(descriptor, kind) });
+
+/**
+ * What runs at a pid now, in one line: `none` when the PC shows that nothing does (its process table was read, and no
+ * signal reaches that pid), or the platform, the process's state and its birth as process-owner.ts records it. Nothing
+ * when it cannot tell. Never a test that fails both for another process and for a PC that could not read (bornAs).
+ */
+const processAt = (pid: number): string => [
+  `p=${pid}; case "$(uname -s)" in`,
+  "Linux)",
+  "  b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null); s=$(cat /proc/$p/stat 2>/dev/null)",
+  // the fields after the command's name, which may hold spaces and brackets itself: the state is the first, the start the 20th
+  "  if [ -n \"$s\" ]; then set -f; set -- ${s##*\") \"}; [ -z \"$b\" ] || echo \"linux $1 $b:${20}\"",
+  "  elif [ -r /proc/self/stat ] && ! kill -0 $p 2>/dev/null; then echo none; fi ;;",
+  "Darwin)",
+  "  s=$(LC_ALL=C TZ=UTC ps -o stat= -o lstart= -p $p 2>/dev/null); c=$?",
+  "  if [ -n \"$s\" ]; then echo \"darwin $s\"",
+  "  elif [ $c -eq 1 ] && [ -n \"$(ps -o pid= -p $$ 2>/dev/null)\" ] && ! kill -0 $p 2>/dev/null; then echo none; fi ;;",
+  "esac; true",
+].join("\n");
+const windowsProcessAt = (pid: number): string => [
+  "try {",
+  `  $p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop`,
+  "  if ($p) { if ($p.CreationDate) { Write-Output ('win32 R ' + ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()) } }",
+  `  elseif (-not (Get-Process -Id ${pid} -ErrorAction SilentlyContinue)) { Write-Output 'none' }`,
+  "} catch {}",
+].join("\n");
+const LEFTOVER_ANSWER_MS = 20_000;
+
+/**
+ * Whether an older bridge left running is gone, by that PC's own answer: nothing runs at its pid, only an ended process
+ * not yet reaped does, or a process of another birth (recordedBirthMatch). Everything else keeps it. One that recorded no
+ * birth is told from a later process at its pid by the birth first read there.
+ */
+export async function leftoverGone(ssh: SshConnection, bridge: LeftoverBridge): Promise<boolean> {
+  const said = (bridge.kind === "windows" ? await ssh.runPowerShell(windowsProcessAt(bridge.pid), undefined, LEFTOVER_ANSWER_MS) : await ssh.run(processAt(bridge.pid), undefined, LEFTOVER_ANSWER_MS)).trim();
+  if (said === "none") return true;
+  const [, platform, state, value] = /^(linux|darwin|win32) (\S+) +(.+)$/.exec(said) ?? [];
+  if (platform === undefined) return false;
+  if (state!.startsWith("Z")) return true;
+  const birth = parseBirth({ platform, value: platform === "darwin" ? parseLstart(value!) : value, ...(platform === "win32" ? { source: "cim" } : {}) });
+  if (!birth) return false;
+  bridge.birth ??= birth;
+  return bridge.birth.platform === birth.platform && recordedBirthMatch(bridge.pid, bridge.birth, { state: "identified", birth }, null) === "other";
 }
 
 /**
