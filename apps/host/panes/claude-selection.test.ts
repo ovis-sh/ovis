@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
@@ -119,7 +119,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     };
     /** The background worker of a job, which Claude flags `unwatched` while no terminal shows it. */
     const worker = (sessionId: string, watched: boolean, pid = live(), fields: Record<string, unknown> = {}) => {
-      record(pid, { kind: "bg", sessionId, jobId: sessionId.slice(0, 8), status: "idle", ...watched ? {} : { unwatched: true }, ...fields });
+      record(pid, { kind: "bg", sessionId, jobId: sessionId.slice(0, 8), startedAt: Date.now() - 60_000, status: "idle", ...watched ? {} : { unwatched: true }, ...fields });
       return pid;
     };
     const journals = () => join(root, "daemon", "attach-journal");
@@ -224,6 +224,14 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect((await foregroundChoice(pane))?.value).toBe(moved);
     });
 
+    it("sends nothing while the job's worker is new, which leaves out at first that no terminal shows it", async () => {
+      for (const startedAt of [Date.now() - 600, undefined]) {
+        worker(moved, true, pid, { startedAt });
+        expect(await foregroundChoice(pane)).toBeNull();
+        expect(await claudeTranscriptPath(pane, [root])).toBe(path(moved));
+      }
+    });
+
     it("keeps two Claudes of one folder apart, and sends to neither while both show a job", async () => {
       const second = live(), first = crypto.randomUUID(), other = `${pane}-2`;
       write(next);
@@ -285,6 +293,80 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       await expect(claudeTranscriptPath(pane, [root])).rejects.toMatchObject({ name: "ConversationNotStarted", sessionId: next });
       write(next);
       expect(await claudeTranscriptPath(pane, [root])).toBe(path(next));
+    });
+
+    /** What the old transcript holds, by who wrote it: a link to the job of `to`, or a turn said in it. */
+    const old = (...entries: ({ to: string } | { said: string })[]) => writeFileSync(path(original), entries.map(entry => JSON.stringify("to" in entry
+      ? { type: "continued-in", timestamp: new Date().toISOString(), sessionId: original, continuedInSessionId: entry.to }
+      : { type: "user", sessionId: original, entrypoint: "cli", message: { role: "user", content: entry.said } })).join("\n") + "\n");
+
+    it.each([[2, false], [2, true], [3, false], [3, true]])("goes along when the conversation is left and opened %i times, with /clear in between: %p", async (times, cleared) => {
+      let at = moved;
+      for (let time = 1; time < times; time++) {
+        if (cleared) {
+          worker(at = crypto.randomUUID(), true, pid, { jobId: job });
+          writeFileSync(join(root, "jobs", job, "state.json"), JSON.stringify({ state: "working", sessionId: moved, resumeSessionId: at }));
+          write(at);
+        }
+        detach();
+        worker(at, false, pid, { jobId: job });
+        expect(await foregroundChoice(pane)).toBeNull();
+        expect(await claudeTranscriptPath(pane, [root])).toBe(path(at));
+        detach = attach(front.pid);
+        worker(at, true, pid, { jobId: job });
+        expect((await foregroundChoice(pane))?.value).toBe(at);
+        expect(await claudeTranscriptPath(pane, [root])).toBe(path(at));
+      }
+    });
+
+    it("stays with its job when another terminal resumes the old conversation and moves it to a job of its own", async () => {
+      write(next);
+      old({ said: "before the move" }, { to: moved }, { said: "elsewhere" }, { to: next });
+      expect(await claudeTranscriptPath(pane, [root])).toBe(path(moved));
+      expect((await foregroundChoice(pane))?.value).toBe(moved);
+    });
+
+    it("finds the move far back in an old conversation that went on elsewhere", async () => {
+      old({ said: "before the move" }, { to: moved }, ...Array.from({ length: 30 }, () => ({ said: "x".repeat(100_000) })));
+      expect((await foregroundChoice(pane))?.value).toBe(moved);
+    });
+
+    it("takes no link that is only quoted in a message, or another conversation's", async () => {
+      const link = { type: "continued-in", sessionId: original, continuedInSessionId: moved };
+      old({ said: JSON.stringify(link) });
+      expect(await foregroundChoice(pane)).toBeNull();
+      writeFileSync(path(original), [{ ...link, sessionId: next }, { ...link, type: "user" }, { ...link, continuedInSessionId: `${job}-1` }].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+      expect(await foregroundChoice(pane)).toBeNull();
+      old({ to: moved });
+      expect((await foregroundChoice(pane))?.value).toBe(moved);
+    });
+
+    it("goes back to the old conversation when it is resumed in the job", async () => {
+      old({ said: "before the move" }, { to: moved }, { said: "resumed in the job" });
+      worker(original, true, pid, { jobId: job });
+      expect((await foregroundChoice(pane))?.value).toBe(original);
+      expect(await claudeTranscriptPath(pane, [root])).toBe(path(original));
+    });
+
+    it("stays on the job's transcript when that one names the old one again", async () => {
+      writeFileSync(path(moved), JSON.stringify({ type: "continued-in", sessionId: moved, continuedInSessionId: original }) + "\n");
+      expect(await claudeTranscriptPath(pane, [root])).toBe(path(moved));
+      expect((await foregroundChoice(pane))?.value).toBe(moved);
+    });
+
+    it.each(["the job's worker died and left its record", "a terminal's journal was written again in place"])("stops a write once %s", async what => {
+      let unchanged = () => false;
+      expect((await foregroundChoice(pane, undefined, check => { unchanged = check; }))?.value).toBe(moved);
+      expect(unchanged()).toBe(true);
+      if (what.startsWith("the job")) {
+        const child = children.find(one => one.pid === pid)!;
+        child.kill("SIGKILL");
+        await child.exited;
+      } else {
+        const file = join(journals(), readdirSync(journals())[0]!);
+        writeFileSync(file, readFileSync(file, "utf8").replace("fleet", "other"));
+      }
+      expect(unchanged()).toBe(false);
     });
 
     it("gives a key meant for Claude's folder check no way in", async () => {

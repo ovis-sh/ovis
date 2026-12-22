@@ -26,8 +26,8 @@ import { descendantProcesses, type ProcessRow } from "../../platform/windows-pro
 import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { claudeAttachArgs, isClaudeCliScript, isNodeExecutable } from "./claude-argv.ts";
 import { transcriptContinuation } from "./claude-transcript-owner.ts";
-import { ConversationUnavailable } from "../common/conversation-shared.ts";
-import { absent, AmbiguousClaudeStore, attachClientJob, attachedJobs, claudeMovedSession, claudeProcessRecord, claudeStoreKey, defaultClaudeConfigDir, environSource, isClaudeExecutable, isClaudeProcess, knownClaudeStores, MAX_JOB_STATE_BYTES, openClaudeFile, overrideSource, ownedClaudeFile, processClaudeConfigDir, processDirs, processRead, readSmallFile, recordState, SESSION_ID, transcriptTail, type ClaudeSource, type SourceRead } from "./claude-sessions.ts";
+import { ConversationReadPending, ConversationUnavailable } from "../common/conversation-shared.ts";
+import { absent, AmbiguousClaudeStore, attachClientJob, attachedJobs, claudeMovedSession, claudeProcessRecord, claudeStoreKey, defaultClaudeConfigDir, environSource, isClaudeExecutable, isClaudeProcess, knownClaudeStores, MAX_JOB_STATE_BYTES, openClaudeFile, overrideSource, ownedClaudeFile, processClaudeConfigDir, processDirs, processRead, readSmallFile, recordState, SESSION_ID, type ClaudeSource, type SourceRead } from "./claude-sessions.ts";
 
 const MAX_PROJECT_NAME = 200;
 
@@ -343,6 +343,31 @@ async function isFile(path: string): Promise<boolean> {
 }
 
 const found = new Map<string, string>();
+
+/** How much of a transcript's end is read for a `continued-in` record: only metadata follows one. */
+const CONTINUED_TAIL_BYTES = 64 * 1024;
+
+async function transcriptTail(path: string): Promise<{ text: string; identity: string } | null> {
+  try {
+    const file = await openClaudeFile(path);
+    // the lookup had just accepted it: without a proof its reader would open whatever the path names by then
+    if (file === null) throw new ConversationReadPending();
+    try {
+      const info = await file.stat({ bigint: true });
+      const size = Number(info.size);
+      const start = Math.max(0, size - CONTINUED_TAIL_BYTES);
+      const buffer = Buffer.alloc(size - start);
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
+      const text = buffer.subarray(0, bytesRead).toString("utf8");
+      return { text: start > 0 ? text.slice(text.indexOf("\n") + 1) : text, identity: `${info.dev}:${info.ino}` };
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    if (error instanceof ConversationReadPending) throw error;
+    return null;
+  }
+}
 
 /**
  * The session Claude continued in, when this transcript ends in a `continued-in` record with no
