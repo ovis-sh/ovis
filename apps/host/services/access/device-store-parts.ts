@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import type { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
 import { isIsoTime } from "../../../../packages/crypto/account-records.ts";
 import type { DeviceKind } from "../../../../packages/protocol/access.ts";
-import { type AccountPairingState, type AccountPairingTurnedAway, type DeviceRole, STREAM_COOKIE_PREFIX } from "../../../../packages/protocol/protocol.ts";
+import { type AccountPairingState, type AccountPairingTurnedAway, type DeviceRemovedEvent, type DeviceRole, STREAM_COOKIE_PREFIX } from "../../../../packages/protocol/protocol.ts";
 import type { MuxClock } from "../../../../packages/mux/relay-mux-engine.ts";
 import { COOKIE_MAX_AGE_SECONDS, parseCookies } from "./auth.ts";
 import { type AccountTombstone, type BeforeMove, type JoinedBy, parseTombstones, type StoredDevice } from "./device-registry.ts";
@@ -39,6 +39,13 @@ interface UnconfirmedFirstPair {
   origin: readonly string[];
 }
 
+export interface UnsavedRemoval {
+  readonly gone: readonly StoredDevice[];
+  /** the rows of `gone`, and the account rows that went with them */
+  readonly ids: readonly string[];
+  readonly by: DeviceRemovedEvent["by"];
+}
+
 /** The DeviceStore's mutable state, one object the store owns and hands to its collaborators (device-revocations.ts). */
 export interface DeviceStoreState {
   devices: StoredDevice[];
@@ -52,6 +59,8 @@ export interface DeviceStoreState {
   readonly failedDenies: Set<string>;
   /** Rows, keyed or not (cookie rows), whose removal was not written this run: out until their own removal lands (P8). */
   readonly failedRows: Set<string>;
+  /** Removals devices.json did not take, their rows out of `devices` already: over with the next list that lands, which holds none of them. */
+  readonly unsavedRemovals: UnsavedRemoval[];
   /** A deny that could not reach the disk (P8 step 1): only this PC itself gets in until one is written. */
   denyProblem: string | null;
   /** A restored file is not part of this process's view until the next open. */

@@ -75,7 +75,7 @@ export async function handleRelayRequest(request: Request, pathname: string, con
         // pending, and nothing is started), or `new`: a fresh one
         const want = request.headers.get("x-ovis-pairing");
         if (want !== null && !/^(new|[0-9a-f]{32})$/.test(want)) return fail("invalid_pairing", "x-ovis-pairing names no pairing.", 400);
-        const carry = want === null ? {} : { pairing: want };
+        const carry = { atPc: own, ...(want === null ? {} : { pairing: want }) };
         return reply(service.offer(caller, account !== null ? { account, ...carry } : { noAccountOnly: request.headers.get("x-ovis-no-account-only") === "1", ...carry }));
       }
       case RELAY_CONTROLS.keep: {

@@ -17,7 +17,9 @@ import { ask, firstPairingRead, linkRecord, memberRow, pairingPc, phone, sendLin
 import { bounded, relayConnection, TestClock } from "../relay/test-helpers.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE, FrameType } from "../../../packages/mux/relay-mux.ts";
 import { privateStateFs } from "../platform/private-state.ts";
+import { DeviceStore } from "../services/access/devices.ts";
 import { pressOnce } from "./one-press.ts";
+import { PcAccountState } from "./pc-binding.ts";
 
 const pcs: Pc[] = [];
 afterEach(async () => { for (const pc of pcs.splice(0)) await pc.close(); });
@@ -1495,4 +1497,22 @@ test("PADD-1: a relay identity reset that finishes while the press waits on the 
   expect(f.app.context.services.relay.currentIdentity()?.server_id).not.toBe(before);
   expect([pressed.status, pressed.body.error?.code]).toEqual([409, "identity_changed"]);
   expect(f.devices.account()).toBeNull();
+});
+
+test("lost list: adding the PC to the account at the PC starts a new one behind the closed gate, and a refused add writes none", async () => {
+  const said = spyOn(console, "error").mockImplementation(() => {}), warned = spyOn(console, "warn").mockImplementation(() => {});
+  const f = await pc({ prepare: (stateDir) => {
+    new DeviceStore(stateDir, null, null, { pc: PcAccountState.open(stateDir) }).closeGate();
+    rmSync(join(stateDir, "devices.json"));
+  } });
+  f.closes.push(() => { said.mockRestore(); warned.mockRestore(); });
+  const list = join(f.stateDir, "devices.json");
+  expect(f.devices.error).toContain("devices.json is gone");
+  await setUpFor(f, "acct_1");
+  expect((await press(f, "acct_1")).body).toMatchObject({ error: { code: "no_admission" } });
+  expect(existsSync(list)).toBe(false);
+  await admitAt(f, "acct_1");
+  expect((await press(f, "acct_1")).status).toBe(200);
+  expect([f.devices.error, f.devices.gated, f.devices.account()]).toEqual([null, true, "acct_1"]);
+  expect(JSON.parse(readFileSync(list, "utf8"))).toEqual({ gate_closed_at: expect.any(String), devices: [] });
 });

@@ -27,6 +27,8 @@ const CHECK_MS = 3_000;
  * cleanup that follows (push subscriptions, page media) works from those ids, never from the path.
  */
 export async function handleDeviceRequest(request: Request, pathname: string, store: DeviceStore, access: Access, relayKey: string | null, onRevoked?: (ids: string[]) => void, lanHttps = false, connections?: DeviceConnections, ownWindow = false): Promise<Response> {
+  // its list gone, this PC starts a new one when a person pairs a device at the PC itself, and for nobody else
+  if (pathname === "/api/devices/pair/start" && request.method === "POST" && ownWindow && sameOrigin(request) && request.headers.get("x-herdr-machine") === "1") store.startOver();
   if (store.error !== null) return jsonResponse({ error: { code: "device_store_unavailable", message: access.level === "full" ? store.error : "Device pairing is unavailable; ask the owner to check Settings → Devices on the host." } }, 503);
   const json = async (): Promise<Record<string, unknown> | Response> => {
     try {

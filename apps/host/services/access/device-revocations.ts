@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
 import type { DeviceRemovedEvent } from "../../../../packages/protocol/protocol.ts";
 import type { StoredDevice } from "./device-registry.ts";
@@ -22,7 +22,7 @@ export class DeviceRevocations {
     this.core.assertWritable();
     this.resumeRevokeAll();
     const target = this.core.anyRow(id);
-    if (!target) return false;
+    if (!target) return this.saveAgain(id);
     // the nodes its credential came from are kept out before the row goes: a block not written removes nothing
     this.core.keepOutNodesOf(this.state.devices.filter((d) => d.id === id || (target.relay_public_key !== undefined && d.relay_public_key === target.relay_public_key)));
     if (!this.core.pc) {
@@ -45,6 +45,22 @@ export class DeviceRevocations {
     return true;
   }
 
+  /** Tries again to write the list without `id`, whose removal devices.json did not take; false for any other id. */
+  private saveAgain(id: string): boolean {
+    if (!this.state.unsavedRemovals.some(({ ids }) => ids.includes(id))) return false;
+    this.core.save();
+    this.listLanded();
+    return true;
+  }
+
+  /** The list just written holds no row of a removal that failed before: those removals are done, and only now told (P8 step 5). */
+  private listLanded(): void {
+    const landed = this.state.unsavedRemovals.splice(0);
+    for (const { ids } of landed) for (const id of ids) this.state.failedRows.delete(id);
+    this.settleDenies();
+    for (const { gone, by } of landed) for (const device of gone) this.core.removals.announceRemoval(device, by);
+  }
+
   onRevokeAll(listener: () => void): () => void {
     this.state.revokeAllListeners.add(listener);
     return () => { this.state.revokeAllListeners.delete(listener); };
@@ -58,7 +74,7 @@ export class DeviceRevocations {
     this.core.pc?.refresh();
     // Before the first credential or binding, there are no admitted rows to recover across files.
     // The registry write itself commits the gate closure; if it fails, pending first-pair cookies and codes survive.
-    if (this.state.revokeAllIntent !== null && (this.core.rawGated || this.core.pc?.binding() || this.core.joinedRows?.rows().length || existsSync(this.core.revokeAllPath))) {
+    if (this.state.revokeAllIntent !== null && (this.core.rawGated || this.core.pc?.binding() || this.core.joinedRows?.rows().length || this.core.revokeAllPending())) {
       return this.revokeAllInOrder(this.state.revokeAllIntent, confirmedBinding);
     }
     this.core.accountRows.endAccountRows("revoke_all");
@@ -69,6 +85,7 @@ export class DeviceRevocations {
     const revoked = this.state.devices.map((device) => device.id);
     this.state.devices = [];
     this.state.gateClosedAt = gate;
+    this.listLanded();
     this.core.pairing.voidPending("revoked");
     this.state.unconfirmedFirstPairs = [];
     // the PC leaves its account with every row (P8, P12); one that could not be written keeps the PC bound, never less
@@ -113,7 +130,7 @@ export class DeviceRevocations {
 
   /** The PC opens again only when no failed key, no failed row and no unfinished Revoke all is left (P8, S19). */
   settleDenies(): void {
-    if (this.state.failedDenies.size === 0 && this.state.failedRows.size === 0 && !existsSync(this.core.revokeAllPath)) this.state.denyProblem = null;
+    if (this.state.failedDenies.size === 0 && this.state.failedRows.size === 0 && !this.core.revokeAllPending()) this.state.denyProblem = null;
   }
 
   /** A deny that did not land: its rows' sessions end and the rows are out for this run; nothing is written (P8). */
@@ -141,19 +158,23 @@ export class DeviceRevocations {
     if (joined?.ids.length) this.core.joinedRows?.removeRows(joined.ids, joined.reason, id => this.core.accountRows.closeAccountSessions(id), joined.durableDeny);
     for (const device of gone) this.core.accountRows.closeAccountSessions(device.id);
     // the registry write is these rows' own deny when they hold no key (cookie rows): one that fails keeps them out for
-    // this run and the PC closed until a write lands (P8, S19); a removal is told once the write is tried (P8 step 5)
+    // this run and the PC closed until a list without them lands (P8, S19); a removal is told once it has (P8 step 5)
+    // only account rows went: a devices.json that cannot be read is kept for the repair, never written over
+    const written = this.core.error === null || gone.length > 0;
     try {
-      // only account rows went: a devices.json that cannot be read is kept for the repair, never written over
-      if (this.core.error !== null && gone.length === 0) this.core.listeners.listedChanged();
-      else this.core.save(next, gate);
+      if (written) this.core.save(next, gate);
+      else this.core.listeners.listedChanged();
     } catch (error) {
-      for (const device of gone) this.state.failedRows.add(device.id);
+      const ids = [...gone.map((device) => device.id), ...joined?.ids ?? []];
+      for (const id of ids) this.state.failedRows.add(id);
+      this.state.unsavedRemovals.push({ gone, ids, by });
       this.state.denyProblem = `A removal could not be written (${error instanceof Error ? error.message : String(error)}): only this PC itself gets in until one is.`;
       throw error;
     }
     // the removal is on disk: those rows' own failures end, and only now is it told (P8 step 5)
     for (const device of gone) this.state.failedRows.delete(device.id);
-    this.settleDenies();
+    if (written) this.listLanded();
+    else this.settleDenies();
     for (const device of gone) this.core.removals.announceRemoval(device, by);
   }
 
@@ -207,6 +228,7 @@ export class DeviceRevocations {
         this.state.waitingForListedRestore = true;
         this.core.tombstone(gone, Date.parse(now));
         this.core.save([], gate);
+        this.listLanded();
         const pc = this.core.pc;
         pc?.refresh();
         if (pc && pc.binding()?.bind_id === intent.bindingId) cleared = pc.clear("revoke_all", "pc");
@@ -262,6 +284,7 @@ export class DeviceRevocations {
       this.state.failedRows.delete(row.id);
       if (row.relay_public_key !== undefined) this.state.failedDenies.delete(row.relay_public_key);
     }
+    this.listLanded();
     return cleared;
   }
 

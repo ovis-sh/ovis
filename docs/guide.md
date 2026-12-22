@@ -807,6 +807,10 @@ At startup, the app waits for any recorded Portal process to stop before answeri
 
 If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt or unreadable, the server keeps unrecognized external clients out and preserves the file. Local access and the owner's trusted Tailscale login without a configured token, and a valid token, still work. Settings → PCs & devices and the server log explain the error. Restore a valid registry from backup or fix its permissions, then restart; pairing and device changes remain disabled until it is repaired. Phones paired through the relay cannot connect meanwhile; they keep their keys and connect again after the repair.
 
+The same holds when `devices.json` is gone from a PC that has paired devices before: Ovis does not take that PC for a new one. Put the file back from a backup and restart. If there is no backup, pair a device again at the PC itself, in its own window or with `ovis pair`, or add the PC to your account: either starts a new, empty list, and every device paired before has to be paired again. A PC in an account stays in it.
+
+If a device could not be removed because the disk took no write, it is locked out all the same and stays in the list. No device can connect until the removal is saved; press **Revoke** again once the disk has room.
+
 Nothing is typed without you:
 - Input typed while disconnected waits as a draft for you to send or discard.
 - A follow-up already in the agent's queue stays there when you disconnect. Ovis can also deliver a follow-up in its own queue after checking your access and the original session. If a message comes back marked **Not confirmed**, check the terminal before you send it again. Held messages wait for **Send now** or **Discard**.

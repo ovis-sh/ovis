@@ -60,6 +60,8 @@ export async function pressOnce(services: PressServices, account: string): Promi
   if (devices.account() !== null) return refuse("in_account", "This PC is already in an account", 409);
   if ((relay.currentIdentity()?.server_id ?? null) !== identity) return refuse("identity_changed", "This PC's relay identity was reset while it was being added. Add it again.", 409);
   if (devices.gen() !== generation) return refuse("revoked", "Every device was revoked on this PC while it was being added. Add it again.", 409);
+  // the owner adds this PC, here or over their SSH: where its list is gone, it keeps a new one from here (its gate stays closed)
+  devices.startOver();
   devices.bindByService(account, listing);
   const binding = devices.serviceBinding();
   await accountMailbox.readSnapshot();
