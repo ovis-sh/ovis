@@ -95,6 +95,17 @@ describe("native tasks", () => {
 });
 
 describe("native Ovis sessions", () => {
+  it("finds a pane that moved by the ID its programs still have, as Herdr answers for it", async () => {
+    const own = { pane_id: "w2:p2", terminal_id: "t", workspace_id: "w2", tab_id: "w2:t2", cwd: "/repo" };
+    const roster = () => Response.json({ snapshot: { panes: [own, { ...own, pane_id: "w1:p1", terminal_id: "other" }] } });
+    const read = (pane_id: string) => Response.json({ read: { pane_id, text: "" } });
+    const { calls, transport } = httpHost(roster(), read("w2:p2"), roster(), read("w9:p9"), roster(), Response.json({ error: { code: "pane_not_found" } }, { status: 404 }));
+    const pc = createNativeClient({ transport });
+    expect(await pc.sessions.self({ paneId: "w1:p2", cwd: "/repo" })).toEqual({ paneId: "w2:p2", terminalId: "t", workspaceId: "w2", tabId: "w2:t2" });
+    for (let times = 0; times < 2; times++) await expect(pc.sessions.self({ paneId: "w1:p2", cwd: "/repo" })).rejects.toMatchObject({ code: "self_unconfirmed" });
+    expect(calls).toHaveLength(6);
+  });
+
   it("resolves only an unambiguous local pane with matching terminal and folder, independently of focus", async () => {
     const own = { pane_id: "p", terminal_id: "t", workspace_id: "w", tab_id: "edit", cwd: "/repo" };
     const answer = (...panes: unknown[]) => Response.json({ snapshot: { panes } });
