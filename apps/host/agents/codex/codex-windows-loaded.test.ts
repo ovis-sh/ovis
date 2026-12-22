@@ -65,6 +65,9 @@ function drawn(exchanges: Exchange[], { bullet = "• ", footer = "  Worked for 
     "› Ask Codex to do anything", "", "  stub default · C:\\work", "  ← for agents · ? for shortcuts"].join("\n");
 }
 
+/** What is left in view of a turn once its question has scrolled away, before Codex draws the row below it. */
+const scrolled = (exchange: Exchange): string => { const text = drawn([exchange], { footer: "" }); return text.slice(text.indexOf("• ")); };
+
 const pane = { pane_id: "t1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:1", agent: "codex", agent_status: "idle", focused: false, revision: 0 } as HerdrPane;
 async function shown(): Promise<string | null> {
   const found = await codexTranscriptPath("t1", cwd, home, [{ ...pane, cwd }]);
@@ -164,8 +167,8 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
 
   it("does not wait for a turn a killed Codex left unfinished", async () => {
     thread(third, [{ prompt: "Rename the folder", running: true }]);
-    screen = drawn([mine]);
-    expect(await shown()).toBeNull();
+    screen = scrolled(mine);
+    expect(await shown(), "the one at work may show an answer it has not written yet").toBeNull();
     open!.set(`${third}.lock`, []);
     expect(await shown()).toBe(rollout(first));
   });
@@ -181,13 +184,18 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
     expect(await shown()).toBeNull();
   });
 
-  it("shows it beside a tab of another folder, and not when that one gave the same reply or runs a turn", async () => {
+  it("shows it beside a tab of another folder, and beside one at work there only by its question", async () => {
     const reply = "Three mails are left: the invoice of the printer, the holiday plan, and the reminder of the library.";
     thread(third, [{ prompt: "Which mails are left?", reply }], { folder: "/elsewhere" });
     screen = drawn([mine]);
     expect(await shown()).toBe(rollout(first));
     thread(third, [{ prompt: "Which mails are left?", reply }, { prompt: "And now?", running: true }], { folder: "/elsewhere" });
-    expect(await shown()).toBeNull();
+    expect(await shown()).toBe(rollout(first));
+    screen = scrolled(mine);
+    expect(await shown(), "its question is not in view").toBeNull();
+    screen = drawn([mine]);
+    thread(third, [{ prompt: "Which mails are left?", reply }, { prompt: mine.prompt, running: true }], { folder: "/elsewhere" });
+    expect(await shown(), "asked the same").toBeNull();
   });
 
   it("shows a tab's conversation while a codex exec runs beside it, however many do", async () => {
