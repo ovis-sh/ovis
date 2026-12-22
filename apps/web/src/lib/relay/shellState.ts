@@ -23,6 +23,8 @@ import type { AccountProvider, AccountSession, SignInKey } from "../../../../../
 import { inNativeApp, onIos } from "../nativeApp.ts";
 import { serverIdOfPath } from "../shellMode.ts";
 import { RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayRefusedError, RelayUnreachableError, SecurityOfferChangedError, UnsafeRelayDestinationError } from "./channel.ts";
+import { AccountOpenUnsupportedError, serverOf } from "../../../../../packages/mux/relay-channel.ts";
+import { olderEnd, takesAccountOpen } from "./skew.ts";
 import { ServerIdentityChangedError } from "./device.ts";
 import type { PendingConsent, RelayDevice } from "./device.ts";
 
@@ -50,10 +52,21 @@ export function keyMismatch(serverId: string, keys: readonly { key: string; from
   return null;
 }
 
+declare const __APP_VERSION__: string;
+
+/** Why a PC that answered takes no sign-in of its account's devices now. A PC's page waits for the end of both, and says which. */
+export type NotReadyReason = "account-unreachable" | "account-readd";
+
 export type RelayFailure = "pc-offline" | "pc-unresponsive" | "relay-unreachable" | "relay-refused" | "needs-update" | "revoked" | "identity-changed" | "code-expired" | "pair-declined" | "pair-unanswered" | "pair-unavailable" | "bad-offer"
   /** the relay closed a pairing device 4403: the PC's relay pass allows no new device sessions (account limits) */
   | "new-devices-refused"
+  /** newer windows of this device took this one's place at the PC, and it waits for a press (pcPlace.ts) */
+  | "too-many-windows"
   | "not-added-yet"
+  /** the two ends do not fit, and their versions say which is the old one; "needs-update" when they do not */
+  | "pc-older" | "app-older"
+  /** the PC takes no account sign-in: it is in no account, or its version stayed unknown and with it the reason */
+  | "not-in-account" | "account-refused"
   /**
    * a code that carries the mark stopped before the pairing, so it was not used: no sign-in, the PC could not be listed
    * in the account, or the account service did not take the admission (firstLink.ts AdmissionRefusedError)
@@ -64,7 +77,11 @@ export type RelayFailure = "pc-offline" | "pc-unresponsive" | "relay-unreachable
   /** the PC refused this device's first link: its code ended or ran out, the code is for another account, or the account service did not vouch for this device */
   | "link-required" | "account-mismatch" | "unverified-device"
   /** the PC could not ask the account service whether it is still in the account, or left the account and must be added to it again */
-  | "account-unreachable" | "account-readd"
+  | NotReadyReason
+  /** the account did not answer this device itself */
+  | "account-silent"
+  /** every connection the PC takes at once is open, at the relay or on the PC: one of them has to close */
+  | "pc-full"
   /** the PC keeps this very device out by a block or a freeze there (`list_held_here`, which every app since 0.5.10 reads) */
   | "list-pc-held"
   /** the sign-in a marked pairing stopped for took longer than its code is good for: only a new scan pairs */
@@ -95,7 +112,10 @@ export type RelayShellState = { readonly accountSignIn?: true } & (
   /** `noneOnline`: a launch tried every PC it may open, saved or the account's, and none answered */
   | { kind: "list"; devices: RelayDevice[]; account?: AccountView | null; noneOnline?: true }
   | { kind: "outdated"; name: string | null; serverVersion: string; minVersion: string; update: PcUpdate }
-  /** the app's own copy of the client is older than the oldest this PC supports: only the store's update opens it */
+  /**
+   * this copy of the client is too old for the PC: the app's own (`platform`) is updated by its store, and a page (null)
+   * by a reload
+   */
   | { kind: "app-outdated"; name: string | null; platform: AppPlatform | null }
   /**
    * `waitPc`: signed in with nothing saved here, and none of the account's PCs is on to ask: one line says to turn one on,
@@ -115,7 +135,7 @@ export type RelayShellState = { readonly accountSignIn?: true } & (
    * `hold`: the PC's structured account-open refusal; `pairing`: a new pairing, not a saved PC opening again;
    * `unseenRetryAt`: the PC has not read this device's sign-in from the account yet, and the page asks again then (ms)
    */
-  | { kind: "connecting"; name: string | null; approved?: true; pairing?: true; readonly hold?: HoldState; readonly waiting?: true; readonly unseenRetryAt?: number; readonly keyFingerprint?: string }
+  | { kind: "connecting"; name: string | null; approved?: true; pairing?: true; readonly hold?: HoldState; readonly waiting?: true; readonly notReady?: NotReadyReason; readonly unseenRetryAt?: number; readonly keyFingerprint?: string }
   | { kind: "ready"; name: string | null; server_id: string; enrollment?: EnrollmentState | "local" | EnrollmentCompletion }
   /** the phone's key for a PC whose identity changed is gone; only a new QR code from the PC pairs it again */
   | { kind: "forgotten"; name: string | null }
@@ -178,8 +198,26 @@ export function offerChangedOf(error: unknown, offer: RelayOffer): Extract<Relay
   return error instanceof SecurityOfferChangedError ? { kind: "offer-changed", name: offer.name ?? null, server_id: offer.server_id, path: error.path } : null;
 }
 
+/** The PC did not know the account key an open was made with: it has not added this device yet. No pairing ended with it. */
+export class AccountKeyUnknownError extends Error {
+  constructor(refusal: Error) {
+    super(refusal.message, { cause: refusal });
+    this.name = "AccountKeyUnknownError";
+  }
+}
+
+/**
+ * How an open made with the account key failed, for a list that opens some PCs by it and some by a pairing saved here
+ * (OtherPcs), whose word for the same refusal differs. `opened`: the PC had let the key in, so one it no longer knows was removed.
+ */
+export function accountKeyFailure<E>(error: E, opened: boolean): E | AccountKeyUnknownError {
+  const unknown = error instanceof MuxProtocolError && (error.code === "not_listed" || error.code === "admission" || (!opened && error.code === "auth_failed"));
+  return unknown ? new AccountKeyUnknownError(error) : error;
+}
+
 /** `code`: the attempt carried a pairing code; `paired`: it signed with a key the PC had admitted before. */
-export function failureOf(error: unknown, attempt: { code: boolean; paired: boolean; approvalPending?: boolean }): RelayFailure {
+export function failureOf(error: unknown, attempt: { code: boolean; paired: boolean; approvalPending?: boolean },
+  appVersion: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : ""): RelayFailure {
   if (error instanceof UnsafeRelayDestinationError) return "bad-offer";
   // its code is unsupported_transport, but no update on either end helps
   if (error instanceof SecurityOfferChangedError) return "offer-changed";
@@ -192,21 +230,35 @@ export function failureOf(error: unknown, attempt: { code: boolean; paired: bool
   if (attempt.approvalPending && (error instanceof RelayAdmissionTimeoutError || error instanceof RelayUnreachableError
     || (error instanceof MuxProtocolError && (error.code === "timeout" || error.code === "internal_error")))) return "pair-unanswered";
   if (error instanceof ServerIdentityChangedError) return "identity-changed";
-  if (error instanceof RelayRefusedError) return "relay-refused";
+  if (error instanceof RelayRefusedError) return error.pcFull ? "pc-full" : "relay-refused";
   if (error instanceof RelayUnreachableError) return "relay-unreachable";
   if (error instanceof RelayAdmissionTimeoutError) return "pc-unresponsive";
+  if (error instanceof AccountKeyUnknownError) return "not-added-yet";
+  if (error instanceof AccountOpenUnsupportedError) {
+    const takes = takesAccountOpen(serverOf(error)?.version);
+    return takes === null ? "account-refused" : takes ? "not-in-account" : "pc-older";
+  }
   if (!(error instanceof MuxProtocolError)) return "relay-unreachable";
   switch (error.code) {
     case "timeout": case "internal_error": case "auth_changed": return "pc-offline";
     case "auth_revoked": return "revoked";
     case "auth_failed": return attempt.code || !attempt.paired ? "code-expired" : "revoked";
-    case "unsupported_version": case "unsupported_extension": case "unsupported_transport": return "needs-update";
+    case "unsupported_version": case "unsupported_extension": case "unsupported_transport": {
+      const older = olderEnd(serverOf(error)?.version, appVersion);
+      return older === null ? "needs-update" : older === "pc" ? "pc-older" : "app-older";
+    }
     case "account_unreachable": return "account-unreachable";
     case "account_readd_required": return "account-readd";
-    case "resource_exhausted": return "relay-refused";
+    case "resource_exhausted": return "pc-full";
     case "admission": case "flow_control_error": case "held": case "not_listed": case "protocol_error":
     default: return "relay-unreachable";
   }
+}
+
+/** What a refusal the page waits out says of its cause, where the PC names it. */
+export function notReadyReasonOf(error: unknown): NotReadyReason | undefined {
+  if (!(error instanceof MuxProtocolError)) return undefined;
+  return error.code === "account_unreachable" ? "account-unreachable" : error.code === "account_readd_required" ? "account-readd" : undefined;
 }
 
 /** The failures after which the saved key is no good: the PC removed this phone, or never admitted it. A refused link alone is none of them. */
@@ -284,6 +336,8 @@ export interface Attempt {
   /** how many times this account sign-in was tried again after the PC could have read this device's sign-in from the account (D5) */
   readonly unseenTries?: number;
   readonly holdRetryMs?: number;
+  /** what the PC said when it last refused: this try's page keeps saying it, and a later press of Try again does not (connect) */
+  notReady?: NotReadyReason | undefined;
   retryEnrollment?: boolean;
   retriedPending?: boolean;
   /**

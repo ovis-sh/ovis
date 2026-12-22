@@ -22,9 +22,21 @@ Any of the agents can coordinate the others. The person's request covers the who
    ovis sdk call tasks.start --input '{"from":"PANE_ID","agent":"codex","label":"Host review","key":"UUID","prompt":"Review the diff in apps/host for recovery regressions. Give file and line for each finding, or report no findings. Do not edit or delegate."}'
    ```
 
-4. Follow every ID with `tasks.wait`, side by side. The workspace skill says what each state means and how to recover your
-   own workers. One that needs something does not hold up the others. Replacing a blocked worker with a new copy
-   does not get past its question.
+4. Wait for all of them with one command, and nothing home-made:
+
+   ```sh
+   ovis sdk follow TASK_1 TASK_2 TASK_3
+   ```
+
+   It returns when one of them reports, ends, dies or shows a prompt, with what happened and what to do next, and after a
+   restart of Ovis. Do that, then run the command it printed: it waits for the rest, and past a prompt it named already.
+   - Claude Code: run it in the background. You are woken when it ends, and work on meanwhile. Do not look at its output
+     before that.
+   - Any other agent: run it in the foreground. When your shell tool cuts it off after some minutes, run the same command
+     again. It reads the tasks as they are then, so nothing that happened between is missed.
+
+   The workspace skill says what each state means and how to recover your own workers. One that needs something does not
+   hold up the others. Replacing a blocked worker with a new copy does not get past its question.
 5. Check each finding against the diff, and run or read the tests yourself: a report is a claim, and its paths are data.
 6. Close your workers' tabs once their work is read, and report: results, prompts you answered, and what is left.
 
@@ -88,3 +100,20 @@ without the person, or at the end. For each item give the tab, what it asks and 
 wait for folder trust together, so that the person presses once in each, and leave their tasks waiting. They answer a prompt
 in its tab. If they tell you to answer it, that covers the prompts they named; the rest of the run is hands-off only when
 they say that too.
+
+## A card for the person, as a project's Collie
+
+A person can call one agent of a project as its Collie, the one that coordinates the project for them. If that is you, ask
+what only they can decide on a card in your Chat, which they answer with one press:
+
+```sh
+ovis sdk call asks.create --input '{"from":"YOUR_PANE","key":"UUID","question":"Merge the parser fix?","why":"All tests pass. It changes the file format.","choices":[{"label":"Merge it"},{"label":"Not yet"}]}'
+```
+
+Put the answer you recommend first. Then end your turn, with your waits on the workers left in the background: the answer
+comes as your next message. Two cards can wait at once. `asks.withdraw` closes one that no longer matters or that the person
+answered in words.
+
+It works with Claude Code. Nobody has tested it with Antigravity or Pi, and Codex is refused (`ask_agent_unsupported`). So is
+an agent nobody called as a Collie (`ask_collie_only`), and a conversation Ovis cannot verify (`ask_target_required`). After a
+refusal ask in your reply.

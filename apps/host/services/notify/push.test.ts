@@ -269,7 +269,7 @@ describe("push delivery", () => {
 
   it("measures the first change after a restart against the seeded baseline", async () => {
     const push = subscribed();
-    await push.onStatus("w1:p9", "blocked");
+    await push.onStatus("w1:p9", "done");
     expect(fake.received).toHaveLength(0);
     push.seed([pane("w1:p1", "working", "claude")]);
     await push.onStatus("w1:p1", "done");
@@ -386,15 +386,16 @@ describe("push delivery", () => {
     const push = subscribed({ serverId: () => "0123456789abcdef0123456789abcdef", onAlertDelivered: () => { delivered += 1; } }, app);
     const sent = spyOn(globalThis, "fetch");
     try {
-      // the relay takes a 2,790-character title without the fields, about 2,660 with them on this endpoint
-      for (const [length, named] of [[2600, true], [2740, false]] as const) {
+      // a title is cut, so a long workspace ID stands for whatever else may be long: the relay takes one of about
+      // 2,740 characters without the fields, 2,600 with them on this endpoint
+      for (const [length, named] of [[2540, true], [2680, false]] as const) {
         sent.mockClear();
         fake.received.length = 0;
-        push.seed([pane("w1:p1", "working", "x".repeat(length))]);
+        push.seed([{ ...pane("w1:p1", "working", "claude"), workspace_id: "x".repeat(length) }]);
         await push.onStatus("w1:p1", "working");
         await push.onStatus("w1:p1", "blocked");
         const payload = fake.received[0]!.payload;
-        expect(payload.title).toBe("x".repeat(length));
+        expect(payload.workspace_id).toBe("x".repeat(length));
         expect(payload.endpoint).toBe(named ? app.endpoint : undefined);
         expect(payload.server_id).toBe(named ? "0123456789abcdef0123456789abcdef" : undefined);
         const [[, init]] = sent.mock.calls as unknown as [[string, { body: Uint8Array }]];
@@ -1544,16 +1545,20 @@ describe("push resync after lost status events", () => {
     expect(fake.received.map((r) => r.payload.title)).toEqual(["new"]);
   });
 
-  it("takes a clean pane's snapshot status as its baseline and announces nothing", async () => {
+  // It announced nothing before: a person whose agent asked while events were lost was never told, and the agent waited
+  // for them until they looked. A finish says little by then, so it stays silent.
+  it("tells a question the snapshot shows, once, and takes a finish as the pane's baseline", async () => {
     const push = subscribed();
-    push.seed([pane("w1:p1", "working", "claude")]);
-    push.resync([pane("w1:p1", "blocked", "claude")], new Set());
+    push.seed([pane("w1:p1", "working", "claude"), pane("w1:p2", "working", "codex")]);
+    push.resync([pane("w1:p1", "blocked", "claude"), pane("w1:p2", "done", "codex")], new Set());
     await push.settled();
-    expect(fake.received).toHaveLength(0);
+    expect(fake.received.map((r) => r.payload)).toMatchObject([{ pane_id: "w1:p1", kind: "input" }]);
     await push.onStatus("w1:p1", "blocked");
-    expect(fake.received).toHaveLength(0);
+    push.resync([pane("w1:p1", "blocked", "claude"), pane("w1:p2", "done", "codex")], new Set());
+    await push.settled();
+    expect(fake.received).toHaveLength(1);
     await push.onStatus("w1:p1", "done");
-    expect(fake.received.map((r) => r.payload.body)).toHaveLength(1);
+    expect(fake.received.map((r) => r.payload.pane_id)).toEqual(["w1:p1", "w1:p1"]);
   });
 
   it("calls off an alert still waiting for a pane that is at rest by the snapshot", async () => {
@@ -1885,7 +1890,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
       };
       const push = createPushService({ loopbackHttp: true, stateDir, timing: { short, long: short, longTurn: 0 },
         lookupPane: () => read({ title: "the old one" }, { title: "the new one" }), lookupPrompt: () => read(onScreen(former), onScreen(own)),
-        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, send: ({ title }) => { hooks.push(title); } } });
+        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook", send: ({ title }) => { hooks.push(title); } } });
       push.subscribe(fake.subscription);
       push.seed([pane("w1:p1", "working", "the old one")]);
       await push.onStatus("w1:p1", "blocked");

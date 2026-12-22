@@ -14,6 +14,7 @@ import { WallClock } from "./claude-shown-job.ts";
 import * as claudeSessions from "./claude-sessions.ts";
 import { ConversationReadPending } from "../common/conversation-shared.ts";
 import { procStartTime } from "../../platform/darwin-process.ts";
+import { ODD_NAME, procFiles, statLine } from "../../platform/linux-process.fake.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 
 const NATIVE = process.platform === "linux" || process.platform === "darwin";
@@ -148,6 +149,49 @@ describe("claudeProcessSession", () => {
     expect(await claudeProcessSession(home, -1)).toBeNull();
   });
 
+  // Claude writes its record in place: it empties the file, then writes it
+  describe.skipIf(!NATIVE)("with a record that Claude is just writing", () => {
+    /** The first `length` characters are there; `write` makes it whole, each time of another size. `opened`: before what was opened is read. */
+    function writing(length: number) {
+      const home = nativeRecord();
+      const path = join(home, ".claude", "sessions", `${process.pid}.json`);
+      const whole = readFileSync(path, "utf8");
+      writeFileSync(path, whole.slice(0, length));
+      const guards: (() => boolean)[] = [];
+      return {
+        write: () => writeFileSync(path, whole + " ".repeat(guards.length)),
+        read: (opened?: (reads: number) => void) => claudeSessions.claudeProcessRecord(home, process.pid, undefined, undefined, undefined, undefined, undefined,
+          (unchanged) => {
+            const reads = guards.push(unchanged);
+            opened?.(reads);
+          }),
+        vouched: () => guards.map((unchanged) => unchanged()),
+      };
+    }
+
+    it.each([["empty", 0], ["cut off", 40]] as const)("reads it again when it was %s, and vouches for the last read alone", async (_what, length) => {
+      const { read, write, vouched } = writing(length);
+      using _pause = spyOn(Bun, "sleep").mockImplementationOnce(async () => write());
+      expect((await read())?.sessionId).toBe(SESSION);
+      expect(vouched()).toEqual([false, true]);
+    });
+
+    it("reads it again when it was empty as it was opened and whole as it was read", async () => {
+      const { read, write, vouched } = writing(0);
+      expect((await read((reads) => { if (reads === 1) write(); }))?.sessionId).toBe(SESSION);
+      expect(vouched()).toEqual([false, true]);
+    });
+
+    it("reads it three times at most: cut off each time it names nobody, and written each time nothing vouches for it", async () => {
+      const torn = writing(40);
+      expect(await torn.read()).toBeNull();
+      expect(torn.vouched()).toHaveLength(3);
+      const busy = writing(0);
+      expect((await busy.read(busy.write))?.sessionId).toBe(SESSION);
+      expect(busy.vouched()).toEqual([false, false, false]);
+    });
+  });
+
   it.skipIf(!NATIVE)("does not wait on a FIFO or follow a link in the record's place", async () => {
     const home = nativeRecord();
     const path = join(home, ".claude", "sessions", `${process.pid}.json`);
@@ -160,6 +204,21 @@ describe("claudeProcessSession", () => {
     const started = Date.now();
     expect(await claudeProcessSession(home, process.pid)).toBeNull();
     expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it.skipIf(process.platform !== "linux")("compares the start after the last ') ' of the name, and refuses a process that is gone or cannot be read", async () => {
+    const home = nativeRecord({ procStart: "4242" });
+    const session = async (stat: string | { code: string }) => {
+      using _files = procFiles({ [`/proc/${process.pid}/stat`]: stat });
+      return await claudeProcessSession(home, process.pid).catch((error: { code: string }) => error.code);
+    };
+    for (const name of ["claude", ODD_NAME]) {
+      expect(await session(statLine({ name })), name).toBe(SESSION);
+      expect(await session(statLine({ name, start: "4243" })), name).toBeNull();
+    }
+    for (const stat of [{ code: "ENOENT" }, { code: "ESRCH" }, { code: "EACCES" }, "", "7 (claude) S 1 7\n"]) expect(await session(stat)).toBeNull();
+    // a failure of the server itself says nothing about the process
+    expect(await session({ code: "EMFILE" })).toBe("EMFILE");
   });
 });
 
@@ -1358,6 +1417,23 @@ describe("a Claude process's store source", () => {
     expect(await processClaudeConfigDir(pid, [], home)).not.toBe(join(paneHome, ".claude"));
   });
 
+  it.skipIf(!NATIVE)("proves the pane's own default store, and none where the server's stands in for it or two are exported", async () => {
+    const home = tempDir(), paneHome = tempDir();
+    mkdirSync(join(paneHome, ".claude"));
+    const absent = (pane: string): claudeSessions.SourceRead => ({ source: { state: "absent" }, legacy: null, home: pane });
+    const cases: [read: claudeSessions.SourceRead, proven: string[]][] = [
+      [absent(paneHome), [join(paneHome, ".claude")]],
+      [absent(join(home, "missing-pane-home")), []],
+      [await claudeSessions.environSource(`CLAUDE_CONFIG_DIR=${home}\0CLAUDE_CONFIG_DIR=${tempDir()}\0`), []],
+    ];
+    for (const [read, expected] of cases) {
+      claudeSessions.processDirs.set("4190001\0claude", { read, at: Date.now() });
+      const proven: string[] = [];
+      expect(await processClaudeConfigDir(4_190_001, ["claude"], home, process.platform, undefined, (dir) => { proven.push(dir); })).not.toBeNull();
+      expect(proven).toStrictEqual(expected);
+    }
+  });
+
   it.skipIf(!NATIVE)("uses the server's override when the pane HOME store cannot be used", async () => {
     const home = tempDir();
     const override = tempDir();
@@ -1418,6 +1494,17 @@ describe("a Claude process's store source", () => {
     // NOTE="example CLAUDE_CONFIG_DIR=<store>", which `ps -E` prints as if it were an export: nothing exported
     expect(await read(`PATH=/usr/bin\0NOTE=example CLAUDE_CONFIG_DIR=${store}\0HOME=${home}`)).toEqual({ state: "absent" });
     expect(await read(null)).toEqual({ state: "unreadable" });
+  });
+
+  it("macOS proves the store the kernel names, never one that `ps` shows inside another value", async () => {
+    const [store, other, home] = [tempDir(), tempDir(), tempDir()];
+    using _environment = spyOn(darwinProcess, "environment").mockReturnValue(`CLAUDE_CONFIG_DIR=${store}\0NOTE=example CLAUDE_CONFIG_DIR=${other}\0HOME=${home}`);
+    using _spawned = spyOn(Bun, "spawn").mockImplementation((() => ({ stdout: new Response(`claude CLAUDE_CONFIG_DIR=${store} NOTE=example CLAUDE_CONFIG_DIR=${other} HOME=${home}\n`).body, exited: Promise.resolve(0), kill: () => {} })) as unknown as typeof Bun.spawn);
+    forgetClaudeSessions();
+    const proven: string[] = [];
+    // the transcript is still looked for where `ps` says
+    expect(await processClaudeConfigDir(4242, ["claude"], home, "darwin", undefined, (dir) => { proven.push(dir); })).toBe(other);
+    expect(proven).toEqual([store]);
   });
 
   it.skipIf(process.platform !== "linux")("herdr's launch source is the environment of the server on its socket", async () => {

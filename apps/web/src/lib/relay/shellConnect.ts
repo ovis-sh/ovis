@@ -63,6 +63,7 @@ export function createShellConnect(p: ShellPorts) {
 
   const connect = async (attempt: Attempt): Promise<void> => {
     clearTimeout(p.holdTimer);
+    p.began();
     if (!attempt.paired && p.codeLapsed(attempt.offer)) { p.askNewScan(attempt.offer); return; }
     // nor does a link refused before a new pairing
     if (!attempt.paired) p.refusedLinks.delete(attempt.offer.server_id);
@@ -71,7 +72,8 @@ export function createShellConnect(p: ShellPorts) {
     p.ownOffline = null;
     const controller = new AbortController();
     p.opening = controller;
-    p.show({ kind: "connecting", name: attempt.offer.name ?? null, ...(attempt.paired && attempt.fresh !== true ? {} : { pairing: true as const }) }, attempt);
+    p.show({ kind: "connecting", name: attempt.offer.name ?? null, ...(attempt.paired && attempt.fresh !== true ? {} : { pairing: true as const }), ...(attempt.notReady ? { notReady: attempt.notReady } : {}) }, attempt);
+    attempt.notReady = undefined;
     let opened: RelayTransport;
     try {
       // a saved pairing signs in with the row its record names: that row is the one this attempt may forget or promote
