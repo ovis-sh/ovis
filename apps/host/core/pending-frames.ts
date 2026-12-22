@@ -544,6 +544,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (omoFault) throw new HerdrError(omoFault.code, omoFault.message);
           }
           sendingAt = new Date().toISOString();
+          /** For an agent that takes its text as keys (keyed-paste.ts), and a send of it that no other path has to type. */
+          let typeKeys: (() => Promise<void>) | undefined;
           if (current) {
             const cold = await pinPiSession(submitted, current.identity, current.recognized, current.processes);
             if (waitsForOmp()) return queueForOmp();
@@ -575,16 +577,16 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               await typeGuarded();
               return;
             }
-            // A Codex that takes its text as keys (keyed-paste.ts); one on the server Ovis started for it takes the text there
-            if (takesKeys(current.identity.agent, current.processes) && current.identity.codexSelection === undefined
-              && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && !message.send_anyway) {
+            if (takesKeys(current.identity.agent, current.processes)
+              && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && !message.send_anyway) typeKeys = async () => {
               authorizeSocket(client);
               // an older app's bare /resume, as submitText and the queue above answer it: nothing is typed
               const command = prepareCommandSend(current.pane, framed.text);
               if (command?.withheld) { noteSubmitted(message.pane_id, framed.text, command); return; }
               await typeGuarded({ sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols, size: () => paneSize(attachments.get(message.pane_id)) });
-              return;
-            }
+            };
+            // a Codex on the server Ovis started for it is asked first (submitText), and types what that one does not take
+            if (typeKeys && current.identity.codexSelection === undefined) return typeKeys();
           }
           const authorize = () => {
             authorizeSocket(client);
@@ -603,8 +605,9 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               submittedAgyVisit: current?.identity.agent === "agy" ? arrival.agyVisit : undefined,
               standaloneCodexCommand,
             }), submittedClaude: claude,
-            agySelection: current?.identity.agySelection, agyBound: true, expectedTarget: message.expected_target ?? message.pending_target,
+            agySelection: current?.identity.agySelection, agyBound: true, expectedTarget: message.expected_target ?? message.pending_target, keyed: typeKeys !== undefined,
           });
+          if (turn === "untyped") return typeKeys?.();
           if (turn?.task) started(turn.task);
           if (turn) behindCodexTurn(message.pane_id, turn.over);
         };

@@ -358,6 +358,11 @@ interface Submission {
   agyBound?: boolean | undefined;
   submittedClaude?: string | undefined;
   withheld?: WithheldAction | undefined;
+  /**
+   * The agent takes typed text as keys (keyed-paste.ts), and the caller has the way to type it: what the agent's own server
+   * does not take is answered `untyped`, with nothing written.
+   */
+  keyed?: boolean | undefined;
 }
 
 export function createSubmitText({ currentLifetime, options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS }: {
@@ -407,11 +412,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
    * the Claude terminal and session that refusal was for (`confirmation` with no draft), and only while
    * the box still shows what they saw or reads empty. Never typed instead of agent.prompt.
    * Answers with the end of the turn the message became, and that turn (`task`), where a Codex's own server took it as
-   * one (ServedTurn).
+   * one (ServedTurn), or `untyped` (Submission.keyed).
    */
   async function submitText(paneId: string, text: string, payload: string, arrivedAt: number,
     fromTerminal = false, authorize: () => void = () => {}, submission: Submission = {},
-  ): Promise<{ readonly over: Promise<boolean>; readonly task?: HarnessTask } | void> {
+  ): Promise<{ readonly over: Promise<boolean>; readonly task?: HarnessTask } | "untyped" | void> {
     const { clearDraft, confirmation, sendAnyway = false, agentOnly = false, sendNow = false,
       afterWriteFailure, writer = ovisWriter("composer"), expectedTarget, withheld } = submission;
     let activeWriter: Writer = writer;
@@ -684,9 +689,10 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
                 { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" });
               clearedDraft = true;
             } catch (error) {
+              // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again.
+              // herdr-core answers connect_failed itself, also for a line lost after the keys went
+              if (keyRefused(error) || refusedFirstWrite(error) || (error instanceof HerdrError && error.code === "connect_failed" && !error.fromReply)) clearedDraft = false;
               if (!keyRefused(error)) throw error;
-              // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again
-              clearedDraft = false;
               inTime(reserve);
               const other = writerRefusal();
               if (other) throw other;
@@ -898,6 +904,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             throw unsupported(CODEX_TARGET_REFUSALS.server);
           }
         }
+        if (submission.keyed) return "untyped";
         // the last read before herdr is written to: one of Codex's own screens gets no paste and no Enter
         // and what a person typed into the agent's own box, which the paste would join (Claude's and Hermes' were read
         // above): for Codex both on the same last read

@@ -598,6 +598,29 @@ it.skipIf(!linux).each([
   expect(uncertain).toBe(gone);
 });
 
+it.skipIf(!linux).each([
+  ["pane_not_found", true, false], ["connect_failed", false, false],
+  // the keys may have gone
+  ["closed", false, true], ["connect_failed", true, true],
+] as const)("answers Clear it and send for what happened when the runtime let the keys go and then says %s (from its reply: %s)", async (code, fromReply, gone) => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = box("a draft");
+  uncertain = false;
+  const refused = await submit()("w:p1", "chat", "chat", Date.now()).then(() => null, error => error);
+  const confirmation = { draft: refused.draft, identity: refused.identity, box: refused.box };
+  let asked = 0;
+  // herdr-core asks the sender before it looks the terminal up
+  using _keys = spyOn(client, "paneSendKeys").mockImplementation(async (_pane, _keys, _socket, guard, confirm) => {
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new HerdrError("cancelled", "the write was called off");
+    asked++;
+    throw new HerdrError(code, "what the runtime says", fromReply);
+  });
+  await expect(submit()("w:p1", "chat", "chat", Date.now(), false, undefined, { clearDraft: "a draft", confirmation, afterWriteFailure }))
+    .rejects.toMatchObject({ code: gone ? "submit_partial" : code });
+  expect([asked, uncertain]).toEqual([1, gone]);
+});
+
 /** Clear it and send (`text`) of "a draft", which leaves the box right before the clearing keys. `left` is told then. */
 async function clearedMeanwhile(text: string, left: () => void = () => {}): Promise<unknown> {
   record("idle");
