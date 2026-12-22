@@ -30,7 +30,7 @@ import { ComposerNoteLine } from "./ComposerNoteLine.tsx";
 import { ComposerStatusRow, useComposerUsage } from "./ComposerStatus.tsx";
 import { useComposerFit } from "./useComposerFit.ts";
 import { fieldOffset, useComposerAttachments } from "./useComposerAttachments.ts";
-import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend, useUploadWait } from "./composerTaps.ts";
+import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend, useUploadWait, type WaitedSend } from "./composerTaps.ts";
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { useWindowPaused } from "../lib/headerConnection.ts";
@@ -681,8 +681,8 @@ export function Composer({
   const loneCommand = /^\/\S*$/u.test(text);
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
    * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter;
-   * `refused`: called when the message turns out not to go, without a reason to show, though this answered true. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, refused?: () => void): boolean => {
+   * `waited`: of the one a finished upload lets go. */
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, waited?: WaitedSend): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !connected || roomless || sending) return false;
     if (origin !== undefined && origin !== thread) {
@@ -741,7 +741,7 @@ export function Composer({
     let sendId: number | undefined;
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
-      if (result === false) refused?.();
+      if (result === false) waited?.refused();
       if (result === true) {
         try {
           usageCounters.paneUse("chat_send", machineId);
@@ -796,7 +796,7 @@ export function Composer({
     const ended = (): void => { composerDrafts.end(draftKey, sendId); replyComments.release(sentComments); };
     const pressedOn = drops.current;
     const claim = (): boolean => {
-      if (!mounted.current || !connectedRef.current || drops.current !== pressedOn || draftKeyRef.current !== draftKey) return false;
+      if (!mounted.current || !connectedRef.current || drops.current !== pressedOn || draftKeyRef.current !== draftKey || waited?.still() === false) return false;
       const waiting = new Set(replyComments.read(commentsKey).map((item) => item.id));
       if (!sentComments.every((item) => waiting.has(item.id)) || !composerDrafts.claim(draftKey, draft)) return false;
       sendId = composerDrafts.sendOf(draftKey);
@@ -825,7 +825,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try {
         const went = claim();
-        if (!went) refused?.();
+        if (!went) waited?.refused();
         return went;
       } finally { release(); }
     });

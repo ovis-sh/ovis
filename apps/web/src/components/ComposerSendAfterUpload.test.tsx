@@ -422,6 +422,32 @@ it("says the message did not go when another tab holds the draft's send by the t
   expect(note()).toContain("Not sent. Send it again.");
 });
 
+it.each([
+  ["another conversation", { conversation: "two" }, 0],
+  ["no conversation", { conversation: null }, 0],
+  ["another agent", { agent: "omp" }, 0],
+  ["the same one", {}, 1],
+] satisfies [string, Partial<ComposerProps>, number][])("goes by the pane as the browser's lock comes, which shows %s", async (_, now, times) => {
+  const kept = Object.getOwnPropertyDescriptor(navigator, "locks");
+  const lock = Promise.withResolvers<void>();
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (_name: string, run: () => void) => { await lock.promise; run(); } } });
+  try {
+    await page.render(<Composer {...props} agent="pi" conversation="one" />);
+    await paste();
+    await press("Enter");
+    await finish();
+    expect(sent).toHaveLength(0);
+    await page.render(<Composer {...props} agent="pi" conversation="one" {...now} />);
+    await act(async () => { lock.resolve(); });
+    await settle();
+  } finally {
+    if (kept) Object.defineProperty(navigator, "locks", kept);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+  expect(sent).toHaveLength(times);
+  expect(note()).toBe(times === 1 ? "" : "Not sent. Send it again.");
+});
+
 it.each([["at once", () => false], ["later", () => Promise.resolve(false)]] as const)("says the message did not go when it is turned away %s without a reason", async (_, onSend) => {
   await page.render(<Composer {...props} onSend={onSend} />);
   await paste();
