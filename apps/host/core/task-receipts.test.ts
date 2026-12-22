@@ -161,7 +161,7 @@ it("follows a row that was on its way before its send was answered to the turn i
     tasks.begin(key("a"), "p", "a");
     tasks.lookup(sender, "p", "a");
     tasks.queue([row("row-a", listed)]);
-    tasks.accepted(key("a"), row("row-a", listed));
+    tasks.accepted(key("a"), row("row-a", listed), true);
     tasks.queue([row("row-a", "uncertain")]);
     tasks.dispatched("row-a", codex.task);
     tasks.settled("row-a");
@@ -169,4 +169,14 @@ it("follows a row that was on its way before its send was answered to the turn i
     await codex.task.outcome;
     expect(states(sender)).toEqual(["sent", "accepted", "started", "finished"]);
   }
+});
+
+it("ends a send asked for again under a row whose try is over and left it uncertain", async () => {
+  const { tasks, page, states } = receipts();
+  const sender = page("browser");
+  tasks.begin(key("again"), "p", "again");
+  tasks.lookup(sender, "p", "again");
+  tasks.accepted(key("again"), row("row-a", "uncertain"), false);
+  expect(states(sender)).toEqual(["sent", "accepted", "outcome_unknown"]);
+  expect(tasks.active(key("again"))).toBe(false);
 });

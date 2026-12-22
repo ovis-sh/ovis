@@ -3,8 +3,9 @@
  *
  * Imports and drives the production `TaskReceipts` class directly. The queue around it follows `PendingInputs`
  * (`apps/host/panes/pending-input.ts`): a row is listed as it is added, claimed, held, left by its page and settled, and
- * named as it goes. A row is listed a moment before its submit is answered, so it may be on its way by then; that try
- * outlasts the moment. `dispatchPending` (`apps/host/core/pending.ts`) gives the rest of the order: the agent may name its
+ * named as it goes. A row is listed a moment before its submit is answered, so it may be on its way by then, or left
+ * uncertain, but not sent. A page may also send its message again while the row is still listed (`PendingRequestBook`),
+ * once the PC works on that send no more. `dispatchPending` (`apps/host/core/pending.ts`) gives the rest of the order: the agent may name its
  * turn while the try is under way, then the row is settled, then `settled` is told. The end of a turn comes whenever the
  * agent tells it, also after the key was used again.
  *
@@ -39,6 +40,8 @@ let row: "none" | "queued" | "held" | "sending" | "uncertain" = "none";
 /** a try is under way: the row is on its way to the agent */
 let trying = false;
 let tries = 0;
+/** the send the row was made for: one asked again under the key keeps the row */
+let rowOf = 0;
 let left = false;
 let went = false;
 let discarded = false;
@@ -61,7 +64,7 @@ receipts.watch(({ state, turn_id }, key) => {
   if (state === "outcome_unknown" && (turn !== 0 ? turnEnd !== "outcome_unknown" : trying || !went)) violation ??= "unknown, though the PC knows better";
 });
 
-const id = (): string => `row-${String(sends)}`;
+const id = (): string => `row-${String(rowOf)}`;
 const list = (removed: PendingRemoval["outcome"] | null = null): void => {
   const messages = row === "none" ? [] : [{ id: id(), state: row } as PendingMessage];
   receipts.queue(messages, removed === null ? undefined : [{ id: id(), outcome: removed } as PendingRemoval]);
@@ -77,7 +80,16 @@ const named = (): HarnessTask => {
 export const submits = (): void => {
   if (sends >= 2 || receipts.active(KEY) || row !== "none" || trying) return;
   sends += 1;
-  told = "none"; tries = 0; went = false; discarded = false; turn = 0; turnEnd = null; forgotten = false;
+  rowOf = sends; told = "none"; tries = 0; went = false; discarded = false; turn = 0; turnEnd = null; forgotten = false;
+  receipts.begin(KEY, "p", "r");
+  told = "sent";
+};
+
+/** The page sends the same message again though its row is still listed, and the PC works on it no more or knows it no more. */
+export const submitsAgain = (): void => {
+  if (sends >= 2 || receipts.active(KEY) || row === "none" || (trying && turn !== 0)) return;
+  sends += 1;
+  turn = 0; turnEnd = null; forgotten = false; told = "none";
   receipts.begin(KEY, "p", "r");
   told = "sent";
 };
@@ -99,7 +111,7 @@ export const makesRoom = (): void => {
 /** The submit is answered: kept as a row, as that row is by now, refused, or typed at once, as a turn the agent names or not. */
 export const answers = (how: "queued" | "refused" | "typed" | "turn"): void => {
   if (told !== "sent" || (how === "queued") !== (row !== "none")) return;
-  if (row !== "none") { receipts.accepted(KEY, { id: id(), state: row }); return; }
+  if (row !== "none") { receipts.accepted(KEY, { id: id(), state: row }, trying); return; }
   if (how === "refused") { receipts.report(KEY, "failed"); return; }
   went = true;
   if (how === "turn") receipts.started(KEY, named());
@@ -130,7 +142,7 @@ export const agentNamesTurn = (): void => {
 
 /** The try is over: the message went, may have, or was put off and waits again. */
 export const trySettles = (how: "sent" | "uncertain" | "queued" | "held"): void => {
-  if (!trying || told === "sent" || (turn !== 0 && how !== "sent")) return;
+  if (!trying || (how === "sent" ? told === "sent" : turn !== 0)) return;
   trying = false;
   if (how === "sent" || how === "uncertain") went = true;
   row = how === "sent" ? "none" : how;

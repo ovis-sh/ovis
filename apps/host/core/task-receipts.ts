@@ -117,22 +117,21 @@ export class TaskReceipts {
     this.entries.set(key, { receipt: { type: "task-receipt", pane_id, request_id, state: "sent" }, parked: false, at: this.elapsed() });
   }
 
-  private noteTry(entry: Entry, state: PendingMessage["state"]): void {
-    entry.unsure = state === "uncertain";
-    entry.flying = state === "sending" || entry.unsure;
-  }
-
-  /** The PC typed the message, or keeps it as the queue row `row`, which may be on its way before its send is answered. */
-  accepted(key: string, row?: Pick<PendingMessage, "id" | "state">): void {
+  /**
+   * The PC typed the message, or keeps it as the queue row `row`. That row may be on its way before its send is answered
+   * (`inFlight`), or, for a message the page sent again, have been left uncertain by a try that is over.
+   */
+  accepted(key: string, row?: Pick<PendingMessage, "id" | "state">, inFlight = false): void {
     const entry = this.entries.get(key);
     if (entry?.receipt.state !== "sent") return;
     if (row !== undefined) {
       entry.row = row.id;
       entry.parked = row.state === "held";
-      this.noteTry(entry, row.state);
+      entry.flying = inFlight;
       this.rows.set(row.id, key);
     }
     this.set(key, entry, { ...entry.receipt, state: "accepted", accepted_at: Date.now() });
+    if (row !== undefined) this.listed(key, entry, row.state);
   }
 
   /** The message went with no turn the agent names (typed into the terminal): the PC does not see how it ends. */
@@ -196,14 +195,18 @@ export class TaskReceipts {
       const key = this.rows.get(id);
       const entry = key === undefined ? undefined : this.entries.get(key);
       if (key === undefined || entry === undefined) continue;
-      if (state === "uncertain" && !entry.flying) { this.report(key, "outcome_unknown"); continue; }
-      this.noteTry(entry, state);
-      if (entry.parked !== (state === "held")) {
-        entry.parked = state === "held";
-        entry.at = this.elapsed();
-        this.changed(key);
-      }
+      this.listed(key, entry, state);
     }
+  }
+
+  private listed(key: string, entry: Entry, state: PendingMessage["state"]): void {
+    if (state === "uncertain" && !entry.flying) { this.report(key, "outcome_unknown"); return; }
+    entry.unsure = state === "uncertain";
+    entry.flying = state === "sending" || entry.unsure;
+    if (entry.parked === (state === "held")) return;
+    entry.parked = state === "held";
+    entry.at = this.elapsed();
+    this.changed(key);
   }
 
   /** Answers a task-lookup, and tells this connection each later state of that send. A send it does not know is unknown. */

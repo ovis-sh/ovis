@@ -154,7 +154,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           commands.set(claim.key, { hash: claim.hash, at: elapsed(), pending, fault });
         }
         if (claim) {
-          if (accepted) tasks.accepted(claim.key, accepted);
+          if (accepted) tasks.accepted(claim.key, accepted, pending.get(client, message.pane_id, accepted.id)?.inFlight);
           else if (ok) tasks.typed(claim.key);
           // a refusal typed nothing; one after a write may have
           else tasks.report(claim.key, fault ? "outcome_unknown" : "failed");
