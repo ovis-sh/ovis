@@ -87,6 +87,8 @@ async function agentInFront(paneId: string): Promise<number | null> {
 }
 
 export class AgentController {
+  private readonly starts = new WeakMap<AgentLaunch, (paneId: string) => Promise<void>>();
+
   constructor(private readonly stores: AgentStores & Composer["options"] & Pending["options"], readonly sessions: SessionManager, private readonly shellAgents?: ShellAgentLocator,
     private readonly savedModes: () => SavedLaunchModes = () => ({})) {}
 
@@ -143,21 +145,24 @@ export class AgentController {
     return withSavedLaunchMode(agent, this.savedModes());
   }
 
+  /** `started` is a part of this agent's launch, once it runs: its first message is not queued before. */
+  onStart(agent: AgentLaunch, started: (paneId: string) => Promise<void>): void {
+    this.starts.set(agent, started);
+  }
+
   launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime(), env?: NewPane["env"]) {
     const customHome = env && (Object.hasOwn(env, "HOME") || Object.hasOwn(env, "CODEX_HOME"));
     return agentLaunch(paneId, agent, launched, this.shellAgents, {
       guard: current, ...(resumeLock && { resumeLock }), codexStatuslineHome: customHome ? undefined : this.stores.codexStatuslineHome,
-    }).then(result => {
+    }).then(async result => {
       countRuntime(result.agent_started ? "launch_started" : "launch_failed");
+      if (result.agent_started && current()) await this.starts.get(agent)?.(paneId);
       return result;
     }, (error: unknown) => { countRuntime("launch_failed"); throw error; });
   }
 
-  /**
-   * Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile.
-   * `started` is awaited once the agent runs, before its first message is queued.
-   */
-  async open(target: NewPane, agent?: AgentLaunch, first?: FirstMessage, started?: (paneId: string) => Promise<void>): Promise<WorkspaceCreated> {
+  /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
+  async open(target: NewPane, agent?: AgentLaunch, first?: FirstMessage): Promise<WorkspaceCreated> {
     const asked = agent && first ? first.ask(first.requester) : null;
     try {
       const current = this.sessions.captureLifetime();
@@ -171,7 +176,6 @@ export class AgentController {
       let pid: number | null = null;
       const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current, target.env);
       checkRuntime();
-      if (launched.agent_started) await started?.(paneId);
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };
       // The first send uses the same pending path and process binding as later messages.
@@ -309,7 +313,7 @@ export class AgentController {
     return serialize(paneId, () => admitted<void>(paneId, writer, async () => {
       if (!allowed()) throw new HerdrError("cancelled", "The side question is no longer current");
       const now = await this.transcript(paneId).catch(() => null);
-      if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) {
+      if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.readOnly || now.agy?.session !== session) {
         throw withCheck(new HerdrError("pending_target_changed", "The pane no longer runs that Antigravity conversation"), "agy-conversation-changed");
       }
       return undefined;

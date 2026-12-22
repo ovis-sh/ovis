@@ -99,15 +99,20 @@ export const deviceCalls = (project: Project): void => {
   waiting.push(call);
   noteTaken();
   const over = (): void => { waiting.splice(waiting.indexOf(call), 1); };
-  void book.call(project, (started) => new Promise<void>((done) => {
+  const run = async (): Promise<void> => {
+    const { started, end } = await book.call(project);
     if (startingIn(project)) violation ??= "two agents started at once as the Collie of one project";
     if (takenIn(project)) violation ??= "an agent started while the Collie of the project runs";
     const id = `t${String(tabs.length + 1)}`;
     const tab: Tab = { project, id, called: 10 * (tabs.length + 1), pid: 0, answered: false, kept: false };
     tabs.push(tab);
-    starts.push({ tab, started, done });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    starts.push({ tab, started, done: resolve });
     noteTaken();
-  })).then(over, () => {
+    await promise;
+    end();
+  };
+  void run().then(over, () => {
     if (!call.taken) violation ??= "a call was refused where no Collie was";
     over();
   });

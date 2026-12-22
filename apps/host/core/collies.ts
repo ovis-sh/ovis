@@ -19,6 +19,8 @@ export interface Launched { readonly roster: Roster; readonly pane: HerdrPane; r
 /** A repository with all its worktrees, else the one workspace. */
 const projectOf = (workspace: Pick<WorkspaceInfo, "workspace_id" | "worktree">): string => workspace.worktree?.repo_key ?? workspace.workspace_id;
 
+export interface CollieCall { readonly started: (paneId: string) => Promise<void>; readonly end: () => void }
+
 export class CollieExists extends Error {
   readonly code = "collie_exists";
   constructor() { super("This project already has a Collie. Refresh to see it."); }
@@ -48,12 +50,12 @@ export class CollieBook {
   readonly marked = async (snapshot: SessionSnapshot): Promise<SessionSnapshot> => ({ ...snapshot, collies: await this.panesOf(snapshot) });
 
   /**
-   * Runs `launch` as the call of this workspace's Collie, unless its project has one or gets one now. `launch` says in
-   * which pane its agent started as soon as it has: later on, another one can be in front there. Projects are compared in
-   * one roster, as the first worktree gives a workspace another project. It is read once this call and those before it are
-   * noted: one read before could miss the Collie another device called while it was on its way.
+   * A call of this workspace's Collie, unless its project has one or gets one now: it holds the project until its `end`.
+   * `started` is told in which pane the agent started as soon as it has: later on, another one can be in front there.
+   * Projects are compared in one roster, as the first worktree gives a workspace another project. It is read once this call
+   * and those before it are noted: one read before could miss the Collie another device called while it was on its way.
    */
-  async call<T>(workspaceId: string, launch: (started: (paneId: string) => Promise<void>) => Promise<T>): Promise<T> {
+  async call(workspaceId: string): Promise<CollieCall> {
     const call = { workspaceId };
     const ahead = [...this.calls];
     this.calls.add(call);
@@ -64,9 +66,10 @@ export class CollieBook {
       const live = await this.panesOf(roster);
       if (ahead.some((other) => projectIn(roster, other.workspaceId) === project)
         || roster.panes.some((pane) => live.includes(pane.pane_id) && projectIn(roster, pane.workspace_id) === project)) throw new CollieExists();
-      return await launch((paneId) => this.keep(paneId, earlier));
-    } finally {
+      return { started: (paneId) => this.keep(paneId, earlier), end: () => { this.calls.delete(call); } };
+    } catch (error) {
       this.calls.delete(call);
+      throw error;
     }
   }
 

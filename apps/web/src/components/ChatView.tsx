@@ -58,7 +58,6 @@ import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import type { AgentRecap } from "../lib/agentRecap.ts";
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 
-const SCROLL_INPUT_MS = 500;
 // Without a reader input event or a known layout correction, an upward scroll must leave
 // this much room below the view before it stops following (screen readers, Firefox scrollbars).
 const LAYOUT_ALLOWANCE_PX = 48;
@@ -90,7 +89,7 @@ import { useShownConversation } from "./useShownConversation.ts";
 import { useConversationReads } from "./useConversationReads.ts";
 import { useOlderTurns } from "./useOlderTurns.ts";
 import { lastPrompts, useChatPrompt } from "./useChatPrompt.ts";
-import { READER_ALLOWANCE_PX, useScrollFollow } from "./useScrollFollow.ts";
+import { READER_ALLOWANCE_PX, SCROLL_INPUT_MS, useScrollFollow } from "./useScrollFollow.ts";
 import { useChatRestore } from "./useChatRestore.ts";
 import { useReplyAnnouncement } from "./useReplyAnnouncement.ts";
 import { useHermesReplyWait } from "./useHermesReplyWait.ts";
@@ -177,6 +176,8 @@ export interface ChatViewProps {
   watching?: boolean;
   /** the pane's composer is there to take a quote of a selection: a secret prompt stands in its place */
   quotable?: boolean;
+  /** the conversation is read here and never sent to: no comment is taken for a message */
+  readOnly?: boolean;
   cwd?: string | null;
   promptContext?: string | null;
   onCloseSearch?: (() => void) | null;
@@ -185,7 +186,7 @@ export interface ChatViewProps {
 const NO_ROWS: readonly PendingMessageView[] = [];
 
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, recap = null, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, onCloseSearch, onAnswerMayRemain }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, recap = null, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, readOnly = false, cwd = null, promptContext = null, onCloseSearch, onAnswerMayRemain }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { showThinking, expandThinking, foldWork, foldUpdates, showDelegatedTasks, autoTabNames: autoTabNamesSetting } = useSettingsSelector(
@@ -348,12 +349,15 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const scrollUpInputAt = useRef(-Infinity);
   const scrollDownInputAt = useRef(-Infinity);
   const scrollbarInputAt = useRef(-Infinity);
+  // An upward input's scroll can still come: a slow page hears it long after the input, past any time counted from there.
+  const upwardScroll = useRef(false);
   const markScrollInput = useCallback((direction: -1 | 1): void => {
     restoring.current = null;
     const now = performance.now();
     scrollUpInputAt.current = direction < 0 ? now : -Infinity;
     scrollDownInputAt.current = direction > 0 ? now : -Infinity;
     scrollbarInputAt.current = -Infinity;
+    if (direction > 0) upwardScroll.current = false;
   }, []);
   const scrollGesture = useCallback((direction: -1 | 1): void => {
     markScrollInput(direction);
@@ -361,7 +365,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [markScrollInput]);
   // A stroke holds following the end off while the finger is down and, when it moved the view up, until that
   // scroll has ended: a slow renderer can deliver the scroll long after the input, past any input window (CI).
-  // Keys and the scrollbar keep the input window.
+  // Keys and the scrollbar hold nothing off: their late scroll is known by upwardScroll.
   const strokeHold = useRef<"touch" | "scroll" | null>(null);
   const scrollEndUnheard = useRef(false);
   const followHeld = useCallback(() => strokeHold.current !== null || performance.now() - scrollUpInputAt.current < SCROLL_INPUT_MS, []);
@@ -480,10 +484,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     setPrompt, setPromptStale, setReadApprovalReflow, setRestored, shownAt, visible
   });
 
-  const clearReadScrollInput = (): void => {
-    if (Math.max(scrollUpInputAt.current, scrollDownInputAt.current, pointerDragAt.current, scrollbarInputAt.current) > scrollInputRead.current) return;
+  /** Forgets the reader's scroll input once a scroll has read it: false while one is still unread. */
+  const clearReadScrollInput = (): boolean => {
+    if (Math.max(scrollUpInputAt.current, scrollDownInputAt.current, pointerDragAt.current, scrollbarInputAt.current) > scrollInputRead.current) return false;
     scrollUpInputAt.current = -Infinity; scrollDownInputAt.current = -Infinity; pointerDragAt.current = -Infinity;
     scrollbarInputAt.current = -Infinity;
+    return true;
   };
 
   const measureEnd = (): void => {
@@ -527,7 +533,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     ChatTimeline, active, agentStatus, connected, ended, fallbackWaitVisible, followed, lastScrollTop, liveStreamActive,
     manualLayout, markScrollInput, measureEndRef, navigated, onScrollRef, pagingAway, pointerDragAt, prompt, restoring,
     scrollEndUnheard, scrollEventHeight, scrollGesture, scrollUpInputAt, scrollbarInputAt, scrollbarPress, scroller, selecting, state,
-    stickToBottom, strokeHold, timeline, tookPlace, visible
+    stickToBottom, strokeHold, timeline, tookPlace, upwardScroll, visible
   });
   const onScroll = (listCorrected = false): void => {
     const node = scroller.current;
@@ -553,7 +559,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       scrollbarInputAt.current = -Infinity;
       scrollInputRead.current = Math.max(scrollInputRead.current, directionalInput.current);
     }
-    const byReader = performance.now() - directionalInput.current < SCROLL_INPUT_MS;
+    const byReader = performance.now() - directionalInput.current < SCROLL_INPUT_MS || (scrollingUp && upwardScroll.current);
     const allowance = byReader ? READER_ALLOWANCE_PX : LAYOUT_ALLOWANCE_PX;
     // On first open the list can scroll down to the old end before the transcript grows.
     const stoppedShort = scrollingDown && timeline.current !== null;
@@ -641,6 +647,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     stopRestore.current?.();
     pagingAway.current = false; stickToBottom.current = true;
     manualLayout.current = false;
+    if (source === "reader") upwardScroll.current = false;
     rememberPlace(node);
     if (timeline.current) void timeline.current.scrollToEnd({ animated: false, layoutScroll: source === "layout" });
     else node.scrollTo({ top: node.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -652,7 +659,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     if (localSend.navigationGeneration === navigationRef.current) {
       // This send resumes following. A scroll already read before it must not make the
       // list's upward correction when the sent bubble becomes a turn look like another gesture.
-      clearReadScrollInput();
+      if (clearReadScrollInput()) upwardScroll.current = false;
       scrollToBottom("layout");
     }
   }, [localSend]);
@@ -1027,7 +1034,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     {state.source === "conversation" && <ChatMinimap rows={listRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
     {jump}
     {/* only a pane this device may send to takes quotes and comments: they go with its next message */}
-    {state.source === "conversation" && interactive && !ended && <ReplyCommentAction scroller={scroller} storageKey={replyCommentsKey(paneStorageId(machineId, paneId))} paneKey={quotable ? paneStorageId(machineId, paneId) : null} />}
+    {state.source === "conversation" && interactive && !readOnly && !ended && <ReplyCommentAction scroller={scroller} storageKey={replyCommentsKey(paneStorageId(machineId, paneId))} paneKey={quotable ? paneStorageId(machineId, paneId) : null} />}
     </div>
     </div>
   {/* The prompt card is not part of the transcript: it is drawn on the composer's column, over the

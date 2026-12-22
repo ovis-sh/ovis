@@ -84,6 +84,7 @@ import { PushHealthNotice } from "./components/PushHealthNotice.tsx";
 import { RelayNotice } from "./components/RelayNotice.tsx";
 import { MoveSuggestion } from "./components/MoveSuggestion.tsx";
 import { SecurityNotice } from "./components/SecurityNotice.tsx";
+import { TooManyWindowsNotice } from "./components/TooManyWindowsNotice.tsx";
 import { InstallHint } from "./components/InstallHint.tsx";
 import { DesktopAppHint } from "./components/DesktopAppHint.tsx";
 import { DevicePairedNotice, DeviceRemovedNotice } from "./components/DevicePairedNotice.tsx";
@@ -117,7 +118,7 @@ import { useFilePanels } from "./lib/useFilePanels.ts";
 import { usePaneCoverage } from "./lib/usePaneCoverage.ts";
 import { useT } from "./lib/i18n.ts";
 import { useConnectionChip, useServerMessageHandler } from "./lib/useConnectionChip.ts";
-import { connectionWord, useHeaderConnection } from "./lib/headerConnection.ts";
+import { connectionWord, useHeaderConnection, useUnreached } from "./lib/headerConnection.ts";
 import { useRestoreHeld } from "./lib/pageRestore.ts";
 import { StatusBar } from "./components/StatusBar.tsx";
 import { NoticeSlot } from "./components/NoticeSlot.tsx";
@@ -302,10 +303,10 @@ export function App() {
   usePairFromAddress({ locked, pairCode, auth, consumePairCode, onPaired, loadHealth });
   const { ledger, recovery, reorderCoordinator, load, afterTabCreate, scheduleRefetch, onRosterStream } = useRosterLoader({ locked, healthFailing: localFreshness === "unknown" || localFreshness === "unavailable", rosterIn, setMachines, setMachineRosterLoaded, setError, setCarrierLost, setLocked, loadHealth, lockedRef, refetchTimer });
 
-  const { dropIn, chime, onRoster, onPaneStatus, onPaneExited, onTerminalsLost } = useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef });
+  const { dropIn, chime, onRoster, onPcRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost } = useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef });
 
   // herdr moved a pane under a new ID, from anywhere (the server's pane-moved): followPaneMove below, called at the event
-  useRosterEvents({ onPaneMoved: (machineId, from, to) => followPaneMove(machineId, from, to), machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
+  useRosterEvents({ onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped);
 
@@ -527,8 +528,9 @@ export function App() {
   const singlePcLogoutWarning = sidebarMachines.length === 1 ? machineLogoutWarning(selectedMachine) : undefined;
   const pcSwitch = (name: string, className: string): ReactNode => <HeaderPcSwitch name={name} className={className} machines={sidebarMachines} listed={machines} selectedMachineId={selectedMachineId} logoutWarning={singlePcLogoutWarning} onPick={(machineId, paneId) => { if (paneId !== null) activateSlotOf({ machineId, paneId }); selectTarget(machineId, paneId); }} />;
   // a lost carrier is told beside the PC's own row; with no such row drawn (none read yet, hidden here,
-  // or the sidebar switch's Agents alone) the list says it
-  const listError = error ?? (carrierLost !== null && (shownSidebarLists(settings) === "agents" || !sidebarMachines.some((machine) => machine.id === "local")) ? t("Can't reach the PC. Check your connection, then try again.") : null);
+  // or the sidebar switch's Agents alone) the list says it, but for a window that lost its place: TooManyWindowsNotice says that
+  const unreached = useUnreached();
+  const listError = error ?? (carrierLost !== null && unreached !== "places" && (shownSidebarLists(settings) === "agents" || !sidebarMachines.some((machine) => machine.id === "local")) ? t("Can't reach the PC. Check your connection, then try again.") : null);
 
   const [createTick, setCreateTick] = useState(0);
   useEffect(() => {
@@ -866,6 +868,7 @@ export function App() {
           paneSplit={paneSplit} />
         </Activity>}
         <NoticeSlot>
+          <TooManyWindowsNotice pc={machines.find((machine) => machine.id === LOCAL_MACHINE)?.name} />
           <SecurityNotice machineId={selectedMachineId} pc={selectedMachine?.name} row={selectedMachine} />
           <RestoreNotice />
           {layoutNotice && <p className="pane-notice flex-none m-0 py-[var(--space-1)] px-[var(--space-3)] border-b [border-bottom-width:var(--hairline)] border-border text-status-blocked text-xs" role="alert">{layoutNotice}</p>}
@@ -892,7 +895,7 @@ export function App() {
           watching={viewOnly(selectedMachineId)}
           waiting={waiting} onNextWaiting={openNext}
           connection={headerConnection ?? (chipConnected ? "live" : "lost")}
-          connectionWord={headerConnection === "reconnecting" || headerConnection === "failed" ? connectionWord(headerConnection, t) : chipConnected ? t("Connected") : connWord} />}</SessionSummaryContext.Consumer>}
+          connectionWord={headerConnection === "reconnecting" || headerConnection === "failed" ? connectionWord(headerConnection, t, selectedMachineId) : chipConnected ? t("Connected") : connWord} />}</SessionSummaryContext.Consumer>}
         </div>
         </WebPanelContext.Provider>
         </OpenFileContext.Provider>

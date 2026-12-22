@@ -212,7 +212,7 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Grok** | Native update log on Linux and macOS; Windows uses Terminal | — use Terminal |
 | **Hermes** | Native SQLite session store | — use Terminal |
 | **Muse Code** | **Linux untested with real Muse.** Native session log on macOS and Linux; Windows uses Terminal | — use Terminal |
-| **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger; Windows uses terminal text | — use Terminal |
+| **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger. On Windows, Chat only reads it, while the runtime or `agy --conversation <id>` names the conversation; send from Terminal | — use Terminal |
 | **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** or the setup guide (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | — use Terminal |
 | **GitHub Copilot CLI** | Linux native transcript: run `herdr integration install copilot` before starting the pane, and resume the session in the CLI (`/resume`) if Chat cannot verify it. macOS and Windows use Terminal | ✓ named options of single-choice questions; use Terminal for **Other** and approvals |
 | **Kimi Code** | **Experimental; tested on Linux and Windows, expected on macOS.** Native wire log of the pane's own Kimi process | — use Terminal |
@@ -536,7 +536,9 @@ To get the same alerts in a chat app, choose a destination under **Settings → 
 to**: an ntfy topic, a Slack or Discord webhook, a Telegram bot, or plain JSON to any URL. It is
 saved on this PC, owner-only, and shown masked afterwards. A message names the PC, the pane and
 what happened, with a link to the pane, never what the agent asked or said; but the pane goes by its
-terminal title, which an agent may take from your task. **Send a test** checks it.
+terminal title, which an agent may take from your task. Alerts of several terminals that come together
+arrive as one message; JSON gets a post for each. The words are in the language of the app that last
+saved the destination's alerts, and in English for JSON. **Send a test** checks it.
 
 ### Using the app
 
@@ -798,7 +800,7 @@ At startup, the app waits for any recorded Portal process to stop before answeri
 
 **Sign out of this PC** in Settings → PCs & devices → More settings → Devices and access clears, after asking once, this browser's token and device cookies, and ends its Portal session; terminal sessions and agents keep running. It does **not** sign out of Google or your company identity provider, which can sign you straight back in through Portal: sign out there too if you want the next visit to ask for credentials. Sign out is not offered when a proxy sends the token in the `Authorization` header (sign out at the proxy), or for automatic local or Tailscale access.
 
-If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt or unreadable, the server keeps unrecognized external clients out and preserves the file. Local access and the owner's trusted Tailscale login without a configured token, and a valid token, still work. Settings → PCs & devices and the server log explain the error. Restore a valid registry from backup or fix its permissions, then restart; pairing and device changes remain disabled until it is repaired.
+If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt or unreadable, the server keeps unrecognized external clients out and preserves the file. Local access and the owner's trusted Tailscale login without a configured token, and a valid token, still work. Settings → PCs & devices and the server log explain the error. Restore a valid registry from backup or fix its permissions, then restart; pairing and device changes remain disabled until it is repaired. Phones paired through the relay cannot connect meanwhile; they keep their keys and connect again after the repair.
 
 Nothing is typed without you:
 - Input typed while disconnected waits as a draft for you to send or discard.

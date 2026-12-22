@@ -53,7 +53,9 @@ for (const result of ["ready", "unavailable", "replaced", "queue failed", "repla
       return { agent_started: true };
     });
     const ask = { at: (pane: string) => { steps.push(`bound ${pane}`); }, end: () => { steps.push("end"); } };
-    const opening = agents.open({ workspaceId: "w" }, { kind: "omo" }, {
+    const agent = { kind: "omo" };
+    agents.onStart(agent, async pane => { steps.push(`started ${pane}`); });
+    const opening = agents.open({ workspaceId: "w" }, agent, {
       text: "message", requester: "page",
       ask: requester => { steps.push(`ask ${requester}`); return ask; },
       queue: async (pane, text, kind, request, pid) => {
@@ -67,11 +69,11 @@ for (const result of ["ready", "unavailable", "replaced", "queue failed", "repla
     if (result === "replaced" || result === "replaced while queuing") {
       await expect(opening).rejects.toMatchObject(result === "replaced" ? { code: "connect_failed" }
         : { code: "first_message_interrupted", receipt: { id: "id", held: "unattended" } });
-      expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "replaced" ? [] : ["queue p omo 42 message"]), "end"]);
+      expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "replaced" ? [] : ["started p", "queue p omo 42 message"]), "end"]);
       return;
     }
     const answer = await opening;
-    expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "unavailable" ? [] : ["queue p omo 42 message"]), "end"]);
+    expect(steps).toEqual(["ask page", "create", "bound p", "launch p omo", ...(result === "unavailable" ? [] : ["started p", "queue p omo 42 message"]), "end"]);
     expect(answer).toMatchObject({ workspace_id: "w", pane_id: "p", agent_started: result !== "unavailable" });
     if (result === "ready") expect(answer.first_message).toEqual({ id: "id", held: "unattended" });
     if (result === "unavailable") expect(answer.first_message).toBeNull();
@@ -197,6 +199,14 @@ it("verifies an Antigravity side question in its pane lane and keeps the guard u
   await expect(ask("s")).rejects.toMatchObject({ code: "cancelled" });
   expect(prompt).toHaveBeenCalledTimes(1);
   expect(transcript).toHaveBeenCalledTimes(2);
+});
+
+it("types no side question into an Antigravity whose conversation is known only for reading", async () => {
+  const agents = new AgentController({}, new SessionManager(() => "one"));
+  using _transcript = spyOn(agents, "transcript").mockResolvedValue({ source: "agy-transcript", path: "history", agy: { root: "root", path: "history", session: "s", pid: 42, started: "now", readOnly: true } });
+  using prompt = spyOn(herdr, "agentPrompt").mockResolvedValue(undefined);
+  await expect(agents.askAgy("p", "/btw hello", "s", async (_pane, work) => work(), new AbortController().signal)).rejects.toMatchObject({ code: "pending_target_changed" });
+  expect(prompt).not.toHaveBeenCalled();
 });
 
 it("parallelizes and deduplicates has(kind) calls in available()", async () => {

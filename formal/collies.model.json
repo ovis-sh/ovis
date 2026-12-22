@@ -15,8 +15,8 @@
     },
     {
       "name": "the-project-stays-taken",
-      "before": "      this.calls.delete(call);\n",
-      "after": "",
+      "before": "end: () => { this.calls.delete(call); }",
+      "after": "end: () => {}",
       "breaks": "nothingWrongWasSeen"
     },
     {

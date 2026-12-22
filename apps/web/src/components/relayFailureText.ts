@@ -1,10 +1,9 @@
 import type { Translate } from "../lib/i18n.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
+import { PENDING_MS } from "../../../../packages/protocol/pair-fingerprint.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
 import { outOfReachReason, pcWordText } from "./relayPcState.tsx";
-
-const PAIR_APPROVAL_SECONDS = 90;
 
 export function relayFailureDetail(detail: string | null | undefined): string | null {
   if (detail == null || detail === "" || /^The relay closed the connection \(\d+\)$/.test(detail)) return null;
@@ -14,7 +13,7 @@ export function relayFailureDetail(detail: string | null | undefined): string | 
 /** Failures that say this device could not reach the PC (off, silent, the relay's way down or refused): a PC's own page
  * re-checks those with the word every list of PCs uses, Check again. Any other failure (a pairing, a sign-in, the account)
  * is tried again as an action. */
-const REACH_FAILURES: ReadonlySet<RelayFailure> = new Set(["pc-offline", "pc-unresponsive", "relay-unreachable", "relay-refused"]);
+const REACH_FAILURES: ReadonlySet<RelayFailure> = new Set(["pc-offline", "pc-unresponsive", "relay-unreachable", "relay-refused", "too-many-windows"]);
 export function reachFailure(failure: RelayFailure): boolean {
   return REACH_FAILURES.has(failure);
 }
@@ -34,7 +33,7 @@ export function relayFailureText(t: Translate, failure: RelayFailure, name: stri
     case "pair-unanswered": return { title: t("No answer from {name}", { name }), copy: t("Try again, then press [Approve] on {name}.", { name }), detail: filtered, retry: true };
     case "pair-declined": return {
       title: t("{name} did not approve this device", { name }),
-      copy: t("It was declined, or not approved within {seconds} seconds. Try again and press Approve on {name}.", { name, seconds: PAIR_APPROVAL_SECONDS }),
+      copy: t("It was declined, or not approved within {minutes} minutes. Try again and press Approve on {name}.", { name, minutes: PENDING_MS / 60_000 }),
       detail: filtered,
       retry: true,
     };
@@ -45,6 +44,7 @@ export function relayFailureText(t: Translate, failure: RelayFailure, name: stri
     case "pc-unresponsive": return { title: pcWordText(pcRow({ failure }).word, t), copy: t("{name} answered but did not finish connecting in time. It may be busy or restarting. Check again in a moment; if it keeps happening, restart Ovis on {name}.", { name }), detail: filtered, retry: true };
     case "relay-unreachable": return { title: pcWordText(pcRow({ failure }).word, t), copy: t("This device could not reach the relay. Check this device's network."), detail: filtered, retry: true };
     case "relay-refused": return { title: pcWordText(pcRow({ failure }).word, t), copy: t("The relay turned this device away. Wait a minute, then try again."), detail: filtered, retry: true };
+    case "too-many-windows": return { title: t("Open in too many windows"), copy: t("Too many windows on this device have {name} open, so this one is paused.", { name }), detail: filtered, retry: true };
     case "needs-update": return { title: pcWordText(pcRow({ failure }).word, t), copy: t("{name} and this app speak different versions of the relay protocol. Make sure both run the newest Ovis, then try again.", { name }), detail: filtered, retry: true };
     case "pc-older": return { title: pcWordText(pcRow({ failure }).word, t), copy: t("{name} runs an older Ovis than this app. Update Ovis on the PC, then try again.", { name }), detail: filtered, retry: true };
     case "app-older": return { title: pcWordText(pcRow({ failure }).word, t), copy: t("{name} runs a newer Ovis than this app. Update this app, then try again.", { name }), detail: filtered, retry: true };

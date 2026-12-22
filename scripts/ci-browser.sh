@@ -183,6 +183,7 @@ run_script scripts/repo-diff-part3-browser-qa.ts
 run_script scripts/repo-diff-part4-browser-qa.ts
 run_script scripts/repo-diff-review-demo-regression.ts
 run_script scripts/diff-find-demo-regression.ts
+run_script scripts/file-editor-colours-demo-regression.ts
 run_script scripts/keyboard-viewport-regression.ts
 run_script scripts/file-viewer-mobile-regression.ts
 run_script scripts/droplet-demo-regression.ts
@@ -272,5 +273,6 @@ run_script scripts/relay-shell-part1-browser-qa.ts
 run_script scripts/relay-shell-part2-browser-qa.ts
 run_script scripts/relay-shell-part3-browser-qa.ts
 run_script scripts/relay-client-skew-regression.ts
+run_script scripts/relay-two-relays-regression.ts
 run_script scripts/relay-offline-reasons-regression.ts
 run_script scripts/relay-media-browser-qa.ts

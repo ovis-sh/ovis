@@ -51,12 +51,14 @@ const bookOf = (stateDir: string | undefined, said: typeof runtime = runtime) =>
 const server = () => bookOf(dir);
 
 let made = 0;
-const start = (workspace: string, agent_started = true) => async (started: (paneId: string) => Promise<void>) => {
+/** as the route does it: the project is held until the agent has started, or has not */
+const start = async (book: CollieBook, workspace: string, agent_started = true): Promise<void> => {
+  const call = await book.call(workspace);
   made += 1;
   const pane = `p${made}`;
   tabs.push({ pane, terminal: `t${made}`, workspace, pid: agent_started ? 100 + made : null });
-  if (agent_started) await started(pane);
-  return { pane_id: pane, agent_started };
+  if (agent_started) await call.started(pane);
+  call.end();
 };
 const shown = async (book: CollieBook) => (await book.marked(roster())).collies;
 const last = () => tabs.at(-1)!;
@@ -64,14 +66,14 @@ const last = () => tabs.at(-1)!;
 it("names the pane it called on every snapshot, a restarted server's too", async () => {
   const book = server();
   expect(await shown(book)).toEqual([]);
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(await shown(book)).toEqual([last().pane]);
   expect(await shown(server())).toEqual([last().pane]);
 });
 
 it("ends with its agent, and with another one in its place, the same kind too", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   const tab = last();
   tab.pid = null;
   expect(await shown(book)).toEqual([]);
@@ -82,7 +84,7 @@ it("ends with its agent, and with another one in its place, the same kind too", 
 
 it("follows its terminal to another pane, never a pane ID given out again", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   const tab = last();
   const before = tab.pane;
   tab.pane = "moved";
@@ -92,22 +94,22 @@ it("follows its terminal to another pane, never a pane ID given out again", asyn
 
 it("stays the Collie as its first worktree gives the workspace a repository, and is that repository's", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   repos = { w1: { repo_key: "/r/.git", is_linked_worktree: false }, w2: { repo_key: "/r/.git", is_linked_worktree: true } };
   expect(await shown(book)).toEqual([last().pane]);
-  await expect(book.call("w2", start("w2"))).rejects.toMatchObject({ code: "collie_exists" });
+  await expect(start(book, "w2")).rejects.toMatchObject({ code: "collie_exists" });
 });
 
 it("refuses a second one while the project has one, on a server started again too, and takes another once it ended", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   const first = last();
-  await expect(book.call("w1", start("w1"))).rejects.toMatchObject({ code: "collie_exists" });
-  await expect(server().call("w1", start("w1"))).rejects.toMatchObject({ code: "collie_exists" });
+  await expect(start(book, "w1")).rejects.toMatchObject({ code: "collie_exists" });
+  await expect(start(server(), "w1")).rejects.toMatchObject({ code: "collie_exists" });
   expect(tabs).toHaveLength(1);
-  await book.call("w2", start("w2"));
+  await start(book, "w2");
   first.pid = null;
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(await shown(book)).toEqual([tabs[1]!.pane, tabs[2]!.pane]);
   // the one suspended before is in front again: its project has a Collie by now
   first.pid = 101;
@@ -116,7 +118,7 @@ it("refuses a second one while the project has one, on a server started again to
 
 it("starts one agent for two devices that call at once", async () => {
   const book = server();
-  const answers = await Promise.allSettled([book.call("w1", start("w1")), book.call("w1", start("w1"))]);
+  const answers = await Promise.allSettled([start(book, "w1"), start(book, "w1")]);
   expect(answers.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
   expect(tabs).toHaveLength(1);
 });
@@ -126,50 +128,46 @@ it("is one of each project where the first worktree appears in the middle of a c
   // the next read of the roster is the last one from before the worktree
   let read = (): SessionSnapshot => roster();
   const book = bookOf(undefined, { ...runtime, roster: async () => read() });
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   read = () => { const before = roster(); repos = repo; return before; };
-  await expect(book.call("w1", start("w1"))).rejects.toMatchObject({ code: "collie_exists" });
+  await expect(start(book, "w1")).rejects.toMatchObject({ code: "collie_exists" });
   expect(tabs).toHaveLength(1);
 
   // called in the repository while it had none, and in the worktree as that agent is still starting
   repos = {};
   tabs = [];
   const other = bookOf(undefined);
-  const starting = Promise.withResolvers<void>();
-  const opened = Promise.withResolvers<void>();
-  const first = other.call("w1", async (...given) => { starting.resolve(); await opened.promise; return start("w1")(...given); });
-  await starting.promise;
+  const starting = await other.call("w1");
   repos = repo;
-  await expect(other.call("w2", start("w2"))).rejects.toMatchObject({ code: "collie_exists" });
-  opened.resolve();
-  await first;
+  await expect(start(other, "w2")).rejects.toMatchObject({ code: "collie_exists" });
+  starting.end();
+  await start(other, "w2");
   expect(tabs).toHaveLength(1);
 });
 
 it("keeps nothing of an agent that did not start, and leaves the project free", async () => {
   const book = server();
-  await book.call("w1", start("w1", false));
+  await start(book, "w1", false);
   expect(await shown(book)).toEqual([]);
-  await expect(book.call("w1", async () => { throw new Error("no tab"); })).rejects.toThrow("no tab");
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(await shown(book)).toEqual([last().pane]);
 });
 
 it("keeps no agent whose process it could not read, so another one in its terminal is never taken for it", async () => {
   const book = server();
   silent = true;
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   silent = false;
   last().pid = 7;
   expect(await shown(book)).toEqual([]);
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(await shown(book)).toEqual([last().pane]);
 });
 
 it("waits for its agent to stand in front, and takes no helper of the shell's startup file for it", async () => {
   const book = server();
   before = [undefined, { pids: [900], agent: null, job: 900 }, { pids: [900, 901], agent: null, job: 901 }];
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(before).toEqual([]);
   expect(await shown(book)).toEqual([last().pane]);
   expect(await shown(server())).toEqual([last().pane]);
@@ -179,7 +177,7 @@ it("takes the job of a launcher that names no agent once none came", async () =>
   const book = server();
   const launcher: Front = { pids: [20], agent: null, job: 20 };
   before = Array.from({ length: 5 }, () => launcher);
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   // four reads: the snapshot below is the fifth
   expect(before).toEqual([launcher]);
   expect(await shown(book)).toEqual([last().pane]);
@@ -187,10 +185,10 @@ it("takes the job of a launcher that names no agent once none came", async () =>
 
 it("leaves the Collie as it was while the runtime does not say what runs", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   silent = true;
   expect(await shown(book)).toEqual([last().pane]);
-  await expect(book.call("w1", start("w1"))).rejects.toMatchObject({ code: "collie_exists" });
+  await expect(start(book, "w1")).rejects.toMatchObject({ code: "collie_exists" });
   silent = false;
   last().pid = null;
   expect(await shown(book)).toEqual([]);
@@ -200,18 +198,18 @@ it("leaves the Collie as it was while the runtime does not say what runs", async
 
 it("ends with its process where the runtime names none at all, as for a terminal a Codex just left", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   silent = true;
   last().pid = null;
   expect(await shown(book)).toEqual([]);
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(tabs).toHaveLength(2);
 });
 
 it("shows one of a project whose other Collie was moved into it", async () => {
   const book = server();
-  await book.call("w1", start("w1"));
-  await book.call("w2", start("w2"));
+  await start(book, "w1");
+  await start(book, "w2");
   tabs[0]!.workspace = "w2";
   expect(await shown(book)).toEqual([tabs[1]!.pane]);
 });
@@ -220,24 +218,24 @@ it("keeps the file a newer Ovis wrote, and a copy of one that cannot be read", a
   const newer = JSON.stringify({ version: 2, collies: "another shape" });
   writeFileSync(file, newer);
   const book = server();
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(await shown(book)).toEqual([last().pane]);
   expect(readFileSync(file, "utf8")).toBe(newer);
 
   writeFileSync(file, "{ not JSON");
-  await server().call("w2", start("w2"));
+  await start(server(), "w2");
   expect(readFileSync(`${file}.bad`, "utf8")).toBe("{ not JSON");
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 1, collies: [{ terminal: last().terminal, pid: last().pid }] });
 });
 
 it("keeps them in memory without a state folder", async () => {
   const book = new CollieBook(collieFile(undefined), { roster: async () => roster(), front: async () => ({ pids: [1], agent: 1, job: null }), launched: async (paneId) => ({ roster: roster(), pane: roster().panes.find(({ pane_id }) => pane_id === paneId)!, pid: 1 }), gone: () => false });
-  await book.call("w1", start("w1"));
+  await start(book, "w1");
   expect(await shown(book)).toEqual([last().pane]);
 });
 
 it("is not offered or called by the server of another machine of the core, whose processes nobody can read here", async () => {
-  tabs = [{ pane: "p0", terminal: "t0", workspace: "w1", pid: null }];
+  // no pane: a unit run has no herdr, and the server would ask for a listed one's status again and again, without a pause
   const listed = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ ...roster(), protocol: 22, version: "test", layouts: [], agents: [], tabs: [] } as never);
   const machine = spyOn(coreRuntime, "hcMachine");
   // the agent of this call is never started, so there is none to wait for
