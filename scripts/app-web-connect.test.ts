@@ -7,7 +7,7 @@ import { writePages } from "../apps/mobile/scripts/pages.ts";
 import { chromePath } from "./chrome-path.ts";
 
 /** The phone app's own pages as the app carries them (apps/mobile/scripts/pages.ts), served as the app serves them. */
-const www = mkdtempSync(join(tmpdir(), "app-web-connect-"));
+let www = "";
 // skipped, not failed, on a machine with no browser to drive (the browser lane always has one)
 const noBrowser = !existsSync(chromePath());
 // a page's own waits are 5 s each, and a test may wait twice
@@ -17,13 +17,13 @@ let browser: Browser;
 let page: Page;
 /** what the page threw: none, in every test */
 let thrown: string[] = [];
-beforeAll(async () => { if (noBrowser) return; await writePages(www); browser = await chromium.launch({ executablePath: chromePath(), args: ["--no-sandbox", "--disable-dev-shm-usage"] }); });
+beforeAll(async () => { if (noBrowser) return; www = mkdtempSync(join(tmpdir(), "app-web-connect-")); await writePages(www); browser = await chromium.launch({ executablePath: chromePath(), args: ["--no-sandbox", "--disable-dev-shm-usage"] }); });
 afterEach(async () => {
   await page?.close();
   expect(thrown).toEqual([]);
   thrown = [];
 });
-afterAll(async () => { await browser?.close(); rmSync(www, { recursive: true, force: true }); });
+afterAll(async () => { await browser?.close(); if (www !== "") rmSync(www, { recursive: true, force: true }); });
 
 const SCOPE = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
 const SSH_PC = { origin: "http://127.0.0.1:47320", label: "me@studio", user: "me", host: "studio.lan", port: 22, auth: "phone-key", keyType: "", hostKeyAlgorithm: "ssh-ed25519", fingerprint: "SHA256:abc" };
