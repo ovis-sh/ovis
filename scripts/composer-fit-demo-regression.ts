@@ -609,6 +609,17 @@ try {
         await strip.waitFor({ state: "hidden" });
         const discarded = await page.evaluate(async (paneId) => await (await fetch(`/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`)).json(), panes.api);
         assert.ok(!JSON.stringify(discarded).includes("discard this second pending change"));
+        // a message longer than the list, as a Collie's first one: what it waits for and its buttons are seen without a scroll
+        await box.fill(Array.from({ length: 14 }, (_, line) => `line ${line} of a long pending change`).join("\n"));
+        await page.getByRole("button", { name: "Send message", exact: true }).click();
+        await strip.waitFor();
+        const seen = await strip.evaluate((node) => {
+          const edge = node.getBoundingClientRect(), shown = [...node.querySelectorAll(".pending-message-note, .pending-message-send, .pending-message-action")].map((item) => item.getBoundingClientRect());
+          return { scrolls: node.scrollHeight > node.clientHeight + 1, top: node.scrollTop, count: shown.length, inView: shown.every((r) => r.top >= edge.top - 0.5 && r.bottom <= edge.bottom + 0.5) };
+        });
+        assert.ok(seen.scrolls && seen.top === 0 && seen.count >= 3 && seen.inView, `${width}px, a long pending message: ${JSON.stringify(seen)}`);
+        await strip.getByRole("button", { name: "Discard", exact: true }).click();
+        await strip.waitFor({ state: "hidden" });
       });
       if (own) console.log("PASS selectable pending bubbles fit phones; explicit Send now and Discard act on IDs");
 

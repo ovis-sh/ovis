@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { paneCommands } from "../../../host/panes/command-catalog.ts";
-import { NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
+import { AGENT_NOT_STARTED_MESSAGE, NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
 import { setCurrentLanguage, translate } from "./i18n.ts";
 
 describe("menu rows", () => {
@@ -199,7 +199,9 @@ describe("composerMessage and submitNote", () => {
     expect(submitNote("first_message_launch_ended", ended)).not.toContain(ended);
     expect(submitNote("pending_target_changed", changed)).not.toContain(changed);
     expect(submitNote("first_message_launch_ended", "x")).not.toBe(submitNote("pending_target_changed", "x"));
-    expect(submitNote("typed_while_waiting", "x")).toBe("Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.");
+    expect(submitNote("typed_while_waiting", "x", "omp")).toBe("Not sent: something was typed in the terminal while Omp was starting. Check its input line there, then send this message.");
+    expect(submitNote("typed_while_waiting", "x", "claude")).toContain("while Claude was starting");
+    expect(submitNote("agent_not_ready", AGENT_NOT_STARTED_MESSAGE, "claude")).toBe("Not sent: Claude has not finished starting. Check it in the terminal, then send this message.");
     expect(submitNotTyped("submit_changed")).toBe(false);
     expect(submitNotTyped("pending_uncertain")).toBe(false);
     expect(submitNotTyped("submit_partial")).toBe(false);

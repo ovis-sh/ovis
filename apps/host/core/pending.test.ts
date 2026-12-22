@@ -1184,7 +1184,7 @@ it.each([
     expect(calls).toEqual(["read L"]);
     expect(codes).not.toContain("pending_target_changed");
   } else {
-    expect(calls).toEqual([]);
+    expect(calls.filter((call) => call !== "read L")).toEqual([]);
     expect(codes.at(-1)).toBe(outcome);
   }
 });

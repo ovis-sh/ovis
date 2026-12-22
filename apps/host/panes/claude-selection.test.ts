@@ -8,6 +8,7 @@ import type { ApprovalHub } from "../approvals/hub.ts";
 import * as pi from "../agents/pi/pi.ts";
 import * as herdr from "../herdr/client.ts";
 import { claudeQueue } from "../core/claude-queue.fake.ts";
+import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 import { approvalDialog, parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
 import { answerPrompt } from "./prompt-answer.ts";
 import { claudesWithNoSession } from "./prompt.answers.fixture.ts";
@@ -679,10 +680,173 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(await queue.drain()).toEqual([]);
   });
 
-  it.each(["first", "queue"])("cannot recover a cold %s on a session first seen after a busy lane", async kind => {
+  const box = (text: string) => ["─".repeat(80), "❯ " + text, "─".repeat(80), "  ? for shortcuts"].join("\n");
+  const trust = readFileSync(join(import.meta.dir, "../fixtures/herdr-core-cards/claude-folder-trust-2.1.321.txt"), "utf8");
+
+  describe("a launch's first message, while its Claude is still starting", () => {
+    const unnamed = () => rmSync(join(root, "sessions", `${front.pid}.json`));
+    const starting = (start: { typed?: () => number; ms?: number; namedLate?: boolean } = {}) => {
+      const queue = claudeQueue(pane, Promise.resolve(), step => box(step === "paste" ? "" : "FIRST"), false, start);
+      queue.show(box(""));
+      return queue;
+    };
+    const sent = ["paste", "Enter"];
+
+    it("goes by itself once Claude names its conversation, also where the runtime called it idle before", async () => {
+      unnamed();
+      const queue = starting();
+      await queue.first();
+      queue.rest();
+      await queue.looked(5);
+      expect(queue.firsts()).toMatchObject([{ state: "queued" }]);
+      expect(queue.writes).toEqual([]);
+      select(original);
+      await queue.settled;
+      expect(queue.writes).toEqual(sent);
+      expect(queue.firsts()).toEqual([]);
+    });
+
+    it("stays waiting after a Send now that came before Claude was there, and goes by itself", async () => {
+      unnamed();
+      const queue = starting();
+      await queue.first();
+      expect(await queue.steer()).toMatchObject({ ok: true });
+      expect(queue.firsts()).toMatchObject([{ state: "queued" }]);
+      expect(queue.firsts()[0]?.error).toBeUndefined();
+      expect(queue.writes).toEqual([]);
+      queue.rest();
+      select(original);
+      await queue.settled;
+      expect(queue.writes).toEqual(sent);
+    });
+
+    it("goes by itself where Claude had named its conversation and nobody had looked yet", async () => {
+      expect(claudeGeneration(pane)).toBeUndefined();
+      const queue = starting();
+      await queue.first();
+      expect(await queue.drain()).toEqual(sent);
+    });
+
+    it("is held where something was typed meanwhile, and Send now delivers it to the conversation that is there", async () => {
+      unnamed();
+      let typed = 0;
+      const queue = starting({ typed: () => typed });
+      await queue.first();
+      queue.rest();
+      typed++;
+      select(next);
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+      expect(queue.writes).toEqual([]);
+      expect(await queue.steer()).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
+
+    it.each([false, true])("goes on the first Send now after a hold, with the agent named by the runtime only after it was queued: %p", async (namedLate) => {
+      const queue = starting({ namedLate });
+      await queue.first(null);
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "first_message_unattended" } }]);
+      queue.rest();
+      expect(await queue.steer()).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
+
+    it("goes on Send now after typing held it, with the agent named by the runtime only after it was queued", async () => {
+      unnamed();
+      let typed = 0;
+      const queue = starting({ typed: () => typed, namedLate: true });
+      await queue.first();
+      typed++;
+      select(original);
+      queue.rest();
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+      expect(await queue.steer()).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
+
+    it("is held where something was typed after Claude had named its conversation", async () => {
+      let typed = 0;
+      const queue = starting({ typed: () => typed });
+      await queue.first();
+      typed++;
+      expect(await queue.drain()).toEqual([]);
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+      expect(await queue.steer()).toMatchObject({ ok: true });
+    });
+
+    it("is held where a message of the composer went first", async () => {
+      const queue = starting();
+      await queue.first();
+      inputLedger.record(pane, ovisWriter("composer", "another"));
+      expect(await queue.drain()).toEqual([]);
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+    });
+
+    it.each(["/clear", "/resume"])("is held after a %s that came before it went", async () => {
+      const queue = starting();
+      await queue.first();
+      select(next);
+      expect(await queue.drain()).toEqual([]);
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "pending_target_changed" } }]);
+      expect(await queue.steer()).toMatchObject({ ok: false, code: "pending_target_changed" });
+      expect(queue.writes).toEqual([]);
+    });
+
+    it("is held where another Claude is in the terminal", async () => {
+      unnamed();
+      const queue = starting();
+      await queue.first();
+      queue.rest();
+      const child = Bun.spawn(["bash", "-c", "echo; read -r line"], { env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: root }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+      try {
+        await child.stdout.getReader().read();
+        spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: pane, foreground_processes: [{ pid: child.pid, name: "claude", argv: ["claude"] }] });
+        select(original, child.pid);
+        await queue.settled;
+        expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "pending_target_changed" } }]);
+        expect(queue.writes).toEqual([]);
+      } finally { child.kill(); await child.exited; }
+    });
+
+    it("waits under Claude's folder-trust question with nothing typed, and goes once the person has answered it", async () => {
+      unnamed();
+      let typed = 0;
+      const queue = starting({ typed: () => typed, ms: 40 });
+      queue.show(trust);
+      await queue.first();
+      queue.rest();
+      // longer than a start may take: the question waits for the person
+      await queue.looked(6);
+      expect(queue.firsts()).toMatchObject([{ state: "queued" }]);
+      expect(queue.writes).toEqual([]);
+      typed += 2;
+      queue.show(box(""));
+      select(original);
+      await queue.settled;
+      expect(queue.writes).toEqual(sent);
+    });
+
+    it("is held once a start took too long, says so on Send now, and goes on Send now when Claude is there", async () => {
+      unnamed();
+      const queue = starting({ ms: 40 });
+      await queue.first();
+      queue.rest();
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "agent_not_ready" } }]);
+      expect(await queue.steer()).toMatchObject({ ok: false, code: "input_not_ready" });
+      expect(queue.firsts()).toMatchObject([{ state: "held", text: "FIRST" }]);
+      expect(queue.writes).toEqual([]);
+      select(original);
+      expect(await queue.steer(1)).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
+  });
+
+  it("cannot recover a cold queue on a session first seen after a busy lane", async () => {
     const lane = Promise.withResolvers<void>();
     const queue = claudeQueue(pane, lane.promise, undefined, true);
-    const submitted = kind === "first" ? queue.first() : queue.submit();
+    const submitted = queue.submit();
     select(next);
     lane.resolve();
     await submitted;
@@ -693,12 +857,10 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(writes).toEqual([]);
   });
 
-  it.each(["first", "queue"])("recovers a cold %s only on a verified Send now", async kind => {
-    const box = (text: string) => ["─".repeat(80), "❯ " + text, "─".repeat(80), "  ? for shortcuts"].join("\n");
-    const queue = claudeQueue(pane, Promise.resolve(), step => box(step === "paste" ? "" : kind === "first" ? "FIRST" : "FOLLOWUP"));
+  it("recovers a cold queue only on a verified Send now", async () => {
+    const queue = claudeQueue(pane, Promise.resolve(), step => box(step === "paste" ? "" : "FOLLOWUP"));
     expect(claudeGeneration(pane)).toBeUndefined();
-    if (kind === "first") await queue.first();
-    else await queue.submit();
+    await queue.submit();
     const writes = await queue.drain();
     expect(writes).toEqual([]);
     expect((await foregroundChoice(pane))?.value).toBe(original);

@@ -153,6 +153,11 @@ export class InputLedger {
     return this.panes.get(paneId)?.input ?? this.mark(paneId);
   }
 
+  /** Whether a message or a line of a composer went into `paneId` after number `after`, among the writes it keeps. */
+  composedSince(paneId: string, after: number): boolean {
+    return this.panes.get(paneId)?.writes.some(({ seq, writer }) => seq > after && writer.kind === "ovis" && writer.source === "composer") ?? false;
+  }
+
   /**
    * What `connection` is told of the writes into `paneId` after number `after` (its previous frame's), for output from
    * `read`. The one rule: a frame is known foreign only when a write by someone other than `connection` was recorded

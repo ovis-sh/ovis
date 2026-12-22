@@ -690,17 +690,11 @@ describe("a create request's first message", () => {
     return { pane, socket, id: tab.first_message!.id, bytes };
   };
 
-  // A Claude discovered only after the create route queued its first message cannot inherit that message.
-  it.each([false, true])("create queues the first message with a verified Claude at launch: %p", async verified => {
+  // The launch may answer before its Claude has named a conversation: the message waits for it, and goes by itself
+  it.each([false, true])("create sends the first message by itself, with a Claude verified at launch: %p", async verified => {
     const label = verified ? "first-verified" : "first-launched";
     const f = await launched(label, "claude", verified);
     await herdrRpc("pane.report_agent", { pane_id: f.pane, source: "manual", agent: "claude", state: "idle" });
-    if (!verified) {
-      const held = await listed(f.socket, f.pane, f.id, "held");
-      expect(held.messages.find((item: PendingMessage) => item.id === f.id).error.code).toBe("pending_target_changed");
-      expect(f.bytes()).toBe("");
-      return;
-    }
     await f.socket.wait(frame => frame.type === "pending-messages" && frame.pane_id === f.pane && frame.removed?.some((entry: any) => entry.id === f.id && entry.outcome === "sent"));
     await written(() => f.bytes().endsWith(`${paste("FIRST-" + label)}\r`), "input timeout", 8_000);
     expect(f.bytes()).toBe(`${paste("FIRST-" + label)}\r`);

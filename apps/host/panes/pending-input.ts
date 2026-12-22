@@ -21,8 +21,11 @@ export interface PendingIdentity {
   agyPasted?: string | undefined;
   agyVisit?: string | undefined;
   claudeSelection?: string | undefined;
-  /** A cold submit first verified without waiting behind other input. Only an explicit Send now can adopt it. */
-  readonly claudeRecovery?: string | undefined;
+  /**
+   * The conversation Claude had when it was first verified for a message sent before that: a cold submit that waited behind
+   * no other input, or a launch's first message whose pane was typed into meanwhile. Only an explicit Send now can adopt it.
+   */
+  claudeRecovery?: string | undefined;
   pendingTarget?: string | undefined;
   /** A later hold can replace the displayed error while the original launch remains unverified. */
   readonly unverifiedLaunch?: Fault | undefined;

@@ -6,6 +6,7 @@
 import { countRuntime } from "../runtime/quality.ts";
 import { agyBinding } from "../panes/agy-selection.ts";
 import { claudeNotReady, InputDraftError } from "./claude-live-box.ts";
+import { goesOnceStarted } from "./claude-start.ts";
 import { pendingFault, pendingText, submitFraming, WithheldEnterError, type WithheldAction } from "./composer.ts";
 import { type Client, type SocketLike, connectionOf, send } from "./connections.ts";
 import { hostConnection, personConnection } from "./connection-kinds.ts";
@@ -766,6 +767,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             : { ok: false, code: "pending_busy", message: "This message is already being sent" };
           if (item.identity.unverifiedLaunch) return { ok: false, ...item.identity.unverifiedLaunch };
           if (item.message.state === "uncertain") return { ok: false, code: "pending_uncertain", message: "Check the terminal before sending this message again" };
+          // a press while its Claude still starts leaves it as it is: refused, it would be held and wait for another
+          if (goesOnceStarted(item)) return { ok: true };
           let dispatched = false;
           const reply = await pending.resend(item.paneId, item.message.id,
             new Bun.CryptoHasher("sha256").update(item.message.text).digest("hex"), async (): Promise<SubmitReply> => {
