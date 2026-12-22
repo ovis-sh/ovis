@@ -53,8 +53,8 @@ function candidatesOf(platform: ProgramPlatform): readonly CatalogPlatform[] {
 
 const REPORTED_NAMES: Readonly<Record<string, string>> = { "claude-code": "claude", antigravity: "agy", "kimi-code": "kimi", "qwen-code": "qwen", "grok-build": "grok", "command-code": "cmd" };
 
-/** The interpreters an agent's script runs under when its install is a script (npm's node bin, a Python entry point). */
-const INTERPRETERS = new Set(["node", "bun", "python", "python3"]);
+/** The interpreters, Python aside (pythonScript), an agent's script runs under when its install is a script (npm's node bin). */
+const INTERPRETERS = new Set(["node", "bun"]);
 
 export function programName(word: string): string {
   return nodePath.posix.basename(word.replace(/\\/g, "/")).replace(/\.(?:exe|cmd|js|mjs|cjs)$/i, "");
@@ -166,15 +166,46 @@ function isHermesLauncher(argv: readonly string[]): boolean {
   return rest === `${HERMES_MIDDLE}${root}${HERMES_SUFFIX}`;
 }
 
+/**
+ * The script a Python of any version runs, else null: Python's own options before it read as Python reads them,
+ * combined flags included (-uX opt). -c and -m run something else, -X/-W/-Q take a value (the rest of the argument, or
+ * the next one), and a long option this does not know may take one too, so it names no script.
+ */
+export function pythonScript(argv: readonly string[]): string | null {
+  if (!/^python[\d.]*(?:\.exe)?$/u.test((argv[0]?.split(/[\\/]/u).pop() ?? "").toLowerCase())) return null;
+  for (let at = 1; at < argv.length; at += 1) {
+    const arg = argv[at]!;
+    if (arg === "--") return argv[at + 1] ?? null;
+    if (arg.startsWith("--")) return null;
+    if (!arg.startsWith("-") || arg === "-") return arg;
+    for (let flag = 1; flag < arg.length; flag += 1) {
+      const option = arg[flag]!;
+      if (option === "c" || option === "m") return null;
+      if (option === "X" || option === "W" || option === "Q") {
+        if (flag === arg.length - 1) at += 1;
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 const PYTHON_LITERAL = String.raw`'(?:[^'\\\n]|\\[nt'"\\])*'|"(?:[^"\\\n]|\\[nt'"\\])*"`;
 const HERMES_RELAUNCHED = new RegExp(String.raw`^import sys, runpy; sys\.path\.insert\(0, (?:${PYTHON_LITERAL})\); sys\.argv = \[((?:${PYTHON_LITERAL})(?:, (?:${PYTHON_LITERAL}))*)\]; `
   + String.raw`(?:sys\._hermes_relaunched = True; )?(?:exec\((${PYTHON_LITERAL})\)|runpy\.run_path\((${PYTHON_LITERAL}), run_name='__main__'\))$`, "u");
 const unquoted = (literal: string): string => literal.slice(1, -1).replace(/\\(.)/gu, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
 
+/** Whether `script` is `started` made absolute as `Path(started).absolute()` does it: no `.` or empty part, `..` kept. */
+function isAbsoluteOf(script: string, started: string): boolean {
+  const plain = started.split("/").filter((part) => part !== "" && part !== ".").join("/");
+  return plain !== "" && (started.startsWith("/") ? script === `/${plain}` : script.startsWith("/") && script.endsWith(`/${plain}`));
+}
+
 /**
  * Hermes as it runs itself again in the same process when its Python environment was replaced, at the first start after
  * an update (hermes_cli/venv_sync.py `relaunch_command`; 1.0 sets `_hermes_relaunched` before it goes on): the
- * launcher's own code, quoted whole, or the entry script of an older install.
+ * launcher's own code, quoted whole, or the entry script of an older install, which it writes as it was started and
+ * once more as an absolute path.
  */
 function isHermesRelaunched([program, ...words]: readonly string[]): boolean {
   if (!program || words[0] !== "-I") return false;
@@ -182,12 +213,12 @@ function isHermesRelaunched([program, ...words]: readonly string[]): boolean {
   const [inline, code] = words.slice(launched ? 2 : 1);
   const [, args, source, script] = (inline === "-c" && HERMES_RELAUNCHED.exec(code ?? "")) || [];
   if (!args) return false;
+  const argv = [...args.matchAll(new RegExp(PYTHON_LITERAL, "gu"))].map(([literal]) => unquoted(literal));
   if (launched) {
-    const argv = [...args.matchAll(new RegExp(PYTHON_LITERAL, "gu"))].map(([literal]) => unquoted(literal));
     return source !== undefined && isHermesLauncher([program, "-I", "-c", unquoted(source), ...argv.slice(1)]);
   }
   return script !== undefined && /^python(?:3(?:\.\d+)?)?$/u.test(nodePath.posix.basename(program))
-    && /(?:^|\/)hermes$/u.test(unquoted(script));
+    && /(?:^|\/)hermes$/u.test(unquoted(script)) && isAbsoluteOf(unquoted(script), argv[0]!);
 }
 
 /** Hermes as its POSIX installer's launcher starts it, and as it goes on in that process after an update (#7040). */
@@ -214,7 +245,11 @@ export function processAgent(argv: readonly string[], platform: ProgramPlatform)
 function agentOn(argv: readonly string[], platform: CatalogPlatform): string | null {
   if (platform !== "windows" && isCmdProcess(argv)) return "cmd";
   const first = fileName(argv[0] ?? "", platform, true);
-  const program = INTERPRETERS.has(first) ? fileName(scriptOf(argv) ?? "", platform, false) : first;
+  const python = pythonScript(argv);
+  // under a Python of any version, as the check before a send and an approval's keys has it (hermes-process.ts)
+  if (python !== null && fileName(python, platform, true) === "hermes") return "hermes";
+  const script = first === "python" || first === "python3" ? python : INTERPRETERS.has(first) ? scriptOf(argv) : undefined;
+  const program = script === undefined ? first : fileName(script ?? "", platform, false);
   if (!program) return null;
   if (program === "command-code") return "cmd";
   const entry = AGENT_CATALOG.find((candidate) => candidate.detect.binaries.includes(program) && !candidate.detect.unreliable_on?.[platform]);

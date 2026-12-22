@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../protocol/opencode-session.ts";
 import { paneAgent, paneSession, reportedStatus, titleStatus } from "./agent-identity.ts";
+import { isHermesForeground } from "../../apps/host/agents/hermes/hermes-process.ts";
 import { earlierHermesLauncher, hermesLauncherArgv, hermesRelaunchedArgv } from "../../apps/host/fixtures/hermes-installed-launcher.ts";
 
 describe("which agent a pane runs", () => {
@@ -65,6 +66,38 @@ describe("which agent a pane runs", () => {
       ["/bin/bash", "-I", "-I", "-c", code!],
     ]) {
       expect([argv.at(-1)!.slice(-160), paneAgent({ foreground: argv }, "linux")]).toEqual([argv.at(-1)!.slice(-160), null]);
+    }
+  });
+
+  // Hermes writes its script twice: as it was started, and whole (venv_sync.py `Path(argv[0]).absolute()`)
+  it("names Hermes going on from its entry script only where both places name the same one (#7040)", () => {
+    const script = "/home/u/v/bin/hermes";
+    const started = (word: string, runs = script) => {
+      const argv = hermesRelaunchedArgv(["chat"], { script: runs });
+      return [...argv.slice(0, -1), argv.at(-1)!.replace(`sys.argv = ['${runs}'`, `sys.argv = ['${word}'`)];
+    };
+    for (const word of [script, "hermes", "./hermes", "bin/hermes", "v/./bin//hermes", "/home/u/v//bin/hermes"]) {
+      expect([word, paneAgent({ foreground: started(word) }, "linux")]).toEqual([word, "hermes"]);
+    }
+    expect(paneAgent({ foreground: started("../v/bin/hermes", "/home/u/x/../v/bin/hermes") }, "linux")).toBe("hermes");
+    for (const word of ["x", "-c", "/tmp/hermes", "other/hermes", "ermes", "/bin/hermes", ""]) {
+      expect([word, paneAgent({ foreground: started(word) }, "linux")]).toEqual([word, null]);
+    }
+  });
+
+  it("names Hermes's entry script under any Python and behind Python's own options, as Chat's check before a send does (#7040)", () => {
+    const script = "/home/u/v/bin/hermes";
+    for (const words of [["/home/u/v/bin/python3.14", script], ["python3.9", script, "chat"], ["python3", "-X", "utf8", script], ["python3", "-W", "ignore", script],
+      ["python3", "-u", script], ["python3", "-uX", "dev", script], ["python3", "--", script]]) {
+      expect([words, paneAgent({ foreground: words }, "linux"), isHermesForeground({ argv: words })]).toEqual([words, "hermes", true]);
+      expect(paneAgent({ foreground: words }, "macos")).toBe("hermes");
+    }
+    for (const words of [["C:\\v\\Scripts\\python3.14.exe", "C:\\v\\Scripts\\hermes"], ["C:\\v\\python.exe", "-X", "utf8", "C:\\v\\Hermes.exe"]]) {
+      expect([words, paneAgent({ foreground: words }, "windows"), isHermesForeground({ argv: words })]).toEqual([words, "hermes", true]);
+    }
+    for (const words of [["python3.14", "-m", "http.server", script], ["python3.14", "-c", "print(1)", script], ["python3", "-uc", "print(1)", script], ["python3", "-X", script, "/v/other.py"],
+      ["python3.14", "/v/other.py", script], ["python3.14", "--unknown", script], ["python3", "--unknown", script], ["python3.14", "/v/hermes.py"], ["python3.14", "/v/nothermes"], ["python3.14"], ["pythonic", script]]) {
+      expect([words, paneAgent({ foreground: words }, "linux"), isHermesForeground({ argv: words })]).toEqual([words, null, false]);
     }
   });
 

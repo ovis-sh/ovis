@@ -533,6 +533,8 @@ it.each([
   ["its entry script on Windows", ["C:\\Users\\u\\venv\\Scripts\\python.exe", "C:\\Users\\u\\venv\\Scripts\\hermes"], true],
   ["other inline code", ["python3", "-I", "-c", "print('unrelated process')"], false],
   ["other code started as Hermes goes on after an update", ["python3", "-I", "-I", "-c", hermesRelaunchedArgv().at(-1)!.replace("hermes_cli.main", "unrelated.main")], false],
+  ["another script run in the words Hermes goes on with", hermesRelaunchedArgv([], { script: "/tmp/hermes" }).map((word) => word.replace("sys.argv = ['/tmp/hermes'", "sys.argv = ['x'")), false],
+  ["a script of Hermes's name that inline code runs", ["python3", "-I", "-c", "import runpy; runpy.run_path('/tmp/hermes', run_name='__main__')"], false],
   ["another module given Hermes as a word", ["python3", "-m", "http.server", "hermes"], false],
   ["a script on Windows whose name only ends in Hermes's", ["C:\\v\\python.exe", "C:\\v\\nothermes"], false],
   ["a shell in Hermes's own process", ["bash"], false],
