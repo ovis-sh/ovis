@@ -390,6 +390,24 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
       const at = file === undefined ? statSync(path) : yield* awaited(file.pathStats());
       return at.dev === now.dev && at.ino === now.ino && at.size >= now.size ? now : null;
     };
+    /** the file as it is now, when it has only grown since `read` saw it as `since`, its scan gone on from that one's: what that read is for the caller to check */
+    const goOn = function* (read: TranscriptStream, since: Stats): Steps<{ next: TranscriptStream; to: Stats } | null> {
+      // taken before the look at the file: a page read can take the kept scan past that
+      const base = scanToGoOn(read);
+      const to = yield* grown(since);
+      if (base === undefined || to === null) return null;
+      const next = transcriptStream("claude-transcript", path, to, defaultCodexHome(), undefined, fd, file !== undefined);
+      next.file = file;
+      scans.push(next);
+      next.seen = { from: 0, digest: 0n };
+      next.current = () => current(to);
+      // A page read meanwhile can call the same bytes a new revision (transcriptGeneration). What this lookup read itself is
+      // checked, whatever it is called; what an earlier one kept under the old name is left for the page's own scan.
+      yield* applyHistoryBoundarySteps(path, next, "claude-transcript", true, base.id !== next.id && read.seen!.from > 0 ? undefined : base);
+      // the caller's check reads the index's bytes: the lookup need not read them first
+      next.pictures!.vouched = { key: next.version!.key, began: performance.now(), wall: Date.now() };
+      return { next, to };
+    };
     if (file === undefined && !(yield* current(stat))) return null;
     const stream = transcriptStream("claude-transcript", path, stat, defaultCodexHome(), undefined, fd, file !== undefined);
     stream.file = file;
@@ -404,27 +422,21 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
     // then its undoing: ABA). The scan goes on over what was appended, as that can hold a /clear, a rewind or the rest of
     // a record still being written, and all it read is then checked once. Claude appends to a long transcript faster than
     // it is read, so the file need not be still for this: it may only have grown.
-    const base = scanToGoOn(stream);
-    const now = yield* grown(stat);
-    if (base === undefined || now === null) return unpublish(stream);
-    const active = transcriptStream("claude-transcript", path, now, defaultCodexHome(), undefined, fd, file !== undefined);
-    active.file = file;
-    scans.push(active);
-    active.seen = { from: 0, digest: 0n };
-    active.current = () => current(now);
-    // A page read meanwhile can call the same bytes a new revision (transcriptGeneration). What this lookup read itself is
-    // checked below, whatever it is called; what an earlier one kept under the old name is left for the page's own scan.
-    yield* applyHistoryBoundarySteps(path, active, "claude-transcript", true, base.id !== active.id && stream.seen!.from > 0 ? undefined : base);
-    const index = active.pictures!;
-    // the check below reads the index's bytes: the lookup need not read them first
-    index.vouched = { key: active.version!.key, began: performance.now(), wall: Date.now() };
+    const first = yield* goOn(stream, stat);
+    if (first === null) return unpublish(...scans);
+    const active = first.next;
     const again = yield* claudePictureSteps(active, match, true);
-    if (!(yield* pictureBytesStandSteps(active, index.bytes))) return unpublish(...scans);
+    if (!(yield* pictureBytesStandSteps(active, active.pictureBytes!))) return unpublish(...scans);
     // what lies before a /clear is not among the index's bytes
-    for (const scanned of scans) if (scanned.seen!.from < index.bytes.from && !(yield* seenBytesStandSteps(scanned))) return unpublish(...scans);
-    // the times moved again, so they do not tell a rewrite undone between the lookup and the check: a second look does
-    if (!(yield* current(now)) && ((yield* grown(now)) === null || !samePicture(again, yield* claudePictureSteps(active, match, true)))) return unpublish(...scans);
-    keepScan(path, active);
+    for (const scanned of scans) if (scanned.seen!.from < active.pictureBytes!.from && !(yield* seenBytesStandSteps(scanned))) return unpublish(...scans);
+    if (yield* current(first.to)) { keepScan(path, active); return again; }
+    // The times moved again: they do not tell a rewrite undone between the lookup and the check, and a /clear or a rewind
+    // may have come during it. A second look at the file as it is by now tells both.
+    const last = (yield* goOn(active, first.to))?.next;
+    if (last === undefined || !samePicture(again, yield* claudePictureSteps(last, match, true)) || !(yield* seenBytesStandSteps(last))) return unpublish(...scans);
+    // an index of another scan, a page's, was not among what was checked
+    if (last.pictures !== active.pictures && !(yield* pictureBytesStandSteps(last, last.pictureBytes!))) return unpublish(...scans);
+    keepScan(path, last);
     return again;
   } catch { return unpublish(...scans); }
   finally { if (fd !== undefined) closeSync(fd); }

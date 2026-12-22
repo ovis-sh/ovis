@@ -939,12 +939,12 @@ describe("finding a picture's record", () => {
       const path = join(dir, `${files++}.jsonl`);
       writeFileSync(path, held);
       if (warm) { exact(await transcriptImageAsync(path, ref)); appendFileSync(path, grown); }
-      let place = 0, busy = false;
+      let place = 0, busy = false, looked = 0;
       const here = <T,>(value: T): T => { if (!busy) { busy = true; at(place++, path); busy = false; } return value; };
       const { readSync, fstatSync } = fs;
       const watches = [
         spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => here(readSync(...args))) as typeof fs.readSync),
-        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => here(fstatSync(...args))) as typeof fs.fstatSync),
+        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const stat = fstatSync(...args); looked = place; return here(stat); }) as typeof fs.fstatSync),
       ];
       let image: Awaited<ReturnType<typeof transcriptImageAsync>>;
       try { image = await transcriptImageAsync(path, ref); } finally { for (const watch of watches) watch.mockRestore(); }
@@ -953,20 +953,22 @@ describe("finding a picture's record", () => {
       // what is kept answers the next lookup as a search of the file as it is now does
       const next = [shown(await transcriptImageAsync(path, ref)), shown(await asMain(path, ref))] as const;
       rmSync(path, { force: true });
-      return { served, next, places: place };
+      return { served, next, places: place, looked };
     }
     const wrong: string[] = [];
     let tried = 0;
     // a /clear before it all: what lies before one is checked apart
-    for (const held of [start + root + call + result(picture), start + clear + root + call + result(picture)]) for (const warm of [false, true]) {
+    const plain = start + root + call + result(picture);
+    for (const held of [plain, start + clear + root + call + result(picture)]) for (const warm of [false, true]) {
       const text = warm ? held + grown : held;
       // a lookup of a file that grows at every place goes through every part there is
       const always = await run(held, warm, (_, path) => changes["grow"]!(path, text));
       const { places } = always;
       if (always.served !== "first") wrong.push(`growing at every place: ${always.served}`);
       for (const [name, change] of Object.entries(changes)) for (let first = 0; first < places; first += 1) {
-        const { served, next } = await run(held, warm, (place, path) => { if (place === first) change(path, text); });
+        const { served, next, looked } = await run(held, warm, (place, path) => { if (place === first) change(path, text); });
         tried += 1;
+        if ((name === "clear" || name === "rewind") && first < looked && served !== "none") wrong.push(`${name} at ${first} before the look at ${looked}: ${served}`);
         if (name === "grow" || name === "page" ? served !== "first" : served === "other" && next[1] !== "other") wrong.push(`${name} at ${first}: ${served}`);
         if (next[0] !== next[1]) wrong.push(`after ${name} at ${first}: ${next.join(" for ")}`);
       }
@@ -978,6 +980,15 @@ describe("finding a picture's record", () => {
         tried += 1;
         if (served === "other" && next[1] !== "other") wrong.push(`rewritten at ${first}, undone at ${undone}: ${served}`);
         if (next[0] !== next[1]) wrong.push(`after a rewrite at ${first} undone at ${undone}: ${next.join(" for ")}`);
+        if (held !== plain) continue;
+        // what hides the picture counts up to the lookup's last look at the file's size
+        for (const name of ["clear", "rewind"]) {
+          const hidden = await run(held, warm, (place, path) => { if (place === first) changes["grow"]!(path, text); else if (place === undone) changes[name]!(path, text); });
+          if (undone < hidden.looked && hidden.served !== "none") wrong.push(`grown at ${first}, ${name} at ${undone} before the look at ${hidden.looked}: ${hidden.served}`);
+          if (hidden.next[0] !== hidden.next[1]) wrong.push(`after ${name} at ${undone}, grown at ${first}: ${hidden.next.join(" for ")}`);
+        }
+        const paged = await run(held, warm, (place, path) => { if (place === first || place === undone) changes["page"]!(path, text); });
+        if (paged.served !== "first" || paged.next[0] !== paged.next[1]) wrong.push(`pages at ${first} and ${undone}: ${paged.served}, then ${paged.next.join(" for ")}`);
       }
     }
     expect(wrong).toEqual([]);

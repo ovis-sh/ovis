@@ -670,10 +670,13 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   const previousScanned = previous?.scanned;
   let scan = from ?? previous;
   if (from !== undefined) from.id = stream.id;
-  if (!scan || scan.id !== stream.id || scan.source !== source || scan.scanned > stream.length || (yield* bytesBeforeSteps(stream, scan.scanned)) !== scan.tail) {
+  if (scan && (scan.id !== stream.id || scan.source !== source || scan.scanned > stream.length)) scan = undefined;
+  // copied before the first yield: a page read goes on from the kept scan in place
+  if (scan && apart && from === undefined) scan = structuredClone(scan);
+  if (!scan || (yield* bytesBeforeSteps(stream, scan.scanned)) !== scan.tail) {
     if (from !== undefined) throw new Error("the transcript was rewritten under the read");
     scan = { id: stream.id, source, scanned: 0, floor: 0, tail: "", settings: {}, ...(source === "claude-transcript" ? { branch: { last: null, ends: new Map(), answers: [], forks: [] }, claude: { model: [], effort: [] }, pictures: noPictures(0, stream) } : {}), ...(source === "kimi-transcript" ? { undo: { anchors: [], undone: [] } } : {}), ...(source === "omo-transcript" ? { omoAsks: { open: new Map<string, OmoAskState>(), events: [] } } : {}) };
-  } else if (apart && from === undefined) scan = structuredClone(scan);
+  }
   const branch = scan.branch;
   let position = scan.scanned;
   let carry = Buffer.alloc(0);
