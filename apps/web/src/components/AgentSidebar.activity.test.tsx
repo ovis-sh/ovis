@@ -117,10 +117,20 @@ describe("Activity order and the time each row shows", () => {
       const order = () => drawn().map((entry) => entry.split(" ")[0]);
       await show(pc({ old: row(22), fresh: row(1), middle: row(10) }, "remote"));
       expect(order()).toEqual(["fresh", "middle", "old"]);
-      await show(pc({ old: row(22, 0), fresh: row(1), middle: row(10) }, "remote"));
       jest.setSystemTime(new Date(T + 5 * MIN));
+      await show(pc({ old: row(22, -5), fresh: row(1), middle: row(10) }, "remote"));
       expect(order()).toEqual(["fresh", "middle", "old"]);
     });
+
+    for (const runtime of ["herdr-core", "Herdr 1"]) {
+      it(`places its agents among this PC's (${runtime}) by when Ovis saw them change when its clock is ${Math.abs(minutes)} minutes ${minutes < 0 ? "behind" : "ahead"}`, async () => {
+        const here = (ago: number) => ({ changed_at: T - ago * MIN, ...(runtime === "Herdr 1" ? { seq: 100 - ago } : core("idle", ago)) });
+        const there = (ago: number) => ({ changed_at: T - ago * MIN, ...core("idle", ago - minutes) });
+        // the core dates no OmO: its row has the server's time alone
+        await show(pc({ here2: here(2), here15: here(15) }), pc({ there20: there(20), there10: there(10), omo1: { agent: "omo", changed_at: T - MIN } }, "remote"));
+        expect(drawn().map((entry) => entry.split(" ")[0])).toEqual(["omo1", "here2", "there10", "here15", "there20"]);
+      });
+    }
   }
 
   for (const [sort, rows] of [["wait", ["old 22m", "middle 10m", "fresh 1m"]], ["recent", ["fresh 1m", "middle 10m", "old 22m"]]] as const) {

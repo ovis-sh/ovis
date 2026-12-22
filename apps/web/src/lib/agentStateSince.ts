@@ -51,8 +51,7 @@ export function reportedSince(pane: HerdrPane, group: AgentGroup): number | null
 /**
  * The time Activity orders an agent by: the core's own for its state, which its row shows, so opening a finished
  * agent does not move it. Where the core dates nothing, the server's `changed_at`, which such an opening does move.
- * A core dates by its own PC's clock: rows of a PC whose clock is wrong keep their order among themselves, and stand
- * among other PCs' rows where the time they show puts them.
+ * A core dates by its own PC's clock, so another PC's time is compared with that PC's own alone (lib/sidebarActivity.tsx).
  */
 export function changeTime(pane: HerdrPane): number | undefined {
   return reportedSince(pane, agentGroup(shownStatus(pane, null))) ?? pane.changed_at;

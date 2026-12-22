@@ -1,6 +1,6 @@
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { continuedStatusSession, differentStatusOwner } from "../../../../packages/protocol/agent-status.ts";
-import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { changeTime, changeTimes } from "./agentStateSince.ts";
@@ -13,8 +13,9 @@ export interface SidebarActivity {
   seqs: (machineId: string) => ReadonlyMap<string, number>;
   status: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "agent_status" | "background_wait" | "finish_id" | "turn_failed">) => AgentStatus | undefined;
   /**
-   * The time the Activity order of several PCs' agents goes by (lib/agentRoster.ts): `changeTime`, a held row's where
-   * its work began; absent, the pane's own `changed_at`.
+   * The time the Activity order of several PCs' agents goes by (lib/agentRoster.ts), a held row's where its work
+   * began: `changeTime` on the server's own PC, whose core reads the server's clock. Another PC's clock may be wrong,
+   * so its agents go by the pane's own `changed_at`, which the server dates.
    */
   changedAt?: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "changed_at">) => number | undefined;
 }
@@ -77,11 +78,11 @@ function nextRun(run: WorkRun | undefined, raw: AgentStatus | undefined, seq: nu
 }
 
 /** A pause can bridge a missing report, never a confirmed change of conversation. */
-function paneRun(previous: PaneRun | undefined, pane: HerdrPane, counter: number | undefined, now: number): PaneRun {
+function paneRun(previous: PaneRun | undefined, pane: HerdrPane, counter: number | undefined, at: number | undefined, now: number): PaneRun {
   const before = previous && !differentStatusOwner(previous, pane) ? previous : undefined;
   const session = pane.agent_session;
   return {
-    ...nextRun(before, shownStatus(pane, null), counter, changeTime(pane), now),
+    ...nextRun(before, shownStatus(pane, null), counter, at, now),
     terminal_id: pane.terminal_id || before?.terminal_id || "",
     agent: pane.agent ?? null,
     agent_session: continuedStatusSession(before?.agent_session, session) ?? null,
@@ -191,7 +192,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       let drawn: Map<string, number> | undefined;
       for (const pane of machine.snapshot?.panes ?? []) {
         const counter = counters.get(pane.pane_id);
-        const run = paneRun(before?.get(pane.pane_id), pane, counter, now);
+        const run = paneRun(before?.get(pane.pane_id), pane, counter, machine.id === LOCAL_MACHINE ? changeTime(pane) : pane.changed_at, now);
         after.set(pane.pane_id, run);
         if (run.until !== undefined) { resting.add(pane.pane_id); end = Math.min(end, run.until); }
         if (run.seq !== counter) {
