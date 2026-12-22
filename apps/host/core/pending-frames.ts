@@ -32,6 +32,7 @@ import type { HarnessTask } from "../agents/common/command-driver.ts";
 import { AGENT_NOT_READY, type PendingContextRead, TARGET_CHANGED, targetChanged, type createPendingTextDispatch } from "./pending-dispatch.ts";
 import { isKnownShellForeground, isStandaloneCodexCommand, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 import { omoSwitchedFrom } from "./omo-target.ts";
+import { takesKeys } from "./keyed-paste.ts";
 import type { MessageWriter, Asked, BrowserLease, FirstMessageOwner, Frame, PI_SESSION_UNKNOWN, PendingItem, PendingLease, PendingOwner, PiTypedReceipt, SubmitReply, createPendingDelivery } from "./pending.ts";
 
 /** What pendingFrames reads of the delivery that made it: the same values and functions, handed over once. */
@@ -543,6 +544,16 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               if (!reply.ok) throw withCheck(new HerdrError(reply.code ?? TARGET_CHANGED.code, reply.message ?? TARGET_CHANGED.message), reply.check);
               return;
             }
+          }
+          // A Codex that takes its text as keys gets the queue's paste and Enter, which wait for its box (keyed-paste.ts). One
+          // on the server Ovis started for it takes the text there, as before.
+          if (current && takesKeys(current.identity.agent) && current.identity.codexSelection === undefined
+            && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && message.send_anyway !== true) {
+            const reply = await dispatchPendingText(client, message.pane_id, framed.text,
+              { sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols },
+              current.identity, false, arrivedAt, undefined, false, message.id, agentOnly, false, { uncertain: afterWriteFailure, started });
+            if (!reply.ok) throw withCheck(new HerdrError(reply.code ?? TARGET_CHANGED.code, reply.message ?? TARGET_CHANGED.message), reply.check);
+            return;
           }
           const authorize = () => {
             authorizeSocket(client);

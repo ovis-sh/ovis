@@ -207,7 +207,7 @@ describe("a message to Codex on Windows", () => {
     return { codex, reads, hooks, prompted, leavePane, send, [Symbol.dispose]: () => Object.defineProperty(process, "platform", real) };
   }
 
-  it.each(["queue"] as const)("gets its Enter once the box shows all of it, however long that takes (%s)", async (delivery) => {
+  it.each(["queue", "immediate"] as const)("gets its Enter once the box shows all of it, however long that takes (%s)", async (delivery) => {
     using rig = setup({ keyMs: 2 });
     expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true });
     expect(rig.codex.sent).toEqual([LONG]);
@@ -237,7 +237,7 @@ describe("a message to Codex on Windows", () => {
     expect(rig.codex.keys).toEqual([]);
   });
 
-  it.each(["queue"] as const)("is not called sent while the box still holds it after the one Enter (%s)", async (delivery) => {
+  it.each(["queue", "immediate"] as const)("is not called sent while the box still holds it after the one Enter (%s)", async (delivery) => {
     using rig = setup({ speed: 8 });
     rig.codex.swallows = true;
     expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false, code: "pasted_not_sent" });
@@ -269,6 +269,25 @@ describe("a message to Codex on Windows", () => {
     expect(sent).toMatchObject({ ok: true });
     expect(rig.codex.keys).toEqual(["Enter"]);
     expect(rig.reads.limited).toBe(0);
+  });
+
+  it("sent at once, still goes when its page shows another pane meanwhile; a queued one gets no Enter then", async () => {
+    using rig = setup();
+    rig.hooks.read = () => { if (rig.codex.text === LONG) rig.leavePane(); };
+    expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: true });
+    expect(rig.codex.sent).toEqual([LONG]);
+    mock.restore();
+    using queued = setup();
+    queued.hooks.read = () => { if (queued.codex.text === LONG) queued.leavePane(); };
+    expect(await queued.send()).toMatchObject({ ok: false, code: "submit_changed" });
+    expect(queued.codex.keys).toEqual([]);
+  });
+
+  it.each(["linux", "darwin"] as const)("sent at once on %s, goes the way it always did", async (platform) => {
+    using rig = setup({ platform });
+    expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: true });
+    expect(rig.prompted).toEqual([LONG]);
+    expect(rig.codex.keys).toEqual([]);
   });
 
   it("goes the same way on herdr-core", async () => {
