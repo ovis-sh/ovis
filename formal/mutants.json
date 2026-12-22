@@ -174,15 +174,29 @@
     {
       "name": "forgets-the-words-another-paste-replaced",
       "target": "apps/host/core/claude-redraw.ts",
-      "before": "return this.words.size === 1 && this.words.has(compact(box));",
-      "after": "return this.words.has(compact(box));",
+      "before": "this.words = this.words === null || this.words === words ? words : false;",
+      "after": "this.words = words;",
       "breaks": "noForbiddenWrite"
     },
     {
       "name": "takes-a-typed-suggestion-for-claudes-own",
       "target": "apps/host/core/claude-redraw.ts",
-      "before": "(typed || words !== this.bare)",
-      "after": "words !== this.bare",
+      "before": "(!typed && words === this.bare)",
+      "after": "words === this.bare",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "asks-for-a-dialog-after-the-picture-settled",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "  if (reads.some((box) => box ===",
+      "after": "  if (!settled) return \"redrawing\";\n  if (reads.some((box) => box ===",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "judges-the-last-read-alone",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "  if (reads.some((box) => box ===",
+      "after": "  if (reads.slice(-1).some((box) => box ===",
       "breaks": "noForbiddenWrite"
     },
     {

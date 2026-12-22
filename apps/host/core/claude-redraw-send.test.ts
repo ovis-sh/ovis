@@ -41,20 +41,31 @@ const HALF = drawn(`❯ ${FIRST_ROW}`);
 const FOLDED = drawn("❯ [Pasted text #1 +2 lines]");
 const dialog = "Add /work/other to this session's folders?\n\n   1. Yes, for this session\n   2. No";
 const DIALOG: Screen = { plain: dialog, ansi: dialog };
+/** Somebody reads the terminal's history: the runtime then gives its last rows' colours, not the live screen's. */
+const SCROLLED = { offset_from_bottom: 5, max_offset_from_bottom: 90, viewport_rows: 30 };
 const screenOf = (...rows: string[]): Screen => ({ plain: rows.join("\n"), ansi: rows.join("\n") });
 /** Claude between two frames: its box is not drawn at all. */
 const NO_BOX = screenOf("● Ready", "");
 const REWIND = readFileSync(join(import.meta.dir, "../fixtures/claude-rewind-2.1.304-confirm-apple-restore-120.txt"), "utf8");
 const CARD = screenOf(RULE, " Bash command", "   touch later", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel");
+/** Words that need no colours to be known for somebody's. */
+const COMMAND = drawn("! make install");
+const TALL = screenOf("  more of the draft", "  its last line", RULE, FOOTER);
+const OTHER_PASTE = drawn("❯ [Pasted text #2 +2 lines]", "❯ [Pasted text #2 +2 lines]", COLOURED);
 /** What can stand in the place of Claude's input box and waits for a person. */
 const IN_PLACE: readonly (readonly [string, Screen, waitingFor?: string])[] = [
   ["a dialog", DIALOG, "dialog open"],
   ["a card", CARD],
   ["the rewind list", { plain: REWIND, ansi: REWIND }],
   ["a masked prompt", screenOf("● Running make install", "", "[sudo] password for dev:")],
-  ["somebody's command", drawn("! make install")],
-  ["somebody's draft taller than the pane", screenOf("  more of the draft", "  its last line", RULE, FOOTER)],
+  ["somebody's command", COMMAND],
+  ["somebody's draft taller than the pane", TALL],
 ];
+/** `screens` in turn, one for each plain read; the last stays. */
+const inTurn = (...screens: readonly Screen[]): Screen => {
+  let reads = 0;
+  return { get plain() { return screens[Math.min(reads++, screens.length - 1)]!.plain; }, ansi: screens[0]!.ansi };
+};
 
 let root: string;
 let claude: ReturnType<typeof Bun.spawn>;
@@ -224,6 +235,15 @@ describe.each(runtimes)("on %s", (name, serve) => {
     expect(writes).toEqual(["paste", "Enter"]);
   });
 
+  it.each([
+    ["another suggestion of Claude's own", [drawn("❯ run the tests", "❯ \u001b[2mrun the tests\u001b[0m")]],
+    ["Claude's own tip, after a read that showed the paste", [FOLDED, FOLDED, EMPTY]],
+  ])("presses Enter on a paste Claude folds after a look at %s", async (_what, screens) => {
+    during("Enter", [inTurn(...screens), FOLDED]);
+    expect(await send(LONG)).toBe("sent");
+    expect(writes).toEqual(["paste", "Enter"]);
+  });
+
   it("refuses a redraw that never ends as before, about a second later, with nothing typed", async () => {
     const looks = during("paste", [REDRAW]);
     const since = performance.now();
@@ -281,16 +301,22 @@ describe.each(runtimes)("on %s", (name, serve) => {
     expect(writes).toEqual(["paste"]);
   });
 
+  // the box changes between the plain reads of one look
   it.each([
-    ["the paste", 2, FOLDED, drawn("❯ ")],
-    ["other words", 2, drawn("❯ my own"), drawn("❯ my own")],
-    ["other words, seen by the look's first read alone", 1, drawn("❯ my own"), drawn("❯ [Pasted text #2 +2 lines]")],
-    ["Claude's own suggestion, taken over with Tab", 2, TAKEN, TAKEN],
-  ])("never presses Enter on a folded paste that took the place of %s, though its line count is the same", async (_what, first, before, after) => {
-    // the box changes between the plain reads of one look
-    let reads = 0;
-    const torn: Screen = { get plain() { return (reads++ < first ? before : after).plain; }, ansi: before.ansi };
-    during("Enter", [torn, drawn("❯ [Pasted text #2 +2 lines]")]);
+    ["the paste", [FOLDED, FOLDED, drawn("❯ ")]],
+    ["other words", [drawn("❯ my own")]],
+    ["other words, seen by the look's first read alone", [drawn("❯ my own"), OTHER_PASTE]],
+    ["Claude's own suggestion, taken over with Tab", [TAKEN]],
+    ["Claude's own suggestion, taken over with Tab and gone before the look's last read", [TAKEN, TAKEN, OTHER_PASTE]],
+  ] as const)("never presses Enter on a folded paste that took the place of %s, though its line count is the same", async (_what, screens) => {
+    during("Enter", [inTurn(...screens), OTHER_PASTE]);
+    expect(await send(LONG)).toBe("submit_partial");
+    expect(writes).toEqual(["paste"]);
+  });
+
+  it("never presses Enter on a folded paste that took the place of other words while the view was scrolled up", async () => {
+    scroll = SCROLLED;
+    during("Enter", [inTurn(EMPTY, drawn("❯ my own"), OTHER_PASTE), OTHER_PASTE]);
     expect(await send(LONG)).toBe("submit_partial");
     expect(writes).toEqual(["paste"]);
   });
@@ -348,10 +374,36 @@ describe.each(runtimes)("on %s", (name, serve) => {
     return send(TEXT, { authorize: () => { waited ||= looks.taken() > 0; } });
   };
 
-  it.each(["paste", "Enter"] as const)("ends at once before the %s at a card over a view scrolled up, whose colours never match", async (at) => {
-    scroll = { offset_from_bottom: 5, max_offset_from_bottom: 90, viewport_rows: 30 };
-    expect(await sendUnder(at, { plain: CARD.plain, ansi: `● a row that wraps\n${CARD.plain}` })).toBe(at === "paste" ? "agent_blocked" : "submit_partial");
-    expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+  // neither needs its colours to be known for somebody's, and here they never match
+  describe.each([["in a view scrolled up", SCROLLED], ["", undefined]])("with colours that cannot be checked %s", (_where, at) => {
+    beforeEach(() => { scroll = at; });
+    const unmatched = ({ plain }: Screen): Screen => ({ plain, ansi: `● a row that wraps\n${plain}` });
+
+    it.each([
+      ["a card", CARD], ["somebody's command", COMMAND], ["somebody's draft taller than the pane", TALL],
+      ["somebody's folded paste", OTHER_PASTE], ["somebody's picture", drawn("❯ [Image #1]")],
+    ])("pastes nothing at %s, and does not wait for it to go", async (_what, opened) => {
+      expect(await sendUnder("paste", unmatched(opened))).toBe("agent_blocked");
+      expect(writes).toEqual([]);
+    });
+
+    it.each([["a card", CARD], ["somebody's command", COMMAND], ["somebody's draft taller than the pane", TALL]])("leaves the paste without Enter at %s, and does not wait for it to go", async (_what, opened) => {
+      expect(await sendUnder("Enter", unmatched(opened))).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+    });
+  });
+
+  // one look reads the screen three times or more: what a single read shows is seen
+  describe.each(IN_PLACE)("with %s in one read of a look", (_what, opened, waitingFor) => {
+    it.each([["first", [opened, EMPTY]], ["last", [EMPTY, EMPTY, opened]]] as const)("pastes nothing when it is the %s read", async (_read, screens) => {
+      expect(await sendUnder("paste", inTurn(...screens), waitingFor)).not.toBe("sent");
+      expect(writes).toEqual([]);
+    });
+
+    it.each([["first", [opened, PASTED]], ["last", [PASTED, PASTED, opened]]] as const)("leaves the paste without Enter when it is the %s read", async (_read, screens) => {
+      expect(await sendUnder("Enter", inTurn(...screens), waitingFor)).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+    });
   });
 
   // herdr-core can leave a Claude at rest without a status: the box on the screen is then all a send goes by
@@ -368,6 +420,12 @@ describe.each(runtimes)("on %s", (name, serve) => {
         expect(await sendUnder("Enter", opened, waitingFor)).toBe("submit_partial");
         expect(writes).toEqual(["paste"]);
       });
+    });
+
+    it("names Claude's input, not its start, when a person's words are behind its prompt", async () => {
+      during("paste", [REDRAW, drawn("❯ wait, first")]);
+      expect(await send()).toBe("agent_blocked");
+      expect(writes).toEqual([]);
     });
 
     it.each([["no box", NO_BOX], ["an empty frame", drawn("")], ["the colours of the frame before", REDRAW]])("sends once a redraw that shows %s is over", async (_what, redraw) => {
