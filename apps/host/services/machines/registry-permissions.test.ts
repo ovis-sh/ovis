@@ -290,6 +290,15 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     const home = pc();
     await Bun.$`chmod +a ${"group:everyone allow add_file"} ${home.home}`;
     expect(await read(home.home)).toBe(homeUnsafe(home.home, "acl"));
+    // following the advice of each reason ends its refusal
+    for (const [why, prepare, advice] of [["mode", ["775"], ["g-w,o-w"]], ["acl", ["+a", "group:everyone allow add_file"], ["-N"]], ["acl", ["+ai", "group:everyone allow delete_child"], ["-N"]]] as const) {
+      const told = pc();
+      await Bun.$`chmod ${prepare} ${told.home}`;
+      expect(await read(told.home)).toBe(homeUnsafe(told.home, why));
+      expect(homeUnsafe(told.home, why)).toContain(`Run chmod ${advice[0]} ~ on that PC`);
+      await Bun.$`chmod ${advice} ${told.home}`;
+      expect(await read(told.home)).toEqual([registration]);
+    }
     // an inheritable allow on the bridges folder is refused there
     const inheriting = pc();
     await Bun.$`chmod +a ${"group:everyone allow add_file,file_inherit,directory_inherit"} ${inheriting.bridges}`;
@@ -386,6 +395,16 @@ describe.skipIf(process.platform === "win32")("a macOS ACL, read from ls -led as
     ["an allow flagged limit_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 limit_dir\n 0: group:everyone allow add_file,file_inherit,limit_inherit", "acl"],
     ["an allow flagged only_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 only_dir\n 0: group:everyone allow add_file,file_inherit,only_inherit", "acl"],
     ["a refused entry among safe ones", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read\n 2: group:staff allow append", "acl"],
+    // ls prints an account that is gone, or one its directory does not name now, by its ID alone (macOS 26.7.3)
+    ["an allow of adding to an account that is gone", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 gone\n 0: AAAABBBB-CCCC-DDDD-EEEE-FFFF00001234 allow add_file", "acl"],
+    ["an inherited allow of deleting to an account that is gone", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 gone\n 0: AAAABBBB-CCCC-DDDD-EEEE-FFFF00001234 inherited allow delete_child", "acl"],
+    ["an allow of listing to an account that is gone", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 gone\n 0: AAAABBBB-CCCC-DDDD-EEEE-FFFF00001234 allow list", "safe"],
+    ["an allow of adding to a directory's group, spaces in its name", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 shared\n 0: group:CORP\\domain admins inherited allow list,add_file", "acl"],
+    ["an allow of listing to a directory's group, spaces in its name", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 shared\n 0: group:CORP\\domain admins allow list", "safe"],
+    ["an allow of writing to a group whose name reads like an entry of reading", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 odd\n 0: group:a allow read allow add_file", "acl"],
+    ["an allow of writing to an account whose name only starts as the owner's", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 odd\n 0: user:ea two allow add_file", "acl"],
+    ["the owner's own inherited allow", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 own\n 0: user:ea inherited allow add_file", "safe"],
+    ["an entry for nobody at all", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 odd\n 0: group: allow add_file", "unread"],
     ["a line that is not an entry", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: something unexpected here", "unread"],
     ["no listing at all (ls failed)", "", "unread"],
     ["an allow of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone allow frobnicate", "unread"],
@@ -410,6 +429,9 @@ describe.skipIf(process.platform === "win32")("a macOS ACL, read from ls -led as
 
   it("advises removing the home folder's list only when it was seen to let another account change it", async () => {
     expect(await mac(" 0: group:everyone deny delete\n 1: group:staff allow add_file")).toBe("acl");
+    // regression (fails before, #6512): told as an owner and mode Ovis could not read, with a command that shows both are fine
+    expect(await mac(" 0: AAAABBBB-CCCC-DDDD-EEEE-FFFF00001234 allow add_file")).toBe("acl");
+    expect(await mac(" 0: group:CORP\\domain admins allow add_file")).toBe("acl");
     // regression (fails before): each of these was told as a list that lets others in, with the command that removes it
     expect(await mac(" 0: group:everyone deny frobnicate")).toBe("unread");
     expect(await mac(" 0: something unexpected here")).toBe("unread");

@@ -163,7 +163,8 @@ export interface RemoteHost {
  * Whether a macOS `ls -led` listing (its first line the file's, as ls -l prints it, then one line per ACL entry) shows no
  * right others may use to change the path: exit 0 only then, 3 when it shows one, any other status when it is not understood
  * (or awk could not run): never told as a right that was seen, whose advice removes the list. Every right named must be
- * one macOS knows (man chmod), and an allow entry for anyone but the owner may hold only those that change nothing
+ * one macOS knows (man chmod). Whose entry it is may hold spaces (a directory's group) or be an ID alone (an account that is
+ * gone), so its kind and rights are read from the line's end. An allow entry for anyone but the owner may hold only those that change nothing
  * (reading, listing, searching, executing, and the inheritance flags). An allow entry, inherited or carrying inheritance flags, that gives anyone but the
  * file's owner a right that writes, appends, deletes, adds an entry, or changes attributes, permissions or the owner is
  * refused; a deny entry grants nothing (macOS puts `group:everyone deny delete` on every home folder); a line that is not
@@ -176,7 +177,7 @@ export interface RemoteHost {
  */
 export const LINUX_MOUNT_TYPE = "function oct(t) { return substr(t, 1, 1) * 64 + substr(t, 2, 1) * 8 + substr(t, 3, 1) } function dec(s, out) { out = \"\"; while (match(s, /\\\\[0-7][0-7][0-7]/)) { out = out substr(s, 1, RSTART - 1) sprintf(\"%c\", oct(substr(s, RSTART + 1, 3))); s = substr(s, RSTART + 4) } return out s } { t = \"\"; for (i = 7; i <= NF; i++) if ($i == \"-\") { t = $(i + 1); break } m = dec($5); if ((p == m || index(p, (m == \"/\" ? \"/\" : m \"/\")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }";
 
-export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known) bad = 1; else if (kind == \"allow\" && who != \"user:\" owner && !harmless) seen = 1 } } END { exit (NR < 1 || bad) ? 1 : seen ? 3 : 0 }";
+export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: ((user|group):[^ ].*|[0-9A-Fa-f-]+)( inherited)? (allow|deny) [a-z_,]+$/) { bad = 1; next } own = $2 == \"user:\" owner && (NF == 4 || NF == 5 && $3 == \"inherited\"); kind = $(NF - 1); n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known) bad = 1; else if (kind == \"allow\" && !own && !harmless) seen = 1 } } END { exit (NR < 1 || bad) ? 1 : seen ? 3 : 0 }";
 
 /**
  * The checks both the registry read and the bridge's start make, as shell functions: a path's own stat line (no link
