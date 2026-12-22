@@ -46,7 +46,8 @@ try {
         if (route.request().method() === "POST" && route.request().postDataJSON()?.action === "cancel") cancelled++;
         await route.fulfill({ json: job() });
       });
-      await page.goto(`http://127.0.0.1:${server.port}`);
+      // a page opened without a pane shows the one herdr has in focus: beside another script on the lane's session, that script's, whose attach it then takes
+      await page.goto(`http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(workspace.root_pane.pane_id)}`);
       await page.locator(".conn-live").waitFor({ state: "attached" });
       const group = page.getByRole("region", { name: "PC Build machine", exact: true });
       if (phone) {
