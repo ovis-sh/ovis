@@ -26,6 +26,18 @@
       "breaks": "nothingWrongWasDone"
     },
     {
+      "name": "a-press-in-a-new-codex-chat-is-for-the-one-before",
+      "before": " || view.drops !== this.named.drops",
+      "after": "",
+      "breaks": "aWaitEnds"
+    },
+    {
+      "name": "a-press-is-for-a-name-that-was-given-up",
+      "before": "forget(): void { this.named = null; }",
+      "after": "forget(): void { return; }",
+      "breaks": "aWaitEnds"
+    },
+    {
       "name": "it-answers-a-question-that-came-up",
       "before": "\"agent\", \"card\", \"comments\"",
       "after": "\"agent\", \"comments\"",

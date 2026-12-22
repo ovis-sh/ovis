@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, jest, mock } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest, mock, spyOn } from "bun:test";
 import { act } from "react";
 import type { Page } from "../lib/page.fixture.ts";
 import { openComposerPage } from "./Composer.fixture.ts";
@@ -385,4 +385,79 @@ it("sends nothing when the pane is left before the upload ends", async () => {
   await page.render(<div />);
   await finish();
   expect(sent).toHaveLength(0);
+});
+
+const sendButton = () => page.one<HTMLButtonElement>('button[aria-label="Send message"]');
+
+it("takes no second Send past the wait while the upload is in and the PC names no conversation", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
+  await paste();
+  await press("Enter", { altKey: true });
+  await page.render(<Composer {...props} conversation={null} />);
+  await finish();
+  expect(sendButton().disabled).toBe(true);
+  await press("Enter");
+  expect(sent).toHaveLength(0);
+  expect(note()).toContain("Sends when the upload finishes.");
+  await page.render(<Composer {...props} conversation="one" />);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]![5]).toBe(true);
+});
+
+it("says the message did not go when another tab holds the draft's send by the time the lock comes", async () => {
+  const kept = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (_: string, run: () => void) => { await Promise.resolve(); run(); } } });
+  const claim = spyOn(composerDrafts, "claim").mockReturnValue(false);
+  try {
+    await type("read this ");
+    await paste();
+    await press("Enter");
+    await finish();
+    expect(claim).toHaveBeenCalledTimes(1);
+  } finally {
+    if (kept) Object.defineProperty(navigator, "locks", kept);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+  expect(sent).toHaveLength(0);
+  expect(note()).toContain("Not sent. Send it again.");
+});
+
+it.each([["at once", () => false], ["later", () => Promise.resolve(false)]] as const)("says the message did not go when it is turned away %s without a reason", async (_, onSend) => {
+  await page.render(<Composer {...props} onSend={onSend} />);
+  await paste();
+  await press("Enter");
+  await finish();
+  expect(note()).toContain("Not sent. Send it again.");
+  expect(composerDrafts.read(draftKey).text).toContain("@.ovis/pasted-text.txt");
+});
+
+it("sends at once in a new Codex conversation that has no name yet, not after the wait for the one before it", async () => {
+  await page.render(<Composer {...props} agent="codex" codexTarget="codex-1" conversation="one" />);
+  await page.render(<Composer {...props} agent="codex" codexTarget={null} conversation={null} />);
+  await paste();
+  await press("Enter");
+  await finish();
+  expect(sent).toHaveLength(1);
+});
+
+it("sends at once in a pane whose conversation has had no name for ten seconds", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
+  jest.useFakeTimers({ doNotFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    await page.render(<Composer {...props} conversation={null} />);
+    await act(async () => { jest.advanceTimersByTime(10_000); });
+  } finally { jest.useRealTimers(); }
+  await paste();
+  await press("Enter");
+  await finish();
+  expect(sent).toHaveLength(1);
+});
+
+it("offers no Send for a lone /command while its file uploads", async () => {
+  await paste();
+  await act(async () => { composerDrafts.set(draftKey, "/foo", "box"); });
+  await press("Escape");
+  expect(sendButton().disabled).toBe(true);
+  await typeInBox(" with words");
+  expect(sendButton().disabled).toBe(false);
 });

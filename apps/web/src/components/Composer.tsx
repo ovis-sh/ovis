@@ -677,18 +677,21 @@ export function Composer({
 
   /** what a Send pressed during an upload goes by */
   const uploadView = (): UploadWaitView => ({ text, draftKey, replacements, drops: drops.current, agent, conversation, card: card?.id ?? null, comments: carried.map(({ id }) => id).join(" ") });
+  /** takes no upload's path until it is typed on, which ends the wait: nothing to wait for */
+  const loneCommand = /^\/\S*$/u.test(text);
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
-   * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
+   * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter;
+   * `refused`: called when the message turns out not to go, without a reason to show, though this answered true. */
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, refused?: () => void): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !connected || roomless || sending) return false;
     if (origin !== undefined && origin !== thread) {
       setNote(t("This draft belongs to another Codex conversation. Switch back or edit it to send it here."));
       return false;
     }
-    if (uploading) {
-      // a lone /command takes no path until it is typed on, which ends the wait: nothing to wait for
-      if (clearDraft !== undefined || sendAnyway || /^\/\S*$/u.test(text)) return false;
+    // a press that waits is the one that counts, also with the files in and the conversation not named yet
+    if (uploading || uploadWait.waiting()) {
+      if (clearDraft !== undefined || sendAnyway || loneCommand) return false;
       uploadWait.press(uploadView(), attachments, { now, hold });
       return true;
     }
@@ -738,6 +741,7 @@ export function Composer({
     let sendId: number | undefined;
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
+      if (result === false) refused?.();
       if (result === true) {
         try {
           usageCounters.paneUse("chat_send", machineId);
@@ -819,7 +823,11 @@ export function Composer({
     };
     openClaims.current.add(release);
     return underSendLock(draftKey, () => {
-      try { return claim(); } finally { release(); }
+      try {
+        const went = claim();
+        if (!went) refused?.();
+        return went;
+      } finally { release(); }
     });
   }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
@@ -1164,7 +1172,7 @@ export function Composer({
           hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
           metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
         <ComposerSendStop sendShown={sendShown} sending={sending} stopDisabled={viewOnly || !connected}
-          sendDisabled={viewOnly || !connected || roomless !== undefined || sending || (uploading ? waitsForUpload : text.trim().length === 0 && carried.length === 0)}
+          sendDisabled={viewOnly || !connected || roomless !== undefined || sending || waitsForUpload || (uploading ? loneCommand : text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />
       </div>
       {/* above the whole composer: inside the surface it would cover the text being dictated */}

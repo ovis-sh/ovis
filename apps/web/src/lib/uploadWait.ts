@@ -44,7 +44,7 @@ const left = new Map<string, string | null>();
 
 export class UploadWait {
   private pressed: Press | null = null;
-  /** the box's last look at which a conversation was named, or another agent or draft shown */
+  /** the box's last look at which a conversation was named, or another agent, draft or Codex conversation shown */
   private named: UploadWaitView | null = null;
   private readonly listeners = new Set<() => void>();
 
@@ -65,6 +65,9 @@ export class UploadWait {
     this.tell();
   }
 
+  /** The name shown before is not coming back: a press from now on is for the conversation that has none. */
+  forget(): void { this.named = null; }
+
   /** An upload put its path in the text: the one edit the wait follows. */
   follow(from: string, to: string): void {
     if (this.pressed?.text === from) this.pressed = { ...this.pressed, text: to };
@@ -80,7 +83,7 @@ export class UploadWait {
 
   /** What becomes of the press, for the box as it is now. Anything but `waiting` ends the wait, before the message goes. */
   next(view: UploadWaitView, connected: boolean, files: readonly UploadWaitFile[]): UploadWaitStep {
-    if (view.conversation !== null || view.agent !== this.named?.agent || view.draftKey !== this.named.draftKey) this.named = view;
+    if (view.conversation !== null || view.agent !== this.named?.agent || view.draftKey !== this.named.draftKey || view.drops !== this.named.drops) this.named = view;
     const pressed = this.pressed;
     if (pressed === null) return { is: "none" };
     const step = judge(pressed, view, connected, files);

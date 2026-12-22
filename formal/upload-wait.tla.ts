@@ -19,12 +19,12 @@
  *   - nothing is said of a press that is over;
  *   - a pane opened again tells of the press left in it, once, and not in another conversation.
  * - `aWaitEnds`: a box that shows another conversation does not wait, nor one that shows no upload any more, but for a
- *   conversation the host does not name right then.
+ *   conversation the host does not name right then, and not for the one before it when the press was made without one.
  * - `noPressVanishes`: a press waits, has gone, was taken back by the person, or is told of.
  *
  * Bounds: 2 files, 2 presses (the first to hold, the second not), 1 change from outside (2 with `--full`), one of each kind
  * but the question, which opens and closes. A box with no file left, or left and opened again, has nothing more to do.
- * Left out: the time limit of a wait for the conversation's name (`useUploadWait`), the agent and the comments (compared as the question is), what the send itself refuses, and a connection that
+ * Left out: how long a wait for the conversation's name lasts (`useUploadWait`), the agent and the comments (compared as the question is), what the send itself refuses, and a connection that
  * drops and is back before the box renders, which no part of the box sees.
  *
  * Traceability: `apps/web/src/lib/uploadWait.ts`, `apps/web/src/components/composerTaps.ts`
@@ -97,6 +97,7 @@ export const pressesSend = (): void => {
 /** The box renders, and looks after its press as `useUploadWait` does. */
 export const renders = (): void => { if (open && stale) render(); };
 function render(): void {
+  const dropsBefore = drops;
   if (shownConnected && !connected) drops += 1;
   if (shownChosen !== chosen) drops += 1;
   shownConnected = connected;
@@ -105,7 +106,7 @@ function render(): void {
   shownFiles = files;
   stale = false;
   drawn = true;
-  shownNamed = conversation ?? shownNamed;
+  shownNamed = conversation ?? (dropsBefore === drops ? shownNamed : null);
   const step = wait.next(shown, connected, files);
   if (step.is === "none" || step.is === "waiting") return;
   if (asked === null) { violation ??= "something said of a press that is over"; return; }
@@ -165,9 +166,13 @@ export const isWrittenTo = (): void => { if (open && written < 2 && change()) wr
 export const anotherTabWrites = (): void => { if (open && replacements === 0 && change()) replacements += 1; };
 export const conversationChanges = (): void => { if (conversation !== "two" && change()) conversation = "two"; };
 export const conversationIsNotNamed = (): void => { if (conversation === "one" && change()) conversation = null; };
+/** The time limit of `useUploadWait`: the name shown before is not waited for by a press made from now on. */
+export const theNameIsGivenUp = (): void => { if (drawn && conversation === null && shown.conversation === null && shownNamed !== null) { wait.forget(); shownNamed = null; stale = true; } };
 export const conversationIsNamedAgain = (): void => { if (conversation === null) { conversation = "one"; stale = true; } };
 export const questionChanges = (): void => { if (open && change()) card = card === null ? "q" : null; };
 export const anotherCodexChatIsChosen = (): void => { if (open && chosen === "here" && change()) chosen = "there"; };
+/** One not written to yet, which has no name: `/new`, or the chat's own button. */
+export const aNewCodexChatIsChosen = (): void => { if (open && chosen === "here" && change()) { chosen = "there"; conversation = null; } };
 export const connectionDrops = (): void => { if (open && connected && change()) connected = false; };
 export const connectionIsBack = (): void => { if (open && !connected) { connected = true; stale = true; } };
 
@@ -191,6 +196,6 @@ export const isOpenedAgain = (): void => {
 };
 
 export const nothingWrongWasDone = (): boolean => violation === null;
-export const aWaitEnds = (): boolean => !open || stale || !wait.waiting() || conversation === null
+export const aWaitEnds = (): boolean => !open || stale || !wait.waiting() || (conversation === null && asked?.conversation !== null)
   || (files.some(({ state }) => state === "uploading") && conversation === asked?.conversation);
 export const noPressVanishes = (): boolean => (asked !== null) === (open && wait.waiting());

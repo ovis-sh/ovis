@@ -135,7 +135,7 @@ export interface UploadWaitInput {
   connected: boolean;
   attachments: readonly Attachment[];
   note: ComposerNote | null;
-  sendRef: RefObject<(clearDraft?: string, sendAnyway?: boolean, now?: boolean, hold?: boolean) => boolean>;
+  sendRef: RefObject<(clearDraft?: string, sendAnyway?: boolean, now?: boolean, hold?: boolean, refused?: () => void) => boolean>;
   setNote: Dispatch<SetStateAction<ComposerNote | null>>;
 }
 
@@ -148,8 +148,11 @@ export function useUploadWait({ wait, view, connected, attachments, note, sendRe
     const step = wait.next(view, connected, attachments);
     if (step.is === "disconnected") setNote(t("Not sent: the terminal is disconnected."));
     else if (step.is === "changed") setNote(t("Not sent. Send it again."));
-    // a note from before this send says nothing of it; one the send itself set does
-    else if (step.is === "send" && !sendRef.current(undefined, false, step.now, step.hold)) setNote((current) => current === null || current === note ? t("Not sent. Send it again.") : current);
+    else if (step.is === "send") {
+      // a note from before this send says nothing of it; one the send itself set does
+      const refused = (): void => setNote((current) => current === null || current === note ? t("Not sent. Send it again.") : current);
+      if (!sendRef.current(undefined, false, step.now, step.hold, refused)) refused();
+    }
   });
   // as the box comes and goes, whatever changes in between
   useEffect(() => {
@@ -163,6 +166,11 @@ export function useUploadWait({ wait, view, connected, attachments, note, sendRe
     const timer = setTimeout(() => { if (wait.end()) setNote(t("Not sent. Send it again.")); }, NAME_WAIT_MS);
     return () => clearTimeout(timer);
   }, [setNote, t, unnamed, wait]);
+  useEffect(() => {
+    if (conversation !== null) return;
+    const timer = setTimeout(() => wait.forget(), NAME_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [conversation, draftKey, wait]);
   return waiting;
 }
 
