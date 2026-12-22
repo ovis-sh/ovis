@@ -4,8 +4,8 @@
   "mutants": [
     {
       "name": "a-message-goes-before-its-terminal",
-      "before": "while (!late && !takesInput(conn, paneId) &&",
-      "after": "while (false && !late && !takesInput(conn, paneId) &&",
+      "before": "=> !late && !takesInput(conn, paneId) &&",
+      "after": "=> false && !late && !takesInput(conn, paneId) &&",
       "breaks": "neverBeforeTheTerminal"
     },
     {
@@ -21,9 +21,9 @@
       "breaks": "neverAChangedMessage"
     },
     {
-      "name": "a-page-that-watched-meanwhile-sends-early",
-      "before": "conn.mode === \"observe\" ? () => READ_ONLY : stopped",
-      "after": "stopped",
+      "name": "a-terminal-gone-during-a-probe-is-not-waited-for",
+      "before": "      await ports.probeSettled(socket);\n",
+      "after": "",
       "breaks": "neverBeforeTheTerminal"
     },
     {

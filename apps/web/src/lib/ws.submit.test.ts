@@ -413,10 +413,43 @@ it("sends nothing when the message was changed, the conversation is another or t
   const watched = press(watching, "watched");
   await turns();
   watching.client.setMode("observe");
-  await turns();
-  watching.client.setMode("interact");
   expect(await watched).toMatchObject({ ok: false, code: "read_only" });
   expect([...page.submits(), ...watching.submits()]).toEqual([]);
+});
+
+/** A message whose terminal took input while a liveness probe was out, which holds its frame back. */
+async function heldByAProbe() {
+  const page = attaching([...KEEPS, "ping"]);
+  const answer = press(page, "next turn");
+  await turns();
+  page.client.wake();
+  page.socket.receive(takesInput);
+  await turns();
+  expect(page.submits()).toEqual([]);
+  return { ...page, answer, pong: () => { page.socket.receive({ type: "pong", id: page.socket.sent.findLast((frame) => frame.type === "ping")!["id"] }); } };
+}
+
+it("sends nothing when the page only watched for a moment while a liveness probe was out", async () => {
+  using page = await heldByAProbe();
+  page.client.setMode("observe");
+  page.client.setMode("interact");
+  page.pong();
+  await turns();
+  expect(page.submits()).toEqual([]);
+  expect(await page.answer).toMatchObject({ ok: false, code: "input_not_ready" });
+});
+
+it("waits on when the terminal went while a liveness probe was out, and sends once it is back", async () => {
+  using page = await heldByAProbe();
+  page.socket.receive({ ...takesInput, ready: false });
+  page.pong();
+  await turns();
+  expect(page.submits()).toEqual([]);
+  page.socket.receive(takesInput);
+  await turns();
+  expect(page.submits()).toEqual(["next turn"]);
+  page.socket.receive({ type: "submit-result", id: 1, pane_id: PANE, ok: true });
+  expect(await page.answer).toEqual({ ok: true });
 });
 
 it("ends the wait with the connection, and sends nothing on the next one", async () => {

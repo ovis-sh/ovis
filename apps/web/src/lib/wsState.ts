@@ -220,9 +220,11 @@ export class SocketState {
     this.noteInputChange();
   }
 
+  /** A page that only watches lets every terminal go, also when it takes them back. */
   changeRole(mode: ClientRole): void {
     this.mode = mode;
     this.roleChanges += 1;
+    if (mode === "observe") for (const paneId of this.attached.keys()) this.loseInput(paneId);
     this.noteInputChange();
   }
 

@@ -9,8 +9,8 @@
  *
  * Verifies, for a press of Send:
  * - `neverTwice`: at most one frame leaves, whatever comes back.
- * - `neverBeforeTheTerminal`: it leaves once the terminal took input, or at the end of the wait.
- * - `neverAfterALoss`: not once the page let the terminal go or lost it, also when it has it again.
+ * - `neverBeforeTheTerminal`: it leaves while the terminal takes input, or at the end of the wait.
+ * - `neverAfterALoss`: not once the page let the terminal go, lost it or only watched, also when it has it again.
  * - `neverAChangedMessage`: not once a message that waited was changed in the box.
  * - `neverElsewhere`: not to another conversation, on another connection, or from a page that only watches.
  * - `neverLeftWaiting`: nothing waits on once the terminal takes input, or once the message must not go.
@@ -51,7 +51,7 @@ let pressed = false;
 let comings = 0, goings = 0, losses = 0, probes = 0, roles = 0;
 
 /** The press under way: what has happened since it. */
-let press: { waits: boolean; frames: number; ready: boolean; lost: boolean; changed: boolean; late: boolean; elsewhere: boolean } | null = null;
+let press: { waits: boolean; frames: number; lost: boolean; changed: boolean; late: boolean; elsewhere: boolean } | null = null;
 let twice = false, early = false, afterLoss = false, changedWent = false, wentElsewhere = false;
 
 const ports = {
@@ -63,7 +63,7 @@ const ports = {
     if (press.frames > 1) twice = true;
     if (!press.waits) return;
     if (press.lost) afterLoss = true;
-    else if (!press.ready && !press.late) early = true;
+    else if (!conn.inputReady.has(PANE) && !press.late) early = true;
     if (press.changed) changedWent = true;
     if (press.elsewhere || conn.mode === "observe") wentElsewhere = true;
   },
@@ -78,8 +78,7 @@ const ports = {
 export const pressSend = (): void => {
   if (pressed || !connected || conn.mode === "observe" || !conn.attached.has(PANE)) return;
   pressed = true;
-  const ready = conn.inputReady.has(PANE);
-  const mine = { waits: !ready, frames: 0, ready, lost: false, changed: false, late: false, elsewhere: false };
+  const mine = { waits: !conn.inputReady.has(PANE), frames: 0, lost: false, changed: false, late: false, elsewhere: false };
   press = mine;
   sameConversation = true;
   void submit(conn, ports, PANE, "hello", "hello", false, "queue", undefined, false, undefined, undefined, false, false, undefined, undefined,
@@ -90,7 +89,6 @@ export const terminalComes = (): void => {
   if (!connected || !conn.attached.has(PANE) || conn.inputReady.has(PANE) || comings >= 2) return;
   comings++;
   conn.inputReady.add(PANE);
-  if (press) press.ready = true;
   conn.noteInputChange();
 };
 
@@ -129,8 +127,8 @@ export const conversationChanges = (): void => {
 export const roleChanges = (): void => {
   if (roles >= 2) return;
   roles++;
-  conn.mode = conn.mode === "observe" ? "interact" : "observe";
-  conn.noteInputChange();
+  conn.changeRole(conn.mode === "observe" ? "interact" : "observe");
+  if (press && conn.mode === "observe") press.lost = true;
 };
 
 export const probeBegins = (): void => {

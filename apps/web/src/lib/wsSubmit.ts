@@ -17,7 +17,6 @@ export const INPUT_WAIT_MS = 5000;
 export const DISCONNECTED: SubmitResult = { ok: false, code: "disconnected", message: "the connection dropped before the pane confirmed this message" };
 const NOT_TRANSMITTED: SubmitResult = { ok: false, code: "not_transmitted", message: "the connection dropped before this message was sent" };
 const CAPABILITIES_UNKNOWN: SubmitResult = { ok: false, code: "capabilities_unknown", message: "this PC has not said yet what it supports; nothing was sent" };
-const READ_ONLY: SubmitResult = { ok: false, code: "read_only", message: "Observe connections cannot submit messages." };
 const INPUT_CHANGED: SubmitResult = { ok: false, code: "input_not_ready", message: "Terminal input changed before the text left. Nothing was sent." };
 const DRAFT_CHANGED: SubmitResult = { ok: false, code: "draft_changed", message: "The message was changed before it left. Nothing was sent." };
 
@@ -30,18 +29,20 @@ const takesInput = (conn: SocketState, paneId: string): boolean => conn.inputRea
  * goes anyway, and the PC answers. The result says, as the frame leaves, why a message that waited must stay after all.
  * null where there is nothing to wait for: a bridge without `input-ready` never says it, and nothing attaches a pane this page does not show.
  */
-function untilInput(conn: SocketState, socket: SocketState["socket"], paneId: string, asked: () => boolean): Promise<() => SubmitResult | null> | null {
+function untilInput(conn: SocketState, ports: SocketPorts, socket: NonNullable<SocketState["socket"]>, paneId: string, asked: () => boolean): Promise<() => SubmitResult | null> | null {
   if (takesInput(conn, paneId) || !conn.attached.has(paneId) || !conn.features.has("input-ready")) return null;
   const losses = conn.inputLosses.get(paneId);
   const stopped = (): SubmitResult | null => conn.inputLosses.get(paneId) !== losses ? INPUT_CHANGED : asked() ? null : DRAFT_CHANGED;
   let late = false;
   const bound = new Promise<void>((resolve) => window.setTimeout(() => { late = true; resolve(); }, INPUT_WAIT_MS));
+  const waits = (): boolean => !late && !takesInput(conn, paneId) && conn.socket === socket && stopped() === null;
   return (async () => {
-    while (!late && !takesInput(conn, paneId) && conn.socket === socket && conn.mode !== "observe" && stopped() === null) {
+    while (waits()) {
       await Promise.race([conn.inputChange, bound]);
+      // the terminal can go again while a liveness probe is out
+      await ports.probeSettled(socket);
     }
-    // a page that only watches let the terminal go, also when it takes it back before the message leaves
-    return conn.mode === "observe" ? () => READ_ONLY : stopped;
+    return stopped;
   })();
 }
 
@@ -51,11 +52,11 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
   if (resendId !== undefined && sendAnyway) return Promise.resolve({ ok: false, code: "invalid_delivery", message: "Use a held-copy resend id only for an immediate chat message" });
   return owned(conn, async (): Promise<SubmitResult> => {
     await Promise.race([conn.featuresSeen, new Promise((resolve) => window.setTimeout(resolve, FEATURES_WAIT_MS))]);
-    const wait = delivery === "immediate" ? null : untilInput(conn, socket, paneId, asked);
+    const wait = delivery === "immediate" ? null : untilInput(conn, ports, socket, paneId, asked);
     const stopped = wait && await wait;
     // a liveness probe in flight is waited out: nothing is sent on a socket that may be dead
     if (!(await ports.probeSettled(socket))) return NOT_TRANSMITTED;
-    if (conn.mode === "observe") return READ_ONLY;
+    if (conn.mode === "observe") return { ok: false, code: "read_only", message: "Observe connections cannot submit messages." };
     // the wait ended before the bridge said what it takes: one that takes `submit` would get the
     // message as raw typed input, past every check it makes before typing (#1591), so nothing is sent
     if (!conn.featuresKnown) return CAPABILITIES_UNKNOWN;
