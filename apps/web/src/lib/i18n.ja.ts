@@ -496,6 +496,7 @@ const BASE: Record<string, string> = {
   "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent} ではまだ質問カードを使えません。コリーは返信の中で尋ねます。",
   "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "{agent} での質問カードはまだ試していません。コリーは返信の中で尋ねます。",
   "This project already has a Collie. Press the project to see it.": "このプロジェクトにはすでにコリーがいます。プロジェクトを押すと表示されます。",
+  "Open {name} beside this chat": "{name} をこのチャットの横に開く",
   "New tab": "新しいタブ",
   "New tab with agent…": "エージェントで新しいタブ…",
   "Move to workspace…": "ワークスペースへ移動…",

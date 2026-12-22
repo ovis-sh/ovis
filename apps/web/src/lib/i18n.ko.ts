@@ -494,6 +494,7 @@ const BASE: Record<string, string> = {
   "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent}에서는 아직 질문 카드를 쓸 수 없습니다. 콜리가 답변에서 물어봅니다.",
   "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "{agent}의 질문 카드는 아직 시험해 보지 않았습니다. 콜리가 답변에서 물어봅니다.",
   "This project already has a Collie. Press the project to see it.": "이 프로젝트에는 이미 콜리가 있습니다. 프로젝트를 누르면 볼 수 있습니다.",
+  "Open {name} beside this chat": "{name} 이 대화 옆에 열기",
   "New tab": "새 탭",
   "New tab with agent…": "에이전트로 새 탭…",
   "Move to workspace…": "워크스페이스로 이동…",

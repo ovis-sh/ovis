@@ -501,6 +501,7 @@ const BASE: Record<string, string> = {
   "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent} 目前还不能使用提问卡片。柯利会在回复里向你提问。",
   "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "提问卡片还没有在 {agent} 上测试过。柯利会在回复里向你提问。",
   "This project already has a Collie. Press the project to see it.": "这个项目已经有柯利了。点按项目即可查看。",
+  "Open {name} beside this chat": "在此对话旁打开 {name}",
   "New tab": "新建标签页",
   "New tab with agent…": "用 Agent 新建标签页…",
   "Move to workspace…": "移动到工作区…",
