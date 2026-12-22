@@ -82,6 +82,7 @@ export function asked(paneId: string, prompt: InteractivePrompt | null, turns: n
 }
 
 export function askingEnded(paneId: string): void {
+  copilotDialogSeen.delete(paneId);
   const asking = askings.get(paneId);
   if (asking) { asking.content = null; asking.answered = undefined; }
 }
@@ -209,7 +210,7 @@ export const QUEUE_ROLLOUT_MS = 15_000;
 /** when each pane's unread Antigravity question was first seen */
 export const agyAskSeen = new Map<string, number>();
 
-/** what each pane's Copilot dialog says, and when it was first seen */
+/** what each pane's Copilot dialog says, and when it was first seen (performance.now) */
 export const copilotDialogSeen = new Map<string, { dialog: string; at: number }>();
 
 export type OmpLookups = Map<string, { path: string; open: OmoAsks; failures: number }>;

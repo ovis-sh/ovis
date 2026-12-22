@@ -395,16 +395,20 @@ test("shows Copilot's dialog on its approval card, and none of the screen above 
   });
 });
 
-test("shows Copilot's dialog in time once the PC's clock was set back while it was up", async () => {
+test.each([
+  ["while it was up", 0],
+  ["during the wait for its rows", 3],
+])("shows Copilot's dialog in time where the PC's clock was set back %s", async (_when, at) => {
   await withPane("copilot", "blocked", recorded("copilot-1.0.121-approve-edit-a"), async (pane) => {
     const now = Date.now;
-    let back = 0;
+    let back = 0, reads = 0;
     using _clock = spyOn(Date, "now").mockImplementation(() => now() - back);
     const prompt = (await card())!;
-    back = 60_000;
-    let reads = 0;
-    pane.onRead = () => { if (++reads > 20) back = 0; };
-    expect((await card())!.id).toBe(prompt.id);
+    if (at > 0) forgetPromptAsking("p_1");
+    // set right again after a while, so that a wait for the old time ends too
+    pane.onRead = () => { reads++; if (reads >= at) back = reads > 20 ? 0 : 60_000; };
+    if (at === 0) back = 60_000;
+    expect((await card())!.question).toBe(prompt.question);
     expect(reads).toBeLessThan(20);
   });
 });
@@ -432,9 +436,9 @@ test.each([
   expect(change(after)).not.toBe(after);
   expect(change(after).split("\n").map((line) => line.trimEnd().length)).toEqual(after.split("\n").map((line) => line.trimEnd().length));
   // each changed dialog is a new one, waited for until it is drawn whole: the clock runs ahead with each read
-  const now = Date.now;
+  const now = performance.now.bind(performance);
   let ahead = 0;
-  using _clock = spyOn(Date, "now").mockImplementation(() => now() + ahead);
+  using _clock = spyOn(performance, "now").mockImplementation(() => now() + ahead);
   await withPane("copilot", "blocked", before, async (pane) => {
     // at each read of the answer in turn, up to the last one before its key; the change after that comes too late
     let refused = 0;
@@ -526,6 +530,67 @@ test("shows no card where the pane exited while Copilot's dialog was waited for,
     pane.onRead = () => { if (++reads === WAITING) forgetPromptAsking("p_1"); };
     expect(await card()).toBeNull();
     expect((await card())!.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+  });
+});
+
+// herdr calls Copilot idle, or nothing, while it asks for the folder's trust at its start: the prompt watch, or the page's
+// own look, reads the pane while an answer is on its way
+test.each(["idle", "unknown"])("takes the answer to Copilot's folder trust at status %s while the pane is looked at again", async (status) => {
+  await withPane("copilot", status, recorded("copilot-1.0.109-trust-logo-a"), async (pane) => {
+    forgetPromptAsking("p_1");
+    const prompt = (await card())!;
+    let reads = 0, looked: ReturnType<typeof card> | undefined;
+    pane.onRead = () => { if (++reads === 2) looked = card(); };
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("No (Esc)") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["text:3"]);
+    await looked;
+  });
+});
+
+/** how many times the pane is read for a card: more than twice where a dialog is waited for */
+async function readsForCard(pane: Pane): Promise<number> {
+  let reads = 0;
+  pane.onRead = () => { reads++; };
+  expect(await card()).not.toBeNull();
+  pane.onRead = undefined;
+  return reads;
+}
+
+test("waits for Copilot's folder trust once each time it is up", async () => {
+  const trust = recorded("copilot-1.0.109-trust-logo-a");
+  await withPane("copilot", "idle", trust, async (pane) => {
+    forgetPromptAsking("p_1");
+    expect(await readsForCard(pane)).toBeGreaterThan(2);
+    expect(await readsForCard(pane)).toBeLessThan(3);
+    // answered in the terminal, then started again in the same folder: with the shell looked at in between, or not named
+    pane.screen = "$ \n";
+    expect(await card()).toBeNull();
+    pane.screen = trust;
+    expect(await readsForCard(pane)).toBeGreaterThan(2);
+    pane.agent = "";
+    expect(await card()).toBeNull();
+    pane.agent = "copilot";
+    expect(await readsForCard(pane)).toBeGreaterThan(2);
+  });
+});
+
+test("waits for the rows over a second Copilot approval that says what the one just answered said", async () => {
+  const [before, after] = [recorded("copilot-1.0.121-approve-command-a"), recorded("copilot-1.0.121-approve-command-b")];
+  const now = performance.now.bind(performance);
+  let ahead = 0;
+  using _clock = spyOn(performance, "now").mockImplementation(() => now() + ahead);
+  await withPane("copilot", "blocked", after, async (pane) => {
+    const first = (await card())!;
+    ahead = 5_000;
+    expect(await answer(first.id, { option_index: labels(first).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    pane.screen = before;
+    let reads = 0;
+    pane.onRead = () => { if (++reads === WAITING) pane.screen = after; };
+    const second = (await card())!;
+    pane.screen = after;
+    expect(second.id).not.toBe(first.id);
+    expect(await answer(second.id, { option_index: labels(second).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["text:1", "text:1"]);
   });
 });
 

@@ -217,16 +217,15 @@ async function copilotDrawn(paneId: string, screen: string): Promise<string | nu
   const dialog = copilotDialogText(screen);
   if (dialog === null) { copilotDialogSeen.delete(paneId); return screen; }
   let seen = copilotDialogSeen.get(paneId);
-  // seen at a time still to come: the clock was set back since, and the wait would last as long
-  if (seen?.dialog !== dialog || seen.at > Date.now()) copilotDialogSeen.set(paneId, seen = { dialog, at: Date.now() });
+  if (seen?.dialog !== dialog) copilotDialogSeen.set(paneId, seen = { dialog, at: performance.now() });
   const { at } = seen;
   const drawnBy = (shown: string): number => at + (COPILOT_AWAITING_RE.test(shown) ? COPILOT_DRAW_MS : COPILOT_LATE_DRAW_MS);
   let latest = screen;
-  while (Date.now() < drawnBy(latest)) {
+  while (performance.now() < drawnBy(latest)) {
     await Bun.sleep(COPILOT_DRAW_STEP_MS);
     const reading = liveScreen(paneId);
     reading.catch(() => undefined);
-    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy(latest) - Date.now())).then(() => null)]);
+    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy(latest) - performance.now())).then(() => null)]);
     if (read === null) break;
     if (copilotDialogText(read) !== dialog) return null;
     latest = read;
@@ -238,7 +237,10 @@ async function copilotDrawn(paneId: string, screen: string): Promise<string | nu
 const DRAWN_WHOLE: Readonly<Record<string, (paneId: string, screen: string) => Promise<string | null>>> = { copilot: copilotDrawn };
 
 async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string | undefined; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
-  if (known.prompt !== null || status !== "blocked") { agyAskSeen.delete(paneId); copilotDialogSeen.delete(paneId); }
+  const drawn = DRAWN_WHOLE[agent];
+  if (known.prompt !== null || status !== "blocked") agyAskSeen.delete(paneId);
+  // not by the status: herdr calls Copilot idle while it asks for the folder's trust, and each look would wait anew
+  if (known.prompt !== null || !drawn) copilotDialogSeen.delete(paneId);
   // A custom form just answered can close before Herdr stops reporting blocked. Its hint may
   // outlive the widget, but that is no input to offer as fallback keys. Known next steps still
   // show immediately; only an unrecognized screen waits for this bounded settling window.
@@ -248,7 +250,6 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   // no reader knows, the one pass that may show the card while herdr says no answer is waited for
   if (status !== "blocked" && SCREEN_READ_AGENTS.has(agent)) return null;
   const read = known.screen ?? await liveScreen(paneId);
-  const drawn = DRAWN_WHOLE[agent];
   const screen = drawn ? await drawn(paneId, read) : read;
   if (screen === null) return { prompt: null, screen: read };
   if (status !== "blocked" && !agentPickerWaits(agent, screen)) return null;
