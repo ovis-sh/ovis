@@ -57,6 +57,7 @@ export const TLA_TS_DIR = "formal";
 export type TlaTsModelName =
   | "typing-lease"
   | "pending-turn-gate"
+  | "claude-redraw"
   | "check-slots"
   | "delegations"
   | "ws-submit-probe"
@@ -70,7 +71,9 @@ export type TlaTsModelName =
   | "mirror-scheduler"
   | "pane-wait-list"
   | "card-waits"
-  | "task-receipts";
+  | "task-receipts"
+  | "status-collector"
+  | "hc-connection";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -98,6 +101,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "pending-turn-gate",
     file: "formal/pending-turn-gate.tla.ts",
     target: "apps/host/panes/pending-input.ts",
+  },
+  "claude-redraw": {
+    name: "claude-redraw",
+    file: "formal/claude-redraw.tla.ts",
+    target: "apps/host/core/claude-redraw.ts",
   },
   "pane-wait-list": {
     name: "pane-wait-list",
@@ -148,6 +156,18 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "output-window",
     file: "formal/output-window.tla.ts",
     target: "apps/host/terminal/output-window.ts",
+  },
+  "status-collector": {
+    name: "status-collector",
+    file: "formal/status-collector.tla.ts",
+    target: "apps/host/herdr-host/collector.ts",
+    slow: true,
+  },
+  "hc-connection": {
+    name: "hc-connection",
+    file: "formal/hc-connection.tla.ts",
+    target: "packages/hc/connection.ts",
+    slow: true,
   },
   delegations: {
     name: "delegations",
