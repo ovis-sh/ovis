@@ -285,7 +285,7 @@ describe("in the phone app", () => {
           return { notifications: app.permission };
         }
         if (method === "subscribe") {
-          expect(options).toEqual({ applicationServerKey: SERVER_KEY });
+          expect(options).toEqual({ applicationServerKey: SERVER_KEY, renew: true });
           app.saved ??= `https://push.ovis.sh/v1/push/${++app.made}`;
           return { subscription: subscription(app.saved) };
         }
@@ -370,6 +370,74 @@ describe("in the phone app", () => {
     expect(app.calls).toEqual(["OvisPush.subscribe", "OvisPush.unsubscribe", "OvisPush.subscribe"]);
     expect(registered).toEqual([first!, repaired!]);
   });
+
+  /** What a PC does with this phone's endpoints: an older one rings each it holds, a newer one the last registered. */
+  function pcOf(kind: "older" | "newer") {
+    const held = new Set<string>();
+    let fails: ((method: string) => boolean) | null = null;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url === "/api/push") return Response.json({ public_key: SERVER_KEY });
+      if (url !== "/api/push/subscribe") return new Response(null, { status: 404 });
+      if (fails?.(init?.method ?? "")) return new Response(null, { status: 503 });
+      const body = JSON.parse(init?.body as string) as { endpoint?: string; subscription?: { endpoint: string } };
+      if (init?.method === "POST") { held.delete(body.subscription!.endpoint); held.add(body.subscription!.endpoint); }
+      else if (kind === "newer" && held.has(body.endpoint!)) held.clear();
+      else held.delete(body.endpoint!);
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    return {
+      rings: () => kind === "older" ? [...held] : [...held].slice(-1),
+      held: () => [...held],
+      failOnce: (method: string) => { fails = (asked) => { if (asked !== method) return false; fails = null; return true; }; },
+    };
+  }
+
+  for (const kind of ["older", "newer"] as const) {
+    describe(`with a PC of ${kind === "older" ? "an older" : "this"} version`, () => {
+      it("has the PC ring only the endpoint the app renewed", async () => {
+        const pc = pcOf(kind);
+        await ensurePushSubscription();
+        app.saved = null; // the app's own renewal: the next subscribe gives another
+        const renewed = await ensurePushSubscription();
+        expect(renewed).toBe("https://push.ovis.sh/v1/push/2");
+        expect(pc.held()).toEqual([renewed!]);
+      });
+
+      for (const method of ["DELETE", "POST"]) {
+        it(`ends with that one alone after the PC did not take the ${method} of a renewal`, async () => {
+          const pc = pcOf(kind);
+          await ensurePushSubscription();
+          app.saved = null;
+          pc.failOnce(method);
+          await expect(ensurePushSubscription()).rejects.toBeInstanceOf(ApiError);
+          expect(pc.rings().length).toBeLessThanOrEqual(1);
+          const endpoint = await ensurePushSubscription();
+          expect(app.made).toBe(2);
+          expect(pc.held()).toEqual([endpoint!]);
+        });
+      }
+
+      it("ends the endpoint the PC took when alerts go off before it heard of the renewed one", async () => {
+        const pc = pcOf(kind);
+        await ensurePushSubscription();
+        app.saved = null;
+        pc.failOnce("DELETE");
+        await expect(ensurePushSubscription()).rejects.toBeInstanceOf(ApiError);
+        await removePushSubscription();
+        expect(pc.held()).toEqual([]);
+        expect(app.saved).toBeNull();
+      });
+
+      it("ends the endpoint the PC took where the app has none for it any more", async () => {
+        const pc = pcOf(kind);
+        await ensurePushSubscription();
+        app.saved = null;
+        await removePushSubscription();
+        expect(pc.held()).toEqual([]);
+        expect(app.calls).not.toContain("OvisPush.unsubscribe");
+      });
+    });
+  }
 
   it("has the PC forget the subscription first, then the app, when alerts are turned off", async () => {
     const endpoint = await ensurePushSubscription();

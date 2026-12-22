@@ -30,10 +30,9 @@ token: the token itself never leaves the relay.
 - The endpoint is pinned to `vapid_key` from the start, as a browser's subscription is bound to
   its `applicationServerKey`: a push signed by any other key is refused, the first one included,
   so whoever learns an endpoint before the PC pushes to it cannot claim it.
-- Every registration makes a new endpoint for one PC's key. The app keeps one endpoint for each page
-  address (with the keys it made for it) and uses it as long as the PC's key is the same, rather than
-  registering at every launch. PCs reached through the Ovis relay share one page address, so opening
-  another of them registers again, and one PC can come to have several endpoints for a phone. A token
+- Every registration makes a new endpoint for one PC's key. The app keeps one endpoint for each PC, by
+  the PC's key, whichever of its addresses is open, and uses it for 30 days rather than registering at
+  every launch; after that it registers again while the PC's page is used. A token
   keeps the 32 endpoints registered last, and registering a 33rd drops the oldest. An endpoint
   neither registered nor pushed to for 60 days is deleted by a daily cron; the PC's next push
   then gets `404` and drops the subscription, and the app registers again.

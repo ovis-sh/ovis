@@ -7,18 +7,20 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * This phone's push keys and the relay endpoint each PC was given, in the app's private
+ * This phone's push keys and the relay endpoint each PC was given (PcSlots), in the app's private
  * preferences. An endpoint is kept with the FCM token and PC key it was made for: a new token or
  * key means a new endpoint, which the PC gets at its next subscribe.
  */
 final class PushStore {
     private static final String PREFS = "ovis_push";
 
-    /** a PC's relay endpoint, the FCM token behind it and the PC key the relay pinned it to */
+    /** the account's relay endpoint, the FCM token behind it and the key the relay pinned it to */
     static final class Endpoint {
         final String endpoint;
         final String token;
@@ -85,24 +87,75 @@ final class PushStore {
         return keys;
     }
 
-    static synchronized Endpoint endpoint(Context context, String origin) {
-        JSONObject entry = endpoints(context).optJSONObject(origin);
-        if (entry == null) return null;
-        return new Endpoint(entry.optString("endpoint"), entry.optString("token"), entry.optString("vapidKey"));
+    /** The endpoint of the PC `page` leads to, or null. */
+    static synchronized PcSlots.Slot slotAt(Context context, String page) {
+        return page == null ? null : slots(prefs(context)).at(page);
     }
 
-    static synchronized String originOf(Context context, String endpoint) {
-        return originOf(endpoints(context), endpoint);
+    /** The endpoint of the PC with this key, or null. */
+    static synchronized PcSlots.Slot slotOf(Context context, String vapidKey) {
+        return slots(prefs(context)).of(vapidKey);
     }
 
-    static String originOf(JSONObject all, String endpoint) {
-        if (endpoint == null) return null;
-        for (java.util.Iterator<String> keys = all.keys(); keys.hasNext(); ) {
-            String origin = keys.next();
-            JSONObject entry = all.optJSONObject(origin);
-            if (entry != null && endpoint.equals(entry.optString("endpoint", null))) return origin;
-        }
-        return null;
+    /** The pages of the PC an alert sent to `endpoint` came from, the last used first; none for an address this phone does not know. */
+    static synchronized List<String> pagesOf(Context context, String endpoint) {
+        PcSlots.Slot sender = slots(prefs(context)).sender(endpoint);
+        return sender == null ? Collections.emptyList() : sender.pages;
+    }
+
+    static synchronized void saveSlot(Context context, String page, String endpoint, String token, String vapidKey, long now) throws JSONException {
+        saveSlot(prefs(context), page, endpoint, token, vapidKey, now);
+    }
+
+    static void saveSlot(SharedPreferences prefs, String page, String endpoint, String token, String vapidKey, long now) throws JSONException {
+        PcSlots all = slots(prefs);
+        all.save(vapidKey, page, endpoint, token, now);
+        prefs.edit().putString("pcs", all.write()).putString("token", token).remove("endpoints").apply();
+    }
+
+    static synchronized void forget(Context context, String page) throws JSONException {
+        forget(prefs(context), page);
+    }
+
+    static void forget(SharedPreferences prefs, String page) throws JSONException {
+        PcSlots all = slots(prefs);
+        all.remove(page);
+        prefs.edit().putString("pcs", all.write()).remove("endpoints").apply();
+    }
+
+    /** FCM gave this phone another token (OvisMessagingService.onNewToken). */
+    static synchronized void saveToken(Context context, String token) {
+        saveToken(prefs(context), token);
+    }
+
+    static void saveToken(SharedPreferences prefs, String token) {
+        prefs.edit().putString("token", token).apply();
+    }
+
+    /** Whether nothing arrives at `slot`'s endpoint any more, as FCM replaced the token it was made for. */
+    static synchronized boolean dead(Context context, PcSlots.Slot slot) {
+        return dead(prefs(context), slot);
+    }
+
+    static boolean dead(SharedPreferences prefs, PcSlots.Slot slot) {
+        String token = prefs.getString("token", null);
+        return token != null && !token.equals(slot.token);
+    }
+
+    /** Whether some PC has only such an endpoint, until it is opened. */
+    static synchronized boolean anyDead(Context context) {
+        return anyDead(prefs(context));
+    }
+
+    static boolean anyDead(SharedPreferences prefs) {
+        String token = prefs.getString("token", null);
+        return token != null && slots(prefs).stale(token);
+    }
+
+    /** What an app from before the slots kept ("endpoints") is read as slots until the next save writes them. */
+    static PcSlots slots(SharedPreferences prefs) {
+        String stored = prefs.getString("pcs", null);
+        return stored != null ? PcSlots.read(stored) : PcSlots.migrate(prefs.getString("endpoints", null));
     }
 
     /**
@@ -133,12 +186,6 @@ final class PushStore {
         String kept = prefs.getString("alert_proof", null);
         return kept != null && proof != null
             && MessageDigest.isEqual(kept.getBytes(StandardCharsets.UTF_8), proof.getBytes(StandardCharsets.UTF_8));
-    }
-
-    static synchronized void saveEndpoint(Context context, String origin, String endpoint, String token, String vapidKey) throws JSONException {
-        JSONObject all = endpoints(context);
-        all.put(origin, new JSONObject().put("endpoint", endpoint).put("token", token).put("vapidKey", vapidKey));
-        prefs(context).edit().putString("endpoints", all.toString()).apply();
     }
 
     /** The account's doorbell (OvisPushPlugin.subscribeAccount): its endpoint, in a slot apart from every PC's. */
@@ -172,19 +219,5 @@ final class PushStore {
 
     static void forgetAccount(SharedPreferences prefs) {
         prefs.edit().remove("account_endpoint").apply();
-    }
-
-    static synchronized void forget(Context context, String origin) {
-        JSONObject all = endpoints(context);
-        all.remove(origin);
-        prefs(context).edit().putString("endpoints", all.toString()).apply();
-    }
-
-    private static JSONObject endpoints(Context context) {
-        try {
-            return new JSONObject(prefs(context).getString("endpoints", "{}"));
-        } catch (JSONException damaged) {
-            return new JSONObject();
-        }
     }
 }

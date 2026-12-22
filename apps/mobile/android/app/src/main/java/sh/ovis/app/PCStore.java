@@ -171,7 +171,7 @@ final class PCStore {
     /**
      * The PC is the one the alert's endpoint was made for (`origin`, the push module's key for it) when
      * that origin is a saved PC; a relay PC, which shares the hosted shell's origin with every other, is
-     * named by its relay ID (`serverId`) instead. Its pane rides in the scope's fragment there, as the
+     * named by its relay ID (`serverId`) instead, which its scope has to be where the endpoint was kept for one. Its pane rides in the scope's fragment there, as the
      * hosted shell's host (`appOrigin`) never hears it.
      */
     static String[] alertLink(List<String> saved, String origin, String serverId, String machine, String workspace, String pane, String appOrigin) {
@@ -184,7 +184,7 @@ final class PCStore {
         if (key != null && saved.contains(key) && !scoped(key) && !sameOrigin(key, appOrigin)) return new String[] { key, key + "/?" + query };
         if (serverId != null && SERVER_ID.matcher(serverId).matches()) {
             String scope = appOrigin + "/s/" + serverId + "/";
-            if (saved.contains(scope) && (key == null || sameOrigin(key, scope))) return new String[] { scope, scope + "#" + query };
+            if (saved.contains(scope) && (key == null || (scoped(origin) ? scope.equals(origin) : sameOrigin(key, scope)))) return new String[] { scope, scope + "#" + query };
         }
         return null;
     }
@@ -216,6 +216,25 @@ final class PCStore {
         } catch (JSONException never) {
             throw new IllegalStateException(never);
         }
+    }
+
+    /**
+     * alertTap for an alert whose PC several pages lead to (`pages`, the last used first): the one the app shows now where
+     * it is among them, else the first that is still saved. A page that said it is another PC than the alert's (`ids`, by
+     * its relay ID) is not taken. No page known: the alert's relay ID alone names the PC.
+     */
+    static AlertTap alertTap(List<String> saved, String current, String shown, List<String> pages, JSONObject ids, String serverId, String machine, String workspace, String pane, String appOrigin) {
+        if (pages.isEmpty()) return alertTap(saved, current, shown, null, serverId, machine, workspace, pane, appOrigin);
+        AlertTap first = null;
+        for (String page : pages) {
+            String said = ids.optString(page, "");
+            if (serverId != null && !said.isEmpty() && !said.equals(serverId)) continue;
+            AlertTap tap = alertTap(saved, current, shown, page, serverId, machine, workspace, pane, appOrigin);
+            if (tap == null) continue;
+            if (tap.pc.equals(current)) return tap;
+            if (first == null) first = tap;
+        }
+        return first;
     }
 
     static boolean appPage(String url, String key) {
