@@ -36,8 +36,9 @@ function halves(row: string, column: number): [string, string] {
  * then nothing is certain.
  */
 export function codexColumnsOf(screen: string): BoxColumns {
-  if (!codexSidebarVisible(screen)) return { main: screen, side: "", front: "main" };
   const rows = screen.trimEnd().split("\n"), tabs = tabsRow(rows);
+  // the line between the columns reaches the last row; in a message or an answer that shows such a screen it does not
+  if (!codexSidebarVisible(screen) || !rows.at(-1)!.includes("│")) return { main: screen, side: "", front: "main" };
   if (tabs < 0) return { main: "", side: "", front: null };
   const column = Bun.stringWidth(rows[tabs]!.split("│")[0]!), cut = rows.slice(tabs).map((row) => halves(row, column));
   const main = cut.map(([left]) => left).join("\n"), side = cut.map(([, right]) => right).join("\n");

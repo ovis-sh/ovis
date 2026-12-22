@@ -233,6 +233,16 @@ describe("a message to Codex on Windows", () => {
       expect(rig.codex.keys).toEqual(["Enter"]);
     });
 
+  // words of Codex's own two columns, in a pane of one
+  const quoted = ["Explain │ Ask a follow-up question", "why this:\n     │ Side chat  ×     +\n›    │› Ask a follow-up question\n? for shortcuts · ^/ for side │"];
+  it.each(quoted.flatMap((text) => runtimes.flatMap(([runtime, framed]) => ways.map((delivery) => [text, runtime, delivery, framed] as const))))(
+    "gets its Enter when it shows a Side Chat (%j, %s, %s)", async (text, _runtime, delivery, framed) => {
+      using rig = setup({ speed: 8 });
+      rig.codex.framed = framed;
+      expect(await rig.send(text, delivery)).toMatchObject({ ok: true });
+      expect([rig.codex.sent, rig.codex.keys]).toEqual([[text], ["Enter"]]);
+    });
+
   // recorded so: a long title goes on in a second row, and may have a footer's words there
   it.each(["1. do this", "1) check build\n2) run tests", "Look at this:\n› 1. Yes"].flatMap((text) => runtimes.flatMap(([runtime, framed]) => ways.map((delivery) => [text, runtime, delivery, framed] as const))))(
     "gets its Enter over a title that says what Enter does (%j, %s, %s)", async (text, _runtime, delivery, framed) => {
@@ -343,6 +353,25 @@ describe("a message to Codex on Windows", () => {
         rig.far.front = front;
         expect(await rig.send("del a.txt\ndel b.txt", delivery)).toMatchObject({ ok: false, code: "agent_not_ready" });
         expect([rig.codex.text, rig.codex.keys, rig.prompted]).toEqual(["", [], []]);
+        mock.restore();
+      }
+    });
+
+    // started at the shell's prompt, so that line stands in the old box, which is then no empty box of Codex's
+    it.each(hosts)("is not typed into a program started where a Codex was (from %s, %s)", async (platform, delivery) => {
+      using rig = setup({ platform, farFolder: "C:\\work", speed: 8 });
+      rig.codex.over = LEFT.replace("PS C:\\work>", "PS C:\\work> more");
+      rig.far.front = { pid: 40100, name: "more.com", argv: ["C:\\Windows\\system32\\more.com"] };
+      expect(await rig.send("del a.txt\ndel b.txt", delivery)).toMatchObject({ ok: false, code: "agent_blocked" });
+      expect([rig.codex.text, rig.codex.keys, rig.prompted]).toEqual(["", [], []]);
+    });
+
+    it.each(hosts)("goes to a Codex that another program runs there (from %s, %s)", async (platform, delivery) => {
+      for (const argv of [["C:\\Windows\\system32\\wsl.exe"], ["C:\\Windows\\system32\\cmd.exe", "/c", "C:\\npm\\codex.cmd"], ["C:\\Program Files\\nodejs\\node.exe", "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"]]) {
+        using rig = setup({ platform, farFolder: "C:\\work", speed: 8 });
+        rig.far.front = { pid: 40100, name: argv[0]!.split("\\").at(-1)!, argv };
+        expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true });
+        expect([rig.codex.sent, rig.codex.keys]).toEqual([[LONG], ["Enter"]]);
         mock.restore();
       }
     });

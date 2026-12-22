@@ -73,7 +73,7 @@ function setup({ platform = "win32", agent = "codex", keyMs = 1, speed = 1, draf
 }
 
 describe("a line of the terminal's own input line, to Codex on Windows", () => {
-  it.each([["a short line", SHORT, ""], ["a long line", LONG, ""], ["a short line behind a draft", SHORT, "a draft, "], ["a long line behind a draft", LONG, "a draft, "], ["a line the draft already ends with", "again", "again"], ["a shell command", "!dir", ""],
+  it.each([["a short line", SHORT, ""], ["a long line", LONG, ""], ["a short line behind a draft", SHORT, "a draft, "], ["a long line behind a draft", LONG, "a draft, "], ["a line the draft already ends with", "again", "again"], ["a shell command", "!dir", ""], ["a line with words of a Side Chat", "Explain │ Ask a follow-up question", ""],
     // in the box each looks like a row of a list
     ["a line with a number", "1. do this", ""], ["a long line with one", `1. ${LONG}`, ""], ["a line with another mark", "2) do this", ""], ["a line with a number behind a draft", "1. do this", "a draft, "]])(
     "gets its one Enter once the box ends with it (%s)", async (_, line, draft) => {

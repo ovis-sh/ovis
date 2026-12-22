@@ -18,7 +18,11 @@ export async function withFarProgram(paneId: string, agent: string | null, folde
   return { ...processes, far: await paneFarProcesses(paneId) };
 }
 
-/** That program's pid; null where a shell is in front, or nothing is named; undefined for every other pane. */
+/**
+ * That program's pid; null where a shell is in front, or nothing is named; undefined for every other pane. A program of
+ * another name may be what runs the agent (`wsl.exe`, `ssh.exe`, npm's `cmd.exe /c codex.cmd`), so it is held to by its pid
+ * as on this PC, and the agent's empty box has to be on the screen.
+ */
 export function farPidOf(far: ProcessInfo["far"], agent: string | null): number | null | undefined {
   if (!far) return far;
   const own = agentProcessInFront(far, agent), front = far.foreground_processes?.[0];

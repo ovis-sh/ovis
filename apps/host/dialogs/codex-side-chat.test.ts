@@ -45,7 +45,8 @@ describe("Codex with a Side Chat open", () => {
   });
 
   it("is one column without a Side Chat, a quoted one included", () => {
-    for (const screen of ["› hello\n\n  model · ~/work", "• it draws\n │ Side chat  ×     +\n\n› look at this ctrl+/ for side\n\n  model · ~/work"]) expect(codexColumnsOf(screen)).toEqual({ main: screen, side: "", front: "main" });
+    for (const screen of ["› hello\n\n  model · ~/work", "• it draws\n │ Side chat  ×     +\n\n› look at this ctrl+/ for side\n\n  model · ~/work",
+      "› Explain │ Ask a follow-up question\n\n  model · ~/work", "› why this:\n       │ Side chat  ×     +\n  ›    │› Ask a follow-up question\n  a · ^/ for side │\n\n  model · ~/work"]) expect(codexColumnsOf(screen)).toEqual({ main: screen, side: "", front: "main" });
   });
 
   it("tells nothing of the two columns Codex drew before 0.171, without tabs", () => {
