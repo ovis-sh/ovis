@@ -528,9 +528,9 @@ describe("Ovis on the pane's Codex server", () => {
     const { codex } = launched("0.171.0", ["t2"]);
     codex.resumeWith("t2", { id: "t2", parentThreadId: null, ephemeral: false, status: { type: "idle" } }, { model: "m2", reasoningEffort: "high" });
     const told = Promise.withResolvers<void>();
-    cleanups.push(onServedStatus(() => told.resolve()));
+    // the first subscription is over once its settings are told: a listener that fails before that would end that one
+    cleanups.push(onServedStatus(() => { if (servedStatus("w1:p1")?.settings?.model === "m2") told.resolve(); }));
     await told.promise;
-    await Bun.sleep(0);
     let failed = false;
     cleanups.push(onServedStatus(() => { if (!failed) { failed = true; throw new Error("a listener that fails"); } }));
     followServedThread("w1:p1", "t2");
