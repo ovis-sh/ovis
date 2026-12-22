@@ -62,10 +62,11 @@
  * who may be told, so a question answered since, a pane muted, or a device removed or no longer
  * allowed hears nothing more. A try that got through although no answer came is told twice, under one tag.
  *
- * The phone app registers at the push relay with one key pair for the whole phone (samePhoneApp), a
+ * The phone app registers at the push relay with one key pair for the whole phone (push-phone.ts), a
  * browser with one per subscription. Each address its app came by keeps a record here, so that all of
- * them find their alerts in order, but only the last one registered rings (push.ts `ringing`), and
- * turning alerts off at any of them ends them all. It shows the alerts of all its PCs together, so the tags it
+ * them find their alerts in order, but only one of those that want an alert rings, the last one registered
+ * (`ringing`). A choice at one of them, and turning alerts off there, holds for all that its sign-in
+ * reaches (`reaches`): never for those of another pairing. It shows the alerts of all its PCs together, so the tags it
  * gets name this PC (push.ts `pcMark`).
  *
  * A pane on the shared mute list (`muted`, packages/protocol/preferences.ts `muted_panes`) gets no alert
@@ -227,12 +228,6 @@ export function retryAfterMs(header: string | null, now: number): number {
   // Date.parse reads much that is no date ("-5", "1e3"): an HTTP date names its month
   const at = /[a-z]{3}/i.test(value) ? Date.parse(value) : Number.NaN;
   return Number.isFinite(at) ? Math.max(0, at - now) : 0;
-}
-
-/** Two endpoints of one phone app: it has one key pair for all it registers at the push relay. A browser makes one for each subscription. */
-export function samePhoneApp(a: PushSubscriptionRecord, b: PushSubscriptionRecord): boolean {
-  return a.keys.p256dh === b.keys.p256dh && a.keys.auth === b.keys.auth
-    && [a, b].every(({ endpoint }) => RELAY_ENDPOINT_PATH.test(new URL(endpoint).pathname));
 }
 
 export interface PushService {

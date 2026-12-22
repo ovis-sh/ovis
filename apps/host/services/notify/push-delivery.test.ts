@@ -392,6 +392,102 @@ describe("one phone, registered more than once", () => {
   });
 });
 
+describe("one phone, held by two sign-ins", () => {
+  const WATCH = "watch";
+  const all: AlertPrefs = { input: true, done: "always" };
+  const none: AlertPrefs = { input: false, done: "off" };
+  const kept = () => (JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8")) as { endpoint: string; device_id: string | null; alerts?: AlertPrefs }[])
+    .map(({ endpoint, device_id, alerts }) => [endpoint.at(-1), device_id, alerts?.done]);
+  const both = (options: Parameters<typeof service>[0] = {}) => service({ canAnswer: (device) => device !== WATCH, ...options });
+  async function turn(push: Push, end: AgentStatus) {
+    push.seed([pane("w1:p1", "working", "claude")]);
+    await push.onStatus("w1:p1", end);
+    await push.settled();
+  }
+
+  it.each([["a pairing", "drive"], ["the PC's own sign-in", null]])("keeps what %s holds when a watch-only pairing of the phone chooses, and turns alerts off", async (_name, holder) => {
+    const push = both();
+    push.subscribe(phoneEndpoint("a"), all, holder);
+    await push.sendTest(phoneEndpoint("a").endpoint);
+    const before = push.status(phoneEndpoint("a"), holder);
+    expect(before?.last_success_at).toBeString();
+    push.subscribe(phoneEndpoint("b"), none, WATCH);
+    expect(kept()).toEqual([["a", holder, "always"], ["b", WATCH, "off"]]);
+    expect(push.status(phoneEndpoint("a"), holder)).toEqual(before);
+    await turn(push, "blocked");
+    expect(bodies()).toEqual(["Alerts are on for this device", "waiting for your input"]);
+    push.unsubscribe(phoneEndpoint("b").endpoint);
+    expect(kept()).toEqual([["a", holder, "always"]]);
+  });
+
+  it("keeps two driving pairings apart too, whichever chose last", () => {
+    const push = both();
+    push.subscribe(phoneEndpoint("a"), all, "one");
+    push.subscribe(phoneEndpoint("b"), none, "two");
+    push.subscribe(phoneEndpoint("a"), { ...all, done: "long" }, "one");
+    expect(kept()).toEqual([["b", "two", "off"], ["a", "one", "long"]]);
+    push.unsubscribe(phoneEndpoint("a").endpoint);
+    expect(kept()).toEqual([["b", "two", "off"]]);
+  });
+
+  it.each([["drive", null], [null, "drive"], [null, WATCH]])("is one phone to %p, which turns off what %p registered", (by, holder) => {
+    const push = both();
+    push.subscribe(phoneEndpoint("a"), all, holder);
+    push.subscribe(phoneEndpoint("b"), { ...all, done: "long" }, by);
+    expect(kept()).toEqual([["a", holder, "long"], ["b", by, "long"]]);
+    push.unsubscribe(phoneEndpoint("b").endpoint);
+    expect(kept()).toEqual([]);
+  });
+
+  it("takes over what the pairing before it left when the phone paired again at the same address", () => {
+    const push = both();
+    push.subscribe(phoneEndpoint("a"), all, "former");
+    push.subscribe(phoneEndpoint("b"), all, "former");
+    push.subscribe(phoneEndpoint("c"), all, "other");
+    push.subscribe(phoneEndpoint("b"), { ...all, done: "long" }, "again");
+    expect(kept()).toEqual([["a", "again", "long"], ["c", "other", "always"], ["b", "again", "long"]]);
+    push.unsubscribe(phoneEndpoint("b").endpoint);
+    expect(kept()).toEqual([["c", "other", "always"]]);
+  });
+
+  it.each<[string, AlertPrefs, AlertPrefs, AgentStatus]>([
+    ["both want it", all, all, "blocked"],
+    ["the newest wants permissions only", all, { input: false, permission: true, done: "off" }, "blocked"],
+    ["they wait differently for a finish", all, { input: true, done: "long" }, "done"],
+    ["the newest wants no finish", { input: true, done: "long" }, none, "done"],
+  ])("rings once, for whichever of them wants the alert (%s)", async (_name, first, second, end) => {
+    const push = both({ timing: { short: 0, long: 20, longTurn: 0 } });
+    push.subscribe(phoneEndpoint("a"), first, "drive");
+    push.subscribe(phoneEndpoint("b"), second, WATCH);
+    await turn(push, end);
+    expect(bodies()).toEqual([end === "done" ? "work finished" : "waiting for your input"]);
+  });
+
+  it("still tells the other one of a question whose newest address was turned off while it waited", async () => {
+    const { push, clock } = timed({ canAnswer: (device) => device !== WATCH, timing: { ...now, short: 100 } });
+    push.subscribe(phoneEndpoint("a"), all, "drive");
+    push.subscribe(phoneEndpoint("b"), all, WATCH);
+    push.seed([pane("w1:p1", "working", "claude")]);
+    void push.onStatus("w1:p1", "blocked");
+    push.unsubscribe(phoneEndpoint("b").endpoint);
+    await clock.to(1_000);
+    expect(bodies()).toEqual(["waiting for your input"]);
+  });
+
+  it.each([
+    ["an error", (push: Push) => push.onFailed("w1:p1"), "stopped on an error"],
+    ["a terminal's end", (push: Push) => push.onEnded("w1:p1"), "terminal ended"],
+  ])("tells %s that only the older one wants", async (_name, happens, body) => {
+    const push = both();
+    push.subscribe(phoneEndpoint("a"), { ...all, error: true }, "drive");
+    push.subscribe(phoneEndpoint("b"), { ...none, error: false }, WATCH);
+    push.seed([{ ...pane("w1:p1", "idle", "claude"), agent: "claude" }]);
+    await happens(push);
+    await push.settled();
+    expect(bodies()).toEqual([body]);
+  });
+});
+
 describe("two PCs, one phone app", () => {
   it("names the alerts of two PCs apart, so one does not take the other's question off the phone", async () => {
     for (const [index, status] of (["blocked", "done"] as const).entries()) {
