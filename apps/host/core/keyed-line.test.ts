@@ -19,18 +19,24 @@ const BOXES = recorded("codex-boxes-windows-80.txt"), TALL = BOXES.slice(BOXES.i
 const CARD = "  Would you like to run the following command?\n\n  $ dir\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel";
 
 /** `speed`: how much faster the clock of the waits runs, for the ones that go to their end. */
-function setup({ platform = "win32", agent = "codex", keyMs = 1, speed = 1, draft = "", otherPc = false }: { platform?: NodeJS.Platform; agent?: string | null; keyMs?: number; speed?: number; draft?: string; otherPc?: boolean } = {}) {
+function setup({ platform = "win32", agent = "codex", keyMs = 1, speed = 1, draft = "", farFolder }: { platform?: NodeJS.Platform; agent?: string | null; keyMs?: number; speed?: number; draft?: string; farFolder?: string } = {}) {
   const real = Object.getOwnPropertyDescriptor(process, "platform")!;
   Object.defineProperty(process, "platform", { configurable: true, value: platform });
   const clock = performance.now.bind(performance), start = clock();
   spyOn(performance, "now").mockImplementation(() => start + (clock() - start) * speed);
   const codex = new WindowsCodex(keyMs, clock);
   codex.text = draft;
-  const pane = { pane_id: "w:p1", terminal_id: "t", agent, agent_status: agent ? "idle" : "unknown", cwd: "/tmp" };
+  const pane = { pane_id: "w:p1", terminal_id: "t", agent, agent_status: agent ? "idle" : "unknown", cwd: farFolder ?? "/tmp" };
   const reads = { count: 0, fail: false }, writes: string[] = [];
   const hooks: { read?: () => void; pasted?: () => void } = {};
   spyOn(herdr, "paneGet").mockImplementation(async () => pane as Awaited<ReturnType<typeof herdr.paneGet>>);
-  spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "w:p1", shell_pid: 41000, foreground_processes: agent ? [{ pid: 41001, name: agent, argv: [agent] }] : [{ pid: 41000, name: "pwsh", argv: ["pwsh"] }], ...(otherPc ? { other_machine: true } : {}) }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+  spyOn(herdr, "paneProcessInfo").mockImplementation(async () => (farFolder === undefined ? { pane_id: "w:p1", shell_pid: 41000, foreground_processes: agent ? [{ pid: 41001, name: agent, argv: [agent] }] : [{ pid: 41000, name: "pwsh", argv: ["pwsh"] }] }
+    : { pane_id: "w:p1", other_machine: true, shell_pid: null, foreground_processes: [] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+  const far = { front: { pid: 38700, name: "codex.exe" } };
+  spyOn(herdr, "paneFarProcesses").mockImplementation(async () => ({ pane_id: "w:p1", shell_pid: 84780, foreground_processes: [far.front] }) as Awaited<ReturnType<typeof herdr.paneFarProcesses>>);
+  // the server for another machine runs in a process of its own that these name it to
+  const named = farFolder === undefined ? {} : { OVIS_HC_MACHINE: "lab", OVIS_HC_MACHINE_ID: "lab-id" };
+  Object.assign(process.env, named);
   spyOn(herdr, "paneRead").mockImplementation(async () => {
     reads.count++;
     if (reads.fail) throw new herdr.HerdrError("timeout", "herdr pane.read timed out");
@@ -63,7 +69,7 @@ function setup({ platform = "win32", agent = "codex", keyMs = 1, speed = 1, draf
     SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 120,
   });
   const type = (text: string, authorize?: () => void) => submit("w:p1", text, text.replaceAll("\n", "\r"), Date.now(), true, authorize).then(() => "ok", (error: { code?: string }) => error.code);
-  return { codex, reads, writes, hooks, type, [Symbol.dispose]: () => Object.defineProperty(process, "platform", real) };
+  return { codex, far, reads, writes, hooks, type, [Symbol.dispose]: () => { Object.defineProperty(process, "platform", real); for (const name of Object.keys(named)) delete process.env[name]; } };
 }
 
 describe("a line of the terminal's own input line, to Codex on Windows", () => {
@@ -202,11 +208,22 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
     expect(rig.codex.keys).toEqual([]);
   });
 
-  it("goes as before to a Codex on another PC", async () => {
-    using rig = setup({ otherPc: true });
-    expect(await rig.type(SHORT)).toBe("ok");
+  it.each((["linux", "win32"] as const).flatMap((platform) => [[platform, SHORT], [platform, LONG]] as const))("gets its Enter the same way on another Windows PC (from %s, %s)", async (platform, line) => {
+    using rig = setup({ platform, farFolder: "C:\\work", keyMs: 4 });
+    expect(await rig.type(line)).toBe("ok");
+    expect(rig.codex.sent).toEqual([line]);
     expect(rig.codex.keys).toEqual(["Enter"]);
-    expect(rig.reads.count).toBe(0);
+  });
+
+  it.each(["linux", "win32"] as const)("goes as before to a PC that is no Windows, and to the shell a Codex left behind (from %s)", async (platform) => {
+    for (const [farFolder, front] of [["/home/p/work", { pid: 38700, name: "codex" }], ["C:\\work", { pid: 84780, name: "powershell.exe" }]] as const) {
+      using rig = setup({ platform, farFolder });
+      rig.far.front = front;
+      expect(await rig.type(SHORT)).toBe("ok");
+      expect(rig.codex.keys).toEqual(["Enter"]);
+      expect(rig.reads.count).toBe(0);
+      mock.restore();
+    }
   });
 
   it.each([SHORT, "1. Yes, proceed", "2. No"])("gets no Enter when a card comes up over the box after it (%s)", async (line) => {

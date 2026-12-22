@@ -151,10 +151,14 @@ describe("the waits around its Enter", () => {
   });
 });
 
+/** What herdr-core 0.1.23 names in front of a terminal on another Windows PC (recorded 2026-12-22): Codex, and its shell once Codex is gone. */
+const FAR_CODEX = { pid: 38700, name: "codex.exe", argv: ["C:\\Users\\p\\cx\\bin\\codex.exe"] };
+const FAR_SHELL = { pid: 84780, name: "powershell.exe", argv: ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoExit", "-Command", "$global:__hc_prompt = $function:prompt"] };
+
 describe("a message to Codex on Windows", () => {
   const LONG = "one message of some length ".repeat(8).trim();
   /** `speed`: how much faster the clock of the waits runs, for the ones that go to their end. */
-  function setup({ platform = "win32", status = "idle", keyMs = 1, speed = 1, submitDelayMs = 120, otherPc = false }: { platform?: NodeJS.Platform; status?: "idle" | "working"; keyMs?: number; speed?: number; submitDelayMs?: number; otherPc?: boolean } = {}) {
+  function setup({ platform = "win32", status = "idle", keyMs = 1, speed = 1, submitDelayMs = 120, farFolder }: { platform?: NodeJS.Platform; status?: "idle" | "working"; keyMs?: number; speed?: number; submitDelayMs?: number; farFolder?: string } = {}) {
     const real = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { configurable: true, value: platform });
     const clock = performance.now.bind(performance), start = clock();
@@ -163,7 +167,13 @@ describe("a message to Codex on Windows", () => {
     const reads = { limited: 0, fail: false }, typed = Promise.withResolvers<void>();
     const hooks: { read?: () => void } = {};
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
-    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }], ...(otherPc ? { other_machine: true } : {}) }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => (farFolder === undefined ? { pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }] }
+      : { pane_id: "p", other_machine: true, shell_pid: null, foreground_processes: [] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    const far = { front: FAR_CODEX as { pid: number; name: string; argv: string[] } | undefined, asked: 0 };
+    spyOn(herdr, "paneFarProcesses").mockImplementation(async () => {
+      far.asked++;
+      return { pane_id: "p", shell_pid: 84780, foreground_processes: far.front ? [far.front] : [] } as Awaited<ReturnType<typeof herdr.paneFarProcesses>>;
+    });
     spyOn(herdr, "paneRead").mockImplementation(async (options) => {
       if (options.timeoutMs !== undefined) {
         reads.limited++;
@@ -186,7 +196,7 @@ describe("a message to Codex on Windows", () => {
       await mayWrite(guard, confirm);
       for (const key of keys) codex.key(key);
     });
-    const pane = { pane_id: "p", terminal_id: "p", agent: "codex", agent_status: status };
+    const pane = { pane_id: "p", terminal_id: "p", agent: "codex", agent_status: status, ...(farFolder === undefined ? {} : { cwd: farFolder }) };
     const frames: { type: string; id?: number }[] = [];
     const facts = attachedFacts();
     /** what went the way every other agent's immediate message goes */
@@ -200,7 +210,7 @@ describe("a message to Codex on Windows", () => {
     };
     /** the page shows another pane from here on */
     const leavePane = () => { facts.attached = false; queue.delivery.holdPending(queue.owner, "p"); };
-    return { codex, reads, hooks, prompted, leavePane, send, pasted: typed.promise, connect: queue.connect, disconnect: queue.disconnect, [Symbol.dispose]: () => Object.defineProperty(process, "platform", real) };
+    return { codex, far, reads, hooks, prompted, leavePane, send, pasted: typed.promise, connect: queue.connect, disconnect: queue.disconnect, [Symbol.dispose]: () => Object.defineProperty(process, "platform", real) };
   }
 
   it.each(["queue", "immediate"] as const)("gets its Enter once the box shows all of it, however long that takes (%s)", async (delivery) => {
@@ -303,12 +313,60 @@ describe("a message to Codex on Windows", () => {
     expect(rig.reads.limited).toBe(0);
   });
 
-  it.each(["immediate", "queue"] as const)("on another PC goes the way it always did: this PC's system says nothing about that one (%s)", async (delivery) => {
-    using rig = setup({ otherPc: true, submitDelayMs: 0 });
-    expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true });
-    expect(rig.prompted).toEqual(delivery === "immediate" ? [LONG] : []);
-    expect(rig.codex.keys).toEqual(delivery === "immediate" ? [] : ["Enter"]);
-    expect(rig.reads.limited).toBe(0);
+  describe("on another PC, reached through this one's herdr-core", () => {
+    const hosts = (["linux", "win32"] as const).flatMap((platform) => ways.map((delivery) => [platform, delivery] as const));
+
+    it.each(hosts)("gets its Enter once the box shows all of it, where that PC is Windows (from %s, %s)", async (platform, delivery) => {
+      using rig = setup({ platform, farFolder: "C:\\work", keyMs: 2 });
+      expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true });
+      expect(rig.codex.sent).toEqual([LONG]);
+      expect(rig.codex.keys).toEqual(["Enter"]);
+      expect(rig.prompted).toEqual([]);
+    });
+
+    it.each(hosts)("is refused behind a draft, and where the box is covered (from %s, %s)", async (platform, delivery) => {
+      for (const [state, code] of [[{ text: "a draft" }, "input_draft"], [{ over: "  Select a model\n\n› 1. one\n  2. two\n\n  press enter to select" }, "agent_blocked"]] as const) {
+        using rig = setup({ platform, farFolder: "C:\\work", speed: 8 });
+        Object.assign(rig.codex, state);
+        expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false, code });
+        expect([rig.codex.keys, rig.codex.sent, rig.prompted]).toEqual([[], [], []]);
+        mock.restore();
+      }
+    });
+
+    // recorded: Codex was killed there. hc still calls it idle, and its box stands around the shell's prompt
+    const LEFT = "› Ask Codex to do anything\nPS C:\\work>\n  stub default · C:\\work\n  ← for agents · ? for shortcuts";
+    it.each(hosts)("is not typed into the shell a Codex left behind (from %s, %s)", async (platform, delivery) => {
+      for (const over of [LEFT, LEFT.replace("PS C:\\work>\n", "\n"), null]) for (const front of [FAR_SHELL, undefined]) {
+        using rig = setup({ platform, farFolder: "C:\\work", speed: 8 });
+        rig.codex.over = over;
+        rig.far.front = front;
+        expect(await rig.send("del a.txt\ndel b.txt", delivery)).toMatchObject({ ok: false, code: "agent_not_ready" });
+        expect([rig.codex.text, rig.codex.keys, rig.prompted]).toEqual(["", [], []]);
+        mock.restore();
+      }
+    });
+
+    it.each(hosts)("gets no Enter once another program is in front there, a second Codex too (from %s, %s)", async (platform, delivery) => {
+      for (const front of [FAR_SHELL, { ...FAR_CODEX, pid: 40100 }]) {
+        using rig = setup({ platform, farFolder: "C:\\work", speed: 8 });
+        rig.hooks.read = () => { if (rig.codex.text === LONG) rig.far.front = front; };
+        expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false });
+        expect([rig.codex.keys, rig.codex.sent]).toEqual([[], []]);
+        mock.restore();
+      }
+    });
+
+    it.each(hosts)("goes the way it always did where that PC is no Windows, or its folder does not say (from %s, %s)", async (platform, delivery) => {
+      for (const farFolder of ["/home/p/work", ""]) {
+        using rig = setup({ platform, farFolder, submitDelayMs: 0 });
+        expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true });
+        expect(rig.prompted).toEqual(delivery === "immediate" ? [LONG] : []);
+        expect(rig.codex.keys).toEqual(delivery === "immediate" ? [] : ["Enter"]);
+        expect([rig.reads.limited, rig.far.asked]).toEqual([0, 0]);
+        mock.restore();
+      }
+    });
   });
 
   it("sent at once, still goes when its page shows another pane meanwhile; a queued one gets no Enter then", async () => {

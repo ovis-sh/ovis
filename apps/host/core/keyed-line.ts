@@ -1,10 +1,12 @@
 import { PASTED_NOT_SENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { paneContext, typingRoots } from "../agents/common/pane-context.ts";
 import { boxOnScreen } from "../dialogs/own-box.ts";
+import { hcMachine } from "../herdr-core/runtime.ts";
 import { HerdrError, paneRead } from "../herdr/client.ts";
 import { parseInteractivePrompt } from "../panes/prompt-read.ts";
 import { paneProcessRoots } from "../panes/transcript-paths.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
+import { farPidOf, withFarProgram } from "./far-program.ts";
 import { hostTakesKeys, KeyedPaste, takesKeys } from "./keyed-paste.ts";
 import { queueBoxAdds, queueBoxCut, queueBoxEnds, queueBoxKeeps } from "./native-queue.ts";
 
@@ -26,10 +28,12 @@ const unsent = (): HerdrError => new HerdrError("pasted_not_sent", PASTED_NOT_SE
  * screen: a question or a list there takes the line.
  */
 export async function keyedLine(paneId: string, line: string, authorize: () => void) {
-  if (!hostTakesKeys() || !line.trim()) return undefined;
+  // every pane of a server for another machine is there, on a PC of any system
+  if ((!hostTakesKeys() && hcMachine() === null) || !line.trim()) return undefined;
   const roots = await paneProcessRoots(paneId, null);
-  const agent = await paneContext(paneId, typingRoots(roots)).then((pane) => pane.agent, () => null);
-  if (agent === null || !takesKeys(agent, roots.processes)) return undefined;
+  const { agent, cwd } = await paneContext(paneId, typingRoots(roots)).catch(() => ({ agent: null, cwd: null }));
+  const processes = await withFarProgram(paneId, agent, cwd, roots.processes);
+  if (agent === null || !takesKeys(agent, processes) || farPidOf(processes?.far, agent) === null) return undefined;
   const read = () => paneRead({ paneId, source: "detection", format: "text", timeoutMs: BOX_READ_MS }).then(({ text }) => text, () => null);
   const box = boxOnScreen(agent), first = await read();
   if (!box || first === null) return undefined;
