@@ -96,7 +96,7 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
         if (pcHere) void refreshConnectedPcs();
         if (onSignedOut) onSignedOut(); else await read();
       } else {
-        const outcome = await blockInAccount(row, { signInAgain: signInToRemove, signal: controller.signal, blocked: setLink }).finally(() => setLink(null));
+        const outcome = await blockInAccount(account, row, { signInAgain: signInToRemove, signal: controller.signal, blocked: setLink }).finally(() => setLink(null));
         // the list went meanwhile: the account's removal stands, and nothing more is started for it
         if (outcome === "cancelled" || controller.signal.aborted) return;
         if (outcome === "left") { setAsked(null); return; }
