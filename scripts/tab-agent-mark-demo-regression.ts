@@ -24,9 +24,10 @@ async function check(demo: DemoBrowserSession, testCase: (typeof CASES)[number])
     height: 900,
     contextOptions: { hasTouch: testCase.touch },
     settings: { language: "en", alertsOn: false },
+    waitForLive: true,
+    waitForLiveState: "attached",
     checkErrors: true,
   }, async ({ page }) => {
-    await page.locator(".conn-live").waitFor({ state: "attached" });
     await page.locator(".header-tabs .tab-strip-agent .agent-mark svg").first().waitFor();
     if (testCase.shell) await page.locator(".header-tabs .tab-strip-agent.is-shell svg").first().waitFor();
     await appFaces(page);

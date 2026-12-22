@@ -115,9 +115,10 @@ async function check(demo: DemoBrowserSession, width: number, testCase: (typeof 
     ...(phone ? { contextOptions: { deviceScaleFactor: 3 } } : {}),
     settings: { language: "en", alertsOn: false, ...testCase.settings },
     storage: { [`ovis:view:${PANE}`]: "chat" },
+    waitForLive: true,
+    waitForLiveState: "attached",
     checkErrors: true,
   }, async ({ page }) => {
-    await page.locator(".conn-live").waitFor({ state: "attached" });
     const scope = page.locator(`[data-layout-pane=${JSON.stringify(PANE)}].is-current`);
     await scope.locator(".terminal-stack.is-chat").waitFor();
     await scope.getByText("a hundred", { exact: true }).waitFor();

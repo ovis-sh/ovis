@@ -141,9 +141,10 @@ await withDemoBrowser({ tempPrefix: "herdr-prompt-card-timing-", prefix: "/app/"
     height: 800,
     settings: { language: "en", defaultView: "chat" },
     storage: { "ovis:pane-lifetime:local": "demo-local" },
+    waitForLive: true,
+    waitForLiveState: "attached",
     checkErrors: true,
   }, async ({ page }) => {
-    await page.locator(".conn-live").waitFor({ state: "attached" });
     await page.locator(".prompt-card").waitFor();
 
     await page.locator(".view-switch button", { hasText: "Terminal" }).click();

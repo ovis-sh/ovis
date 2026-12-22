@@ -55,9 +55,10 @@ async function check(demo: DemoBrowserSession, width: number, theme: "dark" | "l
     settings: { language: "en", alertsOn: false, theme, palette: "codex", darkTheme: "codex", lightTheme: "codex" },
     storage: { [`ovis:view:${PANE}`]: "chat" },
     beforeGoto: async (_page, context) => { await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: demo.origin }); },
+    waitForLive: true,
+    waitForLiveState: "attached",
     checkErrors: true,
   }, async ({ page }) => {
-    await page.locator(".conn-live").waitFor({ state: "attached" });
     const scope = page.locator(`[data-layout-pane=${JSON.stringify(PANE)}].is-current`);
     await scope.locator(".terminal-stack.is-chat").waitFor();
     await scope.getByText("Done.", { exact: true }).waitFor();

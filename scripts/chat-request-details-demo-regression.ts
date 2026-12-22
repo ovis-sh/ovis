@@ -60,9 +60,10 @@ async function check(demo: DemoBrowserSession, width: number, theme: "light" | "
       [`ovis:view:${PANE}`]: "chat",
       ...(storedOff ? { "ovis:chat-request-details": "false" } : {}),
     },
+    waitForLive: true,
+    waitForLiveState: "attached",
     checkErrors: true,
   }, async ({ page }) => {
-    await page.locator(".conn-live").waitFor({ state: "attached" });
     const scope = page.locator(`[data-layout-pane=${JSON.stringify(PANE)}].is-current`);
     await scope.locator(".terminal-stack.is-chat").waitFor();
     await scope.getByText("the fix awaits the payment event", { exact: false }).waitFor();

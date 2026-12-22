@@ -93,9 +93,10 @@ async function check(demo: DemoBrowserSession, width: number, theme: "dark" | "l
         };
       });
     },
+    waitForLive: true,
+    waitForLiveState: "attached",
     checkErrors: true,
   }, async ({ page }) => {
-    await page.locator(".conn-live").waitFor({ state: "attached" });
     const scope = page.locator(`[data-layout-pane=${JSON.stringify(PANE)}].is-current`);
     await scope.locator(".terminal-stack.is-chat").waitFor();
     await scope.getByText("Filler row 59.", { exact: false }).waitFor();

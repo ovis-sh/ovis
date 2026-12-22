@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
+import { waitForFirstLoad } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { appFaces } from "./app-faces.ts";
 import { installClock } from "./app-context.ts";
@@ -134,7 +135,7 @@ await withDemoBrowser({ tempPrefix: "herdr-mirror-scroll-demo-", afterTransport:
           throw error;
         }
       };
-      await waitForStep("connection live", () => page.locator(".conn-live").waitFor());
+      await waitForStep("connection live", () => waitForFirstLoad(page));
       await waitForStep("app fonts loaded", () => appFaces(page));
       await waitForStep("initial scroll metrics read", () => page.waitForFunction(() => (window as FixtureWindow).mirrorFixture.reads > 0));
       await waitForStep("fixed grid adopted", () => page.locator(".pane-frame.is-current .pane-terminal[data-adopted-grid]").waitFor());

@@ -51,9 +51,10 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         contextOptions: { colorScheme: scheme },
         settings: { language: "en", theme: "system" },
         preserveSettings: true,
+        waitForLive: true,
+        waitForLiveState: "attached",
         checkErrors: true,
       }, async ({ page }) => {
-        await page.locator(".conn-live").waitFor({ state: "attached" });
         const other: Scheme = scheme === "dark" ? "light" : "dark";
         const dialog = page.locator(".settings-dialog");
         const picker = dialog.locator('input[type="file"]');

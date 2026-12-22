@@ -71,6 +71,8 @@ await withDemoBrowser({ tempPrefix: "ovis-sidebar-split-", prefix: "/" }, async 
         // hold the turn, or a slow run's Enter after the reload restores a default other than the one measured at the start.
         await context.addInitScript(() => Reflect.set(window, "__ovisDemoHoldTurn", true));
       },
+      waitForLive: true,
+      waitForLiveState: "attached",
     }, async ({ context, page, errors }) => {
       const open = async () => {
         await page.locator(".conn-live").waitFor({ state: "attached" });

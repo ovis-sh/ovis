@@ -61,9 +61,10 @@ await withDemoBrowser({ tempPrefix: "ovis-idle-secret-", prefix: "/", afterTrans
         });
         await page.clock.install();
       },
+      waitForLive: true,
+      waitForLiveState: "attached",
       checkErrors: true,
     }, async ({ page }) => {
-      await page.locator(".conn-live").waitFor({ state: "attached" });
       await page.locator(shownRows(".pane-frame.is-current")).waitFor();
       await page.waitForFunction((pane) => window.idleQa.sent.some((frame) => frame.type === "attach" && frame.pane_id === pane), PANE);
       const sentOf = (type: string): Promise<number> => page.evaluate((kind) => window.idleQa.sent.filter((frame) => frame.type === kind).length, type);

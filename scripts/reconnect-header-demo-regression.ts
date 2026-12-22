@@ -124,9 +124,10 @@ await withDemoBrowser({ tempPrefix: "ovis-reconnect-header-demo-" }, async ({ op
       settings: { language: "en", darkTheme: "codex", defaultView: "chat", alertsOn: false },
       timeoutMs: 15000,
       beforeGoto: async (_page, context) => { await context.addInitScript(`window.lineFacts = ${measureLine.toString()};`); },
+      waitForLive: true,
+      waitForLiveState: "attached",
       checkErrors: true,
     }, async ({ page }) => {
-      await page.locator(".conn-live").waitFor({ state: "attached" });
       if (tablet) return tabletChip(page, width);
       if (!phone) return desktopStatusBar(page, width);
       await page.locator(".context-title-text").waitFor();
