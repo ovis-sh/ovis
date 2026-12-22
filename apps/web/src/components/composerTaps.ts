@@ -129,30 +129,20 @@ export function useCommitWait({ connected, drops, send, sendRef, connectedRef, t
   return { commitWait, sendTapped, sendCommitted };
 }
 
-/** What a Send that waited brings along, as the browser's lock can let it run a moment after it was let go. */
-export interface WaitedSend {
-  /** whether the pane still shows what it is for */
-  still: () => boolean;
-  /** the message turned out not to go, without a reason to show */
-  refused: () => void;
-}
-
 export interface UploadWaitInput {
   wait: UploadWait;
   view: UploadWaitView;
   connected: boolean;
   attachments: readonly Attachment[];
   note: ComposerNote | null;
-  sendRef: RefObject<(clearDraft?: string, sendAnyway?: boolean, now?: boolean, hold?: boolean, waited?: WaitedSend) => boolean>;
+  sendRef: RefObject<(clearDraft?: string, sendAnyway?: boolean, now?: boolean, hold?: boolean, turnedAway?: () => void) => boolean>;
   setNote: Dispatch<SetStateAction<ComposerNote | null>>;
 }
 
 /** Send pressed while files upload (lib/uploadWait.ts): sends the message once they are in, or says that it did not go. Answers whether one waits. */
 export function useUploadWait({ wait, view, connected, attachments, note, sendRef, setNote }: UploadWaitInput): boolean {
   const t = useT();
-  const { draftKey, agent, conversation } = view;
-  const shown = useRef(view);
-  shown.current = view;
+  const { draftKey, conversation } = view;
   // every render: anything the press goes by can end the wait
   useEffect(() => {
     const step = wait.next(view, connected, attachments);
@@ -160,9 +150,8 @@ export function useUploadWait({ wait, view, connected, attachments, note, sendRe
     else if (step.is === "changed") setNote(t("Not sent. Send it again."));
     else if (step.is === "send") {
       // a note from before this send says nothing of it; one the send itself set does
-      const refused = (): void => setNote((current) => current === null || current === note ? t("Not sent. Send it again.") : current);
-      const still = (): boolean => shown.current.agent === agent && shown.current.conversation === conversation;
-      if (!sendRef.current(undefined, false, step.now, step.hold, { still, refused })) refused();
+      const turnedAway = (): void => setNote((current) => current === null || current === note ? t("Not sent. Send it again.") : current);
+      if (!sendRef.current(undefined, false, step.now, step.hold, turnedAway)) turnedAway();
     }
   });
   // as the box comes and goes, whatever changes in between

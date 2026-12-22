@@ -30,7 +30,7 @@ import { ComposerNoteLine } from "./ComposerNoteLine.tsx";
 import { ComposerStatusRow, useComposerUsage } from "./ComposerStatus.tsx";
 import { useComposerFit } from "./useComposerFit.ts";
 import { fieldOffset, useComposerAttachments } from "./useComposerAttachments.ts";
-import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend, useUploadWait, type WaitedSend } from "./composerTaps.ts";
+import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend, useUploadWait } from "./composerTaps.ts";
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { useWindowPaused } from "../lib/headerConnection.ts";
@@ -267,6 +267,9 @@ export function Composer({
   const lastTarget = useRef(codexTarget);
   if (lastTarget.current !== codexTarget) { drops.current++; lastTarget.current = codexTarget; }
   if (wasConnected.current !== connected) { if (!connected) drops.current++; wasConnected.current = connected; }
+  // A Send that waited for its files is for the agent and conversation it was let go in, though the browser's lock lets it run later.
+  const letGo = useRef<{ agent: string | null; conversation: string | null } | null>(null);
+  if (letGo.current !== null && (letGo.current.agent !== agent || letGo.current.conversation !== conversation)) { drops.current++; letGo.current = null; }
   // the box's own writes: its upload places (below) move with them, so they are no replacement
   const setText = useCallback((value: string | ((previous: string) => string), how?: BoxEdit) => composerDrafts.set(draftKey, (previous) => {
     // a field's text has the field's LF lines, and so has its edit: its labels are followed in them
@@ -681,8 +684,8 @@ export function Composer({
   const loneCommand = /^\/\S*$/u.test(text);
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
    * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter;
-   * `waited`: of the one a finished upload lets go. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, waited?: WaitedSend): boolean => {
+   * `turnedAway`: of the one a finished upload lets go, told when it does not go after all without a reason to show. */
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, turnedAway?: () => void): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !connected || roomless || sending) return false;
     if (origin !== undefined && origin !== thread) {
@@ -741,7 +744,6 @@ export function Composer({
     let sendId: number | undefined;
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
-      if (result === false) waited?.refused();
       if (result === true) {
         try {
           usageCounters.paneUse("chat_send", machineId);
@@ -752,6 +754,7 @@ export function Composer({
       // the places as they are now: the acknowledgement below is this box's own edit, and moves them
       if (result === true && mounted.current) syncPlaces(textRef.current);
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
+      if (result === false) turnedAway?.();
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
@@ -796,7 +799,7 @@ export function Composer({
     const ended = (): void => { composerDrafts.end(draftKey, sendId); replyComments.release(sentComments); };
     const pressedOn = drops.current;
     const claim = (): boolean => {
-      if (!mounted.current || !connectedRef.current || drops.current !== pressedOn || draftKeyRef.current !== draftKey || waited?.still() === false) return false;
+      if (!mounted.current || !connectedRef.current || drops.current !== pressedOn || draftKeyRef.current !== draftKey) return false;
       const waiting = new Set(replyComments.read(commentsKey).map((item) => item.id));
       if (!sentComments.every((item) => waiting.has(item.id)) || !composerDrafts.claim(draftKey, draft)) return false;
       sendId = composerDrafts.sendOf(draftKey);
@@ -820,14 +823,14 @@ export function Composer({
     const release = (): void => {
       if (!openClaims.current.delete(release)) return;
       onClaim?.(-1);
+      if (letGo.current === from) letGo.current = null;
+      if (sendId === undefined) turnedAway?.();
     };
     openClaims.current.add(release);
+    const from = { agent, conversation };
+    if (turnedAway !== undefined) letGo.current = from;
     return underSendLock(draftKey, () => {
-      try {
-        const went = claim();
-        if (!went) waited?.refused();
-        return went;
-      } finally { release(); }
+      try { return claim(); } finally { release(); }
     });
   }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
