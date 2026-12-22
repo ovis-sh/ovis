@@ -55,6 +55,8 @@ export class AccountList<T> {
   /** the last call answered */
   private served = 0;
   private last: { readonly at: number; readonly read: Promise<AccountRead<T> | null> } | null = null;
+  /** changes of the stored sign-in heard of: a read of it begun before the last one may say what was stored before */
+  private changes = 0;
   private readonly watchers = new Set<() => void>();
   private deafen: (() => void) | null = null;
 
@@ -76,7 +78,7 @@ export class AccountList<T> {
     };
   };
 
-  /** Reads the list again, and answers what is shown once a read that began after this call ended. Never rejects. */
+  /** Reads the list again, and answers what is shown once a read that began after this call ended: that list, or the one of a sign-in stored since, which may still be on its way. Never rejects. */
   read(): Promise<AccountRead<T> | null> {
     const read = this.answer(++this.calls);
     this.last = { at: this.host.now(), read };
@@ -90,10 +92,12 @@ export class AccountList<T> {
 
   private async answer(call: number): Promise<AccountRead<T> | null> {
     while (this.watchers.size > 0) {
+      const { changes } = this;
       let session: AccountSession | undefined;
       try { session = await this.host.signIn(); }
       catch (error) { this.show(this.kept(error)); break; }
       if (this.watchers.size === 0 || this.served >= call) break;
+      if (changes !== this.changes) continue;
       if (session === undefined) { this.signedOut(); break; }
       const under = this.out;
       const out = under !== null && this.host.same(under.session, session) && (!under.slow || under.serves >= call) ? under : this.start(session);
@@ -105,8 +109,10 @@ export class AccountList<T> {
 
   /** The stored sign-in may have changed: the list of one that is stored no more goes now, and the one stored since has its own read. */
   private async heard(): Promise<void> {
+    const change = ++this.changes;
     let session: AccountSession | undefined;
     try { session = await this.host.signIn(); } catch { return; }
+    if (change !== this.changes) return;
     const of = this.out?.session ?? this.shown?.session;
     // nothing was read yet: nothing asked for it
     if (this.out === null && this.shown === null) return;

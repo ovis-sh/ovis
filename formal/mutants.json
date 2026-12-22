@@ -226,6 +226,20 @@
       "before": "    if (session === undefined) this.signedOut();\n    else if (of",
       "after": "    if (session === undefined) return;\n    else if (of",
       "breaks": "anotherAccountsListIsGone"
+    },
+    {
+      "name": "an-overtaken-change-of-sign-in-counts",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    if (change !== this.changes) return;\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-call-that-a-change-overtook-counts",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "      if (changes !== this.changes) continue;\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
     }
   ]
 }

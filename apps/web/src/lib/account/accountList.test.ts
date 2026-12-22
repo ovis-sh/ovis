@@ -11,11 +11,17 @@ const session = (account: string, sign_in_id = account): AccountSession => ({ se
 /** A list some place shows, whose reads the test answers one by one; `timers` run when the test says. */
 function made() {
   const asks: { account: string; answer: (value: string) => void; fail: () => void }[] = [];
-  const state: { stored: AccountSession | undefined; storeFails: boolean; now: number } = { stored: session("mine"), storeFails: false, now: 0 };
+  const state: { stored: AccountSession | undefined; storeFails: boolean; now: number; /** while set, reads of the stored sign-in wait here for the test */ held: (() => void)[] | null } =
+    { stored: session("mine"), storeFails: false, now: 0, held: null };
   const timers = new Set<() => void>();
   const ears = new Set<() => void>();
   const list = new AccountList<string>(({ account }) => new Promise((resolve, reject) => { asks.push({ account, answer: resolve, fail: () => reject(new Error("503")) }); }), {
-    signIn: async () => { if (state.storeFails) throw new Error("no storage"); return state.stored; },
+    signIn: async () => {
+      if (state.storeFails) throw new Error("no storage");
+      const { stored, held } = state;
+      if (held !== null) await new Promise<void>((resolve) => { held.push(resolve); });
+      return stored;
+    },
     same: sameSignIn, now: () => state.now,
     hear: (heard) => { ears.add(heard); return () => { ears.delete(heard); }; },
     later: (run) => { timers.add(run); return () => { timers.delete(run); }; },
@@ -120,6 +126,21 @@ it("drops another account's list as soon as that sign-in is heard of, and reads 
   on.signs(undefined);
   await until(() => on.list.get() === SIGNED_OUT, "the sign-out");
   expect(on.asks).toHaveLength(2);
+});
+
+it.each(["a sign-out heard", "a call made while signed out"])("keeps the sign-in stored since when the older read of %s answers last", async (older) => {
+  const on = made();
+  await reads(on, 1, (ask) => ask.answer("mine"));
+  const held: (() => void)[] = on.state.held = [];
+  if (older === "a sign-out heard") on.signs(undefined);
+  else { on.state.stored = undefined; void on.list.read(); }
+  on.signs(session("other"));
+  on.state.held = null;
+  held[1]!();
+  const theirs = await request(on, 2);
+  held[0]!();
+  theirs.answer("theirs");
+  await until(() => on.list.get()?.value === "theirs", "the other account's list");
 });
 
 it("lets a later call past a read that outlasted its hold, whose answer then goes unseen", async () => {
