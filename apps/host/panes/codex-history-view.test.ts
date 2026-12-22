@@ -243,6 +243,8 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       expect(await display()).toBeNull();
       await daemon("state");
       expect(await display()).toMatchObject({ screen: true, turns: [{ role: "user" }, { role: "assistant" }] });
+      read.mockResolvedValueOnce({ text: footer(main.slice(0, 24) + "…"), truncated: false } as never);
+      expect(await display(), "a cut ID also needs the daemon's control socket").toBeNull();
       expect(await codexDisplayProcess(pane, home)).toBeNull();
       expect(await codexDisplayProcess(pane, home, { threadId: side, hint: null })).toBeNull();
       expect((await readCodexHistoryView("t1", main, {}, home))?.turns).toHaveLength(2);
@@ -408,6 +410,19 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       expect(await display({ ...pane, terminal_title: "Someone else | Codex" })).toBeNull();
       expect(await display({ ...pane, foreground_cwd: "/other" })).toBeNull();
       db.exec("ROLLBACK");
+      const whole = recorded("codex-status-cut-id-0.179.0", { [recordedMain]: main });
+      // the recorded turn is not in this suite's transcript, so only the rows from the editor on fit it
+      const cut = whole.slice(whole.indexOf("› Ask Codex"));
+      read.mockResolvedValue({ text: whole, truncated: false } as never);
+      expect(await display(), "a finished turn the transcript does not have").toBeNull();
+      read.mockResolvedValue({ text: cut, truncated: false } as never);
+      expect((await display())?.turns).toHaveLength(2);
+      expect(await display({ ...pane, terminal_title: "Someone else | Codex" })).toBeNull();
+      expect(await display({ ...pane, terminal_title: `Fix bug | ${side}` })).toBeNull();
+      expect(await display({ ...pane, foreground_cwd: "/other" })).toBeNull();
+      read.mockResolvedValue({ text: cut.replace(main.slice(0, 24), side.slice(0, 24)), truncated: false } as never);
+      expect(await display(), "the start of a thread with another name").toBeNull();
+      read.mockResolvedValue(screen);
       const working = { ...pane, terminal_title: "⠧ Fix bug | Codex" };
       expect((await display(working))?.history_id).toBe(before!.history_id);
       expect(await display({ ...working, agent_status: "idle" })).toBeNull();
@@ -724,6 +739,87 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     expect(await display.of(single.replace("a8a4-…", "").replace(main.slice(0, 24) + "…", main)), "a whole ID needs no such proof").toBe(file(main));
     holders.mockResolvedValue(new Map([...held, [side, { ...held.get(side)!, pid: child.pid + 1 }]]));
     expect(await display.of(cutSplit()), "another process holds the side chat").toBeNull();
+  });
+
+  it.skipIf(process.platform !== "linux")("takes a cut thread ID from this home's verified daemon only", async () => {
+    mkdirSync(join(home, "app-server-control"));
+    const socket = join(home, "app-server-control", "app-server-control.sock");
+    const tui = Bun.spawn(["python3", "-c", "print('ready', flush=True); input()"], { env: { ...process.env, CODEX_HOME: home }, stdin: "pipe", stdout: "pipe" });
+    try {
+      expect((await tui.stdout.getReader().read()).done).toBe(false);
+      foreground = tui.pid;
+      using display = await displayOf();
+      const single = recorded("codex-status-cut-id-0.179.0", { [recordedMain]: main });
+      const cut = main.slice(0, 24) + "…";
+      const whole = single.replace(cut, main);
+      expect(await display.of(whole), "a whole ID needs no daemon").toBe(file(main));
+      expect(await display.of(single), "a holder without the control socket").toBeNull();
+      const peer = Bun.listen({ unix: socket, socket: { data() {} } });
+      expect(await display.of(single), "a holder beside another process's control socket").toBeNull();
+      peer.stop(true);
+
+      await daemon("listen");
+      expect(await display.of(single)).toBe(file(main));
+      expect(await display.of(cutSplit())).toBe(file(side));
+      expect(await display.of(single.replace(cut, main.slice(0, 18) + "…"))).toBe(file(main));
+      expect(await display.of(single.replace(cut, main.slice(0, 17) + "…")), "17 characters").toBeNull();
+      expect(await display.of(single.replace(cut, unavailable.slice(0, 24) + "…")), "a thread it does not hold").toBeNull();
+
+      const twin = main.slice(0, 24) + "000000000000";
+      const add = db.query("INSERT INTO threads VALUES (?, ?, ?, 'user', NULL, ?)");
+      for (const [source, archived] of [["vscode", 0], ["exec", 0], ["cli", 1]] as const) {
+        add.run(twin.toUpperCase(), file(twin), source, archived);
+        expect(await display.of(single), `another stored thread starts with it: ${source} ${archived}`).toBeNull();
+        expect(await display.of(whole)).toBe(file(main));
+        db.query("DELETE FROM threads WHERE id = ?").run(twin.toUpperCase());
+      }
+      writeFileSync(file(twin), lines(twin, ["not in the store's table"]));
+      expect(await display.of(single), "a second transcript starts with it").toBeNull();
+      rmSync(file(twin));
+      const sideTwin = side.slice(0, 24) + "000000000000";
+      add.run(sideTwin, file(sideTwin), "vscode", 0);
+      expect(await display.of(cutSplit()), "another stored thread starts with the side chat's").toBeNull();
+      db.query("DELETE FROM threads WHERE id = ?").run(sideTwin);
+
+      const held = (await locks.heldThreadIds(home, tui.pid))!;
+      const holders = spyOn(locks, "heldThreadIds").mockResolvedValue(new Map([...held, [twin, held.get(main)!]]));
+      try {
+        expect(await display.of(single), "it holds two that start with it").toBeNull();
+        holders.mockResolvedValue(new Map([...held, [main, { ...held.get(main)!, pid: process.pid }]]));
+        expect(await display.of(single), "a holder that is not the daemon").toBeNull();
+        holders.mockResolvedValue(new Map([...held, [main, { ...held.get(main)!, unverified: true as const }]]));
+        expect(await display.of(single), "a holder it cannot read").toBeNull();
+      } finally { holders.mockRestore(); }
+
+      const argv = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ foreground_processes: [{ pid: tui.pid, argv: ["codex", "--remote", "unix://" + socket] }] } as never);
+      try { expect(await display.of(single), "a remote server").toBeNull(); }
+      finally { argv.mockImplementation(async () => ({ foreground_processes: [{ pid: foreground, argv: ["codex", "--yolo"] }] } as never)); }
+      expect(await codexDisplayRollout((await herdr.sessionSnapshot()).panes[0]!, null, join(home, "other")), "another home").toBeNull();
+
+      expect(await display.of(single)).toBe(file(main));
+      const lock = join(home, "thread-writer-locks", main + ".lock");
+      fs.renameSync(lock, lock + ".old");
+      writeFileSync(lock, "");
+      expect(await display.of(single), "a stale lock").toBeNull();
+      rmSync(lock);
+      fs.renameSync(lock + ".old", lock);
+      expect(await display.of(single)).toBe(file(main));
+
+      const page = async (screens: (() => Promise<string>)[]) => {
+        const read = spyOn(herdr, "paneRead");
+        for (const screen of screens) read.mockImplementationOnce(async () => ({ text: await screen(), truncated: false }) as never);
+        return codexDisplayPage((await herdr.sessionSnapshot()).panes[0]!, {}, home, herdr.herdrSocketPath());
+      };
+      const status = single.slice(single.indexOf("› Ask Codex"));
+      expect((await page([async () => status, async () => status]))?.turns).toHaveLength(2);
+      expect(await page([async () => status, async () => { await daemon("listen"); return status; }]), "the daemon's socket changed meanwhile").toBeNull();
+      await daemon("close");
+      expect(await display.of(single), "a socket nobody listens on").toBeNull();
+      expect(await display.of(whole)).toBe(file(main));
+    } finally {
+      tui.kill();
+      await tui.exited;
+    }
   });
 
   it("refuses a cut thread ID that is too short, not at the end, or may be a name or folder", async () => {
