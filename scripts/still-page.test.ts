@@ -103,27 +103,37 @@ async function lookDuring(body: string, stacks: boolean, limits: LookLimits): Pr
 }
 
 /**
- * The most any renderer wanted the CPU, as a share of the look: what it used and, where the system tells it (Linux), what
- * it waited for one. A loop wants it all along whatever else runs; on a busy machine it may get a hundredth of that.
+ * Whether a renderer wanted the CPU all along the look. Where the system tells what it waited for one (Linux), that counts
+ * with what it used: on a busy machine a loop may get a hundredth of the look. Elsewhere only what it used is known, and a
+ * page that waits stays under 0.10 s of it.
  */
-function wantedCpu(said: string): number {
+function wantsCpu(said: string): boolean {
   const [, seconds, renderers] = /^the browser: CPU its renderers used in (\d+\.\d) s: (.+)$/m.exec(said) ?? [];
   if (seconds === undefined || renderers === undefined) throw new Error(`no line of the CPU in:\n${said}`);
-  return Math.max(...renderers.split("; ").map((renderer) => {
-    const [, used, waited = "0"] = /^(\d+\.\d\d) s(?:, and (\d+\.\d\d) s ready but without a processor)? \(\d+\)$/.exec(renderer) ?? [];
+  return renderers.split("; ").map((renderer) => {
+    const [, used, waited] = /^(\d+\.\d\d) s(?:, and (\d+\.\d\d) s ready but without a processor)? \(\d+\)$/.exec(renderer) ?? [];
     if (used === undefined) throw new Error(`no CPU time in: ${renderer}`);
-    return (Number(used) + Number(waited)) / Number(seconds);
-  }));
+    return waited === undefined ? Number(used) >= 0.1 : (Number(used) + Number(waited)) / Number(seconds) > 0.5;
+  }).some(Boolean);
 }
 
 describe("a page a script stands still on", () => {
+  it("is told looping from waiting with and without the system's word on the wait for a processor", () => {
+    const line = (renderers: string): string => `the browser: CPU its renderers used in 2.0 s: ${renderers}`;
+    expect(wantsCpu(line("0.05 s, and 1.93 s ready but without a processor (7); 0.00 s, and 0.03 s ready but without a processor (8)"))).toBe(true);
+    expect(wantsCpu(line("0.07 s, and 0.64 s ready but without a processor (7)"))).toBe(false);
+    expect(wantsCpu(line("0.40 s (7); 0.00 s (8)"))).toBe(true);
+    expect(wantsCpu(line("0.05 s (7); 0.00 s (8)"))).toBe(false);
+    expect(() => wantsCpu("HOST/app: no answer in 2 s")).toThrow("no line of the CPU");
+  });
+
   it("says it loops, and where when its debugger was on from the start", async () => {
     const [plain, stacks] = await Promise.all([false, true].map((on) => lookDuring("console.log('pressed'); settle();", on, SILENT)));
     for (const said of [plain!, stacks!]) {
       expect(said).toMatch(/under way: press for \d+ s$/m);
       expect(said).toContain("HOST/app: no answer in 2 s");
       expect(said).toContain("HOST/app: console log: the app is up at https://pc.example/link");
-      expect(wantedCpu(said)).toBeGreaterThan(0.5);
+      expect(wantsCpu(said)).toBe(true);
     }
     expect(plain).toContain("its script: not known, its debugger was off");
     expect(stacks).toMatch(/its script: settle @ HOST\/app:1:\d+ < \(anonymous\) @ HOST\/app:2:\d+; at the top: function settle\(\) \{ for \(;;\); \}/);
@@ -135,7 +145,7 @@ describe("a page a script stands still on", () => {
       lookDuring("console.log('pressed, settled');", false, ANSWERS),
     ]);
     expect(parked).toContain("HOST/app: no answer in 2 s");
-    expect(wantedCpu(parked)).toBeLessThan(0.5);
+    expect(wantsCpu(parked)).toBe(false);
     expect(settled).toContain("HOST/app: answers and draws, visible, complete, focused");
     expect(settled).toContain("its script: none ran");
     expect(settled).not.toContain("CPU");
