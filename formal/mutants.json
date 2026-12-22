@@ -162,5 +162,49 @@
       "after": "answeredAt !== undefined",
       "breaks": "nothingWrongWasSeen"
     }
+  ],
+  "formal/account-list.tla.ts": [
+    {
+      "name": "an-answer-for-an-earlier-sign-in-is-shown",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "if (still !== undefined && this.host.same(still, out.session)) {",
+      "after": "if (still !== out) {",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-read-under-way-answers-a-later-call",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "serves: this.calls,",
+      "after": "serves: this.calls + 1,",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-failed-read-forgets-the-list",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "let value = this.shown?.value;",
+      "after": "let value: T | undefined;",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "another-accounts-list-stays",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "this.shown.session?.account !== session.account",
+      "after": "this.shown.session === undefined",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-read-that-lost-its-place-lands",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    if (this.out !== out) return;\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "two-reads-at-a-time",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "(!under.slow || under.serves >= call)",
+      "after": "under.serves >= call",
+      "breaks": "nothingWrongWasSeen"
+    }
   ]
 }

@@ -66,7 +66,8 @@ export type TlaTsModelName =
   | "relay-resume-policy"
   | "mirror-scheduler"
   | "pane-wait-list"
-  | "card-waits";
+  | "card-waits"
+  | "account-list";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -90,6 +91,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "card-waits",
     file: "formal/card-waits.tla.ts",
     target: "apps/host/panes/card-waits.ts",
+  },
+  "account-list": {
+    name: "account-list",
+    file: "formal/account-list.tla.ts",
+    target: "apps/web/src/lib/account/accountList.ts",
   },
   "typing-lease": {
     name: "typing-lease",

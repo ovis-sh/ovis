@@ -1,0 +1,150 @@
+import { expect, it } from "bun:test";
+
+import type { AccountSession } from "../../../../../packages/account/store.ts";
+import { sameSignIn } from "../../../../../packages/account/service-wire.ts";
+import { until } from "../test-helpers.ts";
+import { AccountList, READ_HOLDS_MS, SIGNED_OUT } from "./accountList.ts";
+
+const session = (account: string, sign_in_id = account): AccountSession => ({ service: "https://account.test", account, provider: "github",
+  access_token: "a", refresh_token: `r-${sign_in_id}`, expires_at: 0, sign_in_id });
+
+/** A list some place shows, whose reads the test answers one by one; `timers` run when the test says. */
+function made() {
+  const asks: { account: string; answer: (value: string) => void; fail: () => void }[] = [];
+  const state: { stored: AccountSession | undefined; storeFails: boolean; now: number } = { stored: session("mine"), storeFails: false, now: 0 };
+  const timers = new Set<() => void>();
+  const list = new AccountList<string>(({ account }) => new Promise((resolve, reject) => { asks.push({ account, answer: resolve, fail: () => reject(new Error("503")) }); }), {
+    signIn: async () => { if (state.storeFails) throw new Error("no storage"); return state.stored; },
+    same: sameSignIn, now: () => state.now,
+    later: (run) => { timers.add(run); return () => { timers.delete(run); }; },
+  });
+  const seen: (string | undefined)[] = [];
+  const leave = list.watch(() => { seen.push(list.get()?.value); });
+  return { list, asks, state, timers, seen, leave };
+}
+type Made = ReturnType<typeof made>;
+/** The request the service was asked for as its `n`th. */
+async function request({ asks }: Made, n: number): Promise<Made["asks"][number]> {
+  await until(() => asks.length >= n, `request ${n}`);
+  return asks[n - 1]!;
+}
+/** Reads the list, its request (the `n`th) ending as `end` says. */
+async function reads(on: Made, n: number, end: (ask: Made["asks"][number]) => void) {
+  const read = on.list.read();
+  end(await request(on, n));
+  return (await read)!;
+}
+
+it("answers the calls made before it asked with one read, and those made since with one more after it", async () => {
+  const on = made();
+  const first = [on.list.read(), on.list.read()];
+  const one = await request(on, 1);
+  const since = [on.list.read(), on.list.read()];
+  one.answer("one");
+  expect((await Promise.all(first)).map((read) => read?.value)).toEqual(["one", "one"]);
+  (await request(on, 2)).answer("two");
+  expect((await Promise.all(since)).map((read) => read?.value)).toEqual(["two", "two"]);
+  expect(on.asks).toHaveLength(2);
+});
+
+it("keeps the list through a read that fails, says so, and says nothing once one answers", async () => {
+  const on = made();
+  const said = ({ value, error }: { value: string | undefined; error: unknown }) => ({ value, failed: error !== undefined });
+  expect(said(await reads(on, 1, (ask) => ask.fail()))).toEqual({ value: undefined, failed: true });
+  expect(said(await reads(on, 2, (ask) => ask.answer("one")))).toEqual({ value: "one", failed: false });
+  expect(said(await reads(on, 3, (ask) => ask.fail()))).toEqual({ value: "one", failed: true });
+  expect(said(await reads(on, 4, (ask) => ask.answer("two")))).toEqual({ value: "two", failed: false });
+});
+
+it("shows nothing of a read whose sign-in another took the place of, and answers its call with that one's list", async () => {
+  const on = made();
+  await reads(on, 1, (ask) => ask.answer("mine"));
+  const again = on.list.read();
+  const late = await request(on, 2);
+  on.state.stored = session("other");
+  late.answer("mine, late");
+  const theirs = await request(on, 3);
+  expect(theirs.account).toBe("other");
+  theirs.answer("theirs");
+  expect(await again).toMatchObject({ session: { account: "other" }, value: "theirs" });
+  // the first account's list went before the other's was read
+  expect(on.seen).toEqual(["mine", undefined, "theirs"]);
+});
+
+it("keeps the account's list while a new sign-in to the same account reads it", async () => {
+  const on = made();
+  await reads(on, 1, (ask) => ask.answer("one"));
+  on.state.stored = session("mine", "again");
+  expect(await reads(on, 2, (ask) => ask.fail())).toMatchObject({ session: { sign_in_id: "again" }, value: "one" });
+  expect(on.seen).toEqual(["one", "one"]);
+});
+
+it("ends signed out when the sign-in went while its read was on the way, and takes no late answer after signedOut", async () => {
+  const on = made();
+  const read = on.list.read();
+  const first = await request(on, 1);
+  on.state.stored = undefined;
+  first.answer("late");
+  expect(await read).toBe(SIGNED_OUT);
+  on.state.stored = session("mine");
+  const ended = on.list.read();
+  const second = await request(on, 2);
+  on.state.stored = undefined;
+  on.list.signedOut();
+  expect(on.list.get()).toBe(SIGNED_OUT);
+  second.answer("late");
+  expect(await ended).toBe(SIGNED_OUT);
+  expect(on.seen).not.toContain("late");
+});
+
+it("lets a later call past a read that outlasted its hold, whose answer then goes unseen", async () => {
+  const on = made();
+  const stuck = on.list.read();
+  const old = await request(on, 1);
+  const next = on.list.read();
+  for (const run of on.timers) run();
+  (await request(on, 2)).answer("new");
+  expect(await Promise.all([stuck, next])).toMatchObject([{ value: "new" }, { value: "new" }]);
+  old.answer("old");
+  expect(await reads(on, 3, (ask) => ask.fail())).toMatchObject({ value: "new" });
+  expect(on.seen).not.toContain("old");
+  // the service's own reads of the devices end within 8 s: a hold as short would let two of them run at once
+  expect(READ_HOLDS_MS).toBeGreaterThan(8_000);
+});
+
+it("says a stored sign-in that cannot be read as a failed read, keeping the list", async () => {
+  const on = made();
+  on.state.storeFails = true;
+  expect(await on.list.read()).toMatchObject({ session: undefined, value: undefined, error: { message: "no storage" } });
+  on.state.storeFails = false;
+  await reads(on, 1, (ask) => ask.answer("one"));
+  on.state.storeFails = true;
+  expect(await on.list.read()).toMatchObject({ session: { account: "mine" }, value: "one", error: { message: "no storage" } });
+});
+
+it("is forgotten once nothing shows it, and is not read then", async () => {
+  const on = made();
+  const read = on.list.read();
+  const late = await request(on, 1);
+  on.leave();
+  late.answer("late");
+  expect(await read).toBeNull();
+  expect(await on.list.read()).toBeNull();
+  expect({ asks: on.asks.length, shown: on.list.get(), seen: on.seen, timers: on.timers.size }).toEqual({ asks: 1, shown: null, seen: [], timers: 0 });
+});
+
+it("reads for a window that came back only once the last call is old enough", async () => {
+  const on = made();
+  await reads(on, 1, (ask) => ask.answer("one"));
+  on.state.now = 29_999;
+  expect((await on.list.readAfter(30_000))?.value).toBe("one");
+  expect(on.asks).toHaveLength(1);
+  on.state.now = 30_000;
+  void on.list.readAfter(30_000);
+  const second = await request(on, 2);
+  // back again while that read is on its way: its answer is waited for, not the one before
+  const again = on.list.readAfter(30_000);
+  second.answer("two");
+  expect((await again)?.value).toBe("two");
+  expect(on.asks).toHaveLength(2);
+});
