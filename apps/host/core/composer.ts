@@ -490,6 +490,18 @@ export const CLAUDE_DIALOG_POLL_MS = 2_000;
 /** How long that message reads it before it is left to the pane's next status event. */
 export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
 
+const CLEAR_BLOCKED_MESSAGE = "The terminal is waiting for an answer; its draft was not cleared";
+
+/** Refuses a clear over what `screen` asks in the terminal: a masked prompt, or a card of Claude's. */
+function refuseClearOverCard(paneId: string, screen: string, cols?: number): void {
+  if (secretPrompt(screen, cols) !== null || parseInteractivePrompt("claude", screen, null, true, [], heldCandidate(paneId)) !== null || registry.waits("claude", screen)) {
+    throw new HerdrError("agent_blocked", CLEAR_BLOCKED_MESSAGE);
+  }
+}
+
+/** The guard or the last look at the box refused a key: `cancelled` says that it never went, on either runtime. */
+const keyRefused = (error: unknown): boolean => error instanceof HerdrError && error.code === "cancelled";
+
 /**
  * Claude puts the chat's last message back as typed text when the send right after it is cancelled.
  * Two Esc presses empty that copy; Ctrl+C would arm "press Ctrl-C again to exit".
@@ -505,7 +517,17 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   let refused: unknown;
   const allowed = (): boolean => { try { authorize(); return target?.current() !== false; } catch (error) { refused = error; return false; } };
   const writerRefusal = () => writer.kind === "ovis" ? writer.targetGuard?.refusal?.() : undefined;
-  const refusal = (error: unknown): never => { throw refused ?? writerRefusal() ?? error; };
+  /** After a refused key: throws what is there now, unless the box is empty all the same, as after an Esc pressed there right before ours. */
+  const unlessEmpty = async (error: unknown): Promise<void> => {
+    const known = refused ?? writerRefusal();
+    if (known !== undefined || !keyRefused(error)) throw known ?? error;
+    if (target?.selected() === false) throw withCheck(new HerdrError("pending_target_changed", "Claude's conversation changed. Continue in the terminal."), "claude-selection-changed");
+    const now = await claudeBoxReads(paneId);
+    refuseClearOverCard(paneId, now[0]);
+    // a message to take back may have been sent there instead: that is not said to be taken back
+    if (!withheld && claudeInputEmpty(...now)) return;
+    throw new InputDraftError(claudeClearableDraft(...now), undefined, claudeSendAnywayBox(now[0]), claudeRefusalMessage(now[0]));
+  };
   const [live, colors] = await claudeBoxReads(paneId);
   if (!claudeInputDraft(live, colors)) return;
   const box = claudeDraftRows(live);
@@ -523,14 +545,19 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   // the read proved the box holds the copy: a lone Esc on an EMPTY box would open Claude's
   // rewind dialog instead
   const esc = withFinalConfirm(writer, confirm);
-  // hc holds a key sent by name until nobody has typed for 3 s, and this look is long past by then: there it goes at once
-  const direct = capabilities().attach === "hc";
-  authorize();
-  await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm, direct }).catch(refusal);
+  // hc holds a key sent by name until nobody has typed for 3 s, and this look is long past by then: there it goes at once.
+  // Not as the person's typing: hc would hold a command or a named key right after it for those 3 s too
+  const way = capabilities().attach === "hc" ? { automatic: true, direct: true } : {};
+  /** False: refused over a box that is empty by now. */
+  const press = async (): Promise<boolean> => {
+    authorize();
+    try { await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm, ...way }); } catch (error) { await unlessEmpty(error); return false; }
+    return true;
+  };
+  if (!await press()) return;
   // fixed wait: Claude Code takes the second Esc only after a gap
   await Bun.sleep(RESTORED_CLEAR_GAP_MS);
-  authorize();
-  await inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, confirm: esc.confirm, direct }).catch(refusal);
+  if (!await press()) return;
   // fixed wait: the box redraws after the two Esc presses before it reads empty
   await Bun.sleep(RESTORED_CLEAR_SETTLE_MS);
   if (claudeInputDraft(...await claudeBoxReads(paneId))) throw new HerdrError("input_draft", CLAUDE_INPUT_DRAFT_MESSAGE);
@@ -961,11 +988,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
               throw withCheck(new HerdrError("pending_target_changed", "The named draft's Claude terminal or session changed; nothing was cleared or sent"), "claude-draft-session-changed-clear");
             }
             reads = await claudeBoxReads(paneId);
-            if (secretPrompt(reads[0], attachments.get(paneId)?.cols) !== null
-              || parseInteractivePrompt("claude", reads[0], null, true, [], heldCandidate(paneId)) !== null
-              || registry.waits("claude", reads[0]) || current.agent_status === "blocked") {
-              throw new HerdrError("agent_blocked", "The terminal is waiting for an answer; its draft was not cleared");
-            }
+            refuseClearOverCard(paneId, reads[0], attachments.get(paneId)?.cols);
+            if (current.agent_status === "blocked") throw new HerdrError("agent_blocked", CLEAR_BLOCKED_MESSAGE);
             if (current.agent_status !== "working" && !isAgentAtRest(current.agent_status)) {
               throw new HerdrError("agent_not_ready", "The agent's current input state is not known");
             }
@@ -973,9 +997,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           if (clearDraft !== undefined) await clearScreenReady();
           // Send it names the terminal's draft as the message itself. An empty box can mean it
           // was already sent there; only Clear it and send of different text may continue.
-          if (clearDraft !== undefined && text === clearDraft && claudeInputEmpty(...reads)) {
-            throw new HerdrError("agent_not_ready", "The named draft is no longer in Claude Code's input box; nothing was cleared or sent");
-          }
+          const draftGone = () => new HerdrError("agent_not_ready", "The named draft is no longer in Claude Code's input box; nothing was cleared or sent");
+          if (clearDraft !== undefined && text === clearDraft && claudeInputEmpty(...reads)) throw draftGone();
           if (claudeInputDraft(...reads)) {
             // only the draft the user was shown goes, never what has since replaced it
             const draft = claudeClearableDraft(...reads);
@@ -998,10 +1021,17 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
                 claudeInputReady(paneId, attachments.get(paneId)?.cols, { clear: clearDraft })).catch(() => false) : undefined;
               const clear = withFinalConfirm(activeWriter, confirm);
               await inputController.sendKeys(clear.writer, paneId, CLAUDE_CLEAR_INPUT_KEYS,
-                { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" }); // freeClaudeBox's Esc says why
+                // at once, as freeClaudeBox's Esc, but as typing: after an automatic Ctrl+U hc still believes in the draft
+                { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" });
             } catch (error) {
-              if (error instanceof HerdrError && error.code === "cancelled") inTime(reserve);
-              throw error;
+              if (!keyRefused(error)) throw error;
+              // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again
+              clearedDraft = false;
+              inTime(reserve);
+              const other = writerRefusal();
+              if (other) throw other;
+              await clearScreenReady();
+              throw claudeInputEmpty(...reads) ? draftGone() : new InputDraftError(claudeClearableDraft(...reads), identity ?? undefined, null, claudeRefusalMessage(reads[0]));
             }
             clearedDraft = true;
             const stillDraft = async (): Promise<boolean> => {

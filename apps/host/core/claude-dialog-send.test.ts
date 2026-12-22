@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { HerdrPane, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { foregroundChoice, forgetAbsentClaudePanes, selectedPane } from "../agents/claude/claude-selection.ts";
+import * as client from "../herdr/client.ts";
 import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
 import { inputController, inputLedger, ovisWriter, typingOf } from "../terminal/input-ledger.ts";
@@ -428,26 +429,30 @@ it.skipIf(!linux).each(["first", "second", "space", "blank", "stable"])("checks 
     if (call.method === "pane.send_keys" && ++escapes === 2) screen = [RULE, "❯ ", RULE].join("\n");
   };
   const clear = freeClaudeBox(ovisWriter("composer"), "w:p1", false, () => {}, Date.now() + 10_000, false, "previous");
-  const cleared = await clear.then(() => true, () => false);
+  const failed = await clear.then(() => null, (error: unknown) => error);
   expect(replaced).toBe(when !== "stable");
   expect(escapes).toBe(when === "stable" ? 2 : when === "first" ? 0 : 1);
-  expect(cleared).toBe(when === "stable");
+  if (when === "stable") expect(failed).toBeNull();
+  else expect(failed).toMatchObject({ code: when === "first" || when === "second" ? "agent_blocked" : "input_draft" });
 });
 
 const box = (text: string) => [RULE, `❯ ${text}`, RULE].join("\n");
+/** Whether a send said that something may have reached the terminal: the same command key is then not tried again */
+let uncertain = false;
+const afterWriteFailure = () => { uncertain = true; };
 /** The three ways Ovis empties Claude's box: the text it was asked to take out, and what is asked for with that text there */
 const CLEARS = {
   "the copy of a cancelled message": { text: "previous", ask: async () => () => freeClaudeBox(ovisWriter("composer"), "w:p1", false, () => {}, Date.now() + 30_000, false, "previous") },
   "a paste taken back": { text: "hello", ask: async () => {
     const again = await withheldPaste("hello", "❯ hello extra");
-    return () => submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again("take_back"));
+    return () => submit()("w:p1", "hello", "hello", Date.now(), false, undefined, { ...again("take_back"), afterWriteFailure });
   } },
   "a draft for Clear it and send": { text: "a draft", ask: async () => {
     screen = box("a draft");
     const refused = await submit()("w:p1", "chat", "chat", Date.now()).then(() => null, error => error);
     if (!(refused instanceof InputDraftError) || !refused.identity) throw new Error("Expected InputDraftError");
     const confirmation = { draft: refused.draft, identity: refused.identity, box: refused.box };
-    return () => submit()("w:p1", "chat", "chat", Date.now(), false, undefined, { clearDraft: "a draft", confirmation });
+    return () => submit()("w:p1", "chat", "chat", Date.now(), false, undefined, { clearDraft: "a draft", confirmation, afterWriteFailure });
   } },
 } as const;
 const ESC = { [PAINTS.kitty]: "\x1b[27u", [PAINTS.legacy]: "\x1b" };
@@ -457,8 +462,14 @@ const MEANWHILE = {
   "cleared the box": () => box(""), "typed on": (text: string) => box(`${text}, and more`),
   "opened a dialog": () => [RULE, " Bash command", "   touch later", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"].join("\n"),
 };
+/** What each way says when the last look refuses its key. A box that is empty needs no clearing: the message goes on. */
+const REFUSED = {
+  "the copy of a cancelled message": { "cleared the box": null, "typed on": { code: "input_draft", draft: "previous, and more" }, "opened a dialog": { code: "agent_blocked" } },
+  "a paste taken back": { "cleared the box": { code: "input_changed" }, "typed on": { code: "input_changed" }, "opened a dialog": { code: "agent_blocked" } },
+  "a draft for Clear it and send": { "cleared the box": { code: "agent_not_ready" }, "typed on": { code: "input_draft", draft: "a draft, and more" }, "opened a dialog": { code: "agent_blocked" } },
+};
 
-for (const [what, { text, ask }] of Object.entries(CLEARS)) {
+for (const [what, { text, ask }] of Object.entries(CLEARS) as [keyof typeof CLEARS, typeof CLEARS[keyof typeof CLEARS]][]) {
   const chords = text === "a draft";
   /** Asks for it with `text` in the box. `press` is told of each key, and empties the box as Claude does. */
   const asked = async () => {
@@ -467,8 +478,15 @@ for (const [what, { text, ask }] of Object.entries(CLEARS)) {
     const clear = await ask();
     screen = box(text);
     calls.length = 0;
+    uncertain = false;
     let presses = 0;
     return { clear, press: () => { if (chords || ++presses === 2) screen = box(""); } };
+  };
+  const told = (failed: unknown, meanwhile: keyof typeof MEANWHILE) => {
+    const refusal = REFUSED[what][meanwhile];
+    if (refusal === null) expect(failed).toBeNull();
+    else expect(failed).toMatchObject(refusal);
+    expect(uncertain).toBe(false);
   };
   const onCore = async (options: Parameters<typeof holdingCore>[1]) => {
     const { clear, press } = await asked();
@@ -492,16 +510,57 @@ for (const [what, { text, ask }] of Object.entries(CLEARS)) {
       const { failed, pressed, typed } = await onCore({ paint, held: () => { screen = MEANWHILE[meanwhile](text); } });
       const keys = chords ? [CTRL_K_U[paint]!] : [ESC[paint]!, ESC[paint]!];
       expect({ failed, pressed }).toEqual({ failed: null, pressed: keys.map(key => `${JSON.stringify(key)} on the box it was checked for`) });
-      // as the person's own keys: hc would hold the next message for the draft it still believes in after automatic ones
-      expect(typed).toBe(pressed.length + (chords ? 1 : 0));
+      // Ctrl+U as the person's own: after an automatic one hc still believes in the draft, and holds a command for it. Esc
+      // as automatic: it ends no draft for hc, and typed it would hold a command right after it for 3 s
+      expect(typed).toBe(chords ? pressed.length + 1 : 0);
     });
 
   it.skipIf(!linux).each(Object.keys(MEANWHILE) as (keyof typeof MEANWHILE)[])(
     `presses no key for ${what} on herdr-core once someone has %s right before it goes`, async meanwhile => {
       const { failed, pressed } = await onCore({ painted: () => { screen = MEANWHILE[meanwhile](text); } });
-      expect(failed).toBeInstanceOf(HerdrError);
       expect(pressed).toEqual([]);
+      told(failed, meanwhile);
     });
+
+  if (!chords) it.skipIf(!linux).each(Object.keys(MEANWHILE) as (keyof typeof MEANWHILE)[])(
+    `presses no second Esc for ${what} on herdr-core once someone has %s after the first`, async meanwhile => {
+      let attaches = 0;
+      const { failed, pressed } = await onCore({ painted: () => { if (++attaches === 2) screen = MEANWHILE[meanwhile](text); } });
+      expect(pressed).toHaveLength(1);
+      told(failed, meanwhile);
+    });
+
+  it.skipIf(!linux).each(Object.keys(MEANWHILE) as (keyof typeof MEANWHILE)[])(
+    `has herdr press no key for ${what} once someone has %s at the last look, and says so`, async meanwhile => {
+      const { clear } = await asked();
+      const send = client.paneSendKeys;
+      const sending = spyOn(client, "paneSendKeys").mockImplementation((...key) => { screen = MEANWHILE[meanwhile](text); return send(...key); });
+      try {
+        const failed = await clear().then(() => null, (error: unknown) => error);
+        expect(typed()).toEqual([]);
+        told(failed, meanwhile);
+      } finally { sending.mockRestore(); }
+    });
+
+  it.skipIf(!linux)(`says that the conversation changed when it did right before the keys for ${what}`, async () => {
+    const { clear } = await asked();
+    const send = client.paneSendKeys;
+    const sending = spyOn(client, "paneSendKeys").mockImplementation((...key) => {
+      record("idle", undefined, claude.pid, { kind: "interactive", sessionId: crypto.randomUUID() });
+      return send(...key);
+    });
+    try {
+      await expect(clear()).rejects.toMatchObject({ code: "pending_target_changed" });
+      expect(typed()).toEqual([]);
+      expect(uncertain).toBe(false);
+    } finally { sending.mockRestore(); }
+  });
+
+  if (!chords) it.skipIf(!linux)(`keeps the error of a lost connection for ${what}: that Esc may have gone`, async () => {
+    const { clear } = await asked();
+    const sending = spyOn(client, "paneSendKeys").mockRejectedValue(new HerdrError("closed", "herdr closed the connection"));
+    try { await expect(clear()).rejects.toMatchObject({ code: "closed" }); } finally { sending.mockRestore(); }
+  });
 
   it.skipIf(!linux)(`has herdr press the keys for ${what} by name, as before`, async () => {
     const { clear, press } = await asked();
@@ -514,6 +573,45 @@ for (const [what, { text, ask }] of Object.entries(CLEARS)) {
       .toEqual((chords ? [["ctrl+k", "ctrl+u"], ["Enter"]] : [["esc"], ["esc"]]).map(keys => ({ pane_id: "w:p1", keys })));
   });
 }
+
+it.skipIf(!linux).each([
+  ["the sender's own check refuses the key", { code: "pending_target_changed", message: "another agent" }, false],
+  ["the key may have gone", { code: "submit_partial" }, true],
+] as const)("answers Clear it and send for what happened when %s", async (_, answer, gone) => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = box("a draft");
+  uncertain = false;
+  const refused = await submit()("w:p1", "chat", "chat", Date.now()).then(() => null, error => error);
+  const confirmation = { draft: refused.draft, identity: refused.identity, box: refused.box };
+  const writer = { ...ovisWriter("composer"), targetGuard: {
+    confirm: async () => gone, stillCurrent: () => true, refusal: () => gone ? undefined : new HerdrError("pending_target_changed", "another agent"),
+  } };
+  onCall = call => { if (call.method === "pane.send_keys") listener.stop(true); };
+  await expect(submit()("w:p1", "chat", "chat", Date.now(), false, undefined, { clearDraft: "a draft", confirmation, writer, afterWriteFailure }))
+    .rejects.toMatchObject(answer);
+  expect(uncertain).toBe(gone);
+});
+
+it.skipIf(!linux)("takes the same command key again after a Clear it and send whose last look refused", async () => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  const pane = { pane_id: "w:p1", terminal_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: "idle", cwd: root, focused: false, revision: 0 } as HerdrPane;
+  const results: ServerMessage[] = [];
+  const { connect, delivery } = attachedQueue(() => pane, frame => { if (frame.type === "submit-result") results.push(frame); }, { paneId: "w:p1", submitText: submit(), deadline: 20_000 });
+  const page = connect("device", crypto.randomUUID()), command_key = crypto.randomUUID();
+  const send = async (id: number, clear_draft?: string) => {
+    await delivery.pendingFrames.submit(page, { type: "submit", id, pane_id: "w:p1", text: "chat", payload: "chat", command_key, ...(clear_draft !== undefined && { clear_draft }) });
+    return results.at(-1);
+  };
+  let typedOn = false;
+  screen = box("a draft");
+  using _core = holdingCore(join(root, "core"), { herdr: join(root, "herdr.sock"), pasted: () => { screen = box("chat"); },
+    painted: () => { if (!typedOn) { typedOn = true; screen = box("a draft, and more"); } }, reached: () => { screen = box(""); } });
+  expect(await send(1)).toMatchObject({ ok: false, code: "input_draft", draft: "a draft" });
+  expect(await send(2, "a draft")).toMatchObject({ ok: false, code: "input_draft", draft: "a draft, and more" });
+  expect(await send(3, "a draft, and more")).toMatchObject({ id: 3, ok: true });
+});
 
 it.skipIf(!linux)("commits Claude's echoed paste ending in a backslash after its protective space", async () => {
   const text = "line" + "\\";
