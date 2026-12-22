@@ -444,7 +444,7 @@ export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, 
         pruneWaitingSends(rows);
         docPanels.observe(rows);
         observePaneSessions(rows);
-        onRoster(withOtherPcs(listed));
+        onRoster(withOtherPcs(listed), kept);
         reorderCoordinator.roster(withOtherPcs(listed), { kind: "event" });
         optimisticRoster.reconcileMachines(rows);
         setMachines((previous) => answer === undefined ? (sameData(previous, payload.machines) ? previous : payload.machines) : shownAfter(previous, answer));

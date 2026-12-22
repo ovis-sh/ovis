@@ -87,11 +87,12 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
   const alertTurns = useRef<ReturnType<typeof createAlertTurnPlayer> | null>(null);
   useEffect(() => {
     const player = createAlertTurnPlayer({
-      play: (kind, key) => {
+      play: (kind, key, waiting) => {
         const [machineId, paneId] = JSON.parse(key) as [string, string];
-        const wanted = () => alertsOnRef.current && alertSoundRef.current && !paneAlertsMuted(currentPaneMutes(), machineId, paneId);
+        const wanted = () => waiting() && alertsOnRef.current && alertSoundRef.current && !paneAlertsMuted(currentPaneMutes(), machineId, paneId);
         return wanted() && playAlertSound(kind, wanted);
       },
+      silence: recheckAlertSounds,
     });
     alertTurns.current = player;
     const stopMutes = subscribePaneMutes(recheckAlertSounds);
@@ -147,13 +148,13 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     }
   }, []);
   /**
-   * The newest roster, by PC then pane, of the connected PCs only: no other can say that a pane is gone.
-   * `known`: what this page took each pane for right after it.
+   * Each connected PC's panes by its newest roster (no other can say that a pane is gone), and those `told` a status
+   * since, which is the newer word: a question asked meanwhile is not over.
    */
-  const latest = useRef({ panes: new Map<string, ReadonlyMap<string, AgentStatus>>(), known: new Map<string, AgentStatus>() });
+  const latest = useRef(new Map<string, { panes: ReadonlyMap<string, AgentStatus>; told: Set<string> }>());
   /** the new ID of each pane herdr moved: its alert is up under the old one, and what it asks may still wait */
   const moved = useRef(new Map<string, string>());
-  const onRosterOpened = useCallback(() => { latest.current = { panes: new Map(), known: new Map() }; }, []);
+  const onRosterOpened = useCallback(() => { latest.current.clear(); }, []);
   const onAlertPaneMoved = useCallback((machineId: string, from: string, to: string) => {
     const before = paneStorageId(machineId, from);
     // the next roster lists the pane under its new ID only: its question is told now, as it was asked
@@ -162,41 +163,56 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
   }, []);
   /** Closes what is over among the alerts already up: one shown while no page was open, or for a pane that closed. */
   const tidyAlerts = useCallback((machines: readonly Machine[]) => {
-    const before = latest.current.panes;
-    const panes = new Map(alerting(machines.filter(machineOnline)).flatMap(({ id, snapshot }) => snapshot
-      ? [[id, new Map(snapshot.panes.map((pane) => [paneStorageId(id, pane.pane_id), pane.agent_status]))] as const] : []));
-    latest.current = { panes, known: new Map(statusRef.current) };
-    const gone = (id: string) => [...before.get(id) ?? []].some(([key]) => !panes.get(id)?.has(key));
     // a PC that just came (back), or one that lost a pane: nothing else ends unseen
-    if (![...panes.keys()].some((id) => !before.has(id) || gone(id))) return;
+    let unseen = false;
+    for (const { id, snapshot } of alerting(machines.filter(machineOnline))) {
+      if (!snapshot) continue;
+      const before = latest.current.get(id);
+      const panes = new Map(snapshot.panes.map((pane) => [paneStorageId(id, pane.pane_id), pane.agent_status]));
+      latest.current.set(id, { panes, told: new Set() });
+      unseen ||= !before || [...before.panes.keys()].some((key) => !panes.has(key));
+    }
+    if (!unseen) return;
     void closeAlerts(({ machineId, paneId, kind }) => {
       // by the newest roster, which may have come while the worker listed its alerts
-      const listed = latest.current.panes.get(machineId);
-      if (!listed) return false;
+      const newest = latest.current.get(machineId);
+      if (!newest) return false;
+      const { panes: listed, told } = newest;
       let key = paneStorageId(machineId, paneId);
       for (let moves = moved.current.size; moves > 0 && !listed.has(key); moves -= 1) key = moved.current.get(key) ?? key;
-      // a status told since that roster is the newer word: a question asked meanwhile is not over
-      const told = statusRef.current.get(key);
-      return alertIsOver(kind, told !== latest.current.known.get(key) ? told : listed.get(key));
+      return alertIsOver(kind, told.has(key) ? statusRef.current.get(key) : listed.get(key));
     });
   }, []);
-  const onRoster = useCallback((machines: Machine[]) => {
+  const dismissResolved = useCallback((machines: ReturnType<typeof alerting>) => {
+    for (const machine of machines) for (const pane of machine.snapshot?.panes ?? []) {
+      dismissResolvedAlert({ machineId: machine.id, paneId: pane.pane_id }, statusRef.current.get(paneStorageId(machine.id, pane.pane_id)), pane.agent_status);
+    }
+  }, []);
+  /** `kept`: the PCs whose roster could not be read. Their rows are the ones shown before it, and say nothing new. */
+  const onRoster = useCallback((machines: Machine[], kept?: ReadonlySet<string>) => {
     const { pcsOff } = readAlertFilters();
     const keyed = keyedAlertPcs(pcsOff, machines);
     if (keyed !== pcsOff) updateAlertFilters({ pcsOff: keyed });
     const next = alerting(machines);
-    for (const machine of next) for (const pane of machine.snapshot?.panes ?? []) {
-      dismissResolvedAlert({ machineId: machine.id, paneId: pane.pane_id }, statusRef.current.get(paneStorageId(machine.id, pane.pane_id)), pane.agent_status);
-    }
+    dismissResolved(next);
     for (const machine of machines) settleByRoster(machine);
     seedStatuses(statusRef.current, next, { started: turnStartRef.current, lasted: lastTurnRef.current });
-    tidyAlerts(machines);
+    const read = machines.filter((machine) => machineOnline(machine) && !kept?.has(machine.id));
+    for (const id of [...latest.current.keys()]) if (!read.some((machine) => machine.id === id)) latest.current.delete(id);
+    tidyAlerts(read);
+  }, []);
+  // another PC's own roster: its statuses are not seeded, which would forget the panes of every PC not in the list
+  const onPcRoster = useCallback((machine: Machine) => {
+    dismissResolved(alerting([machine]));
+    settleByRoster(machine);
+    tidyAlerts([machine]);
   }, []);
   const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const key = paneStorageId(machine.id, message.pane_id);
     const previous = statusRef.current.get(key);
     const status = statusToTell(message);
     statusRef.current.set(key, status);
+    latest.current.get(machine.id)?.told.add(key);
     dismissResolvedAlert({ machineId: machine.id, paneId: message.pane_id }, previous, status);
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
     const worked = trackTurn(turnStartRef.current, key, previous, status, Date.now());
@@ -249,5 +265,5 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (alertsOnRef.current && document.visibilityState === "visible") showDroplet({ machineId: machine.id, paneId: "", agent: null, title: machine.name, machine: null, kind: "lost" });
     if (alertsOnRef.current && !pushOnRef.current) void showTerminalsLostNotification(machine.name, machine.id);
   }, []);
-  return { dropIn, chime, onRoster, onRosterOpened, onPcRoster: settleByRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
+  return { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
 }
