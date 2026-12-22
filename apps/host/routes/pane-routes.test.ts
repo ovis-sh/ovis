@@ -1288,7 +1288,8 @@ it("wires HTTP /api/pane/input and /api/pane/keys through core.serialize and ret
       ] as const) {
         write.mockRejectedValueOnce(new HerdrError(code, `fixture ${code}`));
         const response = await post(pathname, body, sender);
-        expect([pathname, code, response.status, ((await response.json()) as { error: { code: string } }).error.code]).toEqual([pathname, code, status, code]);
+        const answered = (await response.json()) as { error?: { code: string } };
+        expect([pathname, sender, body, code, response.status, answered.error?.code]).toEqual([pathname, sender, body, code, status, code]);
       }
     }
   } finally {

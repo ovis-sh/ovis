@@ -985,30 +985,32 @@ it("a route spelled with a trailing, doubled or encoded slash is no route, for a
   expect((await fetch(`${base}/api/machines/pc1/sessions/history${query}`, { headers: driving })).status).toBe(503);
 }));
 
-// each row: a read, and what a driving device is answered for a subject this PC does not have (an inventory answers per entry)
+// each row: a read, and what a driving device is answered for a subject this PC does not have:
+// an error envelope, or the inventory's error in each entry
 it.each([
   // a custom command's row carries its file's first line and its path: what a folder's command files hold
-  ["a pane's command rows (#2132)", [["pane/commands?pane_id=ovis-test-absent:p1", 404, "pane_not_found"]]],
+  ["a pane's command rows (#2132)", [["pane/commands?pane_id=ovis-test-absent:p1", 404, { error: "pane_not_found" }]]],
   // the @-mention picker's paths, and where a plugin action's run stands (what its command printed when it failed)
   ["the paths under a pane's folder and a plugin run's output (#2244)", [
-    ["pane/files?pane_id=ovis-test-absent:p1&q=commands", 404, "pane_not_found"],
-    ["plugin/action?plugin_id=ovis-test-absent&log_id=plugin-log-1", 404, "plugin_log_not_found"],
-    ["pane/docs?pane_id=ovis-test-absent:p1", 404, "pane_not_found"],
+    ["pane/files?pane_id=ovis-test-absent:p1&q=commands", 404, { error: "pane_not_found" }],
+    ["plugin/action?plugin_id=ovis-test-absent&log_id=plugin-log-1", 404, { error: "plugin_log_not_found" }],
+    ["pane/docs?pane_id=ovis-test-absent:p1", 404, { error: "pane_not_found" }],
   ]],
   ["a repository's checkouts (#2250)", [
-    ["worktree/list?workspace_id=ovis-test-absent", 404, "workspace_not_found"],
-    ["worktree/inventory?workspace_id=ovis-test-absent", 200, "workspace_not_found"],
+    ["worktree/list?workspace_id=ovis-test-absent", 404, { error: "workspace_not_found" }],
+    ["worktree/inventory?workspace_id=ovis-test-absent", 200, { entries: ["workspace_not_found"] }],
   ]],
 ] as const)("%s are refused to a watching device on this PC, its alias and another PC's route, and answered for a driving one", (_what, reads) => withPairedDevices(async (base, watching, driving) => {
-  const ask = async (path: string, headers: { cookie: string }) => {
+  const ask = async (path: string, headers: { cookie: string }): Promise<unknown[]> => {
     const response = await fetch(`${base}/${path}`, { headers });
     const body = await response.json() as { error?: { code: string }; entries?: { error?: { code: string } }[] };
-    return [path, response.status, body.error?.code ?? body.entries?.map((entry) => entry.error?.code).join()];
+    return [path, response.status, { error: body.error?.code, entries: body.entries?.map((entry) => entry.error?.code) }];
   };
-  for (const [read, status, code] of reads) {
-    for (const prefix of ["api", "api/machines/local", "api/machines/pc1"]) expect(await ask(`${prefix}/${read}`, watching)).toEqual([`${prefix}/${read}`, 403, "read_only"]);
-    for (const prefix of ["api", "api/machines/local"]) expect(await ask(`${prefix}/${read}`, driving)).toEqual([`${prefix}/${read}`, status, code]);
-    expect((await fetch(`${base}/api/machines/pc1/${read}`, { headers: driving })).status).toBe(503);
+  for (const [read, status, told] of reads) {
+    for (const prefix of ["api", "api/machines/local", "api/machines/pc1"]) expect(await ask(`${prefix}/${read}`, watching)).toEqual([`${prefix}/${read}`, 403, { error: "read_only" }]);
+    for (const prefix of ["api", "api/machines/local"]) expect(await ask(`${prefix}/${read}`, driving)).toEqual([`${prefix}/${read}`, status, told]);
+    const remote = `api/machines/pc1/${read}`;
+    expect([remote, (await fetch(`${base}/${remote}`, { headers: driving })).status]).toEqual([remote, 503]);
   }
 }));
 
