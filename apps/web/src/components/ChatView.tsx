@@ -38,7 +38,7 @@ import { dropPendingListScroll, listEndPadded } from "../lib/followScroll.ts";
 import { paneStatus } from "../lib/status.ts";
 import { settleWaitingSends, waitingKey } from "../lib/sentWaiting.ts";
 import { SentWaitingList, useWaitingSends } from "./SentWaiting.tsx";
-import { DelegationCards, lastEndedTurn } from "./DelegationCards.tsx";
+import { DelegationCards, DelegationNotes, lastEndedTurn } from "./DelegationCards.tsx";
 import { ConversationRefresh } from "../lib/conversationRefresh.ts";
 import { failedReadWaits, ReadPendingRun } from "../lib/readPending.ts";
 import { usePageVisible } from "../lib/visibility.ts";
@@ -926,7 +926,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const footer = useMemo(() => <>
       <p className={waitWords === null || (loading && !waiting) ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>
       {loading && <ChatLoading />}
-      {showDelegatedTasks && <DelegationCards paneId={paneId} interactive={interactive && !watching} endedTurn={endedTurn} />}
+      {showDelegatedTasks ? <DelegationCards paneId={paneId} interactive={interactive && !watching} endedTurn={endedTurn} /> : <DelegationNotes />}
       {waitingShown && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
         resting={isAgentAtRest(workStatus)} onOpenTerminal={openTerminal} />}
       {error !== null && !waiting && (errorStatus === 401

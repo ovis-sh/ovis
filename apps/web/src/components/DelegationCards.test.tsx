@@ -442,7 +442,7 @@ it("keeps the tasks a pane was given apart from those it handed over", async () 
 });
 
 /** Chat over a fake PC whose conversation answers `answer`, for the pane that hands tasks over. */
-async function withChat(run: (chat: { answer: (response: ConversationResponse) => void; draw: (registry: MachineSessionRegistry, refreshKey: number, beside?: ReactNode) => Promise<void>; asked: string[] }) => Promise<void>): Promise<void> {
+async function withChat(run: (chat: { answer: (response: ConversationResponse) => void; draw: (registry: MachineSessionRegistry, refreshKey: number, beside?: ReactNode) => Promise<void>; asked: string[]; roster: RosterStore }) => Promise<void>): Promise<void> {
   let answer: ConversationResponse;
   const asked: string[] = [];
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
@@ -454,7 +454,7 @@ async function withChat(run: (chat: { answer: (response: ConversationResponse) =
     // happy-dom cannot parse CSS.escape() output inside ChatView's row selectors
     page.setGlobals({ HTMLDivElement: page.window.HTMLDivElement, CSS: { escape: (key: string) => key.replaceAll('"', "'") }, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
     const roster = rosterOf();
-    await run({ asked, answer: (response) => { answer = response; }, draw: async (registry, refreshKey, beside = null) => {
+    await run({ asked, roster, answer: (response) => { answer = response; }, draw: async (registry, refreshKey, beside = null) => {
       const read = Promise.withResolvers<void>();
       await page!.render(shown(registry, [], "w1:p1", { roster, chat: [createElement(ChatView, { key: "chat",
         paneId: "w1:p1", refreshKey, connected: true, ended: false, agent: "claude", agentStatus: "idle", interactive: true, onMetadata: () => read.resolve() }), beside] }));
@@ -465,23 +465,56 @@ async function withChat(run: (chat: { answer: (response: ConversationResponse) =
 const chatTurns = (...at: number[]): ConversationTurn[] => at.flatMap((ms) => [
   { role: "user", ts: new Date(ms).toISOString(), parts: [{ kind: "text", text: `ask ${ms}` }] }, { role: "assistant", ts: new Date(ms + 100).toISOString(), parts: [{ kind: "text", text: `answer ${ms}`, phase: "final_answer" }] }]);
 
-it("shows no running task in Chat until Show delegated tasks is on, and then the ones that run already", () => withChat(async ({ answer, draw, asked }) => {
-  const { registry, tell, listening } = fakeSessions();
-  let choose!: (showDelegatedTasks: boolean) => void;
-  const Switch = () => { const { update } = useSettings(); choose = (showDelegatedTasks) => update({ showDelegatedTasks }); return null; };
+let update: ReturnType<typeof useSettings>["update"];
+const Switch = () => { ({ update } = useSettings()); return null; };
+const besideSwitch = createElement(Switch, { key: "switch" });
+const choose = (showDelegatedTasks: boolean) => act(async () => { update({ showDelegatedTasks }); });
+
+it("shows no running task in Chat until Show delegated tasks is on, and then the ones that run already", () => withChat(async ({ answer, draw, asked, roster }) => {
+  const { registry, tell } = fakeSessions();
+  const followed = spyOn(roster, "subscribeAttention");
   answer({ source: "claude-transcript", activity: "idle", turns: chatTurns(1000) });
-  await draw(registry, 0, createElement(Switch, { key: "switch" }));
+  await draw(registry, 0, besideSwitch);
   await tell([handed("payments", { task_id: "worker-id" }), handed("relay"), task({ from: "w9:p1", to: "w1:p1" })]);
   expect(page!.container.querySelector(".chat-delegations")).toBeNull();
-  expect(listening()).toBe(0);
-  await act(async () => { choose(true); });
+  expect(followed).not.toHaveBeenCalled();
+  await choose(true);
+  expect(followed).toHaveBeenCalled();
   expect(line().textContent).toContain("2 working");
   expect(rows()).toHaveLength(1);
   expect(rows()[0]!.textContent).toContain("Task from Claude");
-  await act(async () => { choose(false); });
+  await choose(false);
   expect(page!.container.querySelector(".chat-delegations")).toBeNull();
-  expect(listening()).toBe(0);
   expect(asked.filter((url) => url.includes("task"))).toEqual([]);
+}));
+
+it("knows a task sent while the switch was off: its worker waits for the person", () => withChat(async ({ answer, draw, roster }) => {
+  const { registry, tell } = fakeSessions();
+  answer({ source: "claude-transcript", activity: "idle", turns: chatTurns(1000) });
+  await draw(registry, 0, besideSwitch);
+  await tellSent(tell, [handed("payments", { state: "unknown" }), handed("relay", { state: "unknown" })]);
+  // relay's pane holds another conversation by the time the switch goes on: its wait is not this task's
+  await act(async () => { roster.setMachines(rosterOf({ payments: { agent_status: "blocked" }, relay: { agent_status: "blocked", ...conversation("talk-new") } }).roster); });
+  await choose(true);
+  expect(line().textContent).toContain("Needs you: payments-api");
+  await press(line());
+  expect(rows().map((row) => [nameOf(row), row.dataset["state"]])).toEqual([["payments-api", "waiting"], ["relay-fix", "unknown"]]);
+}));
+
+it("drops a task sent while the switch was off once it ended and the coordinator had its next turn", () => withChat(async ({ answer, draw, roster }) => {
+  const { registry, tell } = fakeSessions();
+  answer({ source: "claude-transcript", activity: "idle", turns: chatTurns(500) });
+  await draw(registry, 0, besideSwitch);
+  const sent = handed("payments", { state: "working" });
+  await tellSent(tell, [sent]);
+  await choose(true);
+  expect(rows().map((row) => row.dataset["state"])).toEqual(["working"]);
+  await act(async () => { roster.setMachines(rosterOf({ payments: { agent_status: "idle", changed_at: 2000 } }).roster); });
+  await tell([{ ...sent, state: "unknown", updated_at: 2000 }]);
+  expect(rows().map((row) => row.dataset["state"])).toEqual(["unknown"]);
+  answer({ source: "claude-transcript", activity: "idle", turns: chatTurns(500, 3000) });
+  await draw(registry, 1, besideSwitch);
+  expect(rows()).toHaveLength(0);
 }));
 
 it("drops a finished row in Chat once the conversation holds the coordinator's next turn", () => withChat(async ({ answer, draw }) => {
