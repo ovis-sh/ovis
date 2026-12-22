@@ -1,12 +1,12 @@
 /**
- * Settings > Chat > Open files > In a split: a file or a repository diff opens as a panel of the pane's own tab,
- * beside the pane (apps/web/src/lib/docPanels.ts). Every file opened from the pane or from Files, and every change,
- * takes a tab of its own; the list the folder button opens there is scripts/doc-panel-files-regression.ts's. The panel comes back after a reload and stays through a
- * dropped connection, closing it leaves the pane's terminal and its agent running, a file that is gone or refused
- * says so, a note being written on a change outlives its pane, and a record this release does not read is neither drawn
- * nor written over. A picture takes a tab as text does
- * (the other kinds are scripts/doc-panel-media-regression.ts's), a folder named like a text file stays a popup, and a
- * panel too narrow for its tabs and its file's actions still reaches each of them.
+ * On a wide window a file or a repository diff opens as a panel of the pane's own tab, beside the pane
+ * (apps/web/src/lib/docPanels.ts). Every file opened from the pane or from Files, and every change, takes a tab of its
+ * own; the list the folder button opens there is scripts/doc-panel-files-regression.ts's. The panel comes back after a
+ * reload and stays through a dropped connection, closing it leaves the pane's terminal and its agent running, a file
+ * that is gone or refused says so, a note being written on a change outlives its pane, and a record this release does
+ * not read is neither drawn nor written over. A picture takes a tab as text does (the other kinds are
+ * scripts/doc-panel-media-regression.ts's), a folder named like a text file stays a popup, and a panel too narrow for
+ * its tabs and its file's actions still reaches each of them.
  * Run under `bun run check run --build bun scripts/doc-panel-regression.ts`.
  */
 import { Database } from "bun:sqlite";
@@ -101,7 +101,7 @@ await withLiveBrowser({
   await herdrRpc("pane.report_agent", { pane_id: pane, source: "manual", agent: "codex", state: "idle", agent_session_path: transcript });
   const url = `${origin}/?pane=${encodeURIComponent(pane)}`;
   const key = `ovis:pane-docs:${pane}`;
-  const split = { language: "en", defaultView: "chat", fileOpen: "split" };
+  const split = { language: "en", defaultView: "chat" };
 
   let socket: WebSocketRoute | null = null;
   let admit = true;
@@ -123,11 +123,11 @@ await withLiveBrowser({
     assert.ok(beside.panel.x >= beside.pane.x + beside.pane.width - 1, `the panel stands right of its pane: ${JSON.stringify(beside)}`);
     assert.ok(Math.abs(beside.panel.y - beside.pane.y) <= 1 && Math.abs(beside.panel.height - beside.pane.height) <= 1, `the panel is as tall as its pane: ${JSON.stringify(beside)}`);
     assert.ok(beside.panel.x + beside.panel.width <= whole.x + whole.width + 1, `the two share the cell the pane had alone: ${JSON.stringify({ whole, beside })}`);
-    assert.equal(await popup(page).count() + await page.locator("aside.file-panel").count(), 0, "no viewer opens over the app or beside the pane column");
+    assert.equal(await popup(page).count(), 0, "no viewer opens over the app");
     assert.equal(await page.evaluate(() => history.state?.["ovis:file-preview"]), undefined, "the panel takes no history entry");
     assert.deepEqual(await tabs(page), ["guide.md"]);
     await live.shot(page, "doc-panel-beside-chat.png");
-    console.log("PASS a file opened from the pane splits the pane's tab and stands right of it, with no popup, side panel or history entry");
+    console.log("PASS a file opened from the pane splits the pane's tab and stands right of it, with no popup or history entry");
 
     await chatLink(page, "notes").click();
     await panel(page).getByText("Plain notes for the release.", { exact: true }).waitFor();
@@ -340,7 +340,7 @@ await withLiveBrowser({
     await popup(page).getByRole("heading", { name: "Release guide", exact: true }).waitFor();
     assert.equal(await panel(page).count(), 0);
     assert.equal(await stored(page, key), null);
-    console.log("PASS on a phone the same setting opens the file as a popup, as before");
+    console.log("PASS on a phone the file opens as a popup");
   });
 
   const second = (await paneSplit(pane, "right", false)).pane_id;

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { act, createElement } from "react";
+import { browserPanels } from "./browserPanels.ts";
 import { docPanels } from "./docPanels.ts";
 import type { BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
-import { FILE_PREVIEW_KEY, WEB_PANEL_DOCKED_KEY, WEB_PANEL_KEY } from "./historyKeys.ts";
+import { FILE_PREVIEW_KEY, WEB_PANEL_KEY } from "./historyKeys.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { useFilePanels, type FilePanelsParams } from "./useFilePanels.ts";
@@ -53,7 +54,7 @@ async function mount(over: Partial<FilePanelsParams> = {}, settings: Partial<Set
 
 const tabs = (): string[] => (docPanels.of("local", PANE)?.tabs ?? []).map((tab) => `${tab.doc.kind} ${tab.doc.kind === "web" ? tab.doc.url : tab.doc.path}`);
 const fileEntries = (): number => entries.filter((entry) => (entry as Record<string, unknown> | null)?.[FILE_PREVIEW_KEY] !== undefined).length;
-const pageEntries = (): number => entries.filter((entry) => { const state = entry as Record<string, unknown> | null; return state?.[WEB_PANEL_KEY] !== undefined || state?.[WEB_PANEL_DOCKED_KEY] !== undefined; }).length;
+const pageEntries = (): number => entries.filter((entry) => (entry as Record<string, unknown> | null)?.[WEB_PANEL_KEY] !== undefined).length;
 const frontTab = (): string | undefined => {
   const panel = docPanels.of("local", PANE);
   const tab = panel?.tabs.find((candidate) => candidate.id === panel.active);
@@ -69,12 +70,12 @@ const kept = (over: Partial<BrowserPanel> = {}): BrowserPanel => ({
 
 it("gives every file, from the pane or from Files, and every change a tab of its own beside the pane", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
   expect(tabs()).toEqual(["file docs/guide.md"]);
   expect(panels.viewing).toBeNull();
   expect(fileEntries()).toBe(0);
 
-  await act(async () => { panels.openPaneFile({ path: "src/app.ts:7", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "src/app.ts:7", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.viewFile("notes.txt"); });
   await act(async () => { panels.openDiff(DIFF); });
   expect(tabs()).toEqual(["file docs/guide.md", "file src/app.ts:7", "file notes.txt", "diff src/app.ts"]);
@@ -89,10 +90,9 @@ it.each([
   ["a caller that names no roster", { findPane: undefined }, {}, "docs/guide.md"],
   ["a tab herdr shows one pane of", { paneZoomed: () => true }, {}, "docs/guide.md"],
   ["Open files > In a popup", {}, { fileOpen: "popup" as const }, "docs/guide.md"],
-  ["Open files > Beside the pane", {}, { fileOpen: "panel" as const }, "docs/guide.md"],
-])("opens %s in the viewer as before", async (_what, over, settings, path) => {
+])("opens %s in a popup", async (_what, over, settings, path) => {
   await mount(over, settings);
-  await act(async () => { panels.openPaneFile({ path, paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path, paneId: "p1", machineId: "local" }); });
   expect(tabs()).toEqual([]);
   expect(panels.viewing).toMatchObject({ path, paneId: "p1" });
   expect(fileEntries()).toBe(1);
@@ -100,25 +100,14 @@ it.each([
 
 it("puts a file of any kind beside the pane, from the pane or from Files, when its name says what it is", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "shots/a.png", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "shots/a.png", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.viewFile("/r/paper.PDF"); });
-  await act(async () => { panels.openPaneFile({ path: "demo.mp4", paneId: "p1", machineId: "local" }); });
-  await act(async () => { panels.openPaneFile({ path: "Makefile:12", paneId: "p1", machineId: "local" }); });
-  await act(async () => { panels.openPaneFile({ path: "dist/app.zip", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "demo.mp4", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "Makefile:12", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "dist/app.zip", paneId: "p1", machineId: "local" }); });
   expect(tabs()).toEqual(["file shots/a.png", "file /r/paper.PDF", "file demo.mp4", "file Makefile:12", "file dist/app.zip"]);
   expect(panels.viewing).toBeNull();
   expect(fileEntries()).toBe(0);
-});
-
-it("leaves the panel beside the pane column to text alone", async () => {
-  await mount({}, { fileOpen: "panel" });
-  await act(async () => { panels.openPaneFile({ path: "VERSION", paneId: "p1", machineId: "local" }); });
-  expect(panels.fileDocked).toBe(false);
-  await act(async () => { panels.reportFileKind("file", "VERSION"); });
-  expect(panels.fileDocked).toBe(false);
-  await act(async () => { panels.reportFileKind("text", "VERSION"); });
-  expect(panels.fileDocked).toBe(true);
-  expect(tabs()).toEqual([]);
 });
 
 it("keeps a change in its dialog where the split cannot take it", async () => {
@@ -130,7 +119,7 @@ it("keeps a change in its dialog where the split cannot take it", async () => {
 
 it.each(["text", "file"] as const)("moves a popup into the split once a file (%s) was found there, and gives its entry back", async (kind) => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "VERSION", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "VERSION", paneId: "p1", machineId: "local" }); });
   expect(panels.viewing).toMatchObject({ path: "VERSION" });
   await act(async () => { panels.reportFileKind(kind, "VERSION"); });
   expect(tabs()).toEqual(["file VERSION"]);
@@ -140,18 +129,18 @@ it.each(["text", "file"] as const)("moves a popup into the split once a file (%s
 
 it("moves the file chosen among several of the same name, not the name", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "VERSION:3", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "VERSION:3", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.reportFileKind("text", "/r/lib/VERSION:3"); });
   expect(tabs()).toEqual(["file /r/lib/VERSION:3"]);
 });
 
 it("opens a file the PC listed as one beside the pane at once, whatever its name says", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "/r/VERSION", paneId: "p1", machineId: "local", presentation: "split" }); });
+  await act(async () => { panels.openFile({ path: "/r/VERSION", paneId: "p1", machineId: "local", presentation: "split" }); });
   expect(tabs()).toEqual(["file /r/VERSION"]);
   expect(panels.viewing).toBeNull();
   await mount({}, { fileOpen: "popup" });
-  await act(async () => { panels.openPaneFile({ path: "/r/VERSION", paneId: "p1", machineId: "local", presentation: "split" }); });
+  await act(async () => { panels.openFile({ path: "/r/VERSION", paneId: "p1", machineId: "local", presentation: "split" }); });
   expect(panels.viewing).toEqual({ path: "/r/VERSION", paneId: "p1", machineId: "local" });
 });
 
@@ -165,7 +154,7 @@ it("offers lists beside the pane only where files open beside it, and opens File
   expect(panels.filesAsked).toBe(asked + 1);
   await act(async () => { panels.revealFiles(); });
   expect(panels.filesTab).toBe("browse");
-  for (const [over, settings] of [[{ filePanelAvailable: false }, {}], [{}, { fileOpen: "popup" as const }], [{}, { fileOpen: "panel" as const }]] as const) {
+  for (const [over, settings] of [[{ filePanelAvailable: false }, {}], [{}, { fileOpen: "popup" as const }]] as const) {
     await mount(over, settings);
     expect(panels.listsOn).toBe(false);
   }
@@ -173,16 +162,16 @@ it("offers lists beside the pane only where files open beside it, and opens File
 
 it("leaves a folder in its popup, and offers no header button for it", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "src/tools", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "src/tools", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.reportFileKind("folder", "src/tools"); });
   expect(tabs()).toEqual([]);
   expect(panels.viewing).toMatchObject({ path: "src/tools" });
-  expect(panels.toggleFilePresentation).toBeUndefined();
+  expect(panels.showFileBeside).toBeUndefined();
 });
 
 it("gives a file from Files that says it is one only once read a tab of its own, and closes a Files dialog that stood over the app", async () => {
-  await mount({}, { filesPanel: false });
-  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await mount();
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.setFilesOpen(true); });
   await act(async () => { panels.viewFile("VERSION"); });
   expect(panels.viewing).toMatchObject({ path: "VERSION" });
@@ -193,44 +182,40 @@ it("gives a file from Files that says it is one only once read a tab of its own,
   expect(panels.filesOpen).toBe(false);
 });
 
-it("leaves Files open where it stands beside the panes", async () => {
-  await mount({}, { filesPanel: true });
-  await act(async () => { panels.setFilesOpen(true); });
-  await act(async () => { panels.viewFile("VERSION"); });
-  await act(async () => { panels.reportFileKind("text", "VERSION"); });
-  expect(tabs()).toEqual(["file VERSION"]);
-  expect(panels.filesOpen).toBe(true);
-});
-
 it.each([["docs/guide.md", "text"], ["shots/a.png", "file"]] as const)("offers the popup's header button for a file found (%s), and moves that file into the split", async (path, kind) => {
   await mount({ filePanelAvailable: false });
-  await act(async () => { panels.openPaneFile({ path, paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path, paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.reportFileKind(kind, path); });
   expect(panels.viewing).toMatchObject({ path });
-  expect(panels.toggleFilePresentation).toBeUndefined();
+  expect(panels.showFileBeside).toBeUndefined();
 
-  await mount();
+  // also with Open files set to a popup, which moves nothing by itself
+  await mount({}, { fileOpen: "popup" });
+  await act(async () => { panels.reportFileKind(kind, path); });
   expect(panels.viewing).toMatchObject({ path });
-  await act(async () => { panels.toggleFilePresentation!(); });
+  await mount({ paneZoomed: () => true }, { fileOpen: "popup" });
+  expect(panels.showFileBeside).toBeUndefined();
+  await mount({}, { fileOpen: "popup" });
+  await act(async () => { panels.showFileBeside!(); });
   expect(tabs()).toEqual([`file ${path}`]);
   expect(panels.viewing).toBeNull();
 });
 
 it("shows a folder its tab found under a file's name as a popup, and does not send it back", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "notes.md", paneId: "p1", machineId: "local", presentation: "popup" }); });
+  await act(async () => { panels.openFile({ path: "notes.md", paneId: "p1", machineId: "local", presentation: "popup" }); });
   expect(tabs()).toEqual([]);
   expect(panels.viewing).toMatchObject({ path: "notes.md", presentation: "popup" });
   await act(async () => { panels.reportFileKind("folder", "notes.md"); });
   expect(tabs()).toEqual([]);
-  expect(panels.toggleFilePresentation).toBeUndefined();
+  expect(panels.showFileBeside).toBeUndefined();
 });
 
 it("puts a page opened beside the pane in that pane's own tab, as a tab of its own, with no page in the window's place and no history entry", async () => {
   await mount({}, PAGES);
-  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
   await act(async () => { expect(panels.openWebPage("http://127.0.0.1:5173/app", false, "local")).toBe(true); });
-  await act(async () => { panels.openPaneFile({ path: "src/app.ts", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFile({ path: "src/app.ts", paneId: "p1", machineId: "local" }); });
   expect(tabs()).toEqual(["file docs/guide.md", "web http://localhost:5173/app", "file src/app.ts"]);
   expect(panels.webPage).toBeNull();
   expect(pageEntries()).toBe(0);
@@ -254,17 +239,28 @@ it("opens a page the other way on Shift, into the split too", async () => {
 });
 
 it.each([
-  ["Open files > In a popup", {}, { fileOpen: "popup" as const }],
-  ["Open files > Beside the pane", {}, { fileOpen: "panel" as const }],
   ["a window too narrow for a panel", { filePanelAvailable: false }, {}],
   ["a pane no roster holds", { findPane: () => undefined }, {}],
   ["no pane in front", { selectedPaneId: null }, {}],
   ["a pane of another PC in front", { selectedMachineId: "desk" }, {}],
-])("shows a page in the window's own place as before with %s", async (_what, over, settings) => {
+  ["a tab herdr shows one pane of", { paneZoomed: () => true }, {}],
+])("shows a page in a popup with %s", async (_what, over, settings) => {
   await mount(over, { ...PAGES, ...settings });
   await act(async () => { expect(panels.openWebPage("http://localhost:5173/app", false, "local")).toBe(true); });
   expect(tabs()).toEqual([]);
   expect(panels.webPage).toBe("http://localhost:5173/app");
+  expect(pageEntries()).toBe(1);
+  await act(async () => { panels.closeWebPage(); });
+  expect(panels.webPage).toBeNull();
+  expect(index).toBe(0);
+});
+
+it("puts a page beside the pane whatever Open files says: Web links is the page's own setting", async () => {
+  await mount({}, { ...PAGES, fileOpen: "popup" });
+  await act(async () => { expect(panels.openWebPage("http://localhost:5173/app", false, "local")).toBe(true); });
+  await act(async () => { panels.placeBrowserPanel(kept({ url: "http://localhost:3000/" }), "t1"); });
+  expect(tabs()).toEqual(["web http://localhost:5173/app", "web http://localhost:3000/"]);
+  expect(panels.webPage).toBeNull();
 });
 
 it("opens no page of an address this window cannot frame, in the split as elsewhere", async () => {
@@ -279,11 +275,11 @@ it("opens no page of an address this window cannot frame, in the split as elsewh
 
 it("places the panel the server keeps for a tab beside the pane it names, once: asked again, it leaves what is in front there in front", async () => {
   await mount({}, PAGES);
-  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
-  await act(async () => { expect(panels.placeBrowserPanel(kept(), "t1")).toBe(true); });
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.placeBrowserPanel(kept(), "t1"); });
   expect(tabs()).toEqual(["file docs/guide.md", "web http://localhost:5173/app"]);
-  await act(async () => { panels.openPaneFile({ path: "src/app.ts", paneId: "p1", machineId: "local" }); });
-  await act(async () => { expect(panels.placeBrowserPanel(kept(), "t1")).toBe(true); });
+  await act(async () => { panels.openFile({ path: "src/app.ts", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.placeBrowserPanel(kept(), "t1"); });
   expect(tabs()).toEqual(["file docs/guide.md", "web http://localhost:5173/app", "file src/app.ts"]);
   expect(frontTab()).toBe("src/app.ts");
   expect(panels.webPage).toBeNull();
@@ -291,7 +287,7 @@ it("places the panel the server keeps for a tab beside the pane it names, once: 
 
 it("places a panel under the address this browser keeps its page by, whichever name of the PC the server was given", async () => {
   await mount({}, PAGES);
-  await act(async () => { expect(panels.placeBrowserPanel(kept({ url: "http://127.0.0.1:5173/app" }), "t1")).toBe(true); });
+  await act(async () => { panels.placeBrowserPanel(kept({ url: "http://127.0.0.1:5173/app" }), "t1"); });
   await act(async () => { expect(panels.openWebPage("http://localhost:5173/app", false, "local")).toBe(true); });
   expect(tabs()).toEqual(["web http://localhost:5173/app"]);
 });
@@ -302,35 +298,95 @@ it.each([
   ["an owner the roster shows in another tab", { findPane: () => ({ ...PANE, tab_id: "t5" }) }, {}, kept(), "t1"],
   ["an address this window cannot frame", {}, {}, kept({ url: "http://localhost:7317/" }), "t1"],
   ["a window too narrow for a panel", { filePanelAvailable: false }, {}, kept(), "t1"],
-  ["Open files not In a split", {}, { fileOpen: "panel" as const }, kept(), "t1"],
-])("places no panel for %s, and says so", async (_what, over, settings, panel, tabId) => {
+])("places no panel for %s", async (_what, over, settings, panel, tabId) => {
   await mount(over, { ...PAGES, ...settings });
-  await act(async () => { expect(panels.placeBrowserPanel(panel, tabId)).toBe(false); });
+  await act(async () => { panels.placeBrowserPanel(panel, tabId); });
   expect(tabs()).toEqual([]);
-});
-
-it("says a panel stands in the layout where it does already, though Open files is no longer In a split", async () => {
-  await mount({}, PAGES);
-  await act(async () => { panels.openWebPage("http://localhost:5173/app", false, "local"); });
-  await mount({}, { ...PAGES, fileOpen: "panel" });
-  await act(async () => { expect(panels.placeBrowserPanel(kept(), "t1")).toBe(true); });
-  expect(tabs()).toEqual(["web http://localhost:5173/app"]);
 });
 
 it("knows a placed page as the panel the server keeps: one that stood there with none takes it, and one known as a panel stays that panel", async () => {
   await mount({}, PAGES);
   await act(async () => { panels.openWebPage("http://localhost:5173/app", false, "local"); });
   expect(knownAs()).toEqual([undefined]);
-  await act(async () => { expect(panels.placeBrowserPanel(kept(), "t1")).toBe(true); });
+  await act(async () => { panels.placeBrowserPanel(kept(), "t1"); });
   expect(knownAs()).toEqual(["bp_page"]);
-  await act(async () => { expect(panels.placeBrowserPanel(kept({ id: "bp_other" }), "t1")).toBe(true); });
+  await act(async () => { panels.placeBrowserPanel(kept({ id: "bp_other" }), "t1"); });
   expect(knownAs()).toEqual(["bp_page"]);
 });
 
-it("shows a page whose address the layout would not read back in the window's own place: in the split a reload would lose it", async () => {
+it("shows a page whose address the layout would not read back in a popup: beside the pane a reload would lose it", async () => {
   await mount({}, PAGES);
   const long = `http://localhost:5173/?q=${"a".repeat(2048)}`;
   await act(async () => { expect(panels.openWebPage(long, false, "local")).toBe(true); });
   expect(tabs()).toEqual([]);
   expect(panels.webPage).toBe(long);
+});
+
+it("puts a file pressed in a popup beside the pane, closing that popup, and shows a folder or a name it cannot tell in the popup's place", async () => {
+  await mount();
+  await act(async () => { panels.openFile({ path: "src/tools", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.reportFileKind("folder", "src/tools"); });
+  await act(async () => { panels.openFromPopup("src/tools/lib"); });
+  expect(panels.viewing).toEqual({ path: "src/tools/lib", paneId: "p1", machineId: "local" });
+  expect(fileEntries()).toBe(1);
+  await act(async () => { panels.openFromPopup("src/tools/lib/a.ts"); });
+  expect(tabs()).toEqual(["file src/tools/lib/a.ts"]);
+  expect(panels.viewing).toBeNull();
+  expect(index).toBe(0);
+
+  await mount({}, { fileOpen: "popup" });
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openFromPopup("docs/next.md"); });
+  expect(panels.viewing).toMatchObject({ path: "docs/next.md" });
+  expect(tabs()).toEqual(["file src/tools/lib/a.ts"]);
+});
+
+it("reopens what was closed beside the pane there, the last closed first", async () => {
+  await mount({}, PAGES);
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openDiff(DIFF); });
+  await act(async () => { panels.placeBrowserPanel(kept(), "t1"); });
+  expect(panels.canReopenPanel).toBe(false);
+  await act(async () => { for (const tab of docPanels.of("local", PANE)!.tabs) docPanels.closeTab("local", PANE, tab.id); });
+  expect(tabs()).toEqual([]);
+  await act(async () => { panels.setFilesOpen(true); });
+  await act(async () => { panels.reopenClosedPanel(); });
+  // its tab let go of the panel the server kept it as: the page is asked for anew
+  expect(knownAs()).toEqual([undefined]);
+  expect(docPanels.asked("local", "p1", "http://localhost:5173/app")).toBe(true);
+  expect(panels.filesOpen).toBe(false);
+  await act(async () => { panels.reopenClosedPanel(); });
+  await act(async () => { panels.reopenClosedPanel(); });
+  expect(tabs()).toEqual(["web http://localhost:5173/app", "diff src/app.ts", "file docs/guide.md"]);
+  expect(panels.canReopenPanel).toBe(false);
+});
+
+it("reopens in a popup what was closed beside a pane of a tab that is not in front, or that can hold it no longer", async () => {
+  const others: NonNullable<FilePanelsParams["findPane"]> = (machineId, paneId) => findPane(machineId, paneId) ?? (paneId === "p2" ? { pane_id: "p2", tab_id: "t2", terminal_id: "p2:term" } : undefined);
+  await mount({ findPane: others }, PAGES);
+  const closeAll = async (): Promise<void> => { await act(async () => { for (const tab of docPanels.of("local", PANE)?.tabs ?? []) docPanels.closeTab("local", PANE, tab.id); }); };
+  await act(async () => { panels.openFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openDiff(DIFF); });
+  await closeAll();
+  await mount({ findPane: others, selectedPaneId: "p2" }, PAGES);
+  await act(async () => { panels.reopenClosedPanel(); });
+  expect(panels.diffViewing).toEqual(DIFF);
+  await act(async () => { page.window.history.go(-1); });
+  await mount({ findPane: others, filePanelAvailable: false }, PAGES);
+  await act(async () => { panels.reopenClosedPanel(); });
+  expect(panels.viewing).toEqual({ path: "docs/guide.md", paneId: "p1", machineId: "local", presentation: "popup" });
+  expect(tabs()).toEqual([]);
+});
+
+it("remembers no page a paired PC's own Ovis keeps: this window never asks that PC to open one", async () => {
+  const desk: NonNullable<FilePanelsParams["findPane"]> = () => PANE;
+  browserPanels.trackPcs(["desk"]);
+  try {
+    await mount({ findPane: desk, selectedMachineId: "desk" }, PAGES);
+    await act(async () => { panels.placeBrowserPanel(kept({ machine_id: "desk" }), "t1"); });
+    await act(async () => { docPanels.close("desk", PANE); });
+    expect(panels.canReopenPanel).toBe(false);
+  } finally {
+    browserPanels.trackPcs([], ["desk"]);
+  }
 });

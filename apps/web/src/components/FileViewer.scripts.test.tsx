@@ -34,19 +34,21 @@ function pc(kind: Transport["kind"]): Transport {
   };
 }
 
-const frames = () => [...page.container.querySelectorAll<HTMLIFrameElement>("iframe")];
-const button = (label: string) => [...page.container.querySelectorAll("button")].filter((node) => node.textContent === label);
+/** the whole page: the popup is drawn outside the container */
+const drawn = () => page.container.ownerDocument.body;
+const frames = () => [...drawn().querySelectorAll<HTMLIFrameElement>("iframe")];
+const button = (label: string) => [...drawn().querySelectorAll("button")].filter((node) => node.textContent === label);
 const press = async (label: string): Promise<void> => {
   const [item] = button(label);
   if (!item) throw new Error(`Missing ${label} button`);
   await act(async () => item.click());
 };
-const shown = () => page.container.textContent;
+const shown = () => drawn().textContent;
 async function until(done: () => boolean): Promise<void> {
   await act(async () => {});
   expect(done()).toBe(true);
 }
-async function view(transport: Transport, path: string, place: { page?: boolean; docked?: boolean; pane?: boolean } = { page: true }): Promise<void> {
+async function view(transport: Transport, path: string, place: { page?: boolean; pane?: boolean } = { page: true }): Promise<void> {
   setTransport(transport);
   await page.render(createElement(SettingsProvider, { children: createElement(FileViewer, { path, paneId: null, onClose() {}, ...place }) }));
   await until(() => frames().length === 1);
@@ -109,7 +111,7 @@ test("over a relay the render host is told whether the page's scripts were asked
 
 const PANE = { pane: true };
 const running = () => frames()[0]?.getAttribute("data-page-scripts");
-const stop = () => page.container.querySelector<HTMLButtonElement>('button[aria-label="Stop scripts"]');
+const stop = () => drawn().querySelector<HTMLButtonElement>('button[aria-label="Stop scripts"]');
 
 test("a tab of a pane's panel remembers the file whose scripts were asked for, until Stop scripts", async () => {
   await view(pc("native"), "/w/report.html", PANE);
@@ -121,7 +123,7 @@ test("a tab of a pane's panel remembers the file whose scripts were asked for, u
   await view(pc("native"), "/w/report.html", PANE);
   expect([running(), button("Run scripts").length]).toEqual(["on", 0]);
   // Then nobody pressed anything in this viewer: the page gets no press, and no focus, before the person gives it one
-  expect(page.container.querySelector("[data-page-shield]")).not.toBeNull();
+  expect(drawn().querySelector("[data-page-shield]")).not.toBeNull();
   await page.render(null);
   await view(pc("native"), "/w/other.html", PANE);
   expect(running()).toBe("off");
@@ -136,7 +138,7 @@ test("a tab of a pane's panel remembers the file whose scripts were asked for, u
   expect(running()).toBe("off");
 });
 
-test.each([["the reader", { page: true }], ["the panel beside the pane column", { docked: true }]] as const)("%s neither reads what a tab of a pane remembers nor adds to it", async (_what, place) => {
+test.each([["the reader", { page: true }], ["the popup", {}]] as const)("%s neither reads what a tab of a pane remembers nor adds to it", async (_what, place) => {
   await view(pc("native"), "/w/report.html", PANE);
   await press("Run scripts");
   await page.render(null);

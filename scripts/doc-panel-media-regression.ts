@@ -1,7 +1,7 @@
 /**
- * Settings > Chat > Open files > In a split: a picture, a PDF, a sound and an HTML page join as tabs beside the terminal
- * as text does (apps/web/src/lib/filePresentation.ts), and none of them takes the keyboard from it. A PDF is where it
- * was when its tab comes back, and a sound stops when its tab goes behind another. An HTML page runs its scripts once
+ * Settings > Chat > Open files > Beside the pane: a picture, a PDF, a sound and an HTML page join as tabs beside the
+ * terminal as text does (apps/web/src/lib/filePresentation.ts), and none of them takes the keyboard from it. A PDF is
+ * where it was when its tab comes back, and a sound stops when its tab goes behind another. An HTML page runs its scripts once
  * Run scripts was pressed for that file, after a reload too, until Stop scripts; one that takes the focus by itself
  * loses them, and every key typed meanwhile reaches the terminal.
  * Run under `bun run check run --build bun scripts/doc-panel-media-regression.ts`.
@@ -75,7 +75,7 @@ await withLiveBrowser({ tempPrefix: "ovis-panel-media-" }, async (live) => {
     await waitUntil(async () => (await screen()).includes(words), `the terminal got every key of ${words}`);
   };
   const url = `${origin}/?pane=${encodeURIComponent(pane)}`;
-  const settings = { language: "en", defaultView: "terminal", fileOpen: "split" };
+  const settings = { language: "en", defaultView: "terminal" };
 
   await live.openPage({ width: 1440, height: 900, settings, url, waitForLive: true, timeoutMs: 15_000 }, async ({ page, errors }) => {
     await press(page, "shot.png");

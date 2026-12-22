@@ -154,9 +154,10 @@ export async function uiComposerStart(m: UiShared, s: UiSetup, a: UiDesktopPage)
     await page.keyboard.press("Escape");
     await page.locator(".row-menu").waitFor({ state: "detached" });
     await filesButton.click();
-    await page.getByRole("dialog", { name: "Files", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Close files", exact: true }).click();
-    await page.getByRole("dialog", { name: "Files", exact: true }).waitFor({ state: "detached" });
+    const files = page.locator(".doc-panel-list-column:not([hidden])");
+    await files.waitFor();
+    await filesButton.click();
+    await files.waitFor({ state: "detached" });
     // before the permission question is answered the item already reads as on: in-app alerts show
     assert.equal(await alertsState(page), "On in the app");
     assert.equal(await alertsOffMarked(page), false, "alerts that are on leave the More button unmarked");

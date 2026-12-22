@@ -152,7 +152,7 @@ function Brand() {
 export function AppStarting() {
   const t = useT();
   return (
-    <div className="app [--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)] [--file-panel-shown-w:min(max(320px,min(var(--file-panel-user-w,min(42vw,560px)),60vw)),calc(100vw-var(--sidebar-shown-w)-320px))] flex flex-col h-[var(--app-height,100dvh)]">
+    <div className="app [--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)] flex flex-col h-[var(--app-height,100dvh)]">
       <header className="app-header">
         <Brand />
       </header>

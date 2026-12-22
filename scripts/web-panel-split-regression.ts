@@ -1,7 +1,6 @@
 /**
- * With Settings > Chat > Open files > In a split, a page a PC serves on its own localhost opens in the tab of the pane
- * it was opened from, as a tab of that pane's own panel next to its files (apps/web/src/lib/docPanels.ts), and no longer
- * beside the whole pane column. It is still the browser panel of that pane's tab (packages/protocol/browser-panel.ts):
+ * A page a PC serves on its own localhost opens in the tab of the pane it was opened from, as a tab of that pane's own
+ * panel next to its files (apps/web/src/lib/docPanels.ts), also while files open in a popup. It is the browser panel of that pane's tab (packages/protocol/browser-panel.ts):
  * the server keeps it, a reload and a browser that never showed it find it beside its pane, and closing its tab ends
  * it on the server. Only opening it asks the server to keep it: a page another device closed stays closed, also in a
  * browser that still has it in its own layout and reloads. The other windows of the same browser show it, and lose
@@ -56,7 +55,7 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
   const framed = `http://127.0.0.1:${dev.port}/`;
   const name = `127.0.0.1:${dev.port}`;
   const url = `${live.origin}/?pane=${encodeURIComponent(pane.pane_id)}`;
-  const settings = { language: "en", webLinks: "panel", fileOpen: "split" };
+  const settings = { language: "en", webLinks: "panel" };
   const kept = async (): Promise<BrowserPanel[]> => (await (await fetch(`${live.origin}${BROWSER_PANELS_PATH}`)).json() as BrowserPanelList).panels;
   const pc = (await (await fetch(`${live.origin}/api/machines`)).json() as MachineRoster).machines.find((machine) => machine.id === "local")!.name;
   const tab = (page: Page, tabId: string): Locator => page.locator(`.tab-strip [role="tab"][data-tab-id="${tabId}"]`);
@@ -64,7 +63,7 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
   const heading = (page: Page): Locator => docs(page).frameLocator(".web-panel-page").getByRole("heading", { name: "Dev server", exact: true });
   const tabs = (page: Page): Promise<string[]> => docs(page).getByRole("tab").allTextContents();
   const since = (page: Page): Promise<number | undefined> => heading(page).evaluate(() => (window as unknown as { keptSince?: number }).keptSince);
-  const outside = async (page: Page): Promise<number> => await page.locator(".file-panel").count() + await page.getByRole("dialog").count();
+  const outside = (page: Page): Promise<number> => page.getByRole("dialog").count();
   const fromPalette = async (page: Page): Promise<void> => {
     await page.keyboard.press("ControlOrMeta+Shift+K");
     const search = page.getByRole("dialog", { name: "Command palette" }).getByRole("searchbox", { name: "Search panes and actions", exact: true });
@@ -88,8 +87,8 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
     assert.ok(beside.panel.x >= beside.pane.x + beside.pane.width - 1, `the page stands right of its pane: ${JSON.stringify(beside)}`);
     assert.ok(Math.abs(beside.panel.y - beside.pane.y) <= 1 && Math.abs(beside.panel.height - beside.pane.height) <= 1, `it is as tall as its pane: ${JSON.stringify(beside)}`);
     assert.ok(beside.panel.x + beside.panel.width <= whole.x + whole.width + 1, `the two share the cell the pane had alone: ${JSON.stringify({ whole, beside })}`);
-    assert.equal(await outside(page), 0, "the page takes neither the panel beside the pane column nor a popup");
-    assert.equal(await page.evaluate(() => (history.state as Record<string, unknown> | null)?.["ovis:web-panel"] ?? (history.state as Record<string, unknown> | null)?.["ovis:web-panel-docked"]), undefined, "and no history entry");
+    assert.equal(await outside(page), 0, "the page takes no popup");
+    assert.equal(await page.evaluate(() => (history.state as Record<string, unknown> | null)?.["ovis:web-panel"]), undefined, "and no history entry");
     assert.deepEqual(await tabs(page), [name]);
     assert.equal(await docs(page).locator(".web-panel-page").getAttribute("src"), framed);
     await live.shot(page, "web-panel-split-beside-pane.png");

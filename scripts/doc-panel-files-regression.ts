@@ -1,5 +1,5 @@
 /**
- * Settings > Chat > Open files > In a split: the folder button opens the pane's files as a list in the pane's own
+ * On a wide window the folder button opens the pane's files as a list in the pane's own
  * document panel (apps/web/src/components/PanelFiles.tsx), and each file pressed in it joins as a tab. The terminal
  * changes width once for a press at most, the keyboard goes back to it when the list goes, and Hangul being composed
  * in it survives a tab that opens. A tab of several terminals cuts only the pane the list belongs to; a zoomed tab, a
@@ -62,7 +62,7 @@ await withLiveBrowser({ tempPrefix: "ovis-panel-files-" }, async (live) => {
   const pane = created.root_pane.pane_id;
   await herdrRpc("pane.send_text", { pane_id: pane, text: "cat\n" });
   const url = `${origin}/?pane=${encodeURIComponent(pane)}`;
-  const split = { language: "en", defaultView: "terminal", fileOpen: "split" };
+  const split = { language: "en", defaultView: "terminal" };
   const screen = async (): Promise<string> => JSON.stringify(await herdrRpc("pane.read", { pane_id: pane, source: "recent", lines: 40 }));
 
   await live.openPage({ width: 1280, height: 800, settings: split, url, waitForLive: true, timeoutMs: 15_000, checkErrors: "the list at 1280" }, async ({ page, context }) => {
@@ -250,7 +250,7 @@ await withLiveBrowser({ tempPrefix: "ovis-panel-files-" }, async (live) => {
   }
   console.log("PASS the list fits its words in the four languages, in dark and in light");
 
-  for (const [what, options] of [["a popup", { width: 1440, settings: { ...split, fileOpen: "popup" } }], ["a window too narrow for a panel", { width: 900, settings: split }]] as const) {
+  for (const [what, options] of [["a popup", { width: 1440, settings: split, storage: { "ovis:file-open": JSON.stringify("popup") } }], ["a window too narrow for a panel", { width: 900, settings: split }]] as const) {
     await live.openPage({ height: 800, ...options, url, waitForLive: true, timeoutMs: 15_000, checkErrors: what }, async ({ page }) => {
       assert.equal(await page.locator(".header-changes-button").count(), 0, `no Changes button with ${what}`);
       await folderButton(page).click();

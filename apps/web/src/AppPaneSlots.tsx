@@ -47,8 +47,6 @@ import type { useUnsentRecovery } from "./lib/useUnsentRecovery.ts";
 import type { useTabSheet } from "./lib/useTabSheet.ts";
 
 const KEY_FOCUS_MS = 1000;
-/** A page that stands in a pane's own panel is its tab's already: only the window's own place opens one (lib/useBrowserPanel.ts). */
-const opensNothing = (): boolean => false;
 
 function SlotSessions({ slot, machineIds, children }: { slot: SplitSlot; machineIds: readonly string[]; children: ReactNode }) {
   return slot !== "a" ? <MachineSessionsProvider machineIds={machineIds}>{children}</MachineSessionsProvider> : <>{children}</>;
@@ -92,7 +90,7 @@ export interface AppPaneSlotsProps {
   closeTabRequest: ReturnType<typeof useRenameRequest>["renameRequest"];
   clearCloseTabRequest: ReturnType<typeof useRenameRequest>["clearRenameRequest"];
   paneActionsRef: RefObject<PaneActions | null>;
-  openFile: ReturnType<typeof useFilePanels>["openPaneFile"];
+  openFile: ReturnType<typeof useFilePanels>["openFile"];
   /** the window has room for a document panel beside a pane (lib/docPanels.ts) */
   docPanels: boolean;
   /** a list may stand open in it (lib/panelLists.ts) */
@@ -252,8 +250,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     // the page as this window frames it; an address it cannot frame has no page to show, and its tab says so.
                     // Its connection is its own PC's, as the roster says: the header's chip speaks for the terminal in front alone
                     const page = doc.panelId === undefined ? pageFor(doc.url, machineId, window.location, true) : keptPage(doc.url, machineId, window.location);
-                    return page === null ? null : <BrowserPanelSlot placed panelId={doc.panelId} page={page} hidden={false} docked covered={false} watching={auth?.role === "watch"} live={machine?.state === "connected"}
-                      machines={machines} machineId={machineId} pane={owner} open={opensNothing} close={close} inView={inView} />;
+                    return page === null ? null : <BrowserPanelSlot placed panelId={doc.panelId} page={page} watching={auth?.role === "watch"} live={machine?.state === "connected"}
+                      machines={machines} machineId={machineId} pane={owner} close={close} inView={inView} />;
                   }} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                   <PaneTerminal

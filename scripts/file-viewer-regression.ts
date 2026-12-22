@@ -296,7 +296,7 @@ const units = { firstVisit: part.next(), secondVisit: part.next(), markdownTabs:
 /** What the parts in files of their own read of this file's setup: the workspaces, server and browser as they are when read (a part sets them). */
 const shared = { root, stateDir, standIn, thread, transcript, side, sideThread, sideTranscript, codexHome, withoutWorker,
   fidelitySources, openSettingsByKeys, reloadFollowingEnd, activateWithPaneDiagnostic, activateInTranscript,
-  openFiles, transcriptLink, pageStateOn, unmarked, targetSource, fileAction, markdownPath, markdownSource,
+  openFiles, pageStateOn, unmarked, targetSource, fileAction, markdownPath, markdownSource,
   longPreviewHeadings, reportUrl, reportArrivals, units,
   get workspace() { return workspace; },
   set workspace(value: typeof workspace) { workspace = value; },
