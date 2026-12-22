@@ -288,7 +288,7 @@ describe("verify-tla helpers", () => {
     expect(parseCliArgs(["card-waits", "--full"], 4)).toMatchObject({ suites: [], tsModels: [{ name: "card-waits" }], full: true });
     expect(parseCliArgs(["--fast", "--since", "abc123"], 4)).toMatchObject({ tsModels: MODELS, full: false, since: "abc123" });
     expect(parseCliArgs(["--fast", "--part", "2/3"], 4)).toMatchObject({ suites: ["composer"], part: { index: 2, total: 3 } });
-    for (const part of ["", "2", "0/3", "4/3", "1/0", "1/3x"]) expect(() => parseCliArgs(["--fast", "--part", part], 4)).toThrow(/--part must be "k\/n"/);
+    for (const part of ["", "2", "0/3", "4/3", "1/0", "1/3x", "9007199254740993/9007199254740992"]) expect(() => parseCliArgs(["--fast", "--part", part], 4)).toThrow(/--part must be "k\/n"/);
     expect(() => parseCliArgs(["--fast", "--since"], 4)).toThrow(/--since requires a commit/);
     expect(() => parseCliArgs(["--engine", "tlc", "ts"], 4)).toThrow(/checks \.tla specs only/);
     expect(() => parseCliArgs(["--engine", "bad"], 4)).toThrow(/--engine must be/);

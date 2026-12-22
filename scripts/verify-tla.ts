@@ -410,7 +410,7 @@ export function parseCliArgs(
     if (arg === "--part") {
       const value = argv[++i] ?? "";
       const [index, total] = (/^(\d+)\/(\d+)$/.exec(value)?.slice(1) ?? []).map(Number);
-      if (!index || !total || index > total) throw new Error(`--part must be "k/n" with 1 <= k <= n, got "${value}".`);
+      if (!index || !total || index > total || !Number.isSafeInteger(total)) throw new Error(`--part must be "k/n" with 1 <= k <= n, got "${value}".`);
       part = { index, total };
       continue;
     }
