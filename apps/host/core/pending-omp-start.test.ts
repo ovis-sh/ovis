@@ -467,6 +467,23 @@ it("queues a chat message sent at once behind a first message that waits for omp
   expect(d.typed()).toEqual([PASTE, "Enter", "\u001b[200~second words\u001b[201~", "Enter"]);
 });
 
+it("accepts no message for the shell an omp left while a first message still waited for it, and types neither there", async () => {
+  const d = omp();
+  await d.first();
+  await d.eventually("the wait for omp", () => d.looks() >= 2);
+  // the wait's next look is held back: the message comes before Ovis has noticed that omp ended
+  const look = Promise.withResolvers<void>();
+  spyOn(herdr, "paneGet").mockImplementation(async () => { await look.promise; return { ...d.pane } as never; });
+  d.pane["agent"] = null;
+  await d.delivery.pendingFrames.submit(d.owner as never, { type: "submit", id: 5, pane_id: "p", text: "rm -r build", payload: "rm -r build", delivery: "immediate" } as never);
+  expect(d.result("submit-result", 5)).toMatchObject({ ok: false, code: "agent_not_ready" });
+  look.resolve();
+  await d.eventually("the first message's end", () => d.listed()[0]?.state === "held");
+  await d.rest();
+  expect(d.typed()).toEqual([]);
+  expect(d.listed()).toMatchObject([{ text: "first words", state: "held" }]);
+});
+
 it("sends a message sent at once as before with no message waiting for omp", async () => {
   const d = omp({ reported: true });
   await d.delivery.pendingFrames.submit(d.owner as never, { type: "submit", id: 5, pane_id: "p", text: "second words", payload: "second words", delivery: "immediate" } as never);
