@@ -96,6 +96,8 @@ const VERSION_RETRY_MS = 60 * 60_000;
  */
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
+/** how long after it came to rest a screen is still looked at (readsPromptCards): two rounds of the panes nobody watches */
+const CARD_RESTED_MS = 2 * CARD_UNWATCHED_EVERY * CARD_READ_MS;
 
 export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies }: {
   options: {
@@ -252,7 +254,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     (pane, panes) => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp }),
     (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
   ), next => { cards = next; });
-  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane);
+  /** when each Claude at rest came to it */
+  const claudeRestedAt = lifetime.map<string, number>();
+  const statusNow = options.statusNow ?? Date.now;
+  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, statusNow() - (claudeRestedAt.get(pane.pane_id) ?? -Infinity) < CARD_RESTED_MS);
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
     push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
@@ -292,6 +297,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     agy.forget(id);
     codex.working(id, false);
     claudeEnds.forget(id);
+    claudeRestedAt.delete(id);
     if (change === "absent") {
       failures.forget(id);
       codexChoices.delete(id);
@@ -307,7 +313,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     }
   }, pane => completions.restoredChange(pane)), state => state.reset());
   completions.ownerOf = id => roster.finishOwner(id);
-  const statusNow = options.statusNow ?? Date.now;
   function newLifetime(paneId: string, keep: string | null): void {
     const held = waits.waiting(paneId);
     const seen = roster.lastEvent(paneId);
@@ -843,8 +848,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   };
   /**
    * Read: a pane whose agent works or has reported nothing (Codex's question, Claude Code's folder trust), and one that
-   * waits; never an agent at rest or one that reports blocked itself. The panes are the newest snapshot's, with each
-   * agent and status as its own reports made them since, so no snapshot is taken for a read.
+   * waits; never one that reports blocked itself or an agent at rest, but for a Claude that just came to it on Herdr. The
+   * panes are the newest snapshot's, with each agent and status as its own reports made them since, so no snapshot is
+   * taken for a read.
    */
   function cardTick(only?: ReadonlySet<string>, followUp = false): Promise<void> {
     const valid = lifetime.capture();
@@ -895,6 +901,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
     cards.reported(paneId, raw);
+    if (agent !== "claude" || !isAgentAtRest(raw)) claudeRestedAt.delete(paneId);
+    else if (!claudeRestedAt.has(paneId)) claudeRestedAt.set(paneId, statusNow());
     turns.get(paneId)?.report(agent, raw);
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.

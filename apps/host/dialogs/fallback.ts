@@ -1,5 +1,6 @@
 import type { DialogReader } from "./registry.ts";
 import { type InteractivePrompt } from "../../../packages/protocol/protocol.ts";
+import { CLAUDE_MORE_LINES_RE } from "./claude-keys.ts";
 import { copilotQuestionPanel } from "./copilot-question.ts";
 import { createHash } from "node:crypto";
 import { type AnswerStep, type CardWords, KEY, type MenuRow, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, normalizeText, own, parseNumberedRows, plainLines, publicPrompt, sequentialRows, parsedByPublicPrompt } from "./shared.ts";
@@ -243,8 +244,40 @@ function copilotDialog(lines: string[], shown: number[]): number[] | null {
     ? shown.filter((index) => index > top && index < bottom) : null;
 }
 
-/** By agent: the rows of the dialog a card is made of alone, for one whose dialog has a frame of its own to tell it by. */
-const OWN_DIALOG: Readonly<Record<string, (lines: string[], shown: number[]) => number[] | null>> = { copilot: copilotDialog };
+/** The rule Claude Code draws over each of its dialogs, from the pane's first column. A plan's own rules are indented. */
+const CLAUDE_DIALOG_RULE_RE = /^(?:─{8,}|▔{3,}.*)$/u;
+
+/**
+ * The rows of a dialog of Claude Code's that no reader knows: all that stands under the rule over it, whatever its keys
+ * say. Null where the last rule is the lower edge of Claude's input box, where the rule is above the pane, and where it
+ * parts a menu's rows: those screens are read as any screen is.
+ */
+function claudeDialog(lines: string[], shown: number[]): number[] | null {
+  const rule = findLastIndex(lines, (line) => CLAUDE_DIALOG_RULE_RE.test(line.trimEnd()));
+  if (rule < 0) return null;
+  const top = findLastIndex(lines.slice(0, rule), (line) => /^[─▔]{3}/u.test(line));
+  if (top >= 0 && lines.slice(top + 1, rule).find((line) => line.trim() !== "")?.startsWith("❯")) return null;
+  const dialog = shown.filter((index) => index > rule);
+  const first = dialog.map((index) => NUMBERED_OPTION_RE.exec(cleanLine(lines[index]!))?.[2]).find((number) => number !== undefined);
+  return dialog.length < 2 || (first !== undefined && first !== "1") ? null : dialog;
+}
+
+/**
+ * A row above a dialog of Claude Code's, without what Claude draws again while it waits: the dot of a call that has not
+ * ended blinks ("● Run the tests" is "  Run the tests" half of the time), its spinner turns, and calls beside it count
+ * their time. Only marks in the pane's first column, where no dialog has its rows.
+ */
+const claudeRowOver = (line: string): string => cleanLine(line)
+  .replace(WORKING_LINE_RE, (_all, doing: string, hint: string | undefined) => `${doing} (<time> · <tokens>${hint ?? ""})`)
+  .replace(/^[●⏺·✢✳✶✻✽*]\s+/u, (mark) => line.startsWith(mark) ? "" : mark).replace(/\((?:\d+h )?(?:\d+m )?\d+s(?=[ )])/gu, "(<time>");
+
+/** An agent whose dialog has a frame of its own to tell it by: its rows, which a card is then made of alone, and how the id reads a row above them. */
+interface OwnDialog { rows(lines: string[], shown: number[]): number[] | null; over(line: string): string }
+
+const OWN_DIALOG: Readonly<Record<string, OwnDialog>> = {
+  copilot: { rows: copilotDialog, over: (line) => copilotRowOver(cleanLine(line)) },
+  claude: { rows: claudeDialog, over: claudeRowOver },
+};
 
 /** What Copilot's dialog on `screen` says (copilotDialog), or null where there is none. */
 export function copilotDialogText(screen: string): string | null {
@@ -267,7 +300,7 @@ const copilotRowOver = (line: string): string => line.replace(COPILOT_LOGO_OVER_
 export function parseFallbackPrompt(agent: string, screen: string): InteractivePrompt {
   const lines = Bun.stripANSI(screen).split(/\r?\n/);
   const drawn = lines.flatMap((line, index) => cleanLine(line) && !isDivider(line) ? [index] : []);
-  const dialog = OWN_DIALOG[agent]?.(lines, drawn) ?? null;
+  const dialog = OWN_DIALOG[agent]?.rows(lines, drawn) ?? null;
   const shown = dialog ?? drawn;
   // the screen above the dialog stays in the id: with the same command asked once more, only that tells the two apart
   const over = dialog ? drawn.filter((index) => index < dialog[0]!) : [];
@@ -413,13 +446,13 @@ export function gjcMenuShown(parsed: ParsedPrompt, shown: Pick<ParsedPrompt, "qu
  * A fallback card's id covers the whole visible screen, not just the lines it shows: a changed
  * command, footer or wrapped label anywhere on it makes an answer to the old card stale. A working
  * line's spinner, time and token count are the one thing it leaves out (steadyReader). `shown` are the
- * rows the card is made of, `over` the ones above what Copilot asks (copilotDialog).
+ * rows the card is made of, `over` the ones above an agent's own dialog (OWN_DIALOG).
  */
 function screenCard(lines: string[], shown: number[], over: number[], steady: SteadyReader, parsed: ParsedPrompt, cursorRows?: ReadonlySet<number>): InteractivePrompt {
   // Preserve the card hash before adding the selector footer's screen hash. The inline editor
   // has a different footer, but must retain the full question body hashed before its display cap.
   if (parsed.responder === "fallback-gjc-menu") gjcMenuIdentities.set(parsed, parsed.id);
-  const rows = over.map((index): [number, string] => [index + 1, copilotRowOver(cleanLine(lines[index]!))]);
+  const rows = over.map((index): [number, string] => [index + 1, OWN_DIALOG[parsed.agent]!.over(lines[index]!)]);
   rows.push(...shown.map((index): [number, string] => {
     const line = cleanLine(lines[index]!);
     // GJC moves its cursor within the same menu; the selectedIndex is checked separately on reread.
@@ -456,7 +489,7 @@ function fallbackMenu(lines: string[], shown: number[]): { start: number; rows: 
   let end = lastRow + 1;
   const numberAt = lines[lastRow]!.search(/\d/);
   while (end < hintIndex && cleanLine(lines[end]!) && !isDivider(lines[end]!) && lines[end]!.search(/\S/) > numberAt) end += 1;
-  if (shown.some((index) => index >= end && index < hintIndex) || end - lastRow - 1 > MENU_WRAP_LINES) return null;
+  if (shown.some((index) => index >= end && index < hintIndex && !CLAUDE_MORE_LINES_RE.test(cleanLine(lines[index]!))) || end - lastRow - 1 > MENU_WRAP_LINES) return null;
   let start = lastRow;
   while (start > 0 && cleanLine(lines[start - 1]!) && !isDivider(lines[start - 1]!)) start -= 1;
   while (start < lastRow && !NUMBERED_OPTION_RE.test(cleanLine(lines[start]!))) start += 1;

@@ -1,5 +1,5 @@
 import type { AgentStatus } from "../../../packages/protocol/protocol.ts";
-import { knownStatus } from "../../../packages/protocol/agent-status.ts";
+import { isAgentAtRest, knownStatus } from "../../../packages/protocol/agent-status.ts";
 import type { HerdrCoreLayout, HerdrIdentity } from "../../../packages/protocol/machines.ts";
 import { HC_UPDATE_REQUIRED, supportedHcVersion } from "../../../packages/protocol/hc-version.ts";
 import { MIN_HERDR_VERSION, supportedHerdrVersion } from "../herdr/version.ts";
@@ -69,10 +69,14 @@ export function checksPromptCards(runtime: RuntimeCapabilities, agent: string | 
 /**
  * Whether a pane's screen is read for a card nothing else reports. Classic herdr already detects most prompts. Supplement
  * just Claude and Codex using detection text from the running program, independent of a viewer's scroll position.
+ *
+ * `rested`: the agent came to rest a moment ago. Herdr goes by the screen and takes a question of Claude Code's it does not
+ * know for rest (2.1.353's "Auto mode can't check actions in this session"), so Claude's screen is looked at then too.
  */
-export function readsPromptCards(runtime: RuntimeCapabilities, pane: { readonly agent?: string | null; readonly agent_status: AgentStatus }): boolean {
+export function readsPromptCards(runtime: RuntimeCapabilities, pane: { readonly agent?: string | null; readonly agent_status: AgentStatus }, rested = false): boolean {
   const status = knownStatus(pane.agent_status);
-  return checksPromptCards(runtime, pane.agent) && (status === "working" || status === "unknown");
+  return checksPromptCards(runtime, pane.agent) && (status === "working" || status === "unknown"
+    || (rested && runtime.agents === "detected" && pane.agent === "claude" && isAgentAtRest(status)));
 }
 
 /** A core can be older than the operations Ovis knows. Require its actual method list. */
