@@ -59,14 +59,14 @@ import { codexOpenRollout, paneCodexHomePlaced } from "../agents/codex/codex.ts"
 import type { OmoStatus } from "../agents/common/line-status.ts";
 import { heldOmoProcess, omoForegroundSession, type OmoForegroundSession } from "../agents/omo/omo.ts";
 import { farPidOf, withFarProgram } from "./far-program.ts";
-import { AGENT_NOT_READY, CodexOwnScreenRefusal, createPendingTextDispatch, type PendingContextRead, TARGET_CHANGED, targetChanged } from "./pending-dispatch.ts";
+import { CodexOwnScreenRefusal, createPendingTextDispatch, noAgent, type PendingContextRead, TARGET_CHANGED, targetChanged } from "./pending-dispatch.ts";
 import { createPendingFrames } from "./pending-frames.ts";
 import { paneSize } from "./paste-watch.ts";
 import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, otherReaderBeside, ownsOmoPin } from "./omo-target.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import { boxOnScreen } from "../dialogs/own-box.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, onlyShellInFront, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
 
 export type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 
@@ -776,7 +776,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
           || !samePendingIdentity(pinned, now.identity) || (pinned.session !== null && now.identity.session === null))) {
           throw targetChanged("identity-changed");
         }
-        if (pid == null || now.identity.processPid !== pid || !agentRuns(now.identity, now.recognized)) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
+        if (pid == null || now.identity.processPid !== pid || !agentRuns(now.identity, now.recognized)) throw noAgent();
         return now.processes?.foreground_processes ?? [];
       }
       const info = pinned ? await readForeground(paneId, pinned.agent) : await paneProcessInfo(paneId);
@@ -786,6 +786,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         ? isKnownShellForeground(info, pid) && (process.platform !== "win32" || !info?.other_machine)
         : pid == null || foreground.some((entry) => entry.pid === pid);
       if (!matches) throw targetChanged("foreground-process-changed");
+      // asked again before each write: an agent can end by running a shell in its own process
+      if (pinned && await onlyShellInFront({ processPid: pid }, false, info)) throw noAgent();
       return foreground;
     };
     // /clear and /resume switch Claude's session in the same process, so its PID in front says nothing of the
@@ -797,7 +799,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (pid == null && session === null && !checkOmo && !agentOnly && !needsMatch) {
       if (pinned?.farPid === undefined) return;
       // a shell was in front when the message came, whatever hc still says of the agent
-      if (pinned.farPid === null) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
+      if (pinned.farPid === null) throw noAgent();
       if (farPidOf(await paneFarProcesses(paneId), pinned.agent) !== pinned.farPid) throw targetChanged("far-program-changed");
       return;
     }

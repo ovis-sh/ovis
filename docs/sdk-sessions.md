@@ -138,6 +138,8 @@ recover any settings you changed.
 
 On Windows, Ovis cannot confirm which conversation a local Codex terminal shows, so
 `sessions.list()` gives it no target. Its row has `targetRefusal.code` `platform_unsupported`.
+An Antigravity terminal on Windows has the same code: Chat can read its conversation there, but
+Ovis cannot confirm where a message would go.
 On Linux and macOS the code is `codex_target_off` on herdr-core without
 [`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell), and `codex_first_prompt` on Herdr until Codex has had its
 first prompt with Herdr's Codex integration installed.
@@ -656,8 +658,8 @@ text in the target's input box: the task then ends `unknown`.
 A delegated task restricts no input to either pane: a person, another agent or a script may still type, answer or
 send there. Only the delegator's pane (`by`) or a person's page may cancel a task (`delegation_not_delegator`); the
 SDK names itself to the host with the `x-ovis-client` header, and `from` and `by` are panes the caller names
-itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat show the task as a card with
-Cancel until it is over. A task is made and cancelled only on the PC both panes run on: a machine-scoped client
+itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat list the task, with
+Cancel until it is over, once the person turned on **Settings → Chat → Show delegated tasks** (off by default). A task is made and cancelled only on the PC both panes run on: a machine-scoped client
 (`createNativeClient(..., machineId)`) reads another PC's tasks, and its delegate and cancel are refused
 (`delegation_remote_unsupported`), also when another PC passes them on. Right before a task is recorded or cancelled
 the host checks the caller's access again (a device revoked or made watch only meanwhile changes nothing:
