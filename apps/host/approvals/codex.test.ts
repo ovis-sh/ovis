@@ -6,7 +6,7 @@ import type { Server, ServerWebSocket } from "bun";
 
 import { createHash, randomInt } from "node:crypto";
 import { chmodSync, readdirSync, symlinkSync } from "node:fs";
-import { createViewerSelection, onServedStatus, servedQuestions, servedStatus, servedSelection, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
+import { createViewerSelection, followServedThread, onServedStatus, servedQuestions, servedStatus, servedSelection, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
 import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, privateFolder, serverArgs, serverSocket, shellScript, supportsCodexServer } from "./codex-server-wire.ts";
 import * as wire from "./codex-server-wire.ts";
 import { CodexServers, codexSession } from "./codex-servers.ts";
@@ -522,6 +522,20 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ method: "thread/status/changed", params: { threadId: "t2", status: { type: "active", activeFlags: [] } } });
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === "t2");
     expect(codex.received.filter((message) => message["method"] === "thread/resume").map((message) => (message["params"] as Message)["threadId"])).toEqual(["t1", "t1", "t2"]);
+  });
+
+  it("ends its connection, and nothing else, when following the pane's thread fails (#6413)", async () => {
+    const { codex } = launched("0.171.0", ["t2"]);
+    codex.resumeWith("t2", { id: "t2", parentThreadId: null, ephemeral: false, status: { type: "idle" } }, { model: "m2", reasoningEffort: "high" });
+    const told = Promise.withResolvers<void>();
+    cleanups.push(onServedStatus(() => told.resolve()));
+    await told.promise;
+    await Bun.sleep(0);
+    let failed = false;
+    cleanups.push(onServedStatus(() => { if (!failed) { failed = true; throw new Error("a listener that fails"); } }));
+    followServedThread("w1:p1", "t2");
+    await codex.closed;
+    expect(failed).toBe(true);
   });
 
   it("holds an approval as its card and answers Yes as accept", async () => {

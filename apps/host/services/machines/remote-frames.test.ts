@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as ts from "typescript/ast";
 import { parseSourceFile } from "../../../../scripts/ts-api.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { paneWindowName } from "../../../../packages/protocol/notify-policy.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
 import { HerdrProfileState } from "./herdr-profile-state.ts";
 import type { PushService } from "../notify/push-payload.ts";
@@ -70,7 +71,7 @@ it("takes a snapshot whose rows carry their fields' kinds, null only where a fie
 });
 
 it("refuses a snapshot with any row field of another kind, wherever the row is", () => {
-  for (const row of [{ ...pane, label: 7 }, { ...pane, title: {} }, { ...pane, tokens: "off" }, { ...pane, focused: "yes" }, { ...pane, revision: null }, { ...pane, plan: [] }, { agent: "codex" }]) {
+  for (const row of [{ ...pane, label: 7 }, { ...pane, title: {} }, { ...pane, tokens: "off" }, { ...pane, focused: "yes" }, { ...pane, revision: null }, { agent: "codex" }]) {
     expect(remoteSnapshot(snapshot([row]))).toBeNull();
   }
   expect(remoteSnapshot(snapshot([], { agents: [{ pane_id: "p1", name: 3 }] }))).toBeNull();
@@ -145,8 +146,7 @@ it("restores a saved PC without a saved snapshot it cannot read, and keeps one i
 it("checks the same status evidence on full remote rows and deltas", () => {
   const event = { type: "pane-status", pane_id: "p1", agent_status: "working" } as const;
   for (const fields of [
-    { context: { used: [], window: 90 } }, { background_wait: "no" }, { background_tasks: -1 },
-    { core_status_time: { status_ms: -1, state: "working" } }, { plan: { done: 1, total: 4, current: {} } },
+    { background_wait: "no" }, { background_tasks: -1 }, { core_status_time: { status_ms: -1, state: "working" } },
   ]) {
     expect(remoteFrame(JSON.stringify({ ...event, ...fields }))).toBeNull();
     expect(remoteSnapshot(snapshot([{ ...pane, ...fields }]))).toBeNull();
@@ -154,4 +154,26 @@ it("checks the same status evidence on full remote rows and deltas", () => {
   for (const fields of [{}, { context: null, plan: null }, { agent_status: "a-future-word", extra: true }]) {
     expect(remoteFrame(JSON.stringify({ ...event, ...fields }))).toEqual({ ...event, ...fields });
   }
+});
+
+it("leaves out a plan or context another version wrote in its own way, and keeps the rest of the PC (#6413)", () => {
+  const event = { type: "pane-status", pane_id: "p1", agent_status: "working" } as const;
+  const good = { plan: { done: 1, total: 4, current: null }, context: { used: 3, window: 90 } };
+  for (const plan of [{ done: {}, total: 4, current: null }, { done: 1, total: 4, current: {} }, { total: 4 }, [], "1/4"]) {
+    expect(remoteSnapshot(snapshot([{ ...pane, ...good, plan }]))?.panes).toEqual([{ ...pane, context: good.context }] as never);
+    expect(remoteFrame(JSON.stringify({ ...event, ...good, plan }))).toEqual({ ...event, ...good, plan: null } as never);
+  }
+  for (const context of [{ used: [], window: 90 }, { used: 1, window: "90" }, 7]) {
+    expect(remoteSnapshot(snapshot([{ ...pane, ...good, context }]))?.panes).toEqual([{ ...pane, plan: good.plan }] as never);
+    expect(remoteFrame(JSON.stringify({ ...event, ...good, context }))).toEqual({ ...event, ...good, context: null } as never);
+  }
+  const whole = snapshot([{ ...pane, ...good }], { tabs: [{ tab_id: "t1", label: "2", number: 2 }] });
+  expect(remoteSnapshot(whole)).toBe(whole as never);
+});
+
+it("reads a tab without a label as one nobody named (#6413)", () => {
+  const read = remoteSnapshot(snapshot([pane], { tabs: [{ tab_id: "t1", workspace_id: "w", number: 1 }, { tab_id: "t2", workspace_id: "w", number: 2, label: "logs" }] }));
+  expect(read?.tabs.map((tab) => tab.label)).toEqual(["", "logs"]);
+  expect(paneWindowName(read!.panes[0]!, read!.tabs)).toBeNull();
+  expect(remoteSnapshot(snapshot([pane], { tabs: [{ tab_id: "t1", label: null }] }))).toBeNull();
 });

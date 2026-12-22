@@ -9,7 +9,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { paneWindowName } from "../../../../packages/protocol/notify-policy.ts";
+import type { HerdrPane, HerdrTab, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import type { PushService } from "../notify/push-payload.ts";
@@ -41,7 +42,8 @@ const bridge = Bun.serve({
 
 type Runtime = { machine: Machine; endpoint?: { url: string; token: string }; ssh?: { close(): void } };
 const root = mkdtempSync(join(tmpdir(), "ovis-observer-frames-"));
-const push = { seed() {}, async onStatus() {}, async onEnded() {}, async onTerminalsLost() {} } as unknown as PushService;
+// names each pane's window as the real one does (push.ts seed)
+const push = { seed(panes: HerdrPane[], _id: string, _name: string, _server: string, options?: { tabs?: HerdrTab[] }) { for (const pane of panes) paneWindowName(pane, options?.tabs ?? []); }, async onStatus() {}, async onEnded() {}, async onTerminalsLost() {} } as unknown as PushService;
 const manager = new MachineManager(join(root, "state"), push, new CompletionTracker(null), async () => snapshot);
 const drive = manager as unknown as { machines: Map<string, Runtime>; runtime(machine: Machine): Runtime; observe(runtime: Runtime): Promise<void> };
 const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "ssh", enabled: true, state: "connecting", error: null, snapshot: null });

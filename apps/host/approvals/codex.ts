@@ -644,7 +644,7 @@ export class Connection {
       if (this.following !== following || answer === "unknown" || !isObject(answer["result"])) return;
       const loaded = answer["result"]["data"];
       if (Array.isArray(loaded) && loaded.includes(threadId)) await this.subscribe(threadId, following);
-    }).finally(() => {
+    }).catch(() => this.close()).finally(() => {
       if (this.following === following) this.following = null;
     });
   }
