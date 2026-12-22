@@ -516,7 +516,8 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     const notice = taskNotification(block);
     if (notice === null) return false;
     const key = `${notice.taskId}\0${notice.toolUseId ?? ""}`;
-    if (notice.agent && !noticed.has(key)) {
+    // a subagent waiting on its own background work has not ended: its card comes with the notice of its report
+    if (notice.agent && notice.interim !== true && !noticed.has(key)) {
       noticed.add(key);
       const card = agentTaskResult(notice, options.subagents?.get(notice.taskId));
       const turn: ConversationTurn = { role: "user", ts, parts: [{ kind: "task_result", tasks: [card] }] };

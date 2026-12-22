@@ -19,6 +19,7 @@ export function taskNotification(content: string): TaskNotification | null {
   // the answer may quote the closing tag itself: it runs to the last one
   const from = block.indexOf("<result>");
   const to = block.lastIndexOf("</result>");
+  const interim = summary.startsWith('Agent "') && (/" is waiting on its own background\b/.test(summary) || /\bmay be interim\b/.test(tag("note") ?? ""));
   return {
     taskId,
     toolUseId: tag("tool-use-id"),
@@ -26,6 +27,7 @@ export function taskNotification(content: string): TaskNotification | null {
     summary,
     result: from !== -1 && to > from ? block.slice(from + "<result>".length, to).trim() : "",
     agent: summary.startsWith('Agent "'),
+    ...(interim ? { interim: true as const } : {}),
   };
 }
 

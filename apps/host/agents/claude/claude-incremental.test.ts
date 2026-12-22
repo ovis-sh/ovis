@@ -227,6 +227,17 @@ describe("incremental Claude transcripts", () => {
     expect(tasks(turns).map((task) => task.result)).toEqual([pointer.replace("a3e6", "b1").trim()]);
   });
 
+  it("shows no card for a subagent waiting on its own background work, and the card of its report when it comes", () => {
+    const { handback, ended, report } = handbackRecords();
+    // Claude Code 2.1.35x: the same task notifies each time the subagent stops to wait on its own background work
+    const waiting = notification("a3e6", "toolu_a3e6", "This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.", "completed", 'Agent "Price the path" is waiting on its own background work')
+      .replace("<result>", "<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note><result>");
+    const turns = appendRecords([user("Price it"), assistant([{ type: "text", text: "Started." }], "end_turn"), user(waiting), enqueue(waiting), user(waiting), handback, user(ended)]);
+    expect(turns.flatMap((turn) => turn.parts.filter((part) => part.kind === "notice"))).toEqual([]);
+    expect(tasks(turns).map(({ id, title, result }) => ({ id, title, result }))).toEqual([{ id: "a3e6", title: "Price the path", result: report }]);
+    expect(tasks(appendRecords([user("Price it"), user(waiting)]))).toEqual([]);
+  });
+
   it("names a tool's pictures and a prompt that is only a picture the same live as cold", () => {
     const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" } };
     const turns = appendRecords([
