@@ -12,7 +12,7 @@ import { privateTestHerdr } from "../../../../scripts/test-herdr.ts";
 
 const SECRET = "test-runtime-move-wait-secret";
 const WAIT_MS = 20_000;
-const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-runtime-move-wait-")));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "mw-")));
 const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
 const asked: unknown[] = [];
 let switching = false;

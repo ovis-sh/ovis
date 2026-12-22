@@ -271,6 +271,9 @@ export async function checkTerminalInput(browser: Browser, origin: string, pane:
     await sendButton.click();
     await until(async () => (await note.textContent()) === "Finishing the word…");
     assert.equal(sent.length, 1, "unfinished composition must not submit via button");
+    // a word may take most of the wait: a tap withdrawn before this would never send it
+    await page.clock.runFor(200);
+    assert.equal(await noteText(), "Finishing the word…", "the tap still waits for a word that takes 200 ms");
     await line.evaluate((element: HTMLTextAreaElement) => {
       const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
       element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "글" }));
@@ -348,8 +351,11 @@ export async function checkTerminalInput(browser: Browser, origin: string, pane:
     await line.fill("draft 한글 😀");
     await line.dispatchEvent("compositionstart", { data: "" });
     await sendButton.click();
-    await page.clock.runFor(300);
-    await until(async () => (await note.textContent()) === "Finish the word, then send.");
+    await until(async () => (await noteText()) === "Finishing the word…");
+    await page.clock.runFor(299);
+    assert.equal(await noteText(), "Finishing the word…", "the tap waits up to its deadline");
+    await page.clock.runFor(1);
+    await until(async () => (await noteText()) === "Finish the word, then send.");
     await line.dispatchEvent("compositionend", { data: "😀" });
     await page.clock.runFor(400);
     await page.waitForTimeout(50); // fixed wait: a commit after the withdrawn tap may not send
