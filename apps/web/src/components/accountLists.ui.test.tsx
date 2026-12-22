@@ -118,6 +118,19 @@ it("lists the PCs it knows in Settings and in Manage account alike while a read 
   expect(settings?.noPcs).toBe(false);
 });
 
+it("stops saying the service could not be reached once Manage account has read the PCs again", async () => {
+  let settings: AccountState | undefined;
+  fails = true;
+  await page.render(<SettingsProvider><AccountSection onAccount={(state) => { settings = state; }} signInElsewhere /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  const said = () => [...document.querySelectorAll('[role="alert"]')].some(({ textContent }) => textContent?.startsWith("The account service could not be reached."));
+  await until(said);
+  fails = false;
+  answers["mine"]!.pcs = [];
+  await change();
+  await until(() => settings?.pcs?.length === 0);
+  expect({ said: said(), noPcs: settings?.noPcs }).toEqual({ said: false, noPcs: true });
+});
+
 it("lists a waiting PC on its card and in Manage account alike while a read fails", async () => {
   await page.render(<SettingsProvider><UnconfirmedPcNotices /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
   const shown = () => ({ cards: cards(), manage: names("account-pcs") });

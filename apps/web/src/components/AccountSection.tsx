@@ -7,7 +7,7 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { usePagePcs } from "./PagePcs.tsx";
 import type { AccountLimits } from "../../../../packages/protocol/protocol.ts";
-import { SIGNED_OUT } from "../lib/account/accountList.ts";
+import { SIGNED_OUT, type AccountRead } from "../lib/account/accountList.ts";
 import { accountLists, useAccountList, useListedAccount } from "../lib/account/accountLists.ts";
 import { keepAddPcWaiting, thisPcInNoAccount } from "../lib/account/addThisPc.ts";
 import { deleteAccount, holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
@@ -46,7 +46,12 @@ type View =
   /** `link`: the sign-in page the browser would not open in a tab of its own, offered to open by hand */
   | { kind: "signing-in"; link?: string }
   | { kind: "device-code"; provider: DeviceSignInProvider; userCode: string | null; verificationUri: string; verificationUriComplete: string | null }
-  | { kind: "signed-in"; provider: AccountProvider; account: string; session: AccountSession; limits: AccountLimits | null; error: string | null };
+  | { kind: "signed-in"; provider: AccountProvider; account: string; session: AccountSession; limits: AccountLimits | null; error: string | null;
+    /** the last load could not read the account's lists */ unread: boolean };
+
+/** Whether the service could not be reached for a list as last read. One from before sign-in methods refuses them, and is reached all the same. */
+const unreached = (pcs: AccountRead<unknown> | null, methods: AccountRead<unknown> | null): boolean =>
+  pcs?.error !== undefined || (methods?.error !== undefined && !(methods.error instanceof AccountServiceError));
 
 export function formatRelayBytes(bytes: number): string {
   const safe = Math.max(0, bytes);
@@ -161,7 +166,11 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   const listed = useAccountList(pcList, shownAccount ?? undefined);
   // null until a read answered: after a first read that failed, which PCs the account has is not known
   const pcs = useMemo(() => shownAccount === null || listed?.value === undefined ? null : myPcs(listed.value, [], { now: accountNow() }), [shownAccount, listed]);
-  const methods = useAccountList(methodList, shownAccount ?? undefined)?.value ?? null;
+  const methodsRead = useAccountList(methodList, shownAccount ?? undefined);
+  const methods = methodsRead?.value ?? null;
+  /** why a change failed, else that the last load could not read the lists, until they were read since */
+  const accountError = view.kind !== "signed-in" ? null
+    : view.error ?? (view.unread && unreached(listed, methodsRead) ? t("The account service could not be reached. The PCs this device is paired with still work.") : null);
   const fallback: AccountProvider[] = bridge ? desktopProviders(bridge) : ["github"];
   const [offer, setOffer] = useState<OfferedProviders | null>(null);
   const [unreachable, setUnreachable] = useState(false);
@@ -231,7 +240,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
       if (loads.current !== generation) return;
       if (session === undefined) setView({ kind: "signed-out", error: null });
       else {
-        setView({ kind: "signed-in", provider: session.provider, account: session.account, session, limits: null, error: null });
+        setView({ kind: "signed-in", provider: session.provider, account: session.account, session, limits: null, error: null, unread: false });
         void accountLimitsOf(service, session).then((limits) => {
           if (loads.current !== generation || limits === null) return;
           setView((current) => current.kind === "signed-in" && current.account === session.account ? { ...current, limits } : current);
@@ -248,10 +257,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
         signedInHere.current = null;
         setView({ kind: "signed-out", error: t("Your sign-in ended. Sign in again to see every PC of your account.") });
       }
-      // a service from before sign-in methods refuses them, and is reached all the same
-      else if (pcs?.error !== undefined || (methods?.error !== undefined && !(methods.error instanceof AccountServiceError))) {
-        setView((current) => current.kind === "signed-in" ? { ...current, error: t("The account service could not be reached. The PCs this device is paired with still work.") } : current);
-      }
+      else if (unreached(pcs, methods)) setView((current) => current.kind === "signed-in" ? { ...current, unread: true } : current);
     } finally { if (loading.current === generation) loading.current = null; }
   }, [t, pcList, methodList]);
 
@@ -287,9 +293,9 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   useEffect(() => {
     const signedIn = view.kind === "signed-in" ? view : null;
     onAccount?.({ signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs, provider: signedIn?.provider ?? null,
-      noPcs: pcs?.length === 0 && signedIn?.error === null, reachable: !unreachable,
+      noPcs: pcs?.length === 0 && accountError === null, reachable: !unreachable,
       loading: offered && view.kind === "loading" });
-  }, [onAccount, view, pcs, unreachable, offered]);
+  }, [onAccount, view, pcs, accountError, unreachable, offered]);
   // closing Settings ends a device sign-in still waiting: its session is then never kept
   useEffect(() => () => { deviceSignIn.current?.abort(); loads.current++; }, []);
   // the link page's one button says what it leads to, only where the sign-in does add the PC: one in no account,
@@ -717,7 +723,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
     </>
   );
 
-  const errorLine = view.kind === "signed-in" && view.error !== null && <p className="settings-condition" role="alert">{view.error}{view.error === inUseShown && <> <InUseSteps /></>}</p>;
+  const errorLine = accountError !== null && <p className="settings-condition" role="alert">{accountError}{accountError === inUseShown && <> <InUseSteps /></>}</p>;
   const methodsPart = view.kind === "signed-in" && methods !== null && (
     <AccountMethods methods={methods.identities} history={methods.history} current={view.provider}
       offered={bridge === null ? [] : providers} hint={bridge === null ? t("Add another way to sign in from the Ovis desktop app.") : undefined}
@@ -764,12 +770,12 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
               <AccountManageLists key={view.account} account={view.account} watching={watching} settling={settling !== null} onSignedOut={() => void load()} />
               {deleteParts}
               {/* a change made in the sheet says why it failed in the sheet */}
-              {view.error !== null && errorLine}
+              {errorLine}
             </ManageAccountSheet>
           )}
           {!signInElsewhere && <AddThisPc signedInHere={takeSignedInHere} onListed={() => { void load(); }} signInAgain={signInAgainWith(bridge, service, ownRedirect)} {...(opensAll === undefined ? {} : { opensAll })} />}
           {pcs !== null && onAccount === undefined && <div className="settings-item"><AccountPcList pcs={pcs} /></div>}
-          {view.error !== null && !managing && errorLine}
+          {!managing && errorLine}
         </>
       )}
     </SettingsGroup>
