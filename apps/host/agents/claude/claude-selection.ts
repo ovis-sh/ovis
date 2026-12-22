@@ -5,6 +5,8 @@ import { paneGet, snapshotProcessInfo, type ProcessInfo } from "../../herdr/clie
 import { claudeGeneration, observeClaude } from "./claude-generation.ts";
 import { claudeForegroundSession } from "./claude-sessions.ts";
 import { claudeProcesses } from "./transcript-claude.ts";
+import { processStartIdentity } from "../../platform/process-start.ts";
+import { freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsTableWatermark } from "../../platform/windows-processes.ts";
 
 export { claudeGeneration, claudeObservationEpoch, forgetAbsentClaudePanes } from "./claude-generation.ts";
 
@@ -71,41 +73,52 @@ export function claudeWriteTarget(paneId: string, selection: string | undefined)
     const after = await foregroundChoice(paneId).catch(() => null);
     return after?.pid === live.pid && after.selection === selection && current() && await dialog() && current();
   };
-  return { current, confirm };
+  return { current, confirm, selection: () => selection };
 }
 
-/** The one Claude process each pane's pre-session dialog was last confirmed against (claudePendingTarget). */
-const pendingPins = new Map<string, number>();
+/** The process table read now, never the one the polls of a few seconds share: a Claude that has gone is still in that one. */
+const freshProcessTable = async () => await freshWindowsProcessTableEntry(() => tryWindowsProcessTable(), windowsTableWatermark()).rows ?? [];
+
+/**
+ * The pane's one Claude process while it has named no session, as `pid@start`: a pid alone can name a later process. Read
+ * from the system on every call. Null where there is not exactly one, its start is not known, or it has a session.
+ */
+async function pendingClaude(paneId: string): Promise<string | null> {
+  let rows: ReturnType<typeof freshProcessTable> | undefined;
+  const table = () => rows ??= freshProcessTable();
+  const front = await claudeProcesses(paneId, undefined, false, table).catch(() => []);
+  const only = front.length === 1 ? front[0]! : undefined;
+  if (only === undefined) return null;
+  const started = process.platform === "win32" ? (await table()).find(row => row.pid === only.pid)?.started : processStartIdentity(only.pid);
+  if (started === undefined || started === null) return null;
+  // strict: a record that cannot be opened is no proof that Claude has named no session
+  const session = await claudeForegroundSession(front, undefined, undefined, true).catch(() => "unknown");
+  return session === null ? `${only.pid}@${started}` : null;
+}
 
 /**
  * A key target for a dialog Claude draws before it has a session: the folder-trust check on a new folder. Claude
  * writes its PID record (the only way a session is named, claudeForegroundSession) after that dialog, so until then no
- * session can be pinned and claudeWriteTarget refuses every answer. The pane's one Claude process stands in: each
- * confirm re-reads the foreground, refuses when it is not exactly that process, and refuses once the process has
- * named a session (the session's own target takes over then).
+ * session can be pinned and claudeWriteTarget refuses every answer. The pane's one Claude process stands in
+ * (pendingClaude): a target belongs to the one its first confirm found, and refuses for good once a look finds another,
+ * none, or a session (the session's own target takes over then). `selection` puts that process in the card's id, so a
+ * tap on one Claude's card never answers the next one's.
  */
 export function claudePendingTarget(paneId: string) {
-  const current = (): boolean => pendingPins.has(paneId);
-  const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
-    const only = async (): Promise<number | null> => {
-      const front = await claudeProcesses(paneId).catch(() => []);
-      // strict: a record that cannot be opened is no proof that Claude has named no session
-      if (front.length !== 1 || await claudeForegroundSession(front, undefined, undefined, true).catch(() => "unknown") !== null) return null;
-      return front[0]!.pid;
-    };
-    const pid = await only();
-    const pinned = pendingPins.get(paneId);
-    if (pid === null || (pinned !== undefined && pinned !== pid)) {
-      pendingPins.delete(paneId);
-      return false;
-    }
-    pendingPins.set(paneId, pid);
-    if (!dialog) return true;
-    if (!await dialog() || !current()) return false;
-    // the pid is read again last: another Claude can take the pane while the dialog is read
-    return await only() === pid && current() && await dialog() && current() && await only() === pid;
+  let own: string | undefined, lost = false;
+  const current = (): boolean => own !== undefined && !lost;
+  const same = async (): Promise<boolean> => {
+    const seen = await pendingClaude(paneId);
+    if (seen === null || seen !== (own ??= seen)) lost = true;
+    return !lost;
   };
-  return { current, confirm };
+  const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
+    if (!await same()) return false;
+    if (!dialog) return true;
+    // the process is read again last: another Claude can take the pane while the dialog is read
+    return await dialog() && await same() && await dialog() && await same();
+  };
+  return { current, confirm, selection: () => own === undefined ? undefined : `pending:${own}` };
 }
 
 export function claudePaneTarget(pane: Pick<PaneInfo, "pane_id" | "agent" | "agent_session">, preSession = false) {

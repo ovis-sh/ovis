@@ -1,6 +1,9 @@
 import { expect, spyOn } from "bun:test";
 import * as agy from "./agy-selection.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import * as herdr from "../herdr/client.ts";
+import * as processStart from "../platform/process-start.ts";
+import * as windowsProcesses from "../platform/windows-processes.ts";
 import { forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -361,3 +364,28 @@ export const ompPicker = (at: number) => {
   };
 
 export const rows = (labels: string[], at: number, numbered: boolean, indent = " ") => labels.map((label, index) => `${indent}${index === at ? "❯" : " "} ${numbered ? `${index + 1}. ` : ""}${label}`).join("\n");
+
+/**
+ * The Claude processes in front of a pane, none of which has named a session (its folder-trust check comes before that):
+ * `runs` says which, each by its pid and its start. The Windows table holds them too, below the pane's shell.
+ */
+export function claudesWithNoSession(paneId = "p_1") {
+  let births = new Map<number, number>();
+  const session = spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+  const spies = [
+    session,
+    spyOn(processStart, "processStartIdentity").mockImplementation((pid) => births.get(pid) ?? null),
+    spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => [...births].map(([pid, started]) => (
+      { pid, parent: 1, path: "C:\\claude.exe", commandLine: "claude.exe", started }))),
+  ];
+  const front = spyOn(herdr, "paneProcessInfo");
+  return {
+    session,
+    runs(...claudes: [pid: number, started: number][]) {
+      births = new Map(claudes);
+      // as Windows names it: the shell alone, with Claude below it
+      front.mockResolvedValue({ pane_id: paneId, shell_pid: 1, foreground_processes: process.platform === "win32" ? [] : claudes.map(([pid]) => ({ pid, name: "claude", argv: ["claude"] })) });
+    },
+    [Symbol.dispose]() { for (const spy of [...spies, front]) spy.mockRestore(); windowsProcesses.forgetWindowsProcessTable(); },
+  };
+}
