@@ -482,7 +482,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         invalid_scope / invalid_revision / invalid_cwd / missing_directory, 404
  *         revision_not_found, 409 not_a_repository / unborn_head (branch: no commit to compare
  *         from) / no_common_ancestor (branch: `base` and HEAD share no history; nothing is
- *         compared in its place), 503 git_unavailable, 504 git_timeout; 403 read_only for a
+ *         compared in its place) / repository_not_trusted (another account owns the folder: git's
+ *         safe.directory), 503 git_unavailable, 504 git_timeout; 403 read_only for a
  *         watching device, as a file read)
  *  GET    /api/workspace/diff/file?pane_id=&directory=&scope=&base=&head=&comparison=&path=&old_path=
  *         -> RepoDiffFilePatch (one file of that comparison as a standard `diff --git` unified
@@ -518,8 +519,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         PC's own `gh` sign-in: title, state, checks failing first with their Actions job ids,
  *         the unresolved review threads, whether GitHub would merge now and with which default
  *         method. 400 invalid_pr_number / invalid_pr_repo, 409 gh_missing / gh_signed_out /
- *         no_github_remote / not_a_repository, 404 no_pull_request, 502 gh_failed, 504 gh_timeout.
- *         A watching device is refused, as for diffs)
+ *         no_github_remote / not_a_repository / repository_not_trusted, 404 no_pull_request,
+ *         502 gh_failed, 504 gh_timeout. gh missing or signed out is told only for a repository that
+ *         may be on GitHub: for any other folder the reason is the folder's. A watching
+ *         device is refused, as for diffs)
  *  GET    /api/workspace/pr/log?pane_id=&directory=&job_id=&host=&pr_repo= -> PullRequestCheckLog
  *         (the last lines of that Actions job's log, timestamps and colour codes removed, asked of
  *         the pull request's host: github.com when absent; optional `pr_repo` scopes the repository

@@ -794,6 +794,9 @@ export async function main(groupSeams: GroupSeams & {
     }
   }
   const bun = process.execPath;
+  // the part of the fast run this is (k/n, one of CI's Fast checks), for the unit files and the models alike
+  const part = todo.fast ? process.env["UNIT_SHARD"]?.trim() : undefined;
+  const tlaCommand = [bun, "run", "verify:tla", "--fast", ...tlaSinceArgs(process.env), ...(part ? ["--part", part] : [])];
   const specs: { name: string; command: string[] | null }[] = [];
   if (todo.fast || todo.concurrent) {
     specs.push({ name: "workflow syntax", command: null });
@@ -801,7 +804,7 @@ export async function main(groupSeams: GroupSeams & {
     specs.push({ name: "generated themes are fresh", command: [bun, "run", "generate:themes", "--check"] });
     specs.push({ name: "typecheck", command: [bun, "run", "typecheck"] });
     specs.push({ name: "lint", command: [bun, "run", "lint"] });
-    specs.push({ name: "tla verification", command: [bun, "run", "verify:tla", "--fast", ...tlaSinceArgs(process.env)] });
+    specs.push({ name: "tla verification", command: tlaCommand });
     specs.push({ name: "build", command: [bun, "run", "build"] });
     specs.push({ name: "unit tests", command: [bun, "run", "test:unit"] });
   }
@@ -1217,13 +1220,15 @@ export async function main(groupSeams: GroupSeams & {
 
   let code = 0;
   try {
-    // Only the first Fast checks shard runs steps shared by all shards.
-    const laterUnitPart = todo.fast && /^([2-9]|[1-9]\d+)\/\d+$/.test(process.env["UNIT_SHARD"]?.trim() ?? "");
-    if (laterUnitPart) {
-      for (const label of ["workflow syntax", "generated types are fresh", "generated themes are fresh", "typecheck", "lint", "tla verification", "build"]) {
-        skip(label, `UNIT_SHARD ${process.env["UNIT_SHARD"]!.trim()}: the first part runs it`);
+    // Only the first Fast checks shard runs the steps that are not in parts; each runs its part of the models and unit files.
+    if (part && /^([2-9]|[1-9]\d+)\/\d+$/.test(part)) {
+      for (const label of ["workflow syntax", "generated types are fresh", "generated themes are fresh", "typecheck", "lint", "build"]) {
+        skip(label, `UNIT_SHARD ${part}: the first part runs it`);
       }
+      const tla = run("tla verification", tlaCommand, plain);
       code = await run("unit tests", [bun, "run", "test:unit"], plain);
+      const tlaCode = await tla;
+      if (code === 0) code = tlaCode;
     } else if (todo.fast || todo.concurrent) {
       if (todo.fast && process.env["GITHUB_EVENT_NAME"] === "pull_request") {
         try { console.log((await import("./ratchets/net-lines.ts")).lineReport(process.env["RATCHET_BASE"], cwd)); }
@@ -1242,7 +1247,7 @@ export async function main(groupSeams: GroupSeams & {
         // beside build and the unit tests; any error still fails the run once they end
         const typecheck = run("typecheck", [bun, "run", "typecheck"], { ...plain, OVIS_PC_ROW_RULE: "1" });
         const lint = run("lint", [bun, "run", "lint"], plain);
-        const tla = run("tla verification", [bun, "run", "verify:tla", "--fast", ...tlaSinceArgs(process.env)], plain);
+        const tla = run("tla verification", tlaCommand, plain);
         code = await build(plain);
         if (todo.fast && code === 0 && !ending) code = await run("unit tests", [bun, "run", "test:unit"], plain);
         const [typecheckCode, lintCode, tlaCode] = await Promise.all([typecheck, lint, tla]);

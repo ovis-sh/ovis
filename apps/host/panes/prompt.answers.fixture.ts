@@ -30,6 +30,8 @@ export interface Pane {
   /** what an ANSI read shows instead of `screen`: the pane's viewport, scrolled off its live screen */
   viewport?: string;
   visibleScreen?: string;
+  /** the styles an ANSI read gives `screen` (codexQueueColors): none without it */
+  colors?: (screen: string) => string;
   nextRead?: { text: string; delay: number } | undefined;
   replyLostOn?: string | undefined;
   holdSend?: Promise<unknown> | undefined;
@@ -50,6 +52,12 @@ export interface Pane {
   onProcessInfo?: (() => void) | undefined;
 }
 
+/** `screen` with the styles Codex 0.179 gives its collapsed queue, as both runtimes hand them on */
+export const codexQueueColors = (screen: string): string => screen
+  .replace(/^• (?=Queued follow-up inputs$)/m, "\u001b[0m\u001b[2m• \u001b[0m")
+  .replace(/^ {2}\? (\d+ questions?)(.*)$/m, "\u001b[0m\u001b[2m  ? \u001b[0m\u001b[1m$1\u001b[0m\u001b[2m$2\u001b[0m")
+  .replace(/^ {4}(\S+) to answer$/m, "    \u001b[0m\u001b[1m\u001b[38;2;255;255;255m$1\u001b[0m\u001b[2m to answer\u001b[0m");
+
 export async function withPane(agent: string, status: string, screen: string, run: (pane: Pane) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "herdr-prompt-answer-"));
   const path = join(root, "herdr.sock");
@@ -69,7 +77,7 @@ export async function withPane(agent: string, status: string, screen: string, ru
         pane.nextReadFails = false;
         return void socket.destroy();
       }
-      const screen = () => request.params.source === "visible" && pane.visibleScreen !== undefined ? pane.visibleScreen : request.params.format === "ansi" ? pane.viewport ?? pane.screen : pane.screen;
+      const screen = () => request.params.source === "visible" && pane.visibleScreen !== undefined ? pane.visibleScreen : request.params.format === "ansi" ? pane.viewport ?? pane.colors?.(pane.screen) ?? pane.screen : pane.screen;
       const gate = pane.holdRead;
       if (gate) {
         pane.holdRead = undefined;

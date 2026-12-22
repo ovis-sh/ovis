@@ -14,6 +14,7 @@ import { copilotRootRecord } from "../agents/copilot/copilot.ts";
 import { openCopilotFile } from "../agents/copilot/copilot-store.ts";
 import { claudeSetting } from "./conversation-metadata.ts";
 import { bindFile, ConversationReadPending, ConversationUnavailable, openBound, readBound, type RecognizedConversation, type StreamSource, TRANSCRIPT_WINDOW_BYTES } from "../agents/common/conversation-shared.ts";
+import { HISTORY_IDS_KEPT } from "../agents/common/history-kept.ts";
 import { isContextClear } from "../agents/common/transcript-records.ts";
 import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "../agents/common/omo-ask.ts";
 import type { TranscriptEntry } from "../agents/claude/claude-transcript.ts";
@@ -75,7 +76,7 @@ function transcriptGeneration(path: string, stat: RevisionStat, checkWindow = fa
     next = reads.verifiable ? { ...next, generation: randomUUID(), forced: true } : { ...next, generation: randomUUID(), hash: undefined, hashed: 0, prefix: undefined };
   }
   if (read) uncheckedGrowths.delete(path);
-  remember(transcriptRevisions, path, next, 64);
+  remember(transcriptRevisions, path, next, HISTORY_IDS_KEPT);
   return next.generation ? `-${next.generation}` : "";
 }
 
@@ -127,7 +128,7 @@ async function settleTranscriptRevision({ path, checkWindow, live }: RevisionTar
     const { previous, next } = await finishAsync(transcriptRevisionSteps(path, stat, checkWindow, true, function* () { return file; }));
     const after = await handle.stat();
     if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) return;
-    if (transcriptRevisions.get(path) === previous && (live?.() ?? true)) remember(transcriptRevisions, path, next, 64);
+    if (transcriptRevisions.get(path) === previous && (live?.() ?? true)) remember(transcriptRevisions, path, next, HISTORY_IDS_KEPT);
   } catch {} finally { await handle.close().catch(() => {}); }
 }
 

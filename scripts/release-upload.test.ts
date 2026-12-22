@@ -32,7 +32,8 @@ const each = (names: string[], bytes: (name: string) => string): Record<string, 
 const sums = (files: Record<string, string>): string => Object.entries(files).map(([name, bytes]) => `${sha256(Buffer.from(bytes))}  ${name}`).join("\n");
 
 /** One upload to a published release: the step that makes it, the folder and files it takes, and the release as the check before saw it. */
-interface Upload { step: Step; folder: string; files: Record<string, string>; before: Record<string, string>; env?: Record<string, string> }
+interface Upload { step: Step; folder: string; files: Record<string, string>; before: Record<string, string>; env?: Record<string, string>; digests?: boolean }
+const DOCS = ["ovis-server.json", "ovis-server.json.sig", "ovis-launcher-server.json", "ovis-launcher-server.json.sig"];
 const hostSet = { ...each(HOSTS, (name) => `new ${name}`), "SHA256SUMS": "new sums", "ovis-pty-sidecar.json": "new manifest" };
 const UPLOADS: Record<string, Upload> = {
   "release.yml's hosted shell": {
@@ -53,14 +54,14 @@ const UPLOADS: Record<string, Upload> = {
   },
   "pty-sidecar-attach.yml's Rust PTY host": {
     step: step("pty-sidecar-attach.yml", "attach", "Attach the Rust PTY host to the release"), folder: "pty-sidecar-attach", before: { "ovis-pty-sidecar-linux-x64": "old host", SHA256SUMS: "old sums" },
-    files: hostSet, env: { SUMS: sums(hostSet), RELEASE_DOCS: ["ovis-server.json", "ovis-server.json.sig", "ovis-launcher-server.json", "ovis-launcher-server.json.sig"].map((name) => `absent  ${name}`).join("\n") },
+    files: hostSet, env: { SUMS: sums(hostSet), RELEASE_DOCS: DOCS.map((name) => `absent  ${name}`).join("\n") },
   },
 };
 
 /** Runs `upload`'s step against a release as the check before saw it; `arrange` changes the release between that check and the step. */
 async function run<T>(upload: Upload, arrange: (release: FakeRelease) => void, then: (at: { release: FakeRelease; code: number; output: string; again: () => Promise<{ code: number; output: string }> }) => T | Promise<T>): Promise<T> {
   return await withTempDir("rar-", async (at) => {
-    const release = new FakeRelease(TAG, upload.before);
+    const release = new FakeRelease(TAG, upload.before, upload.digests);
     try {
       mkdirSync(join(at, upload.folder));
       for (const [name, bytes] of Object.entries(upload.files)) writeFileSync(join(at, upload.folder, name), bytes);
@@ -133,6 +134,35 @@ describe.each(Object.entries(UPLOADS))("%s", (_, upload) => {
       expect((await again()).code).not.toBe(0);
       expect(release.held()[name]).toBe("another run's");
     })));
+  });
+
+  test("are finished by a rerun where GitHub names no digest, by the bytes, and never over another run's file", async () => {
+    const plain = { ...upload, digests: false };
+    const name = Object.keys(upload.files).at(-1)!;
+    const count = await requests(plain);
+    await Promise.all(range(count).flatMap((at) => [false, true].map((replaced) => run(plain, (release) => { release.dies = at; }, async ({ release, again }) => {
+      const whole = Object.entries(release.held()).filter(([file, bytes]) => upload.files[file] === bytes).map(([file]) => release.assets.get(file)!.id);
+      if (replaced) release.put(name, "another run's");
+      const { code: rerun, output } = await again();
+      expect(rerun === 0, `stopped at request ${at}: ${output}`).toBe(!replaced);
+      if (replaced) expect(release.held()[name]).toBe("another run's");
+      else {
+        expect(release.held()).toEqual(all);
+        expect(release.deleted.filter(({ id }) => whole.includes(id))).toEqual([]);
+      }
+    }))));
+  });
+
+  test("stop when a file GitHub names no digest for cannot be read, also in a step without pipefail", async () => {
+    const name = Object.keys(upload.files)[0]!;
+    const plain = { ...upload, digests: false, before: { ...upload.before, [name]: "old" }, step: { ...upload.step, run: `set +o pipefail\n${upload.step.run!}` } };
+    await run(plain, (release) => {
+      release.between = () => { if (release.calls.at(-1)!.includes("application/octet-stream")) release.dies = 0; };
+    }, ({ release, code, output }) => {
+      expect(code).not.toBe(0);
+      expect(output).toContain(`could not read ${TAG}'s ${name}`);
+      expect(release.held()).toEqual(plain.before);
+    });
   });
 
   test("stop when the release cannot be read", async () => {
@@ -212,6 +242,43 @@ test("an upload cut off by a job that stopped is not another run's, but only for
     expect(code).not.toBe(0);
     expect((await again()).code).toBe(0);
     expect(release.held()).toEqual({ ...upload.before, ...upload.files });
+  });
+});
+
+describe.each([["names their digests", true], ["names no digest", false]] as const)("the signing documents the PTY host was checked against, where GitHub %s", (_, digests) => {
+  const host = UPLOADS["pty-sidecar-attach.yml's Rust PTY host"]!;
+  const docs = each(DOCS, (name) => `signed ${name}`);
+  const signed: Upload = { ...host, digests, before: { ...host.before, ...docs }, env: { ...host.env, RELEASE_DOCS: sums(docs) } };
+  const reads = (calls: string[]): boolean => calls.some((call) => call.includes("/releases/tags/"));
+
+  test("stop the upload when one changed before the last time the release is read", async () => {
+    const count = await requests(signed);
+    const changes: [string, Upload, (release: FakeRelease, name: string) => void][] = [
+      ["replaced", signed, (release, name) => { release.put(name, "another run's"); }],
+      ["removed", signed, (release, name) => { release.assets.delete(name); }],
+      ["added", { ...host, digests }, (release, name) => { release.put(name, "another run's"); }],
+    ];
+    const seenBefore = await Promise.all(changes.flatMap(([what, upload, change]) => DOCS.flatMap((name) => range(count).map((at) => {
+      let calls = Infinity;
+      return run(upload, (release) => {
+        release.between = (request) => { if (request === at) { calls = release.calls.length - 1; change(release, name); } };
+      }, ({ release, code, output }) => {
+        if (!reads(release.calls.slice(calls))) return false;
+        expect(code, `${name} ${what} at request ${at}: ${release.calls.join(" | ")}`).not.toBe(0);
+        expect(output).toContain(name);
+        expect(release.deleted).toEqual([]);
+        expect(release.calls.filter((call) => call.startsWith("release upload"))).toEqual([]);
+        return true;
+      });
+    }))));
+    expect(seenBefore).toContain(true);
+  });
+
+  test("do not stop it when one was put there again with the same bytes", async () => {
+    await run(signed, (release) => { for (const [name, bytes] of Object.entries(docs)) release.put(name, bytes); }, ({ release, code, output }) => {
+      expect(code, output).toBe(0);
+      expect(release.held()).toEqual({ ...signed.before, ...signed.files });
+    });
   });
 });
 

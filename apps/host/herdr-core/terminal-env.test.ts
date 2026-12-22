@@ -214,7 +214,8 @@ const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 if (args[0] === "--version") console.log("codex-cli ${options.version ?? "0.171.0"}");
 else if (args[0] === "app-server" && ${!options.noServer}) {
-  Bun.listen({ unix: args.at(-1).slice(7), socket: { data() {} } });
+  // it turns the launcher's viewer away: one never answered would be waited for, 3 s of this test's 5
+  Bun.listen({ unix: args.at(-1).slice(7), socket: { data(client) { client.end(); } } });
 } else process.exit(7);
 `);
   writeFileSync(join(home, shell === "bash" ? ".bashrc" : ".zshrc"), `export PATH="$HOME/my tools:/usr/bin:/bin"\n${options.setup ?? ""}\n`);

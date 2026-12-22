@@ -9,9 +9,9 @@ export function alertMeWhenChips(t: Translate, settings: Settings, filters: Aler
   const chips: AlertChip[] = [
     { label: t("Needs input"), title: t("An agent asks you something"), icon: MessageCircleQuestionMark, on: settings.alertInput, onChange: (alertInput) => update({ alertInput }) },
     { label: t("Needs permission"), title: t("An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input."), icon: ShieldAlert, on: filters.permission ?? settings.alertInput, onChange: (permission) => updateAlertFilters({ permission }) },
-    { label: t("Long turn finished"), title: t("Long turns: only work that took a minute or more"), icon: Timer, on: settings.alertDone !== "off", onChange: (on) => update({ alertDone: on ? "long" : "off" }) },
+    { label: t("Long turn finished"), title: t("Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn."), icon: Timer, on: settings.alertDone !== "off", onChange: (on) => update({ alertDone: on ? "long" : "off" }) },
     { label: t("Any turn finished"), title: t("Any turn finished takes in the long ones."), icon: CheckCheck, on: settings.alertDone === "always", onChange: (on) => update({ alertDone: on ? "always" : "long" }) },
   ];
-  if (withError) chips.push({ label: t("Stopped on an error"), title: t("A turn that ended on an error, as OmO and GJC report it"), icon: OctagonX, on: filters.error === true, onChange: (error) => updateAlertFilters({ error }) });
+  if (withError) chips.push({ label: t("Stopped on an error"), title: t("A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it"), icon: OctagonX, on: filters.error !== false, onChange: (error) => updateAlertFilters({ error }) });
   return chips;
 }

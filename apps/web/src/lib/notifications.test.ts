@@ -61,8 +61,9 @@ describe("alertsAllow", () => {
 });
 
 describe("alert kinds and PCs", () => {
-  it("wants an error only when asked, and nothing of a PC turned off", () => {
-    expect(alertKindAllowed({ input: true, done: "always" }, "error")).toBe(false);
+  it("wants an error until it is turned off, and nothing of a PC turned off", () => {
+    expect(alertKindAllowed({ input: true, done: "off" }, "error")).toBe(true);
+    expect(alertKindAllowed({ input: true, done: "always", error: false }, "error")).toBe(false);
     expect(alertKindAllowed({ input: false, done: "off", error: true }, "error")).toBe(true);
     expect(alertKindAllowed({ input: true, done: "off" }, "ended")).toBe(false);
     expect(alertPcAllowed({ input: true, done: "long", pcs_off: ["Home PC"] }, "Home PC")).toBe(false);
