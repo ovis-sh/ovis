@@ -231,6 +231,26 @@ it("says nothing of a worker's terminal that ends while the other agent goes on 
   ws.close();
 }, 20_000);
 
+it.each([WORKER, LEAD])("knows the pane of %s again that a roster lists at its new ID before herdr tells of the move", async (from) => {
+  const { core, ws, task, is, reports, pushed } = await twoAgents();
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  const there = "w2:p1", at = rows.get(from)!;
+  rows.delete(from);
+  rows.set(there, { ...at, pane_id: there, workspace_id: "w2", tab_id: "w2:t1" });
+  await core.clientSnapshot();
+  jest.advanceTimersByTime(2_000);
+  handlers.onPaneMoved!(from, there, at.agent_status);
+  const worker = from === WORKER ? there : WORKER, lead = from === LEAD ? there : LEAD;
+  expect((await core.clientSnapshot() as SessionSnapshot).panes.find((pane) => pane.pane_id === worker)?.finish_alert).toBe("held");
+  jest.advanceTimersByTime(6 * MINUTE);
+  is(lead, "done");
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await pushed()).toEqual([lead]);
+  ws.close();
+}, 20_000);
+
 it("notices a turn it only reads of after a lost connection", async () => {
   const { ws, task, is, reports, heard, pushed } = await twoAgents();
   reports();

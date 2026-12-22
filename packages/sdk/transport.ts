@@ -187,6 +187,8 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
       ? `Device ${options.deviceToken}`
       : undefined;
   const callerHeaders = (): Record<string, string> => {
+    // a client that names itself nothing still says it is one (a delegated pane's approvals stay with its person)
+    if (options.client === undefined) return { [SDK_CLIENT_HEADER]: "sdk" };
     const caller = typeof options.client === "function" ? options.client() : typeof options.client === "string" ? { name: options.client } : options.client;
     // the host keeps only plain names, and a header refuses anything outside ASCII: neither may fail the request
     const plain = (label: string | undefined): label is string => label !== undefined && /^[A-Za-z0-9._:/@+-]{1,64}$/.test(label);
@@ -203,8 +205,6 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     if (sameOrigin && !headers.has("origin")) {
       headers.set("origin", origin);
     }
-    // a client that names itself nothing still says it is one (a delegated pane's approvals stay with its person)
-    if (sameOrigin && options.client === undefined && !headers.has(SDK_CLIENT_HEADER)) headers.set(SDK_CLIENT_HEADER, "sdk");
     if (sameOrigin && isMachinePath(target.pathname) && !headers.has("x-herdr-machine")) {
       headers.set("x-herdr-machine", "1");
     }

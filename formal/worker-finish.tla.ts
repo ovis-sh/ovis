@@ -61,7 +61,7 @@ interface Worker {
   spoken: boolean;
   /** and the wait for that is over, or somebody saw it: the next finish of that agent is about something else */
   settled: boolean;
-  /** that agent did not tell of it in time, so it rings: a later finish of that agent still ends its work */
+  /** that agent did not tell of it in time, so it rings: a later finish of that agent is about something else */
   late: boolean;
 }
 const fresh = (): Worker => ({ status: "rests", turns: 0, task: "none", reported: false, known: false, typed: false, persons: false, nextIsPersons: false, later: false, due: false, spoken: false, settled: false, late: false });
@@ -193,7 +193,7 @@ export const leadRests = (how: "finishes" | "fails" | "found"): void => {
   finishes.status(LEAD, how === "fails" ? "failed" : "done", how === "found");
   const speaks = how === "finishes" && finishes.alertOf(LEAD) === "long";
   lead = speaks ? "finished" : "stopped";
-  if (speaks && workers.every((worker) => !worker.known || worker.settled)) told ??= "speaks for its workers though nothing is new";
+  if (speaks && workers.every((worker) => !worker.known || worker.settled || worker.late)) told ??= "speaks for its workers though nothing is new";
 };
 
 export const itWasAnError = (): void => {
@@ -205,7 +205,7 @@ export const itWasAnError = (): void => {
 export const leadIsTold = (): void => {
   if (lead !== "finished") return;
   lead = "told";
-  for (const worker of workers) if (worker.known) { worker.spoken = true; worker.settled ||= worker.late; }
+  for (const worker of workers) if (worker.known) worker.spoken = true;
 };
 
 /** Its terminal ended or was closed, its agent went back to the shell, or another is in its pane: an alert not out yet is called off. */

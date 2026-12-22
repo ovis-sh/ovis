@@ -31,7 +31,7 @@ import { writePrivateState } from "../../platform/private-state.ts";
 export { defaultStateDir } from "../../platform/update-state.ts";
 import { PushTopics } from "./push-topics.ts";
 import { ALERT_CLOCK, AlertRun, type AlertTry, type AlertTryNow } from "./alert-run.ts";
-import { alertTitle, classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, expire, failedMessage, FOCUSED_ALERT_WAIT_MS, mayTakeLater, normalizeEndpoint, onPc, parseSubscription, placeOf, PUSH_TIMEOUT_MS, pushTtlSeconds, pushUrgency, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, readActions, readExtraKeys, readQuestions, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, retryAfterMs, type RetiredMark, samePhoneApp, type Scheduled, statusMessage, storedSubscription, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
+import { alertDelays, alertTitle, classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, expire, failedMessage, FOCUSED_ALERT_WAIT_MS, mayTakeLater, normalizeEndpoint, onPc, parseSubscription, placeOf, PUSH_TIMEOUT_MS, pushTtlSeconds, pushUrgency, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, readActions, readExtraKeys, readQuestions, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, retryAfterMs, type RetiredMark, samePhoneApp, type Scheduled, statusMessage, storedSubscription, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
 import { QuestionBook, type QuestionFacts } from "./question-book.ts";
 
 /** Begins the alert webhook's name among the devices a question is still to be told to; its destination is the rest. */
@@ -567,12 +567,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     return alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
   };
 
-  function delayFor(prefs: AlertPrefs, status: AgentStatus, worked: number | null): number | null {
-    if (status === "blocked") return alertKindAllowed(prefs, "input") || alertKindAllowed(prefs, "permission") ? timing.short : null;
-    if (status !== "done" || prefs.done === "off") return null;
-    if (prefs.done === "always") return timing.short;
-    return worked === null || worked >= timing.longTurn ? timing.long : null;
-  }
+  const delayFor = alertDelays(timing);
 
   const windowInUse = (): boolean => options.inUse?.() === true;
 
@@ -727,11 +722,6 @@ export function createPushService(options: PushServiceOptions): PushService {
     const told = (who: string): void => { if (status === "blocked") for (const [pane, at] of changes) if (at === statusAt) questions.told(pane, who); };
     schedule(key, machineId, paneId, groups, async (to, { first, overtime, stopped }, group, pane) => {
       if (muted(machineId, pane.paneId) || (overtime && changes.get(pane.key) !== statusAt)) return [];
-      // asked anew for each try: the agent that gave the task may have gone back to work, or be gone
-      const due = finishDue(group, finish(pane.paneId));
-      if (due === "never") return [];
-      if (due === "wait" && !overtime) return "held";
-      if (finish(pane.paneId) === "long") turn = null;
       // only this PC's prompts are read here, and only a question's alert carries buttons
       const reading = status === "blocked" && machineId === "local" ? readActions(options.lookupPrompt, pane.paneId) : Promise.resolve(null);
       const [{ title, agentKind }, answer] = await Promise.all([lookUp(pane, machineId), reading]);
@@ -739,11 +729,18 @@ export function createPushService(options: PushServiceOptions): PushService {
       // a question whose pane changed while its prompt was read: the next asking's alert, under the same tag, holds what
       // the pane asks now, and this one's buttons must not replace it. A finish already under way still goes out
       if ((status === "blocked" || overtime || !first) && changes.get(pane.key) !== statusAt) return [];
-      if (!overtime && options.inUse?.()) return "held";
+      // asked anew for each try: the agent that gave the task may have gone back to work, or be gone
+      const word = finish(pane.paneId);
+      const due = finishDue(group, word);
+      if (due === "never") return [];
+      if (due === "wait" ? !overtime || options.linked?.(machineId) !== false : !overtime && options.inUse?.()) return "held";
+      if (word === "long") turn = null;
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
-      // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or so short a turn's finish
-      const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && delayFor(subscription.alerts ?? DEFAULT_ALERTS, status, turn) !== null);
-      const hook = first && group === hookGroup && hookPrefs !== null && delayFor(hookPrefs, status, turn) !== null && options.webhook?.wants(kind) === true;
+      // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or such a finish, any more
+      const still = (prefs: AlertPrefs): boolean => delayFor(prefs, status, turn) !== null && finishDue(prefs, word) !== "never";
+      const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && still(subscription.alerts ?? DEFAULT_ALERTS));
+      const hookNow = first && group === hookGroup ? options.webhook?.prefs() ?? null : null;
+      const hook = hookNow !== null && still(hookNow) && options.webhook?.wants(kind) === true;
       if (live.length === 0 && !hook) return [];
       const sent = pane.sent === true;
       pane.sent = true;

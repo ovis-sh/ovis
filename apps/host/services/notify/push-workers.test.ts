@@ -109,6 +109,33 @@ describe("a worker's finish", () => {
     expect(fake.tries).toBe(1);
   });
 
+  it("is not tried again after a failed push while that agent has it, however late the report came", async () => {
+    const { push, clock, says } = phone();
+    fake.answerWith(503);
+    await push.onStatus(WORKER, "done");
+    await clock.to(4 * MINUTE);
+    expect(fake.tries).toBe(5);
+    says.set(WORKER, "held");
+    await clock.to(60 * MINUTE);
+    expect(fake.tries).toBe(5);
+    fake.answerWith(201);
+    says.delete(WORKER);
+    await clock.to(61 * MINUTE);
+    expect(fake.tries).toBe(6);
+  });
+
+  it("does not ring a device or a chat that gave the choice up before it went out", async () => {
+    const prefs = { ...EVERY, workers: true };
+    const { push, clock, says, chat } = phone(prefs);
+    says.set(WORKER, "told");
+    await push.onStatus(WORKER, "done");
+    await clock.to(5_000);
+    prefs.workers = false;
+    push.subscribe(fake.subscription, EVERY);
+    await clock.to(60 * MINUTE);
+    expect([fake.received.length, chat]).toEqual([0, []]);
+  });
+
   it("rings a device that asked for it, and no other", async () => {
     const { push, clock, says, chat } = phone();
     push.subscribe({ ...fake.subscription, endpoint: `${fake.subscription.endpoint}-2` }, { ...EVERY, workers: true });

@@ -51,8 +51,10 @@ export interface FinishOwners {
   seen(paneId: string): void;
   /** the pane's terminal ends, and is still known */
   ends(paneId: string): void;
-  /** another agent or conversation is in the pane */
+  /** another agent or conversation is in the pane, or no roster lists it any more */
   left(paneId: string): void;
+  /** the pane has another ID now, whether herdr told so yet or not */
+  moved(from: string, to: string): void;
 }
 
 export class Finishes {

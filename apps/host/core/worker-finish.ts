@@ -218,7 +218,8 @@ export class WorkerFinishes {
     this.settle();
   }
 
-  private moved(from: string, to: string): void {
+  /** A second time, as when a roster knew of it before the event, it changes nothing. */
+  moved(from: string, to: string): void {
     for (const map of [this.works, this.givers, this.said] as Map<string, unknown>[]) {
       if (!map.has(from)) continue;
       map.set(to, map.get(from));
@@ -256,8 +257,12 @@ export class WorkerFinishes {
       if (!waits) { work.stop?.(); work.stop = undefined; }
       else work.stop ??= this.ports.after(HEARD_WITHIN_MS, () => {
         if (work.heard && (this.givers.get(work.giver) === "spoke" || this.alertOf(work.giver) === "told")) work.told = true;
-        // the pane may have another ID by now
-        else for (const [paneId, other] of this.works) if (other === work) this.drop(paneId);
+        else {
+          // the pane may have another ID by now
+          for (const [paneId, other] of this.works) if (other === work) this.drop(paneId);
+          // what the giver does next is about something else, unless it still owes another worker
+          if (this.givers.get(work.giver) === "rests" && !this.owes(work.giver)) this.givers.delete(work.giver);
+        }
         this.settle();
       });
     }

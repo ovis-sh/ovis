@@ -135,19 +135,20 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (told) waiting.tell(told.agentKind);
   }, []);
   /** The finishes that wait for the agent that gave the task to tell its own (notify-policy.ts `FinishAlert`), by pane. */
-  const held = useRef(new Map<string, { machineId: string; pane: HerdrPane; tell: (machine: Machine, pane: HerdrPane, word?: string) => void }>());
+  const held = useRef(new Map<string, { machineId: string; tell: (machine: Machine, pane: HerdrPane, word?: string) => void }>());
   /** What the pane says of its finish now: told by the other agent, or alerted after all, unless somebody read it meanwhile. */
   const settleHeld = useCallback((key: string, machine: Machine, said: HeldWord | undefined) => {
     const waiting = held.current.get(key);
     if (!waiting) return;
     const due = said && statusToTell(said) === "done" ? finishDue(alertsRef.current, said.finish_alert) : "never";
-    if (due === "wait") return;
+    // herdr may have moved the pane since, and a frame can come before the roster that lists it there: that one tells it then
+    const pane = said && machine.snapshot?.panes.find((listed) => listed.pane_id === said.pane_id);
+    if (due === "wait" || (due === "now" && !pane)) return;
     held.current.delete(key);
-    if (due === "never" || !said) return;
+    if (due === "never" || !said || !pane) return;
     const epoch = said.finish_epoch ?? machine.snapshot?.finish_epoch;
     if (epoch && said.finish_id && (loadSeen(machine.id, epoch)[said.pane_id] ?? 0) >= said.finish_id) return;
-    // herdr may have moved the pane since, and a frame can come before the roster that lists it there
-    waiting.tell(machine, machine.snapshot?.panes.find((pane) => pane.pane_id === said.pane_id) ?? { ...waiting.pane, pane_id: said.pane_id }, said.finish_alert);
+    waiting.tell(machine, pane, said.finish_alert);
   }, []);
   const dropAsked = useCallback((machineId?: string) => {
     for (const [key, waiting] of asked.current) if (machineId === undefined || waiting.machineId === machineId) settleAsked(key, null);
@@ -271,7 +272,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (status === "done") {
       const due = finishDue(alertsRef.current, message.finish_alert);
       if (due === "never") return;
-      if (due === "wait") { held.current.set(key, { machineId: machine.id, pane, tell: (machine, pane, word) => { tell({ inApp: true, notification: true }, undefined, { machine, pane, turn: turnAs(word) }); } }); return; }
+      if (due === "wait") { held.current.set(key, { machineId: machine.id, tell: (machine, pane, word) => { tell({ inApp: true, notification: true }, undefined, { machine, pane, turn: turnAs(word) }); } }); return; }
     }
     const agentKind = answered.current.has(pane) ? undefined : pane.agent_kind;
     if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }

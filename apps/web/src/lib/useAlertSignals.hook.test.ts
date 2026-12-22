@@ -277,11 +277,14 @@ describe("one rule for the card, the sound and the page's own notification", () 
       expect(told()).toEqual([]);
     });
 
-    it("is told on a device that asked for it, and where the word is one it does not know", async () => {
+    it("is told on a device that asked for it", async () => {
       await finished("told", { ...EVERY, workers: true });
       expect(told()).toEqual(["done"]);
+    });
+
+    it("is told where the word is one the page does not know", async () => {
       await finished("a later version's");
-      expect(told()).toContain("done");
+      expect(told()).toEqual(["done"]);
     });
 
     it.each([
@@ -320,6 +323,18 @@ describe("one rule for the card, the sound and the page's own notification", () 
       await settle();
       expect(state === "front" ? cards.map(({ paneId }) => paneId) : tray.map(({ tag, data }) => [tag, data.pane_id, data.workspace_id])).toEqual(
         state === "front" ? ["w2:p1"] : [[paneNotificationTag("w2:p1", "local"), "w2:p1", "w2"]]);
+    });
+
+    it("is told once the roster lists the pane where it is now, when the word comes before that", async () => {
+      const api = await finished("held");
+      api.moved("w1:p1", "w2:p1");
+      api.status(machine("done", { finish_alert: "held" }), { ...status("done"), pane_id: "w2:p1" });
+      await settle();
+      expect(told()).toEqual([]);
+      api.roster(machine("done", { pane_id: "w2:p1", workspace_id: "w2" } as Partial<HerdrPane>));
+      await settle();
+      expect(told()).toEqual(["done"]);
+      if (state === "away") expect(tray.map(({ data }) => [data.pane_id, data.workspace_id])).toEqual([["w2:p1", "w2"]]);
     });
 
     it("is quiet where the pane is muted under its new ID", async () => {

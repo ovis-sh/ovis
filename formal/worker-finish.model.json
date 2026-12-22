@@ -75,6 +75,12 @@
       "breaks": "noneIsToldTwice"
     },
     {
+      "name": "it-speaks-for-one-that-was-given-up",
+      "before": "if (this.givers.get(work.giver) === \"rests\" && !this.owes(work.giver)) this.givers.delete(work.giver);",
+      "after": "",
+      "breaks": "noneIsToldTwice"
+    },
+    {
       "name": "it-speaks-for-them-each-time",
       "before": "if (giver === \"spoke\" && !this.owes(paneId)) this.givers.delete(paneId);\n      else if",
       "after": "if",

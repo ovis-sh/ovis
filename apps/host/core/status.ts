@@ -269,7 +269,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   /** Codex finishes whose alert waits for a look at how the turn ended (reportStatus): what tells one at once */
   const codexTells = lifetime.map<string, () => void>();
   const roster = lifetime.register(new StatusRoster((id, change, pane) => {
-    workers?.left(id);
+    if (change === "absent" && pane) workers?.moved(id, pane.pane_id);
+    else workers?.left(id);
     if (change !== "session") launchedAgents.left(id, roster.agent(id));
     copilotActivity.forget(id);
     // An unanswered card belongs to its previous selection. A finish told before

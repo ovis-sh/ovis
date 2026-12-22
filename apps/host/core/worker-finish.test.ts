@@ -237,6 +237,24 @@ describe("the finish of a worker whose report is being worked on", () => {
     expect(b.of(WORKER)).toBeUndefined();
   });
 
+  it("leaves the next finish of that agent to itself once it was given up, unless that one still owes another's", async () => {
+    const alone = handedOver();
+    failed(alone);
+    await alone.clock.to(HEARD_WITHIN_MS);
+    alone.is(LEAD, "working", "done");
+    expect([alone.of(WORKER), alone.of(LEAD)]).toEqual([undefined, undefined]);
+    const two = handedOver();
+    two.task("t2", "accepted", { to: OTHER });
+    two.is(OTHER, "working");
+    two.workers.reported("t2");
+    failed(two);
+    await two.clock.to(HEARD_WITHIN_MS);
+    expect(two.of(WORKER)).toBeUndefined();
+    two.is(OTHER, "done");
+    two.is(LEAD, "working", "done");
+    expect([two.of(OTHER), two.of(LEAD)]).toEqual(["held", "long"]);
+  });
+
   it("is spoken for by the next finish when that agent goes on before its first one was told", async () => {
     const { is, of, clock } = handedOver();
     is(LEAD, "done", "working");
@@ -316,7 +334,9 @@ describe("the finish of a worker whose report is being worked on", () => {
     expect([well.of(WORKER), well.of(LEAD)]).toEqual(["told", "told"]);
     const badly = run();
     badly.is(boss, "idle");
+    await badly.clock.to(HEARD_WITHIN_MS);
+    expect([badly.of(WORKER), badly.of(LEAD)]).toEqual(["held", "long"]);
     await badly.clock.to(2 * HEARD_WITHIN_MS);
-    expect([badly.of(WORKER), badly.of(LEAD)]).toEqual([undefined, "long"]);
+    expect([badly.of(WORKER), badly.of(LEAD)]).toEqual([undefined, undefined]);
   });
 });

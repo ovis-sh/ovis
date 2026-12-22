@@ -86,6 +86,7 @@ import { dirname, join } from "node:path";
 
 import type { AgentStatus, DevicePairedEvent, HerdrPane, InteractivePrompt, PushAction, PushDeliveryFailure, PushPayload, PushSubscriptionStatus, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import {
+  alertKindAllowed,
   type AlertKind,
   type AlertPrefs,
   ENDED_NOTIFICATION_BODY,
@@ -161,6 +162,14 @@ export interface AlertTiming {
 }
 /** Five more tries in about 13 minutes: a push service's bad minute, or a PC whose network comes back. */
 export const DEFAULT_ALERT_TIMING: AlertTiming = { short: 10_000, long: 60_000, longTurn: 60_000, retries: [2_000, 10_000, 30_000, 120_000, 600_000] };
+
+/** How long an alert of the status waits on a device that chose `prefs`, or null where that hears nothing of it. `worked`: the turn, where its length is known. */
+export const alertDelays = (timing: AlertTiming) => (prefs: AlertPrefs, status: AgentStatus, worked: number | null): number | null => {
+  if (status === "blocked") return alertKindAllowed(prefs, "input") || alertKindAllowed(prefs, "permission") ? timing.short : null;
+  if (status !== "done" || prefs.done === "off") return null;
+  if (prefs.done === "always") return timing.short;
+  return worked === null || worked >= timing.longTurn ? timing.long : null;
+};
 
 export interface PushSubscriptionRecord {
   endpoint: string;

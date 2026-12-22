@@ -57,6 +57,7 @@ export class StatusRoster {
 
   constructor(
     /** `pane`: the row that shows the change, at the status told since its read began, if any */
+    /** `pane`: what is there now, or, of one that is absent, where its terminal is listed instead with the same agent */
     private readonly onChange: (id: string, kind: OccupantChange, pane?: HerdrPane) => void,
     private readonly restoredChange: (pane: HerdrPane) => "terminal" | "session" | null,
   ) {}
@@ -216,7 +217,8 @@ export class StatusRoster {
       if (present.has(id)) continue;
       this.panes.delete(id);
       if (before.read > read) continue;
-      this.onChange(id, "absent");
+      // herdr can list a pane where it moved to before it tells of the move
+      this.onChange(id, "absent", before.terminal ? panes.find((pane) => pane.terminal_id === before.terminal && (pane.agent ?? null) === before.agent) : undefined);
       this.occupants.delete(id);
     }
     for (const [id, closed] of this.closed) if (closed < read) this.closed.delete(id);

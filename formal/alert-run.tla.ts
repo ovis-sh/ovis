@@ -4,7 +4,7 @@
  * Imports and drives the production `AlertRun` class directly, for one finish told to one phone, with a clock of its own.
  * `timePasses` runs the timers that come due, each at its exact time, up to the next minute or the next try, so the
  * two-second looks of a held alert run as they do in the app. The finish may have to wait for that of another agent first
- * (`waits`), for longer than a window holds it. A person uses a window, leaves it, comes back; a page says
+ * (`waits`), for longer than a window holds it, from the start or once a try has failed. A person uses a window, leaves it, comes back; a page says
  * that somebody saw the finish, with a window in use by then or not yet; the pane goes on; a roster says that
  * the finish is over; the push service takes the alert or not. A try has three parts: `send` begins to read what to say,
  * `speaks` keeps the order of the checks in `alertFor` (`apps/host/services/notify/push.ts`), and `pushAnswered` ends it.
@@ -20,7 +20,7 @@
  * - `endsOnce`: `over` comes once, with no timer left and no try under way.
  *
  * Bounds: 1 phone, 1 further try after a minute, held for 170 seconds, 3 minutes of waiting for the other agent (4 with
- * `--full`) and 1 use of a window then, 2 uses else (3 with `--full`), and one of
+ * `--full`, 1 where that begins after a failed try) and 1 use of a window then, 2 uses else (3 with `--full`), and one of
  * what ends a finish: it is seen, the pane goes on or the roster denies it. What people do falls on full minutes or while
  * a try is under way, which takes no time. `inUse` is one page's: PAGE_USE_LASTS_MS after the last key or pointer, or
  * until it is left. Left out: how a page knows that somebody saw the finish (apps/web/src/lib/sidebarActivity.tsx; the
@@ -45,10 +45,13 @@ const timers: { readonly at: number; readonly ms: number; readonly run: () => vo
 const IDLE = -PAGE_USE_LASTS_MS;
 let usedAt: number | null = null;
 let uses = 0;
-/** it has to wait for the finish of another agent, and when that was over */
+/** it has to wait for the finish of another agent, until when at most (0: it never had to), and when that was over, if a look at it fell in that time */
 let waits = false;
+let waitsUntil = 0;
+let noticed = false;
 let waitedUntil = 0;
-const WAITS_AT_MOST = (FULL ? 4 : 3) * ACTS_EVERY;
+/** One that begins after a failed try needs only outlast the next one. */
+const waitsAtMost = (): number => now > 0 ? ACTS_EVERY : (FULL ? 4 : 3) * ACTS_EVERY;
 /** while the alert is held: since when no window is in use and it waits for nothing (null: one is, or it does) */
 let awaySince: number | null = null;
 
@@ -92,8 +95,8 @@ function ends(): void {
   run = null;
   now = 0;
   usedAt = heldSince = awaySince = null;
-  waits = false;
-  waitedUntil = 0;
+  waits = noticed = false;
+  waitsUntil = waitedUntil = 0;
   uses = refusals = 0;
   saidSeen = seen = usedSince = denied = taken = gaveUp = false;
   finish = 1;
@@ -115,7 +118,7 @@ let run: AlertRun<"phone"> | null = new AlertRun<"phone">({
   retries: [RETRY],
   heldUntil: HELD_FOR,
   inUse,
-  waits: () => waits,
+  waits: () => { noticed ||= waits; return waits; },
   standing: () => true,
   about: () => finish,
   send: (_to, attempt) => new Promise((settle) => {
@@ -133,21 +136,25 @@ const isOver = (): boolean => seen || finish > 1 || denied;
 /** Between the marks people act only while a try is under way, where it matters what came first. */
 const onAMark = (): boolean => !over() && (now % ACTS_EVERY === 0 || trying !== null);
 
-/** The finish is of an agent that works for another one, which is to tell its own. */
+/** The finish is of an agent that works for another one, which is to tell its own: known from the start, or as its report comes after a try that failed. */
 export const isAnothersToTell = (): void => {
-  if (now === 0 && !over() && uses === 0) waits = true;
+  if (!onAMark() || waitsUntil > 0 || (now > 0 && refusals === 0) || uses > 1 || (now === 0 && uses > 0)) return;
+  waits = true;
+  waitsUntil = now + waitsAtMost();
+  lookAtTheWindow();
 };
 
 /** That one will not tell it. */
 export const isAnybodysAgain = (): void => {
   if (!onAMark() || !waits || now === 0) return;
   waits = false;
-  waitedUntil = now;
+  // between two tries it can pass unseen: then the finish has been due since it came
+  if (noticed) waitedUntil = now;
   lookAtTheWindow();
 };
 
 export const timePasses = (): void => {
-  if (over() || trying !== null || (waits && now >= WAITS_AT_MOST)) return;
+  if (over() || trying !== null || (waits && now >= waitsUntil)) return;
   const until = (Math.floor(now / ACTS_EVERY) + 1) * ACTS_EVERY;
   while (trying === null) {
     let next = -1;
@@ -163,7 +170,7 @@ export const timePasses = (): void => {
 };
 
 export const usesAWindow = (): void => {
-  if (!onAMark() || uses >= (waits || waitedUntil > 0 ? 1 : FULL ? 3 : 2) || usedAt === now) return;
+  if (!onAMark() || uses >= (waitsUntil > 0 ? 1 : FULL ? 3 : 2) || usedAt === now) return;
   uses += 1;
   usedAt = now;
   lookAtTheWindow();
@@ -204,7 +211,7 @@ export const speaks = (): void => {
   const { settle, now: attempt, wasOver } = trying;
   const { first, overtime, stopped } = attempt;
   if (stopped() || ((overtime || !first) && finish > 1)) { trying = null; settle([]); return; }
-  if (!overtime && (waits || inUse())) { trying = null; settle("held"); return; }
+  if (waits || (!overtime && inUse())) { trying = null; settle("held"); return; }
   if (waits) violation ??= "told though the other is to tell it";
   if (inUse() && now < waitedUntil + HELD_FOR) violation ??= "told while a window is in use";
   if (seen || (saidSeen && inUse())) violation ??= "told after somebody saw it";
