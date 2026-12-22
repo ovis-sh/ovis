@@ -28,7 +28,22 @@ import {
 } from "../../../../packages/protocol/notify-policy.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 export { defaultStateDir } from "../../platform/update-state.ts";
+import { parseQuestions, QuestionBook, type QuestionFacts, type SavedQuestion } from "./question-book.ts";
 import { classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, failedMessage, FOCUSED_ALERT_WAIT_MS, normalizeEndpoint, parseSubscription, PROMPT_LOOKUP_MS, promptActions, promptSummary, PUSH_EXTRA_KEYS, PUSH_TIMEOUT_MS, PUSH_TTL_SECONDS, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, type RetiredMark, type Scheduled, statusMessage, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
+
+/** The alert webhook, among the devices a question is still to be told to. */
+const WEBHOOK = "webhook";
+
+function readQuestions(path: string): SavedQuestion[] {
+  // an unreadable file only means that what waits now is told once more
+  try { return parseQuestions(readJson(path)); } catch { return []; }
+}
+
+/** Which keys (paneStorageId) name a pane of this PC. */
+function onPc(machineId: string): (key: string) => boolean {
+  const prefix = `remote:${encodeURIComponent(machineId)}:`;
+  return machineId === "local" ? (key) => !key.startsWith("remote:") : (key) => key.startsWith(prefix);
+}
 
 export function createPushService(options: PushServiceOptions): PushService {
   const vapidPath = join(options.stateDir, "vapid.json");
@@ -47,6 +62,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   // the workspace a pane was last seen in: an alert names it, so the tap of an ended pane can open
   // its workspace (apps/web/src/lib/deepLink.ts resolveLink) once herdr has dropped the pane
   const workspaces = new Map<string, string>();
+  const terminals = new Map<string, string>();
   // what a blocked pane last said it waits for (herdr-core's agent_kind), for a PC whose pane is not looked up
   const kinds = new Map<string, string>();
   const pcNames = new Map<string, string>();
@@ -196,6 +212,8 @@ export function createPushService(options: PushServiceOptions): PushService {
     writePrivateState(subscriptionsPath, [...next.values()]);
     subscriptions = next;
     stale = false;
+    const held = new Set([...next.keys()].map(endpointHash));
+    questions.keep((who) => who === WEBHOOK || held.has(who));
   }
 
   function without(remove: (endpoint: string, subscription: PushSubscriptionRecord) => boolean): Map<string, PushSubscriptionRecord> | null {
@@ -365,11 +383,12 @@ export function createPushService(options: PushServiceOptions): PushService {
     return { ok: false, status, gone };
   }
 
-  async function broadcast(message: PushPayload, urgency: "normal" | "high", to: readonly PushSubscriptionRecord[] = [...store().values()], alert = false): Promise<void> {
+  async function broadcast(message: PushPayload, urgency: "normal" | "high", to: readonly PushSubscriptionRecord[] = [...store().values()], alert = false, told?: (who: string) => void): Promise<void> {
     await Promise.all(
       to.map((subscription) =>
         deliver(subscription, message, urgency).then((delivery) => {
           if (alert && delivery.ok) options.onAlertDelivered?.();
+          if (delivery.ok) told?.(endpointHash(subscription.endpoint));
         }, (error: unknown) => {
           console.error(`web push failed: ${error instanceof Error ? error.message : String(error)}`);
         }),
@@ -460,6 +479,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     turnWorked.delete(key);
     lastStatus.delete(key);
     lastReported.delete(key);
+    questions.over(key);
   }
 
   function currentQuestion(key: string): Scheduled | undefined {
@@ -485,6 +505,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     const at = changes.get(before);
     if (at === undefined) return;
     rekeyAlert(question, after, paneId);
+    questions.moved(before, after);
     changes.set(after, at);
     lastStatus.set(after, "blocked");
     const reported = lastReported.get(before);
@@ -497,11 +518,54 @@ export function createPushService(options: PushServiceOptions): PushService {
   function gone(panes: readonly HerdrPane[], newer: ReadonlySet<string>, machineId: string): void {
     const present = new Set(panes.map((pane) => paneStorageId(machineId, pane.pane_id)));
     const newerKeys = new Set([...newer].map((paneId) => paneStorageId(machineId, paneId)));
-    const remotePrefix = `remote:${encodeURIComponent(machineId)}:`;
-    const onThisPc = (key: string): boolean => machineId === "local" ? !key.startsWith("remote:") : key.startsWith(remotePrefix);
-    for (const key of [...lastStatus.keys()]) {
-      if (onThisPc(key) && !present.has(key) && !newerKeys.has(key)) forget(key);
+    const here = onPc(machineId);
+    for (const key of new Set([...lastStatus.keys(), ...questions.panes()])) {
+      if (here(key) && !present.has(key) && !newerKeys.has(key)) forget(key);
     }
+  }
+
+  const questionsPath = join(options.stateDir, "push-questions.json");
+  /** Never throws, as rewriteRetired: a question the file misses is told once more after a restart, and no status waits on a disk. */
+  const questions = new QuestionBook(readQuestions(questionsPath), (kept) => {
+    try {
+      writeJsonPrivate(questionsPath, kept);
+    } catch (error) {
+      console.error(`Cannot write ${questionsPath} (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); what questions were told is kept in memory until a write succeeds`);
+    }
+  });
+
+  /** Who hears of a question this pane asks now, by what the book names them. */
+  function questionTo(machineId: string, paneId: string): string[] {
+    if (muted(machineId, paneId)) return [];
+    const to = [...store().values()].filter(({ alerts = DEFAULT_ALERTS }) => alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
+    const hook = options.webhook?.prefs() ?? null;
+    return [...to.map(({ endpoint }) => endpointHash(endpoint)), ...(hook !== null && delayFor(hook, "blocked", null) !== null ? [WEBHOOK] : [])];
+  }
+
+  /** The pane asks: told after its wait. `before`: the same question as this server's last run left it, told to all but its `owed`. */
+  function ask(key: string, machineId: string, paneId: string, before?: { readonly owed: readonly string[] }, mark?: QuestionFacts["mark"]): void {
+    callOff(key);
+    const to = questionTo(machineId, paneId).filter((who) => before?.owed.includes(who) ?? true);
+    if (before) questions.owe(key, to);
+    else questions.asked(key, to, { terminal: terminals.get(key), mark, ...(machineId === "local" ? { card: options.cardOf?.(paneId) } : {}) });
+    if (to.length > 0) alertFor(key, machineId, paneId, "blocked", null, to);
+  }
+
+  /** What a roster says of a pane's question that no event did. `news`: it may, of a pane that events were heard of too. */
+  function questionRead(key: string, machineId: string, pane: HerdrPane, news: boolean, mark: QuestionFacts["mark"]): void {
+    const known = lastStatus.get(key);
+    const asks = pane.agent_status === "blocked";
+    const found = questions.read(key, known === undefined ? undefined : known === "blocked", asks, { terminal: pane.terminal_id, mark }, news);
+    if (found === null) return;
+    if (found === "over") {
+      callOff(key);
+      // its answer had it work on: a finish since is its own event's to tell, as after any work
+      lastStatus.set(key, "working");
+      return;
+    }
+    lastStatus.set(key, "blocked");
+    try { ask(key, machineId, pane.pane_id, found === "new" ? undefined : found, mark); }
+    catch (error) { console.error(`web push: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   const muted = (machineId: string, paneId: string): boolean => options.muted?.(machineId, paneId) === true;
@@ -602,30 +666,39 @@ export function createPushService(options: PushServiceOptions): PushService {
       if (!isAgentBusy(status)) turnWorked.delete(key);
     }
     const previous = lastStatus.get(key);
+    // a question the last run left is not told from another one here: the first roster does
+    if (previous === undefined && status === "blocked" && questions.has(key)) return;
     lastStatus.set(key, status);
     if (previous === status) return;
+    if (status === "blocked") {
+      ask(key, machineId, paneId);
+      return;
+    }
     callOff(key);
+    questions.over(key);
     if (shouldNotifyStatus(previous, status)) alertFor(key, machineId, paneId, status, worked);
   }
 
-  /** `worked`: how long the turn that ended took, where it is known */
-  function alertFor(key: string, machineId: string, paneId: string, status: AgentStatus, worked: number | null): void {
+  /** `worked`: how long the turn that ended took, where it is known. `only`: those a question is still to be told to */
+  function alertFor(key: string, machineId: string, paneId: string, status: AgentStatus, worked: number | null, only?: readonly string[]): void {
     const presenceDeadline = performance.now() + FOCUSED_ALERT_WAIT_MS;
     if (muted(machineId, paneId)) return;
     const groups = new Map<number, PushSubscriptionRecord[]>();
     for (const subscription of store().values()) {
       const prefs = subscription.alerts ?? DEFAULT_ALERTS;
-      if (!alertPcAllowed(prefs, ...pcKeys(machineId))) continue;
+      if (!alertPcAllowed(prefs, ...pcKeys(machineId)) || only?.includes(endpointHash(subscription.endpoint)) === false) continue;
       const delay = delayFor(prefs, status, worked);
       if (delay !== null) groups.set(delay, [...(groups.get(delay) ?? []), subscription]);
     }
     const hookPrefs = options.webhook?.prefs() ?? null;
-    const hookDelay = hookPrefs === null ? null : delayFor(hookPrefs, status, worked);
+    const hookDelay = hookPrefs === null || only?.includes(WEBHOOK) === false ? null : delayFor(hookPrefs, status, worked);
     if (hookDelay !== null && !groups.has(hookDelay)) groups.set(hookDelay, []);
     if (groups.size === 0) return;
     // the destination the alert arose for: one set before the timer fires was not there to be told
     const hookAt = options.webhook?.generation();
     const statusAt = changes.get(key);
+    /** the question's own alert reached `who`, and the pane has not asked another since */
+    const told = (pane: Scheduled) => (who: string): void => { if (status === "blocked" && changes.get(pane.key) === statusAt) questions.told(pane.key, who); };
     schedule(key, machineId, paneId, groups, async (to, silenced, delay, pane, ignorePresence) => {
       if (muted(machineId, pane.paneId) || (ignorePresence && changes.get(pane.key) !== statusAt)) return;
       // only this PC's prompts are read here, and only a question's alert carries buttons
@@ -647,14 +720,15 @@ export function createPushService(options: PushServiceOptions): PushService {
       pane.sent = true;
       const message = statusMessage(pane.paneId, title, status, kind);
       if (hook) tellWebhook(pane.key, machineId, pane.paneId, message, hookAt, ignorePresence ? statusAt : undefined);
+      if (hook) told(pane)(WEBHOOK);
       if (live.length === 0) return;
       const alert: PushPayload = { ...message, ...where(pane.key, machineId), tag: paneNotificationTag(pane.paneId, machineId) };
       const urgency = status === "blocked" ? "high" : "normal";
       const answering = answer === null ? [] : live.filter((subscription) => options.canAnswer?.(subscription.device_id) ?? true);
       await Promise.all([
         // the buttons go with what they answer: a bare "Yes" under "waiting for your input" says nothing of what it allows
-        broadcast({ ...alert, ...(answer === null ? {} : { body: answer.body, prompt_id: answer.promptId, actions: answer.actions }) }, urgency, answering, true),
-        broadcast(alert, urgency, live.filter((subscription) => !answering.includes(subscription)), true),
+        broadcast({ ...alert, ...(answer === null ? {} : { body: answer.body, prompt_id: answer.promptId, actions: answer.actions }) }, urgency, answering, true, told(pane)),
+        broadcast(alert, urgency, live.filter((subscription) => !answering.includes(subscription)), true, told(pane)),
       ]);
     }, status === "blocked" ? statusAt : undefined, presenceDeadline);
   }
@@ -746,6 +820,9 @@ export function createPushService(options: PushServiceOptions): PushService {
     seed(panes, machineId = "local", machineName, serverId, seedOptions) {
       if (machineName) pcNames.set(machineId, machineName);
       if (serverId) pcIds.set(machineId, serverId);
+      const listed = new Set(panes.map((pane) => paneStorageId(machineId, pane.pane_id)));
+      const here = onPc(machineId);
+      if (seedOptions?.unheard) questions.unheard(here);
       for (const pane of panes) {
         const key = paneStorageId(machineId, pane.pane_id);
         const window = paneWindowName(pane, seedOptions?.tabs ?? []);
@@ -754,10 +831,19 @@ export function createPushService(options: PushServiceOptions): PushService {
         if (window !== null) windows.set(key, window); else windows.delete(key);
         workspaces.set(key, pane.workspace_id);
         if (pane.agent_kind) kinds.set(key, pane.agent_kind); else kinds.delete(key);
-        if (!lastStatus.has(key)) lastStatus.set(key, pane.agent_status);
+        if (pane.terminal_id) terminals.set(key, pane.terminal_id);
         if (!lastReported.has(key)) lastReported.set(key, seedOptions?.reported?.get(pane.pane_id) ?? pane.agent_status);
+        if (seedOptions?.newer?.has(pane.pane_id)) {
+          // a later roster settles what it asks
+          if (!lastStatus.has(key) && pane.agent_status !== "blocked" && !questions.has(key)) lastStatus.set(key, pane.agent_status);
+          continue;
+        }
+        if (pane.terminal_id) questions.follow(key, pane.terminal_id, (other) => here(other) && !listed.has(other));
+        questionRead(key, machineId, pane, seedOptions?.reconcileDeferrals === true, seedOptions?.marks?.get(pane.pane_id));
+        if (!lastStatus.has(key)) lastStatus.set(key, pane.agent_status);
       }
       if (!seedOptions?.reconcileDeferrals) return;
+      gone(panes, new Set(), machineId);
       const statuses = new Map(panes.map((pane) => [pane.pane_id, pane.agent_status]));
       const stale = (paneId: string, question: boolean): boolean => {
         const status = statuses.get(paneId);
@@ -781,8 +867,9 @@ export function createPushService(options: PushServiceOptions): PushService {
       if (!lastReported.has(key)) lastReported.set(key, status);
     },
 
-    resync(panes, newer, machineId = "local", reported) {
+    resync(panes, newer, machineId = "local", reported, marks) {
       gone(panes, newer, machineId);
+      questions.unheard(onPc(machineId));
       for (const pane of panes) {
         if (newer.has(pane.pane_id)) continue;
         const key = paneStorageId(machineId, pane.pane_id);
@@ -795,11 +882,13 @@ export function createPushService(options: PushServiceOptions): PushService {
         }
         const previous = lastStatus.get(key);
         const status = pane.agent_status;
+        if (status === "blocked") { questionRead(key, machineId, pane, true, marks?.get(pane.pane_id)); continue; }
         if (previous === status) continue;
         // done and idle are both at rest: herdr reports a finish nobody has seen as idle. No
         // alert is called off for it, but it is what the next event is measured against
         if (previous !== undefined && !isAgentBusy(previous) && !isAgentBusy(status)) { lastStatus.set(key, status); continue; }
         lastStatus.set(key, status);
+        questions.over(key);
         if (previous === undefined) continue;
         callOff(key);
       }
@@ -811,10 +900,14 @@ export function createPushService(options: PushServiceOptions): PushService {
 
     resetLocal() {
       for (const entry of unsent) if (entry.machineId === "local") { entry.silenced = true; entry.cancel(); }
-      for (const store of [lastStatus, lastReported, titles, windows, workspaces, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked]) {
+      for (const store of [lastStatus, lastReported, titles, windows, workspaces, terminals, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked]) {
         for (const key of store.keys()) if (!key.startsWith("remote:")) store.delete(key);
       }
+      // a terminal may outlive the herdr that ran it: its question is judged when the next one lists it
+      questions.unheard(onPc("local"));
     },
+
+    cardsLeft: () => questions.doubtedCards().filter(({ pane }) => onPc("local")(pane)),
 
     closed(paneId, machineId = "local") {
       forget(paneStorageId(machineId, paneId));
@@ -832,8 +925,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       if (lastStatus.get(key) === "blocked" && pane.agent_status !== "blocked") forget(key, true);
       else if (question && !question.sent) {
         // its words and buttons may have been read before this row: they are read again for the one the pane asks now
-        callOff(key);
-        alertFor(key, machineId, pane.pane_id, "blocked", null);
+        ask(key, machineId, pane.pane_id);
       }
       for (const entry of unsent) if (entry.key === key && entry.questionAt === undefined) entry.place = pushPaneTitle(pane);
     },
@@ -879,7 +971,8 @@ export function createPushService(options: PushServiceOptions): PushService {
         return;
       }
       forget(after);
-      for (const state of [lastStatus, lastReported, turnStart, turnWorked, changes, titles, windows, workspaces, kinds] as Map<string, unknown>[]) {
+      questions.moved(before, after);
+      for (const state of [lastStatus, lastReported, turnStart, turnWorked, changes, titles, windows, workspaces, terminals, kinds] as Map<string, unknown>[]) {
         if (!state.has(before)) continue;
         state.set(after, state.get(before));
         state.delete(before);
@@ -894,12 +987,13 @@ export function createPushService(options: PushServiceOptions): PushService {
         lastReported.set(after, status);
         bump(before); // A queued webhook still checks the old ID.
         callOff(after);
+        questions.over(after);
       }
     },
 
     firstStatus(paneId, created, status, machineId = "local", reported = status) {
       const key = paneStorageId(machineId, paneId);
-      if (lastStatus.has(key) || (isAgentAtRest(created) && isAgentAtRest(status))) return Promise.resolve();
+      if (lastStatus.has(key) || created === status || (isAgentAtRest(created) && isAgentAtRest(status))) return Promise.resolve();
       lastStatus.set(key, created);
       lastReported.set(key, created);
       return statusChanged(paneId, status, machineId, false, reported);
@@ -943,6 +1037,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     async onEnded(paneId, machineId = "local") {
       const key = paneStorageId(machineId, paneId);
       callOff(key);
+      questions.over(key);
       changes.delete(key);
       turnStart.delete(key);
       turnWorked.delete(key);
@@ -984,6 +1079,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         entry.silenced = true;
         entry.cancel();
         unsent.delete(entry);
+        if (entry.questionAt !== undefined) questions.owe(entry.key, []);
         if (waiting.get(entry.key) === entry) waiting.delete(entry.key);
       }
     },
