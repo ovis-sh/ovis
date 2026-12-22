@@ -51,10 +51,11 @@
  * waiting five minutes after it came goes out even with a window in use (#4201); a terminal's end does not,
  * as the person was there all along. A finish that was read in a page meanwhile calls its alert off (`finishRead`).
  *
- * The finish of an agent that works on another agent's task goes to nobody while that other agent has the report and a
- * finish of its own to come (`finishAlert`, packages/protocol/notify-policy.ts `FinishAlert`), unless the device asked for
- * it. While the other has not gone back to work it waits as under a window in use, at most the same five minutes. The
- * other's own finish then counts as one after a long turn, as it is all that is told of the work.
+ * The finish of an agent that works on another agent's task waits, unless the device asked for it, while that other agent
+ * has the report and a finish of its own to come (`finishAlert`, packages/protocol/notify-policy.ts `FinishAlert`). It goes
+ * to nobody once the other has told its own, which counts as one after a long turn, as it is all that is told of the work.
+ * If the other will not, it goes out as if it came then. A PC that is out of reach says nothing new, so what waits on its
+ * word waits as under a window in use, at most the same five minutes.
  *
  * A push that found no push service, or a busy or broken one (429, 5xx), is tried again (alert-run.ts,
  * AlertTiming `retries`), as long as its Retry-After asks. Each try reads anew what the pane says and
@@ -323,6 +324,8 @@ export interface PushServiceOptions {
   muted?: (machineId: string, paneId: string) => boolean;
   /** how a finish of the pane is alerted, where that is not as anybody's (HerdrPane `finish_alert`) */
   finishAlert?: (machineId: string, paneId: string) => string | undefined;
+  /** whether what `finishAlert` says of that PC's panes is news and not the last word of a lost connection */
+  linked?: (machineId: string) => boolean;
   /** what `muted` asks keeps each mute on its terminal (pane-mutes.ts) */
   mutes?: { roster(machineId: string, panes: readonly HerdrPane[], askedAt: number): void };
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */

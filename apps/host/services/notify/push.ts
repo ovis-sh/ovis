@@ -616,6 +616,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const run = new AlertRun<PushSubscriptionRecord>({
         clock, retries: timing.retries, heldUntil, track,
         inUse: windowInUse,
+        waits: () => about.finish === true && options.linked?.(machineId) !== false && finishDue(group, options.finishAlert?.(machineId, entry.paneId)) === "wait",
         standing: () => current?.() !== false && !entry.silenced,
         about: () => changes.get(entry.key),
         send: (to, attempt) => send(to, attempt, group, entry),

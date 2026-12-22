@@ -6,8 +6,9 @@
  *
  * Nothing is guessed. A worker is a pane this run of Ovis sent a task to, as long as nobody typed into it since (an
  * answer to what it asked aside), no other turn followed, and the same agent and conversation are there. Its finish is
- * the giver's only once its report is in, and only while the giver is there and has a finish of its own to come: one that
- * does not go back to work within HEARD_WITHIN_MS will not tell anybody. In every other case the finish is alerted as
+ * the giver's only once its report is in, and then it waits (`held`) until the giver has told a finish that speaks for it
+ * (`told`). A giver at rest for HEARD_WITHIN_MS that told none will not: it never went back to work, it stopped on an error,
+ * or it stopped to wait for another worker that brings no report. Then, and in every other case, the finish is alerted as
  * anybody's. Kept in memory only, so after a restart the finishes of the tasks from before it are too.
  *
  * Checked by formal/worker-finish.tla.ts.
@@ -17,7 +18,10 @@ import { DELEGATION_ENDED, type Delegation } from "../../../packages/protocol/de
 import { alertStatus, type FinishAlert } from "../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, ServerMessage } from "../../../packages/protocol/protocol.ts";
 
-/** How long the finish of a worker that reported waits for the agent that gave the task to go back to work. */
+/**
+ * How long the agent that gave a task rests before it counts as done with it: it told its finish by then, or never will. The
+ * alert of that finish goes out sooner (push-payload.ts DEFAULT_ALERT_TIMING), and until it has, going on calls it off.
+ */
 export const HEARD_WITHIN_MS = 5 * 60_000;
 
 export interface WorkerFinishPorts {
@@ -36,8 +40,12 @@ interface Work {
   /** the task ended, whatever came of it */
   over: boolean;
   reported: boolean;
-  /** the giver has a finish to come since the report */
+  /** the giver was at work since the report */
   heard: boolean;
+  /** the giver told a finish of its own since: nobody has to hear of this one any more */
+  told: boolean;
+  /** the finish at hand is of the task before this one, until the pane works again */
+  before: boolean;
   /** at rest since the pane last worked */
   rested: boolean;
   /** the pane asks: what is typed there now answers it */
@@ -46,17 +54,17 @@ interface Work {
   followed: boolean;
   /** somebody typed after the task's turn: the next turn is theirs, and no report makes it the task's again */
   typedAfter: boolean;
-  /** calls off the wait for the giver */
+  /** calls off the wait for a giver at rest */
   stop?: (() => void) | undefined;
 }
 
+/** `works`: its finish is to come. `rests`: it stopped without telling one that speaks for its workers. `spoke`: it told that one. */
+type Giver = "works" | "rests" | "spoke";
+
 export class WorkerFinishes {
   private readonly works = new Map<string, Work>();
-  /**
-   * The agents whose next finish has to speak for a worker that told them its own. True once one finished with every task
-   * in: that finish did, and its next turn is about something else.
-   */
-  private readonly givers = new Map<string, boolean>();
+  /** the agents whose finish has to speak for a worker that told them its own */
+  private readonly givers = new Map<string, Giver>();
   /** the tasks that are not over, each with the agent that gave it (null: no agent did) and how far its worker is */
   private readonly open = new Map<string, { giver: string | null; to: string; began: boolean; awaited: boolean }>();
   /** what was last said of each pane */
@@ -67,7 +75,7 @@ export class WorkerFinishes {
   /** How a finish of the pane is alerted now, when not as anybody's. */
   alertOf(paneId: string): FinishAlert | undefined {
     const work = this.works.get(paneId);
-    if (work?.reported && !work.followed) return work.heard ? "told" : "held";
+    if (work?.reported && !work.followed) return work.told ? "told" : "held";
     return this.givers.has(paneId) && !this.waitsForTasks(paneId) ? "long" : undefined;
   }
 
@@ -86,8 +94,11 @@ export class WorkerFinishes {
         if (ended) continue;
         const giver = from_agent === null ? null : from;
         this.open.set(task_id, { giver, to, began: false, awaited: true });
+        const last = this.works.get(to);
+        // until the pane works on it, the finish at hand is still the last task's
+        const before = last !== undefined && last.giver === giver && last.rested && last.reported && !last.followed;
         this.drop(to);
-        if (giver !== null) this.works.set(to, { task: task_id, giver, over: false, reported: false, heard: false, rested: true, asking: false, followed: false, typedAfter: false });
+        if (giver !== null) this.works.set(to, { task: task_id, giver, over: false, reported: before, heard: before, told: before && last.told, before, rested: true, asking: false, followed: false, typedAfter: false });
         continue;
       }
       if (!ended) continue;
@@ -105,7 +116,7 @@ export class WorkerFinishes {
     for (const work of this.works.values()) {
       if (work.task !== task || work.typedAfter) continue;
       work.reported = true;
-      work.followed = false;
+      work.followed = work.heard = work.told = work.before = false;
       if (this.ports.atWork(work.giver)) this.hears(work);
     }
     this.settle();
@@ -113,56 +124,86 @@ export class WorkerFinishes {
 
   private hears(work: Work): void {
     work.heard = true;
-    this.givers.set(work.giver, false);
+    this.givers.set(work.giver, "works");
+  }
+
+  /** The giver's finish was told, so those of the workers it heard of need not be. */
+  private spoken(giver: string): void {
+    for (const work of this.works.values()) if (work.giver === giver && work.heard) work.told = true;
+  }
+
+  /** The giver went on before its finish counted as told: its next one speaks for them. */
+  private owes(giver: string): boolean {
+    for (const work of this.works.values()) if (work.giver === giver && work.heard && !work.told && !work.followed) return true;
+    return false;
   }
 
   /** What the host tells its pages (status.ts broadcastAll). */
   observe(message: ServerMessage): void {
-    if (message.type === "pane-status") this.status(message.pane_id, alertStatus(message.agent_status, message.background_wait));
+    if (message.type === "pane-status") this.status(message.pane_id, message.agent_status === "idle" && message.turn_failed ? "failed" : alertStatus(message.agent_status, message.background_wait));
     else if (message.type === "pane-moved") this.moved(message.from, message.to);
   }
 
-  /** `status`: as an alert takes it, so an agent that waits on its background work still works. */
-  status(paneId: string, status: AgentStatus): void {
+  /**
+   * `status`: as an alert takes it, so an agent that waits on its background work still works, and one that stopped on an
+   * error `failed`. `found`: read of a roster after a lost connection, where a finish is alerted to nobody.
+   */
+  status(paneId: string, status: AgentStatus, found = false): void {
     if (this.works.size === 0 && this.givers.size === 0 && this.open.size === 0) return;
     const work = this.works.get(paneId);
-    const busy = isAgentBusy(status);
+    const busy = isAgentBusy(status), rests = isAgentAtRest(status) || status === "failed";
     for (const task of this.open.values()) {
       if (task.to !== paneId) continue;
       if (busy) task.began = true;
-      else if (task.began && isAgentAtRest(status)) task.awaited = false;
+      else if (task.began && rests) task.awaited = false;
     }
     if (work) {
       work.asking = status === "blocked";
       if (busy && work.rested) {
         work.rested = false;
         if (work.over) work.followed = true;
-      } else if (isAgentAtRest(status)) work.rested = true;
+        if (work.before) work.reported = work.heard = work.told = work.before = false;
+      } else if (rests) work.rested = true;
     }
+    const giver = this.givers.get(paneId);
     if (busy) {
-      if (this.givers.get(paneId)) this.givers.delete(paneId);
+      if (giver === "spoke" && !this.owes(paneId)) this.givers.delete(paneId);
+      else if (giver) this.givers.set(paneId, "works");
       for (const other of this.works.values()) if (other.giver === paneId && other.reported && !other.followed && !other.heard) this.hears(other);
-    } else if (this.givers.has(paneId) && isAgentAtRest(status) && !this.waitsForTasks(paneId)) this.givers.set(paneId, true);
+    } else if (giver === "works" && rests) this.givers.set(paneId, status === "done" && !found && this.alertOf(paneId) === "long" ? "spoke" : "rests");
+    else if (giver && status === "failed") this.givers.set(paneId, "rests");
     this.settle();
   }
 
   /**
    * Somebody typed into the pane, or sent it a message, that was not the task itself. While the task runs its finish is
-   * then theirs. After its turn the finish at hand stays the task's, and the turn to come is theirs.
+   * then theirs. After its turn the finish at hand stays the task's, and the turn to come is theirs. A giver that told its
+   * finish was read.
    */
   typed(paneId: string): void {
+    if (this.givers.get(paneId) === "spoke") this.spoken(paneId);
     const work = this.works.get(paneId);
-    if (!work || work.asking) return;
-    if (work.over && work.rested) work.typedAfter = true;
-    else this.drop(paneId);
+    if (work && !work.asking) {
+      if (work.over && work.rested) work.typedAfter = true;
+      else this.drop(paneId);
+    }
+    this.settle();
+  }
+
+  /** The pane's terminal ends, so its finish cannot wait any longer: it is the giver's where that one went on with it. */
+  ends(paneId: string): void {
+    const work = this.works.get(paneId);
+    if (!work?.heard) return;
+    work.told = true;
     this.settle();
   }
 
   /** Another agent or conversation is in the pane, or the pane is gone: it works for nobody, and hears nobody. */
   left(paneId: string): void {
+    if (this.givers.get(paneId) === "spoke") this.spoken(paneId);
     this.drop(paneId);
     this.givers.delete(paneId);
-    for (const [worker, { giver }] of [...this.works]) if (giver === paneId) this.drop(worker);
+    for (const [worker, { giver, told }] of [...this.works]) if (giver === paneId && !told) this.drop(worker);
     for (const task of this.open.values()) if (task.giver === paneId) task.giver = null;
     this.settle();
   }
@@ -193,14 +234,20 @@ export class WorkerFinishes {
     this.works.delete(paneId);
   }
 
-  /** Starts and ends the waits for a giver, and tells whose answer is another now. */
+  /** Whether nothing keeps the giver at rest from telling its finish: no task it waits for, and no agent above that hears it. */
+  private restsForGood(giver: string): boolean {
+    return this.givers.get(giver) !== "works" && !this.waitsForTasks(giver) && this.alertOf(giver) !== "held";
+  }
+
+  /** Starts and ends the waits for a giver at rest, and tells whose answer is another now. */
   private settle(): void {
     for (const work of this.works.values()) {
-      const waits = work.reported && work.rested && !work.heard && !work.followed;
+      const waits = work.reported && work.rested && !work.told && !work.followed && (!work.heard || this.restsForGood(work.giver));
       if (!waits) { work.stop?.(); work.stop = undefined; }
       else work.stop ??= this.ports.after(HEARD_WITHIN_MS, () => {
+        if (work.heard && (this.givers.get(work.giver) === "spoke" || this.alertOf(work.giver) === "told")) work.told = true;
         // the pane may have another ID by now
-        for (const [paneId, other] of this.works) if (other === work) this.drop(paneId);
+        else for (const [paneId, other] of this.works) if (other === work) this.drop(paneId);
         this.settle();
       });
     }

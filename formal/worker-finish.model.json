@@ -4,69 +4,75 @@
   "mutants": [
     {
       "name": "hushed-without-a-report",
-      "before": "if (work?.reported && !work.followed) return work.heard ?",
-      "after": "if (work && !work.followed) return work.heard || !work.reported ?",
-      "breaks": "onlyWhatTheOtherHasIsHushed"
+      "before": "if (work?.reported && !work.followed) return work.told ?",
+      "after": "if (work && !work.followed) return work.told || !work.reported ?",
+      "breaks": "onlyWhatWasToldIsHushed"
     },
     {
       "name": "a-later-turn-counts-as-the-tasks",
       "before": "if (work.over) work.followed = true;",
       "after": "",
-      "breaks": "onlyWhatTheOtherHasIsHushed"
+      "breaks": "onlyWhatWasToldIsHushed"
     },
     {
       "name": "typing-makes-it-no-persons",
-      "before": "if (!work || work.asking) return;",
-      "after": "return;",
-      "breaks": "onlyWhatTheOtherHasIsHushed"
+      "before": "if (work && !work.asking) {",
+      "after": "if (work && work.asking) {",
+      "breaks": "onlyWhatWasToldIsHushed"
     },
     {
       "name": "a-late-report-takes-a-persons-turn",
       "before": "if (work.task !== task || work.typedAfter) continue;",
       "after": "if (work.task !== task) continue;",
-      "breaks": "onlyWhatTheOtherHasIsHushed"
+      "breaks": "onlyWhatWasToldIsHushed"
     },
     {
-      "name": "told-to-an-agent-that-is-gone",
-      "before": "for (const [worker, { giver }] of [...this.works]) if (giver === paneId) this.drop(worker);",
+      "name": "told-as-soon-as-the-other-goes-on-with-it",
+      "before": "work.heard = true;\n    this.givers",
+      "after": "work.heard = work.told = true;\n    this.givers",
+      "breaks": "onlyWhatWasToldIsHushed"
+    },
+    {
+      "name": "an-error-speaks-for-the-workers",
+      "before": "else if (giver && status === \"failed\") this.givers.set(paneId, \"rests\");",
       "after": "",
-      "breaks": "onlyWhatTheOtherHasIsHushed"
+      "breaks": "onlyWhatWasToldIsHushed"
     },
     {
-      "name": "told-to-an-agent-at-rest",
-      "before": "if (this.ports.atWork(work.giver)) this.hears(work);",
-      "after": "this.hears(work);",
+      "name": "a-stop-to-wait-for-another-worker-speaks",
+      "before": "status === \"done\" && !found && this.alertOf(paneId) === \"long\" ?",
+      "after": "status === \"done\" && !found ?",
+      "breaks": "onlyWhatWasToldIsHushed"
+    },
+    {
+      "name": "a-finish-nobody-was-told-of-speaks",
+      "before": "status === \"done\" && !found &&",
+      "after": "status === \"done\" &&",
+      "breaks": "onlyWhatWasToldIsHushed"
+    },
+    {
+      "name": "waits-for-ever-once-the-other-knew",
+      "before": "&& (!work.heard || this.restsForGood(work.giver));",
+      "after": "&& !work.heard;",
       "breaks": "everyFinishIsHeardOf"
     },
     {
-      "name": "the-agent-that-gave-the-task-speaks-for-itself-only",
-      "before": "return this.givers.has(paneId) && !this.waitsForTasks(paneId) ? \"long\" : undefined;",
-      "after": "return undefined;",
-      "breaks": "everyFinishIsHeardOf"
+      "name": "rings-again-as-the-other-is-closed",
+      "before": "if (this.givers.get(paneId) === \"spoke\") this.spoken(paneId);\n    this.drop(paneId);",
+      "after": "this.drop(paneId);",
+      "breaks": "noneIsToldTwice"
     },
     {
-      "name": "a-worker-at-rest-is-still-waited-for",
-      "before": "else if (task.began && isAgentAtRest(status)) task.awaited = false;",
-      "after": "",
-      "breaks": "everyFinishIsHeardOf"
+      "name": "given-up-though-the-other-told-it",
+      "before": "if (work.heard && (this.givers.get(work.giver) === \"spoke\" ||",
+      "after": "if (work.heard && (",
+      "breaks": "noneIsToldTwice"
     },
     {
       "name": "it-speaks-for-them-each-time",
-      "before": "if (this.givers.get(paneId)) this.givers.delete(paneId);",
-      "after": "",
+      "before": "if (giver === \"spoke\" && !this.owes(paneId)) this.givers.delete(paneId);\n      else if",
+      "after": "if",
       "breaks": "noneIsToldTwice"
-    },
-    {
-      "name": "going-on-is-not-hearing",
-      "before": "for (const other of this.works.values()) if (other.giver === paneId && other.reported && !other.followed && !other.heard) this.hears(other);",
-      "after": "",
-      "breaks": "noneIsToldTwice"
-    },
-    {
-      "name": "waits-for-ever",
-      "before": "const waits = work.reported && work.rested && !work.heard && !work.followed;",
-      "after": "const waits = false;",
-      "breaks": "waitsEnd"
     },
     {
       "name": "the-wait-goes-on-when-it-is-over",

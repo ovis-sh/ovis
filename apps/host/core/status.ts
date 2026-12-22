@@ -97,7 +97,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, occupantLeft, statusRead, finishAlert = () => undefined, usage, usageLogin, collies }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, occupantLeft, statusRead, paneEnds, finishAlert = () => undefined, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -144,6 +144,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   occupantLeft?: (paneId: string) => void;
   /** a pane's status as a later roster has it, which no frame told: as an alert takes it */
   statusRead?: (paneId: string, status: AgentStatus) => void;
+  /** Called as the pane's terminal ends, while it is still known. */
+  paneEnds?: (paneId: string) => void;
   /** how a finish of a pane of this PC is alerted, where that is not as anybody's (worker-finish.ts) */
   finishAlert?: (paneId: string) => FinishAlert | undefined;
   usage: UsageService;
@@ -170,6 +172,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // another PC says it with its rows, as it says it to the pages
     finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? finishAlert(paneId)
       : machines?.list().find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.finish_alert,
+    linked: (machineId): boolean => machineId === LOCAL_MACHINE || machines?.list().find((machine) => machine.id === machineId)?.state === "connected",
     mutes,
     localLifetime: () => lifetime.capture(),
     cardOf: (paneId) => cards.cardOf(paneId),
@@ -1137,7 +1140,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     drain: (paneId: string): void => { drainPending(paneId); },
   };
   const collector = startStatusCollector(...statusCollectorArgs({
-    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, finishAlert, statusRead, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
+    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, finishAlert, statusRead, paneEnds, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get stopped() { return stopped; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
   }));

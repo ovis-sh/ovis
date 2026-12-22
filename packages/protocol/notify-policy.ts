@@ -133,10 +133,10 @@ export const DEFAULT_ALERTS: AlertPrefs = { input: true, done: "long" };
 
 /**
  * How a pane's finish is alerted, where that is not as anybody's (HerdrPane `finish_alert`, decided by
- * apps/host/core/worker-finish.ts). `told`: another agent gave it the task, has its report and finishes later, which is
- * alerted: this one is not. `held`: that agent has the report and has not gone back to work yet, so this one waits: it is
- * `told` once the agent has, and alerted after all when the word goes. `long`: the agent finishes for the ones it gave
- * tasks to, so its turn counts as a long one, however short it was.
+ * apps/host/core/worker-finish.ts). `held`: another agent gave it the task, has its report and is to finish later, which is
+ * alerted, so this one waits: it is `told` once that agent has told its own, and alerted after all when the word goes, as
+ * that agent will not. `told`: that agent told it, so this one is not alerted. `long`: the agent finishes for the ones it
+ * gave tasks to, so its turn counts as a long one, however short it was.
  */
 export type FinishAlert = "told" | "held" | "long";
 

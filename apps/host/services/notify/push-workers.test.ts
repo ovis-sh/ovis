@@ -14,7 +14,7 @@ import { createPushService } from "./push.ts";
 
 /** Agents that work for another agent: their questions and errors are pushed, and their finish is the other's to tell. */
 
-const LEAD = "w1:p0", WORKER = "w1:p1";
+const LEAD = "w1:p0", WORKER = "w1:p1", OTHER = "w1:p2";
 const MINUTE = 60_000;
 const DEFAULT: AlertPrefs = { input: true, done: "long" };
 const EVERY: AlertPrefs = { input: true, done: "always", error: true };
@@ -32,11 +32,11 @@ afterEach(async () => { pushes.stop(); await fake.stop(); rmSync(stateDir, { rec
 /** One phone and one chat destination with the same choices, on a clock moved by hand. `says`: what each pane says of its finish. */
 function phone(prefs: AlertPrefs = EVERY) {
   const says = new Map<string, FinishAlert>();
-  const at = { inUse: false };
+  const at = { inUse: false, linked: true };
   const clock = handClock(() => pushes.over());
   const chat: string[] = [];
   const push = createPushService({
-    loopbackHttp: true, stateDir, clock, now: () => clock.now(), inUse: () => at.inUse, finishAlert: (machineId, paneId) => says.get(machineId === "local" ? paneId : `${machineId} ${paneId}`),
+    loopbackHttp: true, stateDir, clock, now: () => clock.now(), inUse: () => at.inUse, linked: () => at.linked, finishAlert: (machineId, paneId) => says.get(machineId === "local" ? paneId : `${machineId} ${paneId}`),
     webhook: { prefs: () => prefs, wants: () => true, generation: () => 0, destination: () => "chat", send: ({ kind, current }) => { if (current?.() !== false) chat.push(kind); } },
   });
   push.subscribe(fake.subscription, prefs);
@@ -46,7 +46,7 @@ function phone(prefs: AlertPrefs = EVERY) {
 }
 
 describe("a worker's finish", () => {
-  it("rings neither phone nor chat while the agent that gave the task goes on with it", async () => {
+  it("rings neither phone nor chat once the agent that gave the task told its own", async () => {
     const { push, clock, says, told, chat } = phone();
     says.set(WORKER, "told");
     await push.onStatus(WORKER, "done");
@@ -54,25 +54,40 @@ describe("a worker's finish", () => {
     expect([told(), chat]).toEqual([[], []]);
   });
 
-  it("waits while that agent has not gone back to work, and rings after five minutes or once it is anybody's", async () => {
+  it("waits for that agent as long as it takes, and rings once it is anybody's", async () => {
     const { push, clock, says, told, chat } = phone();
     says.set(WORKER, "held");
     says.set(LEAD, "held");
     await push.onStatus(WORKER, "done");
     await push.onStatus(LEAD, "done");
-    await clock.to(2 * MINUTE);
+    await clock.to(40 * MINUTE);
     expect([told(), chat]).toEqual([[], []]);
     says.delete(LEAD);
-    await clock.to(3 * MINUTE);
+    await clock.to(41 * MINUTE);
     expect(fake.received.map(({ payload }) => payload.pane_id)).toEqual([LEAD]);
-    await clock.to(5 * MINUTE);
+    says.delete(WORKER);
+    await clock.to(42 * MINUTE);
     expect(fake.received.map(({ payload }) => payload.pane_id)).toEqual([LEAD, WORKER]);
     expect(chat).toEqual(["done", "done"]);
-    await clock.to(60 * MINUTE);
+    await clock.to(90 * MINUTE);
     expect(told()).toHaveLength(2);
   });
 
-  it("does not ring once that agent goes back to work in time", async () => {
+  it("then waits for a window in use like one that came just now", async () => {
+    const { push, clock, says, at, told } = phone();
+    says.set(WORKER, "held");
+    await push.onStatus(WORKER, "done");
+    await clock.to(40 * MINUTE);
+    at.inUse = true;
+    says.delete(WORKER);
+    await clock.to(44 * MINUTE);
+    expect(told()).toEqual([]);
+    at.inUse = false;
+    await clock.to(44 * MINUTE + 12_000);
+    expect(told()).toHaveLength(1);
+  });
+
+  it("does not ring once that agent told its own finish", async () => {
     const { push, clock, says, told, chat } = phone();
     says.set(WORKER, "held");
     await push.onStatus(WORKER, "done");
@@ -101,6 +116,18 @@ describe("a worker's finish", () => {
     await push.onStatus(WORKER, "done");
     await clock.to(60 * MINUTE);
     expect([fake.received.length, chat]).toEqual([1, []]);
+  });
+
+  it("waits five minutes at most for the word of a PC that is out of reach", async () => {
+    const { push, clock, says, at, told } = phone();
+    says.set(WORKER, "held");
+    await push.onStatus(WORKER, "done");
+    await clock.to(40 * MINUTE);
+    at.linked = false;
+    await clock.to(44 * MINUTE);
+    expect(told()).toEqual([]);
+    await clock.to(46 * MINUTE);
+    expect(told()).toHaveLength(1);
   });
 
   it("goes by what another PC says of its own pane", async () => {
@@ -147,6 +174,93 @@ it.each([["long", 1], [undefined, 0]] as const)("a turn of a few seconds that en
   expect([told().length, chat.length]).toEqual([times, times]);
 });
 
+/** An agent at work and those it gives tasks to, told to the real rule, the phone and the chat as the server tells them. */
+function crew(prefs: AlertPrefs = DEFAULT) {
+  const all = phone(prefs);
+  const status = new Map<string, AgentStatus>([[LEAD, "working"]]);
+  const listed = new Map<string, Delegation>();
+  const workers: WorkerFinishes = new WorkerFinishes({
+    atWork: (paneId) => isAgentBusy(status.get(paneId) ?? "idle"), after: (ms, run) => all.clock.after(ms, run),
+    changed: (paneId) => { const word = workers.alertOf(paneId); if (word) all.says.set(paneId, word); else all.says.delete(paneId); },
+  });
+  const is = async (paneId: string, ...next: AgentStatus[]): Promise<void> => {
+    for (const to of next) {
+      status.set(paneId, to);
+      workers.observe({ type: "pane-status", pane_id: paneId, agent_status: to });
+      await all.push.onStatus(paneId, to);
+    }
+  };
+  const task = (id: string, to: string, state: DelegationState): void => {
+    listed.set(id, { id, task_id: id, from: LEAD, from_agent: "claude", to, to_agent: "claude", summary: id, created_at: 0, updated_at: 0, state });
+    workers.tasks([...listed.values()]);
+  };
+  const finishes = async (id: string, to: string, reports = true): Promise<void> => { if (reports) workers.reported(id); task(id, to, "unknown"); await is(to, "done"); };
+  const fails = async (paneId: string): Promise<void> => {
+    status.set(paneId, "idle");
+    workers.observe({ type: "pane-status", pane_id: paneId, agent_status: "idle", turn_failed: true });
+    await all.push.onStatus(paneId, "idle");
+    await all.push.onFailed(paneId);
+  };
+  all.push.seed([pane(OTHER, "idle")]);
+  const rang = (): (string | null | undefined)[] => fake.received.map(({ payload }) => payload.pane_id);
+  return { ...all, workers, is, task, finishes, fails, rang };
+}
+
+describe("ten minutes of work whose agent finished for nobody", () => {
+  /** The worker's turn of ten minutes is over and its report is with the other agent, which is at work on it. */
+  async function handedOver() {
+    const all = crew();
+    all.task("t1", WORKER, "accepted");
+    await all.is(LEAD, "idle");
+    await all.is(WORKER, "idle", "working");
+    await all.clock.to(10 * MINUTE);
+    await all.finishes("t1", WORKER);
+    await all.clock.to(10 * MINUTE + 2_000);
+    await all.is(LEAD, "working");
+    return all;
+  }
+  type Crew = Awaited<ReturnType<typeof handedOver>>;
+  const at = (seconds: number): number => 10 * MINUTE + seconds * 1000;
+
+  it.each([
+    ["it stopped to wait for another worker, which rests without a report", async ({ is, task, finishes, clock }: Crew) => {
+      task("t2", OTHER, "accepted");
+      await is(OTHER, "working");
+      await clock.to(at(12));
+      await is(LEAD, "done");
+      await clock.to(at(20));
+      await finishes("t2", OTHER, false);
+    }],
+    ["it stopped to wait for another worker, whose task never began", async ({ is, task, clock }: Crew) => {
+      task("t2", OTHER, "accepted");
+      await clock.to(at(12));
+      await is(LEAD, "done");
+      await clock.to(at(20));
+      task("t2", OTHER, "failed");
+    }],
+    ["it stopped on an error", async ({ fails, clock }: Crew) => { await clock.to(at(12)); await fails(LEAD); }],
+    ["its finish turned out to be an error", async ({ is, fails, clock }: Crew) => { await clock.to(at(12)); await is(LEAD, "done"); await clock.to(at(14)); await fails(LEAD); }],
+    ["another conversation began in its pane", async ({ workers, clock }: Crew) => { await clock.to(at(12)); workers.left(LEAD); }],
+  ] as const)("rings after all when %s", async (_when, happens) => {
+    const all = await handedOver();
+    await happens(all);
+    await all.clock.to(90 * MINUTE);
+    expect([all.rang(), all.chat.filter((kind) => kind !== "error")]).toEqual([[WORKER], ["done"]]);
+  });
+
+  it("is told by the other's next finish when that one went on before its own was told", async () => {
+    const all = await handedOver();
+    await all.clock.to(at(12));
+    await all.is(LEAD, "done");
+    await all.clock.to(at(30));
+    await all.is(LEAD, "working");
+    await all.clock.to(at(40));
+    await all.is(LEAD, "done");
+    await all.clock.to(90 * MINUTE);
+    expect([all.rang(), all.chat]).toEqual([[LEAD], ["done"]]);
+  });
+});
+
 /**
  * An hour of ten agents: a coordinator gives nine workers four tasks of 12 minutes each, 18 s apart. Every second task
  * asks something and is answered a minute later. Each worker reports as it finishes, and its terminal ends a minute
@@ -180,7 +294,7 @@ describe("an hour of ten agents", () => {
       at(start, async () => { task(name, id, "accepted"); await is(id, "working"); });
       if (round % 2 === 0) { at(start + 300, () => is(id, "blocked")); at(start + 360, async () => { workers.typed(id); await is(id, "working"); }); }
       at(start + 720, async () => { if (reports) workers.reported(name); task(name, id, "unknown"); await is(id, "done"); });
-      if (round === 3) at(start + 780.5, async () => { const word = says.get(id); workers.left(id); await push.onEnded(id, "local", word); });
+      if (round === 3) at(start + 780.5, async () => { workers.ends(id); const word = says.get(id); workers.left(id); await push.onEnded(id, "local", word); });
     }
     for (let round = 0; round < 4; round += 1) { at(round * 900 + (waits ? 200 : 885), () => is(LEAD, "working")); at(round * 900 + 975, () => is(LEAD, "done")); }
     for (const event of events.sort((a, b) => a.at - b.at)) { await clock.to(event.at); await event.run(); }

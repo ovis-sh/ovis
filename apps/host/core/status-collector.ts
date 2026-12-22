@@ -42,6 +42,7 @@ export type StatusCollectorHub = {
   readonly resting: (paneId: string, agent: string | null | undefined, status: AgentStatus) => AgentStatus;
   readonly finishAlert: (paneId: string) => FinishAlert | undefined;
   readonly statusRead: ((paneId: string, status: AgentStatus) => void) | undefined;
+  readonly paneEnds: ((paneId: string) => void) | undefined;
   readonly push: PushService;
   readonly logPushError: (error: unknown) => void;
   readonly alertRoster: Map<string, string | null>;
@@ -64,7 +65,7 @@ export type StatusCollectorHub = {
 };
 
 export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof startStatusCollector> {
-  const { onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, finishAlert, statusRead, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate } = hub;
+  const { onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, finishAlert, statusRead, paneEnds, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate } = hub;
   const { lifetime, startup, herdrLive } = sessions;
   /** each roster's marks, by the rows the collector hands back (its handlers are given the panes alone) */
   const marks = new WeakMap<readonly HerdrPane[], ReturnType<typeof questionMarks>>();
@@ -150,12 +151,15 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       }
       for (const pane of panes) if (!newer.has(pane.pane_id) && (pane.agent === "claude" || pane.agent === "opencode" || holdsTaskTurn(pane.agent))) hub.waits.status(pane.pane_id, settled(pane));
       const reportedByPane = new Map(panes.map((pane) => [pane.pane_id, alertStatus(settled(pane), waitingOn(pane.pane_id))]));
-      for (const [paneId, status] of reportedByPane) if (!newer.has(paneId)) statusRead?.(paneId, status);
+      for (const [paneId, status] of reportedByPane) if (!newer.has(paneId)) statusRead?.(paneId, hub.cards.alerted(paneId, status));
       push.resync(panes.map((pane) => ({ ...pane, agent_status: hub.cards.alerted(pane.pane_id, reportedByPane.get(pane.pane_id)!) })), newer, "local", reportedByPane, marks.get(panes));
     },
     onPaneEnded: (paneId) => {
-      // asked while the pane is still known
+      // asked while the pane is still known, and told to the pages before they hear that it ended
+      const before = finishAlert(paneId), status = completions.current(paneId);
+      paneEnds?.(paneId);
       const finish = finishAlert(paneId);
+      if (finish !== before && status !== undefined) broadcastAll(paneStatus(paneId, status));
       paneGone(paneId);
       options.paneVacated?.(paneId);
       broadcastAll({ type: "pane-exited", pane_id: paneId });

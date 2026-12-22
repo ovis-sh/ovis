@@ -55,6 +55,18 @@
       "before": "cancel: () => { stop(); this.waits.delete(wait); off(); }",
       "after": "cancel: () => { this.waits.delete(wait); off(); }",
       "breaks": "endsOnce"
+    },
+    {
+      "name": "times-out-while-it-waits-for-the-other",
+      "before": "this.heldUntil = this.options.clock.now() + this.holds;",
+      "after": "",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "held-on-after-the-other-was-waited-for",
+      "before": "if (this.options.waits?.() !== true) return false;",
+      "after": "if (this.options.waits?.() !== true) return this.heldUntil > this.holds;",
+      "breaks": "heldNoLongerThanNeeded"
     }
   ]
 }

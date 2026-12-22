@@ -8,15 +8,17 @@ import { Droplet } from "../components/Droplet.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { dismissPaneNotifications, showPaneStatusNotification, showTestNotification } from "./notifications.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
+import { setPaneMutes } from "./paneMutes.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { installOtherPcs, OtherPcs, otherPcId, withOtherPcs, type OtherPcEvents, type OtherPcTransport } from "./relay/otherPcs.ts";
+import { saveSeen } from "./seenFinishes.ts";
 import type { Settings } from "./settings-model.ts";
 import { SettingsProvider } from "./settings.ts";
 import { useAlertSignals } from "./useAlertSignals.ts";
 import { useRosterEvents, useRosterLoader } from "./useMachineRoster.ts";
 
 /** What the desktop holds and what the page does about it: the real hook and libs in happy-dom, with a stand-in for the browser's notifications. */
-type Data = { pane_id?: string; machine_id?: string; alert_id?: string; kind?: string };
+type Data = { pane_id?: string; workspace_id?: string; machine_id?: string; alert_id?: string; kind?: string };
 interface Shown { tag: string; title: string; body: string; data: Data; close: () => void }
 let page: Page;
 let tray: Shown[];
@@ -257,11 +259,11 @@ describe("one rule for the card, the sound and the page's own notification", () 
 
   describe.each([["front", () => cards.map(({ kind }) => kind as string)], ["away", () => tray.map(({ data }) => data.kind)]] as const)("the finish of an agent that works for another agent (window %s)", (state, told) => {
     const EVERY = { ...DEFAULT_ALERTS, done: "always" } as const;
-    async function finished(word: string | undefined, prefs: AlertPrefs = EVERY) {
+    async function finished(word: string | undefined, prefs: AlertPrefs = EVERY, extra: object = {}) {
       windowIs(state);
       const api = await signals(prefs);
       api.roster(machine("working"));
-      api.status(machine("working"), status("done", { finish_alert: word }));
+      api.status(machine("working"), status("done", { finish_alert: word, ...extra }));
       await settle();
       return api;
     }
@@ -308,6 +310,34 @@ describe("one rule for the card, the sound and the page's own notification", () 
       api.roster(there());
       await settle();
       expect(told()).toEqual(["done"]);
+    });
+
+    it("names the pane by the ID it has as it is told", async () => {
+      const api = await finished("held");
+      const there = machine("done", { pane_id: "w2:p1", workspace_id: "w2" } as Partial<HerdrPane>);
+      api.moved("w1:p1", "w2:p1");
+      api.status(there, { ...status("done"), pane_id: "w2:p1" });
+      await settle();
+      expect(state === "front" ? cards.map(({ paneId }) => paneId) : tray.map(({ tag, data }) => [tag, data.pane_id, data.workspace_id])).toEqual(
+        state === "front" ? ["w2:p1"] : [[paneNotificationTag("w2:p1", "local"), "w2:p1", "w2"]]);
+    });
+
+    it("is quiet where the pane is muted under its new ID", async () => {
+      const api = await finished("held");
+      api.moved("w1:p1", "w2:p1");
+      setPaneMutes(["w2:p1"]);
+      api.status(machine("done", { pane_id: "w2:p1" } as Partial<HerdrPane>), { ...status("done"), pane_id: "w2:p1" });
+      await settle();
+      setPaneMutes([]);
+      expect(told()).toEqual([]);
+    });
+
+    it("is not told once somebody read it", async () => {
+      const api = await finished("held", EVERY, { finish_id: 4, finish_epoch: "e1" });
+      saveSeen("local", "e1", "w1:p1", 4);
+      api.status(machine("done", { finish_id: 4 }), status("done", { finish_id: 4, finish_epoch: "e1" }));
+      await settle();
+      expect(told()).toEqual([]);
     });
 
     it("rings for a terminal that ended before the other went on", async () => {

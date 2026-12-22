@@ -9,6 +9,9 @@ import type { AgentStatus, ServerMessage, SessionSnapshot } from "../../../packa
 import * as herdr from "../herdr/client.ts";
 import * as collector from "../herdr-host/collector.ts";
 import { createServer } from "../index.ts";
+import * as prompt from "../panes/prompt-read.ts";
+import * as served from "../runtime/capabilities.ts";
+import { HERDR_CORE } from "../runtime/capabilities.ts";
 import { startFakePushService, type FakePushService } from "../services/notify/push.fake.ts";
 import * as kinds from "./connection-kinds.ts";
 import { HEARD_WITHIN_MS } from "./worker-finish.ts";
@@ -28,6 +31,7 @@ let stubs: { mockRestore(): void }[];
 let stateDir: string;
 let phone: FakePushService;
 let app: ReturnType<typeof createServer>;
+let tickCards: () => Promise<void>;
 const row = (paneId: string): Row => ({ pane_id: paneId, workspace_id: "w1", tab_id: "w1:t1", terminal_id: `term_${paneId}`, agent: "claude", agent_status: "working", terminal_title: paneId, focused: false, revision: 0 });
 const snapshot = () => ({ agents: [], layouts: [], panes: [...rows.values()].map((pane) => ({ ...pane })), protocol: 1, tabs: [], version: "test", workspaces: [] });
 
@@ -45,7 +49,8 @@ beforeEach(async () => {
     }),
   ];
   phone = await startFakePushService();
-  app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", sidecar: false, tailscaleOwner: null, accountService: { url: "off" }, pushLoopbackHttp: true });
+  const cardTimer = (tick: () => Promise<void>): (() => void) => { tickCards = tick; return () => {}; };
+  app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", sidecar: false, tailscaleOwner: null, accountService: { url: "off" }, pushLoopbackHttp: true, cardTimer } as Parameters<typeof createServer>[0]);
 });
 
 afterEach(async () => {
@@ -73,6 +78,7 @@ async function twoAgents() {
   ws.onmessage = ({ data }) => {
     const message = JSON.parse(String(data)) as ServerMessage;
     if (message.type === "pane-status") frames.push([message.pane_id, message.agent_status, message.finish_alert].filter(Boolean).join(" "));
+    if (message.type === "pane-exited") frames.push(`${message.pane_id} exited`);
     if (message.type === "pong") answered?.();
   };
   handlers.onBaseline(snapshot().panes as never, new Set(), Date.now(), new Map(), []);
@@ -109,17 +115,18 @@ it("tells the pages and the snapshot whose finish it is, and pushes the finish o
   reports();
   task("unknown");
   is(WORKER, "done");
-  expect(await heard()).toContain(`${WORKER} done told`);
-  expect((await core.clientSnapshot() as SessionSnapshot).panes.map((pane) => pane.finish_alert)).toEqual(["long", "told"]);
+  expect(await heard()).toContain(`${WORKER} done held`);
+  expect((await core.clientSnapshot() as SessionSnapshot).panes.map((pane) => pane.finish_alert)).toEqual(["long", "held"]);
   jest.advanceTimersByTime(6 * MINUTE);
   is(LEAD, "done");
   expect(await heard()).toContain(`${LEAD} done long`);
-  jest.advanceTimersByTime(MINUTE);
+  jest.advanceTimersByTime(HEARD_WITHIN_MS + 15_000);
+  expect(await heard()).toContain(`${WORKER} done told`);
   expect(await pushed()).toEqual([LEAD]);
   ws.close();
 }, 20_000);
 
-it("tells them anew once the agent that gave the task goes back to work, after the frame that says so", async () => {
+it("tells them after the frame that brought it about, when the agent that gave the task went on and finishes", async () => {
   const { ws, task, is, reports, heard, pushed } = await twoAgents();
   is(LEAD, "done");
   is(LEAD, "idle");
@@ -131,9 +138,11 @@ it("tells them anew once the agent that gave the task goes back to work, after t
   is(LEAD, "working");
   const frames = await heard();
   expect(frames.indexOf(`${LEAD} working`)).toBeGreaterThanOrEqual(0);
-  expect(frames.indexOf(`${WORKER} done told`)).toBeGreaterThan(frames.indexOf(`${LEAD} working`));
+  expect(frames.indexOf(`${LEAD} working long`)).toBeGreaterThan(frames.indexOf(`${LEAD} working`));
   jest.advanceTimersByTime(6 * MINUTE);
-  expect(await pushed()).toEqual([]);
+  is(LEAD, "done");
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await pushed()).toEqual([LEAD]);
   ws.close();
 }, 20_000);
 
@@ -168,12 +177,14 @@ it.each([
   all.ws.close();
 }, 20_000);
 
-it("says nothing of a worker's terminal that ends after its finish was told to the other agent", async () => {
-  const { ws, task, is, reports, pushed } = await twoAgents();
+it("says nothing of a worker's terminal that ends while the other agent goes on with its finish", async () => {
+  const { ws, task, is, reports, heard, pushed } = await twoAgents();
   reports();
   task("unknown");
   is(WORKER, "done");
   handlers.onPaneEnded(WORKER);
+  // a page asks its row as the terminal ends, so it has to have the word by then
+  expect((await heard()).filter((frame) => frame.startsWith(WORKER)).slice(-2)).toEqual([`${WORKER} done told`, `${WORKER} exited`]);
   jest.advanceTimersByTime(MINUTE);
   expect(await pushed()).toEqual([]);
   ws.close();
@@ -190,6 +201,27 @@ it("notices a turn it only reads of after a lost connection", async () => {
   expect((await heard()).at(-1)).toBe(`${WORKER} done`);
   jest.advanceTimersByTime(MINUTE);
   expect(await pushed()).toEqual([WORKER]);
+  ws.close();
+}, 20_000);
+
+it("knows an answer to a question it reads off the screen, also after a lost connection", async () => {
+  stubs.push(spyOn(served, "capabilities").mockReturnValue(HERDR_CORE));
+  const card = spyOn(prompt, "waitingCard").mockResolvedValue(null);
+  stubs.push(card);
+  const { core, ws, task, is, reports, heard } = await twoAgents();
+  card.mockImplementation(async (pane) => pane.pane_id === WORKER ? { kind: "question", id: "q1" } : null);
+  await tickCards();
+  expect(await heard()).toContain(`${WORKER} blocked`);
+  handlers.onResync!(snapshot().panes as never, new Set(), Date.now());
+  await core.clientSnapshot();
+  core.personTyped(WORKER);
+  card.mockResolvedValue(null);
+  // the wait ends at the second read without the card, and a pane that no page shows is not read at each tick
+  for (let tick = 0; tick < 50; tick += 1) await tickCards();
+  reports();
+  task("unknown");
+  is(WORKER, "done");
+  expect((await heard()).filter((frame) => frame.startsWith(WORKER)).at(-1)).toBe(`${WORKER} done held`);
   ws.close();
 }, 20_000);
 
