@@ -32,7 +32,7 @@ import { RelayUsageGroup } from "./RelayUsage.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { AccountHead, HostedAccountGroup } from "./AccountHead.tsx";
 import { useAccountRowHint } from "../lib/account/accountRowHint.ts";
-import { useAccountDevices } from "../lib/account/removeDevice.ts";
+import { useAccountDevices } from "../lib/account/accountLists.ts";
 import { shellAccountActions, useHostedAccount } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
@@ -131,7 +131,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const hosted = useHostedAccount();
   const hostedSignIn = hosted.signIn;
   const { refreshOwnId, accountCheck } = usePagePcs();
-  const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, undefined, accountCheck?.account);
+  const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, accountCheck?.account);
   const tellsQrNotice = accountService !== null && account.reachable && relayOffered(relay) && !relayReadOnly;
   useEffect(() => {
     if (!tellsQrNotice) return;

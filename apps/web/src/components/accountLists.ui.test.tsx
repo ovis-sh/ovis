@@ -1,0 +1,111 @@
+/**
+ * Two places that show one list of the account say the same of it, while a read fails and once another sign-in is stored.
+ * Each case mounts both, as Settings does with Manage account open over it, or the start screen with its cards.
+ */
+import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
+import { act } from "react";
+
+import { AccountService } from "../../../../packages/account/service.ts";
+import type { DirectoryPc } from "../../../../packages/account/service-wire.ts";
+import type { RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
+import { indexedAccountStore, type AccountSession } from "../../../../packages/account/store.ts";
+import { accountLists, useAccountDevices, type AccountLists } from "../lib/account/accountLists.ts";
+import { fakeIndexedDB } from "../lib/indexedDB.fake.ts";
+import { openPage, type Page } from "../lib/page.fixture.ts";
+import { SettingsProvider } from "../lib/settings.ts";
+import { nativeTransport, setTransport } from "../lib/transport.ts";
+import { AccountManageLists } from "./AccountManage.tsx";
+
+const signIn = (account: string): AccountSession => ({ service: "https://account.test", account, provider: "github",
+  access_token: `a-${account}`, refresh_token: `r-${account}`, expires_at: Date.now() + 3_600_000, sign_in_id: `s-${account}` });
+const pc = (label: string, extra: Pick<DirectoryPc, "unconfirmed" | "listing_id"> = {}): DirectoryPc => ({ server_id: label.padEnd(32, "0"), label, public_key: null, relay: null,
+  added_at: new Date().toISOString(), last_seen_at: null, admitted_at: null, ...extra });
+const device = (label: string): RegisteredDevice => ({ key: label, no: 1, label, os: "linux", lastUse: null, current: false });
+
+let page: Page;
+let fails: boolean;
+/** holds back the service's answers while it is set */
+let gate: Promise<void> | undefined;
+let asks: { pcs: number; waiting: number; devices: number };
+/** what each account's service answers, by the account whose sign-in asks */
+let answers: Record<string, { pcs: DirectoryPc[]; waiting: DirectoryPc[]; devices: RegisteredDevice[] }>;
+
+beforeEach(async () => {
+  page = openPage("https://workstation.example.ts.net/");
+  Object.defineProperty(page.window, "isSecureContext", { configurable: true, value: true });
+  page.setGlobals({ indexedDB: fakeIndexedDB().factory, location: page.window.location, Event: page.window.Event, CustomEvent: page.window.CustomEvent,
+    localStorage: page.window.localStorage, sessionStorage: page.window.sessionStorage });
+  const meta = page.window.document.createElement("meta");
+  meta.name = "ovis-pc-account-service";
+  meta.content = "https://account.test";
+  page.window.document.head.append(meta);
+  fails = false;
+  gate = undefined;
+  asks = { pcs: 0, waiting: 0, devices: 0 };
+  answers = {
+    mine: { pcs: [pc("desk")], waiting: [pc("lap", { unconfirmed: true, listing_id: "l1" })], devices: [device("phone")] },
+    other: { pcs: [pc("theirs")], waiting: [], devices: [device("tablet")] },
+  };
+  const answer = async <K extends keyof typeof asks>(kind: K): Promise<(typeof answers)[string][K]> => {
+    asks[kind]++;
+    await gate;
+    const session = await indexedAccountStore.get("session");
+    if (fails || session === undefined) throw new Error("503 from the service");
+    return answers[session.account]![kind];
+  };
+  const service = AccountService.prototype;
+  spyOn(service, "listPcs").mockImplementation(() => answer("pcs"));
+  spyOn(service, "listUnconfirmedPcs").mockImplementation(() => answer("waiting"));
+  spyOn(service, "registeredDevices").mockImplementation(async () => ({ rows: await answer("devices") }));
+  spyOn(service, "ownSignIn").mockResolvedValue(true);
+  spyOn(service, "identities").mockResolvedValue({ identities: [], history: [] });
+  spyOn(service, "limits").mockResolvedValue(null);
+  spyOn(console, "warn").mockImplementation(() => {});
+  setTransport({ ...nativeTransport, fetch: async () => Response.json({ devices: [] }) });
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response(null, { status: 404 }), { preconnect: globalThis.fetch.preconnect }));
+  await indexedAccountStore.set("session", signIn("mine"));
+});
+
+afterEach(async () => {
+  await page.close();
+  setTransport(nativeTransport);
+  mock.restore();
+});
+
+const until = async (holds: () => boolean): Promise<void> => {
+  for (let turn = 0; turn < 400 && !holds(); turn++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  expect(holds()).toBe(true);
+};
+const failed = (...lists: (keyof AccountLists)[]): Promise<void> => until(() => lists.every((list) => accountLists()[list].get()?.error !== undefined));
+const names = (list: string): string[] => [...document.querySelectorAll(`[data-testid="${list}"] .account-manage-name`)].map((row) => row.firstChild?.textContent ?? "");
+
+it("knows the account's devices on the PC's own list and in Manage account alike while a read fails", async () => {
+  let panel: ReturnType<typeof useAccountDevices> | undefined;
+  function Panel() { panel = useAccountDevices(true); return null; }
+  await page.render(<SettingsProvider><Panel /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  const shown = () => ({ panel: panel?.devices?.rows.map(({ label }) => label) ?? [], manage: names("account-devices") });
+  await until(() => shown().panel.length + shown().manage.length === 2);
+  fails = true;
+  await act(async () => { panel!.reread(); });
+  await failed("devices");
+  expect(shown()).toEqual({ panel: ["phone"], manage: ["phone"] });
+});
+
+// staging QA of the fold: a phone's dialog opened 180 ms before the account's first read landed and said this page
+// manages no account; the dialog now opens once the read under way has landed
+it("settles only once the read of the account's devices under way has landed, with what it read", async () => {
+  const held = Promise.withResolvers<void>();
+  gate = held.promise;
+  let panel: ReturnType<typeof useAccountDevices> | undefined;
+  function Panel() { panel = useAccountDevices(true); return null; }
+  await page.render(<Panel />);
+  await until(() => asks.devices === 1);
+  // the window comes back meanwhile, too soon for another read
+  await act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
+  let settled = false;
+  const waiting = panel!.settled().then(() => { settled = true; });
+  expect({ settled, devices: panel!.devices }).toEqual({ settled: false, devices: null });
+  await act(async () => { held.resolve(); await waiting; });
+  expect({ rows: panel!.devices?.rows.map(({ label }) => label), asks: asks.devices }).toEqual({ rows: ["phone"], asks: 1 });
+});
+
