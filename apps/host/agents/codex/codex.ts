@@ -13,6 +13,7 @@ import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
+import { withoutCodexClocks } from "./codex-clocks.ts";
 import { orWithoutTip, retriedWithoutTip, tipStripped, tipStrippedFor, tipView, withoutCodexTip } from "./tip/codex-tip.ts";
 export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
@@ -572,11 +573,12 @@ const boundRollouts = new Map<string, { processes: string; path: string; at: num
 
 /**
  * A screen as two reads of it are compared: the rows down to the composer (the last row Codex starts with "\u203a",
- * holding any draft), whitespace removed. The rows under it are left out (the model row and the hint row, which the
- * pane's width cuts), and so are line breaks and indents, which only the width moves.
+ * holding any draft), without the clocks of a Codex at work (withoutCodexClocks) and without whitespace. The rows under
+ * it are left out (the model row and the hint row, which the pane's width cuts), and so are line breaks and indents,
+ * which only the width moves.
  */
 function shownScreen(screen: string, includeDraft = true): string {
-  const lines = screen.split("\n");
+  const lines = withoutCodexClocks(screen).split("\n");
   let composer = -1;
   for (let at = lines.length - 1; at >= 0; at--) if (lines[at]!.startsWith("\u203a")) { composer = at; break; }
   return (composer >= 0 ? lines.slice(0, composer + Number(includeDraft)) : lines).join("").replace(/\s+/g, "");

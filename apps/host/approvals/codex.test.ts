@@ -186,6 +186,12 @@ describe("a card's answer", () => {
     expect(codexDecision("Yes, grant these permissions for this session (s)")).toBeNull();
     expect(codexDecision("Yes, grant for this turn with strict auto review (r)")).toBeNull();
     expect(codexDecision("Yes, provide the requested info")).toBeNull();
+    // its dialog shows no change to press a key for, and the request takes that answer itself (0.171.0 to 0.179.0's own types)
+    expect(codexDecision("Yes, and don't ask again for these files (a)")).toBe("allow-session");
+    expect(codexAnswer("item/fileChange/requestApproval", { itemId: "i1" }, "allow-session")).toEqual({ decision: "acceptForSession" });
+    // and nothing else is ever allowed for longer than this once by it
+    expect(codexAnswer(RECORDED.method, RECORDED.params, "allow-session")).toEqual({ decision: "accept" });
+    expect(codexAnswer("item/permissions/requestApproval", { permissions: { network: { enabled: true } } }, "allow-session")).toEqual({ permissions: { network: { enabled: true } }, scope: "turn" });
     expect(codexAnswer(RECORDED.method, RECORDED.params, "allow")).toEqual({ decision: "accept" });
     expect(codexAnswer(RECORDED.method, RECORDED.params, "deny")).toEqual({ decision: "cancel" });
     expect(codexAnswer(RECORDED.method, { availableDecisions: ["accept", "decline"] }, "deny")).toEqual({ decision: "decline" });

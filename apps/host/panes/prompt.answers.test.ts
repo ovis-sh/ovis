@@ -725,10 +725,14 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         if (key === "enter") shown = "answered";
         redraw();
       };
+      const logged: string[] = [];
+      using log = spyOn(console, "log").mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
       const response = await answer(queued.id, { option_index: 1 }, { codexHome: home });
+      log.mockRestore();
       expect(response.status).toBe(status);
       expect(pane.sent.filter(key => key === "enter")).toHaveLength(status === 200 ? 1 : 0);
       if (status === 200) expect(pane.sent).toEqual(["alt+up", "down", "enter"]);
+      else expect(logged.join("\n")).toEndWith('prompt_matched=true outcome=prompt_changed changed="queue or conversation"');
     });
   });
 
@@ -1080,6 +1084,45 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       expect(await answer(first.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
       await expectAnswer(pane, first.id, { option_index: 0 }, 409, ["enter"]);
       expect((await card())!.id).not.toBe(first.id);
+    });
+  });
+
+  test("says in the log which part of a card changed when it refuses its answer, and no word of the screen", async () => {
+    const logged: string[] = [];
+    using _log = spyOn(console, "log").mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
+    // `at`: the read of the answer that first sees the change; none: it is there before the answer
+    const changed = async (agent: string, before: string, after: string, at?: number): Promise<string | undefined> => {
+      let line: string | undefined;
+      await withPane(agent, "blocked", before, async (pane) => {
+        const prompt = (await card())!;
+        if (at !== undefined) {
+          let reads = 0;
+          pane.onRead = () => { if (++reads === at) pane.screen = after; };
+        } else pane.screen = after;
+        logged.length = 0;
+        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+        line = logged.find((entry) => entry.includes("[prompt/answer]"));
+      });
+      return line?.replace("[prompt/answer] pane=\"p_1\" ", "").replace("outcome=prompt_changed ", "");
+    };
+    const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
+    const edit = recorded("copilot-1.0.121-approve-edit-a");
+    expect(await changed("copilot", edit, edit.replace("beta", "zeta"))).toBe('prompt_matched=false changed="body, rows 29"');
+    expect(await changed("copilot", edit, edit.replace("beta", "zeta"), 3)).toBe('prompt_matched=true changed="body, rows 29"');
+    expect(await changed("copilot", edit, edit.replace("❯ 1. Yes", "  1. Yes").replace("  2. Yes", "❯ 2. Yes"))).toBe('prompt_matched=false changed="rows 35 36"');
+    const question = recorded("copilot-1.0.109-ask-32s");
+    expect(await changed("copilot", question, question.replace("Copilot v1.0.109", "Copilot v1.0.110"))).toBe('prompt_matched=false changed="rows 6"');
+    expect(await changed("codex", menu(RESUME), "$ ")).toBe('prompt_matched=false changed="dialog, title, question, body, options, 0 rows now 1"');
+    // answered already, the same words are asked anew
+    await withPane("codex", "blocked", menu(RESUME), async () => {
+      const prompt = (await card())!;
+      expect((await answer(prompt.id, { option_index: 0 })).status).toBe(200);
+      logged.length = 0;
+      expect((await answer(prompt.id, { option_index: 0 })).status).toBe(409);
+      expect(logged.join("\n")).toEndWith('prompt_matched=false outcome=prompt_changed changed="asking"');
+      logged.length = 0;
+      expect((await answer("0123456789ab", { option_index: 0 })).status).toBe(409);
+      expect(logged.join("\n")).toEndWith('changed="a card no longer known"');
     });
   });
 

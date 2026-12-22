@@ -118,21 +118,25 @@ async function lockedStore(pid: number, fallback: string): Promise<ProcessStore 
       const home = await certainProcessCodexHome(child, argv);
       if (home !== null) homes.add(home);
     }
-    const locks = new Set<string>();
-    for (const line of readFileSync("/proc/locks", "utf8").split("\n")) {
-      const held = /^\d+:\s+POSIX\s+\S+\s+(?:READ|WRITE)\s+(\d+)\s+([0-9a-f]+):([0-9a-f]+):(\d+)\s/.exec(line);
-      if (held && Number(held[1]) === pid) locks.add(`${BigInt(`0x${held[2]}`)}:${BigInt(`0x${held[3]}`)}:${held[4]}`);
-    }
-    for (const lock of locks) {
-      const known = recentStores.get(lock);
-      if (known) homes.add(known);
-    }
+    // one read of /proc/locks may leave a held lock out (codex-held-threads.ts): a process no read has shown on a store
+    // is looked for in two more before its store counts as unknown
     const matches = new Map<string, { home: string; lock: string }>();
-    for (const home of homes) {
-      const file = statSync(join(home, "state_5.sqlite"), { bigint: true, throwIfNoEntry: false });
-      if (!file) continue;
-      const lock = linuxLockKey(file);
-      if (locks.has(lock)) matches.set(realpathSync(home), { home, lock });
+    for (let read = 0; read < 3 && matches.size === 0; read++) {
+      const locks = new Set<string>();
+      for (const line of readFileSync("/proc/locks", "utf8").split("\n")) {
+        const held = /^\d+:\s+POSIX\s+\S+\s+(?:READ|WRITE)\s+(\d+)\s+([0-9a-f]+):([0-9a-f]+):(\d+)\s/.exec(line);
+        if (held && Number(held[1]) === pid) locks.add(`${BigInt(`0x${held[2]}`)}:${BigInt(`0x${held[3]}`)}:${held[4]}`);
+      }
+      for (const lock of locks) {
+        const known = recentStores.get(lock);
+        if (known) homes.add(known);
+      }
+      for (const home of homes) {
+        const file = statSync(join(home, "state_5.sqlite"), { bigint: true, throwIfNoEntry: false });
+        if (!file) continue;
+        const lock = linuxLockKey(file);
+        if (locks.has(lock)) matches.set(realpathSync(home), { home, lock });
+      }
     }
     if (matches.size !== 1 || processStartIdentity(pid) !== born) return null;
     const { home, lock } = matches.values().next().value!;

@@ -40,7 +40,8 @@ import { processAlive, processStartIdentity } from "../platform/process-start.ts
 import { isNonce, isPid, keyDigest, LINE_MAX, lineObject, seal, unseal } from "./relay.ts";
 import { admitHook } from "./hook-selection.ts";
 
-export type ApprovalDecision = "allow" | "deny";
+/** `allow-session`: a Yes that also covers what comes later in the session, of a source whose `decision` names one. */
+export type ApprovalDecision = "allow" | "allow-session" | "deny";
 
 /** One approval an agent asks, as a card shows it. */
 export interface ApprovalRequest {

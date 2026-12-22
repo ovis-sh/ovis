@@ -1,0 +1,40 @@
+ [Current]  Sessions   Issues   Pull requests   Gists
+
+                                                                                                                      ┃
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Create file                                                                                                         │
+│ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ always1.txt +90 -0                                                                                                  │
+│ /home/me/wwwwwwwwwwwwww/work                                                                                        │
+│                                                                                                                     │
+│  1 +   line number 1                                                                                                │
+│  2 +   line number 2                                                                                                │
+│  3 +   line number 3                                                                                                │
+│  4 +   line number 4                                                                                                │
+│  5 +   line number 5                                                                                                │
+│  6 +   line number 6                                                                                                │
+│  7 +   line number 7                                                                                                │
+│  8 +   line number 8                                                                                                │
+│  9 +   line number 9                                                                                                │
+│ 10 +   line number 10                                                                                               │
+│ 11 +   line number 11                                                                                               │
+│ 12 +   line number 12                                                                                               │
+│ 13 +   line number 13                                                                                               │
+│ 14 +   line number 14                                                                                               │
+│ 15 +   line number 15                                                                                               │
+│ 16 +   line number 16                                                                                               │
+│ 17 +   line number 17                                                                                               │
+│ 18 +   line number 18                                                                                               │
+│ 19 +   line number 19                                                                                               │
+│ 20 +   line number 20                                                                                               │
+│ 21 +   line number 21                                                                                               │
+│ 22 +   line number 22                                                                                               │
+│                                                                                                                     │
+│ Do you want to create /home/me/wwwwwwwwwwwwww/work/always1.txt?                                                     │
+│                                                                                                                     │
+│ ❯ 1. Yes                                                                                                            │
+│   2. Yes, and don't ask again for file operations when in this repo (/home/me/wwwwwwwwwwwwww/work)                  │
+│   3. No, and tell Copilot what to do differently (Esc to stop)                                                      │
+│                                                                                                                     │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel                                             │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

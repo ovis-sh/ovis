@@ -1,5 +1,6 @@
 import type { DialogReader } from "./registry.ts";
 import { type InteractivePrompt } from "../../../packages/protocol/protocol.ts";
+import { copilotQuestionPanel } from "./copilot-question.ts";
 import { createHash } from "node:crypto";
 import { type AnswerStep, type CardWords, KEY, type MenuRow, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, normalizeText, own, parseNumberedRows, plainLines, publicPrompt, sequentialRows, parsedByPublicPrompt } from "./shared.ts";
 
@@ -201,12 +202,73 @@ function waitingReader(rules: readonly WaitingLine[], shown: string[]): SteadyRe
 interface SteadyReader {
   read(line: string): string;
   working: number | number[] | null;
+  dialog?: true;
 }
+
+/** A dialog known to be all that is asked: every line of it as the screen has it. */
+const AS_DRAWN: SteadyReader = { read: (line) => line, working: null, dialog: true };
+
+/** The keys Copilot's dialog names under its options when it shows the whole of what it asks (1.0.109 to 1.0.130). */
+const COPILOT_WHOLE_HINT = "↑/↓ to navigate · enter to select · esc to cancel";
+
+/**
+ * The rows of what Copilot asks, where that ends the screen and is shown whole: its approval, a box of a title over a
+ * rule, the file and its diff, the command or the path, then the question, the options and the keys, with a blank row
+ * between each; or its question's panel. That is what the person decides on, so it is all the card shows, and its id
+ * takes every row of it as drawn: a line of the diff that looks like Copilot's timer, its logo or a running tool is the
+ * file's.
+ *
+ * Null for anything else, which is read as any screen is: a box taller than the pane, which shows only its start and
+ * names keys to scroll it, one with another hint, or with nothing but its question under the rule.
+ */
+function copilotDialog(lines: string[], shown: number[]): number[] | null {
+  const panel = copilotQuestionPanel(lines);
+  if (panel) return shown.filter((index) => index > panel.top && index < panel.bottom);
+  const bottom = findLastIndex(lines, (line) => line.trim() !== "");
+  const edge = /^( *)╰(─+)╯$/u.exec(lines[bottom]?.trimEnd() ?? "");
+  if (!edge) return null;
+  const top = findLastIndex(lines.slice(0, bottom), (line) => line.trimEnd() === `${edge[1]}╭${edge[2]}╮`);
+  const inside = lines.slice(top + 1, bottom);
+  if (top < 0 || !inside.every((line) => line.startsWith(`${edge[1]}│`) && line.trimEnd().endsWith("│"))) return null;
+  const blocks: number[][] = [[]];
+  for (const [at, line] of inside.entries()) {
+    if (cleanLine(line) !== "") blocks.at(-1)!.push(top + 1 + at);
+    else if (blocks.at(-1)!.length > 0) blocks.push([]);
+  }
+  const [keys, options] = [blocks.at(-1)!, blocks.at(-2) ?? []];
+  const rule = blocks[0]!.findIndex((index) => isDivider(lines[index]!));
+  const subject = [...blocks[0]!.slice(rule + 1), ...blocks.slice(1, -3).flat()];
+  return blocks.length >= 4 && rule > 0 && subject.length > 0 && NUMBERED_OPTION_RE.test(cleanLine(lines[options[0]!]!))
+    && keys.map((index) => cleanLine(lines[index]!)).join(" ") === COPILOT_WHOLE_HINT
+    ? shown.filter((index) => index > top && index < bottom) : null;
+}
+
+/** What Copilot's dialog on `screen` says (copilotDialog), or null where there is none. */
+export function copilotDialogText(screen: string): string | null {
+  const lines = Bun.stripANSI(screen).split(/\r?\n/);
+  return copilotDialog(lines, [...lines.keys()])?.map((index) => cleanLine(lines[index]!)).join("\n") ?? null;
+}
+
+/**
+ * A row of a call of Copilot's, above what it asks. The mark of a call that runs beside the asking one turns about ten
+ * times a second as long as Copilot waits ("◉ Searched **\/*.txt in .", 1.0.121 and 1.0.130), and the row of its own
+ * question gets a clock after some seconds ("○ Asking user Pick a color      14s"). Only there: in a menu, a filled and a
+ * hollow mark are its rows' own.
+ */
+const COPILOT_CALL_ROW_RE = /^[●◉◎○] (\S.*?)(?: {2,}(?:\d+h )?(?:\d+m )?\d+s)?(?: +(┃))?$/u;
+
+/** A row above what Copilot asks, without what it draws again while it waits. */
+const copilotRowOver = (line: string): string => tickless("copilot", line)
+  .replace(COPILOT_CALL_ROW_RE, (_all, words: string, bar: string | undefined) => `● ${words}${bar === undefined ? "" : ` ${bar}`}`);
 
 export function parseFallbackPrompt(agent: string, screen: string): InteractivePrompt {
   const lines = Bun.stripANSI(screen).split(/\r?\n/);
-  const shown = lines.flatMap((line, index) => cleanLine(line) && !isDivider(line) ? [index] : []);
-  const steady = steadyReader(agent, shown.map((index) => cleanLine(lines[index]!)));
+  const drawn = lines.flatMap((line, index) => cleanLine(line) && !isDivider(line) ? [index] : []);
+  const dialog = agent === "copilot" ? copilotDialog(lines, drawn) : null;
+  const shown = dialog ?? drawn;
+  // the screen above the dialog stays in the id: with the same command asked once more, only that tells the two apart
+  const over = dialog ? drawn.filter((index) => index < dialog[0]!) : [];
+  const steady = dialog ? AS_DRAWN : steadyReader(agent, shown.map((index) => cleanLine(lines[index]!)));
   // GJC's exact selector first: a label of its that starts with a number is still moved to, never typed
   const selectionMenu = fallbackGjcSelectionMenu(agent, lines, shown);
   const menu = selectionMenu ? null : fallbackMenu(lines.map(unboxed), shown);
@@ -224,7 +286,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
       { label: "Esc", steps: keySteps([KEY.escape]) },
     ];
     const body = withoutLine(above, question);
-    return screenCard(lines, shown, steady, finishPrompt(agent, {
+    return screenCard(lines, shown, over, steady, finishPrompt(agent, {
       // the body is every other line above the rows, so a changed command above a same-looking
       // menu is another card; the display cap applies after the hash
       kind: "menu", fallback: true, title: own("Waiting for your answer"), question: question ?? own("The agent is waiting for your answer."),
@@ -235,7 +297,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
       responder: "fallback-menu", menuLabels: choices.map(({ label }) => label), selectedIndex: 0,
       rejectWithEscapeIndex: escapeRow,
       optionSteps: choices.map(({ steps }) => steps),
-    }, steadyFields(agent, question, body, steady.read)));
+    }, steadyFields(agent, question, body, steady)));
   }
   if (selectionMenu) {
     let headEnd = selectionMenu.start;
@@ -265,7 +327,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
       { label: "Esc", steps: keySteps([KEY.escape]) },
     ];
     const body = withoutLine(above, question);
-    return screenCard(lines, dialogShown, steady, finishPrompt(agent, {
+    return screenCard(lines, dialogShown, over, steady, finishPrompt(agent, {
       kind: "menu", fallback: true, title: own("Waiting for your answer"), question: question ?? own("The agent is waiting for your answer."),
       body,
       options: choices.map(({ label }) => ({ label, description: null })),
@@ -276,7 +338,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
       optionSteps: choices.map(({ steps }) => steps),
       gjcTitleRows: above,
       ...(border >= 0 && closing ? { gjcTitleWidth: closing.length } : {}),
-    }, steadyFields(agent, question, body, steady.read)), choiceRows);
+    }, steadyFields(agent, question, body, steady)), choiceRows);
   }
   const last = shown.slice(-16).map((index) => cleanLine(lines[index]!));
   // letters and arrows only for the prompt's own last lines, never while an input box ends the
@@ -297,7 +359,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
     grokReject ? { label: grokReject[2]!, steps: [{ text: grokReject[1]! }] } : { label: "Esc", steps: keySteps([KEY.escape]) },
   ];
   const body = withoutLine(last, question);
-  return screenCard(lines, shown, steady, finishPrompt(agent, {
+  return screenCard(lines, shown, over, steady, finishPrompt(agent, {
     kind: "menu", fallback: true, title: own("Waiting for input"), question: question ?? own("The agent is waiting for input."),
     body,
     options: choices.map(({ label }) => ({ label, description: null })),
@@ -306,21 +368,23 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
     responder: "fallback-keys", menuLabels: choices.map(({ label }) => englishOf(label)), selectedIndex: 0,
     checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
     optionSteps: choices.map(({ steps }) => steps),
-  }, steadyFields(agent, question, body, steady.read)));
+  }, steadyFields(agent, question, body, steady)));
 }
 
-function steadyFields(agent: string, question: string | undefined, body: string | null, steady: (line: string) => string): Partial<Pick<InteractivePrompt, "question" | "body">> {
-  return { ...(question === undefined ? {} : { question: steady(question) }), body: body === null ? null : body.split("\n").map((line) => tickless(agent, steady(line))).join("\n") };
+function steadyFields(agent: string, question: string | undefined, body: string | null, steady: SteadyReader): Partial<Pick<InteractivePrompt, "question" | "body">> {
+  return { ...(question === undefined ? {} : { question: steady.read(question) }), body: body === null ? null : body.split("\n").map((line) => steady.dialog ? line : tickless(agent, steady.read(line))).join("\n") };
 }
 
 /**
- * Copilot's banner logo (Copilot 1.0.109), which it animates while a prompt of its waits: a drawing at the start of a
- * banner row, before the row's own words and the panel's `│` ("╰─╯╰─╯  Copilot v1.0.109 uses AI.  │  Use the tabs…").
- * Only that drawing, on a row whose words are the banner's own (each of its four rows, as recorded), reads as one mark; the words after it stay. Drawing glyphs anywhere else are
+ * Copilot's banner logo (Copilot 1.0.109 and 1.0.121), which it animates while a prompt of its waits: a drawing at the
+ * start of a banner row, before the row's own words and the panel's `│` ("╰─╯╰─╯  Copilot v1.0.109 uses AI.  │  Use
+ * the tabs…"), a scrollbar after it once the transcript is longer than the pane.
+ * Only that drawing, on a row whose words are the banner's own (its two headings, or a tip: "/model — Switch models …"),
+ * reads as one mark; the words after it stay. Drawing glyphs anywhere else are
  * read as written: a glyph may mark a menu's selected row ("██ Delete" against "░░ Keep"), and no rule tells it from a
  * drawing, so only an animation known to the letter is read as steady.
  */
-const COPILOT_LOGO_ROW_RE = /^[\u2500-\u259f\u2800-\u28ff](?:[\u2500-\u259f\u2800-\u28ff ]*[\u2500-\u259f\u2800-\u28ff])?(\s+(?:(?:Copilot v\S+ uses AI\.|Check for mistakes\.)\s+)?│(?:\s+(?:Getting started|Use the tabs above to explore your sessions and pull requests|\/model — Switch models across providers, or use Copilot Fusion))?)\s*$/u;
+const COPILOT_LOGO_ROW_RE = /^[\u2500-\u259f\u2800-\u28ff](?:[\u2500-\u259f\u2800-\u28ff ]*[\u2500-\u259f\u2800-\u28ff])?(\s+(?:(?:Copilot v\S+ uses AI\.|Check for mistakes\.)\s+)?│(?:\s+(?:Getting started|Use the tabs above to explore your sessions and pull requests|\/[a-z-]+ — [^│┃]*[^│┃\s]))?(?:\s+│\s+┃)?)\s*$/u;
 
 function tickless(agent: string, line: string): string {
   return agent === "copilot" ? line.replace(COPILOT_LOGO_ROW_RE, (_all, rest: string) => `<logo>${rest.replace(/\s+/g, " ")}`) : line;
@@ -339,19 +403,23 @@ export function gjcMenuShown(parsed: ParsedPrompt, shown: Pick<ParsedPrompt, "qu
 /**
  * A fallback card's id covers the whole visible screen, not just the lines it shows: a changed
  * command, footer or wrapped label anywhere on it makes an answer to the old card stale. A working
- * line's spinner, time and token count are the one thing it leaves out (steadyReader).
+ * line's spinner, time and token count are the one thing it leaves out (steadyReader). `shown` are the
+ * rows the card is made of, `over` the ones above what Copilot asks (copilotDialog).
  */
-function screenCard(lines: string[], shown: number[], steady: SteadyReader, parsed: ParsedPrompt, cursorRows?: ReadonlySet<number>): InteractivePrompt {
+function screenCard(lines: string[], shown: number[], over: number[], steady: SteadyReader, parsed: ParsedPrompt, cursorRows?: ReadonlySet<number>): InteractivePrompt {
   // Preserve the card hash before adding the selector footer's screen hash. The inline editor
   // has a different footer, but must retain the full question body hashed before its display cap.
   if (parsed.responder === "fallback-gjc-menu") gjcMenuIdentities.set(parsed, parsed.id);
-  // A cmd heredoc's indentation and separators can change which text is executable.
-  const screen = parsed.agent === "cmd" ? lines.join("\n") : shown.map((index) => {
+  const rows = over.map((index): [number, string] => [index + 1, copilotRowOver(cleanLine(lines[index]!))]);
+  rows.push(...shown.map((index): [number, string] => {
     const line = cleanLine(lines[index]!);
     // GJC moves its cursor within the same menu; the selectedIndex is checked separately on reread.
     const read = steady.read(cursorRows?.has(index) ? line.replace(GJC_SELECTED_RE, "") : line);
-    return read === parsed.question ? read : tickless(parsed.agent, read);
-  }).join("\n");
+    return [index + 1, read === parsed.question ? read : steady.dialog ? read : tickless(parsed.agent, read)];
+  }));
+  parsed.idRows = rows;
+  // A cmd heredoc's indentation and separators can change which text is executable.
+  const screen = parsed.agent === "cmd" ? lines.join("\n") : rows.map(([, text]) => text).join("\n");
   parsed.id = createHash("sha256").update(JSON.stringify({ card: parsed.id, screen, ...(steady.working === null ? {} : { working: steady.working }) })).digest("hex").slice(0, 12);
   return publicPrompt(parsed);
 }

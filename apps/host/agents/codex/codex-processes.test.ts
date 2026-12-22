@@ -37,6 +37,8 @@ let root: string;
 let home: string;
 let path: string;
 let screen: string;
+/** What the pane's next reads show, one each, before `screen`. */
+let screenReads: string[];
 let peerScreens: Map<string, string | Error>;
 let foreground: { pid: number; name?: string; argv?: string[] }[];
 let foregrounds: Map<string, { pid: number; name?: string; argv?: string[] }[]>;
@@ -89,6 +91,7 @@ beforeEach(() => {
   db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 1, 1, 'cli')").run(thread, path, root);
   db.close();
   screen = "";
+  screenReads = [];
   title = null;
   unlabelled = false;
   agentFolders = {};
@@ -136,7 +139,7 @@ beforeEach(() => {
         const result = request.method === "pane.get" ? { pane: { pane_id: root, cwd: root, ...(title === null ? {} : { terminal_title: title, terminal_title_stripped: title }), ...(reportedSession === null ? {} : { agent_session: reportedSession }) } }
           : request.method === "agent.get" ? { agent: { ...agentFolders, ...(title === null ? {} : { terminal_title: title, terminal_title_stripped: title }), ...(reportedSession === null ? {} : { agent_session: reportedSession }) } }
           : request.method === "pane.process_info" ? (own === null ? {} : { process_info: { ...(shellPid === undefined || request.params?.pane_id !== root ? {} : { shell_pid: shellPid }), foreground_processes: own ?? foregrounds.get(request.params?.pane_id ?? "") ?? foreground } })
-          : request.method === "pane.read" ? { read: { text: peerScreen ?? screen } }
+          : request.method === "pane.read" ? { read: { text: peerScreen ?? screenReads.shift() ?? screen } }
           : request.method === "session.snapshot" ? { snapshot: { panes: [{ pane_id: root, workspace_id: root, tab_id: root, terminal_id: root, agent: "codex", agent_status: "working", cwd: root, focused: false, revision: 0 }], workspaces: [], tabs: [], layouts: [], agents: [] } }
           : null;
         if (result === null) throw new Error(`unexpected RPC ${request.method}`);
@@ -5147,6 +5150,56 @@ describe("a Codex pane keeps its conversation beside a second Codex that only st
     startThread(newThread, [], 2);
     screen = redrawn;
     expect(await resolve()).toBeNull();
+  });
+
+  describe("while Codex works, redrawing its clocks every second (#5524)", () => {
+    const working = (clock: string, age: string, reply = answer, draft = "Ask Codex to do anything"): string =>
+      [...header, `› ${longPrompt}`, "", "", `• ${reply}`, "", `• Working (${clock} • esc to interrupt)`, "• Queued follow-up inputs",
+        `  ? 2 questions · ${age}`, "    shift+← to answer", "", `› ${draft}`, ...composer.slice(4)].join("\n");
+    const ran = (text: string, clock: string): string => text.replace(`› ${longPrompt}`, `• Ran the tests\n  └ passed (${clock} • esc to interrupt)\n\n› ${longPrompt}`);
+    const unfinished = (reply: string) => turn("t1", longPrompt, reply).slice(0, 3);
+
+    it("finds the pane's conversation when only the clocks moved while it was looked up", async () => {
+      foreground = live;
+      writeRollout(path, thread, unfinished(answer));
+      startSecondCodex();
+      const got: (string | null)[] = [];
+      for (const [before, after] of [["59s", "1m 0s"], ["1m 0s", "1m 1s"]] as const) {
+        screenReads = [working(before, "1s"), working(after, "2s")];
+        got.push(await resolve());
+        expect(screenReads).toEqual([]);
+      }
+      expect(got).toEqual([path, path]);
+    });
+
+    for (const [name, after] of [
+      ["a clock of something Codex ran", ran(working("2s", "2s"), "2s")],
+      ["the draft", working("2s", "2s", answer, "hello there")],
+      ["the number of questions", working("2s", "2s").replace("2 questions", "3 questions")],
+      ["the work Codex is at", working("2s", "2s").replace("Working", "Compacting context")],
+    ] as const) {
+      it(`answers nothing when ${name} changed as well`, async () => {
+        foreground = live;
+        writeRollout(path, thread, unfinished(answer));
+        startSecondCodex();
+        const before = working("1s", "1s");
+        screenReads = [name === "a clock of something Codex ran" ? ran(before, "1s") : before, after];
+        expect(await resolve()).toBeNull();
+        expect(screenReads).toEqual([]);
+      });
+    }
+
+    it("keeps the conversation the pane was bound on once its answer is out of the rollout's end, a clock later", async () => {
+      foreground = live;
+      writeRollout(path, thread, unfinished(answer));
+      screen = working("1s", "1s");
+      const got = [await resolve()];
+      appendFileSync(path, lines([{ type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: "x".repeat(1200 * 1024) } }]));
+      got.push(await resolve());
+      screen = working("2s", "2s");
+      got.push(await resolve());
+      expect(got).toEqual([path, path, path]);
+    });
   });
 
   it("answers nothing for an unlabelled pane on its last turn alone, beside an unlabelled peer", async () => {

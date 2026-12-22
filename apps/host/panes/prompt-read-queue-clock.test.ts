@@ -131,6 +131,25 @@ describe("a queued Codex question checked while Codex is at work", () => {
     expect(await queuedQuestionCurrent("t9", queued, "collapsed"), "another conversation").toBe(false);
   });
 
+  it("looks again while the pane's conversation is not known for a moment, and gives up when it stays so or is another's (#5524)", async () => {
+    const { queued, shown, rollout } = await card([collapsed(51), collapsed(52), collapsed(53)]);
+    const other = join(root, "codex", "sessions", "rollout-other.jsonl");
+    const check = async (unknown: (lookup: number) => boolean, then = rollout) => {
+      let lookups = 0;
+      shown.at = 0;
+      spyOn(codexMod, "codexTranscriptPath").mockImplementation(async () => unknown(lookups += 1) ? null : { path: then, how: "held" });
+      return [await queuedQuestionCurrent("t9", queued, "collapsed"), lookups];
+    };
+    expect(await check(() => false)).toEqual([true, 4]);
+    expect(await check((lookup) => lookup % 3 !== 0)).toEqual([true, 12]);
+    expect(await check(() => true)).toEqual([false, 3]);
+    expect(await check((lookup) => lookup > 1)).toEqual([false, 4]);
+    expect(await check((lookup) => lookup === 1, other)).toEqual([false, 2]);
+    // the screen is read again as well: a question answered in the terminal meanwhile is not checked on its old rows
+    shown.list = [collapsed(51), collapsed(52).replace(/• Queued[^›]*/, "")];
+    expect(await check((lookup) => lookup === 2)).toEqual([false, 2]);
+  });
+
   it("fails once any of several questions is answered, the middle one too, after a check that held", async () => {
     const three = (seconds: number) => collapsed(seconds, undefined, 3);
     const { queued, shown, rollout } = await card([three(51), three(52), three(53)], ["Which run?", "Which seed?", "Which split?"]);

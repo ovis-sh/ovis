@@ -226,6 +226,8 @@ export type ParsedPrompt = InteractivePrompt & {
   /** the pending request in the agent's own record whose command the card shows (dialogs/record.ts), checked again before each key */
   record?: RecordRequest;
   copilotAsk?: RecordRequest;
+  /** a generic card's rows as its id covers them, each with its number on the screen: which of them changed is what a refusal's log line names */
+  idRows?: readonly (readonly [row: number, text: string])[];
   /** A Codex request bound to this card. A paged question can only be answered on the same live selection, never by keys. */
   servedAsk?: { key: string; pageSelection?: string | undefined };
   menuLabels: string[];
