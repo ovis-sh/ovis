@@ -212,9 +212,9 @@ it.skipIf(process.platform === "win32")("exits, writing nothing, when herdr is c
   expect(run.stderr).toContain("Another Ovis owns this state directory");
 }, 90_000);
 
-// the launcher shows it where an update's failure shows (supervisor.ts, crates/ovis-launcher)
-it.skipIf(process.platform === "win32")("tells the launcher that started it why it does not start", async () => {
-  const { bin, port, env, state } = pc();
+// the launcher shows it in the app, where every admitted device reads it (supervisor.ts, crates/ovis-launcher)
+it.skipIf(process.platform === "win32")("tells the launcher that started it only a reason that names no path and no other server, and its console every one", async () => {
+  const { dir, bin, port, env, state } = pc();
   mkdirSync(state, { mode: 0o700 });
   savedCore(state, port);
   writeFileSync(join(bin, "hc"), `#!/bin/sh\n[ "$1" = --version ] && echo 'hc 0.1.17'\n`, { mode: 0o700 });
@@ -226,9 +226,17 @@ it.skipIf(process.platform === "win32")("tells the launcher that started it why 
   try {
     await once(other, "listening");
     const taken: unknown[] = [];
-    await serve({ ...env, OVIS_RUNTIME: "herdr" }, { told: taken });
-    expect(taken).toEqual([{ type: "start-refused", reason: expect.stringContaining(`Ovis cannot listen on 127.0.0.1:${port}: the port is in use.`) }]);
+    const refused = await serve({ ...env, OVIS_RUNTIME: "herdr" }, { told: taken });
+    expect(refused.stderr).toContain(`Ovis cannot listen on 127.0.0.1:${port}: the port is in use.`);
+    expect(taken).toEqual([]);
   } finally { other.close(); }
+  const linked = join(dir, "linked");
+  symlinkSync(state, linked);
+  const folder: unknown[] = [];
+  const refused = await serve({ ...env, OVIS_STATE_DIR: linked, OVIS_RUNTIME: "herdr-core" }, { told: folder });
+  expect(refused.listened).toBe(false);
+  expect(refused.stderr).toContain(`the state directory is a link: ${linked}`);
+  expect(folder).toEqual([]);
 }, 90_000);
 
 /**
