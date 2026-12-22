@@ -359,7 +359,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
   let resyncFor: number | null = null;
   let statusEvents = 0;
   const lastEventOf = new Map<string, number>();
-  const heard = new Map<string, { status: AgentStatus; agent: string | null }>();
+  const heard = new Map<string, { status: AgentStatus; agent: string | null; seen?: boolean }>();
   const actedOn = new Map<string, number>();
   const trackedPanes = new Map<string, number>();
   const exitedAt = new Map<string, number>();
@@ -579,7 +579,8 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
         const focusOnly = resynced && Math.max(lastEventOf.get(pane.pane_id) ?? 0, actedOn.get(pane.pane_id) ?? 0) <= askedAt;
         if (newerThan(pane.pane_id, askedAt) && !focusOnly) continue;
         const before = heard.get(pane.pane_id);
-        if (before === undefined || resynced) heard.set(pane.pane_id, { status: pane.agent_status, agent: pane.agent ?? null });
+        // a rest seen at the front reads as another rest (`done` as `idle`), which is no news; work since then is
+        if (before === undefined || resynced || (before.seen && !isAgentBusy(pane.agent_status))) heard.set(pane.pane_id, { status: pane.agent_status, agent: pane.agent ?? null });
         else if (replaying && before.status !== pane.agent_status) replays.push(pane);
       }
       if (replays.length > 0 || leaving) {
@@ -595,6 +596,13 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
           heard.set(pane.pane_id, { status: pane.agent_status, agent });
           handlers.onStatus(pane.pane_id, pane.agent_status, agent, { before: before.status, agent: before.agent, askedAt: askedTime }, pane.core_status_time);
         }
+      }
+      // A focus since the ask outranks this snapshot, not the change it shows: one asked for after the focus tells it.
+      if (afterGap && snapshot.panes.some(({ pane_id, agent_status }) => (focusedAt.get(pane_id) ?? 0) > askedAt
+        && Math.max(lastEventOf.get(pane_id) ?? 0, actedOn.get(pane_id) ?? 0) <= askedAt
+        && (heard.get(pane_id)?.status ?? agent_status) !== agent_status)) {
+        replayFor = statusGeneration;
+        reconcilePending = true;
       }
       const discovered = handlers.onReconciled?.(snapshot.panes.filter((pane) => !newerThan(pane.pane_id, askedAt)), refreshed || askedBeforeStructure);
       if (refreshed || (discovered && !askedBeforeStructure)) {
@@ -665,7 +673,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
         if (!passing) {
           focusedAt.set(paneId, ++statusEvents);
           const told = heard.get(paneId);
-          if (told !== undefined && !isAgentBusy(told.status)) heard.delete(paneId);
+          if (told !== undefined && !isAgentBusy(told.status)) heard.set(paneId, { ...told, seen: true });
         }
         onFocus(paneId, passing);
         return;

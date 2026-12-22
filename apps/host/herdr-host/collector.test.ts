@@ -1069,6 +1069,50 @@ describe("startStatusCollector recovery", () => {
     expect(log.statuses).toEqual([]);
   });
 
+  for (const [when, held] of [["the snapshot was on its way", true], ["its replay waited", false]] as const) it(`tells a finish in a gap although the pane came to the front while ${when}, and not at the next pane's opening`, async () => {
+    const panes = [paneOf("w1:p1", "working")];
+    const { herdr, log } = await listening(panes, { replaySettleMs: 40 });
+    await addWorkspace(herdr, panes, 70);
+    // live (herdr 0.9.5): Codex at rest reads `unknown`, and a focus sends no status event for it
+    const finished = [paneOf("w1:p1", "unknown"), paneOf("w2:p1", "idle")];
+    herdr.setPanes(finished);
+    if (held) herdr.hold();
+    herdr.status()!.start();
+    await elapse(10);
+    herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w1:p1" } });
+    herdr.release();
+    await elapse(100);
+    expect(log.statuses).toEqual(["w1:p1:unknown (was working)"]);
+    herdr.setPanes([...finished, paneOf("w3:p1", "idle")]);
+    herdr.lifecycle().emit({ event: "pane_created", data: { type: "pane_created", pane_id: "w3:p1" } });
+    await elapse(100);
+    expect(log.statuses).toHaveLength(1);
+  });
+
+  for (const [before, after, told] of [["idle", "working", ["w1:p1:working (was idle)"]], ["idle", "blocked", ["w1:p1:blocked (was idle)"]], ["done", "idle", []]] as const) it(`${told.length > 0 ? "tells" : "says nothing of"} a pane that came to the front at rest and turned from ${before} to ${after} in a gap`, async () => {
+    const { herdr, log } = await listening([paneOf("w1:p1", before)]);
+    await addWorkspace(herdr, [paneOf("w1:p1", before)], 30);
+    herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w1:p1" } });
+    herdr.setPanes([paneOf("w1:p1", after), paneOf("w2:p1", "idle")]);
+    herdr.status()!.start();
+    await elapse(30);
+    expect(log.statuses).toEqual([...told]);
+  });
+
+  it("tells the finish of a pane that moved while a replay waited", async () => {
+    const panes = [paneOf("w1:p1", "working"), paneOf("w1:p2", "working")];
+    const { herdr, log } = await listening(panes, { replaySettleMs: 40 });
+    await addWorkspace(herdr, panes, 70);
+    herdr.setPanes([paneOf("w1:p1", "working"), paneOf("w1:p2", "idle"), paneOf("w2:p1", "idle")]);
+    herdr.status()!.start();
+    await elapse(10);
+    herdr.lifecycle().emit({ event: "pane_moved", data: { type: "pane_moved", previous_pane_id: "w1:p1", pane: { pane_id: "w3:p1", agent_status: "working", agent: "claude" } } });
+    herdr.setPanes([paneOf("w3:p1", "idle"), paneOf("w1:p2", "idle"), paneOf("w2:p1", "idle")]);
+    await elapse(100);
+    expect(log.statuses).toEqual(["w1:p2:idle (was working)", "w3:p1:idle (was working)"]);
+    expect(herdr.status()!.paneIds).toEqual(["w3:p1", "w1:p2", "w2:p1"]);
+  });
+
   it("forgets what a pane was heard as once it came to the front, and recovers silently when a snapshot fails in a gap", async () => {
     const { herdr, log } = await listening([paneOf("w1:p1", "working"), paneOf("w1:p2", "working")]);
     herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w1:p1" } });
