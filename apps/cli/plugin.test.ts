@@ -1628,6 +1628,38 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     }
   });
 
+  it.each([["with a token", { OVIS_TOKEN: "SENTINEL_TOKEN" }], ["without one", {}]])("tells at once that a sandbox forbids the connection, and never that Ovis is down (%s)", async (_name, token) => {
+    // what Bun's fetch gives in Codex's sandbox and in macOS seatbelt; each request is written down
+    const asked = join(scratch, "asked");
+    const preload = join(scratch, "no-network.ts");
+    writeFileSync(preload, `import { appendFileSync } from "node:fs";
+globalThis.fetch = (async (_url, init) => {
+  appendFileSync(${JSON.stringify(asked)}, (new Headers(init?.headers).get("authorization") ?? "none") + "\\n");
+  throw Object.assign(new TypeError("EPERM: Was there a typo in the url or port?"), { code: "EPERM" });
+}) as typeof fetch;\n`);
+    const env = { PORT: String(quietPort()), ...token };
+    const inSandbox = (command: string, args: string[] = []) => run(command, env, { args, preload });
+    const [list, report, follow, status, json, pair] = await Promise.all([
+      inSandbox("sdk", LIST),
+      inSandbox("sdk", ["call", "tasks.report", "--input", JSON.stringify({ id: crypto.randomUUID(), by: "w1:p1", outcome: "completed", summary: "done" })]),
+      inSandbox("sdk", ["follow", crypto.randomUUID()]),
+      inSandbox("status"), inSandbox("status", ["--json"]), inSandbox("pair"),
+    ]);
+    const at = `http://127.0.0.1:${env.PORT}`;
+    const why = "this shell may not open network connections, as in an agent's sandbox";
+    for (const { out, err, exitCode } of [list, report, follow]) {
+      expect([out, exitCode]).toEqual(["", 1]);
+      expect(err).not.toContain("restarts");
+      expect(JSON.parse(err.slice(err.indexOf("{"))).error).toMatchObject({ kind: "forbidden", code: "network_forbidden", retryable: false, message: `Nothing was sent to Ovis at ${at}: ${why}.` });
+    }
+    expect([status.exitCode, status.out.split("\n")[0]]).toEqual([0, `unknown ${at}: ${why}`]);
+    expect(JSON.parse(json.out)).toMatchObject({ running: null, problem: expect.stringContaining(why) });
+    expect(pair.exitCode).toBe(1);
+    expect(pair.err).toContain(`Ovis was not asked at ${at}: ${why}`);
+    // a host that did not answer as an Ovis is never given the token, here either
+    if ("OVIS_TOKEN" in token) expect(readFileSync(asked, "utf8")).not.toContain("SENTINEL_TOKEN");
+  }, 20_000);
+
   it.each([["with a token", { OVIS_TOKEN: "SENTINEL_TOKEN" }], ["without one", {}]])("keeps a call waiting while its Ovis restarts, and says so in one line on stderr (%s)", async (_name, token) => {
     const port = quietPort();
     const sent: string[] = [];

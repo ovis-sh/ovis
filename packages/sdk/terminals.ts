@@ -10,8 +10,10 @@ import { submitNotTyped } from "../protocol/submit-outcome.ts";
 import type { ClientMessage, PendingMessage, ServerFeature, ServerMessage } from "../protocol/socket-frames.ts";
 import { OvisChannel } from "./channel.ts";
 import { OvisError, assertKnownKeys, toOvisError } from "./errors.ts";
+import { connectionBarred } from "./no-network.ts";
 import {
   assertValidMachineId,
+  networkForbidden,
   type OvisTransport,
   readSnapshot,
   requestJson,
@@ -253,7 +255,12 @@ function submitOverWebSocket(
     channel.subscribe({
       frame: handleMessage,
       closed: () => lost("socket_closed"),
-      error: () => lost("socket_error"),
+      error: (cause) => {
+        if (phase !== "features") lost("socket_error");
+        else if (cause instanceof OvisError) fail(cause);
+        else if (connectionBarred(cause)) fail(networkForbidden(transport.baseUrl, cause));
+        else lost("socket_error");
+      },
     });
   });
 }

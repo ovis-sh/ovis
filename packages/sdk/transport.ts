@@ -4,6 +4,7 @@ import { SDK_CLIENT_HEADER } from "../protocol/delegation.ts";
 import type { SessionSnapshot } from "../protocol/protocol.ts";
 import { SDK_CALLS, type SdkCall, type SdkCallName } from "./calls.ts";
 import { OvisError, assertKnownKeys, fromHttpError, toOvisError } from "./errors.ts";
+import { connectionBarred, failedWith, NO_NETWORK, NO_NETWORK_HINT } from "./no-network.ts";
 import { RESTART_WAIT_MS, RestartWait, type GaveUp, type Tried } from "./restart.ts";
 
 /** Bivariant event handler compatible with DOM WebSocket, Bun WebSocket, and custom test fakes. */
@@ -367,14 +368,14 @@ function fromOvis(body: unknown): boolean {
   return typeof error?.code === "string";
 }
 
-/** The address refused the connection, so nothing took the request. Bun and Node name it on the error or on its cause. */
-function refusedConnection(error: unknown): boolean {
-  for (let at = error, depth = 0; typeof at === "object" && at !== null && depth < 4; at = (at as { cause?: unknown }).cause, depth++) {
-    const { code } = at as { code?: unknown };
-    if (code === "ECONNREFUSED" || code === "ConnectionRefused") return true;
-  }
-  return false;
-}
+const REFUSED: ReadonlySet<unknown> = new Set(["ECONNREFUSED", "ConnectionRefused"]);
+/** The address refused the connection, so nothing took the request. */
+const refusedConnection = (error: unknown): boolean => failedWith(error, REFUSED);
+
+/** The error of a call whose shell may not open connections (no-network.ts). `forbidden`: no wait and no retry changes it. */
+export const networkForbidden = (url: string | undefined, cause?: unknown): OvisError => new OvisError({
+  kind: "forbidden", code: "network_forbidden", message: `Nothing was sent to Ovis at ${url ?? "its address"}: ${NO_NETWORK}.`, hint: NO_NETWORK_HINT, cause,
+});
 
 /** The command's own transport found no Ovis at the address, and sent it nothing (apps/cli/sdk-cmd.ts). Another program there is no Ovis that restarts. */
 const awayAtAddress = (error: unknown): boolean =>
@@ -439,6 +440,7 @@ export async function transportRead<T>(
         throw cause;
       }
       if (signal?.aborted) throw aborted(cause);
+      if (connectionBarred(cause)) throw networkForbidden(transport.baseUrl, cause);
       return {
         lost: {
           error: new OvisError({
