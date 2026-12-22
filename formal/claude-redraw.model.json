@@ -3,24 +3,6 @@
   "slow": true,
   "mutants": [
     {
-      "name": "a-wait-is-not-counted",
-      "before": "      this.left[of] -= this.now() - since;\n",
-      "after": "      if (look !== \"ready\") this.left[of] -= this.now() - since;\n",
-      "breaks": "noWaitIsTooLong"
-    },
-    {
-      "name": "a-paste-that-is-not-drawn-has-one-second-too",
-      "before": "this.atEnter && this.words === null ? \"paste\" : \"redraw\"",
-      "after": "(\"redraw\" as \"redraw\" | \"paste\")",
-      "breaks": "aSlowClaudeIsWaitedFor"
-    },
-    {
-      "name": "waits-for-every-redraw-as-long-as-for-the-paste",
-      "before": "this.atEnter && this.words === null ?",
-      "after": "this.atEnter ?",
-      "breaks": "noWaitIsTooLong"
-    },
-    {
       "name": "forgets-the-words-another-paste-replaced",
       "before": "this.words = this.words === null || this.words === words ? words : false;",
       "after": "this.words = words;",
@@ -79,12 +61,6 @@
       "before": "  if (passed) return \"ready\";",
       "after": "  if (passed || rewritten) return \"ready\";",
       "breaks": "noForbiddenWrite"
-    },
-    {
-      "name": "gives-up-on-a-record-written-again",
-      "before": "look === \"redrawing\" || rewritten ?",
-      "after": "look === \"redrawing\" ?",
-      "breaks": "aSlowClaudeIsWaitedFor"
     }
   ]
 }
