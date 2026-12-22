@@ -1,3 +1,5 @@
+import type { ProcessInfo } from "../herdr/client.ts";
+
 /**
  * What the agent's input box shows: our text alone, our text with something typed after it, neither (an empty box
  * included), or a screen that could not be read.
@@ -11,7 +13,9 @@ export type BoxLook = "ours" | "more" | "other" | "unread";
  * in the box, and the next one joins it. No pause fits every length, so the Enter waits for the box.
  */
 const KEYS_ON: ReadonlyMap<string, NodeJS.Platform> = new Map([["codex", "win32"]]);
-export const takesKeys = (agent: string | null): boolean => agent !== null && KEYS_ON.get(agent) === process.platform;
+/** `processes`: the pane's. One on another PC goes as before: this PC's system says nothing about that one. */
+export const takesKeys = (agent: string | null, processes: ProcessInfo | undefined): boolean =>
+  agent !== null && KEYS_ON.get(agent) === process.platform && !processes?.other_machine;
 
 /** How long the box may take to show our text: three times what was measured for a character, and a start. */
 const SHOW_START_MS = 5_000;

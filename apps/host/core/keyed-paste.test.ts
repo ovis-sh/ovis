@@ -131,7 +131,7 @@ describe("the waits around its Enter", () => {
 describe("a message to Codex on Windows", () => {
   const LONG = "one message of some length ".repeat(8).trim();
   /** `speed`: how much faster the clock of the waits runs, for the ones that go to their end. */
-  function setup({ platform = "win32", status = "idle", keyMs = 1, speed = 1, submitDelayMs = 120 }: { platform?: NodeJS.Platform; status?: "idle" | "working"; keyMs?: number; speed?: number; submitDelayMs?: number } = {}) {
+  function setup({ platform = "win32", status = "idle", keyMs = 1, speed = 1, submitDelayMs = 120, otherPc = false }: { platform?: NodeJS.Platform; status?: "idle" | "working"; keyMs?: number; speed?: number; submitDelayMs?: number; otherPc?: boolean } = {}) {
     const real = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { configurable: true, value: platform });
     const clock = performance.now.bind(performance), start = clock();
@@ -140,7 +140,7 @@ describe("a message to Codex on Windows", () => {
     const reads = { limited: 0, fail: false }, typed = Promise.withResolvers<void>();
     const hooks: { read?: () => void } = {};
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
-    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }], ...(otherPc ? { other_machine: true } : {}) }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
     spyOn(herdr, "paneRead").mockImplementation(async (options) => {
       if (options.timeoutMs !== undefined) {
         reads.limited++;
@@ -244,6 +244,14 @@ describe("a message to Codex on Windows", () => {
     expect(rig.reads.limited).toBe(0);
   });
 
+  it.each(["immediate", "queue"] as const)("on another PC goes the way it always did: this PC's system says nothing about that one (%s)", async (delivery) => {
+    using rig = setup({ otherPc: true, submitDelayMs: 0 });
+    expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true });
+    expect(rig.prompted).toEqual(delivery === "immediate" ? [LONG] : []);
+    expect(rig.codex.keys).toEqual(delivery === "immediate" ? [] : ["Enter"]);
+    expect(rig.reads.limited).toBe(0);
+  });
+
   it("sent at once, still goes when its page shows another pane meanwhile; a queued one gets no Enter then", async () => {
     using rig = setup();
     rig.hooks.read = () => { if (rig.codex.text === LONG) rig.leavePane(); };
@@ -280,21 +288,33 @@ describe("a message to Codex on Windows", () => {
     expect(rig.codex.keys).toEqual(["Enter"]);
   });
 
-  it("whose connection closed before it failed is not typed a second time while its text is there", async () => {
+  // what is left in the box can still go: by somebody's Enter, or by ours when Codex takes it late
+  it.each([
+    ["the person presses Enter while we wait", "immediate", "during the wait"],
+    ["Codex takes our Enter only after the answer", "immediate", "after the answer"],
+    ["the page never got the answer, and the person pressed Enter as it says", "immediate", "without the page"],
+    ["it was queued", "queue", "after the answer"],
+  ] as const)("goes once, however often it is sent again with the same key, when %s", async (_, delivery, when) => {
     using rig = setup({ speed: 8 });
-    rig.codex.typed = " and a word somebody typed in Codex itself";
     const browser = ["device", crypto.randomUUID()] as const, command_key = crypto.randomUUID();
-    const first = rig.connect(...browser);
-    const running = rig.send(LONG, "immediate", { page: first, id: 1, command_key });
-    await rig.pasted;
-    rig.disconnect(first);
+    let page = rig.connect(...browser), pressed = false;
+    const enter = () => { pressed = true; rig.codex.swallows = false; rig.codex.key("Enter", Infinity); };
+    rig.codex.swallows = when !== "during the wait";
+    if (when === "during the wait") rig.hooks.read = () => { if (!pressed && rig.codex.screen().includes(LONG)) enter(); };
+    const running = rig.send(LONG, delivery, { page, id: 1, command_key });
+    if (when === "without the page") {
+      await rig.pasted;
+      rig.disconnect(page);
+      page = rig.connect(...browser);
+    }
     expect(await running).toMatchObject({ ok: false, code: "pasted_not_sent" });
-    expect(await rig.send(LONG, "immediate", { page: rig.connect(...browser), id: 2, command_key })).toMatchObject({ ok: false, code: "input_draft" });
-    expect(rig.codex.text).toBe(LONG);
-    expect(rig.codex.keys).toEqual([]);
+    if (!pressed) enter();
+    for (const id of [2, 3]) expect(await rig.send(LONG, delivery, { page, id, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
+    expect(rig.codex.sent).toEqual([LONG]);
+    expect(rig.codex.text).toBe("");
   });
 
-  it("that Codex still took in when the wait ended gets the same answer again, as its box looks empty until then", async () => {
+  it("that Codex still took in when the wait ended is not typed a second time, though its box looks empty until then", async () => {
     using rig = setup({ speed: 60, keyMs: 4 });
     const page = rig.connect("device", crypto.randomUUID()), command_key = crypto.randomUUID();
     for (const id of [1, 2]) expect(await rig.send(LONG, "immediate", { page, id, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
@@ -303,14 +323,13 @@ describe("a message to Codex on Windows", () => {
     expect(rig.codex.keys).toEqual([]);
   });
 
-  /** Send pressed again on the same draft: the page keeps the key of its request */
-  describe("sent again with the same key after it was left in the box", () => {
+  describe("sent again as a new request after it was left in the box", () => {
     const leftThere = async (rig: ReturnType<typeof setup>, text: string) => {
-      const page = rig.connect("device", crypto.randomUUID()), command_key = crypto.randomUUID();
+      const page = rig.connect("device", crypto.randomUUID()), again = (id: number) => rig.send(text, "immediate", { page, id, command_key: crypto.randomUUID() });
       rig.codex.swallows = true;
-      expect(await rig.send(text, "immediate", { page, id: 1, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
+      expect(await again(1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
       rig.codex.swallows = false;
-      return (id: number) => rig.send(text, "immediate", { page, id, command_key });
+      return again;
     };
 
     it.each([
@@ -327,7 +346,6 @@ describe("a message to Codex on Windows", () => {
       expect(rig.codex.keys).toEqual(["Enter"]);
       rig.codex.text = "";
       expect(await again(4)).toMatchObject({ ok: true });
-      expect(await again(5)).toMatchObject({ ok: true, replayed: true });
       expect(rig.codex.sent).toEqual([text]);
     });
   });
