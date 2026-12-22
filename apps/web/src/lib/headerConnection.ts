@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Translate } from "./i18n.ts";
-import { getTransport, type Transport } from "./transport.ts";
+import { getTransport, type Transport, type Unreached } from "./transport.ts";
 
 /** `failed`: reconnecting has gone on RECONNECT_FAILED_AFTER_MS; the line then says why, once (connectionWord) */
 export type HeaderConnection = "reconnecting" | "failed" | "connected" | null;
@@ -46,20 +46,22 @@ export function headerConnection(facts: ConnectionFacts, track: ConnectionTrack)
 
 /**
  * The header's one line for a connection. A failed reconnect says what the relay found: nobody there for the PC
- * (its Ovis is not running) or no relay at all.
+ * (its Ovis is not running) or no relay at all. A window that lost its place at the PC reconnects only at a press, so its
+ * line says so from the start.
  */
 export function connectionWord(connection: Exclude<HeaderConnection, null>, t: Translate): string {
   if (connection === "connected") return t("Connected");
+  if (getTransport().unreached === "places") return t("Open in too many windows");
   if (connection === "reconnecting") return t("Reconnecting…");
   return getTransport().unreached === "pc" ? t("Turn on Ovis on the PC") : t("Can't reach the PC");
 }
 
 const noChange = (): (() => void) => () => {};
 const subscribeTransport = (listener: () => void): (() => void) => getTransport().onRouteChange?.(listener) ?? noChange();
-const unreachedNow = (): "pc" | "relay" | undefined => getTransport().unreached;
+const unreachedNow = (): Unreached | undefined => getTransport().unreached;
 
 /** What the relay transport's last failed connect found (Transport.unreached), drawn again as it changes. */
-export function useUnreached(): "pc" | "relay" | undefined {
+export function useUnreached(): Unreached | undefined {
   return useSyncExternalStore(subscribeTransport, unreachedNow, unreachedNow);
 }
 

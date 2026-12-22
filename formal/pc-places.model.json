@@ -1,0 +1,29 @@
+{
+  "target": "apps/web/src/lib/relay/pcPlace.ts",
+  "mutants": [
+    {
+      "name": "a-window-always-comes-back",
+      "before": "now - this.cameBackAt >= COME_BACK_MS",
+      "after": "now - this.cameBackAt >= 0",
+      "breaks": "aRoundEnds"
+    },
+    {
+      "name": "a-background-window-comes-back",
+      "before": "if (!hidden && now",
+      "after": "if (now",
+      "breaks": "theBackgroundPushesNobodyOut"
+    },
+    {
+      "name": "a-window-on-screen-gives-up-at-once",
+      "before": "      this.cameBackAt = now;\n      return true;\n",
+      "after": "",
+      "breaks": "onScreenComesFirst"
+    },
+    {
+      "name": "a-window-on-screen-waits-to-be-shown",
+      "before": "this.until = hidden ? \"shown\" : \"press\";",
+      "after": "this.until = \"shown\";",
+      "breaks": "whoIsLeftOutSaysSo"
+    }
+  ]
+}
