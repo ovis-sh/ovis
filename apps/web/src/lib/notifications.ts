@@ -146,15 +146,29 @@ export function alertIsOver(kind: AlertKind | undefined, status: AgentStatus | u
   return kind !== undefined && status !== "blocked";
 }
 
-/** Closes each pane's alert up on this device that `over` says is over, asked once the worker has listed them. */
+/**
+ * Closes each pane's alert up on this device that `over` says is over, asked once the worker has listed them. As in
+ * dismissPaneNotifications, the worker's are listed again: an old handle can close the alert that took its tag meanwhile.
+ */
 export async function closeAlerts(over: (alert: { machineId: string; paneId: string; kind: AlertKind | undefined }) => boolean): Promise<void> {
-  const closeIfOver = (alert: Notification): void => {
+  const isOver = (alert: Notification): boolean => {
     const data = alert.data as { pane_id?: string | null; machine_id?: string; kind?: AlertKind } | null;
-    if (data?.pane_id && over({ machineId: data.machine_id ?? "local", paneId: data.pane_id, kind: data.kind })) alert.close();
+    return data?.pane_id ? over({ machineId: data.machine_id ?? "local", paneId: data.pane_id, kind: data.kind }) : false;
   };
-  for (const alert of [...openPageNotifications.keys()]) closeIfOver(alert);
+  for (const alert of openPageNotifications.keys()) {
+    if (!isOver(alert)) continue;
+    openPageNotifications.delete(alert);
+    alert.close();
+  }
   try {
-    for (const alert of await (await alertWorker())?.getNotifications?.() ?? []) closeIfOver(alert);
+    const registration = await alertWorker();
+    if (!registration?.getNotifications) return;
+    const ended = new Set((await registration.getNotifications()).filter(isOver).map(alertIdOf));
+    ended.delete(undefined);
+    if (ended.size === 0) return;
+    for (const alert of await registration.getNotifications()) {
+      if (ended.has(alertIdOf(alert)) && isOver(alert)) alert.close();
+    }
   } catch {
     // If listing is unavailable, leave the worker's alerts alone.
   }
@@ -195,13 +209,12 @@ async function show(paneId: string | null, title: string, notice: { body: string
       }
       return;
     }
-    if (desktop) {
-      delete options.tag;
-      for (const [alert, shownAs] of openPageNotifications) {
-        if (shownAs !== tag) continue;
-        openPageNotifications.delete(alert);
-        alert.close();
-      }
+    if (desktop) delete options.tag;
+    for (const [alert, shownAs] of openPageNotifications) {
+      if (shownAs !== tag) continue;
+      openPageNotifications.delete(alert);
+      // elsewhere the tag takes its place, and the old handle could close the new alert
+      if (desktop) alert.close();
     }
     const notification = new globalThis.Notification(title, options);
     openPageNotifications.set(notification, tag);

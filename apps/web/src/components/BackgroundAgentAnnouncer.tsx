@@ -11,7 +11,7 @@ import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { usePageVisible } from "../lib/visibility.ts";
 import { alertPaneTitle } from "./SidebarParts.tsx";
 
-type PaneState = { readonly status: AgentStatus | undefined; readonly epoch: string | undefined; readonly lastDone: number };
+type PaneState = { readonly status: AgentStatus | undefined; readonly epoch: string | undefined; readonly lastDone: number; readonly unnamed: boolean };
 
 /**
  * What a screen reader hears of the panes not open. It keeps to the choices an alert does, but not to the switch: with
@@ -42,11 +42,13 @@ export function BackgroundAgentAnnouncer({ machines, openMachineId, openPaneId, 
         const before = previous.current.get(key);
         const samePane = before !== undefined && before.epoch === epoch;
         const lastDone = samePane ? before.lastDone : 0;
-        next.set(key, { status, epoch, lastDone: Math.max(lastDone, finish) });
+        // not chosen as a question, and no roster named it yet: it may turn out to be a permission
+        const unnamed = status === "blocked" && !pane.agent_kind && !alertsAllow(alertsRef.current, status);
+        next.set(key, { status, epoch, lastDone: Math.max(lastDone, finish), unnamed });
         if (!visible || (machine.id === openMachineId && pane.pane_id === openPaneId) || (status !== "blocked" && status !== "done")) continue;
         if (!samePane || (finish > 0 && finish <= lastDone)) continue;
         const newFinish = finish > lastDone && lastDone > 0;
-        if (before.status === status && !newFinish) continue;
+        if (before.status === status && !newFinish && !(before.unnamed && pane.agent_kind)) continue;
         if (paneAlertsMuted(currentPaneMutes(), machine.id, pane.pane_id) || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name) || !alertsAllow(alertsRef.current, status, pane.agent_kind)) continue;
         const workspace = workspaces.find((row) => row.workspace_id === pane.workspace_id)?.label || pane.workspace_id;
         // Name the pane as its alert does, so two agents of one kind in a workspace stay apart.

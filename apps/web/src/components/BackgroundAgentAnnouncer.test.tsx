@@ -16,18 +16,24 @@ afterEach(async () => {
   await page.close();
 });
 
-const roster = (status: string): Machine[] => [{
+const roster = (status: string, agent_kind?: string): Machine[] => [{
   id: "local", name: "Desk", state: "connected",
-  snapshot: { workspaces: [{ workspace_id: "w1", label: "api" }], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "claude", agent_status: status, terminal_title: "build" }] },
+  snapshot: { workspaces: [{ workspace_id: "w1", label: "api" }], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "claude", agent_status: status, terminal_title: "build", ...(agent_kind ? { agent_kind } : {}) }] },
 } as unknown as Machine];
 
-async function heard(status: string, prefs: AlertPrefs): Promise<string | null> {
+/** what the line says after each roster */
+async function said(prefs: AlertPrefs, ...rosters: Machine[][]): Promise<(string | null)[]> {
   const alertsRef = { current: prefs };
-  for (const now of ["working", status]) await page.render(<SettingsProvider>
-    <BackgroundAgentAnnouncer machines={roster(now)} openMachineId="local" openPaneId={null} alertsRef={alertsRef} />
-  </SettingsProvider>);
-  return page.one(".agent-announcement").textContent;
+  const lines: (string | null)[] = [];
+  for (const machines of rosters) {
+    await page.render(<SettingsProvider>
+      <BackgroundAgentAnnouncer machines={machines} openMachineId="local" openPaneId={null} alertsRef={alertsRef} />
+    </SettingsProvider>);
+    lines.push(page.one(".agent-announcement").textContent);
+  }
+  return lines;
 }
+const heard = async (status: string, prefs: AlertPrefs) => (await said(prefs, roster("working"), roster(status))).at(-1);
 
 it("says that a pane asks or finished", async () => {
   expect(await heard("blocked", DEFAULT_ALERTS)).toBe("build needs input in api");
@@ -40,4 +46,11 @@ it("says nothing of a muted pane, a PC turned off or a kind not chosen", async (
   expect(await heard("blocked", { ...DEFAULT_ALERTS, pcs_off: ["Desk"] })).toBe("");
   setPaneMutes(["w1:p1"]);
   expect(await heard("blocked", DEFAULT_ALERTS)).toBe("");
+});
+
+it("says a permission once the roster names it, where only permissions are chosen", async () => {
+  const prefs = { ...DEFAULT_ALERTS, input: false, permission: true };
+  // a status frame says that a pane asks, the roster after it what for
+  expect(await said(prefs, roster("working"), roster("blocked"), roster("blocked", "question"))).toEqual(["", "", ""]);
+  expect(await said(prefs, roster("working"), roster("blocked"), roster("blocked"), roster("blocked", "permission"))).toEqual(["", "", "", "build needs input in api"]);
 });
