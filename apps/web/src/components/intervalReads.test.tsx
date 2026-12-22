@@ -6,6 +6,7 @@ import { host } from "../lib/host.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { useMachinePullRequests } from "../lib/useSidebarPullRequests.ts";
+import { BackgroundTasks } from "./BackgroundTasks.tsx";
 import { ListReason } from "./ListReason.tsx";
 import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 
@@ -163,5 +164,81 @@ describe("the terminal runtime in Settings", () => {
     expect(shown()).toBe("herdr-core");
     await answer(0, health("herdr"));
     expect(shown()).toBe("herdr-core");
+  });
+});
+
+describe("the open list of plan and background tasks", () => {
+  const EVERY = 3_000;
+  let tasks: PromiseWithResolvers<unknown>[];
+  const noTasks = { tasks: [], runs: [], moreRunning: 0, serverTime: null };
+  const step = (label: string) => ({ steps: [{ id: "1", label, active: null, status: "pending", blocked_by: [] }], serverTime: null });
+  const list = (paneId: string) => <BackgroundTasks paneId={paneId} count={1} omo={false} agentStatus="working" plan={{ done: 0, total: 1, current: null }} />;
+  const menu = () => document.querySelector(".bg-tasks-menu")?.textContent ?? "";
+  const tell = (index: number, value: unknown) => act(async () => { tasks[index]!.resolve(value); });
+
+  beforeEach(async () => {
+    page.setGlobals({
+      MutationObserver: page.window.MutationObserver,
+      ResizeObserver: page.window.ResizeObserver,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    });
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, writable: true, value: globalThis.matchMedia });
+    tasks = [];
+    spyOn(api, "fetchPanePlan").mockImplementation(ask);
+    spyOn(api, "fetchPaneOmoActivity").mockImplementation(() => {
+      const read = Promise.withResolvers<unknown>();
+      tasks.push(read);
+      return read.promise as Promise<never>;
+    });
+    await show(list("p1"));
+    await act(async () => { page.one<HTMLButtonElement>(".bg-tasks-toggle").click(); });
+    for (let i = 0; i < 6 && menu() === ""; i += 1) await act(async () => { await Promise.resolve(); });
+  });
+
+  it("is read as it opens, and again a pause after each answer", async () => {
+    expect([asked.length, tasks.length]).toEqual([1, 1]);
+    expect(menu()).toContain("Reading the plan…");
+    expect(menu()).toContain("Loading…");
+    await pass(EVERY * 3);
+    expect([asked.length, tasks.length]).toEqual([1, 1]);
+    await answer(0, step("write it"));
+    await tell(0, noTasks);
+    expect(menu()).toContain("write it");
+    expect(menu()).toContain("No background tasks to show yet");
+    await pass(EVERY);
+    expect([asked.length, tasks.length]).toEqual([2, 2]);
+  });
+
+  it("keeps the tasks and says so when a read fails, and asks again", async () => {
+    await tell(0, noTasks);
+    await pass(EVERY);
+    await act(async () => { tasks[1]!.reject(new Error("down")); asked[0]!.reject(new Error("down")); });
+    expect(menu()).toContain("Couldn't refresh: this is the list as it last read");
+    expect(menu()).toContain("Couldn't read the plan. Trying again…");
+    await pass(EVERY);
+    expect([asked.length, tasks.length]).toEqual([2, 3]);
+    await answer(1, step("write it"));
+    await tell(2, noTasks);
+    expect(menu()).not.toContain("Couldn't");
+  });
+
+  it("is not read while the page is hidden, and once as it shows again, with what it showed still there", async () => {
+    await answer(0, step("write it"));
+    await tell(0, noTasks);
+    await turn("hidden");
+    await pass(EVERY * 3);
+    expect([asked.length, tasks.length]).toEqual([1, 1]);
+    await turn("visible");
+    expect([asked.length, tasks.length]).toEqual([2, 2]);
+    expect(menu()).toContain("write it");
+  });
+
+  it("takes no answer about the pane it was on before", async () => {
+    await show(list("p2"));
+    expect([asked.length, tasks.length]).toEqual([2, 2]);
+    await answer(0, step("the old pane's"));
+    expect(menu()).toContain("Reading the plan…");
+    await answer(1, step("the new pane's"));
+    expect(menu()).toContain("the new pane's");
   });
 });
