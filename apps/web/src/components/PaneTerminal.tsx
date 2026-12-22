@@ -5,10 +5,6 @@ import type { GhosttyFit, GhosttyTerminal } from "../lib/ghostty/terminal.ts";
 import "./PaneTerminal.css";
 
 import { HerdrSocket } from "../lib/ws.ts";
-import { paneLifetimes } from "../lib/paneLifetime.ts";
-
-/** only text moved to recovery since this page loaded is told of in its pane: an older move may belong to a pane ID a new herdr reused */
-const PAGE_LOADED_AT = Date.now();
 import { MachineSession, type MachineMessage } from "../lib/machineSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ViewportIntentGate } from "../lib/viewportIntent.ts";
@@ -907,12 +903,9 @@ export function PaneTerminal({
     () => answerLeftFor(answerLeftOwner),
   );
   const answerLeft = answerLeftOwner !== null && answerLeftAt !== null ? { owner: answerLeftOwner, at: answerLeftAt } : null;
-  const unsentList = useSyncExternalStore(paneLifetimes.subscribe, paneLifetimes.unsent);
-  const movedHere = paneId === null ? [] : unsentList.filter((item) => item.machine_id === machineId && item.pane_id === paneId && item.kind === "message" && item.at >= PAGE_LOADED_AT);
-  const unsentMoved = movedHere.length === 0 ? null : Math.max(...movedHere.map((item) => item.at));
   const noticesDocked = presented && paneId !== null && chatView && !secretActive && !observing && !ended;
   const canTakeOver = socketRef.current?.canTakeOver() === true;
-  const noticeItems = paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere: openHere, held, outputError, ended, connected, draft: readOnly ? EMPTY_DRAFT : draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy: activePendingCopy, stillOpen, showStillOpen, answerLeft, unsentMoved, t });
+  const noticeItems = paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere: openHere, held, outputError, ended, connected, draft: readOnly ? EMPTY_DRAFT : draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy: activePendingCopy, stillOpen, showStillOpen, answerLeft, t });
   const settledNotices = settleDismissed(dismissedNotices, noticeItems);
   if (settledNotices !== dismissedNotices) setDismissedNotices(settledNotices);
   const shownNotices = noticesDocked ? arrangeNotices(noticeItems, settledNotices) : [];

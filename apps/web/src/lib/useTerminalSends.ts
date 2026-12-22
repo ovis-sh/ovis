@@ -8,7 +8,6 @@ import { afterSend, afterSettled, greetingMemory, rememberGreeting } from "./gre
 import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
-import { chatForAgentOnly } from "./paneLens.ts";
 import { beforeCursor, cursorRow, echoed, forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
@@ -99,9 +98,6 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     // Take it back types nothing and sends nothing: none of a send's marks on the chat
     if (withheld === "take_back") return socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, selection, withheld);
     const epoch = session.epoch;
-    // every send of a message passes here (the composer, Send now, a queued row): from a chat only kept up while herdr
-    // reads no agent, the PC refuses it rather than typing it into the shell
-    if (chatForAgentOnly(paneStorageId(machineId, pane))) agentOnly = true;
     // Chat stays open after its agent exits, and only the pane's shell is there to take the words then: such a message asks
     // the PC for an agent, which refuses it and types nothing. A message to a named agent asks only where its sender does:
     // the PC finds no agent behind a wrapper, and types a message for an agent alone without its OpenCode skills

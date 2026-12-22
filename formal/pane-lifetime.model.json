@@ -1,0 +1,29 @@
+{
+  "target": "apps/web/src/lib/paneLifetime.ts",
+  "mutants": [
+    {
+      "name": "a-read-that-names-no-herdr-is-a-replacement",
+      "before": "      if (next === null && typeof before === \"string\") continue;\n",
+      "after": "",
+      "breaks": "aHerdrKeepsItsWords"
+    },
+    {
+      "name": "another-herdr-takes-the-words-over",
+      "before": "if (first || before !== next) {",
+      "after": "if (first || before === null) {",
+      "breaks": "anotherHerdrGetsNone"
+    },
+    {
+      "name": "words-typed-before-a-herdr-was-named-are-dropped",
+      "before": "        this.retireMemory(machine.id, titles);\n        if (typeof before",
+      "after": "        for (const key of [...this.memory.keys()]) this.memory.delete(key);\n        if (typeof before",
+      "breaks": "noWordIsLost"
+    },
+    {
+      "name": "the-words-leave-without-a-word",
+      "before": "    if (!own) for (const id of ids) this.moved.set(id, machineId);\n",
+      "after": "",
+      "breaks": "aMovedWordIsTold"
+    }
+  ]
+}

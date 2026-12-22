@@ -11,10 +11,12 @@ import { serverIdOfPath } from "./shellMode.ts";
  * which herdr it belongs to (`ovis:pane-lifetime:<PC>`, the snapshot's `herdr_lifetime`). When a
  * snapshot names another one, the earlier herdr's text leaves its panes for Recover unsent text
  * (`ovis:unsent:`), never deleted and never sent, and its lenses and leases go. A server restart
- * alone keeps the lifetime, and the state with it. Text stored before any record was (an earlier
- * release) names no herdr: it goes to recovery on the first load, and its lenses stay.
+ * alone keeps the lifetime, and the state with it, and a snapshot that names none (a read of the
+ * identity that failed) is no proof of a replacement: the state stays under the herdr named last.
+ * Text stored before any record was (an earlier release) names no herdr: it goes to recovery on
+ * the first load, and its lenses stay. The PC's panes say when text left for recovery (movedFrom).
  *
- * A PC whose snapshot names no lifetime (an older bridge) keeps its pane state in this page only:
+ * A PC whose snapshots never named a lifetime (an older bridge) keeps its pane state in this page only:
  * it survives reconnects, never reaches storage, and reads none of it. So does a PC whose stored
  * state another tab already gave to a herdr this page has not seen yet. When the app replaces the
  * page (PAGE_LEAVING_EVENT), that state waits in storage for the next page of this address, which
@@ -145,18 +147,18 @@ const defaultTimers: UndoTimers = {
 
 export class PaneLifetimes {
   private readonly generations = new Map<string, string | null>();
-  private readonly proven = new Map<string, string>();
   /** lifetimes this page drew a PC under and then left: a replaced herdr never comes back */
   private readonly outlived = new Map<string, Set<string>>();
   private readonly skipped = new Map<string, { machine: Pick<Machine, "id" | "snapshot">; title?: (pane: HerdrPane) => string }>();
   private readonly titles = new Map<string, Map<string, string>>();
   private readonly memory = new Map<string, string>();
-  private notifyLater = false;
   private pageUnsent: UnsentText[] = [];
   private readonly discarded = new Map<string, { record: UnsentText; timer: unknown }>();
   private undoableList: readonly UnsentText[] = [];
   private readonly retired = new Set<(machineId: string) => void>();
   private readonly listeners = new Set<() => void>();
+  /** the records this page saw leave their panes, by ID, with their PC, until the person has read so or has them back */
+  private readonly moved = new Map<string, string>();
   private unsentCache: { raw: string; list: readonly UnsentText[] } | null = null;
 
   constructor(
@@ -168,19 +170,9 @@ export class PaneLifetimes {
 
   generation(machineId: string): string | null | undefined { return this.generations.get(machineId); }
 
-  /**
-   * The herdr this page keeps the PC's pane state under: the one its snapshot names, or, while one read names none (a server
-   * just restarted, an identity read that failed under load), the last one it named. If another is named next, that state goes
-   * to recovery (observe); if the same one is, nothing was lost meanwhile.
-   */
-  effective(machineId: string): string | undefined {
-    const named = this.generations.get(machineId);
-    return typeof named === "string" ? named : named === null ? this.proven.get(machineId) : undefined;
-  }
-
   /** Whether this page keeps the PC's pane state in storage: its herdr is proven, and the stored state is that herdr's. */
   stored(machineId: string): boolean {
-    const lifetime = this.effective(machineId);
+    const lifetime = this.generations.get(machineId);
     if (typeof lifetime !== "string") return false;
     try { return this.storage().getItem(RECORD_PREFIX + machineId) === lifetime; } catch { return false; }
   }
@@ -222,17 +214,34 @@ export class PaneLifetimes {
       try { gone = this.storage().getItem(key) === null; } catch {}
       if (gone) this.release(key.slice(RETIRED_PREFIX.length));
     }
+    if (key?.startsWith(UNSENT_PREFIX)) {
+      // another tab saw the herdr go first, and this one's box is emptied too. A row of the waiting list is copied
+      // there while it is sent as well, which moves nothing
+      const id = key.slice(UNSENT_PREFIX.length);
+      let left: UnsentText | null = null;
+      try { left = parseUnsent(id, this.storage().getItem(key)); } catch {}
+      if (left === null) this.moved.delete(id);
+      else if (left.kind !== "pending") this.moved.set(id, left.machine_id);
+    }
     if (key === null || key.startsWith(UNSENT_PREFIX)) this.notify();
+  }
+
+  /**
+   * Whether text left the PC's panes for recovery and the person has not read so (components/PaneTerminalBanners.tsx). Of the
+   * PC, not of a pane: another herdr need not give the pane's ID out again.
+   */
+  movedFrom(machineId: string): boolean { return [...this.moved.values()].includes(machineId); }
+  movedRead(machineId: string): void {
+    for (const [id, owner] of this.moved) if (owner === machineId) this.moved.delete(id);
+    this.notify();
   }
 
   /**
    * Only the page
    * that saw the stored herdr go retires the stored state; a page that is behind another tab
    * leaves it alone, and keeps its own state in memory until it catches up. A snapshot that names
-   * no herdr after one was proven keeps that herdr's state where it is, in storage (effective): when the
-   * same herdr is named again nothing was lost, and nothing is moved. Another one named then, or any
-   * herdr after a page that never proved one, sends the stored state and what was typed meanwhile
-   * to recovery.
+   * no herdr after one was named changes nothing: the state, and what is typed meanwhile, stays that
+   * herdr's until another one is named, which sends all of it to recovery.
    */
   observe(machines: readonly Pick<Machine, "id" | "snapshot">[], title?: (pane: HerdrPane) => string): void {
     const changed: string[] = [];
@@ -246,23 +255,14 @@ export class PaneLifetimes {
       }
       this.skipped.delete(machine.id);
       const next = named ?? null;
-      const proven = this.proven.get(machine.id);
       const first = !this.generations.has(machine.id);
       const before = this.generations.get(machine.id);
-      // a read that names no herdr after one was proven, or names that same one again: the pane state stays in storage under it
-      // meanwhile (effective), so there is nothing to retire, and what the page shows is not reset
-      const blip = !first && proven !== undefined && ((typeof before === "string" && next === null) || (before === null && next === proven));
-      if (blip) {
-        this.generations.set(machine.id, next);
-        this.notifyLater = true;
-        if (title) this.titles.set(machine.id, new Map(machine.snapshot.panes.map((pane) => [pane.pane_id, title(pane)])));
-        continue;
-      }
+      if (next === null && typeof before === "string") continue;
       if (first || before !== next) {
         // what the page kept for the panes it drew until now goes to recovery: typed while no read
         // proved their herdr, even the same herdr named again proves nothing about it
         this.retireMemory(machine.id, titles);
-        if (next !== null && proven !== undefined && proven !== next) this.outlived.set(machine.id, new Set([...this.outlived.get(machine.id) ?? [], proven].slice(-RETIRED_KEPT)));
+        if (typeof before === "string") this.outlived.set(machine.id, new Set([...this.outlived.get(machine.id) ?? [], before].slice(-RETIRED_KEPT)));
         this.generations.set(machine.id, next);
         // what the page before this one kept for the PC (carry) was typed while no read proved its herdr,
         // and herdr may have been replaced since: to recovery, as any such text is, never into a pane
@@ -276,11 +276,10 @@ export class PaneLifetimes {
           changed.push(machine.id);
         }
       }
-      if (next !== null) this.proven.set(machine.id, next);
       if (title) this.titles.set(machine.id, new Map(machine.snapshot.panes.map((pane) => [pane.pane_id, title(pane)])));
     }
     for (const machineId of changed) for (const forget of this.retired) forget(machineId);
-    if (changed.length > 0 || this.notifyLater) { this.notifyLater = false; this.notify(); }
+    if (changed.length > 0) this.notify();
   }
 
   private settle(machineId: string, next: string, titles: ReadonlyMap<string, string>): void {
@@ -453,6 +452,8 @@ export class PaneLifetimes {
       this.unsentCache = null;
       ids.push(record.id);
     }
+    // a record of its own is a copy of text still on its way, not text a pane lost
+    if (!own) for (const id of ids) this.moved.set(id, machineId);
     return ids;
   }
 
@@ -549,6 +550,7 @@ export class PaneLifetimes {
     }
     this.pageUnsent = this.pageUnsent.filter((item) => item.id !== id);
     try { this.storage().removeItem(UNSENT_PREFIX + id); } catch {}
+    this.moved.delete(id);
     this.notify();
     return existing;
   }

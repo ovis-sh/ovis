@@ -590,25 +590,49 @@ describe("pane state per herdr lifetime", () => {
     expect(reloaded.unsent()).toHaveLength(1);
   });
 
-  it("keeps the proven herdr's state while one read names no herdr, and when the same herdr is named again nothing is lost or moved to recovery", () => {
+  it("changes nothing on a read that names no herdr after one was named, and nothing when that herdr is named again", () => {
     const storage = new MemoryStorage();
     const lifetimes = page(storage);
     lifetimes.observe([pc("local", "herdr-a")], title);
     lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
-    // a server just restarted, or an identity read that failed under load: the box still holds its text
+    let told = 0;
+    lifetimes.subscribe(() => { told += 1; });
+    lifetimes.onRetire(() => { told += 1; });
+    // an identity read that failed: no proof of another herdr
     lifetimes.observe([pc("local", undefined)], title);
-    expect(lifetimes.generation("local")).toBeNull();
-    expect(lifetimes.effective("local")).toBe("herdr-a");
+    expect(lifetimes.generation("local")).toBe("herdr-a");
     expect(lifetimes.paneStorage.getItem(DRAFT)).toBe("for herdr a's pane");
     lifetimes.paneStorage.setItem("ovis:terminal-line:w1:p1", "typed meanwhile");
-    expect(storage.getItem("ovis:terminal-line:w1:p1")).toBe("typed meanwhile");
     lifetimes.observe([pc("local", "herdr-a")], title);
     expect(lifetimes.paneStorage.getItem(DRAFT)).toBe("for herdr a's pane");
     expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBe("typed meanwhile");
     expect(lifetimes.unsent()).toEqual([]);
+    expect(told).toBe(0);
   });
 
-  it("leaves everything to recovery when another herdr is named after a read that named none", () => {
+  it("says that a PC's text went to recovery until the person has read so or has it back, and says nothing of a message on its way", () => {
+    const storage = new MemoryStorage();
+    const lifetimes = page(storage), other = page(storage);
+    for (const tab of [lifetimes, other]) tab.observe([pc("local", "herdr-a")], title);
+    lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
+    lifetimes.keep("local", "w1:p1", "pending", "being sent", true);
+    for (const key of storage.data.keys()) other.storageChanged(key);
+    for (const tab of [lifetimes, other]) expect(tab.movedFrom("local")).toBe(false);
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    // the tab beside it, whose box empties as well
+    for (const key of storage.data.keys()) other.storageChanged(key);
+    for (const tab of [lifetimes, other]) {
+      expect(tab.movedFrom("local")).toBe(true);
+      expect(tab.movedFrom("office")).toBe(false);
+    }
+    other.movedRead("local");
+    expect(other.movedFrom("local")).toBe(false);
+    expect(lifetimes.movedFrom("local")).toBe(true);
+    lifetimes.discard(lifetimes.unsent().find(({ kind }) => kind === "message")!.id);
+    expect(lifetimes.movedFrom("local")).toBe(false);
+  });
+
+  it("leaves all of a herdr's text to recovery when another one is named after a read that named none, what was typed meanwhile too", () => {
     const storage = new MemoryStorage();
     const lifetimes = page(storage);
     lifetimes.observe([pc("local", "herdr-a")], title);

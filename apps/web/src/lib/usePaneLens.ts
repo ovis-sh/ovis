@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { loadChatView } from "../components/chatViewLoader.ts";
 import { prefetchPaneConversation } from "./api.ts";
-import { holdChatForAgentOnly, PaneLenses } from "./paneLens.ts";
+import { PaneLenses } from "./paneLens.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { clearViewStorageCache, readStoredView, writeStoredView } from "./viewStorageCache.ts";
 import type { PaneView } from "./actions.ts";
@@ -27,7 +27,7 @@ import { tally, usageCounters, type UsageCounters } from "./usageCounters.ts";
  * so a pane ID a new herdr gave out again keeps no lens picked or settled for the last one's pane.
  */
 export function lensOwner(machineId: string, paneId: string): string {
-  const lifetime = paneLifetimes.effective(machineId);
+  const lifetime = paneLifetimes.generation(machineId);
   const pane = paneStorageId(machineId, paneId);
   return typeof lifetime === "string" ? `${lifetime}\u0000${pane}` : pane;
 }
@@ -42,19 +42,6 @@ export function storedView(lenses: PaneLenses, picks: ReadonlyMap<string, PaneVi
   if (stored !== null) return stored;
   const coarse = window.matchMedia?.("(pointer: coarse)").matches === true;
   return keep ? lenses.of(key, hasAgent, coarse, chat) : lenses.peek(key, hasAgent, coarse, chat);
-}
-
-/** How long a chat stays one while herdr reads no agent in its pane (a test sets it) */
-export const AGENT_GONE_GRACE = { ms: 4_000 };
-
-/** Whether two lens keys are the same pane under the same herdr: a lifetime never named before matches, another one never does */
-function sameLensPane(previous: string, next: string): boolean {
-  try {
-    const before = JSON.parse(previous) as unknown[], after = JSON.parse(next) as unknown[];
-    if (!Array.isArray(before) || !Array.isArray(after) || before[0] === null) return false;
-    const lifetimes = before[2] === null || before[2] === after[2];
-    return before[0] === after[0] && before[1] === after[1] && lifetimes && before[6] === after[6];
-  } catch { return false; }
 }
 
 export function usePaneLensState() {
@@ -91,19 +78,8 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     }
     return new PaneLenses(settings.defaultView);
   }, [settings.defaultView]);
-  const lifetime = useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.effective(selectedMachineId));
-  // A pane whose agent reads as gone keeps the chat only for a moment (herdr's detection blips while Codex starts a turn): an
-  // agent that has really exited leaves a shell, where a chat's text would run as a command
-  const agentless = selectedPane !== null && selectedAgent === null;
-  const agentlessPane = agentless ? `${selectedMachineId}\u0000${selectedPaneId}` : null;
-  const [graceOver, setGraceOver] = useState<string | null>(null);
-  useEffect(() => {
-    if (agentlessPane === null) { setGraceOver(null); return; }
-    const timer = setTimeout(() => setGraceOver(agentlessPane), AGENT_GONE_GRACE.ms);
-    return () => clearTimeout(timer);
-  }, [agentlessPane]);
-  const agentGone = agentlessPane !== null && graceOver === agentlessPane;
-  const lensKey = JSON.stringify([selectedPaneId, selectedMachineId, lifetime ?? null, selectedPane !== null, selectedAgent !== null, terminalAttach, settings.defaultView, agentGone]);
+  const lifetime = useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.generation(selectedMachineId));
+  const lensKey = JSON.stringify([selectedPaneId, selectedMachineId, lifetime ?? null, selectedPane !== null, selectedAgent !== null, terminalAttach, settings.defaultView]);
   // a link's or an alert's lens was for the pane it named under the herdr then: a pane ID another
   // herdr gave out again is not that pane, so the lens it named goes with that herdr
   const drawnUnder = useRef({ machineId: selectedMachineId, lifetime });
@@ -114,35 +90,19 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     if (drawnUnder.current.machineId !== selectedMachineId || typeof lifetime === "string") drawnUnder.current = { machineId: selectedMachineId, lifetime };
   }, [replaced, selectedMachineId, lifetime, setNotificationViewTarget]);
   const notificationView = replaced ? null : notificationViewForPane(notificationViewTarget, selectedMachineId, selectedPaneId);
-  const chatPane = useRef<string | null>(null);
-  const keyChanged = lens.key !== lensKey;
   let view = lens.view;
-  if (keyChanged) {
-    if (selectedPaneId !== null) {
-      view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach, collieAt(selectedMachineId, selectedPaneId));
-      // A chat stays a chat while the same pane's agent or roster entry blips (herdr's detection while Codex starts a turn, a
-      // refreshed snapshot, a herdr that named no lifetime for one read): only another pane, another herdr or the user's pick moves it
-      if (view === "terminal" && lens.view === "chat" && !agentGone && chatPane.current !== null && sameLensPane(chatPane.current, lensKey)) view = "chat";
-    }
+  if (lens.key !== lensKey) {
+    if (selectedPaneId !== null) view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach, collieAt(selectedMachineId, selectedPaneId));
+    setLens({ key: lensKey, view });
+    if (terminalPeek !== null) setTerminalPeek(null);
   }
-  let shown = view;
-  if (notificationView !== null && !(notificationView === "chat" && selectedPane !== null && selectedAgent === null)) shown = notificationView;
-  // A lens a link or an alert named is the pane's lens for this page from then on: the target ends on a roster refresh, a
-  // follow of herdr's focus or a click on the same pane, and that must not turn the chat the user is typing in into the terminal
-  if (keyChanged || (shown !== lens.view && selectedPaneId !== null)) {
-    setLens({ key: lensKey, view: shown });
-    if (keyChanged && terminalPeek !== null) setTerminalPeek(null);
+  // the link or the alert whose view this pane has been drawn in: its chat stays while the pane reads no agent (one read
+  // can miss it, as while Codex starts a turn), as a chat picked by hand does (#755). A link to a shell opens its terminal
+  const followed = useRef<NotificationTarget | null>(null);
+  if (notificationView !== null && (notificationView !== "chat" || selectedPane === null || selectedAgent !== null || followed.current === notificationViewTarget)) {
+    view = notificationView;
+    if (selectedPane !== null) followed.current = notificationViewTarget;
   }
-  view = shown;
-  // A chat this pane would not open on its own with no agent is up only because it was kept, and a send from it may
-  // reach the shell the agent left: it goes to an agent alone (useTerminalSends.ts). A chat the user picked, or the
-  // pane's own default, sends as it always did
-  const agentOnlyPane = agentless && selectedPaneId !== null && view === "chat"
-    && storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, false, terminalAttach, collieAt(selectedMachineId, selectedPaneId), false) === "terminal"
-    ? paneStorageId(selectedMachineId, selectedPaneId) : null;
-  useLayoutEffect(() => agentOnlyPane === null ? undefined : holdChatForAgentOnly(agentOnlyPane), [agentOnlyPane]);
-  // the key of the last render that drew this pane as a chat with the pane in the roster
-  if (selectedPane !== null && selectedPaneId !== null) chatPane.current = shown === "chat" ? lensKey : null;
   const pressDepsRef = useRef({ lenses, viewPicks, attachOn, collieAt });
   pressDepsRef.current = { lenses, viewPicks, attachOn, collieAt };
   const pressPane = useCallback((machineId: string, paneId: string): void => {

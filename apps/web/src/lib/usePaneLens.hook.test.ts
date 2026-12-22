@@ -5,9 +5,7 @@ import * as api from "./api.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { chatForAgentOnly } from "./paneLens.ts";
-import { paneStorageId } from "../../../../packages/protocol/machines.ts";
-import { AGENT_GONE_GRACE, usePaneLens, usePaneLensState } from "./usePaneLens.ts";
+import { usePaneLens, usePaneLensState } from "./usePaneLens.ts";
 import type { PaneView } from "./actions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import type { TerminalPeek } from "./terminalPeek.ts";
@@ -173,104 +171,78 @@ describe("usePaneLens pressPane stability", () => {
   });
 });
 
-describe("usePaneLens keeps a chat the user is in", () => {
+describe("a chat that nobody left", () => {
   let page: Page;
   beforeEach(() => { page = openPage(); });
   afterEach(async () => { await page.close(); });
 
-  const pane = (id: string, agent: string | null): HerdrPane => ({ pane_id: id, terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", focused: true, revision: 1, ...(agent ? { agent } : {}) } as HerdrPane);
+  const roster = (id: string, lifetime?: string) => [{ id, snapshot: { ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), panes: [] } }] as unknown as Parameters<typeof paneLifetimes.observe>[0];
 
-  function harness(settings: Settings) {
-    const seen: { view: PaneView } = { view: "terminal" };
-    let target: NotificationTarget | null = null;
-    function Probe({ paneId, agent, present = true, tick }: { paneId: string; agent: string | null; present?: boolean; tick: number }) {
-      void tick;
+  /** One pane on a device that opens panes in the terminal; `link`: a link or an alert named the pane's chat */
+  function opened(machineId: string, link: boolean) {
+    let view: PaneView = "terminal", target: NotificationTarget | null = link ? { machine_id: machineId, pane_id: "w1:p1", view: "chat" } : null;
+    const setTarget = (next: NotificationTarget | null | ((now: NotificationTarget | null) => NotificationTarget | null)): void => { target = typeof next === "function" ? next(target) : next; };
+    function Probe({ paneId, agent }: { paneId: string; agent: "codex" | null; tick: number }) {
       const { lens, setLens, viewPicks } = usePaneLensState();
-      const { view } = usePaneLens({
-        settings, selectedPaneId: paneId, selectedMachineId: "local", selectedPane: present ? pane(paneId, agent) : null, selectedAgent: present ? (agent as HerdrPane["agent"]) : null,
-        terminalAttach: true, attachOn: () => true, notificationViewTarget: target, setNotificationViewTarget: (next) => { target = typeof next === "function" ? next(target) : next; },
+      view = usePaneLens({
+        settings: { ...DEFAULT_SETTINGS, defaultView: "terminal" }, selectedPaneId: paneId, selectedMachineId: machineId,
+        selectedPane: { pane_id: paneId, terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", focused: true, revision: 1, ...(agent ? { agent } : {}) } as HerdrPane, selectedAgent: agent,
+        terminalAttach: true, attachOn: () => true, collieAt: () => false, notificationViewTarget: target, setNotificationViewTarget: setTarget,
         lens, setLens, viewPicks, terminalPeek: null, setTerminalPeek: noop,
-      });
-      seen.view = view;
+      }).view;
       return null;
     }
-    return { seen, Probe, link: (next: NotificationTarget | null) => { target = next; } };
+    let tick = 0;
+    return {
+      shows: async (agent: "codex" | null, paneId = "w1:p1"): Promise<PaneView> => { await page.render(createElement(Probe, { paneId, agent, tick: ++tick })); return view; },
+      now: (): PaneView => view,
+      link: (paneId: string) => { target = { machine_id: machineId, pane_id: paneId, view: "chat" }; },
+      end: () => { target = null; },
+    };
   }
 
-  it("keeps the chat a link named when its target ends, and when the pane's agent blips", async () => {
-    // a desktop's default is the terminal: only the link made this chat
-    const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
-    link({ machine_id: "local", pane_id: "w1:p1", view: "chat" });
-    await page.render(createElement(Probe, { paneId: "w1:p1", agent: "codex", tick: 1 }));
-    expect(seen.view).toBe("chat");
-    // the target ends (a roster refresh, herdr's focus followed, the same pane clicked): still the chat
-    link(null);
-    await page.render(createElement(Probe, { paneId: "w1:p1", agent: "codex", tick: 2 }));
-    expect(seen.view).toBe("chat");
-    // herdr reads no agent in the pane for a moment while Codex starts a turn, or the pane is missing from one snapshot
-    await page.render(createElement(Probe, { paneId: "w1:p1", agent: null, tick: 3 }));
-    expect(seen.view).toBe("chat");
-    await page.render(createElement(Probe, { paneId: "w1:p1", agent: null, present: false, tick: 4 }));
-    expect(seen.view).toBe("chat");
-    await page.render(createElement(Probe, { paneId: "w1:p1", agent: "codex", tick: 5 }));
-    expect(seen.view).toBe("chat");
-    // another pane takes its own default
-    await page.render(createElement(Probe, { paneId: "w1:p2", agent: "codex", tick: 6 }));
-    expect(seen.view).toBe("terminal");
+  it("keeps the chat a link opened while its pane reads no agent, and gives the next pane its own view", async () => {
+    const pane = opened("lens-link", true);
+    expect(await pane.shows("codex")).toBe("chat");
+    expect(await pane.shows(null)).toBe("chat");
+    expect(await pane.shows("codex")).toBe("chat");
+    expect(await pane.shows("codex", "w1:p2")).toBe("terminal");
   });
 
-  it("still opens a pane that was never a chat on the terminal when its agent blips", async () => {
-    const { seen, Probe } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
-    await page.render(createElement(Probe, { paneId: "w1:p3", agent: "codex", tick: 1 }));
-    await page.render(createElement(Probe, { paneId: "w1:p3", agent: null, tick: 2 }));
-    expect(seen.view).toBe("terminal");
+  it("opens the terminal for a link to a pane that had no agent, and its chat once an agent is there", async () => {
+    const pane = opened("lens-shell", true);
+    expect(await pane.shows(null)).toBe("terminal");
+    // another pane's chat was kept a moment ago: that says nothing of this one
+    pane.link("w1:p2");
+    expect(await pane.shows("codex", "w1:p2")).toBe("chat");
+    pane.link("w1:p1");
+    expect(await pane.shows(null)).toBe("terminal");
+    expect(await pane.shows("codex")).toBe("chat");
   });
 
-  it("leaves the chat for the terminal once the agent is gone for good, as a shell's prompt would run the text", async () => {
-    const was = AGENT_GONE_GRACE.ms;
-    AGENT_GONE_GRACE.ms = 30;
-    try {
-      const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
-      link({ machine_id: "local", pane_id: "w1:p5", view: "chat" });
-      await page.render(createElement(Probe, { paneId: "w1:p5", agent: "codex", tick: 1 }));
-      expect(seen.view).toBe("chat");
-      link(null);
-      await page.render(createElement(Probe, { paneId: "w1:p5", agent: null, tick: 2 }));
-      expect(seen.view).toBe("chat");
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
-      expect(seen.view).toBe("terminal");
-    } finally { AGENT_GONE_GRACE.ms = was; }
+  it("ends the link's chat with the link, as a click on the pane does", async () => {
+    const pane = opened("lens-end", true);
+    expect(await pane.shows("codex")).toBe("chat");
+    pane.end();
+    expect(await pane.shows("codex")).toBe("terminal");
   });
 
-  it("sends for an agent alone while a chat is only kept up over no agent, from the first moment", async () => {
-    for (const [paneId, defaultView, kept] of [["w1:p9", "terminal", true], ["w1:p10", "chat", false]] as const) {
-      const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView });
-      const key = paneStorageId("local", paneId);
-      link({ machine_id: "local", pane_id: paneId, view: "chat" });
-      await page.render(createElement(Probe, { paneId, agent: "codex", tick: 1 }));
-      link(null);
-      expect(chatForAgentOnly(key)).toBe(false);
-      await page.render(createElement(Probe, { paneId, agent: null, tick: 2 }));
-      expect(seen.view).toBe("chat");
-      expect(chatForAgentOnly(key)).toBe(kept);
-      await page.render(createElement(Probe, { paneId, agent: "codex", tick: 3 }));
-      expect(chatForAgentOnly(key)).toBe(false);
+  it("keeps the view picked for a pane through a read that names no herdr, and drops it for another herdr's pane", async () => {
+    for (const link of [false, true]) {
+      const machineId = `lens-unnamed-${link}`;
+      await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-a")); });
+      if (!link) writeStoredView(machineId, "w1:p1", "chat");
+      await page.render(null);
+      const pane = opened(machineId, link);
+      expect(await pane.shows("codex")).toBe("chat");
+      await act(async () => { paneLifetimes.observe(roster(machineId)); });
+      expect(pane.now()).toBe("chat");
+      expect(await pane.shows("codex")).toBe("chat");
+      await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-a")); });
+      expect(await pane.shows("codex")).toBe("chat");
+      await act(async () => { paneLifetimes.observe(roster(machineId)); });
+      await act(async () => { paneLifetimes.observe(roster(machineId, "herdr-b")); });
+      expect(await pane.shows("codex")).toBe("terminal");
     }
-  });
-
-  it("does not carry a chat over to a different herdr that reused the pane ID, even after a read that named none", async () => {
-    const machine = (lifetime?: string) => ({ id: "local", snapshot: { herdr_lifetime: lifetime, panes: [] } }) as unknown as Parameters<typeof paneLifetimes.observe>[0][number];
-    paneLifetimes.observe([machine("L1")]);
-    const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
-    link({ machine_id: "local", pane_id: "w1:p6", view: "chat" });
-    await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 1 }));
-    expect(seen.view).toBe("chat");
-    link(null);
-    await act(async () => { paneLifetimes.observe([machine(undefined)]); });
-    await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 2 }));
-    expect(seen.view).toBe("chat");
-    await act(async () => { paneLifetimes.observe([machine("L2")]); });
-    await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 3 }));
-    expect(seen.view).toBe("terminal");
   });
 });
