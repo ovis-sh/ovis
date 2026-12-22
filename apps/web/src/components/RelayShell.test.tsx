@@ -682,7 +682,7 @@ describe("the hosted front page", () => {
       const alerts = () => all('[role="alert"]').map(textOf);
       expect(alerts().join(" ")).toContain("Another app on this phone took the address the SSH PC opens on (127.0.0.1:41234)");
       await act(async () => { element<HTMLButtonElement>('button.relay-add-saved-pc').click(); });
-      expect(alerts()).toContain("desk.tail1e211e.ts.net was not found. Check the name, or open the address Ovis shows under Settings → PCs & devices on the PC. Check that this phone can reach the PC's Tailscale network.");
+      expect(alerts()).toContain("desk.tail1e211e.ts.net was not found. Check the name, or open the address Ovis shows under Settings → PCs & devices on the PC. If Tailscale is off on this phone, turn it on.");
       expect(alerts()).not.toContain("unknown-host");
     });
 
@@ -723,7 +723,7 @@ describe("the hosted front page", () => {
           const tailscale = () => element<HTMLButtonElement>('button.relay-add-saved-pc', element('li[data-pc-way="tailscale"]'));
           await act(async () => { tailscale().click(); });
           expect(called.filter((call) => call.startsWith("HerdrShell.open ") || call === "HerdrShell.tailscale")).toEqual([]);
-          expect(alerts().filter((text) => text.includes("not found") || text.includes("Tailscale network"))).toEqual([]);
+          expect(alerts().filter((text) => text.includes("not found") || text.includes("Tailscale is off"))).toEqual([]);
           // Try again reads it all again
           await act(async () => { one("button", all<HTMLButtonElement>("button").filter((node) => textOf(node) === "Try again" && shown(node))).click(); });
           expect([refreshed, checked, called.filter((call) => call === "HerdrShell.getState").length]).toEqual([1, 1, 2]);

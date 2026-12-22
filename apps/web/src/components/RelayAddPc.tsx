@@ -62,7 +62,7 @@ export function openFailureText(t: Translate, url: URL, code: string | undefined
     }
   })();
   switch (failure.hint) {
-    case "tailscale": return `${said} ${t("Check that this phone can reach the PC's Tailscale network.")}`;
+    case "tailscale": return `${said} ${t("If Tailscale is off on this phone, turn it on.")}`;
     case "this-phone": return `${said} ${t("On a phone, localhost and 127.0.0.1 are the phone itself, not your PC.")}`;
     case null: return said;
   }

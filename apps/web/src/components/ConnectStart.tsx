@@ -659,7 +659,7 @@ function TailscalePanel({ shown, status }: { readonly shown: boolean; readonly s
     <div className="connect-start-panel flex flex-col gap-3 text-start [&>p]:m-0" data-tab-panel="tailscale">
       {!on && <TailscaleOff text={t("If this phone can't reach the PC, try turning on Tailscale.")} />}
       <AddressForm open={open} labelShown label={t("Tailscale address")} placeholder="my-pc.tailnet.ts.net" submit={t("Connect")} />
-      {on && <p className="relay-shell-detail mt-3 mb-0 text-xs wrap-anywhere text-text-dim">{t("Check that this phone can reach the PC's Tailscale network.")}</p>}
+      {on && <p className="relay-shell-detail mt-3 mb-0 text-xs wrap-anywhere text-text-dim">{t("The phone needs Tailscale, or another VPN that reaches the PC, turned on too.")}</p>}
       {canScanQr() && <ScanWay open={open} failed={open.failed} />}
       {status}
       <OpenError open={open} />

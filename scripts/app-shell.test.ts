@@ -532,7 +532,7 @@ describe("a saved PC, to both", () => {
 });
 
 describe("why an address did not open, to both", () => {
-  const TAILSCALE = " Check that this phone can reach the PC's Tailscale network.";
+  const TAILSCALE = " If Tailscale is off on this phone, turn it on.";
   const PHONE_ITSELF = " On a phone, localhost and 127.0.0.1 are the phone itself, not your PC.";
   /** where each says the PC shows its address */
   const PHONE_PLACE = "Settings → Devices and PCs → Add a connection";
