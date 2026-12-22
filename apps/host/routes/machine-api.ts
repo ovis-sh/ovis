@@ -124,6 +124,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       const wire = rosterWire(url.searchParams);
       const shown = () => withoutHiddenTokens(herdrSidebar?.get() ?? null, manager.list()).map((machine) => wireMachine(machine, { ...wire, compact: false }));
       if (asked.length === 0) {
+        manager.rosterPolled();
         if (!wire.compact) return jsonResponse({ machines: shown() } satisfies MachineRoster);
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
       }

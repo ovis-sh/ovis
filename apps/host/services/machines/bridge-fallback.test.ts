@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRIDGE_PROTOCOL, type Machine, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
+import { BRIDGE_PROTOCOL, type Machine, type MachineRoster, REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
 import { MIN_HC_VERSION } from "../../../../packages/protocol/hc-version.ts";
 import type { PushService } from "../notify/push-payload.ts";
@@ -11,6 +11,8 @@ import { bridgeTransport, channelReady, leftoverStopCommand } from "./bridge-pro
 import { BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, registryUnsafe } from "./machine-setup.ts";
 import { registryLine, channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
+import { LEFTOVER_POLL_MS } from "./machines-parts.ts";
+import { handleMachineRequest } from "../../routes/machine-api.ts";
 import { legacyRegistrations, posixHost, type RemoteHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 
@@ -542,6 +544,32 @@ describe("the protected channel's fallback for bridges too old for it", () => {
         await answered(3);
       });
     }
+
+    it("goes for a page that only polls the PCs, each PC asked at most once a minute for it, with no answer held up", async () => {
+      const { fixture, made, id, said, row, asked, answered } = await besideOlder("polled");
+      const at = made.now(), clock = spyOn(made, "now").mockReturnValue(at);
+      cleanups.push(() => clock.mockRestore());
+      const poll = async () => {
+        const response = await handleMachineRequest(new Request("http://localhost/api/machines"), made);
+        return (await response.json() as MachineRoster).machines.find((machine) => machine.id === id)!.leftover_bridge;
+      };
+      expect([await poll(), await poll()]).toEqual([row().leftover_bridge, row().leftover_bridge]);
+      await answered(1);
+      const late = Promise.withResolvers<string>();
+      said.now = late.promise;
+      clock.mockReturnValue(at + LEFTOVER_POLL_MS);
+      // the answer comes while the PC has given none
+      expect(await poll()).toBeDefined();
+      await asked(2);
+      expect(await poll()).toBeDefined();
+      late.resolve("none");
+      await answered(2);
+      expect(await poll()).toBeUndefined();
+      // nothing left to ask about
+      clock.mockReturnValue(at + 2 * LEFTOVER_POLL_MS);
+      expect(await poll()).toBeUndefined();
+      expect(fixture.leftoverAsked).toHaveLength(2);
+    });
 
     it("goes when the PC connects again and the process is gone, and stays while it runs", async () => {
       const { made, id, said, row, answered, reconnect } = await besideOlder("reconnects");
