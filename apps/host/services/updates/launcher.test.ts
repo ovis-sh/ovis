@@ -13,7 +13,8 @@ type Seen = { what: string; boot?: string; pid?: number; cwd?: string; notice?: 
 
 // A server as the launcher sees one: it talks through the real channel (apps/host/platform/launcher-channel.ts), answers
 // /api/health with its boot id, and logs what happens to it. One that finds `fail-once` (removed) or `fail-always`
-// in its folder exits at once, as a release that cannot start does; one that finds `crash-soon` answers, and exits
+// in its folder exits at once, as a release that cannot start does; one that finds `refuses` says what is in it as its
+// reason first, as a server that refuses to start does; one that finds `crash-soon` answers, and exits
 // once accepted, as a release that passes its health check and then falls over does; one that finds `never-answers`
 // runs but answers its health check with 503, as a release still starting on a busy host does.
 const SERVER = `
@@ -25,6 +26,10 @@ if (existsSync("fail-once") || existsSync("fail-always")) {
   rmSync("fail-once", { force: true });
   say("start-failed");
   process.exit(4);
+}
+if (existsSync("refuses")) {
+  const { refuseStart } = await import(${JSON.stringify(join(import.meta.dir, "../../platform/start-refusal.ts"))});
+  await refuseStart(readFileSync("refuses", "utf8"), "Ovis cannot start: ");
 }
 process.on("message", (message) => {
   say("message:" + message.type);
@@ -245,6 +250,19 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     expect(seen(run).some((event) => event.what === "start-failed" && event.cwd === bad)).toBe(true);
     expect(JSON.parse(readFileSync(join(run.state, "failed.json"), "utf8"))).toEqual({ revision: REVISION });
     expect(existsSync(join(run.state, "current.json"))).toBe(false);
+  }, LIMIT_MS * 2);
+
+  it("tells the restored server the new one's own reason where it refused to start", async () => {
+    const run = await launch();
+    const first = await accepted(run);
+    const bad = join(run.state, "release-refuses");
+    mkdirSync(bad);
+    // a NUL in the environment would keep the server from before from starting at all
+    writeFileSync(join(bad, "refuses"), "Ovis needs herdr-core 0.1.23 or newer.\0 Update herdr-core");
+    await send(run, { type: "activate", release: { directory: bad, revision: REVISION } });
+    const restored = await acceptedAfter(run, first.boot!);
+    expect(restored.cwd).toBe(run.source);
+    expect(restored.notice).toBe("Ovis needs herdr-core 0.1.23 or newer.  Update herdr-core. Previous version restored.");
   }, LIMIT_MS * 2);
 
   it("rolls back an update it cannot record, as the supervisor did when its commit failed", async () => {

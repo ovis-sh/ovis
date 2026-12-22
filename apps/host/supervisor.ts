@@ -11,6 +11,7 @@ import { installedBinaryAt, pluginBinaryOf } from "./services/updates/updater.ts
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { profileFolderRefusal } from "./platform/profile-marker.ts";
 import { stateFolderRefusal } from "./platform/state-folder.ts";
+import { readStartRefusal } from "./platform/start-refusal.ts";
 import { updateChannel, Updater, type Release } from "./services/updates/updater.ts";
 import { boundedStop, installMissingRustHost } from "./services/updates/rust-host-install.ts";
 
@@ -32,6 +33,8 @@ function legacyCheckout(appStateDir: string, port: number): { root: string; stat
 
 /** A bridge still running when its startup health check gave up: slow to answer (a busy host), not seen to fail (#6980). */
 class SlowStart extends Error {}
+/** how long the last words of a bridge that ended may still be on their way */
+const LAST_WORDS_MS = 1_000;
 
 export async function runSupervisor(source?: string) {
   let root = resolve(source ?? ROOT);
@@ -113,12 +116,16 @@ export async function runSupervisor(source?: string) {
   async function launch(release: Release | null) {
     if (stopping) throw new Error("Server is stopping");
     const bootId = crypto.randomUUID();
+    let refusal: string | null = null;
+    const silent = Promise.withResolvers<void>();
     const settings = { OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1", OVIS_BOOT_ID: bootId, OVIS_STATE_DIR: appStateDir, OVIS_REVISION: release?.revision ?? "" };
     // The selected release can be older than this supervisor. Both layouts expose this installed entry.
     const candidate = Bun.spawn(entryCommand("serve", "."), {
       cwd: release && release.directory !== root ? release.directory : bridgeHome, windowsHide: true, stdin: "ignore", stdout: "inherit", stderr: "inherit",
       env: { ...process.env, ...settings, HERDR_SOCKET: socketPath },
+      onDisconnect: () => silent.resolve(),
       ipc(message) {
+        refusal ??= readStartRefusal(message);
         if (message?.type === "update-status-request") publish();
         if (message?.type === "runtime-restart" && typeof message.id === "string") {
           const id: string = message.id;
@@ -172,7 +179,8 @@ export async function runSupervisor(source?: string) {
     // read before the stop ends it; a bridge a signal ended has no exit code, and is no slow one
     const running = candidate.exitCode === null && candidate.signalCode === null;
     await stopChild();
-    const message = "The new bridge failed its startup health check.";
+    if (!running) await Promise.race([silent.promise, Bun.sleep(LAST_WORDS_MS)]);
+    const message = refusal ?? "The new bridge failed its startup health check.";
     throw running ? new SlowStart(message) : new Error(message);
   }
   let lane: Promise<unknown> = Promise.resolve();

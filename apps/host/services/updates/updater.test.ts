@@ -932,6 +932,61 @@ describe("managed source updates with real Git repositories and builds", () => {
     }
   }, 20_000);
 
+  it("says why a new bridge refused to start, in the bridge's own words, and serves the version before again", async () => {
+    const stateDir = realpathSync(mkdtempSync(join(directory, "refusal-state-")));
+    const old = join(stateDir, "old"), next = join(stateDir, "next"), silent = join(stateDir, "silent");
+    const record = join(stateDir, "refusal-record.json");
+    const port = bridgePort();
+    for (const folder of [old, next, silent]) mkdirSync(folder);
+    writeFileSync(join(old, "bridge.ts"), `Bun.serve({ hostname: "127.0.0.1", port: ${port}, fetch: () => Response.json({ ok: true, web_ui: { boot_id: process.env.OVIS_BOOT_ID } }) });`);
+    writeFileSync(join(next, "bridge.ts"), `
+      import { refuseStart } from ${JSON.stringify(join(import.meta.dir, "../../platform/start-refusal.ts"))};
+      await refuseStart(new Error("Ovis needs herdr-core 0.1.23 or newer. Update herdr-core."), "Ovis cannot start: ");
+    `);
+    writeFileSync(join(silent, "bridge.ts"), "process.exit(1);");
+    const script = join(stateDir, "refusal-stand-in.ts");
+    writeFileSync(script, `
+      import { mock } from "bun:test";
+      import { writeFileSync } from "node:fs";
+      const updater = ${JSON.stringify(join(import.meta.dir, "updater.ts"))};
+      const release = (directory: string) => ({ directory, revision: "0".repeat(40), source_revision: "0".repeat(40) });
+      const said: string[] = [];
+      const { Updater } = await import(updater);
+      class Activating extends Updater {
+        constructor(private readonly given: { activate: (next: unknown, commit: () => void) => Promise<void> }) { super(given as never); }
+        override async initialize() { return release(${JSON.stringify(old)}); }
+        override start() {
+          void (async () => {
+            for (const folder of ${JSON.stringify([next, silent])}) await this.given.activate(release(folder), () => said.push("committed")).catch((error: Error) => said.push(error.message));
+            const answers = await fetch("http://127.0.0.1:${port}/").then((response) => response.status, () => 0);
+            writeFileSync(${JSON.stringify(record)}, JSON.stringify({ said, answers }));
+            process.kill(process.pid, "SIGTERM");
+          })();
+        }
+      }
+      mock.module(updater, () => ({ Updater: Activating }));
+      const spawn = Bun.spawn;
+      Bun.spawn = ((_argv: string[], options: { cwd: string }) => spawn([process.execPath, "bridge.ts"], options as never)) as unknown as typeof Bun.spawn;
+      await (await import(${JSON.stringify(join(import.meta.dir, "../../supervisor.ts"))})).runSupervisor(${JSON.stringify(old)});
+    `);
+    const child = Bun.spawn([process.execPath, script], { env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", OVIS_STATE_DIR: stateDir,
+      XDG_CONFIG_HOME: join(stateDir, "config"), HERDR_SOCKET: join(stateDir, "no-herdr.sock"), OVIS_AUTO_UPDATE: "0" }, stdout: "pipe", stderr: "pipe" });
+    const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 40_000);
+    try {
+      await child.exited;
+      if (!existsSync(record)) throw new Error(`no record was written; the stand-in printed:\n${(await output).join("\n")}`);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ answers: 200, said: [
+        "Ovis needs herdr-core 0.1.23 or newer. Update herdr-core. Previous version restored.",
+        "The new bridge failed its startup health check. Previous version restored.",
+      ] });
+      // the same words once in the log, ended by one full stop
+      expect((await output)[1]).toContain("Ovis cannot start: Ovis needs herdr-core 0.1.23 or newer. Update herdr-core.\n");
+    } finally {
+      clearTimeout(timer);
+    }
+  }, 45_000);
+
   it("takes a bridge by its own answer, or by the whole one when it predates the bridge-scope boot id, and tells it", async () => {
     const asked = async (older: boolean, herdrSocket?: string, runtime = "herdr") => {
       const root = mkdtempSync(join(directory, "launch-root-"));

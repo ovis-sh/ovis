@@ -35,6 +35,9 @@ const STOP_GRACE: Duration = Duration::from_secs(6);
 const PLAN_WITHIN: Duration = Duration::from_secs(120);
 const HELLO_WITHIN: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(100);
+/// How long the last words of a server that ended may still be on their way, and how much of them is kept.
+const LAST_WORDS_WITHIN: Duration = Duration::from_secs(1);
+const REFUSAL_LIMIT: usize = 600;
 /// More crashes than this within CRASH_WINDOW and the launcher gives up, as the supervisor always did on the first.
 const CRASH_LIMIT: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(600);
@@ -269,6 +272,22 @@ struct Trial {
 enum Event {
     Connected(u64, TcpStream),
     Message(u64, Value),
+}
+
+/// The reason in a server's `start-refused`: one line, since it is handed on in an environment variable (OVIS_UPDATE_NOTICE).
+fn start_refusal(message: &Value) -> Option<String> {
+    if message.get("type").and_then(Value::as_str) != Some("start-refused") {
+        return None;
+    }
+    let reason: String = message
+        .get("reason")
+        .and_then(Value::as_str)?
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(REFUSAL_LIMIT)
+        .collect();
+    let reason = reason.trim();
+    (!reason.is_empty()).then(|| reason.to_owned())
 }
 
 /// Accepts the one connection of the server started as `generation`: the first line must carry its token.
@@ -526,12 +545,30 @@ impl Launcher {
         }
         // read before the stop ends it
         self.unanswered = bridge.exited().is_none();
+        let refusal = self.refusal(&mut bridge);
         self.stop(&mut bridge);
         Err(if stopping() {
             "Ovis is stopping".into()
         } else {
-            "The new bridge failed its startup health check.".into()
+            refusal.unwrap_or_else(|| "The new bridge failed its startup health check.".into())
         })
+    }
+
+    /// Why the server of a start that failed says it did not start (`start-refused`, apps/host/platform/start-refusal.ts).
+    /// One that ended said so just before, and is given LAST_WORDS_WITHIN to be heard.
+    fn refusal(&mut self, bridge: &mut Bridge) -> Option<String> {
+        let deadline = Instant::now() + LAST_WORDS_WITHIN;
+        loop {
+            let said = self
+                .pending
+                .iter()
+                .filter(|(from, _)| *from == bridge.generation)
+                .find_map(|(_, value)| start_refusal(value));
+            if said.is_some() || self.unanswered || stopping() || Instant::now() >= deadline {
+                return said;
+            }
+            self.collect(Some(bridge), TICK);
+        }
     }
 
     /// Waits up to `wait` for what the servers say: the connection of `starting`, and messages, kept for later.
