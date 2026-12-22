@@ -67,20 +67,24 @@ export class AskBook {
   constructor(private readonly ports: AskPorts) {}
 
   private load(): Row[] {
+    let changed = false;
     if (!this.rows) {
       const stored = this.ports.stored();
       if (stored !== undefined && (!Array.isArray(stored) || !stored.every(isRow))) throw new Error("Unreadable ask journal");
       this.rows = (stored ?? []) as Row[];
       // an answer the last host was sending may have been typed: never sent again
-      for (const row of this.rows) if (row.ask.state === "sending") this.patch(row, { state: "unknown", reason: "host_restarted" });
+      for (const row of this.rows) if (row.ask.state === "sending") {
+        this.patch(row, { state: "unknown", reason: "host_restarted" });
+        changed = true;
+      }
     }
     const now = this.ports.now();
     const old = this.rows.filter(({ ask }) => askWaits(ask) && ask.createdAt + ASK_OPEN_MS <= now);
     for (const row of old) this.patch(row, { state: "expired" });
     const kept = this.rows.filter(({ ask }) => askWaits(ask) || ask.state === "sending" || ask.updatedAt + ASK_KEEP_MS > now);
-    const changed = old.length > 0 || kept.length < this.rows.length;
+    changed ||= old.length > 0 || kept.length < this.rows.length;
     this.rows = kept;
-    if (changed) this.publish();
+    if (changed) this.record();
     return this.rows;
   }
 
@@ -109,11 +113,15 @@ export class AskBook {
     return ask;
   }
 
-  /** A change the host saw happen: it stands even when it cannot be written, and never fails what told of it. */
-  private follow(row: Row, change: Partial<Omit<Ask, "id" | "rev">>): void {
-    this.patch(row, change);
+  /** A change that no person or agent asked for: it stands even when it cannot be written, and never fails what told of it. */
+  private record(): void {
     try { this.save(); } catch { console.warn("Could not record a change to a question"); }
     this.publish();
+  }
+
+  private follow(row: Row, change: Partial<Omit<Ask, "id" | "rev">>): void {
+    this.patch(row, change);
+    this.record();
   }
 
   /** Reading changes nothing: a roster that misses a terminal once closes no question (settle). */

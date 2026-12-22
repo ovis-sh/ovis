@@ -7,7 +7,7 @@ import * as coreRuntime from "../herdr-core/runtime.ts";
 import * as herdr from "../herdr/client.ts";
 import { createServer } from "../index.ts";
 import { collieFile } from "./collie-file.ts";
-import { CollieBook, type Front } from "./collies.ts";
+import { CollieBook, type Front, namingCollies } from "./collies.ts";
 import * as launching from "./launched-agent.ts";
 import { launchedAgent } from "./launched-agent.ts";
 
@@ -264,4 +264,11 @@ it("is not offered or called by the server of another machine of the core, whose
     launched.mockRestore();
     listed.mockRestore();
   }
+});
+
+it("sends no roster of a runtime that was replaced while its Collies were looked for", async () => {
+  let runtime = "old";
+  const read = async () => ({ ...roster(), herdr_lifetime: runtime });
+  const marked = async (snapshot: SessionSnapshot) => { runtime = "new"; return { ...snapshot, collies: [] }; };
+  expect((await namingCollies({ marked }, read, () => runtime)()).herdr_lifetime).toBe("new");
 });

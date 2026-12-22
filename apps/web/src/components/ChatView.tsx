@@ -927,7 +927,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const endedTurn = useMemo(() => showDelegatedTasks ? lastEndedTurn(state.turns, isAgentAtRest(workStatus)) : null, [showDelegatedTasks, state.turns, workStatus]);
   const asksOn = useSettingsSelector((settings) => settings.collie);
   // the answers whose own turn is loaded: their card's line goes (AskCards)
-  const answeredAsks = useMemo(() => state.turns.flatMap((turn) => turn.role === "user" ? askAnswerOf(userText(turn))?.id ?? [] : []).join(" "), [state.turns]);
+  const answeredAsks = useMemo(() => turns.flatMap((turn) => turn.role === "user" ? askAnswerOf(userText(turn))?.id ?? [] : []).join(" "), [turns]);
   const footer = useMemo(() => <>
       <p className={waitWords === null || (loading && !waiting) ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>
       {loading && <ChatLoading />}

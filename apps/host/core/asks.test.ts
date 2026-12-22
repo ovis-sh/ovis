@@ -1,8 +1,9 @@
-import { expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { expect, it, spyOn } from "bun:test";
+import { fstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ask } from "../../../packages/protocol/ask.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
+import { privateStateFs } from "../platform/private-state.ts";
 import { askJournal } from "./ask-journal.ts";
 import { ASK_KEEP_MS, ASK_OPEN_MS, AskBook, type AskPorts } from "./asks.ts";
 import type { SendResult } from "./delegations.ts";
@@ -296,4 +297,42 @@ it("keeps an open card across a host restart, and never sends an answer the last
   expect(after.asks.list().map(({ id, state }) => [id, state])).toEqual([[open!.id, "open"], [going!.id, "unknown"]]);
   expect(after.asks.answer({ id: open!.id, rev: 1, choice: 1 }, at("talk-1"), person).state).toBe("sending");
   expect(after.orders).toHaveLength(1);
+}));
+
+it("writes down what time or a restart ended, so that no later host tells it anew", () => withTempDir("asks-", async dir => {
+  const first = book(dir);
+  const [, going] = ["k1", "k2"].map(key => first.asks.create("o", { ...input, key }, source));
+  first.asks.answer({ id: going!.id, rev: 1, choice: 0 }, at("talk-1"), person);
+  /** a host that starts at this time, and what it lists */
+  const started = (now: number) => { const { asks, state } = book(dir); state.now = now; return asks.list().map(({ state: is, updatedAt }) => [is, updatedAt]); };
+  expect(started(5_000)).toEqual([["open", 1_000], ["unknown", 5_000]]);
+  expect(started(6_000)).toEqual([["open", 1_000], ["unknown", 5_000]]);
+  const week = 1_000 + ASK_OPEN_MS;
+  expect(started(week)).toEqual([["expired", week]]);
+  expect(started(week + 10)).toEqual([["expired", week]]);
+  expect(started(week + ASK_KEEP_MS + 10)).toEqual([]);
+  expect(JSON.parse(readFileSync(join(dir, "asks-v1.json"), "utf8"))).toEqual([]);
+}));
+
+it("lists the questions also while the disk takes no change", () => {
+  const { asks, state } = book();
+  asks.create("o", input, source);
+  state.full = true;
+  state.now += ASK_OPEN_MS;
+  expect(asks.list().map(ask => ask.state)).toEqual(["expired"]);
+});
+
+// Windows keeps no folder this way, and the writer says so there each time
+it.skipIf(process.platform === "win32")("types no answer whose record a power cut could undo", () => withTempDir("asks-", async dir => {
+  const { asks, orders } = book(dir);
+  const ask = asks.create("o", input, source);
+  const flush = privateStateFs.fsyncSync;
+  const folder = spyOn(privateStateFs, "fsyncSync").mockImplementation(fd => { if (fstatSync(fd).isDirectory()) throw new Error("Invalid argument"); flush(fd); });
+  try {
+    expect(() => asks.answer({ id: ask.id, rev: 1, choice: 0 }, at("talk-1"), person)).toThrow();
+    expect(orders).toEqual([]);
+    expect(asks.get(ask.id)).toMatchObject({ state: "open", rev: 1 });
+  } finally { folder.mockRestore(); }
+  asks.answer({ id: ask.id, rev: 1, choice: 0 }, at("talk-1"), person);
+  expect(orders).toHaveLength(1);
 }));

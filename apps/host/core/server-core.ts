@@ -174,8 +174,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       return read();
     });
   }
-  const clientSnapshot = batchUntilReadStarts(namingCollies(collies, status.clientSnapshot));
-  const passiveSnapshot = batchUntilReadStarts(namingCollies(collies, status.passiveSnapshot));
+  const clientSnapshot = batchUntilReadStarts(namingCollies(collies, status.clientSnapshot, () => sessions.lifetime.epoch));
+  const passiveSnapshot = batchUntilReadStarts(namingCollies(collies, status.passiveSnapshot, () => sessions.lifetime.epoch));
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),

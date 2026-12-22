@@ -161,3 +161,33 @@ it("draws an answer's turn as one line only on a device with the switch on", asy
   expect(page.container.querySelector(".chat-ask-answer")).toBeNull();
   expect(page.container.textContent).toContain("the person chose this answer");
 });
+
+it("does not bring an answer's line back when its turn is on an older page by now", async () => {
+  const { registry, tell } = fakeSessions();
+  page = openPage();
+  await page.render(shown(registry));
+  await tell(ask());
+  for (const state of ["delivered", "unknown"] as const) {
+    await page.render(shown(registry));
+    await tell(ask({ state, rev: 2, choice: 0 }));
+    await page.render(shown(registry, { answered: id }));
+    await page.render(shown(registry));
+    expect(page.container.textContent).toBe("");
+  }
+});
+
+it("closes on the PC's answer to the press, also while no connection brings the news", async () => {
+  const { registry, tell } = fakeSessions();
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => Response.json(ask({ state: "sending", rev: 2, choice: 1 }))) as unknown as typeof fetch);
+  try {
+    page = openPage();
+    await page.render(shown(registry));
+    await tell(ask());
+    await press("2Not yet");
+    expect(buttons()).toEqual([]);
+    expect(page.one(".chat-ask-answer").textContent).toBe("Not yet · Merge the worker list?");
+    // what the PC tells later is newer
+    await tell(ask({ state: "undelivered", reason: "agent_waiting", rev: 3, choice: 1 }));
+    expect(buttons().map((button) => button.textContent)).toEqual(["Send again", "Not needed"]);
+  } finally { fetchSpy.mockRestore(); }
+});

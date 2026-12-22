@@ -106,9 +106,16 @@ export class CollieBook {
   }
 }
 
-/** `read` with the panes of the Collies on its snapshots: what a page is sent. The status hub's own reads go without. */
-export const namingCollies = (collies: Pick<CollieBook, "marked"> | undefined, read: () => Promise<SessionSnapshot>): () => Promise<SessionSnapshot> =>
-  collies ? () => read().then(collies.marked) : read;
+/**
+ * `read` with the panes of the Collies on its snapshots: what a page is sent. The status hub's own reads go without. A
+ * runtime can be replaced while the Collies are looked for (`epoch` tells): its snapshot would come after the new one's.
+ */
+export function namingCollies(collies: Pick<CollieBook, "marked"> | undefined, read: () => Promise<SessionSnapshot>, epoch: () => string): () => Promise<SessionSnapshot> {
+  return collies ? async function named(): Promise<SessionSnapshot> {
+    const before = epoch(), snapshot = await collies.marked(await read());
+    return epoch() === before ? snapshot : named();
+  } : read;
+}
 
 function projectIn(roster: Roster, workspaceId: string): string {
   const workspace = roster.workspaces.find((candidate) => candidate.workspace_id === workspaceId);

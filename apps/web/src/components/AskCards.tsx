@@ -50,20 +50,27 @@ export function AskCards({ paneId, interactive, answered, onOpenTerminal }: { pa
   const t = useT();
   const machineId = useMachineId();
   const on = useContext(AsksOnContext);
-  const asks = useAsks().filter((ask) => on && ask.from === paneId);
+  /** what the PC answered to the last press here: the connection that brings its news may be gone */
+  const [told, setTold] = useState<Ask | null>(null);
+  const asks = useAsks().filter((ask) => on && ask.from === paneId).map((ask) => told?.id === ask.id && told.rev > ask.rev ? told : ask);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   /** the asks this view saw before their answer arrived: an older one's turn may only be further up than what is loaded */
   const seen = useRef(new Set<string>());
-  for (const ask of asks) if (ask.state === "open" || ask.state === "sending") seen.current.add(ask.id);
+  /** the ones whose answer's turn was loaded once: newer turns push it to an earlier page */
+  const arrived = useRef(new Set<string>());
+  for (const ask of asks) {
+    if (ask.state === "open" || ask.state === "sending") seen.current.add(ask.id);
+    if (answered.includes(ask.id)) arrived.current.add(ask.id);
+  }
   const shown = asks.filter((ask) => ask.state === "open" || ask.state === "undelivered"
-    || ((ask.state === "sending" || ask.state === "unknown" || (ask.state === "delivered" && seen.current.has(ask.id))) && !answered.includes(ask.id)));
+    || ((ask.state === "sending" || ask.state === "unknown" || (ask.state === "delivered" && seen.current.has(ask.id))) && !arrived.current.has(ask.id)));
   if (shown.length === 0) return null;
   const drives = interactive && machineId === LOCAL_MACHINE;
   const change = async (ask: Ask, action: "answer" | "send" | "withdraw", body: object): Promise<void> => {
     setBusy(ask.id);
     setFailed(null);
-    try { await postJson(`${ASKS_PATH}/${action}`, { id: ask.id, ...body }); }
+    try { setTold(await postJson<Ask>(`${ASKS_PATH}/${action}`, { id: ask.id, ...body })); }
     catch (error) { setFailed(error instanceof Error && error.message ? error.message : t("Could not send the answer")); }
     finally { setBusy(null); }
   };

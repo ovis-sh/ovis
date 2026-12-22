@@ -46,8 +46,8 @@
     },
     {
       "name": "an-expiry-is-not-told",
-      "before": "    if (changed) this.publish();\n",
-      "after": "",
+      "before": "if (changed) this.record();",
+      "after": "if (changed) this.save();",
       "breaks": "thePageIsTold"
     }
   ]

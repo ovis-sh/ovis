@@ -12,6 +12,9 @@ export function askJournal(stateDir?: string): Pick<AskPorts, "digest" | "newId"
     digest: value => createHash("sha256").update(JSON.stringify(value)).digest("hex"),
     newId: () => crypto.randomUUID(),
     stored: () => file ? readJsonOrUndefined(file) : undefined,
-    store: rows => { if (file) writePrivateState(file, rows); },
+    store: rows => {
+      // the answer of a record that a power cut took back could be typed a second time. Windows cannot sync a folder
+      if (file && !writePrivateState(file, rows).directorySynced && process.platform !== "win32") throw new Error("Could not save the questions durably");
+    },
   };
 }
