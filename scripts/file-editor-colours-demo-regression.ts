@@ -23,7 +23,9 @@ const BLOCK = [
 const SOURCE = Array.from({ length: 1_600 }, (_, index) => BLOCK[index % BLOCK.length]).join("\n");
 // the phone has no Files button in its header: it opens the file the chat links
 const LINKED = "src/lib/idempotency.ts";
-const FILES: Record<string, string> = { "keys.ts": SOURCE, "idempotency.ts": SOURCE, "notes.txt": "plain\nwords\n" };
+// so many lines that a thousandth of a pixel in the height of one is a row at the end
+const MANY = "x=1\n".repeat(60_000) + Array.from({ length: 80 }, (_, index) => `const line${index} = "끝 ${index}";`).join("\n");
+const FILES: Record<string, string> = { "keys.ts": SOURCE, "many.ts": MANY, "idempotency.ts": SOURCE, "notes.txt": "plain\nwords\n" };
 
 const FILES_SCRIPT = `<script>window.testFiles = ${JSON.stringify(FILES).replaceAll("<", "\\u003c")};(${(() => {
   const demoFetch = window.fetch;
@@ -220,4 +222,18 @@ await withDemoBrowser({ tempPrefix: "ovis-editor-colours-", afterTransport: FILE
     assert.deepEqual(errors, [], shape.name);
     await context.close();
   }
+
+  const context = await newContext({ viewport: { width: 1400, height: 950 } });
+  await context.addInitScript(() => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", editTextFiles: true }));
+    localStorage.setItem("ovis:file-font-size", "16");
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  await edit(page, "many.ts");
+  await colours(page).waitFor();
+  await box(page).evaluate((area) => { area.scrollTop = 1e9; });
+  await colours(page).locator(".hl-keyword").first().waitFor();
+  await together(page, "60,000 lines, end");
+  await context.close();
 });

@@ -66,6 +66,7 @@ const ROW_STEP = 10;
 export function EditorColours({ className, text, colours, field }: { className: string; text: string; colours: Colours; field: RefObject<HTMLTextAreaElement | null> }) {
   const box = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLDivElement>(null);
+  const rowHeight = useRef(0);
   const [view, setView] = useState({ first: 0, last: 6 * ROW_STEP });
   const [lineHeight, setLineHeight] = useState(0);
   const starts = useMemo(() => lineStarts(text), [text]);
@@ -78,8 +79,7 @@ export function EditorColours({ className, text, colours, field }: { className: 
     const over = box.current;
     const drawn = rows.current;
     if (area === null || over === null || drawn === null) return;
-    // the height a row has after the browser's rounding: the declared one is a screen off after some thousand lines
-    const height = Number.parseFloat(getComputedStyle(drawn).height) / drawn.childElementCount;
+    const height = rowHeight.current;
     if (!(height > 0)) return;
     if (Math.abs(height - lineHeight) * starts.length > 0.5) setLineHeight(height);
     const top = Math.floor(area.scrollTop / height / ROW_STEP) * ROW_STEP;
@@ -106,7 +106,12 @@ export function EditorColours({ className, text, colours, field }: { className: 
     if (area === null || drawn === null) return;
     // at once, not when React next draws: rows drawn a frame later would leave the box's new lines without their text
     const now = (): void => flushSync(() => followRef.current());
-    const resized = new ResizeObserver(now);
+    const resized = new ResizeObserver((entries) => {
+      // The height a row has after the browser's rounding: the declared one is a screen off after some thousand lines.
+      // Only the observer gives it in full: a computed style has six digits, and a rectangle takes in an animation's scale.
+      for (const { target, contentRect } of entries) if (target === drawn) rowHeight.current = contentRect.height / drawn.childElementCount;
+      now();
+    });
     resized.observe(area);
     resized.observe(drawn);
     area.addEventListener("scroll", now, { passive: true });

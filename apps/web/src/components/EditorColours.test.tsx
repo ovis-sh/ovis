@@ -1,27 +1,22 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
 import type { Colours } from "../lib/editorColours.ts";
-import { SYNC_HIGHLIGHT_LIMIT } from "../lib/highlight.ts";
+import { SYNC_HIGHLIGHT_LIMIT, type Runs } from "../lib/highlight.ts";
+import * as offThread from "../lib/highlightOffThread.ts";
 import { openPage } from "../lib/page.fixture.ts";
 import { VIRTUAL_HIGHLIGHT_CHARS } from "../lib/sourcePreview.ts";
 import { useEditorColours } from "./EditorColours.tsx";
 
-/** The highlighter's worker, which answers when the test says so. */
-class HeldWorker {
-  static asked: { id: number; source: string; worker: HeldWorker }[] = [];
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onerror: ((event: Event) => void) | null = null;
-  postMessage({ id, request }: { id: number; request: { source: string } }): void { HeldWorker.asked.push({ id, source: request.source, worker: this }); }
-  terminate(): void {}
-}
+/** What the highlighter was asked, answered when the test says so. In its place and not the worker's: a worker outlives the test that started it. */
+let held: { source: string; resolve: (runs: Runs | null) => void }[] = [];
 const answer = (given: "colours" | "nothing" = "colours") => act(async () => {
-  const { id, source, worker } = HeldWorker.asked.at(-1)!;
-  worker.onmessage!({ data: { id, result: given === "nothing" ? null : { lengths: Uint32Array.of(source.length), roles: Uint8Array.of(1) } } } as MessageEvent);
+  const { source, resolve } = held.at(-1)!;
+  resolve(given === "nothing" ? null : { lengths: Uint32Array.of(source.length), roles: Uint8Array.of(1) });
   await Promise.resolve();
 });
-const asked = () => HeldWorker.asked.map(({ source }) => source.at(-1));
+const asked = () => held.map(({ source }) => source.at(-1));
 
-const realWorker = globalThis.Worker;
+let highlighter: { mockRestore(): void };
 let page: ReturnType<typeof openPage>;
 let seen: Colours | null = null;
 function Probe({ source, language }: { source: string; language: string | null }) {
@@ -32,13 +27,17 @@ const draw = (source: string, language: string | null = "ts") => page.render(cre
 const long = (end: string) => "x".repeat(SYNC_HIGHLIGHT_LIMIT) + end;
 
 beforeEach(() => {
-  HeldWorker.asked = [];
-  globalThis.Worker = HeldWorker as unknown as typeof Worker;
+  held = [];
+  highlighter = spyOn(offThread, "highlightRunsOffThread").mockImplementation((source) => {
+    const { promise, resolve } = Promise.withResolvers<Runs | null>();
+    held.push({ source, resolve });
+    return { promise, cancel: () => false };
+  });
   page = openPage();
 });
 afterEach(async () => {
   await page.close();
-  globalThis.Worker = realWorker;
+  highlighter.mockRestore();
 });
 
 test("asks for one text at a time, then for the newest, and keeps the last colours until then", async () => {
