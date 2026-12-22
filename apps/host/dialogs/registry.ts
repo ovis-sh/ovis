@@ -38,11 +38,16 @@ export const registry = {
   readerFor(responder: string): DialogReader | undefined {
     return readers.find((reader) => reader.id === responder);
   },
-  waits(agent: string, screen: string): boolean {
+  /**
+   * Whether the screen shows a prompt left to the terminal. `atRest`: a send asks about an agent reported at rest. Letta
+   * keeps an answered approval in view and its open one is reported blocked or working, so there the screen alone would
+   * hold messages for good.
+   */
+  waits(agent: string, screen: string, atRest = false): boolean {
     return (agent === "pi" && isPiQuestionnaireScreen(screen)) || claudeModelListWaits(screen) || claudeModelListWaits(screen, CLAUDE_EFFORT_GUARD_RE) || (agent === "codex" && codexModelListWaits(screen))
       || (agent === "claude" && claudeAskWaits(screen))
       || (agent === "copilot" && copilotOtherEditor(screen)) || (agent === "hermes" && hermesModalWaits(screen))
       || (agent === "agy" && (agyWriteInWaits(screen) || agyApprovalLeftToTerminal(screen))) || (agent === "kiro" && kiroApprovalLeftToTerminal(screen))
-      || (agent === "letta" && lettaCommandCut(screen));
+      || (agent === "letta" && !atRest && lettaCommandCut(screen));
   },
 };

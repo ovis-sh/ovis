@@ -21,27 +21,16 @@ const ESCAPE_REFUSAL_ROW_RE: Readonly<Record<string, RegExp>> = {
 
 /**
  * Letta's approval ends a longer command's preview "… output clipped" or "… +3 more lines" (0.34.23): a card would ask
- * to run a command no one sees whole, so the terminal answers it. Its options are no evidence: their number changes,
- * and a typed reason stands in place of the refusal's words. An answered approval can stay in the transcript, so only
- * the rows from the last prompt on count: a full-width rule with the input row, or a heading and numbered options,
- * under it. Letta draws no such rule under an open approval and indents the approval's own text; a screen with
- * neither counts whole.
+ * to run a command no one sees whole, so the terminal answers it. The approval's heading and a cut row anywhere on the
+ * screen are enough: the agent's own text can draw whatever would tell an open approval from an old one. An old one
+ * still in view therefore leaves the next prompt to the terminal too.
  */
 const LETTA_APPROVAL_RE = /^Run this command\?$/u;
 const LETTA_CUT_RE = /^… (?:output clipped|\+\d+ more lines?)$/u;
-const LETTA_RULE_RE = /^─{10,}\s*$/u;
-const LETTA_INPUT_ROW_RE = /^[›>!](?:\s|$)/u;
-const LETTA_OPTION_ROW_RE = /^[❯ ] \d+\. /u;
 
 export function lettaCommandCut(screen: string): boolean {
-  const lines = plainLines(screen);
-  if (!lines.some((line) => LETTA_APPROVAL_RE.test(cleanLine(line)))) return false;
-  const last = findLastIndex(lines, (line, index) => {
-    const under = lines[index + 1] ?? "";
-    return LETTA_RULE_RE.test(line) && under.trim() !== ""
-      && (LETTA_INPUT_ROW_RE.test(under) || lines.slice(index + 2).some((row) => LETTA_OPTION_ROW_RE.test(row)));
-  });
-  return lines.slice(last + 1).some((line) => LETTA_CUT_RE.test(cleanLine(line)));
+  const rows = plainLines(screen).map(cleanLine);
+  return rows.some((row) => LETTA_APPROVAL_RE.test(row)) && rows.some((row) => LETTA_CUT_RE.test(row));
 }
 
 /**
