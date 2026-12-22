@@ -589,16 +589,18 @@ export class SshConnection {
       const out = await this.exec(this.remote(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`), input, timeout);
       return out.replace(/\r\n/g, "\n");
     } catch (error) {
-      if (!(error instanceof SshCommandFailed) || error.code === 255 && error.said.length === 0) throw error;
-      throw new SshCommandFailed(powerShellWords(error.said, await this.codePage(error)).slice(-4096), error.code, error.said, { cause: error });
+      if (!(error instanceof SshCommandFailed)) throw error;
+      const failed = error.code === 255 ? "SSH command failed (255)" : undefined;
+      throw new SshCommandFailed(powerShellWords(error.said, await this.codePage(error), failed).slice(-4096), error.code, error.said, { cause: error });
     }
   }
   /**
    * The code page a Windows PC wrote a failed command's words in, asked over the connection that stands: null where they are
-   * UTF-8, the PC has no PowerShell (127, no Windows PC), or asking would take a connection of its own (direct mode).
+   * UTF-8, the PC gave no answer (255, or stopped from here) or has no PowerShell (127), or asking would take a connection of
+   * its own (direct mode).
    */
   private async codePage({ code, said }: SshCommandFailed): Promise<TextDecoder | null> {
-    if (!this.multiplexed || code === 127 || !inCodePage(said)) return null;
+    if (!this.multiplexed || code === null || code === 255 || code === 127 || !inCodePage(said)) return null;
     return codePageDecoder(await this.exec(this.remote("chcp"), undefined, 10_000).catch(() => ""));
   }
   /**

@@ -332,7 +332,7 @@ export const posixHost: RemoteHost = {
   async inspect(ssh, session, socket) {
     const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_READ}`);
     const [os, arch, home, xdgConfig, herdrPath, ...lines] = inspection.split("\n");
-    if (!["Linux", "Darwin"].includes(os ?? "") || !["x86_64", "aarch64", "arm64"].includes(arch ?? "")) throw new Error(UNSUPPORTED_HOST);
+    if (!["Linux", "Darwin"].includes(os ?? "") || !["x86_64", "aarch64", "arm64"].includes(arch ?? "")) throw new Error(UNSUPPORTED_HOST, { cause: os });
     if (!home?.startsWith("/")) throw new Error("The SSH account's home directory ($HOME) could not be read on this PC");
     // the same XDG_CONFIG_HOME rule remote-entry.ts and herdr itself follow
     const herdrConfig = `${xdgConfig?.startsWith("/") ? xdgConfig : `${home}/.config`}/herdr`;
@@ -660,11 +660,17 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
 const noPowerShell = (error: unknown): boolean => error instanceof SshCommandFailed && (error.code === 127 || /^powershell: .*not found/im.test(error.message));
 /** ssh itself failed, or the command was stopped: nothing on that PC answered */
 const unanswered = (error: unknown): boolean => error instanceof SshCommandFailed && (error.code === 255 || error.code === null);
+/**
+ * What sh's failure leaves possible: Windows' shells end with 1 and say so on stderr for a missing sh, and the uname of a sh
+ * for Windows names it (MINGW64_NT-10.0). Anything else is a POSIX PC's own reason.
+ */
+const maybeWindows = (error: unknown): boolean => error instanceof SshCommandFailed ? unanswered(error) || error.code === 1 && error.said.length > 0
+  : error instanceof Error && error.message === UNSUPPORTED_HOST && /_NT\b/.test(String(error.cause));
 
 /**
- * Try sh first. If both shells fail, the reason is that of the shell the PC has: PowerShell's, unless it has none. A Windows
- * PC's words about a missing sh explain nothing, and its other languages are why this goes by exit codes. Where neither got
- * an answer, the first failure of the connection stays the reason.
+ * Try sh first. If both shells fail, the reason is that of the shell the PC has: PowerShell's on what may be a Windows PC,
+ * unless it has none. A Windows PC's words about a missing sh explain nothing, and its other languages are why this goes by
+ * exit codes. Where neither got an answer, the first failure of the connection stays the reason.
  */
 export async function detectHost(ssh: SshConnection, session?: string, socket?: string): Promise<{ host: RemoteHost; inspection: HostInspection }> {
   let posixError: unknown;
@@ -678,7 +684,7 @@ export async function detectHost(ssh: SshConnection, session?: string, socket?: 
   try { return { host: windowsHost, inspection: await windowsHost.inspect(ssh, session) }; }
   catch (error) {
     if (!(error instanceof WindowsProbeFailed)) throw error;
-    if (!noPowerShell(error.cause) && !(unanswered(posixError) && unanswered(error.cause))) throw error;
+    if (maybeWindows(posixError) && !noPowerShell(error.cause) && !(unanswered(posixError) && unanswered(error.cause))) throw error;
     throw posixError instanceof Error ? posixError : new Error(String(posixError));
   }
 }

@@ -1088,7 +1088,7 @@ describe("host detection", () => {
   // a shell that cannot find sh ends with 1 on Windows; ssh's own failure is told by its 255
   const pc = (shError: string | SshCommandFailed | null, ps: string | Error): SshConnection => ({
     run: async (script: string) => {
-      if (shError !== null) throw typeof shError === "string" ? new SshCommandFailed(shError, 1) : shError;
+      if (shError !== null) throw typeof shError === "string" ? new SshCommandFailed(shError, 1, Buffer.from(shError)) : shError;
       return script.includes("uname") ? "Linux\nx86_64\n/home/u\n/home/u/.config\n/usr/bin/herdr\nbundle-ready\n" : "/home/u/.config/herdr/herdr.sock";
     },
     runPowerShell: async (script: string) => {

@@ -25,7 +25,9 @@ esac
 echo "$kind" >> "$FAKE_PC/calls"
 [ -f "$FAKE_PC/$kind.out" ] && cat "$FAKE_PC/$kind.out"
 [ -f "$FAKE_PC/$kind.err" ] && cat "$FAKE_PC/$kind.err" >&2
-exit "$(cat "$FAKE_PC/$kind.code" 2>/dev/null || echo 1)"
+code="$(cat "$FAKE_PC/$kind.code" 2>/dev/null || echo 1)"
+[ "$code" = "stopped" ] && kill -TERM $$
+exit "$code"
 `;
 
 /** the bytes of code page 949 the PC sent */
@@ -36,10 +38,11 @@ const POSITION = "c0a7c4a1 20 c1d9 3a 31 20 b9aec0da 3a 31";
 const clixml = (...lines: (string | Buffer)[]) => Buffer.concat([Buffer.from('#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'),
   ...lines.flatMap((line) => [Buffer.from('<S S="Error">'), Buffer.from(line), Buffer.from("_x000D__x000A_</S>")]), Buffer.from("</Objs>")]);
 
-interface Answer { code: number; err?: string | Buffer; out?: string | Buffer }
+interface Answer { code: number | "stopped"; err?: string | Buffer; out?: string | Buffer }
 interface Pc { sh: Answer; powershell: Answer; chcp?: Answer }
 const KOREAN: Answer = { code: 0, out: Buffer.concat([hex("c8b0bcba 20 c4dab5e5 20 c6e4c0ccc1f6"), Buffer.from(": 949\r\n")]) };
 const NO_SH: Answer = { code: 1, err: notFound("sh") };
+const NOTICE = "** WARNING: connection is not using a post-quantum key exchange algorithm.\r\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\r\n";
 
 describe.skipIf(process.platform === "win32")("why a PC's check failed in both shells", () => {
   const cleanups: (() => void)[] = [];
@@ -83,6 +86,16 @@ describe.skipIf(process.platform === "win32")("why a PC's check failed in both s
     const { said } = await refused({ sh: NO_SH, powershell: { code: 1, err: Buffer.concat([notFound("tar"), clixml("경로를 찾을 수 없습니다.")]) }, chcp: KOREAN });
     expect(said).toBe("경로를 찾을 수 없습니다.");
   });
+  it("reads each record of PowerShell's one line in the encoding it came in, and asks nothing for one it does not show", async () => {
+    const progress = Buffer.concat([Buffer.from('<Obj S="progress" RefId="0"><MS><PR N="Record"><AV>'), hex(POSITION), Buffer.from("</AV></PR></MS></Obj>")]);
+    const mixed = (...lines: (string | Buffer)[]) => Buffer.from(clixml(...lines).toString("latin1").replace('<S S="Error">', `${progress.toString("latin1")}<S S="Error">`), "latin1");
+    expect(await refused({ sh: NO_SH, powershell: { code: 1, err: mixed("경로를 찾을 수 없습니다.") }, chcp: KOREAN })).toEqual({ said: "경로를 찾을 수 없습니다.", calls: ["sh", "powershell"] });
+    expect((await refused({ sh: NO_SH, powershell: { code: 1, err: mixed(hex(POSITION), "경로를 찾을 수 없습니다.") }, chcp: KOREAN })).said).toBe("위치 줄:1 문자:1\n경로를 찾을 수 없습니다.");
+  });
+  it.each(["Welcome! Server port 1252\r\n", "Copyright 2026\r\n"])("takes the code page from chcp's own line, after what the account's shell prints first: %j", async (banner) => {
+    const chcp = { code: 0, out: Buffer.concat([Buffer.from(banner), KOREAN.out as Buffer]) };
+    expect((await refused({ sh: NO_SH, powershell: { code: 1, err: notFound("powershell") }, chcp })).said).toStartWith("'powershell'은(는) 내부 또는 외부 명령");
+  });
   it.each([
     ["the PC does not tell its code page", { code: 1 }],
     ["its code page has no decoder here", { code: 0, out: "Aktive Codepage: 850.\r\n" }],
@@ -91,9 +104,8 @@ describe.skipIf(process.platform === "win32")("why a PC's check failed in both s
     expect((await refused({ sh: NO_SH, powershell: { code: 1, err: clixml("The profile could not be loaded", hex(POSITION)) }, chcp })).said).toBe("The profile could not be loaded\nPowerShell failed");
   });
   it("opens no further connection for it where each command is one of its own", async () => {
-    const notice = "** WARNING: connection is not using a post-quantum key exchange algorithm.\r\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\r\n";
-    expect(await refused({ sh: NO_SH, powershell: { code: 1, err: Buffer.concat([Buffer.from(notice), notFound("powershell")]) }, chcp: KOREAN }, false)).toEqual({ said: "PowerShell failed", calls: ["sh", "powershell"] });
-    expect((await refused({ sh: NO_SH, powershell: { code: 1, err: `${notice}'powershell' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n` } }, false)).said)
+    expect(await refused({ sh: NO_SH, powershell: { code: 1, err: Buffer.concat([Buffer.from(NOTICE), notFound("powershell")]) }, chcp: KOREAN }, false)).toEqual({ said: "PowerShell failed", calls: ["sh", "powershell"] });
+    expect((await refused({ sh: NO_SH, powershell: { code: 1, err: `${NOTICE}'powershell' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n` } }, false)).said)
       .toBe("'powershell' is not recognized as an internal or external command,\noperable program or batch file.");
   });
   it("says that PowerShell failed when it ended without a word", async () => {
@@ -108,11 +120,30 @@ describe.skipIf(process.platform === "win32")("why a PC's check failed in both s
   it.each([
     ["bash", { code: 127, err: "bash: line 1: powershell: command not found\n" }],
     ["a shell that speaks another language", { code: 127, err: "bash: 줄 1: powershell: 명령어를 찾을 수 없음\n" }],
+    ["a shell in an encoding of its own", { code: 127, err: Buffer.concat([Buffer.from("bash: powershell: "), hex(NOT_FOUND)]) }],
     ["csh, which has no exit code of its own for it", { code: 1, err: "powershell: Command not found.\n" }],
   ] as [string, Answer][])("keeps the reason of a PC without PowerShell, asking it nothing more: %s", async (_name, powershell) => {
     expect(await refused({ sh: { code: 2, err: "sh: 1: cannot create /tmp/x: Read-only file system\n" }, powershell, chcp: KOREAN }))
       .toEqual({ said: "sh: 1: cannot create /tmp/x: Read-only file system", calls: ["sh", "powershell"] });
     expect((await refused({ sh: { code: 0, out: "FreeBSD\namd64\n/home/u\n/home/u/.config\n\n" }, powershell })).said).toBe(UNSUPPORTED_HOST);
+  });
+  it.each([
+    ["Nushell", { code: 1, err: "Error: nu::shell::external_command\n  Command `powershell` not found\n" }],
+    ["csh in a language and encoding of its own", { code: 1, err: Buffer.concat([Buffer.from("powershell: "), hex(POSITION), Buffer.from("\n")]) }],
+    ["a connection that ends before PowerShell is asked", { code: 255, err: "Connection to pc closed by remote host.\r\n" }],
+  ] as [string, Answer][])("keeps the reason sh gave on a PC that has it: %s", async (_name, powershell) => {
+    expect((await refused({ sh: { code: 2, err: "sh: 1: cannot create /tmp/x: Read-only file system\n" }, powershell })).said).toBe("sh: 1: cannot create /tmp/x: Read-only file system");
+    expect((await refused({ sh: { code: 0, out: "FreeBSD\namd64\n/home/u\n/home/u/.config\n\n" }, powershell })).said).toBe(UNSUPPORTED_HOST);
+  });
+  it("does not blame PowerShell on a PC whose account runs no command, which says so on stdout alone", async () => {
+    const closed: Answer = { code: 1, out: "This account is currently not available.\n" };
+    expect((await refused({ sh: closed, powershell: closed })).said).toBe("SSH command failed (1)");
+  });
+  it("asks nothing more once ssh itself failed or the command was stopped, and says which it was", async () => {
+    const bytes = Buffer.from([0xff, 0xfe]), refusedTwice = { code: 255, err: "Connection refused\r\n" } as const;
+    expect(await refused({ sh: refusedTwice, powershell: { code: 255, err: bytes }, chcp: KOREAN })).toEqual({ said: "Connection refused", calls: ["sh", "powershell"] });
+    for (const err of [bytes, NOTICE, ""]) expect(await refused({ sh: NO_SH, powershell: { code: 255, err }, chcp: KOREAN })).toEqual({ said: "SSH command failed (255)", calls: ["sh", "powershell"] });
+    expect(await refused({ sh: NO_SH, powershell: { code: "stopped", err: notFound("x") }, chcp: KOREAN })).toEqual({ said: "PowerShell failed", calls: ["sh", "powershell"] });
   });
   it("keeps the first reason when ssh itself failed both times", async () => {
     expect((await refused({ sh: { code: 255, err: "Connection to pc closed by remote host.\r\n" }, powershell: { code: 255, err: "mux_client_request_session: read from master failed: Broken pipe\r\n" } })).said)
