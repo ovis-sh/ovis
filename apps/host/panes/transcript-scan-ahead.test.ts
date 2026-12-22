@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
@@ -341,23 +342,28 @@ describe("a transcript that changes while it is scanned", () => {
       it(`shows what a new reader finds when it is rewritten ${how} while its scan waits, after ${before}`, async () => {
         const ordinary = longTranscriptForTests(1);
         try {
-          const path = sessionPath(), other = sessionPath();
-          writeFileSync(other, talk(40_000, 800));
+          const path = sessionPath();
           await prepare(path);
           const kept = clearScans.get(path)!.scanned;
           expect(kept).toBeGreaterThan(10 * MB);
           expect(kept).toBeLessThan(statSync(path).size - MB);
-          let read: ReturnType<typeof look> | undefined, lookup: ReturnType<typeof transcriptImageAsync> | undefined;
-          const rewrite = async () => {
-            // its scan has seen that the kept part fits, and waits for the other's window to end
-            for (let turn = 0; turn < 60; turn += 1) await new Promise((resolve) => setImmediate(resolve));
-            writeFileSync(path, text);
-            lookup = transcriptImageAsync(path, `${id(70)}:0`);
-          };
-          let rewriting: Promise<void> | undefined;
-          await judged(() => look(other), () => { read = look(path); rewriting = rewrite(); });
-          await rewriting;
-          const page = await read, served = await lookup, later = await look(path);
+          const handle = await open(path);
+          const reads = Object.getPrototypeOf(handle) as { read: (into: Buffer, offset: number, length: number, position: number) => Promise<{ bytesRead: number }> };
+          await handle.close();
+          const readFile = reads.read;
+          let lookup: ReturnType<typeof transcriptImageAsync> | undefined;
+          const spy = spyOn(reads, "read").mockImplementation(async function (this: typeof reads, ...at) {
+            const done = await readFile.apply(this, at);
+            // the bytes that say whether the kept part fits are read, and the scan has yet to take its turn
+            if (lookup === undefined && at[2] === 64 && at[3] === kept - 64) {
+              writeFileSync(path, text);
+              lookup = transcriptImageAsync(path, `${id(70)}:0`);
+            }
+            return done;
+          });
+          const page = await look(path).finally(() => spy.mockRestore());
+          expect(lookup).toBeDefined();
+          const served = await lookup, later = await look(path);
           forgetTranscriptState();
           const whole = shown(afresh(path));
           expect(shown(page)).toEqual(whole);
