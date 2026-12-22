@@ -492,7 +492,8 @@ export async function claudeProcessRecord(
   }
 }
 
-type RecordGuard = (unchanged: () => boolean) => void;
+/** `writtenAt`: when the file last changed, by the file system's clock, in ms. */
+export type RecordGuard = (unchanged: () => boolean, writtenAt: number) => void;
 
 /**
  * A small file Claude Code keeps (a PID record, a job's state), or null when it is no regular file or
@@ -510,7 +511,7 @@ export async function readSmallFile(path: string, max: number, capture?: RecordG
         return now.dev === info.dev && now.ino === info.ino && now.size === info.size
           && now.ctimeNs === info.ctimeNs && now.mtimeNs === info.mtimeNs;
       } catch { return false; }
-    });
+    }, Number(info.ctimeNs > info.mtimeNs ? info.ctimeNs : info.mtimeNs) / 1e6);
     const bytes = Buffer.alloc(max + 1);
     let length = 0;
     // One read may return less than the file holds; only a read of nothing is its end.
@@ -930,16 +931,18 @@ export async function claudeForegroundSession(
     // a `claude attach` client keeps no PID record: its job's state names the session it shows (#1876)
     const attach = await attachClientJob(dir, only.pid, only.argv);
     if (attach !== null && strict) throw new Error("a claude attach client's session is its job's");
-    if (attach !== null) return attach.job === null ? null : await claudeJobSession(dir, attach.job, capture);
+    // the state's own time says nothing of the client, which can open another job
+    if (attach !== null) return attach.job === null ? null : await claudeJobSession(dir, attach.job, capture && ((unchanged) => capture(unchanged, Infinity)));
     let own = () => true;
     const record = await claudeProcessRecord(home, only.pid, dir, process.platform, recentProcessTable, strict ? "throw" : "none", "interactive",
-      (unchanged) => { own = unchanged; capture?.(unchanged); });
+      (unchanged, at) => { own = unchanged; capture?.(unchanged, at); });
     if (record === null || record.parkedJobId === null) return record?.sessionId ?? null;
     if (strict) throw new Error("a conversation that moved to a background job is that job's");
     const moved = await claudeMovedSession(dir, only.pid, record);
     if (moved?.shown.shows !== "job") return null;
     const { unchanged } = moved.shown;
-    capture?.(() => own() && unchanged());
+    // nor does any file's time say when the pane opened this job
+    capture?.(() => own() && unchanged(), Infinity);
     return moved.session;
   } catch (error) {
     if (strict) throw error;
