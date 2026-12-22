@@ -5,6 +5,7 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { closeDocuments } from "./doc-panel.ts";
+import { assertSearchFocusLine } from "./search-focus-line.ts";
 
 const EVIDENCE = process.env.UI_EVIDENCE_DIR;
 
@@ -37,18 +38,7 @@ async function run(browser: Browser, origin: string, port: number, width: number
     return { focused: input.matches(":focus-visible"), starts: parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft), ring: style.outlineStyle === "none" ? 0 : Math.max(0, -parseFloat(style.outlineOffset)) };
   });
   assert.ok(letter.focused && letter.ring <= letter.starts, `${tag}: the focus ring leaves the first letter typed whole (${JSON.stringify(letter)})`);
-  // forced colors repaint every border alike: the row's line must still tell a focused field from one at rest
-  await page.emulateMedia({ forcedColors: "active" });
-  const searchRow = (): Promise<{ line: string; below: number }> => page.locator(".palette-search").evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { line: `${style.borderBottomWidth} ${style.borderBottomColor}`, below: Math.round(element.nextElementSibling!.getBoundingClientRect().top - element.getBoundingClientRect().top) };
-  });
-  const focusedRow = await searchRow();
-  await page.getByRole("button", { name: "Close command palette", exact: true }).focus();
-  const restingRow = await searchRow();
-  assert.notEqual(focusedRow.line, restingRow.line, `${tag}: with forced colors the search row's line shows the focus`);
-  assert.equal(focusedRow.below, restingRow.below, `${tag}: and moves nothing below it`);
-  await page.emulateMedia({ forcedColors: "none" });
+  await assertSearchFocusLine(page, page.locator(".palette-search"), page.getByRole("button", { name: "Close command palette", exact: true }), `palette ${tag}`);
   await search.focus();
   await page.getByRole("option", { name: "Open a page on this PC…", exact: true }).click();
   assert.equal(await search.inputValue(), "localhost:", `${tag}: the row starts the address and keeps the palette open`);
