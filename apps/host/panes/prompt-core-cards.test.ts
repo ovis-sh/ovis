@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { holdingCore, PAINTS } from "../core/holding-core.fake.ts";
+import * as client from "../herdr/client.ts";
 import * as agy from "./agy-selection.ts";
 import { type CardMove, MOVES, plays } from "./card-moves.fixture.ts";
 import { answer, card, heldScreen, omoCall, omoFormScreen, omoTypingScreen, omoWidget, withOmo, withPane, type Pane } from "./prompt.answers.fixture.ts";
@@ -95,6 +96,27 @@ test("presses no key once Antigravity shows the same question in another convers
   });
 });
 
+test("answers Antigravity's question on herdr-core while its status row changes, and not once the question has", async () => {
+  using _selected = spyOn(agy, "agySelection").mockResolvedValue("first");
+  for (const [from, to, sent] of [["Gemini 3.8 Flash · high", "Gemini 3.8 Flash · high · 12s", ["enter"]], ["(Recommended) hello.txt", "(Recommended) world.txt", []]] as const) {
+    await withPane("agy", "blocked", recorded("agy-1.5.6-ask"), async (pane) => {
+      const prompt = (await card())!;
+      using core = onCore(pane, PAINTS.kitty, () => { pane.screen = "Working…"; }, 0, () => { pane.screen = pane.screen.replace(from, to); });
+      const { status } = await answer(prompt.id, { option_index: 0 });
+      expect([to, status, core.pressed]).toEqual([to, sent.length ? 200 : 409, sent.map((key) => `${key} on ${ANOTHER}`)]);
+    });
+  }
+});
+
+test("presses no key into the shell under dsh-tui's panel once dsh has ended while the key's attach opens on herdr-core", async () => {
+  for (const at of [0, 1]) await withPane("dsh-tui", "blocked", recorded("dsh-question-0.20.0-q1"), async (pane) => {
+    const prompt = (await card())!;
+    using core = onCore(pane, PAINTS.legacy, () => { pane.screen = recorded("dsh-question-0.20.0-q1-down"); }, at, () => { pane.status = "idle"; });
+    const { status, code } = await answer(prompt.id, { option_index: 1 });
+    expect([at, status, code, core.pressed]).toEqual([at, 409, "prompt_changed", ["down", "enter"].slice(0, at)]);
+  });
+});
+
 test("goes back to Codex's earlier question at once on herdr-core, never on the card that comes up later", async () => {
   for (const changesAt of [undefined, 0]) await withPane("codex", "blocked", recorded("question-steps-codex-0.166.0-q2"), async (pane) => {
     using core = onCore(pane, PAINTS.kittyEvents, () => { pane.screen = recorded("question-steps-codex-0.166.0-q1"); }, changesAt);
@@ -116,6 +138,9 @@ test.skipIf(process.platform !== "linux")("opens OmO's pending question at once 
     expect([status, code, core.pressed]).toEqual(changesAt === undefined ? [200, undefined, ["alt+up", "down", "enter"]] : [409, "prompt_changed", []]);
   });
 });
+
+/** Each key Ovis pressed on Herdr, which presses it at once, and what it asked for besides */
+const asksOf = (sending: { mock: { calls: Parameters<typeof client.paneSendKeys>[] } }) => sending.mock.calls.map(([, keys, , , , automatic, , direct]) => [keys.join(" "), { ...(automatic && { automatic }), ...(direct && { direct }) }]);
 
 /** `count` questions of one OmO call that waits for none of them, the first `answered` of them answered already */
 const omoQuestions = (count: number) => Array.from({ length: count }, (_, i) => ({ header: ["QA", "Later", "Last"][i]!, question: ["Which one?", "Another?", "And then?"][i]!, options: [{ label: "First" }, { label: "Second" }] }));
@@ -192,5 +217,24 @@ test.each([
     using core = onCore(pane, PAINTS.kittyEvents, takes, changesAt);
     const response = await answer(prompt.id, { option_index: 1 }, { codexHome });
     expect([response.status, core.pressed]).toEqual(changesAt === undefined ? [status, [...keys]] : [changing === 0 ? 409 : status, keys.slice(0, changing)]);
+  });
+  await withCodexQueue([...asked], opens, async (pane, codexHome, takes) => {
+    pane.onSent = takes;
+    using sending = spyOn(client, "paneSendKeys");
+    expect((await answer((await card(codexHome))!.id, { option_index: 1 }, { codexHome })).status).toBe(status);
+    expect(asksOf(sending)).toEqual(keys.map((key) => [key, key.startsWith("alt") ? {} : { automatic: true }]));
+  });
+});
+
+test.skipIf(process.platform !== "linux")("opens OmO's pending question on Herdr by the key alone", async () => {
+  await withOmo(async (pane) => {
+    let at = 0;
+    pane.onSent = (key) => {
+      if (key === "down") at += 1;
+      pane.screen = key === "enter" ? "Working…" : omoFormScreen(at);
+    };
+    using sending = spyOn(client, "paneSendKeys");
+    expect((await answer((await card())!.id, { option_index: 1 })).status).toBe(200);
+    expect(asksOf(sending)).toEqual([["alt+up", {}], ["down", { automatic: true }], ["enter", { automatic: true }]]);
   });
 });

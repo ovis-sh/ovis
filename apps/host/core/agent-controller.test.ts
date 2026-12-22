@@ -119,20 +119,26 @@ it.each(["kitty", "kittyEvents", "legacy"] as const)("presses an interrupt at on
   }
 });
 
-it("interrupts only the agent that was in front when it was asked, on herdr-core", async () => {
+it("interrupts unless another agent is seen in front by the time the key can go, on herdr-core", async () => {
   const agents = new AgentController({}, new SessionManager(() => "one"));
   const root = mkdtempSync(join(tmpdir(), "ovis-interrupt-"));
-  let looks: (number | null)[] = [], front: number | null = null;
+  /** what stands in front at each look at the pane, the last of them from then on */
+  let looks: string[] = [], front = "";
   const pane = spyOn(herdr, "paneGet").mockImplementation(async () => {
     front = looks.length > 1 ? looks.shift()! : looks[0]!;
-    return { pane_id: "p", cwd: root, agent: front === null ? null : "claude" } as Awaited<ReturnType<typeof herdr.paneGet>>;
+    if (front === "no answer") throw new herdr.HerdrError("timeout", front);
+    return { pane_id: "p", cwd: root, agent: front === "a shell" ? null : "claude" } as Awaited<ReturnType<typeof herdr.paneGet>>;
   });
-  const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async () => {
-    if (front === null) throw new herdr.HerdrError("timeout", "no answer");
-    return { foreground_processes: [{ pid: front, argv: ["claude"], cwd: root }] } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>;
-  });
+  const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({
+    foreground_processes: [front === "its command" ? { pid: 200, argv: ["sleep", "60"], cwd: root } : { pid: front === "Claude" ? 41 : 42, argv: ["claude"], cwd: root }],
+  }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
   try {
-    for (const [asked, now, stops] of [[41, 41, true], [41, 42, false], [41, null, false], [null, 42, true]] as const) {
+    for (const [asked, now, stops] of [
+      ["Claude", "Claude", true], ["Claude", "another Claude", false],
+      // hc names the job in front alone: while Claude runs a command there, that one
+      ["Claude", "its command", true], ["Claude", "no answer", true], ["Claude", "a shell", true],
+      ["its command", "Claude", true], ["a shell", "Claude", true],
+    ] as const) {
       // as it is asked, and right before the key: the lane and the attach take time
       looks = [asked, now];
       const pressed: string[] = [];

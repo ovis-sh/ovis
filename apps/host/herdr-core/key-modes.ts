@@ -113,8 +113,9 @@ export class KeyModeTracker {
           if (mode === 1) this.cursorKeys = char === "h";
           if (ALTERNATE_SCREENS.has(mode)) this.alternate = char === "h";
           if (mode === WIN32_INPUT) {
-            // of an alternate screen it shows, the first paint names kitty's flags only where there are any
-            if (!this.paintEnded && this.alternate && this.stack().entries.length === 0) this.stack().entries.push(0);
+            // The first paint sets the main screen's flags always, an alternate one's only where there are any (hc 0.1.11 to
+            // 0.1.23), and all of it before this. From a core that named none at all, silence says nothing.
+            if (!this.paintEnded && this.stacks.main.entries.length > 0 && this.stack().entries.length === 0) this.stack().entries.push(0);
             this.paintEnded = true;
             this.win32Input = char === "h";
           }

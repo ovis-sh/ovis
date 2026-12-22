@@ -187,8 +187,9 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
           if (!open || now() > readUntil) throw new KeyRefused();
         }
         if (!claudeTarget && !parsedPrompt?.claudeAsk) {
-          // the same look once more, for a write that takes time to reach the pane (cardKey)
-          const again = () => verifyDialog(now() + SETTLE_MS, same, screenOnly, () => !request.signal.aborted).catch(() => false);
+          // the same looks once more, for a write that takes time to reach the pane (cardKey)
+          const again = () => guardKey(body.pane_id, agent, guardUntil === null ? look : lapsesIn(SETTLE_MS))
+            .then(() => verifyDialog(now() + SETTLE_MS, same, screenOnly, () => !request.signal.aborted)).catch(() => false);
           return verifyDialog(readUntil, same, screenOnly, (shown, screen) => write(shown, pressing.direct ? again : undefined, screen));
         }
         const confirm = async () => {
@@ -420,7 +421,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               const { sending } = await verifyThenSend(deadline, deadlineAt, deadlineAt,
                 (shown, _screen, settled) => shown !== null && from(shown) && inTime()
                   && (!parsedPrompt?.claudeAsk || (settled !== null && from(settled))),
-                (_shown, confirm) => ({ sending: inputController.sendKeys(CARD, body.pane_id, [key], { guard: inTime, confirm, ...pressing }) })).catch((error: unknown) => {
+                (_shown, confirm) => ({ sending: inputController.sendKeys(CARD, body.pane_id, [key], { guard: inTime, confirm, automatic: true, ...pressing }) })).catch((error: unknown) => {
                 throw error instanceof KeyRefused ? new MoveLapsed() : error;
               });
               sending.catch(() => undefined);
@@ -794,11 +795,12 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               return live;
             } : agyTarget !== undefined ? async () => {
               const signal = AbortSignal.any([look, deadline]);
-              // Even within one conversation the question (or its cursor) may change while connecting.
-              confirmationRefused = !asked() || agyTarget !== await untilAborted(agySelection(body.pane_id), signal)
-                || (verifiedScreen !== undefined && (!verifiedScreen
-                  || verifiedScreen !== await untilAborted(liveScreen(body.pane_id), signal)
-                  || agyTarget !== await untilAborted(agySelection(body.pane_id), signal)));
+              const other = async () => agyTarget !== await untilAborted(agySelection(body.pane_id), signal);
+              // Even within one conversation the question (or its cursor) may change while connecting. An attach takes long
+              // enough for Antigravity's status rows to change too: there it is the card that must be the same
+              const changed = async () => confirmDialog ? !await confirmDialog()
+                : !verifiedScreen || verifiedScreen !== await untilAborted(liveScreen(body.pane_id), signal);
+              confirmationRefused = !asked() || await other() || (verifiedScreen !== undefined && (await changed() || await other()));
               return !confirmationRefused && asked();
             } : confirmDialog && (async () => {
               confirmationRefused = !await confirmDialog() || !asked();
@@ -806,7 +808,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
             });
             try {
               // the card's own keys: no draft of the person's for herdr-core to hold their next chat message for (#5518)
-              if (step.keys) await inputController.sendKeys(CARD, body.pane_id, step.keys, { guard, confirm, ...pressing });
+              if (step.keys) await inputController.sendKeys(CARD, body.pane_id, step.keys, { guard, confirm, automatic: true, ...pressing });
               else if (step.text !== undefined) {
                 await inputController.sendText(CARD, body.pane_id, step.text, { guard, confirm, automatic: true });
                 if (responder === "codex-async-question") answerTyped = true;

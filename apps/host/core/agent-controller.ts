@@ -248,12 +248,15 @@ export class AgentController {
   /**
    * The SDK's interrupt is the same Ctrl+C a person sends through the terminal key lane. herdr-core holds a key sent by
    * name until nobody has typed for 3 s, and this one would then stop a later turn or clear a draft: there it goes at
-   * once, to the agent it was asked for.
+   * once, unless another agent is seen in front by then. None seen is no other: a command the agent runs can be in front.
    */
   interrupt(paneId: string, input: PaneInput) {
     if (capabilities().attach !== "hc") return this.send(paneId, { keys: ["ctrl+c"] }, input);
     const asked = agentInFront(paneId);
-    return this.send(paneId, { keys: ["ctrl+c"] }, input, { direct: true, confirm: async () => await asked === null || await asked === await agentInFront(paneId) });
+    return this.send(paneId, { keys: ["ctrl+c"] }, input, { direct: true, confirm: async () => {
+      const before = await asked, now = before === null ? null : await agentInFront(paneId);
+      return now === null || now === before;
+    } });
   }
 
   /** Raw terminal input from the HTTP API. Composer sends use delivery() with their own lease and receipts. */

@@ -64,6 +64,8 @@ describe("KeyModeTracker", () => {
     expect(fed(alternate("\x1b[=5;1u", ""), "\x1b[?1049l")?.kittyFlags).toBe(5);
     expect(fed(alternate("\x1b[=5;1u", "\x1b[=7;1u"))?.kittyFlags).toBe(7);
     expect(fed(alternate("", ""), "\x1b[<u")).toBeNull();
+    // a core whose paint names no screen's flags does not say there are none
+    expect(fed("\x1b[?1049l\x1b[?1049h\x1b[0m\x1b[?9001l")).toBeNull();
   });
 
   it("knows no mode while the program reads Windows key records (win32-input-mode)", () => {
