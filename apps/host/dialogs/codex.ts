@@ -592,6 +592,12 @@ export function codexOwnScreenOpen(screen: string): boolean {
 }
 
 /**
+ * Whether the screen ends with Codex's words for the editor of its Ctrl+G. A message may wait in the queue under that one:
+ * its end is seen where the program is (terminal-holder.ts).
+ */
+export const codexWaitsForEditor = (screen: string): boolean => codexEditorOpen(plainLines(screen, true).map((row) => row.trim()).filter(Boolean).at(-1) ?? "");
+
+/**
  * A list's row under the cursor: where the box has its mark, or (a question's) indented and apart from the last message.
  * The box draws a text that starts with a number the same way; a row right under its first one is a text that quotes a list.
  */

@@ -394,7 +394,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
                   (working) => pending.typedAtOnce(message.pane_id, working), false, message.id, agentOnly, queue, { uncertain: afterWriteFailure, started });
                 if (typed.ok) return { ...typed, sending_at: sendingAt };
                 if (typed.code === "pending_wait") waited = true;
-                else if (typed.check !== TERMINAL_HELD && !(native && (typed.code === "native_queue_unavailable" || (typed.code === "input_draft" && typed.refusal)))) return typed;
+                else if (!(typed.code === "agent_blocked" && typed.check === TERMINAL_HELD) && !(native && (typed.code === "native_queue_unavailable" || (typed.code === "input_draft" && typed.refusal)))) return typed;
               }
             }
             if (!waited) pending.observe(message.pane_id, held && !context.working ? "working" : context.pane.agent_status, mark);

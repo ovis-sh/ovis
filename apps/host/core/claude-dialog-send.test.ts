@@ -381,6 +381,22 @@ it.skipIf(!linux)("types nothing into a program Claude opened, takes messages in
   await settled();
 });
 
+it.skipIf(!linux)("does not queue a message whose text went in right before Claude opened a program", async () => {
+  const pasted = () => calls.some((call) => call.method === "pane.send_text");
+  using _open = spyOn(jobs, "linuxTerminalChild").mockImplementation(() => pasted() ? { pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true } : null);
+  screen = ["● Done", "", RULE, "❯ ", RULE, "  ? for shortcuts"].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  const pane = { pane_id: "w:p1", terminal_id: "w:p1", agent: "claude", agent_status: "idle" } as HerdrPane;
+  const frames: ServerMessage[] = [];
+  const { owner, delivery, settled } = attachedQueue(() => pane, (frame) => frames.push(frame), { paneId: "w:p1", submitText: submit(), deadline: 20_000 });
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "w:p1", text: "hello", payload: "hello", delivery: "queue" });
+  await settled();
+  expect(typed().map((call) => call.method)).toEqual(["pane.send_text"]);
+  expect(frames.flatMap((frame) => frame.type === "submit-result" ? [[frame.ok, frame.code, frame.pending]] : [])).toEqual([[false, "submit_changed", undefined]]);
+  expect(delivery.pending.queued("w:p1")).toBe(false);
+});
+
 it.skipIf(!linux)("looks no more at a program Claude opened once the server stops", async () => {
   using _open = spyOn(jobs, "linuxTerminalChild").mockReturnValue({ pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true });
   const pauses: (() => void)[] = [];

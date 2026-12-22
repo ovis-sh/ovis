@@ -94,15 +94,19 @@ describe.skipIf(process.platform !== "linux")("terminalHolder", () => {
     expect(await terminalHolder("p", "codex")).toMatchObject({ pid: 44 });
   });
 
-  it("holds nothing where it cannot tell: no program, no word of the pane or its screen, or an agent on another PC", async () => {
+  it("does not take a runtime that did not answer for a free terminal: the send fails, and the wait looks again", async () => {
+    for (const read of [info, screen]) {
+      below();
+      const back = terminalReturned("p", "codex");
+      expect(await back()).toBe(false);
+      read.mockRejectedValue(new Error("herdr did not answer"));
+      await expect(requireTerminal("p", "codex")).rejects.toThrow("herdr did not answer");
+      for (let look = 0; look < 3; look++) await expect(back()).rejects.toThrow("herdr did not answer");
+    }
+  });
+  it("holds nothing where there is nothing to tell: no program, or an agent on another PC", async () => {
     below();
     child.mockReturnValue(null);
-    expect(await terminalHolder("p", "codex")).toBeNull();
-    below();
-    info.mockRejectedValue(new Error("herdr did not answer"));
-    expect(await terminalHolder("p", "codex")).toBeNull();
-    below();
-    screen.mockRejectedValue(new Error("herdr did not answer"));
     expect(await terminalHolder("p", "codex")).toBeNull();
     below();
     expect(await terminalHolder("p", "codex", { pane_id: "p", shell_pid: 40, foreground_processes: [], other_machine: true })).toBeNull();

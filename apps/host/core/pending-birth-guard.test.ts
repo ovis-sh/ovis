@@ -311,6 +311,17 @@ it("refuses to queue a message while one of Codex's own screens is up, as with a
   expect(listed()).toEqual([]);
 });
 
+const CODEX_EDITOR = CODEX_COMPOSER.replace("← for agents · ? for shortcuts", "Save and close external editor to continue.");
+
+it("takes a message into the queue while the editor of Codex's Ctrl+G is open, and sends it once the turn ends with that closed", async () => {
+  expect(await drain({ mode: "codex-queued", screen: CODEX_EDITOR, beforeDrain: (pane) => { pane.screen = CODEX_COMPOSER; } })).toEqual(["paste", "Enter"]);
+});
+
+it("types no queued message while Codex says its editor is open, and holds it where the program itself is not seen", async () => {
+  expect(await drain({ mode: "codex-queued", screen: CODEX_EDITOR })).toEqual([]);
+  expect(listed()).toEqual(HELD_FOR_SCREEN);
+});
+
 it("types no queued message into a screen of Codex's own that opens during the last checks before the paste, and holds it", async () => {
   expect(await drain({ mode: "codex-queued", screen: CODEX_COMPOSER, after: (pane) => { pane.screen = CODEX_OWN_SCREENS["/rename's field"]; } })).toEqual([]);
   expect(listed()).toEqual(HELD_FOR_SCREEN);

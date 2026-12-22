@@ -40,7 +40,7 @@ import { codexQuestionsCollapsed, parseInteractivePrompt, waitingKindOf } from "
 import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { claudeAskPending } from "../dialogs/claude.ts";
-import { codexOwnScreenOpen } from "../dialogs/codex.ts";
+import { codexOwnScreenOpen, codexWaitsForEditor } from "../dialogs/codex.ts";
 import { PendingInputs, samePendingIdentity, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront, runsAgentProgram } from "../panes/agent-process.ts";
@@ -918,7 +918,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const waitingCard = acceptWaitingCard && pane.agent_status !== "blocked" && !(own instanceof CodexOwnScreenRefusal)
       && ((current.agent === "claude" && claudeAskPending(screen))
         || (waits && prompt !== null && waitingKindOf(prompt) !== undefined && !registry.waits(current.agent ?? "", screen)));
-    if (own !== null && !waitingCard) throw own;
+    if (own !== null && !waitingCard && !(admitted && codexWaitsForEditor(screen))) throw own;
     if (current.agent && pane.agent_status !== "blocked" && !waitingCard && agentPickerWaits(current.agent, screen)) throw agentPickerRefusal();
     if (current.agent && ((!waitingCard && (waits || registry.waits(current.agent, screen, isAgentAtRest(pane.agent_status)))) || (pane.agent_status === "blocked" && !collapsed))) {
       throw new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal");

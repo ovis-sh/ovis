@@ -19,7 +19,7 @@ function withoutRuntimeOptions(argv: string[]): string[] {
 }
 
 const boxDrawn = (paneId: string, agent: string): Promise<boolean | null> =>
-  paneRead({ paneId, source: "detection", format: "text" }).then((read) => ownBoxDrawn(agent, read.text), () => null);
+  paneRead({ paneId, source: "detection", format: "text" }).then((read) => ownBoxDrawn(agent, read.text));
 
 /**
  * The one answer to "does the agent have the terminal now": the program it opened there and waits for (the editor of its
@@ -28,11 +28,11 @@ const boxDrawn = (paneId: string, agent: string): Promise<boolean | null> =>
  * of its own has the terminal. In the agent's own job one that started with the agent is a part of it, and a later one has
  * the terminal where it waits for the next key, where the terminal takes whole lines, or where the agent's box is not on
  * the screen, as under vim; of an agent whose box nobody reads, that is not said. Read on Linux alone: elsewhere, and
- * where the agent runs on another PC, null says nothing.
+ * where the agent runs on another PC, null says nothing. It throws where the runtime does not answer: that is no null.
  */
 export async function terminalHolder(paneId: string, agent: string | null | undefined, known?: ProcessInfo | null | (() => Promise<ProcessInfo | null | undefined>)): Promise<TerminalChild | null> {
   if (process.platform !== "linux" || agent == null) return null;
-  const info = await (typeof known === "function" ? known() : known ?? paneProcessInfo(paneId).catch(() => null));
+  const info = await (typeof known === "function" ? known() : known ?? paneProcessInfo(paneId));
   const shell = info?.shell_pid;
   if (typeof shell !== "number" || info?.other_machine) return null;
   const screen = OWN_SCREENS.get(agent);
@@ -73,7 +73,7 @@ export async function requireTerminal(paneId: string, agent: string | null | und
 
 /**
  * Whether what TerminalHeldRefusal refused has ended, asked again and again: the agent has the terminal and draws its box
- * again. One whose box is not made out has it by the second look.
+ * again. One whose box is not made out has it by the second look. A look the runtime does not answer throws, and counts for none.
  */
 export function terminalReturned(paneId: string, agent: string | null): () => Promise<boolean> {
   let free = false;
