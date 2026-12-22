@@ -203,6 +203,15 @@ it("queues inside Copilot on herdr-core right after the last check, not when hc 
   expect(core.input).toEqual(['"\\u001b[113;5u" on the paste']);
 });
 
+it("sends Copilot no queue key once another client typed into its box, while the key's attach opens on herdr-core", async () => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "working", undefined, "copilot");
+  d.screen(copilotPrompt(""));
+  using core = holdingCore("copilot", { pasted: () => d.screen(copilotPrompt("follow up")), painted: () => d.screen(copilotPrompt("follow up, no")) });
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(core.input).toEqual([]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
+});
+
 it("waits for Copilot to draw the paste without typing it twice", async () => {
   const d = delivery({ pid: 41001, name: "copilot" }, "idle", undefined, "copilot");
   d.screen(copilotPrompt(""));
@@ -313,19 +322,29 @@ it.each(["current", "last seen", "missing", "changed", "no target"])("only queue
   if (scenario !== "current") expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
 });
 
+const openCodeBox = (text: string) => readFileSync(join(import.meta.dir, "../fixtures/opencode-session-2.2.2.txt"), "utf8")
+  .replace("  ┃\n  ┃\n  ┃\n  ┃  Build", `  ┃\n  ┃  ${text}\n  ┃\n  ┃  Build`);
+
 it("queues inside OpenCode on herdr-core with both keys in one write, right after the last check", async () => {
   const d = openCodeDelivery();
-  using core = holdingCore("opencode");
+  using core = holdingCore("opencode", { pasted: () => d.screen(openCodeBox("follow up")) });
   await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: d.target });
   expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
   expect(core.input).toEqual(['"\\u001b[120;5u\\r" on the paste']);
 });
 
+it("sends OpenCode no queue key once another client typed into its box, while the key's attach opens on herdr-core", async () => {
+  const d = openCodeDelivery();
+  using core = holdingCore("opencode", { pasted: () => d.screen(openCodeBox("follow up")), painted: () => d.screen(openCodeBox("follow up, no")) });
+  await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: d.target });
+  expect(core.input).toEqual([]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false });
+});
+
 it.each(["working", "idle"])("retains the entire queued OpenCode follow-up over a draft when the host sees %s", async status => {
   const d = openCodeDelivery();
-  const plain = readFileSync(join(import.meta.dir, "../fixtures/opencode-session-2.2.2.txt"), "utf8");
-  const draft = plain.replace("  ┃\n  ┃\n  ┃\n  ┃  Build", "  ┃\n  ┃  leftover draft\n  ┃\n  ┃  Build");
-  expect(draft).not.toBe(plain);
+  const draft = openCodeBox("leftover draft");
+  expect(draft).toContain("leftover draft");
   // A working frame still in the browser can request the native queue after
   // the host has seen the turn finish. In either case the draft stays intact.
   if (status === "idle") d.idle();
@@ -338,7 +357,7 @@ it.each(["working", "idle"])("retains the entire queued OpenCode follow-up over 
   await d.settled();
   expect(d.writes).toEqual([]);
   expect(queueOf(d.frames)).toMatchObject([{ text: "follow up", state: "held", error: { code: "input_draft" } }]);
-  d.screen(plain.replace("esc interrupt", ""));
+  d.screen(openCodeBox("").replace("esc interrupt", ""));
   d.setStatus("idle");
   await d.settled();
   expect(d.writes).toEqual([]);

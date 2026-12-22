@@ -13,9 +13,10 @@ export const PAINTS = {
 /**
  * The pane `p` on a stand-in for hc 0.1.23: the adapter, the wire and the client are real. hc holds a key sent by name
  * until nobody has typed for 3 s, our paste included, and presses it on whatever the box holds by then: here another
- * client has added a letter meanwhile. `input`: what reached the program, and on which box.
+ * client has added a letter meanwhile. `input`: what reached the program, and on which box. `painted`: hc has painted the
+ * attach a key goes on, and the key has not gone yet.
  */
-export function holdingCore(path: string, { paint = PAINTS.kitty, pasted }: { paint?: string; pasted?: () => void } = {}) {
+export function holdingCore(path: string, { paint = PAINTS.kitty, pasted, painted }: { paint?: string; pasted?: () => void; painted?: () => void } = {}) {
   // a harness replaces the client's two writes with a list of its own: here they go to the pane
   for (const write of [paneSendText, paneSendKeys]) (write as { mockRestore?: () => void }).mockRestore?.();
   const input: string[] = [];
@@ -34,7 +35,10 @@ export function holdingCore(path: string, { paint = PAINTS.kitty, pasted }: { pa
     async open(method: string, _params: unknown, handlers: { onData(bytes: Uint8Array): void }, _timeout: unknown, beforeWrite?: () => void) {
       if (method !== "terminal.attach") throw new Error(method);
       beforeWrite?.();
-      queueMicrotask(() => { handlers.onData(new TextEncoder().encode(paint)); });
+      queueMicrotask(() => {
+        if (box === "the paste") painted?.();
+        handlers.onData(new TextEncoder().encode(paint));
+      });
       return { result: { terminal }, channel: {
         close: async () => {},
         write(bytes: string) {

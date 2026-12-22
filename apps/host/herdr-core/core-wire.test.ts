@@ -690,12 +690,12 @@ describe("herdr-core adapter", () => {
   /** hc's first paint for a program that asked for kitty's keys or none, and the same two in Windows' ConPTY */
   const KITTY = "\u001b[=5;1u\u001b[?9001l", NO_MODE = "\u001b[=0;1u\u001b[?9001l", CONPTY_KITTY = "\u001b[=5;1u\u001b[?9001h", CONPTY = "\u001b[=0;1u\u001b[?9001h";
   /** `t1` with that first paint of an attach; null: none comes. */
-  const paintedPane = async (paint: string | null) => {
+  const paintedPane = async (paint: string | null, painted?: (core: FakeCore) => void) => {
     const steps: string[] = [];
     const made = await setup([terminal("t1")], {
       "terminal.attach": () => {
         const core = made.cores.at(-1)!, channel = core.channel();
-        if (paint !== null) setTimeout(() => { steps.push("paint"); core.data(channel, paint); }, 0);
+        if (paint !== null) setTimeout(() => { steps.push("paint"); painted?.(core); core.data(channel, paint); }, 0);
         return { channel, terminal: terminal("t1") };
       },
       "terminal.keys": ({ keys }) => { steps.push(`by name: ${(keys as string[]).join(" ")}`); return { turn: 0 }; },
@@ -711,7 +711,7 @@ describe("herdr-core adapter", () => {
     const typed = () => made.cores[0]!.typed.map((write) => write.text);
     // hc's answer comes behind whatever it sent before
     const arrived = () => made.hc.call("terminal.list", {});
-    return { steps, press, typed, arrived };
+    return { steps, press, typed, arrived, cores: made.cores };
   };
 
   it.each([
@@ -738,6 +738,20 @@ describe("herdr-core adapter", () => {
     const { steps, press, typed } = await paintedPane(paint);
     await press(keys);
     expect(steps.slice(-2)).toEqual(["check", `by name: ${keys.join(" ")}`]);
+    expect(typed()).toEqual([]);
+  });
+
+  it("leaves a direct key to hc only once hc let go of the attach that gave it no bytes", async () => {
+    const { steps, press, typed, arrived, cores } = await paintedPane(NO_MODE, (core) => { core.answerClose = false; });
+    const pressed = press(["ctrl+enter"]);
+    const deadline = Date.now() + 2_000;
+    while (!cores[0]?.closed.length) { if (Date.now() > deadline) throw new Error("the attach was not closed"); await Bun.sleep(1); }
+    await arrived();
+    expect(steps.at(-1)).toBe("paint");
+    cores[0]!.answerClose = true;
+    cores[0]!.closeChannel(1);
+    await pressed;
+    expect(steps.slice(-2)).toEqual(["check", "by name: ctrl+enter"]);
     expect(typed()).toEqual([]);
   });
 

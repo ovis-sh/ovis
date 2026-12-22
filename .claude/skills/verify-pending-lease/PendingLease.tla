@@ -593,7 +593,12 @@ FailedAfterPaste ==
 
 \* paneSendKeys Enter, or an agent's queue key, with the guard `allowed`; on herdr-core as bytes on its attach stream
 \* (`direct`). A Claude Send now on Herdr 1's native Windows pane types its Ctrl+Enter key record with paneSendText under
-\* the same guard, the same step
+\* the same guard, the same step.
+\* This proof is about the lease alone, read in that guard right before the write. It leaves out, and says nothing of, how a
+\* `direct` key gets there: hc's attach, its first paint with the program's keyboard mode, the attach's close, and the key
+\* sent by name where the mode gives no bytes, which hc can hold for about 3 s after the guard. Nor does it know what is
+\* in the agent's box, or the last look at it (queueBoxHolds). Tests hold those: core-wire.test.ts ("direct key"),
+\* native-queue.test.ts, and "sends ... no queue key once" in pi-branch, pending-omp-start and pending-agent-only.test.ts
 Enter(ok) ==
   /\ SocketWrite("pasted", ok)
   /\ enters' = [enters EXCEPT ![lane.m] = Min(@ + 1, 2)]

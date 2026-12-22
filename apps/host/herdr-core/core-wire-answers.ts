@@ -294,7 +294,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
    * took the close that follows them, so what the caller does next comes after the bytes. `hand` is admitted at the
    * pane's write gate first, in the pane's turn, and held until the bytes went (no lease is granted meanwhile), then told
    * where the channel takes them, once the attach opened. `bytes` that depend on the program's keyboard modes wait for
-   * hc's first paint, which says them, before the last checks. False: the modes gave none, and nothing was typed.
+   * hc's first paint, which says them, before the last checks. False: the modes gave none, nothing was typed, and the attach
+   * is over.
    */
   const type = async (paneId: string, bytes: string | ((modes: KeyboardModes) => string | null), hand: HandOff, automatic: boolean, beforeWrite?: () => void): Promise<boolean> => {
     const modes = new KeyModeTracker(), decoder = new TextDecoder(), painted = Promise.withResolvers<void>();
@@ -318,20 +319,26 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         onClose: (reason) => { ended = true; if (reason?.["reason"] === "connection_lost") lineLost = true; painted.resolve(); },
       }, undefined, beforeWrite);
       stillOpen();
+      // no bytes for the program's modes: nothing was or will be typed here, and the caller goes another way
+      const withoutBytes = async (): Promise<false> => {
+        // only once hc let go of this viewer, or, silent on the CLOSE for the connection's timeout, lost the line with it
+        await channel.close();
+        return false;
+      };
       try {
         if (typeof bytes !== "string") {
           const timer = setTimeout(painted.resolve, PAINT_MS);
           await painted.promise;
           clearTimeout(timer);
           stillOpen();
-          if (encoded() === null) return false;
+          if (encoded() === null) return await withoutBytes();
         }
         if (hand.confirmWrite) {
           await hand.confirmWrite();
           stillOpen();
         }
         const text = encoded();
-        if (text === null) return false;
+        if (text === null) return await withoutBytes();
         beforeWrite?.();
         // resized since it was looked up: type at the size it has now
         const now = result.terminal;
