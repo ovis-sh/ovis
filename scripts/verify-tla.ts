@@ -65,6 +65,7 @@ export type TlaTsModelName =
   | "herdr-lifetime"
   | "relay-resume-policy"
   | "relay-resume-adapter"
+  | "relay-resume-table"
   | "mirror-scheduler"
   | "pane-wait-list";
 
@@ -78,6 +79,12 @@ export interface TlaTsModel {
 
 /** Registered formal models, ordered heaviest-first so snake partitioning balances Node worker shards. */
 export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
+  "relay-resume-table": {
+    name: "relay-resume-table",
+    file: "formal/relay-resume-table.tla.ts",
+    target: "apps/host/relay/resume-table.ts",
+    slow: true,
+  },
   "relay-resume-adapter": {
     name: "relay-resume-adapter",
     file: "formal/relay-resume-adapter.tla.ts",
