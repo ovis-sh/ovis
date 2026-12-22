@@ -344,25 +344,30 @@ describe("scanPaneCommands cache", () => {
     process.env["HOME"] = home;
     const scanTask = filePool.fileTask;
     let scan: Promise<unknown> | undefined;
+    let scanned = false;
     using _scan = spyOn(filePool, "fileTask").mockImplementation(((...args: Parameters<typeof scanTask>) => {
       const read = scanTask(...args);
       if (scan !== undefined) return read;
-      const added = read.then((commands) => { skill("beta"); return commands; });
+      const added = read.then((commands) => { skill("beta"); scanned = true; return commands; });
       scan = added;
       return added;
     }) as typeof scanTask);
     // a disk slow to answer: a folder asked about while the scan reads answers only after it, as on a busy machine
     const stat = fsp.stat;
     let asking = 0;
+    let askedSince = 0;
     using _stat = spyOn(fsp, "stat").mockImplementation((async (...args: Parameters<typeof stat>) => {
       asking += 1;
+      if (scanned) askedSince += 1;
       try { await Promise.resolve(); await scan; return await stat(...args); }
       finally { asking -= 1; }
     }) as typeof stat);
     try {
       expect((await scanPaneCommands("claude", project)).map((command) => command.name)).not.toContain("beta");
-      // the first scan has decided whether its list is kept
-      do await Bun.sleep(0); while (asking > 0);
+      // the folders were stamped again after the first scan: it has decided whether its list is kept
+      const deadline = Date.now() + 5_000;
+      while ((askedSince === 0 || asking > 0) && Date.now() < deadline) await Bun.sleep(5);
+      expect([askedSince > 0, asking]).toEqual([true, 0]);
       expect((await scanPaneCommands("claude", project)).map((command) => command.name)).toContain("beta");
     } finally {
       if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
