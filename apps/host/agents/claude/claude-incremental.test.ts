@@ -274,16 +274,24 @@ describe("incremental Claude transcripts", () => {
     expect(tasks(appendRecords([user("Review"), ...ended.flatMap(carried)])).map(({ id, status }) => [id, status])).toEqual([["a1", "completed"], ["a2", "completed"], ["a3", "failed"], ["a4", "cancelled"]]);
   });
 
-  it("leaves a report handed back by a subagent that still waits as its message, and puts it in the card when the subagent ends", () => {
-    const { handback, ended, pointer, report } = handbackRecords();
+  it("leaves what a waiting subagent handed back as its message, and puts the card where the subagent ended (#7521)", () => {
+    const { handback, pointer, report } = handbackRecords();
     const waiting = notification("a3e6", "toolu_a3e6", pointer, "completed", 'Agent "Price the path" is waiting on its own background work');
-    const start = [user("Price it"), handback, ...carried(waiting)];
-    const waits = appendRecords(start);
-    expect(tasks(waits)).toEqual([]);
-    expect(waits.flatMap((turn) => turn.parts.filter((part) => part.kind === "notice")).length).toBe(1);
-    const over = appendRecords([...start, ...carried(ended)]);
-    expect(tasks(over).map((task) => task.result)).toEqual([report]);
-    expect(over.flatMap((turn) => turn.parts.filter((part) => part.kind === "notice"))).toEqual([]);
+    const ended = notification("a3e6", "toolu_a3e6", pointer, "completed", 'Agent "Price the path" finished').replace("<tool-use-id>toolu_a3e6</tool-use-id>", "");
+    const says = (text: string) => assistant([{ type: "text", text }], "end_turn");
+    const rows = (turns: ConversationTurn[]) => turns.map((turn) => turn.parts.map((part) => part.kind === "text" ? part.text : part.kind === "task_result" ? `card: ${part.tasks[0]!.result}` : part.kind).join(" "));
+    // the order Claude Code 2.1.354 wrote: the notice is queued before the message is taken in, and taken in after the answer to it
+    for (const start of [[enqueue(waiting), handback, says("It waits"), user(waiting)], [handback, enqueue(waiting), user(waiting), says("It waits")]]) {
+      expect(rows(appendRecords([user("Price it"), ...start]))).toEqual(["Price it", "notice", "It waits"]);
+      // it ends without another message: its report is the one it gave while it waited
+      expect(rows(appendRecords([user("Price it"), ...start, enqueue(ended), user(ended), says("Done")]))).toEqual(["Price it", "notice", "It waits", `card: ${report}`, "Done"]);
+      // it ends with a message of its own, taken in before its notice, or after the notice was queued
+      const last = handbackRecords(["The price is 4."]);
+      for (const end of [[last.handback, enqueue(ended), user(ended)], [enqueue(ended), last.handback, user(ended)]]) {
+        const turns = appendRecords([user("Price it"), ...start, ...end, says("Done")]);
+        expect(rows(turns)).toEqual(["Price it", "notice", "It waits", "card: The price is 4.", "Done"]);
+      }
+    }
   });
 
   it("names a tool's pictures and a prompt that is only a picture the same live as cold", () => {
