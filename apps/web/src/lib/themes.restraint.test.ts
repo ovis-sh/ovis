@@ -46,6 +46,23 @@ describe("accent restraint across all themes", () => {
     expect(violations).toEqual([]);
   });
 
+  it("holds an imported theme's button to the ink's chroma as it is written, also near black, where rounding to #rrggbb adds the most", () => {
+    const over: string[] = [];
+    const hold = (base00: string, base05: string): void => {
+      const seeds = Object.fromEntries(BASE16_KEYS.map((key, at) => [key, at < 3 ? base00 : base05])) as Base16;
+      const { vars } = deriveTheme(seeds);
+      for (const role of ["primary", "primary-hover"] as const) {
+        const ink = chroma(vars[role]), read = contrast(vars["primary-text"], vars[role]);
+        if (ink > 0.025 || read < TEXT_FLOOR) over.push(`${base05} on ${base00}: --${role} ${vars[role]} chroma ${ink.toFixed(4)}, ${read.toFixed(2)}:1`);
+      }
+    };
+    hold("#786ac2", "#951a2b");
+    const steps = ["00", "55", "aa", "ff"];
+    const colors = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${r}${g}${b}`)));
+    for (const [at, color] of colors.entries()) for (const base00 of ["#786ac2", "#101018", colors[(at * 7 + 3) % colors.length]!]) hold(base00, color);
+    expect(over).toEqual([]);
+  });
+
   it("reserves --accent for focus rings, switches, links and small dots, not bubbles, pane headers or lens icons", () => {
     const rootBlock = stylesCss.slice(stylesCss.indexOf(":root {"), stylesCss.indexOf("\n}", stylesCss.indexOf(":root {")));
     expect(rootBlock).toContain("--switch-thumb-on: var(--accent);");
@@ -81,7 +98,7 @@ describe("accent restraint across all themes", () => {
       const { vars } = deriveTheme(seeds);
       expect(vars.text).toBe(seeds.base05);
       for (const role of ["primary", "primary-hover"] as const) {
-        expect(chroma(vars[role]), `--${role} ${vars[role]} from ${seeds.base05}`).toBeLessThanOrEqual(INK_CHROMA);
+        expect(chroma(vars[role]), `--${role} ${vars[role]} from ${seeds.base05}`).toBeLessThanOrEqual(0.025);
         expect(contrast(vars["primary-text"], vars[role]), `on --${role} ${vars[role]}`).toBeGreaterThanOrEqual(TEXT_FLOOR);
       }
     }

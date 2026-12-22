@@ -167,10 +167,17 @@ function fitWashAccent(seed: string, bg: string, text: string): string {
 /** The most OKLab chroma a primary button keeps of the text colour: the built-in themes' neutral ink (neutralInk in scripts/herdr-theme-proposal.ts). */
 const INK_CHROMA = 0.025;
 
-function neutral(color: string): string {
+/** `color` with the ink's chroma at most, after `finish`: rounding to #rrggbb adds some, most near black, so less is tried until what is written holds it. */
+function neutral(color: string, finish: (ink: string) => string = (ink) => ink): string {
   const [L, a, b] = lab(rgb(color));
-  const chroma = Math.hypot(a, b);
-  return chroma <= INK_CHROMA ? color : hex(fromLab([L, a * INK_CHROMA / chroma, b * INK_CHROMA / chroma]));
+  const own = Math.hypot(a, b);
+  for (const share of CHROMA) {
+    const most = INK_CHROMA * share;
+    const ink = finish(own <= most ? color : hex(fromLab([L, a * most / own, b * most / own])));
+    const [, inkA, inkB] = lab(rgb(ink));
+    if (Math.hypot(inkA, inkB) <= INK_CHROMA) return ink;
+  }
+  return finish(hex(fromLab([L, 0, 0])));
 }
 
 /**
@@ -254,9 +261,9 @@ export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName,
   const done = fit(seeds.base0B, statusText);
   // Primary buttons stay neutral ink (text on bg) so accent stays reserved for focus rings, switches, links and dots:
   // a coloured text gives its lightness, not its hue
-  const primary = fit(neutral(text), onGround);
+  const primary = neutral(text, (ink) => fit(ink, onGround));
   const onPrimary = bg;
-  const hovered = [mix(primary, bg), mix(primary, dark ? "#ffffff" : "#000000")].map(neutral).find((fill) => contrast(onPrimary, fill) >= TEXT_FLOOR) ?? primary;
+  const hovered = [mix(primary, bg), mix(primary, dark ? "#ffffff" : "#000000")].map((fill) => neutral(fill)).find((fill) => contrast(onPrimary, fill) >= TEXT_FLOOR) ?? primary;
   const statusAlpha = dark ? 0.14 : 0.12;
   const shadow = dark ? "#000000" : text;
 
