@@ -1357,6 +1357,56 @@ it.skipIf(process.platform !== "linux")("asks herdr again for a missing argv onc
   }
 });
 
+it.skipIf(process.platform !== "linux")("never takes another Copilot pane listed without its argv to hold no session", async () => {
+  await using own = await logFixture([]);
+  await using peer = await logFixture([]);
+  const panes = ["own", "peer"].map((pane_id) => ({ pane_id, agent: "copilot", cwd: own.root })) as unknown as SessionSnapshot["panes"];
+  const environment = spyOn(processEnv, "processEnviron").mockImplementation((pid) => pid === own.pid ? own.environment : peer.environment);
+  // an npm install's Copilot is a `node` process: without its argv nothing says it is a Copilot
+  let sleepMs = 0;
+  let peerAsks: number[] = [];
+  let children: { pid: number; name: string; argv?: string[] }[] = [];
+  let failure: Error | null = null;
+  const asleep = () => performance.now() - peerAsks[0]! < sleepMs;
+  const state = spyOn(processOwner, "processInDeepSleep").mockImplementation((pid) => pid === peer.pid && asleep() || pid === 2147483644);
+  const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async (paneId) => {
+    if (paneId === "own") return { pane_id: paneId, foreground_processes: [{ pid: own.pid, name: "copilot", argv: ["copilot"] }] };
+    peerAsks.push(performance.now());
+    if (failure !== null) throw failure;
+    return { pane_id: paneId, foreground_processes: [{ pid: peer.pid, name: "node", ...(asleep() ? {} : { argv: ["node", "/usr/bin/copilot"] }) }, ...children] };
+  });
+  const read = (ms: number) => {
+    sleepMs = ms;
+    peerAsks = [];
+    return copilotTranscriptPath(panes[0]!, panes);
+  };
+  try {
+    appendFileSync(own.log, register(session));
+    writeFileSync(join(own.root, "session-state", session, "events.jsonl"), start + prompt("first"));
+    appendFileSync(peer.log, register(other));
+    expect([...(await read(20)).peerClaims]).toEqual([other]);
+    expect(peerAsks).toHaveLength(2);
+    // a child that has exited or sleeps for long hides nothing once the Copilot itself is listed with its argv
+    children = [{ pid: 2147483645, name: "sudo" }, { pid: 2147483644, name: "git" }];
+    expect([...(await read(0)).peerClaims]).toEqual([other]);
+    expect(peerAsks).toHaveLength(1);
+    children = [];
+    // a pane that closed since holds nothing; one that is there but not told of may hold this session
+    failure = new herdr.HerdrError("pane_not_found", "pane peer not found");
+    expect([...(await read(0)).peerClaims]).toEqual([]);
+    failure = new herdr.HerdrError("timeout", "herdr did not answer");
+    await expect(read(0)).rejects.toMatchObject({ diagnostic: "copilot_process_lookup_failed" });
+    failure = null;
+    appendFileSync(peer.log, register(session));
+    for (const ms of [0, 20]) await expect(read(ms)).rejects.toMatchObject({ diagnostic: "copilot_peer_conflict" });
+    await expect(read(Infinity)).rejects.toMatchObject({ diagnostic: "copilot_process_unread" });
+    expect(peerAsks).toHaveLength(2);
+  } finally {
+    state.mockRestore(); info.mockRestore(); environment.mockRestore();
+    forgetTranscriptState();
+  }
+});
+
 it.skipIf(process.platform !== "linux")("reads a Copilot pane at the page size the chat asks for", async () => {
   await using own = await logFixture([]);
   const snapshot = { panes: [{ pane_id: "sized", agent: "copilot", cwd: own.root }], agents: [] } as unknown as SessionSnapshot;

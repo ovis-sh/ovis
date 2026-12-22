@@ -9,7 +9,7 @@ import { isKiroChatProcess, resolveKiroTranscript, type KiroTranscript } from ".
 import { authorizedTranscript } from "../agents/common/transcript-store.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
-import { agentGet, herdrSocketPath, paneProcessInfo, paneRead, sessionSnapshot, type ProcessInfo } from "../herdr/client.ts";
+import { agentGet, HerdrError, herdrSocketPath, paneProcessInfo, paneRead, sessionSnapshot, type ProcessInfo } from "../herdr/client.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
 import { followServedThread } from "../approvals/codex.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, paneCodexProcess, rolloutThread } from "../agents/codex/codex.ts";
@@ -382,6 +382,16 @@ interface CopilotTranscriptBinding {
 
 /** The longest wait for a process herdr listed without its argv to end its sleep, before herdr is asked again whatever it does. */
 const UNREAD_ARGV_WAIT_MS = 50;
+/** The processes herdr listed without their argv that sleep now. */
+const asleep = (info: ProcessInfo | null | undefined) => info?.foreground_processes?.filter((entry) => !entry.argv?.length && typeof entry.pid === "number" && processInDeepSleep(entry.pid)) ?? [];
+async function awake(info: ProcessInfo | null | undefined, signal: AbortSignal | undefined): Promise<void> {
+  for (const deadline = performance.now() + UNREAD_ARGV_WAIT_MS; asleep(info).length > 0 && !signal?.aborted && performance.now() < deadline;) await pause(5);
+}
+/** What runs in another Copilot's pane; null when that pane is gone. A question that failed twice says nothing of it: refused, as the pane's own is. */
+const peerProcesses = (paneId: string) => paneProcessInfo(paneId).catch(() => paneProcessInfo(paneId)).catch((error: unknown) => {
+  if (error instanceof HerdrError && ["pane_not_found", "pane_not_restored"].includes(error.code)) return null;
+  throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_lookup_failed");
+});
 
 /** `signal`: the request it is read for; once that has left, herdr is not asked again. */
 export async function copilotTranscriptPath(pane: HerdrPane, panes: readonly HerdrPane[], previousClaims?: ReadonlySet<string>, peerInfo?: Map<string, Awaited<ReturnType<typeof paneProcessInfo>> | null>, signal?: AbortSignal): Promise<CopilotTranscriptBinding> {
@@ -392,7 +402,14 @@ export async function copilotTranscriptPath(pane: HerdrPane, panes: readonly Her
     await Promise.all(panes.map(async (peer) => {
       if (peer.pane_id === pane.pane_id || peer.agent !== "copilot") return;
       const cached = peerInfo?.has(peer.pane_id) === true;
-      const info = cached ? peerInfo!.get(peer.pane_id) : await paneProcessInfo(peer.pane_id).catch(() => null);
+      let info = cached ? peerInfo!.get(peer.pane_id) : await peerProcesses(peer.pane_id);
+      // one that sleeps may be this peer's Copilot, unless herdr lists that with its argv
+      const hidden = cached || agentProcesses(info?.foreground_processes?.filter((entry) => entry.argv?.length) ?? [], "copilot").length > 0 ? [] : asleep(info);
+      if (hidden.length > 0) {
+        await awake(info, signal);
+        info = signal?.aborted ? info : await peerProcesses(peer.pane_id);
+        if (info?.foreground_processes?.some((entry) => !entry.argv?.length && hidden.some(({ pid }) => pid === entry.pid))) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_unread");
+      }
       peerInfo?.set(peer.pane_id, info ?? null);
       const raw = agentProcesses(info?.foreground_processes ?? [], "copilot");
       // A cached peer process that has exited may have been replaced by one we never asked about.
@@ -431,8 +448,7 @@ export async function copilotTranscriptPath(pane: HerdrPane, panes: readonly Her
   const ask = () => paneProcessInfo(pane.pane_id).catch(() => paneProcessInfo(pane.pane_id)).catch(() => null);
   const unread = (answer: Awaited<ReturnType<typeof ask>>) => answer?.foreground_processes?.some((entry) => !entry.argv?.length) === true;
   const first = await ask();
-  const asleep = () => first?.foreground_processes?.some((entry) => !entry.argv?.length && typeof entry.pid === "number" && processInDeepSleep(entry.pid)) === true;
-  for (const deadline = performance.now() + UNREAD_ARGV_WAIT_MS; asleep() && !signal?.aborted && performance.now() < deadline;) await pause(5);
+  await awake(first, signal);
   const info = unread(first) && !signal?.aborted ? await ask() : first;
   if (info === null) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_lookup_failed");
   if (unread(info)) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_unread");
