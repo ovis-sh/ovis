@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
 import { openPage, type Page } from "./page.fixture.ts";
+import { refreshNotificationState } from "./notifications.ts";
 import { ensurePushSubscription } from "./push.ts";
+import { readPushHealth, refreshPushHealth, resetPushHealth } from "./pushHealth.ts";
 import { useNotificationSwitch } from "./useNotifications.ts";
 
 const PC = "https://app.test/s/0123456789abcdef0123456789abcdef/";
@@ -112,7 +114,74 @@ describe("alerts turned off", () => {
   });
 });
 
+it("alerts turned off on another page take this one's notice about push along", async () => {
+  await show(true);
+  own.endpoint = null;
+  await act(async () => { await refreshPushHealth(true); });
+  try {
+    expect(readPushHealth().health.problem).toBe("missing");
+    await show(false);
+    expect(readPushHealth().health.problem).toBeNull();
+  } finally { resetPushHealth(); }
+});
+
+/** The phone app: `held` is the endpoint it keeps across starts, whatever the PC says. */
+function phoneApp(held: string | null) {
+  const app = { held, made: 0 };
+  Object.assign(globalThis, { PushManager: undefined, Capacitor: {
+    isNativePlatform: () => true, PluginHeaders: [{ name: "OvisPush" }],
+    nativePromise: async (_plugin: string, method: string) => {
+      if (method === "checkPermissions") return { notifications: "granted" };
+      if (method === "unsubscribe") { app.held = null; return undefined; }
+      if (method === "subscribe") app.held ??= `https://push.ovis.sh/v1/push/${String(++app.made)}`;
+      return { subscription: app.held === null ? null : { endpoint: app.held, expirationTime: null, keys: { p256dh: "p", auth: "a" } } };
+    },
+  } });
+  return app;
+}
+
+describe("a registration in the phone app that fails", () => {
+  afterEach(() => { delete (globalThis as { Capacitor?: unknown }).Capacitor; });
+
+  it("leaves the page to tell where the PC never had this phone", async () => {
+    phoneApp(null);
+    await refreshNotificationState();
+    answer = 502;
+    await show(true);
+    expect(pushOn.at(-1)).toBe(false);
+  });
+
+  it("leaves the page to tell where the PC called the kept endpoint retired and did not take the next one", async () => {
+    const app = phoneApp(null);
+    await refreshNotificationState();
+    await ensurePushSubscription();
+    const [first, answered] = [app.held!, globalThis.fetch];
+    answer = 502;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => init?.method === "POST" && (init.body as string).includes(`"${first}"`)
+      ? Response.json({ error: { code: "subscription_gone", message: "retired" } }, { status: 410 }) : answered(url, init)) as typeof fetch;
+    await show(true);
+    expect(app.held).not.toBe(first);
+    expect(pushOn.at(-1)).toBe(false);
+  });
+
+  it("leaves alerts on where the PC took this phone before", async () => {
+    phoneApp(null);
+    await refreshNotificationState();
+    await ensurePushSubscription();
+    answer = 502;
+    await show(true);
+    expect(pushOn.at(-1)).toBe(true);
+  });
+});
+
 describe("a registration at the start of a page", () => {
+  it("that fails for a subscription an earlier page made and the PC never took leaves the page to tell", async () => {
+    own.endpoint = "https://push.example/never-taken";
+    answer = 502;
+    await show(true);
+    expect(pushOn.at(-1)).toBe(false);
+  });
+
   it("that fails leaves alerts on: the PC keeps the subscription and pushes, so the page must not tell the same", async () => {
     await ensurePushSubscription();
     answer = 502;

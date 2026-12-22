@@ -141,6 +141,7 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
   // could not be ended is tried again when the page is back in view.
   useEffect(() => {
     if (locked !== false || alertsOn) return;
+    resetPushHealth();
     const retry = () => {
       if (alertsOnRef.current) return;
       setPushOn(false);

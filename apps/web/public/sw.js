@@ -616,9 +616,10 @@ self.addEventListener("pushsubscriptionchange", (event) => {
       }
       const old = previous ? previous.endpoint : null;
       const row = await keepPendingPush(OWN_PC, fresh.toJSON(), old).catch(() => ({ subscription: fresh.toJSON(), old_endpoint: old }));
+      if (await handOver(row)) return;
       await self.registration.sync?.register(HAND_OVER_SYNC).catch(() => undefined);
-      for (const wait of [0, ...HAND_OVER_AGAIN_MS]) {
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      for (const wait of HAND_OVER_AGAIN_MS) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
         if (await handOver(row)) return;
       }
       throw new Error(NOT_TAKEN);

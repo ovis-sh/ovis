@@ -5,7 +5,7 @@ import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ensurePushSubscription, pushSupported, registerPendingPush, removePushSubscription, testDevicePush } from "./push.ts";
+import { ensurePushSubscription, pushStillStands, pushSupported, registerPendingPush, removePushSubscription, testDevicePush } from "./push.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { confirmation } from "./pushConfirm.ts";
 import { notificationState, refreshNotificationState, requestNotificationPermission } from "./notifications.ts";
@@ -118,6 +118,14 @@ describe("ensurePushSubscription", () => {
     expect(stale.unsubscribed).toBe(true);
     expect(endpoint).toBe("https://push.example/1");
     expect(registered).toEqual(["https://push.example/1"]);
+  });
+
+  it("does not count a subscription for another server key as standing where the browser would not end it", async () => {
+    await ensurePushSubscription();
+    expect(await pushStillStands()).toBe(true);
+    Object.assign(live!, { options: { applicationServerKey: OTHER_KEY }, unsubscribe: async () => { throw new Error("AbortError"); } });
+    await expect(ensurePushSubscription()).rejects.toThrow();
+    expect(await pushStillStands()).toBe(false);
   });
 
   // regression (fails on main): "Turn alerts on again" must not hand the server the retired endpoint again (#1038)
