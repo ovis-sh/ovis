@@ -177,7 +177,8 @@ export const finishLook = (
   last: "tip" | "torn" | "ours" | "words" | "taken" | "another" | "dialog" | "foreign" | "empty" | "missing",
   early: boolean,
 ): void => {
-  if (settleLook === null || (pastes === 0 && (first === "ours" || last === "ours"))) return;
+  // with the same box on both, the read between them is the same either way
+  if (settleLook === null || (early && first === last) || (pastes === 0 && (first === "ours" || last === "ours"))) return;
   const done = settleLook;
   settleLook = null;
   const middle = early ? last : first;

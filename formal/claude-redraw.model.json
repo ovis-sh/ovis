@@ -1,5 +1,6 @@
 {
   "target": "apps/host/core/claude-redraw.ts",
+  "slow": true,
   "mutants": [
     {
       "name": "a-wait-is-not-counted",
