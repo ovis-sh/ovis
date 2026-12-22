@@ -1762,6 +1762,36 @@ describe("the hosted front page", () => {
       expect(called).toContain("HerdrShell.openTailscale");
     });
 
+    it("ends every open with Tailscale off in a reason and Open Tailscale: a refusal, no way there, and no answer at all", async () => {
+      jest.useFakeTimers();
+      try {
+        const saved = "http://100.101.1.2:7317";
+        for (const [code, reason] of [["refused", "100.101.1.2:7317 refused the connection"], ["no-answer", "This phone has no way to 100.101.1.2:7317 right now"], ["timeout", "100.101.1.2:7317 did not answer within 20 seconds."], [null, "100.101.1.2:7317 did not answer within 20 seconds."]] as const) {
+          const called = app([{ name: "HerdrShell", methods: ["getState", "open", "cancelOpen", "tailscale", "openTailscale"] }], (method) => {
+            if (method === "getState") return { saved: [saved], names: {} };
+            if (method === "tailscale") return { on: false };
+            if (method === "open") return code === null ? new Promise(() => {}) : Promise.reject(Object.assign(new Error(code), { code }));
+            return {};
+          });
+          await mount(signedOutPage());
+          await act(async () => { openers()[0]!.click(); });
+          for (let turn = 0; turn < 4; turn += 1) await act(async () => { await Promise.resolve(); });
+          if (code === null) {
+            expect(statusShown()).toEqual(["Opening 100.101.1.2:7317…Cancel"]);
+            await act(async () => { jest.advanceTimersByTime(30_000); });
+            expect(called).toContain("HerdrShell.cancelOpen");
+          }
+          expect(statusShown()).toEqual([]);
+          const card = textOf(one(`${code} card`, all("[data-tailscale-off]").filter(shown)));
+          expect(card).toContain(reason);
+          expect(card).toContain("Tailscale");
+          await act(async () => { button("Open Tailscale").click(); });
+          expect(called).toContain("HerdrShell.openTailscale");
+          await browser.render(null);
+        }
+      } finally { jest.useRealTimers(); }
+    });
+
     it("keeps the PC's answer and the other saved way when Android sees no Tailscale interface", async () => {
       const lan = "http://192.168.0.5:7317";
       app([{ name: "HerdrShell", methods: ["getState", "open", "tailscale", "openTailscale"] }], (method) => {

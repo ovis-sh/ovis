@@ -240,9 +240,11 @@ export function useAddressOpen(view = "page") {
     if (!hasNativeMethod(SHELL, "open")) { setAttempt(null); setOutcome({ view, kind: "error", text: t("This app cannot open a PC by its address. Update the Ovis app.") }); return; }
     const failure = (offline: boolean, code: string | undefined, message: string): OpenOutcome => {
       if (offline) return { view, kind: "error", text: offlineOpenText(t) };
+      const text = openFailureText(t, url, code, message);
+      // with no Tailscale interface a refusal may be another machine's (a carrier uses 100.64/10 too), so it offers Tailscale as well
+      if (missingInterface && code === "refused") return { view, kind: "tailscale-hint", text: `${text} ${t("If this phone can't reach the PC, try turning on Tailscale.")}`, ...more };
       const unreachable = code === "unknown-host" || code === "no-answer" || code === "timeout";
-      const kind = missingInterface && unreachable ? "tailscale-hint" : "error";
-      return { view, kind, text: openFailureText(t, url, code, message), ...more };
+      return { view, kind: missingInterface && unreachable ? "tailscale-hint" : "error", text, ...more };
     };
     // fixed wait: an open the app never answers (no cancelOpen to stop it) holds the screen no longer than the app's own check would
     const deadline = setTimeout(() => {
