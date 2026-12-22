@@ -556,7 +556,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   };
   const newTerminal = (): void => {
     setError(null);
-    void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: saidReason(reason) })));
+    void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: saidReason(reason, t) })));
   };
 
   const focusTab = (tabId: string): void => {

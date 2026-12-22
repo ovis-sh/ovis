@@ -151,7 +151,7 @@ export function useHerdrPrefixKeys(actions: AppActions, enabled: boolean, notice
       if (step.kind === "hold") return;
       if (step.kind === "arm") { waiting = true; setArmed(true); return; }
       disarm();
-      if (step.kind === "run") runHerdrAction(actions, step.action, step.index, (reason) => notice(t("New terminal failed: {reason}", { reason: saidReason(reason) })));
+      if (step.kind === "run") runHerdrAction(actions, step.action, step.index, (reason) => notice(t("New terminal failed: {reason}", { reason: saidReason(reason, t) })));
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", disarm);

@@ -387,6 +387,21 @@ describe.each([["/api/workspace/create", {}], ["/api/tab/create", { workspace_id
     }
   });
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is refused when this user may not enter the folder itself, and opens one that can be entered but not listed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    try {
+      for (const mode of [0o000, 0o600]) {
+        chmodSync(root, mode);
+        expect([mode, await asked(root)]).toEqual([mode, closed]);
+      }
+      chmodSync(root, 0o100);
+      expect(await asked(root)).toEqual({ status: 200, code: undefined, started: 1 });
+    } finally {
+      chmodSync(root, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform === "win32")("is refused, not missing, when the system cannot follow its path (#6612)", async () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
     try {

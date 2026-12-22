@@ -26,11 +26,11 @@ const NAMED_CAUSES: ReadonlyArray<[RegExp, () => string]> = [
   [NO_PERMISSION, () => t("No permission on the PC")],
 ];
 
-const SENTENCE_BY_CODE: Readonly<Record<string, () => string>> = {
-  collie_exists: () => t("This project already has a Collie. Press the project to see it."),
+const SENTENCE_BY_CODE: Readonly<Record<string, (t: Translate) => string>> = {
+  collie_exists: (t) => t("This project already has a Collie. Press the project to see it."),
   // a folder of the PC: a create request's `cwd`, or where a new folder was asked for
-  permission_denied: () => t("This folder cannot be opened."),
-  preferences_unwritable: () => t("The server cannot save settings: check that its state folder is writable."),
+  permission_denied: (t) => t("This folder cannot be opened."),
+  preferences_unwritable: (t) => t("The server cannot save settings: check that its state folder is writable."),
 };
 
 const HERDR_AWAY = /cannot reach herdr/i;
@@ -89,17 +89,17 @@ const ADVICE: Record<FailureKind, (() => string) | null> = {
 };
 
 /** The app's own sentence for the server's code; null for a code that has none. */
-function codedSentence(cause: unknown): string | null {
-  return cause instanceof ApiError && cause.code !== null && Object.hasOwn(SENTENCE_BY_CODE, cause.code) ? SENTENCE_BY_CODE[cause.code]!() : null;
+function codedSentence(cause: unknown, translateIn: Translate): string | null {
+  return cause instanceof ApiError && cause.code !== null && Object.hasOwn(SENTENCE_BY_CODE, cause.code) ? SENTENCE_BY_CODE[cause.code]!(translateIn) : null;
 }
 
-/** What a one-line notice names as the reason: the app's sentence for the server's code, else the failure's own words. */
-export function saidReason(cause: unknown): string {
-  return codedSentence(cause) ?? ownWords(cause);
+/** What a one-line notice names as the reason: the app's sentence for the server's code, in the notice's own language, else the failure's own words. */
+export function saidReason(cause: unknown, translateIn: Translate): string {
+  return codedSentence(cause, translateIn) ?? ownWords(cause);
 }
 
 export function userErrorMessage(cause: unknown): UserError {
-  const message = codedSentence(cause) ?? SENTENCE[kindOf(cause)]();
+  const message = codedSentence(cause, t) ?? SENTENCE[kindOf(cause)]();
   const original = ownWords(cause);
   return { message, detail: original.trim() === "" || original === message ? null : original };
 }

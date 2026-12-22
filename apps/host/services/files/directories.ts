@@ -1,4 +1,4 @@
-import { mkdirSync, statSync } from "node:fs";
+import { accessSync, constants, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, type PlatformPath, resolve, sep } from "node:path";
 
@@ -57,7 +57,10 @@ export function chosenDirectory(value: string): { path: string } | { error: "inv
   const path = expandedPath(value, "chosen");
   if (path === null) return { error: "invalid_cwd" };
   try {
-    return statSync(path).isDirectory() ? { path } : { error: "invalid_cwd" };
+    if (!statSync(path).isDirectory()) return { error: "invalid_cwd" };
+    // to start in a folder a shell needs to enter it, not to list it; on Windows this asks nothing of the folder's rules
+    accessSync(path, constants.X_OK);
+    return { path };
   } catch (error) {
     const reason = (error as NodeJS.ErrnoException).code ?? "unknown";
     return NOTHING_THERE.has(reason) ? { error: "invalid_cwd" } : { error: "permission_denied", reason };
