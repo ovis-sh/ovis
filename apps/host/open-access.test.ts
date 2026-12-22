@@ -356,6 +356,20 @@ describe("a Portal that signs its visitors in", () => {
     }
   });
 
+  it.each([["watch", false], ["saved-drive", true]] as const)("refuses a %s visitor every change to push alerts, which are the owner's and the paired devices'", async (_role, savedDrive) => {
+    const portal = serving(undefined, savedDrive);
+    const visitor = { ...identity, "x-portal-proof": await portal.start(credential), "content-type": "application/json", origin: `https://${HOST}`, "x-herdr-update": "1" };
+    const subscriptions = join(portal.stateDir, "push-subscriptions.json");
+    const held = JSON.stringify([{ endpoint: "https://push.example/owner", keys: { p256dh: "a", auth: "b" }, device_id: null }]);
+    writeFileSync(subscriptions, held, { mode: 0o600 });
+    for (const [method, target] of [["POST", "/api/push/subscribe"], ["DELETE", "/api/push/subscribe"], ["POST", "/api/push/status"], ["POST", "/api/push/test"]] as const) {
+      const denied = await fetch(`${portal.main}${target}`, { method, headers: visitor, body: JSON.stringify({ endpoint: "https://push.example/owner" }) });
+      expect(denied.status, `${method} ${target}`).toBe(403);
+      expect(await denied.json(), `${method} ${target}`).toMatchObject({ error: { code: target === "/api/push/test" && !savedDrive ? "read_only" : "owner_only" } });
+    }
+    expect(readFileSync(subscriptions, "utf8")).toBe(held);
+  });
+
   it("refuses push status before handling a Portal visitor's subscription", async () => {
     const portal = serving();
     const visitor = { ...identity, "x-portal-proof": await portal.start(credential), "content-type": "application/json" };
