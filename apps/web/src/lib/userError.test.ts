@@ -3,6 +3,7 @@ import { ApiError } from "@ovis/sdk/host";
 import { errorFrom, fetchSession } from "./api.ts";
 import { withChatReadDeadline } from "./chatReadDeadline.ts";
 import { setCurrentLanguage, translate } from "./i18n.ts";
+import { HOME_REFUSALS, homeUnsafe } from "../../../host/services/machines/machine-setup.ts";
 import { RemoteResponseInvalid, RemoteResponseTooLarge } from "../../../host/platform/remote-json.ts";
 import { failureReason, machineErrorText, offersRetry, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
 
@@ -94,12 +95,12 @@ describe("machineErrorText", () => {
     expect(shown).toContain(path);
   });
 
-  it("shows a home folder Ovis did not trust in the UI language, the path as it is", () => {
+  it.each(HOME_REFUSALS)("shows a home folder Ovis did not trust (%s) in the UI language, the path as it is", (why) => {
     const path = "/home/u";
-    const shown = machineErrorText(`This PC's home folder ${path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.`, (key, vars) => translate("ko", key, vars));
-    expect(shown).toBe(translate("ko", "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }));
+    const shown = machineErrorText(homeUnsafe(path, why), (key, vars) => translate("ko", key, vars));
+    expect(shown).toBe(translate("ko", homeUnsafe("{path}", why), { path }));
     expect(shown).toContain(path);
-    expect(shown).not.toContain("can be changed by other accounts");
+    expect(shown).not.toContain("home folder");
   });
 
   it("shows the server's sentences for an unusable PC answer in the UI language", () => {

@@ -8,7 +8,7 @@ import type { JobState, MachineManager, Runtime } from "./machines.ts";
 import { sshClient, SshConnection } from "./ssh.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { legacyRegistrations, detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, type RemoteHost } from "./remote-host.ts";
-import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
+import { BRIDGE_UNPINNED, BridgePortTaken, homeListsUnread, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { leftoverBridge, channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
@@ -426,6 +426,8 @@ async function approveInstalls(c: PrepareContext): Promise<void> {
     if (!c.descriptor && c.job) c.installs.push("Start the loopback bridge and, only if absent, the herdr daemon");
     // an account add enrolls no key of this app's on that PC
     if (c.ssh.usedSecret && !c.job?.accountAdd) c.installs.push("Register a dedicated SSH public key for automatic reconnection");
+    // said here alone, beside what the person reviews anyway: a home folder on such a drive never stops a connection by itself
+    if (c.installs.length && c.inspection.homeDrive) c.installs.push(homeListsUnread(c.inspection.homeDrive));
     if (c.installs.length) {
       if (!c.job) throw new MachineActionRequired("Remote setup needs approval. Use Reconnect / setup on this PC.", "setup");
       c.job.public.installations = c.installs;

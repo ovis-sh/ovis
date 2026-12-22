@@ -123,9 +123,16 @@ export function machineErrorText(words: string, translateIn: Translate): string 
   // a registration path Ovis did not trust (the server's registryUnsafe): its words translated, the path kept as it is
   const named = words.replace(/This PC's bridge registration at (.+?) is a link, or other users could change it, so Ovis did not trust it\. Fix the permissions on \1: owned by you, not writable by group or others, and not a link\./g,
     (_sentence, path: string) => t("This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
-  // a home folder Ovis did not trust (the server's homeUnsafe): its words translated, the path kept as it is
-  const home = named.replace(/This PC's home folder (.+?) can be changed by other accounts, so Ovis did not trust it\. Run chmod g-w,o-w ~ on that PC, then try again\./g,
-    (_sentence, path: string) => t("This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }));
+  // a home folder Ovis did not trust (the server's homeUnsafe, one sentence for each reason): its words translated, the path kept as it is
+  const home = named
+    .replace(/This PC's home folder (.+?) can be changed by other accounts, so Ovis did not trust it\. Run chmod g-w,o-w ~ on that PC, then try again\./g,
+      (_sentence, path: string) => t("This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }))
+    .replace(/This PC's home folder (.+?) belongs to another account, so Ovis did not trust it\. Sign in as the account that owns it, or have its owner corrected, then try again\./g,
+      (_sentence, path: string) => t("This PC's home folder {path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.", { path }))
+    .replace(/This PC's home folder (.+?) has an access list that lets other accounts change it, so Ovis did not trust it\. Run chmod -N ~ on that PC to remove the list, then try again\./g,
+      (_sentence, path: string) => t("This PC's home folder {path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.", { path }))
+    .replace(/Ovis could not read the owner and permissions of this PC's home folder (.+?), so it did not trust it\. Check that ls -ld ~ works on that PC, then try again\./g,
+      (_sentence, path: string) => t("Ovis could not read the owner and permissions of this PC's home folder {path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.", { path }));
   return known.reduce((text, [english, local]) => text.replaceAll(english, local), home);
 }
 

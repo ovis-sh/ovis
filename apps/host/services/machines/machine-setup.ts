@@ -57,12 +57,28 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
  * nothing there is trusted, no token goes to the bridge it names and no fallback is taken.
  */
 /**
- * The home folder above ~/.ovis/bridges that another account could change (group or world write, or not this account's
- * or root's): nothing under it is trusted, no token goes to a bridge it names and no fallback is taken (remote-host.ts).
+ * What the check of a home folder failed on (remote-host.ts ovis_ok): group or world write, not this account's or root's, a
+ * macOS access list that lets others change it, or an owner and mode that could not be read.
  */
-export const homeUnsafe = (path: string): string => `This PC's home folder ${path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.`;
+export const HOME_REFUSALS = ["mode", "owner", "acl", "unread"] as const;
+export type HomeRefusal = typeof HOME_REFUSALS[number];
+/**
+ * The home folder above ~/.ovis/bridges that another account could change, or that could not be checked: nothing under it
+ * is trusted, no token goes to a bridge it names and no fallback is taken (remote-host.ts). Each reason has the advice that
+ * ends it (#7569); the app's words for each are in apps/web/src/lib/userError.ts.
+ */
+export function homeUnsafe(path: string, why: HomeRefusal = "mode"): string {
+  switch (why) {
+    case "mode": return `This PC's home folder ${path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.`;
+    case "owner": return `This PC's home folder ${path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.`;
+    case "acl": return `This PC's home folder ${path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.`;
+    case "unread": return `Ovis could not read the owner and permissions of this PC's home folder ${path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.`;
+  }
+}
+/** said in the review of a setup when the home folder is on a drive whose access lists the check cannot see (HostInspection.homeDrive) */
+export const homeListsUnread = (drive: string): string => `Keep Ovis's files in your home folder there, which is on a shared or network drive (${drive}). Ovis checked its owner and permissions, but cannot see whether an access list on that drive lets another account change it`;
 export class HomeUnsafe extends Error {
-  constructor(path: string) { super(homeUnsafe(path)); }
+  constructor(path: string, why?: HomeRefusal) { super(homeUnsafe(path, why)); }
 }
 export class RegistryUnsafe extends Error {
   constructor(path: string) { super(registryUnsafe(path)); }

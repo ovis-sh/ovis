@@ -78,7 +78,17 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
   it.skipIf(process.getuid?.() === 0)("refuses a home folder that is not the account's own", async () => {
     const { home } = pc();
     // the SSH account as another uid sees it: the home is neither its own nor root's
-    expect(await read(home, shims(home, { id: `if [ "$1" = "-u" ]; then echo 4242; else exec /usr/bin/id "$@"; fi` }))).toBe(homeUnsafe(home));
+    expect(await read(home, shims(home, { id: `if [ "$1" = "-u" ]; then echo 4242; else exec /usr/bin/id "$@"; fi` }))).toBe(homeUnsafe(home, "owner"));
+  });
+
+  it("refuses a home folder whose owner and mode it cannot read, saying that and no more", async () => {
+    const { home } = pc();
+    expect(await read(home, shims(home, { stat: "echo '  File: something else'" }))).toBe(homeUnsafe(home, "unread"));
+  });
+
+  it("advises chmod g-w,o-w only where the mode is the reason", () => {
+    const advised = (["mode", "owner", "acl", "unread"] as const).map((why) => homeUnsafe("/home/u", why).includes("chmod g-w,o-w ~"));
+    expect(advised).toEqual([true, false, false, false]);
   });
 
   it("refuses a link anywhere below the home folder: the registration, the bridges folder, ~/.ovis", async () => {
@@ -176,9 +186,48 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     expect(await read(swapped.home, shims(swapped.home, { stat: fdStat(`1:1 600 ${uid}`) }))).toBe(registryUnsafe(swapped.file));
   });
 
-  it.skipIf(process.platform !== "linux")("refuses a home folder on an NFSv4 mount, whose ACLs follow no mode bits", async () => {
-    const { home } = pc();
-    expect(await read(home, shims(home, { awk: "echo nfs4" }))).toBe(homeUnsafe(home));
+  /** the PC's awk, reading `mounts` where the check reads /proc/self/mountinfo */
+  function mounted(home: string, mounts: string): string {
+    const table = join(home, "mountinfo");
+    writeFileSync(table, mounts);
+    return shims(home, { awk: `for a in "$@"; do shift; test "$a" != /proc/self/mountinfo || a=${shellQuote(table)}; set -- "$@" "$a"; done\nexec ${Bun.which("awk")} "$@"` });
+  }
+  /** a PC whose home folder is a mount of its own, of `type`, as the kernel lists it */
+  const mount = (home: string, type: string) => mounted(home, `22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n37 22 0:46 / ${home} rw,relatime shared:3 - ${type} server:/export rw,vers=4.0,sec=sys\n`);
+
+  describe.skipIf(process.platform !== "linux")("on a network drive, whose access lists the mode does not show (#7569)", () => {
+    it.each(["nfs4", "nfs", "cifs", "fuse.sshfs", "9p", "lustre", "ceph"])("reads a registration in a 755 home folder of the account's own on %s", async (type) => {
+      const { home } = pc();
+      chmodSync(home, 0o755);
+      expect(await read(home, mount(home, type))).toEqual([registration]);
+    });
+
+    it("keeps every refusal the owner and the mode give on NFSv4", async () => {
+      const shared = pc();
+      chmodSync(shared.home, 0o775);
+      expect(await read(shared.home, mount(shared.home, "nfs4"))).toBe(homeUnsafe(shared.home));
+      const file = pc();
+      chmodSync(file.file, 0o606);
+      expect(await read(file.home, mount(file.home, "nfs4"))).toBe(registryUnsafe(file.file));
+      const linked = pc();
+      rmSync(linked.bridges, { recursive: true });
+      symlinkSync(linked.home, linked.bridges);
+      expect(await read(linked.home, mount(linked.home, "nfs4"))).toBe(registryUnsafe(linked.bridges));
+    });
+
+    it("reads it where the mount cannot be told: no mount point holds the path, or awk is missing", async () => {
+      const outside = pc();
+      expect(await read(outside.home, mounted(outside.home, "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw\n"))).toEqual([registration]);
+      expect(await readWithout(pc().home, ["awk"])).toBe("read");
+    });
+
+    it("tells the setup which drive the home folder is on only where its lists stay unread", async () => {
+      const drive = async (type: string) => {
+        const { home } = pc();
+        return (await posixHost.inspect(ssh(home, mount(home, type)))).homeDrive;
+      };
+      expect([await drive("nfs4"), await drive("cifs"), await drive("ext4"), await drive("lustre")]).toEqual(["nfs4", "cifs", undefined, undefined]);
+    });
   });
 
   /** posixHost's read with the account's PATH a folder of links to this PC's own commands the read runs, but `missing` */
@@ -220,7 +269,7 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     const { home } = pc();
     // ls prints a clean listing, then fails
     const shimmed = shims(home, { ls: 'case "$1" in -led) /bin/ls "$@"; exit 1;; *) exec /bin/ls "$@";; esac' });
-    expect(await read(home, shimmed)).toBe(homeUnsafe(home));
+    expect(await read(home, shimmed)).toBe(homeUnsafe(home, "unread"));
   });
 
   it.skipIf(process.platform !== "darwin")("refuses an ACL entry that allows another account anything, and nothing else on macOS", async () => {
@@ -237,6 +286,10 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     await Bun.$`chmod +a ${"group:everyone allow read"} ${readable.file}`;
     await Bun.$`chmod +a ${`user:${(await Bun.$`id -un`.text()).trim()} allow write,append`} ${readable.file}`;
     expect(await read(readable.home)).toEqual([registration]);
+    // on the home folder, with the command that removes the list
+    const home = pc();
+    await Bun.$`chmod +a ${"group:everyone allow add_file"} ${home.home}`;
+    expect(await read(home.home)).toBe(homeUnsafe(home.home, "acl"));
     // an inheritable allow on the bridges folder is refused there
     const inheriting = pc();
     await Bun.$`chmod +a ${"group:everyone allow add_file,file_inherit,directory_inherit"} ${inheriting.bridges}`;
@@ -313,7 +366,7 @@ describe.skipIf(process.platform === "win32")("the file system a Linux path is o
   it("takes the longest mount point that holds the path", async () => {
     expect([await type("/home/ab/.ovis"), await type("/srv/x")]).toEqual(["xfs", "ext4"]);
   });
-  it("tells nothing when no mount point holds the path, which refuses it", async () => {
+  it("tells nothing when no mount point holds the path", async () => {
     expect(await type("/home/x", "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw")).toBe("");
   });
 });

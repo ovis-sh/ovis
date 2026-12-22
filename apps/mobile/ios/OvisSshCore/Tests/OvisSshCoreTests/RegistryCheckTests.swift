@@ -23,8 +23,8 @@ final class RegistryCheckTests: XCTestCase {
     }
 
     func testRefusesEveryPathThePcFoundUnsafeAndNamesIt() {
-        // what the script prints for a registration writable by anyone, a link, carrying an ACL, on an NFSv4 mount, or
-        // whose open file is not the one its path names
+        // what the script prints for a registration writable by anyone, a link, carrying an ACL, or whose open file is
+        // not the one its path names
         for path in [bridges + "/world.json", bridges + "/link.json", bridges, bridges + "/acl.json", bridges + "/swapped.json"] {
             let refused = refusal("Darwin\narm64\nUNSAFE \(path)\nlauncher=launchd\n")
             XCTAssertEqual(refused?.kind, "registry-unsafe", path)
@@ -39,6 +39,9 @@ final class RegistryCheckTests: XCTestCase {
         XCTAssertEqual(refused?.message, "/Users/me")
         XCTAssertEqual(refused?.command, "chmod g-w,o-w ~")
         XCTAssertEqual(refusal("UNSAFE \(bridges)\nHOMEUNSAFE /Users/me\n")?.kind, "home-unsafe")
+        for (why, fix) in [("mode", "chmod g-w,o-w ~"), ("owner", "sudo chown \"$(id -u)\" ~"), ("acl", "chmod -N ~"), ("unread", "ls -ld ~")] {
+            XCTAssertEqual(refusal("HOMEUNSAFE /Users/me\nHOMEWHY \(why)\n")?.command, fix, why)
+        }
     }
 
     func testRefusesABodyThatIsNoRegistrationWithItsPath() {

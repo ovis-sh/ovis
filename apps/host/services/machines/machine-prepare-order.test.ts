@@ -17,6 +17,7 @@ import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.
 import type { BridgeDescriptor } from "./bridge.ts";
 import { channelInFront, FIXTURE_BRIDGE } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
+import { homeListsUnread } from "./machine-setup.ts";
 import * as remoteHost from "./remote-host.ts";
 import type { HostInspection, RemoteHost } from "./remote-host.ts";
 
@@ -43,6 +44,8 @@ interface Scenario {
   started?: BridgeDescriptor;
   updated?: BridgeDescriptor;
   bundleReady?: boolean;
+  /** the drive the home folder is on, whose access lists the check cannot see (HostInspection.homeDrive) */
+  homeDrive?: string;
   herdrPath?: string;
   herdrVersion?: string;
   /** pids alive before a stop; a stopped one is gone */
@@ -118,6 +121,10 @@ const SCENARIOS: Record<string, Scenario & { expected: string[] }> = {
       ...checked, "stage approval review", "waits for the person", "waits for the person done",
       ...setup, ...connected(4200),
     ],
+  },
+  "reconnect to a live bridge in a home folder on NFSv4": {
+    listed: [bridge()], alive: [4100], homeDrive: "nfs4",
+    expected: reconnected,
   },
   "setup cancelled while the bundle installs": {
     job: { auto: true }, listed: [], bundleReady: false, started: newBridge, during: { step: "host.installBundle", then: "cancel" },
@@ -289,6 +296,7 @@ async function connect(scenario: Scenario, made: (manager: MachineManager) => vo
   const inspection: HostInspection = {
     platform: scenario.kind === "windows" ? "win32-x64" : "linux-x64", home: HOME, herdrPath: scenario.herdrPath ?? "/usr/local/bin/herdr", expectedSocket, defaultSocket: DEFAULT_SOCKET,
     bundleReady: scenario.bundleReady ?? true, bundleOlder: false, descriptors: registered, runtimeDir: `${HOME}/.local/share/ovis/runtime`, registryDir: `${HOME}/.config/herdr-web-ui/bridges`,
+    ...(scenario.homeDrive ? { homeDrive: scenario.homeDrive } : {}),
   };
   const host: RemoteHost = {
     kind: scenario.kind ?? "posix", bundleDescription: "bundle", logHint: "log",
@@ -436,6 +444,20 @@ async function connect(scenario: Scenario, made: (manager: MachineManager) => vo
 
 test.each(Object.entries(SCENARIOS))("prepare asks the PC in the same order: %s", async (_name, scenario) => {
   expect(await connect(scenario)).toEqual(scenario.expected);
+});
+
+test("the review of a setup says, last, that the home folder's access lists were not seen, and only there", async () => {
+  const reviewed = async (homeDrive?: string) => {
+    let shown: string[] = [];
+    await connect({ ...SCENARIOS["setup that waits for the person's approval"]!, ...(homeDrive ? { homeDrive } : {}) }, (manager) => {
+      const internals = manager as unknown as { wait(job: { public: SetupJob }): Promise<string> };
+      spyOn(internals, "wait").mockImplementation(async (job) => { shown = [...job.public.installations]; return "approved"; });
+    });
+    return shown;
+  };
+  const plain = await reviewed();
+  expect(plain.join(" ")).not.toContain("access list");
+  expect(await reviewed("nfs4")).toEqual([...plain, homeListsUnread("nfs4")]);
 });
 
 /** The manager's members a preparation and the PC's own update call: replaced on the manager, each call must still reach the replacement. */

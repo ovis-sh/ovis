@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
 import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, systemTools, type BridgeDescriptor } from "./bridge.ts";
+import { shellQuote } from "../access/machine-security.ts";
 import { homeUnsafe, registryUnsafe, toolMissing } from "./machine-setup.ts";
 import { guardLibrary, guardPath, OwnerGuardReleaseFailed } from "../../platform/owner-guard.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
@@ -245,6 +247,37 @@ describe("the bridges' folders", () => {
     expect(existsSync(join(home, ".ovis", "bridges"))).toBe(false);
   });
 
+  it.skipIf(process.platform !== "linux")("registers in a home folder on an NFSv4 mount held by its owner and mode (#7569)", () => {
+    const home = join(root, "home"), tools = join(root, "tools");
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    chmodSync(home, 0o755);
+    mkdirSync(tools);
+    writeFileSync(join(tools, "awk"), "#!/bin/sh\necho nfs4\n", { mode: 0o755 });
+    const path = `${tools}:/usr/bin:/bin`;
+    expect(ensureBridgeRegistry(join(home, ".ovis", "bridges"), path).folders).toHaveLength(3);
+    chmodSync(home, 0o775);
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"), path)).toThrow(homeUnsafe(realpathSync(home)));
+  });
+
+  // an NFS server may number files past 2^63: stat(1) prints that number unsigned, a bigint stat gives it as negative (#4089)
+  it.skipIf(process.platform !== "linux")("takes a folder whose inode is past 2^63 for the one it checked", () => {
+    const home = realpathSync(root), bridges = join(home, ".ovis", "bridges"), tools = join(root, "tools");
+    mkdirSync(bridges, { recursive: true, mode: 0o700 });
+    mkdirSync(tools);
+    const folders = [home, join(home, ".ovis"), bridges], high = 1n << 63n;
+    for (const folder of folders) chmodSync(folder, 0o700);
+    const answers = folders.map((folder) => { const at = fs.lstatSync(folder, { bigint: true }); return `${shellQuote(folder)}) echo "${at.dev}:${at.ino + high} 700 ${at.uid}";;`; });
+    writeFileSync(join(tools, "stat"), `#!/bin/sh\nfor last in "$@"; do :; done\ncase "$last" in ${answers.join(" ")} *) exec /usr/bin/stat "$@";; esac\n`, { mode: 0o755 });
+    const signed = (stats: unknown) => { const seen = stats as { ino: bigint }; if (typeof seen.ino === "bigint") seen.ino = BigInt.asIntN(64, seen.ino + high); return stats; };
+    const lstat = fs.lstatSync, fstat = fs.fstatSync;
+    const spies = [
+      spyOn(fs, "lstatSync").mockImplementation(((path: fs.PathLike, options?: fs.StatSyncOptions) => signed(lstat(path, options))) as typeof fs.lstatSync),
+      spyOn(fs, "fstatSync").mockImplementation(((fd: number, options?: fs.StatSyncOptions) => signed(fstat(fd, options))) as typeof fs.fstatSync),
+    ];
+    try { expect(ensureBridgeRegistry(bridges, `${tools}:/usr/bin:/bin`).folders.map(({ path }) => path)).toEqual(folders); }
+    finally { for (const spy of spies) spy.mockRestore(); }
+  });
+
   /**
    * A fake root laid out as NixOS lays out its commands (#7044): /bin holds only sh and /usr/bin only env, and `commands`,
    * each a link to this PC's own, are in /run/current-system/sw/bin, reached as there: /run/current-system links to the
@@ -281,7 +314,7 @@ describe("the bridges' folders", () => {
   /** the check's PATH once NixOS's folder holds */
   const linked = "/usr/bin:/bin:/run/current-system/sw/bin";
   /** every command the check runs, as it names them when none can be found */
-  const everyCommand = process.platform === "darwin" ? "id, stat, awk, ls, mkdir" : "id, stat, awk, mkdir";
+  const everyCommand = process.platform === "darwin" ? "id, stat, awk, ls, mkdir" : "id, stat, mkdir";
 
   it.skipIf(process.platform === "win32")("finds the system's own commands where NixOS keeps them, through links only root may change", () => {
     const home = join(root, "home"), bridges = join(home, ".ovis", "bridges");
