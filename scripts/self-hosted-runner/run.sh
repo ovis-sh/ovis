@@ -67,7 +67,7 @@ done
 
 case "$COUNT" in ''|*[!0-9]*|0) echo "--count must be a positive integer" >&2; exit 2 ;; esac
 # The first --reserved slots of --count register with --reserved-labels instead of --labels, so jobs
-# that ask for those labels (ci.yml's pushes to main, CI_MAIN_SELF_HOSTED_LABELS) find a runner that
+# that ask for those labels find a runner that
 # pull request jobs never take. They mount the check slots of every other runner: same check.ts slots.
 # at most four digits: a longer number could wrap around in shell arithmetic and pass as a small one
 case "$RESERVED" in ''|*[!0-9]*|?????*) echo "--reserved must be a whole number up to --count" >&2; exit 2 ;; esac
