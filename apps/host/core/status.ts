@@ -1,6 +1,6 @@
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
 import { createAlertWebhook } from "../services/notify/alert-webhook.ts";
-import { isAgentAtRest, isAgentBusy, knownStatus } from "../../../packages/protocol/agent-status.ts";
+import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
 import { statusViews, type StatusDetails } from "./status-views.ts";
 import { StatusFailures } from "./status-failures.ts";
 import { StatusRoster } from "./status-roster.ts";
@@ -24,10 +24,11 @@ import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge.ts";
 import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
-import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
+import { capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
+import { type CollieBook, namingCollies } from "./collies.ts";
 import { Finishes } from "../panes/finishes.ts";
 import { LOCAL_MACHINE } from "../../../packages/protocol/machines.ts";
 import type { SeenFinish } from "../../../packages/protocol/seen.ts";
@@ -95,7 +96,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -140,6 +141,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   paneGone?: (paneId: string) => void;
   usage: UsageService;
   usageLogin: UsageLoginService;
+  collies?: Pick<CollieBook, "marked"> | undefined;
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
@@ -158,6 +160,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     inUse: () => present.size > 0,
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
     localLifetime: () => lifetime.capture(),
+    cardOf: (paneId) => cards.cardOf(paneId),
     lookupPane: async (paneId) => {
       const pane: Pick<HerdrPane, "agent_kind"> & Parameters<typeof pushPaneTitle>[0] = await paneGet(paneId);
       // or what the card it waits on asks, where the agent itself did not say (apps/host/panes/card-waits.ts)
@@ -240,15 +243,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     (pane, panes) => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp }),
     (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
   ), next => { cards = next; });
-  /**
-   * Classic herdr already detects most prompts. Supplement just Claude and Codex using detection text from the running
-   * program, independent of a viewer's scroll position.
-   */
-  const cardsReadOn = (pane: HerdrPane): boolean => {
-    if (!checksPromptCards(capabilities(), pane.agent)) return false;
-    const status = knownStatus(pane.agent_status);
-    return status === "working" || status === "unknown";
-  };
+  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane);
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
     push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
@@ -595,7 +590,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }
   const paneStatus = (id: string, status: AgentStatus, about?: StatusDetails) =>
     views.frame(id, status, finishes.status(id, status), about);
-  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
+  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, namingCollies(collies, clientSnapshot), { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 

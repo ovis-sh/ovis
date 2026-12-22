@@ -24,17 +24,17 @@ const MINUTE = 60_000;
 const ALL = { input: true, done: "always", error: true } as const;
 
 /** One device that wants every alert, a pane at work and a window in use, on a clock moved by hand. */
-function desk(options: Partial<Parameters<typeof createPushService>[0]> = {}) {
+function desk(options: Partial<Parameters<typeof createPushService>[0]> = {}, listed = pane("w1:p1", "working")) {
   const at = { inUse: true };
   const clock = handClock(() => pushes.over());
   const hooks: string[] = [];
   const push = createPushService({
     loopbackHttp: true, stateDir, clock, inUse: () => at.inUse,
-    webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, send: ({ kind, current }) => { if (current?.() !== false) hooks.push(kind); } },
+    webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, destination: () => "chat", send: ({ kind, current }) => { if (current?.() !== false) hooks.push(kind); } },
     ...options,
   });
   push.subscribe(fake.subscription, ALL);
-  push.seed([pane("w1:p1", "working")]);
+  push.seed([listed]);
   const received = async (count: number): Promise<string[]> => {
     const deadline = Date.now() + 5_000;
     while (fake.received.length < count && Date.now() < deadline) await Bun.sleep(5);
@@ -95,6 +95,23 @@ describe("an alert while somebody is at a window", () => {
     at.inUse = false;
     await clock.to(MINUTE);
     expect(await received(1)).toEqual([KINDS[kind][0]]);
+  });
+
+  it("a question held back as Ovis stops is told by the next run, and one that went out is not told again", async () => {
+    const asked = pane("w1:p1", "blocked");
+    const { push, clock } = desk();
+    await push.onStatus("w1:p1", "blocked");
+    await clock.to(20_000);
+    expect(fake.tries).toBe(0);
+    push.resetLocal();
+    for (let run = 0; run < 2; run += 1) {
+      const next = desk({}, asked);
+      next.at.inUse = false;
+      await next.clock.to(MINUTE);
+      expect(await next.received(1)).toEqual(["waiting for your input"]);
+      next.push.resetLocal();
+    }
+    expect(fake.tries).toBe(1);
   });
 
   it("a terminal's end is not told over what the next program in its pane asks", async () => {
@@ -166,7 +183,7 @@ describe("a finish that was read", () => {
   /** Whether the chat webhook would still send, some time after somebody brought the finish into view and left. */
   async function chatAfterReading(happens: (push: ReturnType<typeof desk>["push"]) => Promise<void>): Promise<(boolean | undefined)[]> {
     const tries: (() => boolean)[] = [];
-    const { push, clock, at } = desk({ webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, send: ({ current }) => { tries.push(current!); } } });
+    const { push, clock, at } = desk({ webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, destination: () => "chat", send: ({ current }) => { tries.push(current!); } } });
     at.inUse = false;
     await happens(push);
     await clock.to(MINUTE);
