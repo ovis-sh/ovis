@@ -381,12 +381,13 @@ function random(seed: number): () => number {
 }
 const nextTurn = setImmediate;
 const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => { nextTurn(resolve); }); };
-interface Truth { status: AgentStatus; terminal: string; changes: number; told: number; mutedSince: boolean; failed: boolean; finish: "none" | "heard" | "unheard" | "told" }
+/** `heard`: its changes as of the last one heard: an alert that goes out while nobody listens is of the question asked by then */
+interface Truth { status: AgentStatus; terminal: string; changes: number; heard: number; told: number; mutedSince: boolean; failed: boolean; finish: "none" | "heard" | "unheard" | "told" }
 
 async function history(seed: number, machineId: "local" | "srv", dir: string): Promise<{ fault: string | null; askings: number }> {
   const r = random(seed);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
-  const panes = new Map<string, Truth>(["p1", "p2", "p3"].map((id) => [id, { status: "idle", terminal: id, changes: 0, told: 0, mutedSince: false, failed: false, finish: "none" }]));
+  const panes = new Map<string, Truth>(["p1", "p2", "p3"].map((id) => [id, { status: "idle", terminal: id, changes: 0, heard: 0, told: 0, mutedSince: false, failed: false, finish: "none" }]));
   const muted = new Set<string>();
   const log: string[] = [];
   const faults = new Set<string>();
@@ -406,8 +407,9 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
           if (kind === "input") {
             if (p.status !== "blocked" && listening) faults.add("told after its answer");
             if (r() < 0.2) { log.push("  which does not arrive"); p.failed = true; return; }
-            p.told++;
             delivered?.();
+            if (p.heard !== p.changes) return;
+            p.told++;
             if (p.told > 1) faults.add("asked once, told twice");
           } else if (kind === "done") {
             if (p.finish !== "heard") faults.add(`a finish told that was ${p.finish}`);
@@ -420,6 +422,7 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
   const rows = (): HerdrPane[] => [...panes].map(([id, { status, terminal }]) => pane(id, status, terminal));
   const known = (): Marks => new Map([...panes].filter(([, { status }]) => status === "blocked").map(([id, { changes }]) => [id, { run: "run", at: changes }]));
   const hear = (push: Push, lost: boolean): void => {
+    for (const p of panes.values()) p.heard = p.changes;
     if (machineId === "local") roster(push, rows(), known(), lost);
     else remoteRoster(push, rows(), { unheard: lost, marks: known() });
   };
@@ -433,6 +436,7 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
     if (listening) p.finish = next === "done" ? "heard" : "none";
     else if (p.finish !== "heard") p.finish = next === "done" ? "unheard" : "none";
     p.status = next;
+    if (listening) p.heard = p.changes;
     if (listening) await push.onStatus(id, next, machineId);
   };
   let push = serve();

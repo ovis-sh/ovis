@@ -25,6 +25,7 @@ import { MOVE_SUGGESTION_JA } from "./i18n/move-suggestion.ja.ts";
 import { STOPPED_SESSIONS_JA } from "./i18n/stopped-sessions.ja.ts";
 import { BROWSER_JA } from "./i18n/browser.ja.ts";
 import { APP_NAMES_JA } from "./i18n/app-names.ts";
+import { HOME_REFUSALS_JA } from "./i18n/home-refusals.ja.ts";
 
 /**
  * Japanese for every `t("…")` in apps/web/src/ that no part in lib/i18n/ holds: keys more than one feature
@@ -233,11 +234,16 @@ const BASE: Record<string, string> = {
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "このコンピューターの別のプログラムが、Ovis がこの PC への SSH 接続用に開いたポートで応答したため、Ovis はそのプログラムにこの PC のアクセスキーを送りませんでした。再接続して別のポートで試してください。繰り返し起きる場合は、そのプログラムを終了してください。",
   "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "以前のリリースが使っていたフォルダーにあるこの PC のブリッジ登録が保護された接続を提示していますが、それができるのは Ovis 自身のフォルダーだけなので、Ovis はキーを送りませんでした。その PC の Ovis を更新し、心当たりがなければそこで何が動いているか確認してください。",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "この PC のブリッジは以前は保護された接続を使っていましたが、今は提供していないため、Ovis はキーを送りませんでした。その PC の Ovis を更新し、変更した覚えがなければそこで何が動いているか確認してください。",
+  "Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.": "この PC のホームフォルダーと ~/.ovis/bridges を確認できないため、Ovis は信頼しませんでした。その PC に {commands} が見つかりません。その PC に {commands} をインストールしてから、もう一度お試しください。",
+  "The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.": "インストールされている herdr は互換性がありません。接続する前に {version} 以降に更新してください。インストール済みの herdr はそのままです。",
+  "Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.": "対応しているのは Linux、macOS（x64 または arm64）、Windows（x64）の PC だけです。",
+  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where} が SSH 接続を拒否しました。PC の電源が切れているか、そのポートで応答するものがない可能性があります。",
+  "{where} is not a name this web server can look up: check the address.": "{where} はこのウェブサーバーが解決できない名前です。アドレスを確認してください。",
+  "{where} did not answer in time: check that the PC is on and reachable.": "{where} が時間内に応答しませんでした。PC の電源が入っていて到達できるか確認してください。",
+  "{where} cannot be reached from this web server: check the network.": "このウェブサーバーから {where} に到達できません。ネットワークを確認してください。",
+  "{where} did not accept this web server's SSH key or password.": "{where} がこのウェブサーバーの SSH 鍵またはパスワードを受け付けませんでした。",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "この PC のブリッジ登録 {path} はリンクか、ほかのユーザーが変更できるため、Ovis は信頼しませんでした。{path} の権限を直してください: 自分の所有で、グループやほかのユーザーが書き込めず、リンクではないこと。",
-  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "この PC のホームフォルダー {path} はほかのアカウントが変更できるため、Ovis は信頼しませんでした。その PC で chmod g-w,o-w ~ を実行してから、もう一度お試しください。",
-  "This PC's home folder {path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.": "この PC のホームフォルダー {path} は別のアカウントの所有なので、Ovis は信頼しませんでした。所有しているアカウントでサインインするか、所有者を直してから、もう一度お試しください。",
-  "This PC's home folder {path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.": "この PC のホームフォルダー {path} には、ほかのアカウントが変更できるアクセスリストがあるため、Ovis は信頼しませんでした。その PC で chmod -N ~ を実行してリストを消してから、もう一度お試しください。",
-  "Ovis could not read the owner and permissions of this PC's home folder {path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.": "Ovis はこの PC のホームフォルダー {path} の所有者と権限を読み取れなかったため、信頼しませんでした。その PC で ls -ld ~ が動くことを確かめてから、もう一度お試しください。",
+  ...HOME_REFUSALS_JA,
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis はこの PC の古いブリッジをここから安全に停止できません。停止しようとするプログラムがそのブリッジだと確かめられないためです。その PC でブリッジを停止してから再接続してください。herdr のセッションは実行されたままです。",
   "Browse files": "ファイルを参照",
   "Copy link": "リンクをコピー",
@@ -712,7 +718,7 @@ const BASE: Record<string, string> = {
   "Phone": "スマートフォン",
   "An agent asks you something": "エージェントが何かを尋ねたとき",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "エージェントがコマンドを実行したりファイルを変更したりする前に許可を求めたとき。何を待っているかを伝えないエージェントは「入力が必要」として通知します。",
-  "Long turns: only work that took a minute or more": "長いターン: 1 分以上かかった作業のみ",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "長いターン: 1 分以上かかった作業のみ。エージェントのターミナルが終了したときも通知しますが、短いターンのあとは、開いている Ovis の画面では通知しません。",
   "Alerts off": "通知オフ",
   "Send test": "テスト送信",
   "Alert me when": "通知するとき",
@@ -720,7 +726,7 @@ const BASE: Record<string, string> = {
   "Any turn finished": "毎ターンの完了",
   "Any turn finished takes in the long ones.": "毎ターンの完了をオンにすると、長いターンも含めて通知します。",
   "Stopped on an error": "エラーで停止",
-  "A turn that ended on an error, as OmO and GJC report it": "OmO と GJC が報告する、エラーで終わったターン",
+  "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "エラーで終わったターン。Claude Code、Codex、OmO、GJC、Letta が報告します",
   "Next": "次へ",
   "Setup: {count} left": "残りの設定 {count}",
   "Hide setup reminder": "残りの設定を隠す",

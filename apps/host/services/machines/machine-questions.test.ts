@@ -8,6 +8,8 @@ import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { AgentStatus, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
 import { jsonResponse } from "../../platform/http.ts";
+import { handClock } from "../notify/alert-clock.fake.ts";
+import type { PushService } from "../notify/push-payload.ts";
 import { createPushService } from "../notify/push.ts";
 import { MachineManager } from "./machines.ts";
 
@@ -31,28 +33,43 @@ async function remotePc() {
   });
   const root = mkdtempSync(join(tmpdir(), "ovis-machine-questions-"));
   const told: string[] = [];
-  const push = createPushService({ stateDir: join(root, "push"), timing: { short: 30, long: 30, longTurn: 0 }, webhook: {
+  // an alert's wait ends only in quiet(): on the real clock a busy machine let it end before the pane's next change came
+  const clock = handClock();
+  const service = createPushService({ stateDir: join(root, "push"), clock, timing: { short: 30, long: 30, longTurn: 0 }, webhook: {
     prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook",
     send: ({ kind, pane_id, delivered }) => { told.push(`${kind} ${pane_id}`); delivered?.(); },
   } });
+  let rosterRead = (_panes: readonly { pane_id: string; agent_status: AgentStatus }[]): void => {};
+  const push: PushService = { ...service, seed: (panes, machineId, name, serverId, options) => {
+    service.seed(panes, machineId, name, serverId, options);
+    if (machineId === "remote" && options?.reconcileDeferrals) rosterRead(panes);
+  } };
   const manager = new MachineManager(join(root, "state"), push, new CompletionTracker(null), async () => ({ ...session(), panes: [], agents: [] }));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }), () => bridge.stop(true), () => manager.stop());
   const drive = manager as unknown as Drive;
   const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "ssh", enabled: true, state: "connecting", error: null, snapshot: null });
   drive.machines.set("remote", runtime);
+  /** Until the alerts have read a settled roster that shows the PC as it is now: a refresh asked for while another one runs returns at once. */
+  const read = async (): Promise<void> => {
+    const shown = Promise.withResolvers<void>();
+    const rows = (panes: Parameters<typeof rosterRead>[0]) => panes.map((pane) => `${pane.pane_id} ${pane.agent_status}`).join();
+    rosterRead = (panes) => { if (rows(panes) === rows(session().panes)) shown.resolve(); };
+    await drive.refresh(runtime);
+    await shown.promise;
+  };
   const link = async (): Promise<void> => {
     runtime.endpoint = { url: `http://127.0.0.1:${bridge.port}`, token: "fixture-token" };
     runtime.ssh = { close() {} };
     opened = Promise.withResolvers<void>();
     await drive.observe(runtime);
     await opened.promise;
-    await drive.refresh(runtime);
+    await read();
   };
   const frame = async (type: string, fields: Record<string, unknown>): Promise<void> => {
     const heard = new Promise<void>((resolve) => { const stop = manager.subscribe((event) => { if (event.type === "machine-message" && event.message.type === type) { stop(); resolve(); } }); });
     socket!.send(JSON.stringify({ type, ...fields }));
     await heard;
-    await drive.refresh(runtime);
+    await read();
   };
   const says = async (next: AgentStatus, heard = true): Promise<void> => { status = next; changes++; if (heard) await frame("pane-status", { pane_id: id, agent_status: next }); };
   await link();
@@ -65,8 +82,8 @@ async function remotePc() {
       socket!.send(JSON.stringify({ type: "snapshot", snapshot: session() }));
       await says("done");
     },
-    closes: async (): Promise<void> => { open = false; await drive.refresh(runtime); },
-    quiet: (): Promise<void> => push.settled(),
+    closes: async (): Promise<void> => { open = false; await read(); },
+    quiet: async (): Promise<void> => { await clock.to(clock.now() + 30); await push.settled(); },
   };
 }
 

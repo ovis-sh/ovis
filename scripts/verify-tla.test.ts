@@ -15,6 +15,7 @@ import {
   parseCfgInvariants,
   parseCliArgs,
   parseWorkerResult,
+  partOf,
   resolveNodeBinary,
   runTsPool,
   runTsWorker,
@@ -286,12 +287,40 @@ describe("verify-tla helpers", () => {
     });
     expect(parseCliArgs(["card-waits", "--full"], 4)).toMatchObject({ suites: [], tsModels: [{ name: "card-waits" }], full: true });
     expect(parseCliArgs(["--fast", "--since", "abc123"], 4)).toMatchObject({ tsModels: MODELS, full: false, since: "abc123" });
+    expect(parseCliArgs(["--fast", "--part", "2/3"], 4)).toMatchObject({ suites: ["composer"], part: { index: 2, total: 3 } });
+    for (const part of ["", "2", "0/3", "4/3", "1/0", "1/3x", "9007199254740993/9007199254740992"]) expect(() => parseCliArgs(["--fast", "--part", part], 4)).toThrow(/--part must be "k\/n"/);
     expect(() => parseCliArgs(["--fast", "--since"], 4)).toThrow(/--since requires a commit/);
     expect(() => parseCliArgs(["--engine", "tlc", "ts"], 4)).toThrow(/checks \.tla specs only/);
     expect(() => parseCliArgs(["--engine", "bad"], 4)).toThrow(/--engine must be/);
     expect(() => parseCliArgs(["--workers", "0"], 4)).toThrow(/--workers must be/);
     expect(() => parseCliArgs(["unknown"], 4)).toThrow(/Unknown argument/);
   });
+
+  it("deals every run to exactly one part, also those of a model added since", () => {
+    const added = { name: "added-tomorrow", file: "formal/added-tomorrow.tla.ts", data: "", target: "x.ts", mutants: [1, 2, 3, 4].map((at) => ({ name: `m${at}`, before: "a", after: "b", breaks: "r" })) };
+    for (const models of [MODELS, [...MODELS, added], [added]]) {
+      const runs = tsRuns(models);
+      for (const total of [1, 2, 3, 4, 7]) {
+        const parts = Array.from({ length: total }, (_, at) => partOf(runs, { index: at + 1, total }));
+        expect(parts.flat().map(({ name }) => name).sort()).toEqual(runs.map(({ name }) => name).sort());
+        const sizes = parts.map(({ length }) => length);
+        expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+      }
+      expect(partOf(runs, undefined)).toEqual(runs);
+    }
+  });
+
+  it("checks each spec config, model and mutant in one of the parts it is run in", async () => {
+    const model = MODELS.find(({ name }) => name === "output-deadlines")!;
+    const outputs = await Promise.all([1, 2, 3].map(async (at) => {
+      const child = Bun.spawn([process.execPath, "scripts/verify-tla.ts", "composer", model.name, "--part", `${at}/3`], { cwd: repo, stdout: "pipe", stderr: "inherit" });
+      const output = await new Response(child.stdout).text();
+      expect(await child.exited, output).toBe(0);
+      return output;
+    }));
+    const checked = outputs.flatMap((output) => [...output.matchAll(/^ {2}(\S+) +PASS /gm)].map((match) => match[1]!));
+    expect(checked.sort()).toEqual([...loadSuiteExpectations(TLA_SUITES.composer).map(({ cfg }) => cfg), ...tsRuns([model]).map(({ name }) => name)].sort());
+  }, 120_000);
 
   it("fails before any model runs where it cannot tell what a pull request changed", () => {
     const run = (since: string) => spawnSync(process.execPath, ["scripts/verify-tla.ts", "--fast", "--since", since], { cwd: repo, encoding: "utf8" });

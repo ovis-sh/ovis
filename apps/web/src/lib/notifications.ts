@@ -4,7 +4,7 @@ import { alertBodyIn, blockedAlertKind, ENDED_NOTIFICATION_BODY, ERROR_NOTIFICAT
 import { currentLanguage } from "./i18n.ts";
 import { bringWindowBack } from "./desktopLink.ts";
 import { callNative, hasNativePlugin, inDesktopApp, PUSH_PLUGIN } from "./nativeApp.ts";
-import { pageInUse } from "./presence.ts";
+import { pageInFront } from "./presence.ts";
 
 /**
  * Tab alerts: Web Notifications for pane status transitions while this page is open
@@ -185,7 +185,7 @@ async function show(paneId: string | null, title: string, notice: { body: string
   if (typeof globalThis.Notification === "undefined") return;
   if (globalThis.Notification.permission !== "granted") return;
   const desktop = inDesktopApp();
-  if (desktop ? pageInUse() : typeof document !== "undefined" && !document.hidden) return;
+  if (desktop ? pageInFront() : typeof document !== "undefined" && !document.hidden) return;
   const tag = paneId === null ? pcNotificationTag(machineId) : paneNotificationTag(paneId, machineId);
   const alertId = crypto.randomUUID();
   const options: NotificationOptions = { body: notice.body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId, ...(notice.kind ? { kind: notice.kind } : {}) }, icon: "/icons/icon-192.png?v=sheep2" };

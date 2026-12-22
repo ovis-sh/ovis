@@ -25,6 +25,7 @@ import { MOVE_SUGGESTION_KO } from "./i18n/move-suggestion.ko.ts";
 import { STOPPED_SESSIONS_KO } from "./i18n/stopped-sessions.ko.ts";
 import { BROWSER_KO } from "./i18n/browser.ko.ts";
 import { APP_NAMES_KO } from "./i18n/app-names.ts";
+import { HOME_REFUSALS_KO } from "./i18n/home-refusals.ko.ts";
 
 /**
  * Korean for every `t("…")` in apps/web/src/ that no part in lib/i18n/ holds: keys more than one feature
@@ -231,11 +232,16 @@ const BASE: Record<string, string> = {
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "이 컴퓨터의 다른 프로그램이 Ovis가 이 PC와의 SSH 연결용으로 연 포트에서 응답해서, Ovis는 그 프로그램에 이 PC의 접속 키를 보내지 않았습니다. 다시 연결해 다른 포트로 시도하세요. 계속 이러면 그 프로그램을 닫으세요.",
   "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이전 버전이 쓰던 폴더에 있는 이 PC의 브리지 등록이 보호된 연결을 제공한다고 하는데, 이는 Ovis 자체 폴더만 할 수 있어서 Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이 PC의 브리지는 전에는 보호된 연결을 썼는데 지금은 제공하지 않아서, Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
+  "Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.": "이 PC의 홈 폴더와 ~/.ovis/bridges를 확인할 수 없어서, Ovis가 신뢰하지 않았습니다. 그 PC에 없는 명령: {commands}. 그 PC에 {commands} 설치 후 다시 시도하세요.",
+  "The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.": "설치된 herdr가 호환되지 않습니다. 연결하기 전에 {version} 이상으로 업데이트하세요. 설치된 herdr는 그대로 두었습니다.",
+  "Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.": "Linux, macOS(x64 또는 arm64), Windows(x64) PC만 지원합니다.",
+  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where}이(가) SSH 연결을 거부했습니다. PC가 꺼져 있거나 그 포트에서 응답하는 것이 없을 수 있습니다.",
+  "{where} is not a name this web server can look up: check the address.": "{where}은(는) 이 웹 서버가 찾을 수 없는 이름입니다. 주소를 확인하세요.",
+  "{where} did not answer in time: check that the PC is on and reachable.": "{where}이(가) 제때 응답하지 않았습니다. PC가 켜져 있고 연결 가능한지 확인하세요.",
+  "{where} cannot be reached from this web server: check the network.": "이 웹 서버에서 {where}에 닿을 수 없습니다. 네트워크를 확인하세요.",
+  "{where} did not accept this web server's SSH key or password.": "{where}이(가) 이 웹 서버의 SSH 키나 비밀번호를 받아들이지 않았습니다.",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "이 PC의 브리지 등록 파일 {path}이(가) 링크이거나 다른 사용자가 바꿀 수 있어서, Ovis가 신뢰하지 않았습니다. {path}의 권한을 고치세요: 내 소유이고, 그룹이나 다른 사용자가 쓸 수 없으며, 링크가 아니어야 합니다.",
-  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "이 PC의 홈 폴더 {path}을(를) 다른 계정이 바꿀 수 있어서, Ovis가 신뢰하지 않았습니다. 그 PC에서 chmod g-w,o-w ~ 를 실행한 뒤 다시 시도하세요.",
-  "This PC's home folder {path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.": "이 PC의 홈 폴더 {path}이(가) 다른 계정의 소유라서, Ovis가 신뢰하지 않았습니다. 그 폴더를 소유한 계정으로 로그인하거나 소유자를 바로잡은 뒤 다시 시도하세요.",
-  "This PC's home folder {path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.": "이 PC의 홈 폴더 {path}에 다른 계정이 바꿀 수 있게 하는 접근 목록이 있어서, Ovis가 신뢰하지 않았습니다. 그 PC에서 chmod -N ~ 를 실행해 목록을 지운 뒤 다시 시도하세요.",
-  "Ovis could not read the owner and permissions of this PC's home folder {path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.": "Ovis가 이 PC의 홈 폴더 {path}의 소유자와 권한을 읽지 못해서, 신뢰하지 않았습니다. 그 PC에서 ls -ld ~ 가 되는지 확인한 뒤 다시 시도하세요.",
+  ...HOME_REFUSALS_KO,
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis는 이 PC의 이전 브리지를 여기서 안전하게 멈출 수 없습니다. 멈추려는 프로그램이 그 브리지인지 확신할 수 없기 때문입니다. 그 PC에서 브리지를 멈춘 뒤 다시 연결하세요. herdr 세션은 계속 돕니다.",
   "Browse files": "파일 찾아보기",
   "Copy link": "링크 복사",
@@ -716,9 +722,9 @@ const BASE: Record<string, string> = {
   "Phone": "폰",
   "An agent asks you something": "에이전트가 무언가를 물어볼 때",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "에이전트가 명령을 실행하거나 파일을 바꾸기 전에 허락을 구할 때. 무엇을 기다리는지 알리지 않는 에이전트는 입력 필요로 알립니다.",
-  "Long turns: only work that took a minute or more": "긴 작업: 1분 이상 걸린 작업만",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "긴 작업: 1분 이상 걸린 작업만. 에이전트가 쓰던 터미널이 종료될 때도 알리지만, 짧은 작업 뒤에는 열려 있는 Ovis가 알리지 않습니다.",
   "Stopped on an error": "오류로 멈춤",
-  "A turn that ended on an error, as OmO and GJC report it": "OmO와 GJC가 알려 주는, 오류로 끝난 턴",
+  "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "오류로 끝난 턴. Claude Code, Codex, OmO, GJC, Letta가 알려 줍니다",
   "Next": "다음",
   "Setup: {count} left": "남은 설정 {count}개",
   "Hide setup reminder": "남은 설정 숨기기",

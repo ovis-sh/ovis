@@ -7,11 +7,6 @@
 export const MACHINES_KO: Record<string, string> = {
   "1 PC off": "꺼진 PC 1대",
   "{count} PCs off": "꺼진 PC {count}대",
-  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where}이(가) SSH 연결을 거부했습니다. PC가 꺼져 있거나 그 포트에서 응답하는 것이 없을 수 있습니다.",
-  "{where} is not a name this web server can look up: check the address.": "{where}은(는) 이 웹 서버가 찾을 수 없는 이름입니다. 주소를 확인하세요.",
-  "{where} did not answer in time: check that the PC is on and reachable.": "{where}이(가) 제때 응답하지 않았습니다. PC가 켜져 있고 연결 가능한지 확인하세요.",
-  "{where} cannot be reached from this web server: check the network.": "이 웹 서버에서 {where}에 닿을 수 없습니다. 네트워크를 확인하세요.",
-  "{where} did not accept this web server's SSH key or password.": "{where}이(가) 이 웹 서버의 SSH 키나 비밀번호를 받아들이지 않았습니다.",
   "Reconnect or change its address from its menu: right-click its name, or press and hold it.": "다시 연결하거나 주소를 바꾸려면 이름을 오른쪽 클릭하거나 길게 눌러 메뉴를 여세요.",
   "A herdr session is already running on this PC": "이 PC에서 이미 herdr 세션이 실행 중입니다",
   "The chosen herdr session is no longer running": "선택한 herdr 세션이 더 이상 실행 중이 아닙니다",

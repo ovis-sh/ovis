@@ -15,8 +15,11 @@ export interface PcLink {
   readonly state: MachineState;
   readonly failing_ms?: number;
   readonly error_kind?: SshFailure["reason"];
-  /** an SSH link's failure as this PC reads it (sshAway), so another device words it as this PC's sidebar does */
-  readonly away?: SshAway | null;
+  /**
+   * an SSH link's failure as this PC reads it (sshAway), so another device words it as this PC's sidebar does. One refused
+   * for good (`refused`) is sent as `unresponsive`: both are the same word there, and a device may know only these two
+   */
+  readonly away?: Exclude<SshAway, "refused"> | null;
   /** what the PC waits on a person for (an update, a sign-in), which its own sidebar words instead of a failure */
   readonly action_required?: MachineAction;
 }
@@ -38,6 +41,11 @@ export interface PcLinks {
   readonly devices: readonly { readonly account_device_key: string; readonly connected: boolean; readonly route?: DeviceRoute; readonly last_used_day?: string }[];
 }
 
+function linkAway(machine: Machine): NonNullable<PcLink["away"]> | null {
+  const away = sshAway(machine);
+  return away === "refused" ? "unresponsive" : away;
+}
+
 function link(machine: Machine): PcLink[] {
   const { kind, id, target, name, server_id, state, failing_ms, action_required } = machine;
   if (kind !== "ssh" && kind !== "address") return [];
@@ -49,7 +57,7 @@ function link(machine: Machine): PcLink[] {
   const privateName = !host || /\S@\S|\S:\d|:\/\/\S/.test(name) || privateParts.some(part => part && name.toLowerCase().includes(part.toLowerCase()));
   return [{ id, name: privateName ? kind === "ssh" ? "SSH PC" : "Address PC" : name, kind, state,
     ...(server_id === undefined ? {} : { server_id }), ...(failing_ms === undefined ? {} : { failing_ms }),
-    ...(failure ? { error_kind: failure.reason } : {}), ...(kind === "ssh" ? { away: sshAway(machine) } : {}),
+    ...(failure ? { error_kind: failure.reason } : {}), ...(kind === "ssh" ? { away: linkAway(machine) } : {}),
     ...(action_required ? { action_required } : {}) }];
 }
 

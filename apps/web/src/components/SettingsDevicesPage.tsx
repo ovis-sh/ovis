@@ -1,7 +1,7 @@
 import { isRemoteRosterPc } from "../lib/relay/pcSession.ts";
 import { rowOnline, rowSessionUp, type PcRow } from "../lib/relay/pcRow.ts";
 import { CheckOpenAgain, AddBack, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
-import { pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
+import { pcRefusalReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 
@@ -506,6 +506,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
   const dot = machineStatusDot(machine, row, directory);
   // the row recedes unless it is On, the word its green dot is drawn from, as the map counts it and as this list's link rows recede
   const online = rowOnline(row);
+  const refusal = pcRefusalReason(machine, t);
   const runtime = rowSessionUp(machine, row) && machine.runtime !== undefined ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
   return (
     <>
@@ -526,6 +527,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
         <span className="settings-description">{pcWordText(row.word, t)}</span>
         {row.route !== undefined && <span className="settings-description">{pcRouteText(row.route, row.routeWay ?? way, t)}</span>}
         <RemovalReason row={row} />
+        {refusal !== null && <span className="settings-description">{refusal}</span>}
         {runtime !== null && <span className="settings-description">{runtime}</span>}
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>

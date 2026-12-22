@@ -200,6 +200,7 @@
   "scripts/web-panel-mobile-regression.ts": 5,
   "scripts/tab-agent-mark-demo-regression.ts": 5,
   "scripts/my-pcs-row-layout-regression.ts": 5,
+  "scripts/leftover-bridge-notice-regression.ts": 5,
   "scripts/core-kept-grid-demo-regression.ts": 4,
   "scripts/chat-mermaid-label-html-demo-regression.ts": 4,
   "scripts/idle-secret-demo-regression.ts": 4,

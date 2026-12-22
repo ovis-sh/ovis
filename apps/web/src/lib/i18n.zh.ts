@@ -25,6 +25,7 @@ import { MOVE_SUGGESTION_ZH } from "./i18n/move-suggestion.zh.ts";
 import { STOPPED_SESSIONS_ZH } from "./i18n/stopped-sessions.zh.ts";
 import { BROWSER_ZH } from "./i18n/browser.zh.ts";
 import { APP_NAMES_ZH } from "./i18n/app-names.ts";
+import { HOME_REFUSALS_ZH } from "./i18n/home-refusals.zh.ts";
 
 /**
  * Simplified Chinese for every `t("…")` in apps/web/src/ that no part in lib/i18n/ holds: keys more than
@@ -235,11 +236,16 @@ const BASE: Record<string, string> = {
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "这台电脑上的另一个程序在 Ovis 为连接此 PC 的 SSH 打开的端口上作出了响应，因此 Ovis 没有向它发送此 PC 的访问密钥。请重新连接以换一个端口重试；如果反复出现，请关闭那个程序。",
   "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "此 PC 在旧版本使用的文件夹中的桥接注册声称提供受保护连接，而只有 Ovis 自己的文件夹才可以这样做，因此 Ovis 没有发送密钥。请更新该 PC 上的 Ovis；如果你没有改动过它，请检查那里运行着什么。",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "此 PC 的 bridge 之前使用受保护的连接，现在却不再提供，因此 Ovis 没有向它发送密钥。请更新该 PC 上的 Ovis；如果你没有改动过它，请检查那里正在运行什么。",
+  "Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.": "Ovis 无法检查此 PC 的主文件夹和 ~/.ovis/bridges，因此没有信任它们：在该 PC 上找不到 {commands}。请在该 PC 上安装 {commands}，然后重试。",
+  "The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.": "已安装的 herdr 不兼容。连接前请将其更新到 {version} 或更高版本。已安装的 herdr 保持不变。",
+  "Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.": "仅支持 Linux、macOS（x64 或 arm64）和 Windows（x64）PC。",
+  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where} 拒绝了 SSH 连接：PC 可能已关机，或该端口上没有服务响应。",
+  "{where} is not a name this web server can look up: check the address.": "{where} 不是此 Web 服务器能解析的名称：请检查地址。",
+  "{where} did not answer in time: check that the PC is on and reachable.": "{where} 未及时响应：请确认 PC 已开机且可以访问。",
+  "{where} cannot be reached from this web server: check the network.": "此 Web 服务器无法访问 {where}：请检查网络。",
+  "{where} did not accept this web server's SSH key or password.": "{where} 未接受此 Web 服务器的 SSH 密钥或密码。",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "此 PC 的 bridge 注册文件 {path} 是一个链接，或者其他用户可以修改它，因此 Ovis 没有信任它。请修正 {path} 的权限：归你所有、组和其他用户不可写，并且不是链接。",
-  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "此 PC 的主文件夹 {path} 可以被其他账户修改，因此 Ovis 没有信任它。请在该 PC 上运行 chmod g-w,o-w ~，然后重试。",
-  "This PC's home folder {path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.": "此 PC 的主文件夹 {path} 属于其他账户，因此 Ovis 没有信任它。请用拥有该文件夹的账户登录，或更正其所有者，然后重试。",
-  "This PC's home folder {path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.": "此 PC 的主文件夹 {path} 带有允许其他账户修改它的访问列表，因此 Ovis 没有信任它。请在该 PC 上运行 chmod -N ~ 移除该列表，然后重试。",
-  "Ovis could not read the owner and permissions of this PC's home folder {path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.": "Ovis 无法读取此 PC 的主文件夹 {path} 的所有者和权限，因此没有信任它。请确认 ls -ld ~ 在该 PC 上可用，然后重试。",
+  ...HOME_REFUSALS_ZH,
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis 无法从这里安全地停止此 PC 上的旧 bridge，因为无法确定要停止的程序就是那个 bridge。请在该 PC 上停止这个 bridge，然后重新连接；herdr 会话会继续运行。",
   "Browse files": "浏览文件",
   "Copy link": "复制链接",
@@ -719,13 +725,13 @@ const BASE: Record<string, string> = {
   "Phone": "手机",
   "An agent asks you something": "代理向你提问时",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "代理在运行命令或修改文件前请求许可时。不说明在等待什么的代理按“需要输入”提醒。",
-  "Long turns: only work that took a minute or more": "长任务：仅限耗时 1 分钟或以上的工作",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "长任务：仅限耗时 1 分钟或以上的工作。Agent 的终端结束时也会提醒，但短任务之后，打开着的 Ovis 页面不会提醒。",
   "Alert me when": "提醒我",
   "Long turn finished": "长回合完成",
   "Any turn finished": "每回合完成",
   "Any turn finished takes in the long ones.": "开启每回合完成后，长回合也会一并提醒。",
   "Stopped on an error": "因错误停止",
-  "A turn that ended on an error, as OmO and GJC report it": "OmO 和 GJC 报告的因错误结束的回合",
+  "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "因错误结束的回合。Claude Code、Codex、OmO、GJC 和 Letta 会报告",
   "Next": "下一个",
   "Setup: {count} left": "剩余设置 {count} 项",
   "Hide setup reminder": "隐藏设置提醒",
