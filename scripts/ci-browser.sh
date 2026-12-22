@@ -122,7 +122,7 @@ run_script scripts/setup-dialog-part1-demo-regression.ts
 run_script scripts/setup-dialog-part2-demo-regression.ts
 run_script scripts/setup-dialog-part3-demo-regression.ts
 run_script scripts/setup-row-demo-regression.ts
-run_script scripts/docked-file-link-demo-regression.ts
+run_script scripts/file-link-other-pane-demo-regression.ts
 run_script scripts/theme-first-paint-part1-demo-regression.ts
 run_script scripts/theme-first-paint-part2-demo-regression.ts
 run_script scripts/theme-file-demo-regression.ts
@@ -169,6 +169,7 @@ run_script scripts/file-viewer-part5-regression.ts
 run_script scripts/web-panel-mobile-regression.ts
 run_script scripts/doc-panel-regression.ts
 run_script scripts/doc-panel-files-regression.ts
+run_script scripts/doc-panel-media-regression.ts
 run_script scripts/palette-local-page-demo-regression.ts
 run_script scripts/web-panel-kept-regression.ts
 run_script scripts/web-panel-split-regression.ts
@@ -182,6 +183,7 @@ run_script scripts/repo-diff-part3-browser-qa.ts
 run_script scripts/repo-diff-part4-browser-qa.ts
 run_script scripts/repo-diff-review-demo-regression.ts
 run_script scripts/diff-find-demo-regression.ts
+run_script scripts/file-editor-colours-demo-regression.ts
 run_script scripts/keyboard-viewport-regression.ts
 run_script scripts/file-viewer-mobile-regression.ts
 run_script scripts/droplet-demo-regression.ts
@@ -260,6 +262,7 @@ run_script scripts/render-crash-demo-regression.ts
 run_script scripts/recent-folders-part1-regression.ts
 run_script scripts/recent-folders-part2-regression.ts
 run_script scripts/unconfirmed-pc-notice-regression.ts
+run_script scripts/leftover-bridge-notice-regression.ts
 run_script scripts/notice-prompt-geometry-regression.ts
 run_script scripts/my-pcs-row-layout-regression.ts
 run_script scripts/browser-control-status-layout-regression.ts
@@ -271,5 +274,6 @@ run_script scripts/relay-shell-part1-browser-qa.ts
 run_script scripts/relay-shell-part2-browser-qa.ts
 run_script scripts/relay-shell-part3-browser-qa.ts
 run_script scripts/relay-client-skew-regression.ts
+run_script scripts/relay-two-relays-regression.ts
 run_script scripts/relay-offline-reasons-regression.ts
 run_script scripts/relay-media-browser-qa.ts

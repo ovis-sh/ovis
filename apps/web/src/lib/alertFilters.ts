@@ -32,7 +32,7 @@ export function parseAlertFilters(raw: string | null): AlertFilters {
 const keptAlertFilters = createKept(ALERT_FILTERS_KEY, parseAlertFilters);
 
 export function alertFiltersChanged(filters: AlertFilters, alertInput: boolean): number {
-  return Number(filters.permission !== undefined && filters.permission !== alertInput) + Number(filters.error === true);
+  return Number(filters.permission !== undefined && filters.permission !== alertInput) + Number(filters.error === false);
 }
 
 export function readAlertFilters(): AlertFilters {
@@ -57,7 +57,8 @@ export function withAlertFilters(prefs: AlertPrefs, filters: AlertFilters): Aler
   return {
     ...prefs,
     ...(filters.permission === undefined ? {} : { permission: filters.permission }),
-    ...(filters.error === undefined ? {} : { error: filters.error }),
+    // always said: to a PC on a version before errors alerted by default, none means off
+    error: filters.error ?? true,
     ...(filters.pcsOff.length > 0 ? { pcs_off: filters.pcsOff } : {}),
   };
 }

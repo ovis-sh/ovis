@@ -1,6 +1,6 @@
 /**
  * more output than this written between two drawn frames makes the second a flood's frame: characters of text (UTF-16
- * code units, as the stream hands them over; a Hangul syllable counts one, not its three UTF-8 bytes) or bytes of binary
+ * code units; a Hangul syllable counts one, not its three UTF-8 bytes), however the stream hands it over (textUnits)
  */
 export const FLOOD_CHARS = 4 * 1024;
 /** a flood's frames in a row before the drawing is paced */
@@ -9,6 +9,31 @@ export const FLOOD_GAP_MIN_MS = 100;
 export const FLOOD_GAP_MAX_MS = 500;
 /** a paced frame waits this many times what the last one cost to draw and lay out */
 const FLOOD_GAP_COST = 3;
+
+/**
+ * The UTF-16 code units `data` holds. UTF-8 is counted without decoding it: a continuation byte counts with the byte that
+ * leads its character, which the write before may hold (so up to three open a write uncounted), and a stray one counts one,
+ * as the replacement character it is drawn as.
+ */
+export function textUnits(data: string | Uint8Array): number {
+  if (typeof data === "string") return data.length;
+  let units = 0;
+  let expected = 3;
+  for (let i = 0; i < data.length; i++) {
+    const byte = data[i]!;
+    if (byte < 0x80) {
+      units++;
+      expected = 0;
+    } else if (byte < 0xc0) {
+      if (expected > 0) expected--;
+      else units++;
+    } else {
+      units += byte >= 0xf0 ? 2 : 1;
+      expected = byte >= 0xf0 ? 3 : byte >= 0xe0 ? 2 : 1;
+    }
+  }
+  return units;
+}
 
 /**
  * When a terminal flooded with output draws its next frame. Every byte is parsed as it comes; only the drawing waits.
@@ -26,7 +51,7 @@ export class DrawPace {
   private drawnAt = -Infinity;
   private cost = 0;
 
-  wrote(bytes: number): void { this.written += bytes; }
+  wrote(units: number): void { this.written += units; }
 
   /** A frame is drawn at `now`. True when it is a flood's: its cost is then told through `drawn`. */
   drawing(now: number): boolean {

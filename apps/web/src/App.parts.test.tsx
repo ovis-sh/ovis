@@ -148,6 +148,15 @@ it("asks again without the folder when the workspace's folder is gone, so the se
   }, gone);
 });
 
+it("says why, and opens nothing at home, when the workspace's folder is there but cannot be opened (#6612)", async () => {
+  const closed = (): Response => Response.json({ error: { code: "permission_denied", message: "cwd cannot be opened (EACCES)" } }, { status: 400 });
+  await renderApp(async (sent) => {
+    await act(async () => { page.one<HTMLButtonElement>("header .header-tabs .tab-strip-add").click(); });
+    expect(sent("/api/tab/create").map((call) => call.body)).toEqual([{ workspace_id: "w1", cwd: "/work/alpha", label: null, agent: null }]);
+    expect(page.one('header .header-tabs [role="alert"]').textContent).toBe("New terminal failed: This folder cannot be opened.");
+  }, closed);
+});
+
 it("lets the subscribed roster supply the new terminal without an extra machines read", async () => {
   await renderApp(async (sent, wire) => {
     await act(async () => { wire.open(); wire.snapshot(["machine-events"]); });

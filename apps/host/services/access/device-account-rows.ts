@@ -61,10 +61,11 @@ export function markBeforeMove(row: StoredDevice, mark: BeforeMove): StoredDevic
  * account's rows on this PC, which GET /api/devices lists.
  */
 export class DeviceAccountRows {
-  private movingRows = false;
+  /** The binding a move made, by id, until the rows of the account it left are carried (rebindAccount). */
+  private movingInto: string | null = null;
   private unbindingSessions: number | null = null;
 
-  constructor(private readonly state: Pick<DeviceStoreState, "devices" | "failedDenies" | "failedRows" | "revocations">, private readonly core: DeviceStoreCore) {}
+  constructor(private readonly state: Pick<DeviceStoreState, "devices" | "failedDenies" | "failedRows" | "revocations" | "unsavedRemovals">, private readonly core: DeviceStoreCore) {}
 
   /** Unbound PCs pair as in Step 1. Unreadable account state is never proof of being unbound. */
   accountPolicyActive(): boolean { return this.core.opensAll() && (this.core.account() !== null || this.core.accountError !== null); }
@@ -84,7 +85,8 @@ export class DeviceAccountRows {
   standingAccountBinding(): AccountBinding | null { const pc = this.core.pc; pc?.refresh(); return pc?.binding() ?? null; }
   accountClears(): readonly AccountClear[] { return this.core.pc?.clears() ?? []; }
 
-  accountRowsMoving(): boolean { return this.movingRows; }
+  /** Only while the binding the move made stands: a PC that left it, by any way, has no read of that account to hold back. */
+  accountRowsMoving(): boolean { return this.movingInto !== null && this.core.pc?.binding()?.bind_id === this.movingInto; }
 
   rebindAccount(fromBindId: string, next: Parameters<PcAccountState["rebind"]>[1]): void {
     this.core.assertWritable();
@@ -92,7 +94,7 @@ export class DeviceAccountRows {
     if (pc === null) throw new Error("An account move needs OVIS_ACCOUNT_OPENS_ALL");
     // Until the old rows are saved as local pairings, a target snapshot must not replace their only copy.
     pc.rebind(fromBindId, next);
-    this.movingRows = true;
+    this.movingInto = pc.binding()?.bind_id ?? null;
   }
 
   /** The id of this PC's binding when it stands on the account service's word alone (bindByService), else null. */
@@ -144,7 +146,8 @@ export class DeviceAccountRows {
     if (expectedBinding !== undefined && binding.bind_id !== expectedBinding) return false;
     try {
       // The binding clear is the commit point: after it reaches disk no row can still name the old account.
-      this.core.assertWritable();
+      // A list that is gone holds no row to settle and is not written here, so it keeps no PC in an account it left.
+      if (!this.core.lost) this.core.assertWritable();
       this.unbindingSessions = 0;
       const former = reason === "unlisted" ? [
         ...(this.core.joinedRows?.rows() ?? []).map(({ id, key }) => ({ id, key })),
@@ -209,7 +212,7 @@ export class DeviceAccountRows {
       this.state.devices = next;
     }
     if (ids.length) this.core.joinedRows?.removeRows(ids, "promoted");
-    this.movingRows = false;
+    this.movingInto = null;
   }
 
   /** Every account-joined row ends: its sessions close first, then it leaves account-devices.json (T44, P8 order). */
@@ -229,8 +232,14 @@ export class DeviceAccountRows {
    * `withKeys`: add each row's account device key, for a caller that may drive (GET /api/devices).
    */
   listAccountJoined(currentId: string | null, withKeys = false): PairedDevice[] {
-    return (this.core.joinedRows?.rows() ?? []).filter((row) => this.listsJoined(row))
+    // one whose removal the disk did not take stays in the list, as in DeviceStoreCore.list
+    return [...(this.core.joinedRows?.rows() ?? []).filter((row) => this.listsJoined(row)), ...this.state.unsavedRemovals.flatMap(({ joined }) => joined)]
       .map((row) => withKeys ? { ...this.joinedAsPaired(row, currentId), account_device_key: row.key } : this.joinedAsPaired(row, currentId));
+  }
+
+  /** The account rows of `ids` that the list shows as rows of their own, asked when their keys may be denied already. */
+  shownJoined(ids: readonly string[]): AccountRow[] {
+    return (this.core.joinedRows?.rows() ?? []).filter((row) => ids.includes(row.id) && this.joinedApart(row));
   }
 
   /** Whether GET /api/devices lists the account row `id` (listAccountJoined). */
@@ -240,7 +249,12 @@ export class DeviceAccountRows {
   }
 
   private listsJoined(row: AccountRow): boolean {
-    return this.core.joinedRows?.standing(row.id) === true && !this.accountRowStale(row)
+    return !this.accountRowStale(row) && this.joinedApart(row);
+  }
+
+  /** It stands as admitted here, and devices.json holds no row of its key. */
+  private joinedApart(row: AccountRow): boolean {
+    return this.core.joinedRows?.standing(row.id) === true
       && !this.state.devices.some((d) => d.id === row.id || d.relay_public_key === row.key);
   }
 

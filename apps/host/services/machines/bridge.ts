@@ -120,7 +120,7 @@ export interface CheckedRegistry { readonly folders: readonly { readonly path: s
  * Makes the bridges' folder (`<home>/.ovis/bridges`) this account's alone by the very check the app reads it with, run on
  * this PC before anything is created or written there (remote-host.ts posixBridgesChecked, windowsBridgesChecked): the
  * home folder, ~/.ovis and the bridges folder each this account's (or root's), no link, nothing another account may
- * change them through (mode, ACL, an NFSv4 mount); only a missing folder made (0700; on Windows the bridges folder gets
+ * change them through (mode, macOS ACL); only a missing folder made (0700; on Windows the bridges folder gets
  * exactly the owner-only DACL, replacing any other entry). Throws the app's own refusal (HomeUnsafe, RegistryUnsafe, or
  * ToolMissing when the check could not find a command it runs) otherwise. Returns what it checked, so every write is
  * bound to it (stillChecked): on POSIX the device and inode the check itself read; on Windows those read right after it
@@ -158,19 +158,20 @@ export function ensureBridgeRegistry(dir = bridgeRegistry(), tools?: string): Ch
   if (!windows) for (const { path, id } of checked.folders.slice(1)) {
     const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
-      const stats = fstatSync(fd, { bigint: true });
-      if (`${stats.dev.toString()}:${stats.ino.toString()}` !== id) throw new RegistryUnsafe(path);
+      if (idOf(fstatSync(fd, { bigint: true })) !== id) throw new RegistryUnsafe(path);
       fchmodSync(fd, 0o700);
     } finally { closeSync(fd); }
   }
   return checked;
 }
 
+/** A path's device and inode as stat(1) prints them: unsigned, where a bigint stat gives an NFS inode past 2^63 as negative (#4089). */
+const idOf = (stats: { dev: bigint; ino: bigint }): string => `${BigInt.asUintN(64, stats.dev)}:${BigInt.asUintN(64, stats.ino)}`;
 /** A folder's device and inode, as the check prints them; a link is refused. */
 function identity(path: string): string {
   const stats = lstatSync(path, { bigint: true });
   if (stats.isSymbolicLink()) throw new RegistryUnsafe(path);
-  return `${stats.dev.toString()}:${stats.ino.toString()}`;
+  return idOf(stats);
 }
 
 /** Throws (RegistryUnsafe, naming it) when a folder checked by ensureBridgeRegistry is no longer the one it checked. */
@@ -331,14 +332,14 @@ function writeLegacyRegistration(legacy: LegacyHold, body: string): boolean {
 export async function bridgeIdentity(sidecar = sidecarAvailable()): Promise<BridgeIdentity> {
   const socket = socketPath();
   let stat;
-  try { stat = statSync(socket); } catch (error) {
+  try { stat = statSync(socket, { bigint: true }); } catch (error) {
     // A herdr that is not running leaves no socket (on Windows, no marker). Said by code and
     // without the path: the server that asked shows this to whoever is adding the PC.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HerdrError("socket_missing", "herdr's socket is missing; herdr is not running for this session");
     throw error;
   }
   const info = attachableIdentity(await ping(), sidecar);
-  return { pid: process.pid, managed_remote: process.env["OVIS_REMOTE"] === "1", bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: `${stat.dev}:${stat.ino}`, herdr: info };
+  return { pid: process.pid, managed_remote: process.env["OVIS_REMOTE"] === "1", bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: idOf(stat), herdr: info };
 }
 /**
  * Whether the bridge a descriptor names still runs: a PID now held by a process of another birth

@@ -15,6 +15,25 @@ export const CODEX_CONTINUE_HINT_RE = /press\s+enter\s+to\s+continue|^\s*enter\s
 // prompt: collapsed ("? 2 questions · 8s" / "alt+↑ to answer") or open on one question
 export const CODEX_QUEUE_HEADER_RE = /^(?:•\s*)?Queued follow-up inputs$/;
 
+const ARROW_KEYS: Readonly<Record<string, string>> = { "↑": "up", "↓": "down", "←": "left", "→": "right" };
+
+/**
+ * The key a hint of Codex's queue names, or null for one Ovis does not press: Codex can bind any key there, and what
+ * stands in the hint is the terminal's text. Taken: Alt with a letter or digit, and an arrow with Ctrl, Shift or Alt.
+ * Never a key alone, Ctrl with a letter, Enter, Esc, or the two keys of a sequence (`^x ↑`).
+ * Codex writes ctrl, shift, alt in that order (its key_hint.rs, 0.156 to 0.179): `ctrl+shift+→`, Linux `^shift+→` since
+ * 0.167, and on a Mac `⌃⇧→`, before that `ctrl+shift+→` and `⌥+↑`.
+ */
+export function codexQueueKey(hint: string): string | null {
+  const parts = /^(ctrl\+|⌃|\^)?(shift\+|⇧)?(alt\+|⌥\+?)?([a-z0-9↑↓←→])$/u.exec(hint);
+  if (!parts) return null;
+  const [, ctrl, shift, alt, key] = parts;
+  const arrow = ARROW_KEYS[key!];
+  if (arrow === undefined) return alt && !ctrl && !shift ? `alt+${key}` : null;
+  const held = [ctrl && "ctrl", alt && "alt", shift && "shift"].filter(Boolean);
+  return held.length > 0 ? [...held, arrow].join("+") : null;
+}
+
 const CODEX_QUEUE_POSITION_RE = /^(\d+) of (\d+)$/;
 
 // request_user_input's hint over several questions: `←/→ to navigate questions` (Codex 0.156 to 0.166)
@@ -278,12 +297,18 @@ function parseCodexAsyncQuestion(screen: string, answer?: string): ParsedPrompt 
   }
   if (!question) return null;
   const at = position as RegExpMatchArray | null;
+  // The key back to the main prompt, from the panel's own last rows: an open question stands where the main prompt was,
+  // so nothing is drawn below its hints, which a narrow pane wraps between two of them, up to one a row. A hint of two
+  // keys, one cut short, or text under them (a reply that shows such a panel has the main prompt there) gives none.
+  const footer = text(hintIndex, lines.length).join(" ");
+  const back = /\bskip\s+(?:option \d+\/\d+\s+)?(\S+) main prompt(?:\s+\S+(?: \S+)? (?:next question|queued messages))?$/.exec(footer);
   return finishPrompt("codex", {
     kind: "question", title: at ? own("Question {n} of {total}", { n: at[1]!, total: at[2]! }) : own("Question"), question, body: null,
     // Codex keeps working while it asks: the card answers it, never a message typed in the chat
     options, multi_select: false, custom_option_index: options.length, queued: "open",
   }, {
     responder: "codex-async-question", menuLabels, selectedIndex,
+    codexCloseKey: back ? codexQueueKey(back[1]!) : null,
     customMenuIndex: menuLabels.length === 0 ? 0 : menuLabels.length - 1,
   });
 }
@@ -558,6 +583,42 @@ export function codexOwnScreenOpen(screen: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * A list's row under the cursor: where the box has its mark, or (a question's) indented and apart from the last message.
+ * The box draws a text that starts with a number the same way; a row right under its first one is a text that quotes a list.
+ */
+const codexListRow = (row: string, at: number, rows: string[]): boolean => /^\s*[›»]\s+\d+\./.test(row) && (at === 0 || rows.slice(0, at).includes(""));
+/** A footer that says what Enter or Esc does, however it words that: no row under the box does while it holds a text. */
+const CODEX_ANSWER_KEY_RE = /(?:^|[\s|·(])(?:enter|return|esc(?:ape)?|[⏎↵⎋])\s+\S/i;
+/** But for the status line: it begins with its model, and the conversation's title at its end, which goes on in the row below, may say anything. */
+const codexStatusLine = (row = ""): boolean => / ·(?: |$)/.test(row) && !CODEX_FOOTER_STARTS_RE.test(row.trim());
+
+/**
+ * Whether Codex's own input box is what the live screen ends with: the last row it marks `›` (`»` at Ultra effort), with
+ * nothing below it but rows Codex indents (the draft's next lines, its suggestions, its status line
+ * and hints) and, on Herdr 1 for Windows, the rule it draws both over the box and under it. A program Codex opened in the
+ * same terminal, as the editor of Ctrl+G, draws its own rows from the first column: vim's `~` and message line, nano's
+ * keys. Many draw a `!` there: a box marked so, for a shell command, is Codex's only with its "Shell mode" below (0.179.0
+ * leaves that out in a side conversation, and while its last row says something else for a moment).
+ * What looks like a list or a question is one, unless it holds the very text the caller waits for (`holds`).
+ */
+export function codexBoxShown(screen: string, holds: () => boolean = () => false): boolean {
+  if (codexOwnScreenOpen(screen)) return false;
+  const rows = plainLines(screen.trimEnd(), true);
+  const marked = findLastIndex(rows, (row) => /^[›»!](?:\s|$)/.test(row));
+  if (marked < 0) return false;
+  const under = rows.slice(marked + 1);
+  if (rows.slice(marked).some(codexListRow)) {
+    const edge = findLastIndex(under, (row) => row === "" || /^─{10,}$/.test(row));
+    // the rows under it, or the last one where nothing sets them apart
+    const foot = under.slice(edge < 0 ? -1 : edge + 1);
+    if ((!codexStatusLine(foot[0]) && foot.some((row) => CODEX_ANSWER_KEY_RE.test(row))) || !holds()) return false;
+  }
+  if (rows[marked]!.startsWith("!") && !under.some((row) => /^ {2,}(?:\S.* )?Shell mode(?: ·|$)/.test(row))) return false;
+  const over = rows[marked - 1] ?? "", frame = /^─{10,}$/.test(over) ? over : null;
+  return under.every((row) => row === "" || /^ {2}/.test(row) || row === frame);
 }
 
 function parseCodexModel(screen: string): ParsedPrompt | null {

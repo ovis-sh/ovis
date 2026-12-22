@@ -7,6 +7,7 @@ import * as codexQuestionsMod from "../agents/codex/codex-questions.ts";
 import * as herdr from "../herdr/client.ts";
 import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 import { parsePrompt } from "../dialogs/live.ts";
+import { codexQueueColors } from "./prompt.answers.fixture.ts";
 import { queuedQuestionCurrent, readKnownPrompt } from "./prompt-read.ts";
 
 // A Codex at work redraws its clocks as it goes; a check of its queued question must not fail on them
@@ -44,6 +45,46 @@ describe("a queued Codex question checked while Codex is at work", () => {
     shown.at = 0;
     return { queued: parsedByPublicPrompt.get(read.prompt!)!, shown, rollout };
   }
+
+  it("rejects a changed queue binding while the same question remains visible", async () => {
+    const { queued, shown } = await card([collapsed(51)]);
+    shown.list = [collapsed(51).replace("shift+←", "alt+q")];
+    expect(await queuedQuestionCurrent("t9", queued, "collapsed")).toBe(false);
+  });
+
+  it.each(["ctrl+c", "enter", "q", "alt+enter", "alt+q enter", "meta+up", "alt+alt+↑", "alt+unknown"])(
+    "rejects an unsupported or unsafe queue hint (%s)", async hint => {
+      const { queued } = await card([collapsed(51).replace("shift+←", hint)]);
+      expect(await queuedQuestionCurrent("t9", queued, "collapsed")).toBe(false);
+    });
+
+  describe("behind a shortcut the person chose", () => {
+    const mine = (seconds: number) => collapsed(seconds).replace("shift+←", "alt+d");
+    /** the card of `screen`, with `colors` what a styled read of the viewport gives at each round */
+    async function check(colors: string[], scroll: number | null = null): Promise<boolean> {
+      const { queued } = await card([mine(51)]);
+      let round = 0;
+      spyOn(herdr, "paneScrollInfo").mockResolvedValue(scroll === null ? null : { offset_from_bottom: scroll } as Awaited<ReturnType<typeof herdr.paneScrollInfo>>);
+      spyOn(herdr, "paneRead").mockImplementation(async ({ format }) => ({
+        text: format === "ansi" ? colors[Math.min(round++, colors.length - 1)]! : mine(51),
+      }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+      return queuedQuestionCurrent("t9", queued, "collapsed");
+    }
+
+    it("holds only where Codex drew the hint, on herdr and herdr-core", async () => {
+      expect(await check([codexQueueColors(mine(51))])).toBe(true);
+      expect(await check([codexQueueColors(mine(51))], 0)).toBe(true);
+      // the same words in a reply have no style of the queue's
+      expect(await check([mine(51)])).toBe(false);
+      expect(await check([mine(51)], 0)).toBe(false);
+    });
+
+    it("reads again when a clock ticked between the reads, and refuses a viewport that never shows the live screen", async () => {
+      expect(await check([codexQueueColors(mine(52)), codexQueueColors(mine(51))])).toBe(true);
+      expect(await check([codexQueueColors(collapsed(51))])).toBe(false);
+      expect(await check([codexQueueColors(mine(51))], 12)).toBe(false);
+    });
+  });
 
   it("holds across a second of Codex's clocks, collapsed or open", async () => {
     const { queued, shown } = await card([collapsed(51), collapsed(52), collapsed(53), collapsed(54)]);

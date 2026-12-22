@@ -125,18 +125,14 @@ describe.skipIf(!bin || process.platform === "win32")("terminal fidelity through
     expect(asText(await left.received(CD.length * 2 + 1))).toBe(`${CD}${CD}\x01`);
     left.emit(`${CSI}>1u`, "FLAGS-PUSHED-AGAIN");
     await run.until("FLAGS-PUSHED-AGAIN");
+    const closing = run.output().length;
     left.finish();
-    // the ended pane closes at once, as herdr's: the right pane is the tab's only one, drawn with no border
-    for (let grid = await gridText(run.output(), 100, 30); grid.includes("┌ LEFT "); grid = await gridText(run.output(), 100, 30)) {
-      await run.until(new RegExp(`^[\\s\\S]{${run.output().length + 1}}`), "the left pane gone");
-    }
-    // the right pane grew: the prefix is the user's first key there, so the screen takes the terminal's new size
-    // and attaches again; a key is the pane's again once it is live
-    await action(run, "\x02l");
+    // the ended pane closes at once, as herdr's: the right pane is the tab's only one, drawn with no border. It grew, so the
+    // screen attaches it again at its new size by itself: a key is the pane's again once it is live
     const reattaching = /sized by another viewer|closing stream|opening terminal|loading screen/;
-    for (let grid = await gridText(run.output(), 100, 30); reattaching.test(grid.split("\n")[0]!); grid = await gridText(run.output(), 100, 30)) {
-      await run.until(new RegExp(`^[\\s\\S]{${run.output().length + 1}}`), "the right pane live at its new size");
-    }
+    await gridAfter(run, closing, 100, 30, (grid) => !grid.includes("┌ LEFT ") && !reattaching.test(grid.split("\n")[0]!));
+    // it is the only one, so this key moves nowhere and paints nothing: neither is waited for, and it is not the pane's
+    run.type("\x02l");
     run.type(CD);
     expect(asText(await right.received(2))).toBe("\x01\x01");
     expect(await detach(run)).toBe(0);

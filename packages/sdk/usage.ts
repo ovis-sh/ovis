@@ -94,11 +94,11 @@ export function createUsageApi(transport: OvisTransport, machineId = "local"): U
     },
     async removeAccount(account: string, options?: { readonly signal?: AbortSignal | undefined }): Promise<void> {
       requireAccountKey(account, "usage.removeAccount");
-      await sendJson<void>(transport, "DELETE", pathOf("usage/accounts"), { account }, options?.signal);
+      await sendJson<void>(transport, "DELETE", pathOf("usage/accounts"), { account }, options?.signal, "usage.remove_account");
     },
     async restoreAccount(account: string, options?: { readonly signal?: AbortSignal | undefined }): Promise<void> {
       requireAccountKey(account, "usage.restoreAccount");
-      await sendJson<void>(transport, "POST", pathOf("usage/accounts"), { account }, options?.signal);
+      await sendJson<void>(transport, "POST", pathOf("usage/accounts"), { account }, options?.signal, "usage.restore_account");
     },
   };
 }

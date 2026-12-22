@@ -5,7 +5,7 @@ import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 // front and one page, as in pending-left-lease.test.ts: the real createPendingDelivery, PendingInputs and
 // interruptCodexSteering, with herdr's client faked. `on.keys` is what herdr and the agent do as a key lands.
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
@@ -22,6 +22,7 @@ import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { PendingInputs } from "../panes/pending-input.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { serialLane } from "./pending.fake.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { useStatusFixtures, claude, handlers, originalCollector } from "./status.fake.ts";
@@ -124,6 +125,26 @@ it.each(["›", "»"])("keeps a native Codex follow-up out of an unstyled draft 
   await d.turnSeen();
   expect(d.typed).toEqual([]);
   expect(d.rows()).toEqual(["later held"]);
+});
+
+it.each([
+  ["while it writes an answer", "composer-streaming-120"], ["in a narrow pane", "composer-empty-53"],
+])("gives a follow-up to Codex's own queue %s", async (_when, recorded) => {
+  const d = pane();
+  d.now.screen = readFileSync(new URL(`../../web/src/lib/fixtures-input-rows/codex-0.179.0/${recorded}.ansi`, import.meta.url), "utf8");
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "codex" });
+  expect(d.typed).toEqual(["paste:later", "Tab"]);
+  expect(d.rows()).toEqual([]);
+});
+
+it.each(["skills for agents", "how to interrupt"])("keeps a follow-up out of a draft with a blank first row, whatever the talk is called (%s)", async title => {
+  const d = pane();
+  d.now.screen = `• Working (2s • esc to interrupt)\n›\n  second row of a draft\n\n  stub default · ~/work · ${title}\n  tab to queue message`;
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "codex" });
+  expect(d.typed).toEqual([]);
+  expect(d.rows()).toEqual(["later queued"]);
 });
 
 it.each(["working", "idle", "other-thread", "turn-wait"] as const)("uses the current Codex queue binding at commit (%s)", async mode => {
@@ -383,6 +404,61 @@ describe("the queue's turn gate (#4118)", () => {
     await d.settled();
     // once fixed: ["paste:X", "Enter"], with Y queued until X's own turn is seen
     expect(d.typed).toEqual(["paste:X", "Enter", "paste:Y", "Enter"]);
+  });
+
+  // hc holds a key sent by name until nobody has typed for 3 s, our own paste included, and the attach a key goes on at
+  // once takes time as well. Codex can have moved on by then: Escape is "No" on an approval, and ends a turn.
+  const APPROVAL = "Would you like to run the following command?\n\n  $ npm test\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
+  it.each([
+    ["kitty's keys", PAINTS.kitty, '"\\u001b[27u" on the paste'], ["no keyboard mode", PAINTS.legacy, '"\\u001b" on the paste'],
+    ["Windows", PAINTS.conpty, '"\\u001b" on the paste'],
+  ])("Send now on herdr-core presses Codex's Escape right after the last look at its queued message (%s)", async (_, paint, escape) => {
+    const d = pane();
+    d.event("working");
+    await d.queue("X");
+    using core = holdingCore(join(root, "codex"), { paint, held: () => { d.now.screen = APPROVAL; },
+      reached: (key) => { d.now.screen = key === '"\\r"' ? steeringPanel("X") : ""; } });
+    await d.sendNow("X");
+    await d.settled();
+    expect(core.input).toEqual(['"\\r" on the paste', escape]);
+    expect(d.rows()).toEqual(["X uncertain"]);
+  });
+
+  it.each([
+    ["asks for an approval", APPROVAL],
+    ["has taken the message into a new turn", "› X\n\n• Working (1s • esc to interrupt)\n› Ask Codex to do anything\n  gpt-6.1 default · /workspace\n"],
+    ["asks for a password", "[sudo] password for user:"],
+  ])("Send now on herdr-core presses no Escape once Codex %s while the key's attach opens", async (_, screen) => {
+    const d = pane();
+    d.event("working");
+    await d.queue("X");
+    using core = holdingCore(join(root, "codex"), {
+      reached: (key) => { d.now.screen = key === '"\\r"' ? steeringPanel("X") : ""; },
+      painted: () => { if (core.input.length === 1) d.now.screen = screen; } });
+    await d.sendNow("X");
+    await d.settled();
+    expect(core.input).toEqual(['"\\r" on the paste']);
+    expect(d.rows()).toEqual(["X uncertain"]);
+    expect(d.frames.findLast((frame) => frame.type === "pending-result")).toMatchObject({ ok: false, code: "submit_changed" });
+  });
+
+  it("Send now on herdr-core presses no Escape, and lets go of the pane, when the last look at Codex is never answered", async () => {
+    const d = pane();
+    d.event("working");
+    await d.queue("X");
+    const limits: (number | undefined)[] = [];
+    using core = holdingCore(join(root, "codex"), {
+      reached: (key) => { d.now.screen = key === '"\\r"' ? steeringPanel("X") : ""; },
+      // as the client does: a read ends at its own limit
+      painted: () => { if (core.input.length === 1) spyOn(herdr, "paneRead").mockImplementation((options) => {
+        limits.push(options.timeoutMs);
+        return Promise.reject(new herdr.HerdrError("timeout", "herdr pane.read timed out"));
+      }); } });
+    await d.sendNow("X");
+    await d.settled();
+    expect(core.input).toEqual(['"\\r" on the paste']);
+    expect(limits).toEqual([2_000]);
+    expect(d.rows()).toEqual(["X uncertain"]);
   });
 
   it("C: a second Send now during a Codex restart keeps waiting for the restarted turn to start", async () => {

@@ -97,14 +97,28 @@ cannot assign those finishes to another conversation.
    of the same conversation can enrich the report. A second distinct selection of that ID
    starts another visit. This distinction is for [status continuity](../packages/protocol/agent-status.ts)
    only. Recheck the full session binding for actions.
+   A status names no conversation, and a new one is learned only from a later read. Once it is,
+   what the former conversation asked is no longer notified. If the pane asks now, its question is
+   read again before its notification goes out. A question found on the screen and already notified
+   may be the new one's own: it is hidden until a read finds it there again, and not notified twice.
+   A finish is still notified, named by its place (the pane's own label or its folder, and the
+   tab) because it may be either conversation's.
 4. [PaneTurn](../apps/host/core/status-turns.ts) keeps hook prompts, late stops and failures
    together. A move transfers the turn. Pending messages and approvals still follow their
    separate target and permission checks. Unfinished screen reads stay at the old address.
    Work queued on that address before a move can date the next finish until the destination
    reports. It cannot reopen the old agent or release a message there.
 5. The collector compares observations across a short subscription gap and replays a missed
-   transition once. After an outage of unknown length it resynchronizes silently. Legacy
-   herdr supplies no shared sequence between an event and a snapshot on another connection.
+   transition once, also when a person came to the pane meanwhile: nothing says which was first,
+   and a spare alert costs less than a missed one. After an outage of unknown length it
+   takes a finish silently: by then it says little, and the sidebar shows it. A question is
+   told, because its agent waits until somebody answers. Legacy herdr supplies no shared
+   sequence between an event and a snapshot on another connection.
+   [QuestionBook](../apps/host/services/notify/question-book.ts) keeps each question that waits
+   and the devices that have not heard of it in the state folder. So a question found after
+   an outage, a restart of Ovis or a lost link to a remote PC is told once to each device.
+   Whether the pane still waits on the same one is read from the runtime's own count, or
+   time, of its last change.
 6. The browser checks the occupant again before replaying frames held during a
    [roster read](../apps/web/src/lib/rosterLedger.ts) or a
    [paint](../apps/web/src/lib/snapshot.ts). The sidebar keeps working rows in place
@@ -159,6 +173,8 @@ new agent, test startup, resume and a real prompt without changing its native ba
 | If a status is wrong | First regression test to extend |
 | --- | --- |
 | Only during a refresh, handoff or move | [Overlapping reads and occupant changes](../apps/host/core/status-consistency.test.ts) |
+| In the alert of a pane that changed its conversation | [First alert of a new conversation](../apps/host/core/status-new-conversation.test.ts) |
+| When a question is told after an outage, a restart or a lost link | [Questions nobody heard](../apps/host/services/notify/push-questions.test.ts) and the [question-book model](../formal/question-book.tla.ts) |
 | In a question or an error alert | [Prompt cards and held failures](../apps/host/core/card-waiting-hub.test.ts) |
 | Only on a remote PC | [Machine messages and roster refreshes](../apps/host/services/machines/machines-refresh.test.ts) |
 | Only after a browser refresh or a pause | [Roster replay](../apps/web/src/lib/rosterLedger.test.ts) and [sidebar holds](../apps/web/src/lib/sidebarActivity.hook.test.ts) |

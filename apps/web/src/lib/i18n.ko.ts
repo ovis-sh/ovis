@@ -25,6 +25,7 @@ import { MOVE_SUGGESTION_KO } from "./i18n/move-suggestion.ko.ts";
 import { STOPPED_SESSIONS_KO } from "./i18n/stopped-sessions.ko.ts";
 import { BROWSER_KO } from "./i18n/browser.ko.ts";
 import { APP_NAMES_KO } from "./i18n/app-names.ts";
+import { HOME_REFUSALS_KO } from "./i18n/home-refusals.ko.ts";
 
 /**
  * Korean for every `t("…")` in apps/web/src/ that no part in lib/i18n/ holds: keys more than one feature
@@ -198,6 +199,8 @@ const BASE: Record<string, string> = {
   "soon": "준비 중",
   "Terminal": "터미널",
   "Open Terminal": "터미널 열기",
+  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "이 PC에서 선택한 대화로 보낼 수 없습니다. 초안은 남아 있습니다. 터미널을 사용하세요.",
+  "Read only": "읽기 전용",
   "herdr {version} · protocol {protocol}": "herdr {version} · 프로토콜 {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · 프로토콜 {protocol}",
   "live": "연결됨",
@@ -229,8 +232,16 @@ const BASE: Record<string, string> = {
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "이 컴퓨터의 다른 프로그램이 Ovis가 이 PC와의 SSH 연결용으로 연 포트에서 응답해서, Ovis는 그 프로그램에 이 PC의 접속 키를 보내지 않았습니다. 다시 연결해 다른 포트로 시도하세요. 계속 이러면 그 프로그램을 닫으세요.",
   "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이전 버전이 쓰던 폴더에 있는 이 PC의 브리지 등록이 보호된 연결을 제공한다고 하는데, 이는 Ovis 자체 폴더만 할 수 있어서 Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "이 PC의 브리지는 전에는 보호된 연결을 썼는데 지금은 제공하지 않아서, Ovis가 키를 보내지 않았습니다. 그 PC의 Ovis를 업데이트하고, 직접 바꾼 적이 없다면 그곳에서 무엇이 실행 중인지 확인하세요.",
+  "Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.": "이 PC의 홈 폴더와 ~/.ovis/bridges를 확인할 수 없어서, Ovis가 신뢰하지 않았습니다. 그 PC에 없는 명령: {commands}. 그 PC에 {commands} 설치 후 다시 시도하세요.",
+  "The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.": "설치된 herdr가 호환되지 않습니다. 연결하기 전에 {version} 이상으로 업데이트하세요. 설치된 herdr는 그대로 두었습니다.",
+  "Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.": "Linux, macOS(x64 또는 arm64), Windows(x64) PC만 지원합니다.",
+  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where}이(가) SSH 연결을 거부했습니다. PC가 꺼져 있거나 그 포트에서 응답하는 것이 없을 수 있습니다.",
+  "{where} is not a name this web server can look up: check the address.": "{where}은(는) 이 웹 서버가 찾을 수 없는 이름입니다. 주소를 확인하세요.",
+  "{where} did not answer in time: check that the PC is on and reachable.": "{where}이(가) 제때 응답하지 않았습니다. PC가 켜져 있고 연결 가능한지 확인하세요.",
+  "{where} cannot be reached from this web server: check the network.": "이 웹 서버에서 {where}에 닿을 수 없습니다. 네트워크를 확인하세요.",
+  "{where} did not accept this web server's SSH key or password.": "{where}이(가) 이 웹 서버의 SSH 키나 비밀번호를 받아들이지 않았습니다.",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "이 PC의 브리지 등록 파일 {path}이(가) 링크이거나 다른 사용자가 바꿀 수 있어서, Ovis가 신뢰하지 않았습니다. {path}의 권한을 고치세요: 내 소유이고, 그룹이나 다른 사용자가 쓸 수 없으며, 링크가 아니어야 합니다.",
-  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "이 PC의 홈 폴더 {path}을(를) 다른 계정이 바꿀 수 있어서, Ovis가 신뢰하지 않았습니다. 그 PC에서 chmod g-w,o-w ~ 를 실행한 뒤 다시 시도하세요.",
+  ...HOME_REFUSALS_KO,
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis는 이 PC의 이전 브리지를 여기서 안전하게 멈출 수 없습니다. 멈추려는 프로그램이 그 브리지인지 확신할 수 없기 때문입니다. 그 PC에서 브리지를 멈춘 뒤 다시 연결하세요. herdr 세션은 계속 돕니다.",
   "Browse files": "파일 찾아보기",
   "Copy link": "링크 복사",
@@ -328,6 +339,9 @@ const BASE: Record<string, string> = {
   "Tab {index} of {count}": "탭 {count}개 중 {index}번째",
   "Tabs of {workspace}": "{workspace}의 탭",
   "Reconnecting…": "재연결 중…",
+  "Open in too many windows": "창을 너무 많이 열었습니다",
+  "Too many windows on this device have {name} open, so this one is paused.": "이 기기에서 {name}에 연결한 창이 너무 많아 이 창은 멈췄습니다.",
+  "Use this window": "이 창에서 사용",
   "Add PC": "PC 추가",
   "Connect": "연결",
   "Step {n} of {total}": "{total}단계 중 {n}",
@@ -374,7 +388,6 @@ const BASE: Record<string, string> = {
   "Pairing code": "페어링 코드",
   "Needs HTTPS or localhost.": "HTTPS 또는 localhost가 필요합니다.",
 
-  "Drag to resize · double-click to reset": "끌어서 크기 조절 · 두 번 클릭하면 초기화",
   "Failed": "실패",
   "Send now": "지금 보내기",
 
@@ -388,7 +401,7 @@ const BASE: Record<string, string> = {
 
   "The question on screen changed; check it and answer again.": "화면의 질문이 바뀌었습니다. 확인하고 다시 답하세요.",
   "The answer could not be confirmed as sent.": "답변 전송을 확인할 수 없습니다.",
-  "The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next.": "답변 전송을 확인할 수 없습니다. Codex 입력창에 초안이 남아 있을 수 있으니 다음 전송 전에 확인하세요.",
+  "The answer could not be confirmed as sent. A draft may be left in the agent's input: check it before you send anything next.": "답변 전송을 확인할 수 없습니다. 에이전트 입력창에 초안이 남아 있을 수 있으니 다음 전송 전에 확인하세요.",
   "This answer cannot be sent from here as written. Change it, or answer in the terminal.": "이 답변은 지금 형태로는 여기서 보낼 수 없습니다. 답변을 고치거나 터미널에서 답하세요.",
   "Reconnect": "다시 연결",
   "Discard": "버리기",
@@ -473,6 +486,14 @@ const BASE: Record<string, string> = {
   "{n} background tasks": "백그라운드 작업 {n}개",
   "Try again": "다시 시도",
   "Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.": "릴레이를 켜면 기기 게이트가 닫힙니다. 그 뒤 새 브라우저는 페어링 코드나 접속 토큰이 필요합니다.",
+  "Collie": "콜리",
+  "Call the Collie": "Call the Collie",
+  "You are the Collie of this project. Split the work, hand each part to an agent in its own worktree or tab, and check what comes back. Ask me only what I have to decide.": "너는 이 프로젝트의 콜리야. 일을 나눠서 각각 다른 워크트리나 탭의 에이전트에게 맡기고, 결과를 확인해 줘. 내가 정해야 하는 것만 물어봐 줘.",
+  "Ask me before you delete anything that loses work, deploy or spend money.": "작업을 잃게 되는 삭제, 배포, 돈이 드는 일은 하기 전에 먼저 물어봐 줘.",
+  "When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.": "물어볼 때는 네 질문 도구 대신 Ovis 질문 카드를 써 줘. 방법은 ovis sdk guide orchestration에 있어.",
+  "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent}에서는 아직 질문 카드를 쓸 수 없습니다. 콜리가 답변에서 물어봅니다.",
+  "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "{agent}의 질문 카드는 아직 시험해 보지 않았습니다. 콜리가 답변에서 물어봅니다.",
+  "This project already has a Collie. Press the project to see it.": "이 프로젝트에는 이미 콜리가 있습니다. 프로젝트를 누르면 볼 수 있습니다.",
   "New tab": "새 탭",
   "New tab with agent…": "에이전트로 새 탭…",
   "Move to workspace…": "워크스페이스로 이동…",
@@ -701,9 +722,9 @@ const BASE: Record<string, string> = {
   "Phone": "폰",
   "An agent asks you something": "에이전트가 무언가를 물어볼 때",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "에이전트가 명령을 실행하거나 파일을 바꾸기 전에 허락을 구할 때. 무엇을 기다리는지 알리지 않는 에이전트는 입력 필요로 알립니다.",
-  "Long turns: only work that took a minute or more": "긴 작업: 1분 이상 걸린 작업만",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "긴 작업: 1분 이상 걸린 작업만. 에이전트가 쓰던 터미널이 종료될 때도 알리지만, 짧은 작업 뒤에는 열려 있는 Ovis가 알리지 않습니다.",
   "Stopped on an error": "오류로 멈춤",
-  "A turn that ended on an error, as OmO and GJC report it": "OmO와 GJC가 알려 주는, 오류로 끝난 턴",
+  "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "오류로 끝난 턴. Claude Code, Codex, OmO, GJC, Letta가 알려 줍니다",
   "Next": "다음",
   "Setup: {count} left": "남은 설정 {count}개",
   "Hide setup reminder": "남은 설정 숨기기",

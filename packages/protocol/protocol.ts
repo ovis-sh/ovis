@@ -149,6 +149,8 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
    */
   order_epoch?: string;
   read_seq?: number;
+  /** The panes that run a project's Collie (apps/host/core/collies.ts), one of each project. Absent from a server that cannot call one. */
+  collies?: string[];
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
@@ -480,7 +482,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         invalid_scope / invalid_revision / invalid_cwd / missing_directory, 404
  *         revision_not_found, 409 not_a_repository / unborn_head (branch: no commit to compare
  *         from) / no_common_ancestor (branch: `base` and HEAD share no history; nothing is
- *         compared in its place), 503 git_unavailable, 504 git_timeout; 403 read_only for a
+ *         compared in its place) / repository_not_trusted (another account owns the folder: git's
+ *         safe.directory), 503 git_unavailable, 504 git_timeout; 403 read_only for a
  *         watching device, as a file read)
  *  GET    /api/workspace/diff/file?pane_id=&directory=&scope=&base=&head=&comparison=&path=&old_path=
  *         -> RepoDiffFilePatch (one file of that comparison as a standard `diff --git` unified
@@ -516,8 +519,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         PC's own `gh` sign-in: title, state, checks failing first with their Actions job ids,
  *         the unresolved review threads, whether GitHub would merge now and with which default
  *         method. 400 invalid_pr_number / invalid_pr_repo, 409 gh_missing / gh_signed_out /
- *         no_github_remote / not_a_repository, 404 no_pull_request, 502 gh_failed, 504 gh_timeout.
- *         A watching device is refused, as for diffs)
+ *         no_github_remote / not_a_repository / repository_not_trusted, 404 no_pull_request,
+ *         502 gh_failed, 504 gh_timeout. gh missing or signed out is told only for a repository that
+ *         may be on GitHub: for any other folder the reason is the folder's. A watching
+ *         device is refused, as for diffs)
  *  GET    /api/workspace/pr/log?pane_id=&directory=&job_id=&host=&pr_repo= -> PullRequestCheckLog
  *         (the last lines of that Actions job's log, timestamps and colour codes removed, asked of
  *         the pull request's host: github.com when absent; optional `pr_repo` scopes the repository
@@ -538,9 +543,13 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
  *         omo, gjc, dsh-tui and cmd, which herdr cannot start, are typed into the root pane's shell)
- *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env? }
+ *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env?, collie? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
+ *         `collie: true` (with an agent) calls the project's Collie: SessionSnapshot.collies then names its pane;
+ *         409 collie_exists while the project has one or gets one.
+ *         Both creates refuse a `cwd` where no folder is with 400 invalid_cwd, and one that is there or may
+ *         be, but cannot be reached, with 400 permission_denied (older servers: invalid_cwd for both).
  *         Both creates trim `label`; a blank one counts as not given, one over MAX_LABEL_CHARS
  *         (packages/protocol/labels.ts) is refused with 400 label_too_long. `env` ({ NAME: value }) is set in the
  *         new pane's shell, and so in an agent it starts: names are shell identifiers, values text
@@ -596,7 +605,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         (X-Herdr-Machine: 1 + same origin, a client that can drive: 403 invalid_origin / read_only;
  *         500 internal_error when the write fails, and then nothing was revoked)
  *  GET    /api/push                      -> PushKey (the VAPID application server key)
- *  POST   /api/push/subscribe { subscription }  -> 204 (a browser PushSubscription JSON; upsert by endpoint;
+ *  POST   /api/push/subscribe { subscription, replaces? }  -> 204 (a browser PushSubscription JSON; upsert by endpoint;
+ *         `replaces` is the endpoint it takes over from: dropped, its alert choices kept when none are sent,
+ *         and ignored unless the same sign-in registered it;
+ *         an older server ignores it and drops the old one when its push service refuses it;
  *         a browser without a stream key is issued one: "Browser stream keys" below)
  *         | 410 subscription_gone (its push service answered 404/410 for that endpoint since the server
  *         started: the browser must unsubscribe and subscribe anew; an older server never says it)

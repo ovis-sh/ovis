@@ -19,9 +19,10 @@ import { type CodexServers } from "../approvals/codex-servers.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { agySelection } from "../panes/agy-selection.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
-import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, type createSubmitText, maskedPrompt, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
+import { CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed } from "./claude-live-box.ts";
+import { AGENT_PICKER_MESSAGE, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
+import { maskedPrompt } from "./masked-prompt.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
-import { isHermesInstalledLauncher } from "../../../packages/hc/agent-identity.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { queuePane } from "./native-queue.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
@@ -29,9 +30,9 @@ import type { AttachmentView, TerminalSighting } from "./terminals.ts";
 import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { Writer } from "../terminal/input-ledger.ts";
 import { typingGuards } from "../terminal/input-guard.ts";
-import { claudeGeneration, foregroundChoice, localClaude } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, foregroundChoice, localClaude, unlessOvertaken } from "../agents/claude/claude-selection.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
-import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
+import { HerdrError, type HerdrFailureView, paneFarProcesses, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { claudeHeldIsGrey, isClaudeHeld } from "../agents/claude/claude-input.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt, waitingKindOf } from "../panes/prompt-read.ts";
@@ -56,22 +57,30 @@ import { AgyDeliveries } from "../agents/agy/agy-delivery.ts";
 import { codexOpenRollout, paneCodexHomePlaced } from "../agents/codex/codex.ts";
 import type { OmoStatus } from "../agents/common/line-status.ts";
 import { heldOmoProcess, omoForegroundSession, type OmoForegroundSession } from "../agents/omo/omo.ts";
-import { AGENT_NOT_READY, CodexOwnScreenRefusal, createPendingTextDispatch, type PendingContextRead, TARGET_CHANGED, targetChanged } from "./pending-dispatch.ts";
+import { farPidOf, withFarProgram } from "./far-program.ts";
+import { CodexOwnScreenRefusal, createPendingTextDispatch, noAgent, type PendingContextRead, TARGET_CHANGED, targetChanged } from "./pending-dispatch.ts";
 import { createPendingFrames } from "./pending-frames.ts";
-import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, ownsOmoPin } from "./omo-target.ts";
+import { paneSize } from "./paste-watch.ts";
+import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, otherReaderBeside, ownsOmoPin } from "./omo-target.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
+import { boxOnScreen } from "../dialogs/own-box.ts";
+import { capabilities } from "../runtime/capabilities.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, onlyShellInFront, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
 
 export type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 
 type DeliveryChecks = {
   current: (() => boolean) | undefined;
   cols: () => number | undefined;
+  /** The pane's size as this host set it, whoever views it (PasteWatch). */
+  size: () => string | undefined;
   windows?: boolean | undefined;
   receiptKey: string | undefined;
 };
 export type BrowserLease = DeliveryChecks & { sighting: TerminalSighting; authority: object; accepted?: true };
-export type PendingLease = BrowserLease | (DeliveryChecks & { row: PendingItem; source: Client });
+/** Of a message sent at once: it goes on when its page leaves the pane, so only its sender has to stay allowed. */
+type SenderLease = DeliveryChecks & { sender: Client };
+export type PendingLease = BrowserLease | SenderLease | (DeliveryChecks & { row: PendingItem; source: Client });
 export type FirstMessageOwner = { readonly firstMessages: true };
 export const FIRST_MESSAGE_OWNER: FirstMessageOwner = { firstMessages: true };
 export type PendingOwner = Client | FirstMessageOwner;
@@ -131,7 +140,6 @@ const GRANT_LOST = { code: "pending_lease_lost", message: "The sender no longer 
 function runsAgentProgram(entry: { name?: string | null; argv0?: string | null; argv?: readonly string[] | null }, agent: string | null): boolean {
   if (agent === null) return false;
   if (agentProcesses([entry], agent).length > 0) return true;
-  if (agent === "hermes" && isHermesInstalledLauncher(entry.argv ?? [])) return true;
   if (isShellAgentKind(agent) && SHELL_AGENTS[agent]!(entry.argv ?? [])) return true;
   // Claude's native build titles itself `Claude`, or by its version on macOS (claude-sessions.ts)
   if (agent === "claude") return isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined });
@@ -521,7 +529,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     let authority = authorities.get(paneId);
     if (!authority) { authority = {}; authorities.set(paneId, authority); }
     const lease = { sighting, authority, current: captureLifetime?.(), receiptKey: resumeKey(owner, paneId),
-      cols: () => sighting.facts().cols, windows: sighting.windows };
+      cols: () => sighting.facts().cols, size: () => paneSize(attachments.get(paneId)), windows: sighting.windows };
     authorizePending(owner, paneId, lease);
     return lease;
   }
@@ -632,6 +640,10 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (attachments.get(paneId)?.held) throw new HerdrError("attach_held", ATTACH_HELD_MESSAGE);
       return;
     }
+    if ("sender" in lease) {
+      if (attachments.get(paneId)?.held) throw new HerdrError("attach_held", ATTACH_HELD_MESSAGE);
+      return;
+    }
     if (!clients.has(owner) || connectionOf(owner).closing) throw new HerdrError("disconnected", "The pending message's connection closed");
     authorizeAttachment(owner, paneId, lease);
   }
@@ -697,7 +709,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         else if (firstOmo.state !== "held" || omoLive.state !== "held" || firstOmo.sessionId !== omoLive.sessionId) omoChanged = true;
       }
       const processBirth = pid === null ? null : await processStartedAtAsync(pid);
-      const choice = localClaude(base.agent) ? await foregroundChoice(paneId, info ?? null) : null;
+      const choice = localClaude(base.agent) ? await unlessOvertaken((again) => foregroundChoice(paneId, again ? undefined : info ?? null)) : null;
       const claudeSession = localClaude(base.agent) ? choice?.value ?? null
         : base.agent === "claude" ? await claudeForegroundSession(info?.foreground_processes ?? []) : null;
       const after = await readForeground(paneId, base.agent ?? kind);
@@ -712,7 +724,11 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         // only positive evidence of the agent's own program counts: a session holder record outlives an exec at its PID,
         // so an argv-silent OmO known by that record alone is refused (fail closed)
         const recognized = (settled && choice !== null) || (entry !== undefined && runsAgentProgram(entry, base.agent)
-          && (process.platform !== "win32" || entry.pid !== after?.shell_pid));
+          && (process.platform !== "win32" || entry.pid !== after?.shell_pid
+            // herdr-core names a terminal's own program in front only where it is no shell, and an agent whose own box
+            // every write looks for (own-box.ts) cannot be mistaken for what it opened. Herdr 1 says no such thing of its
+            // panes' own program (#7306)
+            || (capabilities().foreground === "leader" && !after?.other_machine && boxOnScreen(base.agent) !== undefined)));
         const liveOmoHeld = !omoChanged && settled && omoLive?.state === "held" && omoLive.pid === processPid && omoLive.started !== null && omoLive.started === processBirth;
         // On the send path, OmO session ownership comes from the live foreground process (terminal.get), never the
         // display tracker's cached terminal.list discovery. Windows has no OS start time to verify holder records.
@@ -721,8 +737,9 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
           : liveOmoHeld ? omoLive.sessionId
           : omoLive?.state === "none" && process.platform === "win32" ? omo.sessionOf(paneId)?.sessionId ?? null
           : null;
-        return { pane, shellPid: after?.shell_pid ?? null, processes: after, held: processHeld, recognized, identity: {
-          ...base, claudeSelection: choice?.selection, processPid, processBirth: settled ? processBirth : null,
+        const processes = await withFarProgram(paneId, base.agent, pane.foreground_cwd ?? pane.cwd, after), farPid = farPidOf(processes?.far, base.agent);
+        return { pane, shellPid: after?.shell_pid ?? null, processes, held: processHeld, recognized, identity: {
+          ...base, claudeSelection: choice?.selection, processPid, ...(farPid === undefined ? {} : { farPid }), processBirth: settled ? processBirth : null,
           omoSession,
           ...(liveOmoHeld ? { omoSessionHeld: true } : {}),
           claudeSession: settled ? claudeSession : null,
@@ -738,7 +755,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const omoPane = pane ?? omoPaneOf(paneId);
     const foreground = (await readForeground(paneId, pinned.agent))?.foreground_processes ?? [];
     if (pid !== null && !foreground.some((entry) => entry.pid === pid)) return false;
-    return ownsOmoPin(await omoForegroundSession(omoPane, foreground, undefined, pid), pinned, pid);
+    const live = await omoForegroundSession(omoPane, foreground, undefined, pid);
+    return ownsOmoPin(live, pinned, pid) && live.state === "held" && !otherReaderBeside(live.pid, foreground);
   }
   /** Check the foreground again after the awaits. Herdr cannot compare and send in the same call. */
   async function stillInFront(paneId: string, current: number | null | undefined, pinned: PendingIdentity | null = null, agentOnly = false, pane?: HerdrPane): Promise<void> {
@@ -756,7 +774,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
           || !samePendingIdentity(pinned, now.identity) || (pinned.session !== null && now.identity.session === null))) {
           throw targetChanged("identity-changed");
         }
-        if (pid == null || now.identity.processPid !== pid || !agentRuns(now.identity, now.recognized)) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
+        if (pid == null || now.identity.processPid !== pid || !agentRuns(now.identity, now.recognized)) throw noAgent();
         return now.processes?.foreground_processes ?? [];
       }
       const info = pinned ? await readForeground(paneId, pinned.agent) : await paneProcessInfo(paneId);
@@ -766,6 +784,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         ? isKnownShellForeground(info, pid) && (process.platform !== "win32" || !info?.other_machine)
         : pid == null || foreground.some((entry) => entry.pid === pid);
       if (!matches) throw targetChanged("foreground-process-changed");
+      // asked again before each write: an agent can end by running a shell in its own process
+      if (pinned && await onlyShellInFront({ processPid: pid }, false, info)) throw noAgent();
       return foreground;
     };
     // /clear and /resume switch Claude's session in the same process, so its PID in front says nothing of the
@@ -774,10 +794,16 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     // (#2279). Neither can be compared in the write's own call: a switch during that last herdr read is not seen
     const session = pinned?.agent === "claude" ? pinned.claudeSession ?? null : null;
     const checkOmo = pinned !== null && omoRequiresLivePin(pinned.agent);
-    if (pid == null && session === null && !checkOmo && !agentOnly && !needsMatch) return;
+    if (pid == null && session === null && !checkOmo && !agentOnly && !needsMatch) {
+      if (pinned?.farPid === undefined) return;
+      // a shell was in front when the message came, whatever hc still says of the agent
+      if (pinned.farPid === null) throw noAgent();
+      if (farPidOf(await paneFarProcesses(paneId), pinned.agent) !== pinned.farPid) throw targetChanged("far-program-changed");
+      return;
+    }
     let foreground = await inFront();
     if (session !== null) {
-      const live = localClaude(pinned?.agent) ? (await foregroundChoice(paneId))?.value : await claudeForegroundSession(foreground);
+      const live = localClaude(pinned?.agent) ? (await unlessOvertaken(() => foregroundChoice(paneId)))?.value : await claudeForegroundSession(foreground);
       if (live !== session) throw targetChanged("claude-foreground-stamp");
       foreground = await inFront();
     }
@@ -1235,11 +1261,11 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const { lease, paneId, message } = item;
     if (stopped || !lease || pending.resending(message.id)) return false;
     if ("row" in lease) return grants.has(message.id);
-    if (!lease.accepted || !canMonitorAccess(client)) return false;
+    if ("sender" in lease || !lease.accepted || !canMonitorAccess(client)) return false;
     try { authorizeAttachment(client, paneId, lease); } catch { return false; }
     // A native terminal can resize the pane after the browser disconnects.
     const grant: PendingLease = { row: item, source: client, current: lease.current, receiptKey: lease.receiptKey,
-      cols: () => undefined };
+      cols: () => undefined, size: lease.size };
     item.lease = grant;
     item.identity.requireProgram = true;
     const release = watchGrant(client, () => {

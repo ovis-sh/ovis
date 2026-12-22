@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, createElement, memo, StrictMode } from "react";
 import { openPage, type Page } from "./page.fixture.ts";
-import { COMPOSER_ARTIFACTS_STORAGE_KEY, ENTER_SENDS_STORAGE_KEY, enterSendsOn, FOLD_UPDATES_STORAGE_KEY, FOLD_WORK_STORAGE_KEY, KEY_BAR_CUSTOM_STYLE_STORAGE_KEY, KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_REVISION_STORAGE_KEY, KEY_BAR_STORAGE_KEY, PHONE_TABS_STORAGE_KEY, SettingsProvider, SIDEBAR_LIST_SWITCH_STORAGE_KEY, SIDEBAR_LISTS_STORAGE_KEY, TERMINAL_FONT_SIZE_STORAGE_KEY, terminalFontSize, useSettings, VOICE_ENGINE_STORAGE_KEY } from "./settings.ts";
+import { COMPOSER_ARTIFACTS_STORAGE_KEY, ENTER_SENDS_STORAGE_KEY, enterSendsOn, FOLD_UPDATES_STORAGE_KEY, FOLD_WORK_STORAGE_KEY, KEY_BAR_CUSTOM_STYLE_STORAGE_KEY, KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_REVISION_STORAGE_KEY, KEY_BAR_STORAGE_KEY, PHONE_TABS_STORAGE_KEY, SettingsProvider, SHOW_DELEGATED_TASKS_STORAGE_KEY, SIDEBAR_LIST_SWITCH_STORAGE_KEY, SIDEBAR_LISTS_STORAGE_KEY, TERMINAL_FONT_SIZE_STORAGE_KEY, terminalFontSize, useSettings, VOICE_ENGINE_STORAGE_KEY } from "./settings.ts";
 import { shallowEqual, useResolvedLanguage, useSettingsSelector, useSettingsStore } from "./settingsSelectors.ts";
 import { useLocale, useT } from "./i18n.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
@@ -64,6 +64,15 @@ describe("settings across tabs", () => {
     expect(writes).toBe(0);
   });
 
+  it("has alerts off once another PC's page turned them off for the site", async () => {
+    await open();
+    expect(settings.alertsOn).toBe(true);
+    writeRecord(SETTINGS_STORAGE_KEY, JSON.stringify({ alertsOn: false }));
+    await storage(SETTINGS_STORAGE_KEY);
+    expect(settings.alertsOn).toBe(false);
+    expect(writes).toBe(0);
+  });
+
   it("takes both Collapse work values when either key changes in another tab", async () => {
     await open();
     writeRecord(FOLD_UPDATES_STORAGE_KEY, "true");
@@ -93,6 +102,7 @@ describe("settings across tabs", () => {
     ["enterSends", ENTER_SENDS_STORAGE_KEY, null, false],
     ["voiceEngine", VOICE_ENGINE_STORAGE_KEY, "auto", "browser"],
     ["phoneTabs", PHONE_TABS_STORAGE_KEY, "row", "header"],
+    ["showDelegatedTasks", SHOW_DELEGATED_TASKS_STORAGE_KEY, false, true],
     ["keyBarCustomStyle", KEY_BAR_CUSTOM_STYLE_STORAGE_KEY, "full", "lean"],
     ["keyBarRevision", KEY_BAR_REVISION_STORAGE_KEY, 0, 4],
   ] as const)("follows %s from another tab without writing it back or replacing the key bar", async (field, key, before, after) => {

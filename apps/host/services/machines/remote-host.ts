@@ -19,10 +19,10 @@ import { parseFoundHerdrSessions, validHerdrSocket } from "../../herdr-host/herd
 import type { BridgeDescriptor } from "./bridge.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { bundleFile, type InstallStage } from "./remote-bundle.ts";
-import type { SshConnection } from "./ssh.ts";
+import { SshCommandFailed, type SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
-import { HomeUnsafe, RegistryUnsafe, ToolMissing } from "./machine-setup.ts";
+import { HOME_REFUSALS, HomeUnsafe, RegistryUnsafe, ToolMissing } from "./machine-setup.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 export const BUNDLE_DIR = `.local/share/herdr-web-ui/remote-v${REMOTE_BUNDLE_VERSION}`;
@@ -88,6 +88,8 @@ export interface HostInspection {
   runtimeDir: string;
   registryDir: string;
   startupResult?: string;
+  /** the file system the home folder is on, where its server may keep access lists the check of that folder cannot see */
+  homeDrive?: string;
   /** the public host keys the PC's sshd answers with and the login, read over the authenticated session (bridge-pins.ts remoteIdentity) */
   hostKeys?: string[];
   login?: string;
@@ -145,7 +147,9 @@ export interface RemoteHost {
  * command that reads them. The home folder (its real path; above it is trusted, as OpenSSH's own path check stops there),
  * ~/.ovis, the bridges folder and each registration must be no link, owned by the account or root, and writable by no
  * group or other account. On Linux that mode rule is the whole proof, since a POSIX ACL grants named accounts no more than
- * its mask, the group bits; an NFSv4 mount, whose ACLs follow no mode bits, is refused. On macOS, whose ACLs grant rights
+ * its mask, the group bits. An access list a network drive's server keeps (NFSv4, SMB) need not show in the mode: such a
+ * home is held to its owner and mode alone, as sshd holds the login keys in it (StrictModes), and the setup says so once
+ * (HostInspection.homeDrive). On macOS, whose ACLs grant rights
  * whatever the mode, ls -led must answer and its ACL give no one but the owner a right that changes the path (MACOS_ACL;
  * an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an empty registry only where the folder
  * above it can be listed and its listing has no such name (ovis_absent); a bridges folder that cannot be listed, a home
@@ -157,9 +161,10 @@ export interface RemoteHost {
  */
 /**
  * Whether a macOS `ls -led` listing (its first line the file's, as ls -l prints it, then one line per ACL entry) shows no
- * right others may use to change the path: exit 0 only then. Every right named must be one macOS knows (man chmod), and an
- * allow entry for anyone but the owner may hold only those that change nothing (reading, listing, searching, executing,
- * and the inheritance flags). An allow entry, inherited or carrying inheritance flags, that gives anyone but the
+ * right others may use to change the path: exit 0 only then, 3 when it shows one, any other status when it is not understood
+ * (or awk could not run): never told as a right that was seen, whose advice removes the list. Every right named must be
+ * one macOS knows (man chmod), and an allow entry for anyone but the owner may hold only those that change nothing
+ * (reading, listing, searching, executing, and the inheritance flags). An allow entry, inherited or carrying inheritance flags, that gives anyone but the
  * file's owner a right that writes, appends, deletes, adds an entry, or changes attributes, permissions or the owner is
  * refused; a deny entry grants nothing (macOS puts `group:everyone deny delete` on every home folder); a line that is not
  * a well-formed entry, or no listing at all (ls failed), is refused.
@@ -167,27 +172,28 @@ export interface RemoteHost {
 /**
  * The type of the file system `p` is on, read from /proc/self/mountinfo: the mount point that is the longest prefix of
  * `p` (the kernel writes a space, tab, newline or backslash in it as \\040, \\011, \\012, \\134, decoded here before
- * comparing), its type the field after the "-". Prints nothing when no mount point matches: the caller refuses then.
+ * comparing), its type the field after the "-". Prints nothing when no mount point matches.
  */
 export const LINUX_MOUNT_TYPE = "function oct(t) { return substr(t, 1, 1) * 64 + substr(t, 2, 1) * 8 + substr(t, 3, 1) } function dec(s, out) { out = \"\"; while (match(s, /\\\\[0-7][0-7][0-7]/)) { out = out substr(s, 1, RSTART - 1) sprintf(\"%c\", oct(substr(s, RSTART + 1, 3))); s = substr(s, RSTART + 4) } return out s } { t = \"\"; for (i = 7; i <= NF; i++) if ($i == \"-\") { t = $(i + 1); break } m = dec($5); if ((p == m || index(p, (m == \"/\" ? \"/\" : m \"/\")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }";
 
-export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known || (kind == \"allow\" && who != \"user:\" owner && !harmless)) bad = 1 } } END { exit (NR >= 1 && !bad) ? 0 : 1 }";
+export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known) bad = 1; else if (kind == \"allow\" && who != \"user:\" owner && !harmless) seen = 1 } } END { exit (NR < 1 || bad) ? 1 : seen ? 3 : 0 }";
 
 /**
  * The checks both the registry read and the bridge's start make, as shell functions: a path's own stat line (no link
- * followed) and an open file's, the macOS ACL and Linux mount check, the strict rule (ovis_ok: the account's or root's,
- * no group or other write, nothing granted through an ACL), a confirmed absence, and the home folder (ovis_home_ok: not a
- * link, and itself held to the rule). One copy: whatever writes into ~/.ovis/bridges checks it as the read does. Each
- * user sets ovis_os (uname -s, or the platform the inspection read) before calling them.
+ * followed) and an open file's, the macOS ACL check, the strict rule (ovis_ok: the account's or root's, no group or other
+ * write, nothing granted through a macOS ACL; ovis_why names the part that failed, a HomeRefusal), a confirmed absence, and
+ * the home folder (ovis_home_ok: not a link, and itself held to the rule, its refusal followed by \`HOMEWHY <ovis_why>\`).
+ * One copy: whatever writes into ~/.ovis/bridges checks it as the read does. Each user sets ovis_os (uname -s, or the
+ * platform the inspection read) before calling them.
  */
 const POSIX_CHECKS = `ovis_uid=$(id -u); ovis_stop=
 ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 2>/dev/null; else stat -c '%d:%i %a %u' "$1" 2>/dev/null; fi; }
 ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
-ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}'; return $?; fi; ovis_t=$(awk -v p="$1" '${LINUX_MOUNT_TYPE}' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
-ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
+ovis_acl() { test "$ovis_os" = Darwin || return 0; ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}' && return 0; test $? != 3 || ovis_why=acl; return 1; }
+ovis_ok() { ovis_why=unread; set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; ovis_why=owner; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; ovis_why=mode; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_why=unread; ovis_acl "$4"; }
 ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$ovis_l" | grep -qxF "$2"; }
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
-ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_s=$(ovis_pathstat "$ovis_home"); ovis_ids=\${ovis_s%% *}; ovis_ok "$ovis_s" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1; return 1; }`;
+ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_s=$(ovis_pathstat "$ovis_home"); ovis_ids=\${ovis_s%% *}; ovis_ok "$ovis_s" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\nHOMEWHY %s\n' "$ovis_home" "$ovis_why"; ovis_stop=1; return 1; }`;
 
 export const POSIX_REGISTRATIONS = `${POSIX_CHECKS}
 ovis_os=$(uname -s)
@@ -199,8 +205,8 @@ fi`;
 
 /**
  * `NOTOOL <command>` for each of `commands` this shell cannot find: only commands the check's verdict rests on, without
- * which it prints a false HOMEUNSAFE or UNSAFE (it cannot read a folder's owner, mode, mount, ACL or listing, or make a
- * missing one). When id, stat or awk is among them, its refusal is told as those missing (refuseUnsafe), not as a folder
+ * which it prints a false HOMEUNSAFE or UNSAFE (it cannot read a folder's owner, mode, ACL or listing, or make a missing
+ * one). When id, stat or awk is among them, its refusal is told as those missing (refuseUnsafe), not as a folder
  * others could change (#7044). Any other command a script runs is never named, so a refusal it cannot explain still names
  * the path to fix. It decides nothing itself.
  */
@@ -208,10 +214,15 @@ const posixTools = (commands: string): string => `for ovis_x in ${commands}; do 
 
 /**
  * The registrations read as this app sends it, naming a command its check rests on that the PC lacks (uname picks a Mac's
- * stat and ACL reads; ls lists a folder before it is taken for missing or empty). The phones carry POSIX_REGISTRATIONS
- * alone.
+ * stat and ACL reads; ls lists a folder before it is taken for missing or empty; awk reads a Mac's ACLs alone). The phones
+ * carry POSIX_REGISTRATIONS alone.
  */
-const POSIX_READ = `${POSIX_REGISTRATIONS}\n${posixTools("id stat awk ls uname")}`;
+const POSIX_READ = `${POSIX_REGISTRATIONS}\n${posixTools('id stat $(test "$ovis_os" != Darwin || echo awk) ls uname')}`;
+
+/** The file system a Linux home folder is on, as \`homedrive <type>\`, for {@link HostInspection.homeDrive}: no part of the verdict. */
+const POSIX_HOME_DRIVE = `test "$ovis_os" != Linux || printf 'homedrive %s\\n' "$(awk -v p="$ovis_home" '${LINUX_MOUNT_TYPE}' /proc/self/mountinfo 2>/dev/null)"`;
+/** the file systems whose server may keep access lists the mode does not show; Lustre and Ceph keep POSIX ACLs, which it does */
+const UNREAD_LISTS = new Set(["nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "9p", "gpfs"]);
 
 /**
  * Before the bridge's start opens its log or the bridge writes anything: the home folder, ~/.ovis and the bridges folder
@@ -219,7 +230,7 @@ const POSIX_READ = `${POSIX_REGISTRATIONS}\n${posixTools("id stat awk ls uname")
  * folder another account could change. Prints the refusal as the read does, and nothing more, when one fails.
  */
 const POSIX_BRIDGES_READY = (platform: string): string => `${POSIX_CHECKS}
-${posixTools(platform.startsWith("darwin") ? "id stat awk ls mkdir" : "id stat awk mkdir")}
+${posixTools(platform.startsWith("darwin") ? "id stat awk ls mkdir" : "id stat mkdir")}
 ovis_os=${platform.startsWith("darwin") ? "Darwin" : "Linux"}
 if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; test -e "$ovis_q" || mkdir "$ovis_q" 2>/dev/null; ovis_s=$(ovis_pathstat "$ovis_q"); if test -L "$ovis_q" || ! test -d "$ovis_q" || ! ovis_ok "$ovis_s" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_ids="$ovis_ids \${ovis_s%% *}"; ovis_p=$ovis_q; done; fi
 test -z "$ovis_stop"`;
@@ -245,10 +256,10 @@ foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not
 Write-Output 'READY'`;
 
 /** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
-const legacyName = (socket: string): string => `${createHash("sha256").update(socket).digest("hex")}.json`;
+export const legacyName = (socket: string): string => `${createHash("sha256").update(socket).digest("hex")}.json`;
 
 /** the old folder's registrations of these sockets alone, with today's checks (a file, not a link), for the fallback alone */
-const posixLegacy = (sockets: readonly string[]): string =>
+export const posixLegacy = (sockets: readonly string[]): string =>
   `for n in ${sockets.map(legacyName).join(" ")}; do f="$HOME/.config/herdr-web-ui/bridges/$n"; test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s %s\\n' "$f" "$(head -c 16385 "$f" | base64 | tr -d '\\n')"; done`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
@@ -259,20 +270,23 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
   return { hostKeys: lines.filter((line) => line.startsWith("hostkey ")).map((line) => line.slice(8).trim()), ...(login ? { login } : {}) };
 }
 
-/** the commands every verdict of POSIX_CHECKS is read through: a folder's owner and mode, the account, the mount or ACL */
+/** the commands every verdict of POSIX_CHECKS is read through: a folder's owner and mode, the account, a Mac's ACL */
 const VERDICT_COMMANDS = ["id", "stat", "awk"];
 
 /**
  * Throws the refusal a check printed (POSIX_CHECKS, or the Windows ones): a home folder others may change, or another path;
  * told as every command it could not find instead (posixTools) when id, stat or awk is among them, as it could not judge
- * the path then. Any other command missing leaves the path's own refusal.
+ * the path then. Any other command missing leaves the path's own refusal. A home folder's reason is the line right after
+ * its refusal, where the check prints it, and no other line's (the phones' RegistryCheck copies read it the same way).
  */
 export function refuseUnsafe(lines: string[]): void {
-  const home = lines.find((line) => line.startsWith("HOMEUNSAFE "))?.slice(11).trim();
+  const refused = lines.findIndex((line) => line.startsWith("HOMEUNSAFE ") && line.slice(11).trim() !== "");
+  const home = lines[refused]?.slice(11).trim();
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
   const missing = lines.filter((line) => line.startsWith("NOTOOL ")).map((line) => line.slice(7).trim());
   if ((home || unsafe) && missing.some((command) => VERDICT_COMMANDS.includes(command))) throw new ToolMissing(missing);
-  if (home) throw new HomeUnsafe(home);
+  const next = lines[refused + 1] ?? "";
+  if (home) throw new HomeUnsafe(home, HOME_REFUSALS.find((why) => next.startsWith("HOMEWHY ") && next.slice(8).trim() === why));
   if (unsafe) throw new RegistryUnsafe(unsafe);
 }
 
@@ -299,6 +313,8 @@ function parseDescriptors(lines: string[]): BridgeDescriptor[] {
 function parseLegacy(lines: string[]): BridgeDescriptor[] {
   return bodies(lines).flatMap(({ descriptor }) => descriptor ? [{ ...descriptor, legacy: true as const }] : []);
 }
+/** The one registration a read of the old folder for one socket sent: undefined for none there, null for one that does not parse. */
+export const legacyEntry = (lines: string[]): BridgeDescriptor | null | undefined => bodies(lines)[0]?.descriptor;
 /** Each `BODY <path> <base64>` line: the registration it carries, or null for one too big or not a JSON object. */
 function bodies(lines: string[]): { path: string; descriptor: BridgeDescriptor | null }[] {
   return lines.flatMap((line) => {
@@ -328,9 +344,9 @@ export const posixHost: RemoteHost = {
   bundleDescription: "Private web bridge bundle (the Ovis server and its PTY host; no build tools needed)",
   logHint: "~/.ovis/bridges/bridge.log",
   async inspect(ssh, session, socket) {
-    const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_READ}`);
+    const inspection = await ssh.run(REMOTE_PATH + `printf '%s\\n' "$(uname -s)" "$(uname -m)" "$(cd -P "$HOME" && pwd -P)" "\${XDG_CONFIG_HOME:-$HOME/.config}" "$(command -v herdr || true)"; test -x "$HOME/${BUNDLE_DIR}/ovis-server" && printf 'bundle-ready\\n' || true; for d in "$HOME/.local/share/herdr-web-ui/remote-v"*; do if test -x "$d/ovis-server" || test -x "$d/bin/bun"; then printf 'bundle-older\\n'; break; fi; done; for k in /etc/ssh/ssh_host_*_key.pub; do test -r "$k" && printf 'hostkey %s\\n' "$(cut -d ' ' -f 1-2 "$k")"; done; printf 'login %s\\n' "$(id -un)"; ${POSIX_READ}\n${POSIX_HOME_DRIVE}`);
     const [os, arch, home, xdgConfig, herdrPath, ...lines] = inspection.split("\n");
-    if (!["Linux", "Darwin"].includes(os ?? "") || !["x86_64", "aarch64", "arm64"].includes(arch ?? "")) throw new Error(UNSUPPORTED_HOST);
+    if (!["Linux", "Darwin"].includes(os ?? "") || !["x86_64", "aarch64", "arm64"].includes(arch ?? "")) throw new Error(UNSUPPORTED_HOST, { cause: os });
     if (!home?.startsWith("/")) throw new Error("The SSH account's home directory ($HOME) could not be read on this PC");
     // the same XDG_CONFIG_HOME rule remote-entry.ts and herdr itself follow
     const herdrConfig = `${xdgConfig?.startsWith("/") ? xdgConfig : `${home}/.config`}/herdr`;
@@ -339,7 +355,9 @@ export const posixHost: RemoteHost = {
     const spelled = (nominal: string) => ssh.run(`socket=${shellQuote(nominal)}; if test -d "\${socket%/*}"; then cd -P "\${socket%/*}" && printf '%s/herdr.sock' "$PWD"; else printf '%s' "$socket"; fi`);
     const expectedSocket = await spelled(socket ?? sessionSocket);
     const defaultSocket = socket === undefined ? expectedSocket : await spelled(sessionSocket);
+    const drive = lines.find((line) => line.startsWith("homedrive "))?.slice(10).trim() ?? "";
     return {
+      ...(UNREAD_LISTS.has(drive) ? { homeDrive: drive } : {}),
       platform: `${os === "Darwin" ? "darwin" : "linux"}-${arch === "x86_64" ? "x64" : "arm64"}`,
       home, herdrPath: herdrPath ?? "", expectedSocket, defaultSocket,
       bundleReady: lines.includes("bundle-ready"), bundleOlder: lines.includes("bundle-older"),
@@ -456,7 +474,7 @@ if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force
  * files only (no reparse point), each read through one handle, 16 KiB and a byte at most, so the app tells one too big
  * without the PC reading all of it.
  */
-const windowsLegacy = (sockets: readonly string[]): string => `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { $ovisR = "${WINDOWS_REGISTRY}"; @(${sockets.map((socket) => `'${legacyName(socket)}'`).join(", ")}) | ForEach-Object { Get-Item -LiteralPath (Join-Path $ovisR $_) -Force -ErrorAction SilentlyContinue } | Where-Object { -not $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
+export const windowsLegacy = (sockets: readonly string[]): string => `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { $ovisR = "${WINDOWS_REGISTRY}"; @(${sockets.map((socket) => `'${legacyName(socket)}'`).join(", ")}) | ForEach-Object { Get-Item -LiteralPath (Join-Path $ovisR $_) -Force -ErrorAction SilentlyContinue } | Where-Object { -not $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
 
 /**
  * The registrations read from the folder older releases used, for the herdr sockets this connect is for (`targets`): the
@@ -654,10 +672,21 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
   },
 };
 
+/** no PowerShell on that PC, so no Windows PC: a POSIX shell's exit code for a command it cannot find, or csh's words, which has none */
+const noPowerShell = (error: unknown): boolean => error instanceof SshCommandFailed && (error.code === 127 || /^powershell: .*not found/im.test(error.message));
+/** ssh itself failed, or the command was stopped: nothing on that PC answered */
+const unanswered = (error: unknown): boolean => error instanceof SshCommandFailed && (error.code === 255 || error.code === null);
 /**
- * Try sh first. If neither shell answers, keep the original connection error (a refused
- * connection, a wrong key). PowerShell's missing-sh diagnostic already identifies the login
- * shell by its error ID, even when its localized message wasn't UTF-8.
+ * What sh's failure leaves possible: Windows' shells end with 1 and say so on stderr for a missing sh, and the uname of a sh
+ * for Windows names it (MINGW64_NT-10.0). Anything else is a POSIX PC's own reason.
+ */
+const maybeWindows = (error: unknown): boolean => error instanceof SshCommandFailed ? unanswered(error) || error.code === 1 && error.said.length > 0
+  : error instanceof Error && error.message === UNSUPPORTED_HOST && /_NT\b/.test(String(error.cause));
+
+/**
+ * Try sh first. If both shells fail, the reason is that of the shell the PC has: PowerShell's on what may be a Windows PC,
+ * unless it has none. A Windows PC's words about a missing sh explain nothing, and its other languages are why this goes by
+ * exit codes. Where neither got an answer, the first failure of the connection stays the reason.
  */
 export async function detectHost(ssh: SshConnection, session?: string, socket?: string): Promise<{ host: RemoteHost; inspection: HostInspection }> {
   let posixError: unknown;
@@ -671,7 +700,7 @@ export async function detectHost(ssh: SshConnection, session?: string, socket?: 
   try { return { host: windowsHost, inspection: await windowsHost.inspect(ssh, session) }; }
   catch (error) {
     if (!(error instanceof WindowsProbeFailed)) throw error;
-    if (posixError instanceof Error && /FullyQualifiedErrorId\s*:\s*CommandNotFoundException\b/.test(posixError.message)) throw error;
+    if (maybeWindows(posixError) && !noPowerShell(error.cause) && !(unanswered(posixError) && unanswered(error.cause))) throw error;
     throw posixError instanceof Error ? posixError : new Error(String(posixError));
   }
 }

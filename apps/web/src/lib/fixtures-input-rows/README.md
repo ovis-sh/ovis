@@ -51,6 +51,14 @@ Codex 0.167.0 ran with a scratch `CODEX_HOME` and a loopback stand-in for its pr
   (Ctrl+Q, drawn `^q`) and `*-cancel-alt-*` (Alt+X, drawn `alt+x`); `keymap-edit` and
   `keymap-capture`.
 
+## `codex-0.179.0/`: the composer's other hints
+
+Codex 0.175 and later writes `esc to interrupt` in place of `? for shortcuts` while an answer streams, and drops
+`? for shortcuts` in a narrow row. Codex 0.179.0 ran in an isolated herdr 0.9.5 with a scratch `CODEX_HOME` and a
+loopback stand-in for its provider; `pane.read` with `source: "visible"`, `format: "ansi"`, carriage returns cut.
+`composer-streaming-120` (an answer half written), `composer-empty-53` (at rest), `model-list-120` (`/model` open). Read by
+`apps/web/src/lib/inputRow.test.ts`, `apps/web/src/lib/usePeekReturn.hook.test.ts` and `apps/host/core/pending-turn-gate.test.ts`.
+
 ## `grok-1.0.77/`: Grok's prompt queue, as the chat's Send now reads it
 
 For the chat's Send now to a working Grok (`apps/host/core/grok-queue.ts`), read by

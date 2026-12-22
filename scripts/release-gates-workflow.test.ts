@@ -69,8 +69,9 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
   },
   "desktop-rollout.yml": {
     why: "rewrites the update feeds of a published release and uploads nothing else",
+    // gh release upload stands only in the shared release_upload (release-upload.test.ts), whose every call names the feeds
     holds: (workflow, text) => JSON.stringify(writeJobs(workflow)) === '["attach"]' && !/gh release (?:create|edit)\b/.test(text) &&
-      [...text.matchAll(/gh release upload (\S+) (.+)$/gm)].every((match) => match[2] === "latest*.yml --clobber") && /gh release upload/.test(text),
+      [...text.matchAll(/^\s*release_upload "(.+)$/gm)].map((match) => match[1]).join() === '$RELEASE_TAG" "$RELEASE_FILES" latest*.yml',
   },
   "ios-testflight.yml": {
     why: "uploads only a vX.Y.Z release tag built from the verified attested commit SHA in an isolated main-only environment",
@@ -117,7 +118,7 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
 };
 /** Every other workflow: it holds no publishing permission and runs no publishing command. */
 const PUBLISHES_NOTHING = [
-  "ci-flakes.yml", "ci.yml", "codeql.yml", "deps.yml", "desktop-check.yml", "first-run.yml", "from-zero.yml", "growth-snapshot.yml", "image-text.yml",
+  "ci-flakes.yml", "ci.yml", "codeql.yml", "deps.yml", "desktop-check.yml", "first-run.yml", "formal-full.yml", "from-zero.yml", "growth-snapshot.yml", "image-text.yml",
   "metrics.yml", "pr-title.yml", "pty-sidecar.yml", "queue-flakes.yml", "release-validate.yml", "remote-bundles-platforms.yml", "render-bench.yml",
   "size-budgets.yml", "skill.yml", "soak.yml", "upgrade-probe.yml", "windows-install.yml", "windows-terminal-qa.yml",
 ];

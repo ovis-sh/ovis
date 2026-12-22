@@ -25,6 +25,7 @@ import { MOVE_SUGGESTION_JA } from "./i18n/move-suggestion.ja.ts";
 import { STOPPED_SESSIONS_JA } from "./i18n/stopped-sessions.ja.ts";
 import { BROWSER_JA } from "./i18n/browser.ja.ts";
 import { APP_NAMES_JA } from "./i18n/app-names.ts";
+import { HOME_REFUSALS_JA } from "./i18n/home-refusals.ja.ts";
 
 /**
  * Japanese for every `t("…")` in apps/web/src/ that no part in lib/i18n/ holds: keys more than one feature
@@ -200,6 +201,8 @@ const BASE: Record<string, string> = {
   "soon": "近日",
   "Terminal": "ターミナル",
   "Open Terminal": "ターミナルを開く",
+  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "この PC から選択した会話に送信できません。下書きは残っています。ターミナルを使ってください。",
+  "Read only": "読み取り専用",
   "herdr {version} · protocol {protocol}": "herdr {version} · プロトコル {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · プロトコル {protocol}",
   "live": "接続中",
@@ -231,8 +234,16 @@ const BASE: Record<string, string> = {
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "このコンピューターの別のプログラムが、Ovis がこの PC への SSH 接続用に開いたポートで応答したため、Ovis はそのプログラムにこの PC のアクセスキーを送りませんでした。再接続して別のポートで試してください。繰り返し起きる場合は、そのプログラムを終了してください。",
   "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "以前のリリースが使っていたフォルダーにあるこの PC のブリッジ登録が保護された接続を提示していますが、それができるのは Ovis 自身のフォルダーだけなので、Ovis はキーを送りませんでした。その PC の Ovis を更新し、心当たりがなければそこで何が動いているか確認してください。",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "この PC のブリッジは以前は保護された接続を使っていましたが、今は提供していないため、Ovis はキーを送りませんでした。その PC の Ovis を更新し、変更した覚えがなければそこで何が動いているか確認してください。",
+  "Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.": "この PC のホームフォルダーと ~/.ovis/bridges を確認できないため、Ovis は信頼しませんでした。その PC に {commands} が見つかりません。その PC に {commands} をインストールしてから、もう一度お試しください。",
+  "The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.": "インストールされている herdr は互換性がありません。接続する前に {version} 以降に更新してください。インストール済みの herdr はそのままです。",
+  "Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.": "対応しているのは Linux、macOS（x64 または arm64）、Windows（x64）の PC だけです。",
+  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where} が SSH 接続を拒否しました。PC の電源が切れているか、そのポートで応答するものがない可能性があります。",
+  "{where} is not a name this web server can look up: check the address.": "{where} はこのウェブサーバーが解決できない名前です。アドレスを確認してください。",
+  "{where} did not answer in time: check that the PC is on and reachable.": "{where} が時間内に応答しませんでした。PC の電源が入っていて到達できるか確認してください。",
+  "{where} cannot be reached from this web server: check the network.": "このウェブサーバーから {where} に到達できません。ネットワークを確認してください。",
+  "{where} did not accept this web server's SSH key or password.": "{where} がこのウェブサーバーの SSH 鍵またはパスワードを受け付けませんでした。",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "この PC のブリッジ登録 {path} はリンクか、ほかのユーザーが変更できるため、Ovis は信頼しませんでした。{path} の権限を直してください: 自分の所有で、グループやほかのユーザーが書き込めず、リンクではないこと。",
-  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "この PC のホームフォルダー {path} はほかのアカウントが変更できるため、Ovis は信頼しませんでした。その PC で chmod g-w,o-w ~ を実行してから、もう一度お試しください。",
+  ...HOME_REFUSALS_JA,
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis はこの PC の古いブリッジをここから安全に停止できません。停止しようとするプログラムがそのブリッジだと確かめられないためです。その PC でブリッジを停止してから再接続してください。herdr のセッションは実行されたままです。",
   "Browse files": "ファイルを参照",
   "Copy link": "リンクをコピー",
@@ -330,6 +341,9 @@ const BASE: Record<string, string> = {
   "Tab {index} of {count}": "タブ {index}/{count}",
   "Tabs of {workspace}": "{workspace} のタブ",
   "Reconnecting…": "再接続しています…",
+  "Open in too many windows": "ウィンドウを開きすぎています",
+  "Too many windows on this device have {name} open, so this one is paused.": "この端末で {name} を開いているウィンドウが多すぎるため、このウィンドウは一時停止しています。",
+  "Use this window": "このウィンドウで使う",
   "Add PC": "PC を追加",
   "Connect": "接続",
   "Step {n} of {total}": "ステップ {n} / {total}",
@@ -376,7 +390,6 @@ const BASE: Record<string, string> = {
   "Pairing code": "ペアリングコード",
   "Needs HTTPS or localhost.": "HTTPS または localhost が必要です。",
 
-  "Drag to resize · double-click to reset": "ドラッグでサイズ変更 · ダブルクリックでリセット",
   "Failed": "失敗",
   "Send now": "今すぐ送信",
 
@@ -390,7 +403,7 @@ const BASE: Record<string, string> = {
 
   "The question on screen changed; check it and answer again.": "画面上の質問が変わりました。確認してもう一度回答してください。",
   "The answer could not be confirmed as sent.": "回答の送信を確認できませんでした。",
-  "The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next.": "回答の送信を確認できませんでした。Codex の入力欄に下書きが残っている可能性があります。次に送信する前に確認してください。",
+  "The answer could not be confirmed as sent. A draft may be left in the agent's input: check it before you send anything next.": "回答の送信を確認できませんでした。エージェントの入力欄に下書きが残っている可能性があります。次に送信する前に確認してください。",
   "This answer cannot be sent from here as written. Change it, or answer in the terminal.": "この回答はこのままではここから送信できません。回答を直すか、ターミナルで回答してください。",
   "Reconnect": "再接続",
   "Discard": "破棄",
@@ -475,6 +488,14 @@ const BASE: Record<string, string> = {
   "{n} background tasks": "バックグラウンドタスク {n} 件",
   "Try again": "再試行",
   "Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.": "リレーをオンにするとデバイスゲートが閉じます。以後、新しいブラウザーにはペアリングコードかアクセストークンが必要です。",
+  "Collie": "コリー",
+  "Call the Collie": "コリーを呼ぶ",
+  "You are the Collie of this project. Split the work, hand each part to an agent in its own worktree or tab, and check what comes back. Ask me only what I have to decide.": "あなたはこのプロジェクトのコリーです。作業を分けて、それぞれを別のワークツリーかタブのエージェントに任せ、結果を確認してください。私が決めるべきことだけを尋ねてください。",
+  "Ask me before you delete anything that loses work, deploy or spend money.": "作業が失われる削除、デプロイ、費用のかかることは、行う前に必ず私に確認してください。",
+  "When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.": "私に尋ねるときは、自分の質問ツールではなく Ovis の質問カードを使ってください。使い方は ovis sdk guide orchestration にあります。",
+  "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent} ではまだ質問カードを使えません。コリーは返信の中で尋ねます。",
+  "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "{agent} での質問カードはまだ試していません。コリーは返信の中で尋ねます。",
+  "This project already has a Collie. Press the project to see it.": "このプロジェクトにはすでにコリーがいます。プロジェクトを押すと表示されます。",
   "New tab": "新しいタブ",
   "New tab with agent…": "エージェントで新しいタブ…",
   "Move to workspace…": "ワークスペースへ移動…",
@@ -697,7 +718,7 @@ const BASE: Record<string, string> = {
   "Phone": "スマートフォン",
   "An agent asks you something": "エージェントが何かを尋ねたとき",
   "An agent asks before it runs a command or changes a file. One that does not say so alerts as Needs input.": "エージェントがコマンドを実行したりファイルを変更したりする前に許可を求めたとき。何を待っているかを伝えないエージェントは「入力が必要」として通知します。",
-  "Long turns: only work that took a minute or more": "長いターン: 1 分以上かかった作業のみ",
+  "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "長いターン: 1 分以上かかった作業のみ。エージェントのターミナルが終了したときも通知しますが、短いターンのあとは、開いている Ovis の画面では通知しません。",
   "Alerts off": "通知オフ",
   "Send test": "テスト送信",
   "Alert me when": "通知するとき",
@@ -705,7 +726,7 @@ const BASE: Record<string, string> = {
   "Any turn finished": "毎ターンの完了",
   "Any turn finished takes in the long ones.": "毎ターンの完了をオンにすると、長いターンも含めて通知します。",
   "Stopped on an error": "エラーで停止",
-  "A turn that ended on an error, as OmO and GJC report it": "OmO と GJC が報告する、エラーで終わったターン",
+  "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "エラーで終わったターン。Claude Code、Codex、OmO、GJC、Letta が報告します",
   "Next": "次へ",
   "Setup: {count} left": "残りの設定 {count}",
   "Hide setup reminder": "残りの設定を隠す",

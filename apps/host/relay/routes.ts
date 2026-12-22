@@ -75,7 +75,7 @@ export async function handleRelayRequest(request: Request, pathname: string, con
         // pending, and nothing is started), or `new`: a fresh one
         const want = request.headers.get("x-ovis-pairing");
         if (want !== null && !/^(new|[0-9a-f]{32})$/.test(want)) return fail("invalid_pairing", "x-ovis-pairing names no pairing.", 400);
-        const carry = want === null ? {} : { pairing: want };
+        const carry = { atPc: own, ...(want === null ? {} : { pairing: want }) };
         return reply(service.offer(caller, account !== null ? { account, ...carry } : { noAccountOnly: request.headers.get("x-ovis-no-account-only") === "1", ...carry }));
       }
       case RELAY_CONTROLS.keep: {
@@ -127,6 +127,9 @@ export async function handleRelayRequest(request: Request, pathname: string, con
     if (error instanceof AccountServiceOffError) return fail(error.code, error.message, 409);
     // a machine makes a code for an account only: its command line says how a device is added there
     if (error instanceof MachineCodeForAccountError) return fail(error.code, error.message, 409);
+    // the device list cannot be read or is gone: the page is told what to do, as GET /api/devices tells it
+    const { error: unread } = context.services.devices;
+    if (unread !== null && error instanceof Error && error.message === unread) return fail("device_store_unavailable", unread, 503);
     return errorResponse(error);
   }
 }

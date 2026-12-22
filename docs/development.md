@@ -3,6 +3,18 @@
 Setup and the checks are in [CONTRIBUTING.md](../CONTRIBUTING.md). This file holds how a release is cut,
 the settings made once outside the repository, and the rules for changing a stored format.
 
+## File growth in Fast checks
+
+The first Fast checks shard reports net source and test lines for each area. **Added >400** counts
+added lines longer than 400 Unicode code points, including replacement lines. Git-recognized renames
+leave unchanged lines out of that count. The table is informational. Line width cannot fail a check.
+
+Source files have a 1,500-line limit and a 64 KiB byte limit. Test files have no size ceiling. Existing
+oversized source files have individual ceilings in [long-files.json](../scripts/ratchets/long-files.json).
+The [tightening job](../scripts/ratchets/tighten.ts) keeps up to 10% headroom without raising a ceiling.
+Shrinking a file needs no record edit. Carry its entries along on a rename. Agent checks compare with
+the merge base and need no record update after a split.
+
 ## Releasing
 
 On the maintainer's PC, `pr-merge --freeze "X.Y.Z release" <release PR>` holds other merges until the
@@ -111,7 +123,8 @@ rewrites whole) keeps these rules:
 - **Tabs already open keep their old code**: an old tab's save must not erase the new shape.
 - **Migrate passively**: derive the new shape into the reader's own state; never write the reading back.
 - **Never write over data too new to read**: keep the bytes and refuse to write that store.
-- **Devices fail closed**: a damaged or too-new `devices.json` keeps the gate closed
+- **Devices fail closed**: a damaged, too-new or lost `devices.json` keeps the gate closed
+  (lost: once `account-pc.json` notes that the PC keeps one; before that it reads as a new PC)
   ([`apps/host/services/access/devices.ts`](../apps/host/services/access/devices.ts)).
 - **Rollback restores code, not data**: both releases share one state directory, so ship the reading side
   a release before the one that writes the new shape.

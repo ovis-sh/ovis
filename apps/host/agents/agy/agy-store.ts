@@ -1,15 +1,20 @@
 /** Agy owns one presence lock for the conversation currently displayed in this process. */
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { heldPaths, LOCK, processIdentity } from "./agy-presence.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
+import { argvOf } from "../../platform/linux-process.ts";
 import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
 import { agyStartScreenUnused } from "../common/start-screen.ts";
 
-export interface AgyStore { root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined }
+export interface AgyStore {
+  root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined;
+  /** set only on what Windows allows to be read (AgyReading), so that never passes for a store input is bound to */
+  readOnly?: never;
+}
 
 /** Only paths held by the selected process are candidates; directory contents aren't evidence. */
 export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "root" | "session" | "path" | "ledgerIdentity"> | null {
@@ -88,7 +93,12 @@ export function agyVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.id;
 }
 
-/** Only for checking the first task's report. Never use an old visit to send input. */
+/** The store this visit was made for, as it was last read. */
+export function agyVisitStore(paneId: string): AgyStore | null {
+  return visits.get(paneId)?.store ?? null;
+}
+
+/** Only for knowing a new Agy's first conversation as its own. Never use an old visit to send input. */
 export function agyOpeningVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.emptyVisit;
 }
@@ -169,11 +179,8 @@ const AGY_SESSION_FLAGS = new Set(["-c", "--continue", "--conversation", "--remo
 
 function agyProcessArgv(owner: { pid: number; argv?: string[] | null }): string[] | null {
   if (Array.isArray(owner.argv) && owner.argv.length > 0) return owner.argv;
-  if (process.platform !== "linux") return null;
-  try {
-    const argv = readFileSync(`/proc/${owner.pid}/cmdline`, "utf8").split("\0").filter(Boolean);
-    return argv.length > 0 ? argv : null;
-  } catch { return null; }
+  const argv = argvOf(owner.pid)?.filter(Boolean);
+  return argv?.length ? argv : null;
 }
 
 function agyStartedOnNoSession(owner: { pid: number; argv?: string[] | null }): boolean {
@@ -240,7 +247,7 @@ export async function agyShown(pane: Pick<HerdrPane, "agent" | "pane_id">): Prom
   } catch { return undefined; }
 }
 
-export function sameAgyStore(a: AgyStore, b: AgyStore | null): boolean {
+export function sameAgyStore(a: Omit<AgyStore, "readOnly">, b: Omit<AgyStore, "readOnly"> | null): boolean {
   return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path
     && a.ledgerIdentity === b.ledgerIdentity;
 }

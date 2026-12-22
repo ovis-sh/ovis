@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { homeUnsafe, registryUnsafe, toolMissing } from "./machine-setup.ts";
-import { BUNDLE_DIR, detectHost, LINUX_MOUNT_TYPE, MACOS_ACL, posixHost, windowsHost } from "./remote-host.ts";
+import { BUNDLE_DIR, detectHost, LINUX_MOUNT_TYPE, MACOS_ACL, posixHost, refuseUnsafe, windowsHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 
 const homes: string[] = [];
@@ -78,7 +78,17 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
   it.skipIf(process.getuid?.() === 0)("refuses a home folder that is not the account's own", async () => {
     const { home } = pc();
     // the SSH account as another uid sees it: the home is neither its own nor root's
-    expect(await read(home, shims(home, { id: `if [ "$1" = "-u" ]; then echo 4242; else exec /usr/bin/id "$@"; fi` }))).toBe(homeUnsafe(home));
+    expect(await read(home, shims(home, { id: `if [ "$1" = "-u" ]; then echo 4242; else exec /usr/bin/id "$@"; fi` }))).toBe(homeUnsafe(home, "owner"));
+  });
+
+  it("refuses a home folder whose owner and mode it cannot read, saying that and no more", async () => {
+    const { home } = pc();
+    expect(await read(home, shims(home, { stat: "echo '  File: something else'" }))).toBe(homeUnsafe(home, "unread"));
+  });
+
+  it("advises chmod g-w,o-w only where the mode is the reason", () => {
+    const advised = (["mode", "owner", "acl", "unread"] as const).map((why) => homeUnsafe("/home/u", why).includes("chmod g-w,o-w ~"));
+    expect(advised).toEqual([true, false, false, false]);
   });
 
   it("refuses a link anywhere below the home folder: the registration, the bridges folder, ~/.ovis", async () => {
@@ -176,9 +186,48 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     expect(await read(swapped.home, shims(swapped.home, { stat: fdStat(`1:1 600 ${uid}`) }))).toBe(registryUnsafe(swapped.file));
   });
 
-  it.skipIf(process.platform !== "linux")("refuses a home folder on an NFSv4 mount, whose ACLs follow no mode bits", async () => {
-    const { home } = pc();
-    expect(await read(home, shims(home, { awk: "echo nfs4" }))).toBe(homeUnsafe(home));
+  /** the PC's awk, reading `mounts` where the check reads /proc/self/mountinfo */
+  function mounted(home: string, mounts: string): string {
+    const table = join(home, "mountinfo");
+    writeFileSync(table, mounts);
+    return shims(home, { awk: `for a in "$@"; do shift; test "$a" != /proc/self/mountinfo || a=${shellQuote(table)}; set -- "$@" "$a"; done\nexec ${Bun.which("awk")} "$@"` });
+  }
+  /** a PC whose home folder is a mount of its own, of `type`, as the kernel lists it */
+  const mount = (home: string, type: string) => mounted(home, `22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n37 22 0:46 / ${home} rw,relatime shared:3 - ${type} server:/export rw,vers=4.0,sec=sys\n`);
+
+  describe.skipIf(process.platform !== "linux")("on a network drive, whose access lists the mode does not show (#7569)", () => {
+    it.each(["nfs4", "nfs", "cifs", "fuse.sshfs", "9p", "lustre", "ceph"])("reads a registration in a 755 home folder of the account's own on %s", async (type) => {
+      const { home } = pc();
+      chmodSync(home, 0o755);
+      expect(await read(home, mount(home, type))).toEqual([registration]);
+    });
+
+    it("keeps every refusal the owner and the mode give on NFSv4", async () => {
+      const shared = pc();
+      chmodSync(shared.home, 0o775);
+      expect(await read(shared.home, mount(shared.home, "nfs4"))).toBe(homeUnsafe(shared.home));
+      const file = pc();
+      chmodSync(file.file, 0o606);
+      expect(await read(file.home, mount(file.home, "nfs4"))).toBe(registryUnsafe(file.file));
+      const linked = pc();
+      rmSync(linked.bridges, { recursive: true });
+      symlinkSync(linked.home, linked.bridges);
+      expect(await read(linked.home, mount(linked.home, "nfs4"))).toBe(registryUnsafe(linked.bridges));
+    });
+
+    it("reads it where the mount cannot be told: no mount point holds the path, or awk is missing", async () => {
+      const outside = pc();
+      expect(await read(outside.home, mounted(outside.home, "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw\n"))).toEqual([registration]);
+      expect(await readWithout(pc().home, ["awk"])).toBe("read");
+    });
+
+    it("tells the setup which drive the home folder is on only where its lists stay unread", async () => {
+      const drive = async (type: string) => {
+        const { home } = pc();
+        return (await posixHost.inspect(ssh(home, mount(home, type)))).homeDrive;
+      };
+      expect([await drive("nfs4"), await drive("cifs"), await drive("ext4"), await drive("lustre")]).toEqual(["nfs4", "cifs", undefined, undefined]);
+    });
   });
 
   /** posixHost's read with the account's PATH a folder of links to this PC's own commands the read runs, but `missing` */
@@ -220,7 +269,7 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     const { home } = pc();
     // ls prints a clean listing, then fails
     const shimmed = shims(home, { ls: 'case "$1" in -led) /bin/ls "$@"; exit 1;; *) exec /bin/ls "$@";; esac' });
-    expect(await read(home, shimmed)).toBe(homeUnsafe(home));
+    expect(await read(home, shimmed)).toBe(homeUnsafe(home, "unread"));
   });
 
   it.skipIf(process.platform !== "darwin")("refuses an ACL entry that allows another account anything, and nothing else on macOS", async () => {
@@ -237,6 +286,10 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     await Bun.$`chmod +a ${"group:everyone allow read"} ${readable.file}`;
     await Bun.$`chmod +a ${`user:${(await Bun.$`id -un`.text()).trim()} allow write,append`} ${readable.file}`;
     expect(await read(readable.home)).toEqual([registration]);
+    // on the home folder, with the command that removes the list
+    const home = pc();
+    await Bun.$`chmod +a ${"group:everyone allow add_file"} ${home.home}`;
+    expect(await read(home.home)).toBe(homeUnsafe(home.home, "acl"));
     // an inheritable allow on the bridges folder is refused there
     const inheriting = pc();
     await Bun.$`chmod +a ${"group:everyone allow add_file,file_inherit,directory_inherit"} ${inheriting.bridges}`;
@@ -313,36 +366,67 @@ describe.skipIf(process.platform === "win32")("the file system a Linux path is o
   it("takes the longest mount point that holds the path", async () => {
     expect([await type("/home/ab/.ovis"), await type("/srv/x")]).toEqual(["xfs", "ext4"]);
   });
-  it("tells nothing when no mount point holds the path, which refuses it", async () => {
+  it("tells nothing when no mount point holds the path", async () => {
     expect(await type("/home/x", "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw")).toBe("");
   });
 });
 
 describe.skipIf(process.platform === "win32")("a macOS ACL, read from ls -led as macOS prints it", () => {
   // each listing as ls -led printed it on a Mac (macOS 27.0.1), owner ea
-  const listings: [string, string, "safe" | "refused"][] = [
+  const listings: [string, string, "safe" | "acl" | "unread"][] = [
     ["a home folder, with the deny entry macOS puts on every one", "drwxr-x---+ 83 ea  staff  2656 Dec 11 09:48 /Users/ea\n 0: group:everyone deny delete", "safe"],
     ["no ACL", "-rw-------  1 ea  staff  0 Dec 11 22:40 a1.json", "safe"],
     ["extended attributes alone", "-rw-r--r--@ 1 ea  wheel  0 Dec 11 22:40 xattr_only", "safe"],
     ["a deny entry and an allow of reading alone", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read", "safe"],
     ["the owner's own allow", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 owner_write\n 0: user:ea allow write,append", "safe"],
-    ["an allow of writing to everyone", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 everyone_write\n 0: group:everyone allow write", "refused"],
-    ["an allow of deleting, changing permissions and the owner to a group", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 staff_delete\n 0: group:staff allow delete,writesecurity,chown", "refused"],
-    ["a folder's inheritable allow of adding and deleting entries", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 inherit_dir\n 0: group:everyone allow add_file,delete_child,file_inherit,directory_inherit", "refused"],
-    ["an inherited allow of writing", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 inherit_dir/child\n 0: group:everyone inherited allow write", "refused"],
-    ["an allow flagged limit_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 limit_dir\n 0: group:everyone allow add_file,file_inherit,limit_inherit", "refused"],
-    ["an allow flagged only_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 only_dir\n 0: group:everyone allow add_file,file_inherit,only_inherit", "refused"],
-    ["a refused entry among safe ones", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read\n 2: group:staff allow append", "refused"],
-    ["a line that is not an entry", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: something unexpected here", "refused"],
-    ["no listing at all (ls failed)", "", "refused"],
-    ["an allow of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone allow frobnicate", "refused"],
-    ["a deny of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone deny frobnicate", "refused"],
+    ["an allow of writing to everyone", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 everyone_write\n 0: group:everyone allow write", "acl"],
+    ["an allow of deleting, changing permissions and the owner to a group", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 staff_delete\n 0: group:staff allow delete,writesecurity,chown", "acl"],
+    ["a folder's inheritable allow of adding and deleting entries", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 inherit_dir\n 0: group:everyone allow add_file,delete_child,file_inherit,directory_inherit", "acl"],
+    ["an inherited allow of writing", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 inherit_dir/child\n 0: group:everyone inherited allow write", "acl"],
+    ["an allow flagged limit_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 limit_dir\n 0: group:everyone allow add_file,file_inherit,limit_inherit", "acl"],
+    ["an allow flagged only_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 only_dir\n 0: group:everyone allow add_file,file_inherit,only_inherit", "acl"],
+    ["a refused entry among safe ones", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read\n 2: group:staff allow append", "acl"],
+    ["a line that is not an entry", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: something unexpected here", "unread"],
+    ["no listing at all (ls failed)", "", "unread"],
+    ["an allow of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone allow frobnicate", "unread"],
+    ["a deny of a right macOS does not name", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone deny frobnicate", "unread"],
     ["an allow of reading, listing, searching and executing to everyone", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 dir\n 0: group:everyone allow list,search,read,execute,readattr,readextattr,readsecurity", "safe"],
-    ["a first line that is not one ls -l prints", "something else entirely\n 0: group:everyone deny delete", "refused"],
+    ["an allow of writing beside a line that is not an entry", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: group:everyone allow write\n 1: something unexpected here", "unread"],
+    ["a first line that is not one ls -l prints", "something else entirely\n 0: group:everyone deny delete", "unread"],
   ];
   for (const [name, listing, verdict] of listings) it(`takes ${name} for ${verdict}`, async () => {
     const judged = await Bun.$`awk ${MACOS_ACL} < ${new Response(listing ? `${listing}\n` : "")}`.nothrow().quiet();
-    expect(judged.exitCode === 0 ? "safe" : "refused").toBe(verdict);
+    expect(judged.exitCode === 0 ? "safe" : judged.exitCode === 3 ? "acl" : "unread").toBe(verdict);
+  });
+
+  /** posixHost's read of a home on a PC that answers as a Mac, whose `ls -led` prints `entries` under the home's own line */
+  async function mac(entries: string, others: Record<string, string> = {}) {
+    const { home } = pc();
+    const stat = process.platform === "darwin" ? {} : { stat: `exec /usr/bin/stat -c '%d:%i %a %u' "$3"` };
+    const ls = `case "$1" in -led) printf '%s\\n' 'drwx------+ 9 ea  staff  288 Dec 11 09:48 home' ${shellQuote(entries)};; *) exec /bin/ls "$@";; esac`;
+    const answer = await read(home, shims(home, { uname: "echo Darwin", ls, ...stat, ...others }));
+    return (["mode", "owner", "acl", "unread"] as const).find((why) => answer === homeUnsafe(home, why)) ?? answer;
+  }
+
+  it("advises removing the home folder's list only when it was seen to let another account change it", async () => {
+    expect(await mac(" 0: group:everyone deny delete\n 1: group:staff allow add_file")).toBe("acl");
+    // regression (fails before): each of these was told as a list that lets others in, with the command that removes it
+    expect(await mac(" 0: group:everyone deny frobnicate")).toBe("unread");
+    expect(await mac(" 0: something unexpected here")).toBe("unread");
+    expect(await mac(" 0: group:everyone deny delete", { awk: "exit 2" })).toBe("unread");
+  });
+});
+
+describe("the reason a PC gives for refusing its home folder", () => {
+  // the phones' RegistryCheck tests hold the same answers to the same reasons
+  const answers: [string, string, "mode" | "owner" | "acl"][] = [
+    ["the one right after the refusal, whatever else names one", "HOMEWHY acl\nHOMEUNSAFE /home/u\nHOMEWHY owner\nHOMEWHY mode", "owner"],
+    ["none where another line stands between", "HOMEUNSAFE /home/u\nlauncher=plugin\nHOMEWHY acl", "mode"],
+    ["none where the one right after is not known", "HOMEUNSAFE /home/u\nHOMEWHY other\nHOMEWHY acl", "mode"],
+    ["none where it stands before the refusal alone", "HOMEWHY acl\nHOMEUNSAFE /home/u", "mode"],
+  ];
+  for (const [name, answer, why] of answers) it(`takes ${name}`, () => {
+    expect(() => refuseUnsafe(answer.split("\n"))).toThrow(homeUnsafe("/home/u", why));
   });
 });
 

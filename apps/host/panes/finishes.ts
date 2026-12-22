@@ -10,14 +10,15 @@ import { coreIdentity } from "../herdr-core/runtime.ts";
 /**
  * The same socket identity evidence as CompletionTracker; include creation time against inode
  * reuse. Windows replaces the pid:start marker's contents, not necessarily its file identity.
- * An unreadable file is not proof of a restart. herdr-core's adapter on Windows is a named pipe with
- * no file behind it, and reading one connects to the adapter and waits for an answer it never
- * sends, blocking the server: pipeIdentity stands instead. Under herdr-core it is the core's (coreIdentity), not that
- * of the adapter each server start makes anew.
+ * An unreadable file is not proof of a restart. Under herdr-core it is the core's (coreIdentity), not that of the
+ * adapter each server start makes anew. A named pipe on Windows has no file behind it, and reading one connects to
+ * the adapter and waits for an answer it never sends, blocking the server: a core there is told by its process, and
+ * pipeIdentity, this server's run alone, stands where that is not known.
  */
 export function finishHerdrIdentity(path?: string, platform = process.platform): string | null {
   const core = path === undefined ? coreIdentity() : null;
   if (core === null) return socketIdentity(path ?? herdrSocketPath(), platform);
+  if (core.started !== undefined) return `${core.socket}:${core.pid}:${core.started}`;
   const file = socketIdentity(core.socket, platform);
   return file === null ? null : `${file}:${core.pid}`;
 }

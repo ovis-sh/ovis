@@ -8,6 +8,7 @@ import type { FileSink, Subprocess } from "bun";
 import type { SshTarget } from "../../../../packages/protocol/machines.ts";
 import { entryCommand } from "../../platform/entries.ts";
 import { shellQuote } from "../access/machine-security.ts";
+import { codePageDecoder, inCodePage, powerShellWords } from "./powershell-words.ts";
 import { chunksOf } from "./remote-bundle.ts";
 
 export interface StreamInput { path: string; onProgress?(done: number): void; onUploaded?(): void }
@@ -257,21 +258,6 @@ export function recentSshOutput(text: string, maxLines = 8, maxBytes = 2048): st
   return tail.length > maxBytes ? tail.slice(-maxBytes) : tail;
 }
 
-/**
- * What PowerShell 5 says on stderr over a pipe: its error records serialized as CLIXML, the
- * text in `<S S="Error">` elements with `_x000D__x000A_` for newlines. The words, nothing else.
- */
-export function decodeClixml(stderr: string): string {
-  const lines: string[] = [];
-  for (const [, text] of stderr.matchAll(/<S S="Error">([^<]*)<\/S>/g)) {
-    const decoded = text!.replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
-    lines.push(decoded);
-  }
-  const message = lines.join("").replace(/\r\n/g, "\n").trim();
-  return message || stderr.replace(/#< CLIXML[\s\S]*/, "").trim() || "PowerShell failed";
-}
-
 /** a forward's local address as ssh takes it (`[::1]`), as a listener takes it (`::1`) */
 const listenHost = (bind: string): string => bind.replace(/^\[(.*)\]$/, "$1");
 
@@ -323,7 +309,14 @@ export interface SshForward {
   close(): Promise<void>;
 }
 
-class SshCommandInterrupted extends Error {}
+/**
+ * A command over SSH that failed. `code` is ssh's exit code: the remote command's own, 255 where ssh itself failed, null where
+ * it was stopped from here. `said`: the bytes of its stderr, which a Windows PC may write in a code page of its own.
+ */
+export class SshCommandFailed extends Error {
+  constructor(message: string, readonly code: number | null, readonly said: Uint8Array = new Uint8Array(), options?: ErrorOptions) { super(message, options); }
+}
+class SshCommandInterrupted extends SshCommandFailed {}
 class LocalForwardBindError extends Error {}
 
 /**
@@ -575,8 +568,12 @@ export class SshConnection {
   async run(script: string, input?: Uint8Array | StreamInput, timeout = 90_000, maxOutput?: number): Promise<string> {
     if (this.closed) throw new Error("SSH connection closed");
     const { command, stdin } = posixRunCommand(script, input !== undefined);
+    return this.exec(this.remote(command), input ?? stdin, timeout, maxOutput);
+  }
+  /** ssh with this command line for the PC */
+  private remote(command: string): string[] {
     // BatchMode prevents an expired master from unexpectedly opening a new password prompt.
-    return this.exec([...(this.multiplexed ? [...this.base(), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"] : this.direct()), "-T", this.target.destination, command], input ?? stdin, timeout, maxOutput);
+    return [...(this.multiplexed ? [...this.base(), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"] : this.direct()), "-T", this.target.destination, command];
   }
   /**
    * A script for a Windows host. OpenSSH there hands the command to cmd or PowerShell,
@@ -589,12 +586,22 @@ export class SshConnection {
     // no progress bars: over a pipe PowerShell 5 serializes them to stderr as CLIXML
     const encoded = Buffer.from(`[Console]::OutputEncoding = [Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64");
     try {
-      const out = await this.exec([...(this.multiplexed ? [...this.base(), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"] : this.direct()), "-T", this.target.destination, `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`], input, timeout);
+      const out = await this.exec(this.remote(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`), input, timeout);
       return out.replace(/\r\n/g, "\n");
     } catch (error) {
-      if (error instanceof Error && error.message.includes("#< CLIXML")) throw new Error(decodeClixml(error.message), { cause: error });
-      throw error;
+      if (!(error instanceof SshCommandFailed)) throw error;
+      const failed = error.code === 255 ? "SSH command failed (255)" : undefined;
+      throw new SshCommandFailed(powerShellWords(error.said, await this.codePage(error), failed).slice(-4096), error.code, error.said, { cause: error });
     }
+  }
+  /**
+   * The code page a Windows PC wrote a failed command's words in, asked over the connection that stands: null where they are
+   * UTF-8, the PC gave no answer (255, or stopped from here) or has no PowerShell (127), or asking would take a connection of
+   * its own (direct mode).
+   */
+  private async codePage({ code, said }: SshCommandFailed): Promise<TextDecoder | null> {
+    if (!this.multiplexed || code === null || code === 255 || code === 127 || !inCodePage(said)) return null;
+    return codePageDecoder(await this.exec(this.remote("chcp"), undefined, 10_000).catch(() => ""));
   }
   /**
    * A file to a Windows host, by sftp over the same connection. Its stdin cannot carry it:
@@ -1022,8 +1029,8 @@ export class SshConnection {
     })().then(() => null, (error: unknown) => error) : Promise.resolve(null);
     try {
       // a capped stream is read only up to its cap: past it the command is stopped, and nothing it sent is taken
-      const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
-        if (maxOutput === undefined) return new Response(stream).text();
+      const read = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
+        if (maxOutput === undefined) return new Response(stream).bytes();
         const chunks: Uint8Array[] = [];
         let size = 0;
         for await (const chunk of stream) {
@@ -1031,15 +1038,16 @@ export class SshConnection {
           if (size > maxOutput) { proc.kill(); throw new Error(`The PC sent more output than expected (over ${maxOutput} bytes); it was not read`); }
           chunks.push(chunk);
         }
-        return Buffer.concat(chunks).toString("utf8");
+        return Buffer.concat(chunks);
       };
-      const [out, err, code, fed] = await Promise.all([read(proc.stdout), read(proc.stderr), proc.exited, feed]);
+      const [out, said, code, fed] = await Promise.all([read(proc.stdout), read(proc.stderr), proc.exited, feed]);
+      const err = new TextDecoder().decode(said);
       if (this.closed) throw new Error("Connection cancelled");
-      if (proc.signalCode !== null) throw new SshCommandInterrupted(err.trim().slice(-4096) || `SSH command failed (${code})`);
-      if (code !== 0) throw new Error(err.trim().slice(-4096) || `SSH command failed (${code})`);
+      if (proc.signalCode !== null) throw new SshCommandInterrupted(err.trim().slice(-4096) || `SSH command failed (${code})`, null, said);
+      if (code !== 0) throw new SshCommandFailed(err.trim().slice(-4096) || `SSH command failed (${code})`, code, said);
       if (fed) throw fed instanceof Error ? fed : new Error(String(fed));
       heard?.(err);
-      return out;
+      return new TextDecoder().decode(out);
     } finally { clearTimeout(timer); this.children.delete(proc); }
   }
   /** Runs `stop` once this connection closes, at once if it already has. */
@@ -1066,13 +1074,12 @@ export class SshConnection {
     this.typed.clear(); this.answers.clear();
     this.unsettled.clear();
     if (dir) {
-      try { rmSync(dir, { recursive: true, force: true }); }
-      catch {
-        // On Windows, a killed ssh tunnel can still hold its stderr file open briefly until exit.
-        void Promise.allSettled(killed.map((proc) => proc.exited)).then(() => {
-          try { rmSync(dir, { recursive: true, force: true }); } catch {}
-        });
-      }
+      const remove = () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} };
+      // at once, as this server may end next
+      remove();
+      // An ssh that is still ending can leave it there: one on macOS deletes its own control socket under this removal,
+      // which `force` then ends early without an error, and one on Windows holds its stderr file open until it exits.
+      if (existsSync(dir)) void Promise.allSettled(killed.map((proc) => proc.exited)).then(remove);
     }
   }
 }

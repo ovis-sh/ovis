@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { PULL_REQUEST_LOG_CHARS, PULL_REQUEST_LOG_LINES, PULL_REQUEST_MAX_COMMENT_CHARS, PULL_REQUEST_MAX_THREADS,
   type GitHubCliAccount, type GitHubCliStatus, type PullRequestCheck, type PullRequestCheckLog, type PullRequestCheckState, type PullRequestMergeMethod, type PullRequestThread, type PullRequestView } from "../../../../packages/protocol/pull-request.ts";
 import { fastGitInfo } from "./git-fast.ts";
+import { mayBeGitHub, NOT_TRUSTED, remotesOf, saysNotTrusted } from "./git-refusal.ts";
 
 export interface PullRequestOptions {
   gh?: readonly string[];
@@ -157,11 +158,29 @@ function firstLine(stderr: string): string {
 
 const NO_GITHUB_REMOTE = /none of the git remotes|no git remotes/i;
 
+const noGitHubRemote = () => new PullRequestError("no_github_remote", "No remote of this repository is on a GitHub host gh knows", 409);
+
 function failure(stderr: string, fallback: string): PullRequestError {
   if (/no pull requests found/i.test(stderr)) return new PullRequestError("no_pull_request", "This branch has no pull request", 404);
   if (/not a git repository/i.test(stderr)) return new PullRequestError("not_a_repository", "This folder is not inside a git repository", 409);
-  if (NO_GITHUB_REMOTE.test(stderr)) return new PullRequestError("no_github_remote", "No remote of this repository is on a GitHub host gh knows", 409);
+  if (saysNotTrusted(stderr)) return new PullRequestError(NOT_TRUSTED.code, NOT_TRUSTED.message, NOT_TRUSTED.status);
+  if (NO_GITHUB_REMOTE.test(stderr)) return noGitHubRemote();
   return new PullRequestError("gh_failed", firstLine(stderr) || fallback, 502);
+}
+
+/**
+ * gh says that it is missing or signed out before it looks at the folder. Where the folder holds nothing gh could show,
+ * that is the reason to tell: installing gh or signing in would change nothing.
+ */
+async function withoutGh(cwd: string, error: unknown): Promise<unknown> {
+  if (!(error instanceof PullRequestError) || (error.code !== "gh_missing" && error.code !== "gh_signed_out")) return error;
+  const read = await remotesOf(cwd);
+  if (read === null) return error;
+  if ("urls" in read) return read.urls.some(mayBeGitHub) ? error : noGitHubRemote();
+  // a folder that is gone also keeps gh from starting, which reads as a missing gh
+  if (/cannot change to/i.test(read.refusal)) return new PullRequestError("invalid_cwd", "This folder cannot be read", 409);
+  const refused = failure(read.refusal, "");
+  return refused.code === "gh_failed" ? error : refused;
 }
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -284,7 +303,8 @@ async function fetchPullRequestView(cwd: string, options: PullRequestOptions): P
   const viewArgs = options.prNumber === undefined
     ? ["pr", "view", "--json", PR_FIELDS]
     : ["pr", "view", String(options.prNumber), ...repoArgs, "--json", PR_FIELDS];
-  const viewed = await runGh(cwd, viewArgs, options);
+  // a pull request named with its repository needs no folder
+  const viewed = await runGh(cwd, viewArgs, options).catch(async (error: unknown) => { throw repoArgs.length > 0 ? error : await withoutGh(cwd, error); });
   if (viewed.code !== 0) throw failure(viewed.stderr, "gh could not read this branch's pull request");
   const pr = parseJson(viewed.stdout);
   const url = httpUrl(pr["url"]);

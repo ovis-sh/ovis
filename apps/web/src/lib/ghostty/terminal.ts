@@ -29,6 +29,7 @@ import { WriteQueue } from "./writeQueue.ts";
 import { GlyphWarmup } from "./glyphWarmup.ts";
 import { EngineLostError, Restarts } from "./restarts.ts";
 import { Glide } from "./glide.ts";
+import { textUnits } from "./drawPace.ts";
 import { Frames } from "./frames.ts";
 import { PictureSwitch } from "./pictureSwitch.ts";
 import { listenHostScroll } from "./hostScroll.ts";
@@ -650,7 +651,7 @@ export class GhosttyTerminal {
     if (this.failed !== null) { callback?.(); return; }
     if (typeof data === "string") this.glyphWarmup?.noteText(data);
     else this.glyphWarmup?.note(data);
-    this.frames.pace.wrote(typeof data === "string" ? data.length : data.byteLength);
+    this.frames.pace.wrote(textUnits(data));
     // a picture conversion past its deadline is skipped (itermPictureWriter.ts), so a frame is told parsed only once it is
     const done = (): void => {
       try {

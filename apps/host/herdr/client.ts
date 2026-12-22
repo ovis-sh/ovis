@@ -562,7 +562,8 @@ export async function paneSelectionRead(paneId: string, anchor: PaneTextPoint, c
   return result.text;
 }
 
-export type ProcessInfo = PaneProcessInfo & { other_machine?: true };
+/** `far`: of a pane on another PC, what that PC names in front (core/far-program.ts); its pids are none of this PC's */
+export type ProcessInfo = PaneProcessInfo & { other_machine?: true; far?: PaneProcessInfo | null };
 
 /**
  * The pane's shell and foreground processes, or undefined when herdr names none. Always by
@@ -573,6 +574,12 @@ export async function paneProcessInfo(paneId: string, socketPath?: string): Prom
   const info = (await herdrRpc("pane.process_info", { pane_id: paneId }, socketPath)).process_info;
   if (info) processInfoAsks.set(info, askedAt);
   return info;
+}
+
+/** What another PC's core names in front of a pane there, or null. Each ask goes to that PC. */
+export async function paneFarProcesses(paneId: string, socketPath?: string): Promise<PaneProcessInfo | null> {
+  const info: ProcessInfo | undefined = (await herdrRpc("pane.process_info", { pane_id: paneId, far: true }, socketPath)).process_info;
+  return info?.far ?? null;
 }
 
 const processInfoAsks = new WeakMap<ProcessInfo, number>();
@@ -604,9 +611,12 @@ export async function agentPrompt(target: string, text: string, socketPath?: str
   await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard, confirm, handOff);
 }
 
-/** Presses `keys` in the pane; `automatic` as paneSendText's. */
-export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>, automatic?: boolean, handOff?: HandOff): Promise<void> {
-  await herdrRpc("pane.send_keys", automatic ? { pane_id: paneId, keys, automatic } : { pane_id: paneId, keys }, socketPath, undefined, guard, confirm, handOff);
+/**
+ * Presses `keys` in the pane; `automatic` as paneSendText's. `direct`, for herdr-core alone: right after `confirm` and
+ * `guard`, as the bytes the program reads, where hc holds a key by name until nobody has typed for ~3 s.
+ */
+export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>, automatic?: boolean, handOff?: HandOff, direct?: boolean): Promise<void> {
+  await herdrRpc("pane.send_keys", automatic || direct ? { pane_id: paneId, keys, ...(automatic && { automatic }), ...(direct && { direct }) } : { pane_id: paneId, keys }, socketPath, undefined, guard, confirm, handOff);
 }
 
 export async function paneClose(paneId: string, socketPath?: string, guard?: () => boolean): Promise<void> {
@@ -883,3 +893,6 @@ export function subscribeEvents(
   if (rpcCounts) rpcCounts.set("events.subscribe", (rpcCounts.get("events.subscribe") ?? 0) + 1);
   return subscribeRuntime(socketPath, subscriptions, handlers, nextId);
 }
+
+/** What the status collector (herdr-host/collector.ts) asks of herdr. */
+export const collectorHerdr = { subscribe: subscribeEvents, snapshot: () => sessionSnapshot(), focusFromMove };

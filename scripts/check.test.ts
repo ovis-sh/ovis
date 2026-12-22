@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { checkWithActionlintFixture } from "./check-actionlint-fixture.ts";
-import { withBuiltClient, CI_NODE_MAJOR, TEMP_FREE_FILES_MIN, tempFolders, tempShortage, DESK_WAIT_MS, HOST_LIMITS, MAX_LOCK_PORT, MAX_RUNS_LIMIT, acquire, acquireWaiting, takeTicket, ticketDesk, ticketPorts, applyHostLimits, checkoutIdentity, describeGroup, describeHolders, endGroup, holdFile, isolate, isolateParent, lock, lockPort, maxRuns, needsLock, plan, processStart, slotPort, slotsDir, takeoverLock, stopSessions, teardown, waitSeconds, warnNodeVersionMismatch } from "./check.ts";
+import { tlaSinceArgs, withBuiltClient, CI_NODE_MAJOR, TEMP_FREE_FILES_MIN, tempFolders, tempShortage, DESK_WAIT_MS, HOST_LIMITS, MAX_LOCK_PORT, MAX_RUNS_LIMIT, acquire, acquireWaiting, takeTicket, ticketDesk, ticketPorts, applyHostLimits, checkoutIdentity, describeGroup, describeHolders, endGroup, holdFile, isolate, isolateParent, lock, lockPort, maxRuns, needsLock, plan, processStart, slotPort, slotsDir, takeoverLock, stopSessions, teardown, waitSeconds, warnNodeVersionMismatch } from "./check.ts";
 import { sanitizeCommand } from "./check-command.ts";
 
 const made: string[] = [];
@@ -48,6 +48,13 @@ const git = (cwd: string, ...args: string[]): void => {
   const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
   if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(" ")} failed`);
 };
+
+it("limits the TLA+ models to a pull request's changes, and leaves a base that is not known to fail there", () => {
+  const base = "0123456789abcdef0123456789abcdef01234567";
+  expect(tlaSinceArgs({ GITHUB_EVENT_NAME: "pull_request", RATCHET_BASE: base })).toEqual(["--since", base]);
+  for (const event of ["merge_group", "push", "workflow_dispatch", undefined]) expect(tlaSinceArgs({ GITHUB_EVENT_NAME: event, RATCHET_BASE: base })).toEqual([]);
+  for (const unknown of [undefined, "", "refs/heads/main"]) expect(tlaSinceArgs({ GITHUB_EVENT_NAME: "pull_request", RATCHET_BASE: unknown })).toEqual(["--since", unknown ?? ""]);
+});
 
 describe("plan", () => {
   it("reads the modes: the fast steps, the lanes, both, concurrent, or one command", () => {
@@ -2166,7 +2173,7 @@ describe("check CLI", () => {
     expect(readFileSync(join(cwd, "node_modules", "tla-args"), "utf8"), "fast mode runs verify:tla --fast").toBe("--fast");
   }, 60_000);
 
-  it.skipIf(process.platform !== "linux" || process.arch !== "x64")("fails fast mode when tla verification fails and skips it on later unit shards", () => {
+  it.skipIf(process.platform !== "linux" || process.arch !== "x64")("fails fast mode when tla verification fails, on every unit shard, each with its own part of the models", () => {
     const cwd = scratch();
     git(cwd, "init", "-q");
     git(cwd, "config", "user.name", "check test");
@@ -2180,7 +2187,7 @@ describe("check CLI", () => {
         "generate:themes": noOp,
         typecheck: noOp,
         lint: noOp,
-        "verify:tla": 'node -e "process.exit(3)" --',
+        "verify:tla": 'node -e "require(\'node:fs\').writeFileSync(\'node_modules/tla-args\',process.argv.slice(1).join(\' \'));process.exit(3)" --',
         build: 'node -e "const fs=require(\'node:fs\');fs.mkdirSync(\'dist\',{recursive:true});fs.writeFileSync(\'dist/index.html\',\'fixture\')"',
         "test:unit": noOp,
       },
@@ -2188,20 +2195,25 @@ describe("check CLI", () => {
     git(cwd, "add", ".gitignore", "package.json");
     git(cwd, "commit", "-qm", "fixture");
     const script = checkWithActionlintFixture(cwd);
+    const tlaArgs = () => readFileSync(join(cwd, "node_modules", "tla-args"), "utf8");
     const baseEnv: Record<string, string | undefined> = { ...process.env, CHECK_DIR: ".check" };
     for (const name of ["CHECK_REPORT", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "UNIT_SHARD"]) delete baseEnv[name];
 
     const first = spawnSync(process.execPath, [script, "fast"], { cwd, env: baseEnv, encoding: "utf8", timeout: 30_000 });
     expect(first.status).toBe(3);
+    expect(tlaArgs(), "without a shard, as on a PC, every model").toBe("--fast");
     const firstReport = JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { name: string; status: string; exitCode: number | null }[]; errors: string[] };
     expect(firstReport.steps.find((candidate) => candidate.name === "tla verification")).toMatchObject({ status: "failure", exitCode: 3 });
     expect(firstReport.errors).toEqual(["tla verification exited with code 3"]);
 
-    const second = spawnSync(process.execPath, [script, "fast"], { cwd, env: { ...baseEnv, UNIT_SHARD: "2/3" }, encoding: "utf8", timeout: 30_000 });
-    expect(second.status).toBe(0);
-    const secondReport = JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { name: string; status: string }[] };
-    expect(secondReport.steps.find((candidate) => candidate.name === "tla verification")).toMatchObject({ status: "skipped" });
-    expect(secondReport.steps.find((candidate) => candidate.name === "unit tests")).toMatchObject({ status: "success" });
+    for (const shard of ["1/3", "2/3"]) {
+      const part = spawnSync(process.execPath, [script, "fast"], { cwd, env: { ...baseEnv, UNIT_SHARD: shard }, encoding: "utf8", timeout: 30_000 });
+      expect([shard, part.status]).toEqual([shard, 3]);
+      expect(tlaArgs()).toBe(`--fast --part ${shard}`);
+      const report = JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { name: string; status: string }[] };
+      const status = (name: string) => report.steps.find((candidate) => candidate.name === name)?.status;
+      expect([status("lint"), status("tla verification"), status("unit tests")]).toEqual([shard === "1/3" ? "success" : "skipped", "failure", "success"]);
+    }
   }, 60_000);
 });
 

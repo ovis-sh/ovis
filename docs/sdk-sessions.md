@@ -138,6 +138,8 @@ recover any settings you changed.
 
 On Windows, Ovis cannot confirm which conversation a local Codex terminal shows, so
 `sessions.list()` gives it no target. Its row has `targetRefusal.code` `platform_unsupported`.
+An Antigravity terminal on Windows has the same code: Chat can read its conversation there, but
+Ovis cannot confirm where a message would go.
 On Linux and macOS the code is `codex_target_off` on herdr-core without
 [`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell), and `codex_first_prompt` on Herdr until Codex has had its
 first prompt with Herdr's Codex integration installed.
@@ -304,7 +306,22 @@ const latest = await pc.tasks.wait(task.id, { waitMs: 60000 })
 console.log(latest.state, latest.report)
 ```
 
-Keep the key before starting. If the reply is lost, submit the identical request with the same
+In a shell, one command waits for any number of tasks:
+
+```sh
+ovis sdk follow TASK_ID ANOTHER_TASK_ID
+```
+
+It returns when one of them reports, ends, or shows a prompt it has not named yet, with one short text per task and the
+next step. It has no time limit unless you pass `--timeout <seconds>`. It keeps nothing, so a run that was cut off is only run
+again. The command it prints for the next wait has a mark on each ID that was told (`ID:mark`), so a prompt that is still
+open does not end the next wait at once. A plain ID is always told again, never missed.
+
+While Ovis restarts the command goes on trying for two minutes, or for its `--timeout`. Then it says that Ovis restarted, and the next run follows
+those workers by their panes: until a report, a prompt, a rest without a report, or an agent that is gone.
+
+Keep the key before starting. A reply lost to a restart of Ovis is [asked for again](#when-ovis-restarts-under-a-call)
+by itself. If the call still fails, submit the identical request with the same
 key to the same host using the same identity. A different request with that key is refused.
 `tasks.list()` and `tasks.read(id)` recover past tasks. Both the source pane and the new tab run on
 the directly connected PC. For a worker already open, use [tasks.assign](#reuse-a-worker-with-its-current-permissions).
@@ -331,12 +348,15 @@ for Antigravity's trust prompt or `task_target_unconfirmed` for anything else th
 conversation unconfirmed, or for a confirmed agent that is not shown ready after 10 seconds.
 A wait already open returns at once. Ask the person to answer in that tab. The host answers nothing.
 Once the same process in the same tab shows a verified conversation at rest, the host sends the
-prompt, once, under the same task ID. While it cannot tell which process runs there, it sends
-nothing and keeps waiting. Do not start or assign the task again during the wait:
-`tasks.assign` to that tab is refused as `task_worker_busy` meanwhile. The host follows the tab for 30 minutes,
-then ends the task in `needs_terminal`. `tasks.cancel` ends it sooner. Neither sends anything, so you can
-then select that tab again and give its verified target a new `tasks.assign` with a new key. The wait also ends
-if the caller loses access (`task_access`), and a host restart ends it as `unknown`.
+prompt, once, under the same task ID. While that agent works on what the person asked it there,
+`waiting` is `false` and the task has no `reason`: nobody is needed, and the prompt follows when it rests.
+While the host cannot tell which process runs there, it sends nothing, and after 10 seconds it asks
+for the person again with `task_target_unconfirmed`. Do not start
+or assign the task again during the wait: `tasks.assign` to that tab is refused as `task_worker_busy`
+until the prompt is sent. The host follows the tab for 30 minutes, then ends the task in `needs_terminal`.
+`tasks.cancel` ends it sooner. Neither sends anything, so you can then select that tab again and give
+its verified target a new `tasks.assign` with a new key. The wait also ends if the caller
+loses access (`task_access`), and a host restart ends it as `unknown`.
 
 A new Codex whose conversation was never confirmed can have a reason of its own. The host gives it after 10 seconds:
 
@@ -371,19 +391,37 @@ A task can end without a report. Its `reason` says what the host saw:
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
 | `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
+| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. |
 | `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
 None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
 is unknown. A worker can still report after its turn ended, which clears the reason.
+
+The host looks whether a worker's process still runs each time its pane is not at work, and every ten seconds from then
+on. Once that process has ended, the person has 30 seconds to start the agent again in that tab. The same conversation
+in a new process keeps the task. It then waits at its prompt, which ends nothing: the task goes on with the next turn
+there, or reads `task_turn_unknown` after ten minutes without one. The host takes the report of a new process of Claude
+Code or Codex, and of Antigravity unless the task was the first prompt of its conversation. It refuses that of a new Pi
+process (`task_target_changed`): its result is then in its reply. For Antigravity the host cannot tell which
+conversation a new process shows. One started there is not called gone, but its turns do not end the task: it reads
+`task_turn_unknown` ten minutes after the old process ended, or at the end of a turn that runs longer. A worker on
+another PC, or one whose process the host cannot read, is never called gone.
 
 The report can say `completed`, `blocked` or `failed`. It accompanies the turn state, even
 when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks the
 worker's conversation again and treats `by` as a cooperative caller identifier. It never
 opens or uploads reported paths. Review files with the existing workspace-scoped file tools.
 
+Only the conversation that got the task can report it, in the terminal it was sent to. That still holds after the Ovis host
+restarted or the tab moved to another tab or workspace, also where the worker names its pane by the ID it had before. Ovis
+knows it by the session ID of Claude Code and Codex, by the session file and branch of Pi, and by Antigravity's own
+conversation file. Another conversation or agent in that pane is refused, and so is every worker after Herdr or
+herdr-core itself was replaced by a new server. The refusal says what the worker does with its result. A task that was sent
+by an older Ovis can still be refused after a restart or a move.
+
 The host keeps up to 256 task records. Finished tasks expire 24 hours after their last update.
-The private journal in the host state folder stores request digests, pane IDs, state and
-worker reports. Keep credentials out of reports. After a host restart, unfinished native work
+The private journal in the host state folder stores digests of requests and of the workers' conversations, pane IDs, state
+and worker reports. Keep credentials out of reports. After a host restart, unfinished native work
 is `unknown` with `host_restarted`. Check Terminal before taking another action. Recovery does not start workers.
 
 ### Reuse a worker with its current permissions
@@ -611,6 +649,36 @@ its report. A case passes only when the report and the caller's output file both
 The script leaves its temporary workspaces and logs for inspection. Dispose of the test host
 afterward. A missing login or an unconfirmed conversation can require human attention.
 
+## When Ovis restarts under a call
+
+Ovis restarts with every update and is away for some seconds. A call that loses it waits for it at the same address, for
+up to 30 seconds, and is sent again once an Ovis answers there. It never tries another address or port, and stops waiting
+when another program answers there. This holds for the SDK, `ovis sdk call` and `ovis mcp`.
+
+| Call | After a lost connection |
+| --- | --- |
+| Every read | Sent again. |
+| `tasks.start`, `tasks.assign`, `asks.create`, `jobs.start` | Sent again. Ovis writes the key down before it answers, and takes it once, also after a restart. |
+| `tasks.report` | Sent again. The same report on the same task is taken once. |
+| `sessions.delegate` | Never sent again: Ovis keeps its key in memory and forgets it when it restarts. |
+| Every other write | Never sent again. |
+
+A write that is not sent again fails at once. Its message says that it was not sent, when the address refused the
+connection, or that its outcome is not known, with the read that shows it. The kinds and codes of errors are the same with
+and without the wait: `unreachable` or `outcome_unknown`.
+
+The two commands say in one line on stderr that they wait, and print nothing more on stdout. `--restart-wait SECONDS` sets
+the time for both, and `0` gives the error at once. In a program:
+
+```ts
+const client = createOvisClient({ url, restartWaitMs: 10_000, onRestartWait: ({ url }) => console.error(`waiting for ${url}`) })
+```
+
+`restartWaitMs: 0` turns the wait off. An aborted `signal` ends it. A client with a `transport` of its own has no wait
+unless that transport has a `restart`. The desktop app's own `ovis` command does not wait. A request that was under way as
+the app closed or restarted fails at once with `unreachable` or `outcome_unknown`, and every later one with
+`desktop_listener_changed`, unsent.
+
 ## Hand a task to another agent
 
 An agent in an Ovis pane can give a task to the agent in another open pane. Pass your own pane as `from`, the
@@ -636,7 +704,8 @@ The task's `state` follows that send's own task receipt: `sent`, `accepted`, `wo
 `cancelled`, `released` or `unknown`. Codex names its turn, so its task ends as the turn does. Claude Code, Pi and Antigravity
 name none: their task follows the pane's status, and ends `unknown` when that turn is over. Read the target's
 conversation for the result. `waiting` means the target asks its person something. A task left without a change
-ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks.
+ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks, and so does
+an agent whose process ended in its open pane and was not started again within 30 seconds.
 
 Only Codex, Claude Code, Antigravity and Pi take a task: their plain Chat text can be bound to one conversation. Any other pane
 (OpenCode or a shell), or one with no confirmed conversation, is refused before anything is sent
@@ -653,13 +722,45 @@ text in the target's input box: the task then ends `unknown`.
 A delegated task restricts no input to either pane: a person, another agent or a script may still type, answer or
 send there. Only the delegator's pane (`by`) or a person's page may cancel a task (`delegation_not_delegator`); the
 SDK names itself to the host with the `x-ovis-client` header, and `from` and `by` are panes the caller names
-itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat show the task as a card with
-Cancel until it is over. A task is made and cancelled only on the PC both panes run on: a machine-scoped client
+itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat list the task, with
+Cancel until it is over, once the person turned on **Settings → Chat → Show delegated tasks** (off by default). A task is made and cancelled only on the PC both panes run on: a machine-scoped client
 (`createNativeClient(..., machineId)`) reads another PC's tasks, and its delegate and cancel are refused
 (`delegation_remote_unsupported`), also when another PC passes them on. Right before a task is recorded or cancelled
 the host checks the caller's access again (a device revoked or made watch only meanwhile changes nothing:
 `delegation_access`) and that the delegating pane is still open (`delegation_closed`). The host keeps tasks in memory,
 and runs nothing while there is none.
+
+## Ask the person, as a project's Collie
+
+An agent a person called as their project's Collie can ask them a question that they answer with one press, on a card in
+its Chat. Ask, then end the turn: the answer comes as the next message.
+
+```ts
+const ask = await pc.asks.create({
+    from: own.paneId, key: crypto.randomUUID(),
+    question: "Merge the parser fix?", why: "All tests pass. It changes the file format.",
+    choices: [{ label: "Merge it" }, { label: "Not yet" }],
+})
+await pc.asks.list({ from: own.paneId })
+await pc.asks.withdraw(ask.id, { by: own.paneId })
+```
+
+`choices` holds two or three, the recommended one first. Two questions of one conversation can wait at once, for seven days.
+
+| Agent | Question cards |
+| --- | --- |
+| Claude Code | Work, on Herdr 1 and herdr-core |
+| Antigravity, Pi | Accepted. Nobody has tested them yet |
+| Codex | Refused (`ask_agent_unsupported`): it asks in its reply |
+| Any agent that is not a Collie | Refused (`ask_collie_only`): it asks in its reply |
+
+The answer goes only to the conversation that asked. When the terminal shows another one by then, nothing is typed, and
+the card offers the person to send it there. `state` says how it went: `open`, `sending`, `delivered`, `undelivered` (nothing
+was typed; the person can send it again), `unknown` (it may have arrived, and is never sent again), `withdrawn` or `expired`.
+A question outlives a restart of the host; an ended one stays listed for a day. Its text is kept in the state folder.
+
+Only a person's page answers, and only on the PC the Collie runs on: a machine-scoped client is refused
+(`ask_remote_unsupported`), and a device that only watches sees the question without its reason and its answers.
 
 ## Connect another tool
 

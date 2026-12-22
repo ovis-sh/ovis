@@ -42,9 +42,9 @@ import { t, useT } from "../lib/i18n.ts";
 import { FoundHerdrChoices } from "./FoundHerdrChoices.tsx";
 import { shownSidebarLists, showsWorkspaceTree } from "../lib/settings.ts";
 import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
-import { usePageVisible } from "../lib/visibility.ts";
+import { useNow } from "../lib/liveClock.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
-import { machineErrorText, saysHerdrAway, sshFailure } from "../lib/userError.ts";
+import { machineErrorText, saysHerdrAway, sshFailure, sshFailureText } from "../lib/userError.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
@@ -55,11 +55,11 @@ import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachin
 import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrder } from "../lib/machineOrder.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { sshOutputParts } from "../lib/sshOutput.ts";
-import { MachineOffLine, retryDeadline, useRecheck } from "./MachineOffLine.tsx";
+import { MachineOffLine, retryDeadline, SpokenBreak, useRecheck } from "./MachineOffLine.tsx";
 import { ProgressLine } from "./ProgressBar.tsx";
 import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { asksWhatToConnect, machineStatusDot } from "./machineStatusDot.ts";
-import { carrierLostWords, outOfReachReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
+import { carrierLostWords, outOfReachReason, pcRefusalReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
 import { pcWay } from "../lib/pcWay.ts";
 import { useUnreached } from "../lib/headerConnection.ts";
 import { SidebarPullRequestsContext, type WorkspacePrSelection } from "../lib/useSidebarPullRequests.ts";
@@ -569,18 +569,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;
-  const sshWords = ssh === null ? null : (() => {
-    const where = ssh.host === null ? machine.name : ssh.port === null ? ssh.host : `${ssh.host}:${ssh.port}`;
-    switch (ssh.reason) {
-      case "refused": return t("{where} refused the SSH connection: the PC may be off, or nothing answers on that port.", { where });
-      case "unknown-host": return t("{where} is not a name this web server can look up: check the address.", { where });
-      case "timeout": return t("{where} did not answer in time: check that the PC is on and reachable.", { where });
-      case "unreachable": return t("{where} cannot be reached from this web server: check the network.", { where });
-      case "auth": return t("{where} did not accept this web server's SSH key or password.", { where });
-    }
-  })();
+  const sshWords = ssh === null ? null : sshFailureText(ssh, machine.name, t);
   const away = session.away;
   const awayReason = pcRemovalReason(row, t) ?? (row.failure ? relayFailureText(t, row.failure, machine.name).copy : away === null ? null
+    : away === "refused" ? pcRefusalReason(machine, t)
     : away === "unresponsive" ? relayFailureText(t, "pc-unresponsive", machine.name).copy
     : machine.kind === "ssh" ? sshWords
     // the relay said it had nobody for this PC (RELAY_PC_SILENT)
@@ -730,10 +722,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     : quiet ? <p className="machine-state visually-hidden p-0" role="status">{quietWords}</p>
     : <p className={`machine-state is-${row.word === "failed" ? "error" : row.word}${(online && routeWords === null) || stateWord === null ? " visually-hidden p-0" : " m-0 flex flex-col gap-[calc(var(--hairline)*2)] pt-0 pr-[var(--side-gutter)] pb-2 pl-[var(--machine-indent)] text-xs leading-[var(--lh-tight)]"}`} role={session.errorState ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
       <span className={`machine-state-word font-medium ${row.word === "failed" ? "text-status-blocked" : row.word === "connecting" || row.word === "reconnecting" ? "text-status-working" : "text-text-dim"}`}>{stateWord}</span>
-      {routeWords !== null && <span className="machine-state-detail line-clamp-2 leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]">{routeWords}</span>}
-      {!noticed && machine.error && <span className="machine-state-detail line-clamp-2 leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]">{sshWords ?? machineErrorText(machine.error, t)}</span>}
-      {sshWords !== null && <code className="machine-state-raw font-mono text-meta leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]">{machine.error}</code>}
-      {nextStep !== null && <span className="machine-state-next text-text">{nextStep}</span>}
+      {routeWords !== null && <span className="machine-state-detail line-clamp-2 leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]">{stateWord !== null && <SpokenBreak />}{routeWords}</span>}
+      {!noticed && machine.error && <span className="machine-state-detail line-clamp-2 leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]"><SpokenBreak />{sshWords ?? machineErrorText(machine.error, t)}</span>}
+      {sshWords !== null && <code className="machine-state-raw font-mono text-meta leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]"><SpokenBreak />{machine.error}</code>}
+      {nextStep !== null && <span className="machine-state-next text-text"><SpokenBreak />{nextStep}</span>}
     </p>}
     {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={titleButton.current} title={machine.name} items={menuItems()} onClose={closeMenu} header={<span className="machine-menu-head flex min-w-0 flex-col gap-[var(--space-half)] leading-[var(--lh-tight)]">
       <span className="machine-menu-name truncate text-sm font-semibold text-text-strong [.row-sheet-head_&]:text-md">{machine.name}</span>
@@ -761,17 +753,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
 }
 
 function useStageSeconds(update: MachineUpdate): number {
-  const pageVisible = usePageVisible();
   const key = `${update.job_id}:${update.progress?.stage ?? ""}`;
   const [start, setStart] = useState(() => ({ key, at: Date.now() - (update.progress?.elapsed_ms ?? 0) }));
-  const [now, setNow] = useState(Date.now());
+  const now = useNow(1000);
   useEffect(() => { if (start.key !== key) setStart({ key, at: Date.now() - (update.progress?.elapsed_ms ?? 0) }); }, [key]);
-  useEffect(() => {
-    if (!pageVisible) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [pageVisible]);
   return Math.max(0, Math.round((now - start.at) / 1000));
 }
 

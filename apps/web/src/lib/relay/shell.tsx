@@ -6,10 +6,12 @@ import { RelayShell } from "../../components/RelayShell.tsx";
 import { withAccountDevice } from "../account/accountDevice.ts";
 import { directoryProbeTargets } from "../account/myPcs.ts";
 import { keptAbsence, keptOpenFailure } from "./keptPcFacts.ts";
+import { knownPcs } from "../account/knownPcs.ts";
+import { t } from "../i18n.ts";
 import { sameSignIn } from "../../../../../packages/account/service-wire.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type PendingPairing, type SignInKey } from "../../../../../packages/account/store.ts";
 import { SIGN_IN_MS, signInReturn } from "../../../../../packages/account/signin.ts";
-import { inNativeApp } from "../nativeApp.ts";
+import { APP_BACK_EVENT, inNativeApp } from "../nativeApp.ts";
 import { thisDeviceLabel } from "../phone.ts";
 import { registerPendingPush } from "../push.ts";
 import { alertPrefs, loadSettings, SettingsProvider } from "../settings.ts";
@@ -30,15 +32,17 @@ import { currentOtherPcs, otherPcId } from "./otherPcs.ts";
 import { refreshAccountPeers } from "./removalRefresh.ts";
 import { createAccountController } from "./accountController.ts";
 import { pairingSubject, endPairingSubject, prepareHandoff, takeHandoff, type PairingHandoff } from "./pairingHandoff.ts";
-import { PC_LIST_URL, firstTabVisit, markTabVisited, takeLaunch, goToShell, reloadOnForeignTraversal, setShellRoute, shellRoute } from "./shellRoute.ts";
+import { PC_LIST_URL, firstTabVisit, markTabVisited, takeLaunch, goToShell, reloadOnForeignTraversal, returnToList, setShellRoute, shellRoute } from "./shellRoute.ts";
 import { keepShellAccount } from "../account/hostedSignIn.ts";
-import { createPcSweep } from "./pcSweep.ts";
+import { createPcSweep } from "./pcSweepOpen.ts";
 import type { PcFinding, ProbeTarget } from "./pcStatus.ts";
 import { accountLaunchOff } from "./pcOpenability.ts";
 import { ACCOUNT_READ_WAIT_MS } from "./pcHub.ts";
 import { PAGE_LEAVING_EVENT } from "../paneLifetime.ts";
 import { createUpdateFlow, loadObservedVersions, observedVersions, reloadPage, freshShellNext, forgetSavedPc } from "./updateFlow.ts";
 import { createShellFront } from "./shellFront.ts";
+import { saidOff } from "./shellKnownOff.ts";
+import { failedByNetwork, NetworkRetry } from "./shellNetworkRetry.ts";
 import { createShellFailure } from "./shellFailure.ts";
 import { createShellConnect } from "./shellConnect.ts";
 import type { LaunchTarget, ShellPorts } from "./shellPorts.ts";
@@ -73,9 +77,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const navigate = mount.navigate ?? ((path: string) => goToShell(path, false));
   const replace = mount.replace ?? mount.navigate ?? ((path: string) => goToShell(path, true));
   const label = mount.label ?? thisDeviceLabel();
+  const shellVersion = mount.shellVersion ?? __APP_VERSION__;
   let entry = shellEntry(mount.entryUrl);
   if (commanded && !claimed && entry.serverId !== null && entry.serverId === incoming.launchedPc && entry.offer === null) { replace("/"); return; }
-  let entries = 0;
+  let entries = 0, frontAt = 0;
   let handoff: PairingHandoff | undefined;
   let transition = 0;
   const sendOffer = async (offer: RelayOffer, data: Omit<PairingHandoff, "digest" | "sent">, send: (path: string) => void): Promise<void> => {
@@ -96,10 +101,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       console.warn("Ovis: the pairing handoff could not be saved", error);
     }
   };
-  const scoped = entry.serverId !== null;
+  let scoped = entry.serverId !== null;
   const linkedHash = new URL(mount.entryUrl).hash;
   const oldPage = !scoped && oldDashboardHash(linkedHash) && !(linkedHash === "#pcs" && inNativeApp());
   const entryHash = oldPage ? "" : linkedHash;
+  const addEntry = !scoped && entryHash === "#add";
   if (!scoped && oldDashboardHash(linkedHash)) window.history.replaceState(window.history.state, "", "/");
   const picked = scoped && entryHash === "#picked";
   if (picked) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
@@ -107,7 +113,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   let launchCard: RelayShellState | null = null, accountTried = false;
   let waitingPc = false, waitingPcName: string | null = null;
   let launchResumed = false, noneOnline = false;
-  let launchSaved: readonly string[] = [];
+  let launchAsked: readonly string[] = [];
   if (claimed && incoming.resume && !scoped && entryHash === "") { accountLaunch = true; launchResumed = true; }
   if (restored !== null) window.removeEventListener("pageshow", restored);
   restored = (event: PageTransitionEvent) => { if (event.persisted && left) window.location.reload(); };
@@ -131,7 +137,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const directTailnet = directSocket ? nativeDirectTailnet() : undefined;
   const pendingPush = mount.pendingPush ?? indexedPendingPush;
   const registerPending = (serverId: string): void => {
-    registerPendingPush(serverId, pendingPush, withAlertFilters(alertPrefs(loadSettings()), readAlertFilters())).catch((error: unknown) => {
+    const settings = loadSettings();
+    registerPendingPush(serverId, pendingPush, withAlertFilters(alertPrefs(settings), readAlertFilters()), settings.alertsOn).catch((error: unknown) => {
       console.warn("Ovis: the PC did not take this device's new push subscription", error);
     });
   };
@@ -172,7 +179,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (unpaired !== null && unpaired === entries && app === null && (shown?.kind === "empty" || shown?.kind === "connecting")) {
       const view = account.state;
       if (view?.kind !== "signed-in") show({ kind: "empty", account: withRefusal(view) });
-      else if (view.pcs === null && view.error === null) show({ kind: "connecting", name: null });
+      else if (view.pcs === null && view.error === null) show(unanswered ? { kind: "empty", account: accountDrawn() } : { kind: "connecting", name: null });
+      else if (view.error !== null && (entry.serverId === null || accountWayNow(entry.serverId) === null)) show({ kind: "empty", account: view });
       else { unpaired = null; void openUnpaired(entries); }
       return;
     }
@@ -188,6 +196,13 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   };
   const withRefusal = (view: AccountView | null): AccountView | null => refusal !== null && signInFor === null && view?.kind !== "signing-in"
     ? { kind: "signed-out", error: refusal, ...(refusalProvider === null ? {} : { provider: refusalProvider }) } : view;
+  /** The account as a page draws it: a read that did not answer in time says so, over the PCs it last listed here. */
+  const accountDrawn = (): AccountView | null => {
+    const view = account.state;
+    if (!unanswered || view?.kind !== "signed-in" || view.pcs !== null || view.error !== null) return view;
+    const known = account.signedInAs === undefined ? [] : knownPcs(account.signedInAs.account);
+    return { ...view, error: t("The account service could not be reached. The PCs this device is paired with still work."), ...(known.length > 0 ? { known } : {}) };
+  };
   const codeLapsed = (offer: RelayOffer): boolean => offer.code !== undefined && offer.admission === 1 && scanned?.offer === offer && Date.now() - scanned.at > SIGN_IN_MS;
   const askNewScan = (offer: RelayOffer): void => { show({ kind: "failed", failure: "scan-expired", name: offer.name ?? null, detail: null, server_id: offer.server_id }); };
   const account = createAccountController(mount, { active: frontUp, changed: accountChanged, outdated: () => new Set([...observedVersions()].filter(([, value]) => value.outdated).map(([id]) => id)) });
@@ -299,29 +314,27 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   let ownOffline: { readonly id: string; readonly finding: PcFinding } | null = null;
   const sweep = createPcSweep(store, { active: frontUp, redraw: () => { if (shown) show(shown); } }, { ...(mount.checkPc ? { probe: mount.checkPc } : {}), ...(directSocket ? { directSocket: (url: string) => directSocket(url, false) } : {}), extraTargets: accountProbeTargets, extraOwner: () => account.signedInAs?.account ?? null, deferOnVisible: () => account.state?.kind === "signed-in" });
   const checkPcs = (): void => { void sweep.check(); };
+  /**
+   * From a PC's page, or from a page on its way to one, to Your PCs. Drawn in the document that is up: a page of its own
+   * has to load first, which keeps the PC given up on screen as long as that takes, or ends on the browser's error (#7021).
+   */
   const toFront = (): void => {
-    entries++;
-    if (shown?.kind === "ready") {
-      cancelAttempt(); entry = { serverId: null, offer: null, damaged: false };
-      window.history.replaceState(window.history.state, "", "/");
-      void account.load(null).then(showFront);
-      return;
-    }
-    cancelAttempt(); navigate("/");
+    // the page load that was to open the PC, begun (goToShell) and not here yet
+    if (left) window.stop();
+    entries++; frontAt = entries;
+    cancelAttempt();
+    left = scoped = launching = launched = launchResumed = accountLaunch = accountTried = noneOnline = false;
+    launchCard = null; launchAsked = []; handoff = undefined; unpaired = null; refusal = null; refusalProvider = null;
+    entry = { serverId: null, offer: null, damaged: false };
+    returnToList(decisions);
+    void showFront();
+    void loadAccountWithin().then(() => { if (frontUp()) void showFront(); });
   };
   const show = (screen: RelayShellState, attempt?: Attempt | null): void => {
     const state = attempt?.accountOpen === undefined ? screen : { ...screen, accountSignIn: true as const };
     shown = state;
     const pcStatus = new Map(sweep.display);
-    let displayed = state;
-    if (state.kind === "list" && state.noneOnline && launchSaved.some(id => {
-      if (!state.devices.some(pc => pc.server_id === id) || keptOpenFailure(id) !== undefined) return false;
-      const now = sweep.status.get(id), found = now?.kind === "checking" ? now.previous : now;
-      return found?.kind !== "offline" || found.reason !== "pc";
-    })) {
-      const { noneOnline: _unknown, ...list } = state;
-      displayed = list;
-    }
+    const displayed = saidOff(state, launchAsked, sweep.status);
     if (ownOffline !== null && state.kind === "failed" && state.failure === "pc-offline") pcStatus.set(ownOffline.id, ownOffline.finding);
     if (state.kind === "failed" && !state.pairing && last && state.server_id === last.offer.server_id && state.failure === "pc-offline") {
       const absent = keptAbsence(last.offer.server_id, last.offer);
@@ -335,34 +348,42 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     }
     shell ??= (mount.createRoot ?? createRoot)(mount.container);
     shell.render(createElement(StrictMode, null, createElement(SettingsProvider, null, createElement(RelayShell, {
-      state: displayed, scoped, iosTab, wiped, addEntry: !scoped && entryHash === "#add", pcStatus, onCheckPcs: checkPcs, onFindPc: () => void findPc(), onPair: confirmed, onRetry: retry, onCancel: cancel, onBack: toFront, onForget: forget, onForgetSaved: forgetSaved,
+      state: displayed, scoped, iosTab, wiped, addEntry, pcStatus, onCheckPcs: checkPcs, onFindPc: () => void findPc(), onPair: confirmed, onRetry: retry, onCancel: cancel, onBack: toFront, onForget: forget, onForgetSaved: forgetSaved,
       onCheckPc: (id: string, reopen = keptOpenFailure(id) !== undefined) => void (reopen ? findPc(id) : sweep.checkOne(id, "front", { devices: state.kind === "list" ? state.devices : [] })), onUpdate: updates.update, onOpenPc: openPc,
       onWaitAgain: () => void waitAgain(),
       ...(account.enabled ? { onSignIn: signInFirst ? signInToPair : unpaired !== null ? signInForPc : account.signIn,
         onSignInAgain: (provider: AccountProvider) => account.signInAgain(provider, entry.serverId ?? undefined),
         accountProviders: offered ?? account.providers, onRefreshAccount: () => account.refreshNow() } : {}),
     })))); account.armRefresh();
+    // once this screen's own caller is done with it: the try draws the next one
+    queueMicrotask(() => { network.step(); });
   };
+  const network = new NetworkRetry({
+    failed: () => !left && app === null && last !== null && failedByNetwork(shown),
+    shown: () => document.visibilityState !== "hidden", retry: () => { retry(); },
+  });
   const ports: ShellPorts = {
-    account, accountProbeTargets, askNewScan, codeLapsed, countOpen, decisions, directSocket, directTailnet,
-    enrolling, frontUp, keepSaved, label, lastRead, launchStays, launchedHere, linking, markedPairings,
-    mount, navigate, open, readAgain, refusedLinks, registerPending, replace, show, store, sweep,
+    account, accountDrawn, accountProbeTargets, askNewScan, codeLapsed, countOpen, decisions, directSocket, directTailnet,
+    began: () => { network.began(); }, enrolling, frontUp, keepSaved, label, lastRead, launchStays, launchedHere, linking, markedPairings,
+    mount, navigate, noWayIn: () => { noWayIn(entries, true); }, open, readAgain, refusedLinks, registerPending, replace, shellVersion, show, store, sweep,
     get cancelAttempt() { return cancelAttempt; }, get connect() { return connect; },
     get consentOf() { return consentOf; }, get endpointOf() { return endpointOf; }, get failed() { return failed; },
     get forgetRow() { return forgetRow; }, get moveAway() { return moveAway; },
     get updates() { return updates; }, get waitForPcRead() { return waitForPcRead; },
     get accountLaunch() { return accountLaunch; }, set accountLaunch(value) { accountLaunch = value; },
     get accountRead() { return accountRead; },
+    get accountUnanswered() { return unanswered; }, set accountUnanswered(value) { unanswered = value; },
     get accountTried() { return accountTried; }, set accountTried(value) { accountTried = value; },
     get app() { return app; }, set app(value) { app = value; },
     get awayCheckAt() { return awayCheckAt; }, set awayCheckAt(value) { awayCheckAt = value; },
     get checked() { return checked; }, set checked(value) { checked = value; },
     get entries() { return entries; },
+    get frontMoved() { return entries !== frontAt; },
     get last() { return last; }, set last(value) { last = value; },
     get lastPc() { return lastPc; }, set lastPc(value) { lastPc = value; },
     get launchCard() { return launchCard; }, set launchCard(value) { launchCard = value; },
     get launchResumed() { return launchResumed; },
-    get launchSaved() { return launchSaved; }, set launchSaved(value) { launchSaved = value; },
+    get launchAsked() { return launchAsked; }, set launchAsked(value) { launchAsked = value; },
     get launched() { return launched; }, set launched(value) { launched = value; },
     get launching() { return launching; },
     get left() { return left; }, set left(value) { left = value; },
@@ -383,9 +404,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const { showFront, automaticTarget, reachable, candidates, findPc, moveAway } = createShellFront(ports);
   const { failed, forgetRow, accountOpenAgain, readAccountWithin, accountWayNow } = createShellFailure(ports);
   const { connect, endpointOf, enroll, keepOwnAnswer, enterApp, accepted } = createShellConnect(ports);
+  /** The account read again, for as long as a page waits for it (readAccountWithin): one that did not answer is said (accountDrawn). */
+  const loadAccountWithin = async (): Promise<void> => { if (!await readAccountWithin(account.load(null))) unanswered = true; };
   const waitAgain = async (): Promise<void> => {
     if (left || !frontUp()) return;
-    await account.load(null);
+    await loadAccountWithin();
     accountTried = false; signedInNow = true;
     try { await showFront(); } finally { signedInNow = false; }
   };
@@ -422,8 +445,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   window.addEventListener(PAGE_LEAVING_EVENT, leavingPc);
   window.addEventListener("pagehide", leavingPc);
   const openPc = (): void => { if (app === null && shown?.kind === "ready" && transport && last) enterApp(transport, last); };
-  const updates = createUpdateFlow(mount.shellVersion ?? __APP_VERSION__, {
-    show: (state) => show(state, last), failed, reload: mount.reload ?? (() => reloadPage(entry.serverId)),
+  const reload = mount.reload ?? (() => reloadPage(entry.serverId));
+  const updates = createUpdateFlow(shellVersion, {
+    show: (state) => show(state, last), failed, reload,
     holdsReload: (attempt) => markedPairings.has(attempt.offer.server_id),
     accepted,
   }, store);
@@ -462,16 +486,18 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const cancelAttempt = (): void => { signInFor = null; press++; confirming = false; last = null; ownOffline = null; clearTimeout(holdTimer); opening?.abort(); opening = null; frontSteps?.abort(); frontSteps = null; updates.cancel(); if (transport && !enrolling.has(transport)) transport.close(); transport = null; };
   const retry = (): void => {
     if (shown?.kind === "ready" && shown.enrollment === "failed" && transport && last) { show({ ...shown, enrollment: "pending" }); enroll(transport, last); return; }
+    if (shown?.kind === "app-outdated") { void reload(); return; }
     if (last === null || !(shown?.kind === "failed" || shown?.kind === "outdated" || shown?.kind === "offer-changed")) return;
     updates.cancel(); transport?.close(); transport = null; clearPcRefusal(last.offer.server_id);
-    if (shown.kind === "failed" && (shown.failure === "not-added-yet" || shown.failure === "account-unreachable") && last.accountOpen !== undefined) { void accountOpenAgain(last, 0); return; }
+    if (shown.kind === "failed" && (shown.failure === "not-added-yet" || shown.failure === "account-silent") && last.accountOpen !== undefined) { void accountOpenAgain(last, 0); return; }
     void connect({ ...last });
   };
   const cancel = (): void => {
+    if (scoped || left || shown?.kind === "ready") { toFront(); return; }
     entries++; accountLaunch = false; launchCard = null;
-    if (shown?.kind === "ready") { toFront(); return; }
     cancelAttempt(); handoff = undefined;
-    if (scoped) toFront(); else void showFront();
+    returnToList(decisions);
+    void showFront();
   };
   const forget = (): void => {
     const serverId = last?.offer.server_id ?? entry.serverId, name = last?.offer.name ?? null;
@@ -559,6 +585,15 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const provider = (await account.listed()).find((id) => id === asked);
     if (provider !== undefined && await stillWanted()) start(provider, stillWanted);
   };
+  /**
+   * The page of a PC this device has no way into now: the sign-in, or what the account lists. Signed out, or with the
+   * account not read (`replaced`: the sign-in it was read for is gone), it opens the PC once a read finds a way (accountChanged).
+   */
+  const noWayIn = (loaded: number, replaced = false): void => {
+    const view = account.state;
+    unpaired = view?.kind !== "signed-in" || view.pcs === null || view.error !== null || (replaced && unanswered) ? loaded : null;
+    show({ kind: "empty", account: accountDrawn() });
+  };
   const accountFirst = async (saved: RelayDevice, pairing: Attempt): Promise<Attempt | null> => {
     if (!account.enabled) return null;
     show({ kind: "connecting", name: saved.name ?? null });
@@ -571,19 +606,22 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (serverId === null) return;
     if (!account.enabled) { show({ kind: "empty" }); return; }
     show({ kind: "connecting", name: null });
-    await account.load(null);
+    await loadAccountWithin();
     if (entries !== loaded) return;
     const openWay = accountWayNow(serverId);
-    if (openWay !== null) {
-      await connect(openWay);
-    } else if (account.state?.kind === "signed-out") {
-      unpaired = loaded;
-      show({ kind: "empty", account: account.state });
-      await entrySignIn(signInForPc);
-    } else {
-      show({ kind: "empty", account: account.state });
-    }
+    if (openWay !== null) { await connect(openWay); return; }
+    noWayIn(loaded);
+    if (account.state?.kind === "signed-out") await entrySignIn(signInForPc);
   };
+
+  window.addEventListener(APP_BACK_EVENT, (event) => {
+    if (app !== null || shown?.kind !== "connecting") return;
+    event.preventDefault();
+    cancel();
+  });
+  window.addEventListener("online", () => { network.online(); });
+  window.addEventListener("offline", () => { network.offline(); });
+  document.addEventListener("visibilitychange", () => { network.step(); });
 
   if (await arrived()) return;
   if (entry.serverId !== null) {

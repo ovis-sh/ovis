@@ -5,6 +5,7 @@ import type { AlertPrefs, DoneAlerts } from "../../../../packages/protocol/notif
 import { ApiError } from "@ovis/sdk/host";
 import { fetchAlertWebhook, removeAlertWebhook, saveAlertWebhook, testAlertWebhook } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
+import { useResolvedLanguage } from "../lib/settingsSelectors.ts";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 
 const PRESET_NAMES: Readonly<Record<AlertWebhookPreset, string>> = { ntfy: "ntfy", slack: "Slack", discord: "Discord", telegram: "Telegram", json: "JSON" };
@@ -22,6 +23,8 @@ const URL_PLACEHOLDER: Readonly<Record<Exclude<AlertWebhookPreset, "telegram">, 
  */
 export function AlertWebhookGroup() {
   const t = useT();
+  // the destination's messages come in the language of the page that last saved its alerts
+  const language = useResolvedLanguage();
   const [view, setView] = useState<AlertWebhookView | null>(null);
   const [unreadable, setUnreadable] = useState<string | null>(null);
   const [preset, setPreset] = useState<AlertWebhookPreset | "off">("off");
@@ -69,7 +72,7 @@ export function AlertWebhookGroup() {
   const choose = (patch: Partial<AlertPrefs>) => {
     // one save at a time: a quicker second one could land first and the older choice win
     if (busy) return;
-    const next = { ...alerts, ...patch };
+    const next = { ...alerts, ...patch, language };
     setAlerts(next);
     if (!saved) return;
     const held = view.alerts;
@@ -97,7 +100,7 @@ export function AlertWebhookGroup() {
     try { await testAlertWebhook(); setLine({ text: t("Test sent. Check the destination."), error: false }); }
     finally { show(await fetchAlertWebhook()); }
   });
-  const submit = (event: FormEvent) => { event.preventDefault(); void save({ alerts, ...(linkKnown ? { link } : {}) }, true); };
+  const submit = (event: FormEvent) => { event.preventDefault(); void save({ alerts: { ...alerts, language }, ...(linkKnown ? { link } : {}) }, true); };
 
   if (view === null) {
     if (unreadable === null) return null;
@@ -157,10 +160,10 @@ export function AlertWebhookGroup() {
         <SettingsRow label={t("Needs permission")} description={t("Also sends there when an agent asks before it runs a command or changes a file.")}>
           <Toggle disabled={busy} label={t("Needs permission")} checked={alerts.permission ?? alerts.input} onChange={(permission) => choose({ permission })} />
         </SettingsRow>
-        <SettingsRow label={t("Finished")} description={t("Whether a finished turn is sent there: never, only work that took a minute or more, or every turn.")} wide>
+        <SettingsRow label={t("Finished")} description={t("Whether a finished turn is sent there: never, only work that took a minute or more, or every turn. An agent's terminal that ends counts as finished.")} wide>
           <Segmented disabled={busy} label={t("Finished")} value={alerts.done} onChange={(done: DoneAlerts) => choose({ done })} options={[{ value: "off", label: t("Off") }, { value: "long", label: t("Long turns") }, { value: "always", label: t("Every turn") }]} />
         </SettingsRow>
-        <SettingsRow label={t("Stopped on an error")} description={t("Also sends there when a turn ends on an error, for the agents that report one (OmO and GJC).")}>
+        <SettingsRow label={t("Stopped on an error")} description={t("Also sends there when a turn ends on an error, for the agents that report one (Claude Code, Codex, OmO, GJC and Letta).")}>
           <Toggle disabled={busy} label={t("Stopped on an error")} checked={alerts.error === true} onChange={(error) => choose({ error })} />
         </SettingsRow>
         {linkKnown && <SettingsRow label={t("Link to the pane")} description={t("Adds a link that opens the pane to each message. Off sends only the text.")}>

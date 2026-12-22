@@ -152,8 +152,8 @@ function submitOverWebSocket(
         kind: mayHaveSubmitted ? "outcome_unknown" : code === "aborted" || code === "timeout" ? "timeout" : "unreachable",
         code,
         message: mayHaveSubmitted
-          ? "Submit was not confirmed. Read the pane before retrying."
-          : `The send ended before submission (${code}).`,
+          ? "Submit was not confirmed, so its outcome is not known. terminals.read shows whether the text is in the pane: look before you send it again."
+          : `Nothing was typed: the send ended before submission (${code}).`,
       }));
     }
 
@@ -288,7 +288,8 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
       return readTranscript((path, init) => requestJson(transport, path, init), pc, paneId, options ?? {});
     };
 
-    const keys = (
+    const press = (
+      name: "terminals.keys" | "terminals.interrupt",
       keyList: readonly string[],
       options?: { readonly signal?: AbortSignal | undefined },
     ): Promise<{ readonly ok: true }> => {
@@ -301,11 +302,14 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
       }
       return sendSessionChange<{ readonly ok: true }>(
         transport,
+        name,
         pathOf("pane/keys"),
         { pane_id: paneId, keys: [...keyList] },
         options?.signal,
       );
     };
+
+    const keys = (keyList: readonly string[], options?: { readonly signal?: AbortSignal | undefined }) => press("terminals.keys", keyList, options);
 
     const send = async (text: string, options?: TerminalSendOptions): Promise<TerminalSendResult> => {
       if (typeof text !== "string") {
@@ -345,6 +349,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
       if (text.length > 0 || options?.key === undefined) {
         await sendSessionChange<{ readonly ok: true }>(
           transport,
+          "terminals.send",
           pathOf("pane/input"),
           { pane_id: paneId, text },
           options?.signal,
@@ -370,7 +375,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
       send,
       keys,
       interrupt(options?: { readonly signal?: AbortSignal | undefined }): Promise<{ readonly ok: true }> {
-        return keys(["ctrl+c"], options);
+        return press("terminals.interrupt", ["ctrl+c"], options);
       },
       resize(direction: PaneDirection, options?: TerminalResizeOptions): Promise<PaneResized> {
         if (!DIRECTIONS.has(direction)) {
@@ -393,6 +398,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
             ...(options?.amount !== undefined ? { amount: options.amount } : {}),
           },
           options?.signal,
+          "terminals.resize",
         );
       },
       rename(label: string, options?: { readonly signal?: AbortSignal | undefined }): Promise<{ readonly ok: true }> {
@@ -405,6 +411,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
           pathOf("pane/rename"),
           { pane_id: paneId, label },
           options?.signal,
+          "terminals.rename",
         );
       },
       close(options?: { readonly signal?: AbortSignal | undefined }): Promise<{ readonly ok: true }> {
@@ -414,6 +421,7 @@ export function createTerminalsApi(transport: OvisTransport, machineId = "local"
           pathOf("pane/close"),
           { pane_id: paneId },
           options?.signal,
+          "terminals.close",
         );
       },
     };
