@@ -11,6 +11,12 @@ export function shouldNotifyStatus(previous: AgentStatus | undefined, next: Agen
   return next === "blocked" || next === "done";
 }
 
+/**
+ * How long a page counts as in use after the last key or pointer in it, while it is visible and has focus
+ * (apps/web/src/lib/presence.ts): such a page holds back alerts, and one left open in front of nobody does not.
+ */
+export const PAGE_USE_LASTS_MS = 2 * 60_000;
+
 export function alertStatus(status: AgentStatus, backgroundWorkRuns: boolean | undefined): AgentStatus {
   return backgroundWorkRuns === true && !isAgentBusy(status) ? "working" : status;
 }

@@ -46,6 +46,7 @@ import { machineLogoutWarning } from "./components/MachineLogoutMark.tsx";
 import { SidebarResizer } from "./components/SidebarResizer.tsx";
 import { SidebarRail } from "./components/SidebarRail.tsx";
 import { BackgroundAgentAnnouncer } from "./components/BackgroundAgentAnnouncer.tsx";
+import { PAGE_USE } from "./lib/presence.ts";
 import { type PanePresence, SidebarActivityProvider, useSidebarActivityState } from "./lib/sidebarActivity.tsx";
 import { useAgentStateStamping } from "./lib/useAgentStateSince.ts";
 import { type RowMenuItem } from "./components/RowMenu.tsx";
@@ -163,7 +164,7 @@ function RosterActivity({ listed, shown, selectedMachineId, selectedPaneId, pres
 }) {
   const machines = useOptimisticMachines(useRosterMachines(listed, true, "attention"));
   const sidebarMachines = useOptimisticMachines(useRosterMachines(shown, true, "attention"));
-  const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen);
+  const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen, PAGE_USE);
   useAgentStateStamping(machines, activity);
 
   const machine = machines.find((m) => m.id === selectedMachineId);

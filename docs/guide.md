@@ -525,7 +525,12 @@ Only devices in your tailnet can open that address. Your own devices get in with
 To check alerts later, choose **Settings → Alerts → Send test**. The result tells you
 whether the test was sent or failed; a missing subscription offers **Turn alerts on again**.
 
-A visible, focused Ovis window on any device holds back an alert for a question or a finished turn, for at most five minutes. An error, or a terminal that ends, while such a window is open is told only in that window, and there a terminal that ends after a short turn only with **Any turn finished**. Each pane keeps one alert: a new one replaces its last.
+An Ovis window in use on any device holds back alerts: one in front, with a key, a pointer or a touch in the last two
+minutes. They go out about ten seconds after the last such window was left, hidden or no longer used. A question, a
+finish or an error goes out after five minutes in any case; that a terminal ended does not, as you were there all along.
+A finish is not sent once you opened its pane, or touched a key or the pointer in the window that shows it. An open
+window itself says nothing of a terminal that ends after a short turn, unless **Any turn finished** is on. Each pane
+keeps one alert: a new one replaces its last.
 
 An alert for an approval or a question with two short options (**Allow** / **Deny**, **Yes** /
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening

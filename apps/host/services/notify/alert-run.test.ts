@@ -9,7 +9,7 @@ function alert(options: { retries?: number[]; heldUntil?: number; answers?: (Ale
   const state = { inUse: false, standing: true, about: "question" as unknown, over: 0, further: 0 };
   const answers = [...options.answers ?? []];
   const run = new AlertRun<string>({
-    clock, retries: options.retries ?? [10, 20, 30], ...(options.heldUntil === undefined ? {} : { heldUntil: options.heldUntil }),
+    clock, retries: options.retries ?? [10, 20, 30], heldUntil: options.heldUntil ?? 300_000,
     inUse: () => state.inUse, standing: () => state.standing, about: () => state.about,
     send: (to, now) => {
       tries.push({ at: clock.now(), to, first: now.first, overtime: now.overtime });
@@ -119,23 +119,51 @@ describe("one alert's tries", () => {
 });
 
 describe("an alert while a window is in use", () => {
-  it("is dropped where nothing says how long to hold it", async () => {
-    const { clock, run, state, times } = alert();
+  it("goes out ten seconds after the last window was left, looked at every two", async () => {
+    const { clock, run, state, tries } = alert();
     state.inUse = true;
-    void run.start(["a"], 5);
-    await clock.to(1_000);
-    expect(times()).toEqual([]);
-    expect(state.over).toBe(1);
+    void run.start(["a"], 10_000);
+    await clock.to(60_000);
+    expect(tries).toEqual([]);
+    state.inUse = false;
+    await clock.to(300_000);
+    expect(tries).toEqual([{ at: 72_000, to: ["a"], first: true, overtime: false }]);
+    expect([state.over, clock.waiting()]).toEqual([1, 0]);
   });
 
-  it("is held, then goes out in overtime", async () => {
-    const { clock, run, state, tries } = alert({ heldUntil: 300 });
+  it("starts those ten seconds over when a window is used again", async () => {
+    const { clock, run, state, times } = alert();
     state.inUse = true;
-    void run.start(["a"], 5);
-    await clock.to(299);
+    void run.start(["a"]);
+    await clock.to(1);
+    state.inUse = false;
+    await clock.to(9_000);
+    state.inUse = true;
+    await clock.to(10_001);
+    state.inUse = false;
+    await clock.to(300_000);
+    expect(times()).toEqual([22_000]);
+  });
+
+  it("goes out in overtime where a window stays in use", async () => {
+    const { clock, run, state, tries } = alert();
+    state.inUse = true;
+    void run.start(["a"], 10_000);
+    await clock.to(299_999);
     expect(tries).toEqual([]);
-    await clock.to(300);
-    expect(tries).toEqual([{ at: 300, to: ["a"], first: true, overtime: true }]);
+    await clock.to(300_000);
+    expect(tries).toEqual([{ at: 300_000, to: ["a"], first: true, overtime: true }]);
+  });
+
+  it("is over once what it tells of changed while it was held", async () => {
+    const { clock, run, state, times } = alert();
+    state.inUse = true;
+    void run.start(["a"]);
+    await clock.to(1);
+    state.about = "a new program in the pane";
+    await clock.to(300_000);
+    expect(times()).toEqual([]);
+    expect(state.over).toBe(1);
   });
 
   it("holds a further try as well, and knows when the time to hold is past", async () => {
@@ -182,5 +210,46 @@ describe("an alert while a window is in use", () => {
     await late.clock.to(300);
     expect(seen).toEqual([false, true]);
     expect(state.over).toBe(1);
+  });
+});
+
+describe("a finish somebody saw at a page", () => {
+  /** Due after a minute; `changes`: when a window comes into use or is left, and when a page says that somebody saw it. */
+  async function told(changes: [number, (run: AlertRun<string>, state: { inUse: boolean }) => void][], inUse = false) {
+    const { clock, run, state, times } = alert();
+    state.inUse = inUse;
+    void run.start(["a"], 60_000);
+    for (const [at, change] of changes) { await clock.to(at); change(run, state); }
+    await clock.to(1_000_000);
+    expect([state.over, clock.waiting()]).toEqual([1, 0]);
+    return times();
+  }
+
+  it("is not told, before it was due or while it is held", async () => {
+    expect(await told([[1_000, (run) => run.read()]], true)).toEqual([]);
+    expect(await told([[70_000, (run) => run.read()]], true)).toEqual([]);
+  });
+
+  it("is told where no window is in use: an older page says so with nobody there", async () => {
+    expect(await told([[1, (run) => run.read()]])).toEqual([60_000]);
+  });
+
+  it("is not told where the word that the window is in use comes later", async () => {
+    expect(await told([[1, (run) => run.read()], [3_000, (_run, state) => { state.inUse = true; }]])).toEqual([]);
+  });
+
+  it("does not go out where the reading comes while its title is looked up, nor again where a first try failed", async () => {
+    const seen: boolean[] = [];
+    const { clock, run, state, times } = alert({ answers: [(now) => { state.inUse = true; run.read(); seen.push(now.stopped()); return []; }] });
+    void run.start(["a"]);
+    await clock.to(1_000);
+    expect(seen).toEqual([true]);
+    const failed = alert({ answers: [[again("a")]] });
+    void failed.run.start(["a"]);
+    await failed.clock.to(5);
+    failed.state.inUse = true;
+    failed.run.read();
+    await failed.clock.to(1_000);
+    expect([times(), failed.times()]).toEqual([[0], [0]]);
   });
 });
