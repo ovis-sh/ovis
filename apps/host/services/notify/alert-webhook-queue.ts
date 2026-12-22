@@ -10,7 +10,7 @@ export interface QueuedAlert {
   readonly question: boolean;
 }
 
-interface Waiting<A> { readonly alert: A; tries: number }
+interface Waiting<A> { readonly alert: A; readonly arrival: number; tries: number }
 
 /** The most that wait, for a destination that is down for long: one more drops the oldest finish. */
 export const MAX_WAITING_ALERTS = 50;
@@ -20,6 +20,7 @@ export class AlertQueue<A extends QueuedAlert> {
   private waiting: Waiting<A>[] = [];
   /** the alerts of the post under way */
   private out: Waiting<A>[] = [];
+  private arrivals = 0;
 
   constructor(private readonly maxTries: number, private readonly maxWaiting: number = MAX_WAITING_ALERTS) {}
 
@@ -28,7 +29,8 @@ export class AlertQueue<A extends QueuedAlert> {
   /** The alert dropped to make room, if one had to be. */
   add(alert: A): A | null {
     this.waiting = this.waiting.filter((one) => one.alert.key !== alert.key);
-    this.waiting.push({ alert, tries: 0 });
+    this.arrivals += 1;
+    this.waiting.push({ alert, arrival: this.arrivals, tries: 0 });
     return this.makeRoom();
   }
 
@@ -62,7 +64,7 @@ export class AlertQueue<A extends QueuedAlert> {
       else lost.push(one.alert);
     }
     this.out = [];
-    this.waiting = [...back, ...this.waiting];
+    this.waiting = [...back, ...this.waiting].sort((a, b) => a.arrival - b.arrival);
     for (let dropped = this.makeRoom(); dropped !== null; dropped = this.makeRoom()) lost.push(dropped);
     return lost;
   }

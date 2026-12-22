@@ -36,6 +36,12 @@
       "before": "Math.max(0, finish)",
       "after": "0",
       "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-retried-alert-counts-as-the-oldest",
+      "before": ".sort((a, b) => a.arrival - b.arrival)",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
     }
   ]
 }

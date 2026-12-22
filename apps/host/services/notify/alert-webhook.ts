@@ -160,12 +160,12 @@ const WORDS: Readonly<Record<AlertLanguage, { open: string; test: string }>> = {
   zh: { open: "在 Ovis 中打开", test: "Ovis: 通知会发送到这里" },
 };
 
-/** The text of a message: each alert on a line, with its pane's link where the service has no field for it. */
+/** The text of a message: each alert on a line, with its pane's link. A lone ntfy alert has its link in a field (buildPost). */
 function messageText(stored: StoredWebhook, alerts: readonly WebhookAlert[]): string {
   const language = stored.alerts.language;
   return alerts.flatMap((alert) => {
     const text = alertText({ ...alert, body: alertBodyIn(alert.body, language) });
-    const link = stored.preset === "ntfy" || stored.link === false ? null : paneLink(stored.link_base, alert);
+    const link = stored.preset === "ntfy" && alerts.length === 1 || stored.link === false ? null : paneLink(stored.link_base, alert);
     if (link === null) return [text];
     return [text, stored.preset === "slack" ? `<${link}|${WORDS[language ?? "en"].open}>` : link];
   }).join("\n");
@@ -208,7 +208,7 @@ export function buildPost(stored: StoredWebhook, alerts: readonly WebhookAlert[]
   }
 }
 
-/** How long a busy service asks to be left alone: its Retry-After, or in Telegram's answer `parameters.retry_after`. */
+/** How long a service that is busy or down asks to be left alone: its Retry-After, or in Telegram's answer `parameters.retry_after`. */
 async function retryAfterMs(response: Response, preset: AlertWebhookPreset): Promise<number> {
   let seconds = Number.parseFloat(response.headers.get("retry-after") ?? "");
   if (preset === "telegram" && Number.isNaN(seconds)) {
@@ -250,10 +250,11 @@ export function createAlertWebhook(options: AlertWebhookOptions): AlertWebhook {
     try {
       // a webhook answers, it never redirects: following one would post the alert somewhere else
       const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
-      const after = response.status === 429 ? await retryAfterMs(response, target.preset) : 0;
+      const retry = response.status === 429 || response.status >= 500;
+      const after = retry ? await retryAfterMs(response, target.preset) : 0;
       if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
       if (response.ok) return { ok: true };
-      return { ok: false, error: `HTTP ${response.status}`, retry: response.status === 429 || response.status >= 500, ...(after > 0 ? { retryAfterMs: after } : {}) };
+      return { ok: false, error: `HTTP ${response.status}`, retry, ...(after > 0 ? { retryAfterMs: after } : {}) };
     } catch {
       return { ok: false, error: "no response", retry: true };
     }

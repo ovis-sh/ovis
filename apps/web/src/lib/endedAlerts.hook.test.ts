@@ -22,22 +22,23 @@ afterEach(async () => {
   await page.close();
 });
 
-it("shows a card for the end of a terminal an agent ran in, and none for a plain shell's", async () => {
+it.each(["local", "pc-2"])("shows a card for the end of a terminal an agent ran in, and none for a plain shell's, on the PC %s", async (from) => {
   let signals!: ReturnType<typeof useAlertSignals>;
   const ref = <T>(current: T) => ({ current });
   const params = {
-    settings: { alertSound: false } as Settings, selectionRef: ref({ machineId: "local", paneId: null }), drawerOpenRef: ref(false), splitRef: ref(null), splitShownRef: ref(false),
+    locked: false, settings: { alertSound: false } as Settings, selectionRef: ref({ machineId: "local", paneId: null }), drawerOpenRef: ref(false), splitRef: ref(null), splitShownRef: ref(false),
     machinesRef: ref([]), alertsRef: ref(DEFAULT_ALERTS), alertsOnRef: ref(true), pushOnRef: ref(true), statusRef: ref(new Map()), turnStartRef: ref(new Map()), lastTurnRef: ref(new Map()), alertSoundRef: ref(false),
   } as unknown as Parameters<typeof useAlertSignals>[0];
   function Harness() { signals = useAlertSignals(params); return null; }
   await page.render(createElement(Harness));
 
   const pane = (pane_id: string, agent: string | null) => ({ pane_id, terminal_id: `term_${pane_id}`, workspace_id: "w1", tab_id: "w1:t1", agent, agent_status: "unknown", terminal_title: pane_id }) as unknown as HerdrPane;
-  const desk = (...panes: HerdrPane[]) => ({ id: "local", name: "Desk", snapshot: { workspaces: [], tabs: [], panes } }) as unknown as Machine;
-  signals.onRoster([desk(pane("shell", null), pane("agent", "claude"))]);
+  const desk = (...panes: HerdrPane[]) => ({ id: from, name: "Desk", snapshot: { workspaces: [], tabs: [], panes } }) as unknown as Machine;
+  const roster = (machine: Machine) => { if (from === "local") signals.onRoster([machine]); else signals.onPcRoster(machine); };
+  roster(desk(pane("shell", null), pane("agent", "claude")));
   // the agent quit, and its shell is what ends
   const now = desk(pane("shell", null), pane("agent", null));
-  signals.onRoster([now]);
+  roster(now);
   for (const pane_id of ["shell", "agent"]) signals.onPaneExited(now, { type: "pane-exited", pane_id } as Extract<ServerMessage, { type: "pane-exited" }>, ref(() => undefined));
   expect(cards.map((card) => [card.paneId, card.kind])).toEqual([["agent", "ended"]]);
 });

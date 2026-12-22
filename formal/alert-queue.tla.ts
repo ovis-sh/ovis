@@ -10,8 +10,8 @@
  *   - an alert leaves only by being posted, by a newer one of its own terminal, by being over, by being given up after the
  *     last try or a refusal, or to make room, and the last two are told to the caller;
  *   - no alert is posted twice after the service took it, none that is over is posted, none after a newer one of its terminal;
- *   - a post goes out whenever something is news, with the least tried first and a question before a finish;
- *   - a question makes room only when no finish waits.
+ *   - a post goes out whenever something is news, with the least tried first, then a question before a finish, then the oldest;
+ *   - what makes room is the oldest finish, or the oldest question when no finish waits.
  * - `everyAlertIsAccountedFor`: as many wait as were neither posted nor ended.
  *
  * Bounds: 3 terminals, 3 alerts (4 with `--full`), 2 tries, room for 2, 1 alert that is over (of the first two).
@@ -51,6 +51,7 @@ function droppedForRoom(alert: Told): void {
   if (dropped.fate !== "waits") violation ??= "an alert that did not wait was dropped";
   if (alerts.filter((one) => one.fate === "waits").length <= ROOM) violation ??= "an alert was dropped with room left";
   if (dropped.question && alerts.some((one) => one.fate === "waits" && !one.question)) violation ??= "a question was dropped before a finish";
+  if (alerts.slice(0, alert.n - 1).some((one) => one.fate === "waits" && one.question === dropped.question)) violation ??= "a newer alert was dropped before an older";
   end(dropped);
 }
 
@@ -88,11 +89,12 @@ export const post = (joined: boolean): void => {
     told.fate = "out";
   }
   for (const alert of taken) {
-    for (const left of alerts) {
+    for (const [at, left] of alerts.entries()) {
       if (left.fate !== "waits") continue;
       const told = record(alert);
       if (left.tries < told.tries) violation ??= "an alert tried less was left behind";
       if (left.tries === told.tries && left.question && !told.question) violation ??= "a question was left behind a finish";
+      if (left.tries === told.tries && left.question === told.question && at < alert.n - 1) violation ??= "an older alert was left behind a newer";
     }
   }
 };
