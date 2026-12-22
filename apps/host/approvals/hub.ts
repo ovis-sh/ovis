@@ -949,20 +949,22 @@ export class ApprovalHub {
   }
 
   /**
-   * Keep the request cancellable by stop, timeout or a new card while verification waits. One the dialog does not show
-   * may come or go meanwhile. One it may show refuses the answer: `bound` finds it while it is held, `doubted` once it left.
+   * Keep the request cancellable by stop, timeout or a new card while verification waits. Where `confirm` looks at the
+   * screen again, a request the dialog does not show may come or go meanwhile. One it may show refuses the answer: `bound`
+   * finds it while it is held, `doubted` once it left. With no such look any change refuses it: the dialog may be gone.
    */
   private deliver(paneId: string, held: Pending, dialog: ApprovalDialog, response: ApprovalDecision | QuestionAnswer,
     confirm?: () => Promise<boolean>): boolean | Promise<boolean> {
     const send = () => typeof response === "string" ? held.settle(response) : held.settle("allow", response);
     if (!held.verify && !confirm) return send();
     const launch = held.launch;
+    const requests = this.pending.get(paneId);
     const check = { paneId, dialog, doubted: false };
     this.checks.add(check);
     const verify = async () => (!held.verify || await held.verify()) && (!confirm || await confirm());
     return verify().catch(() => false).then(verified => {
       this.checks.delete(check);
-      if (verified && !check.doubted
+      if (verified && !check.doubted && (confirm || this.pending.get(paneId) === requests)
         && (!held.verify || (launch?.selection && launch.adapter.generation?.(paneId) === launch.selection.key))
         && this.bound(paneId, dialog, idOf(held)) === held
         && (!held.question || this.onlyOpen(paneId, dialog, idOf(held)))) {
