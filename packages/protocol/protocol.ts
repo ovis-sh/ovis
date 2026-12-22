@@ -378,6 +378,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         Copilot page reads that fail while fresh ownership, file generation and the requested
  *         history_id (or bound cursor) still match answer 503 conversation_read_pending:
  *         retain the displayed view and retry, not fallback. A mismatched history_id answers 409.
+ *         A Codex known by its screen answers the same 503 while it writes on through every read.
  *         Grok requires exact live process/session evidence, Agy live process/session evidence;
  *         rewinds invalidate cursors.
  *         Grok/Agy optional activity describes the latest native turn, independently of pane status.)

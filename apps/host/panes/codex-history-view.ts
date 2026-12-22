@@ -9,7 +9,7 @@ import { codexDisplayProcess, codexDisplayRollout } from "../agents/codex/codex-
 import { statusContradicts } from "../agents/codex/codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "../agents/codex/codex-display-store.ts";
 import { UUID } from "../agents/codex/codex-transcript-parser.ts";
-import { answerVersion, type ConversationPage, HistoryChanged, type RecognizedConversation } from "../agents/common/conversation-shared.ts";
+import { answerVersion, type ConversationPage, ConversationReadPending, HistoryChanged, type RecognizedConversation } from "../agents/common/conversation-shared.ts";
 import { herdrSocketPath, sessionSnapshot } from "../herdr/client.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { processStartedAt } from "../platform/process-start.ts";
@@ -50,7 +50,7 @@ type PageRead = { answer: ReturnType<typeof selectedPage>; file: FileStat; initi
 
 /**
  * One checked read of the pane's page: `page` when the file stood still through it, `grew` when only its size moved on
- * (the same file, longer, and nothing that asks for the strict rule), null otherwise.
+ * (the same file, longer), null otherwise.
  */
 async function pageOnce(paneId: string, page: ConversationPage, live: () => boolean, inspect: () => Promise<DisplayFile | null>, first?: DisplayFile):
   Promise<({ kind: "page" | "grew"; grown: FileStat } & PageRead) | null> {
@@ -69,28 +69,36 @@ async function pageOnce(paneId: string, page: ConversationPage, live: () => bool
   const after = await stat(now.path);
   if (!live() || after.dev !== file.dev || after.ino !== file.ino) return null;
   if (after.size === file.size && after.ctimeMs === file.ctimeMs) return { kind: "page", answer, file, initial, grown: after };
-  const strict = now.parent || page.before !== undefined || page.since !== undefined || after.size <= file.size || born(after) !== born(file);
-  return strict ? null : { kind: "grew", answer, file, initial, grown: after };
+  return after.size > file.size && born(after) === born(file) ? { kind: "grew", answer, file, initial, grown: after } : null;
 }
 
 const born = (info: { birthtimeMs: number }) => info.birthtimeMs > 0 ? info.birthtimeMs : null;
 
+/**
+ * The page of a file that stood still through its read, and null when the pane shows no conversation that is proven. A
+ * file that is still the pane's own but grew through every read proves no page either, yet the conversation is there:
+ * ConversationReadPending, on which Chat keeps what it shows and asks again, where a null would empty it (#6973).
+ */
 async function checkedPage(paneId: string, page: ConversationPage, live: () => boolean, inspect: () => Promise<DisplayFile | null>) {
   const first = await pageOnce(paneId, page, live, inspect);
   if (first?.kind !== "grew") return first?.answer ?? null;
+  // a side chat, and a page that starts or ends at a cursor, is not read again at once
+  if (first.initial.parent || page.before !== undefined || page.since !== undefined) throw new ConversationReadPending();
   // Codex at work appends to its rollout as it is read (#6973). The same file grown is read once more, all of it checked
   // as before; that read stands only if nothing moved through it, the file is still the one first read (inode, birth,
-  // thread), and the turns first read come back unchanged in it, the last one only grown
+  // thread), and the turns first read come back unchanged in it, but for what was added to the last one
   const thread = rolloutHeader(first.initial.path)?.id;
   const again = await pageOnce(paneId, page, live, inspect, first.initial);
-  if (again?.kind !== "page" || thread === undefined || again.file.dev !== first.file.dev || again.file.ino !== first.file.ino
+  if (!again || thread === undefined || again.file.dev !== first.file.dev || again.file.ino !== first.file.ino
     || born(again.file) !== born(first.file) || again.file.size < first.grown.size || rolloutHeader(again.initial.path)?.id !== thread) return null;
-  return extendedBy(first.answer.turns, again.answer.turns) ? again.answer : null;
+  if (again.kind === "grew" || !extendedBy(first.answer.turns, again.answer.turns)) throw new ConversationReadPending();
+  return again.answer;
 }
 
 /**
  * Whether `later` (a page read after `turns`, of the same window) shows the turns of `turns` it still holds unchanged,
- * in order and from its first, the last one only grown. A window moved past all of them proves nothing: false.
+ * in order and from its first, the last one only grown: more parts, more of its last text, or the output of a call that
+ * had none yet. A window moved past all of them proves nothing: false.
  */
 function extendedBy(turns: readonly ConversationTurn[], later: readonly ConversationTurn[]): boolean {
   if (turns.length === 0) return true;
@@ -105,6 +113,9 @@ function extendedBy(turns: readonly ConversationTurn[], later: readonly Conversa
   if (now.role !== last.role || now.ts !== last.ts || now.parts.length < last.parts.length) return false;
   return last.parts.every((part, at) => {
     const grown = now.parts[at]!;
+    if (part.kind === "tool" && grown.kind === "tool" && part.state === "pending" && grown.state === undefined) {
+      return grown.call_id === part.call_id && grown.name === part.name && grown.summary === part.summary && grown.input === part.input;
+    }
     if (at < last.parts.length - 1 || part.kind !== "text" || grown.kind !== "text") return same(part, grown);
     return grown.text.startsWith(part.text) && same({ ...part, text: "" }, { ...grown, text: "" });
   });
