@@ -1599,11 +1599,13 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       return Object.fromEntries(calls.split("\n").filter((call) => runnerRun.test(call))
         .map((call) => [call.match(/--name herdr-ci-.+-(\d+) /)![1], call.match(/-e RUNNER_LABELS=(\S+) /)![1]]));
     };
-    expect(labelsBySlot([])).toEqual({ 1: "self-hosted-ovis", 2: "self-hosted-ovis", 3: "self-hosted-ovis" });
-    expect(labelsBySlot(["--reserved", "2"])).toEqual({ 1: "self-hosted-ovis-main", 2: "self-hosted-ovis-main", 3: "self-hosted-ovis" });
+    // without the flags, the label ci.yml's route asks for: a runner no job asks for would wait for ever
+    const asked = /^ours='\["self-hosted","([^"]+)"\]'$/m.exec(readFileSync(join(import.meta.dir, "ci-runner-route.sh"), "utf8"))![1]!;
+    expect(labelsBySlot([])).toEqual({ 1: asked, 2: asked, 3: asked });
+    expect(labelsBySlot(["--reserved", "2"])).toEqual({ 1: asked, 2: asked, 3: asked });
+    expect(labelsBySlot(["--reserved", "1", "--labels", "pr-only"], 2)).toEqual({ 1: "pr-only", 2: "pr-only" });
     expect(labelsBySlot(["--reserved", "1", "--reserved-labels", "main-only", "--labels", "pr-only"]))
       .toEqual({ 1: "main-only", 2: "pr-only", 3: "pr-only" });
-    expect(labelsBySlot(["--reserved", "2"], 2)).toEqual({ 1: "self-hosted-ovis-main", 2: "self-hosted-ovis-main" });
   });
 
   it("refuses a --reserved it cannot honour before starting anything", () => {
@@ -2097,7 +2099,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
   describe("the offer gate", () => {
     const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
     const runnerRuns = (calls: string) => calls.split("\n").filter((call) => runnerRun.test(call));
-    const peer = (slot: number, labels = "self-hosted-ovis", worker = false, age?: number) => ({ name: `herdr-ci-${host}-${slot}`, labels, worker, age });
+    const peer = (slot: number, labels = "ovis-linux", worker = false, age?: number) => ({ name: `herdr-ci-${host}-${slot}`, labels, worker, age });
     /** A pool as the gate names it: the runner's repository URL and its labels. */
     const pool = (labels: string, repo = "owner/repo") => `https://github.com/${repo} ${labels}`;
 
@@ -2111,7 +2113,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
 
     it("holds a slot while a runner of its own pool on this host is idle, and starts it once that is offered a job", async () => {
       // pr-9 is another launcher copy's runner on this host: every launcher copy's runners count
-      const copy = (worker = false) => ({ ...peer(9, "self-hosted-ovis", worker), name: `herdr-ci-${host}-pr-9` });
+      const copy = (worker = false) => ({ ...peer(9, "ovis-linux", worker), name: `herdr-ci-${host}-pr-9` });
       await using runner = launchRunner({ count: 1, offer: true, offerPause: undefined, peers: [copy()] });
       await runner.until(/waiting for room on this host: the runner herdr-ci-\S+-pr-9 of this pool is idle/, "saw the idle runner", runner.stderr);
       expect(runner.stderr()).toContain(`[herdr-ci-${host}-1] waiting for room on this host`);
@@ -2126,7 +2128,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     }, HUNG_RUN_MS);
 
     it("ignores an idle runner of another pool, and the check slots' keeper", () => {
-      const { result, calls } = runRunner({ count: 1, offer: true, peers: [peer(9, "self-hosted-ovis-main"), { name: `herdr-ci-${host}-check-slots`, labels: "" }] });
+      const { result, calls } = runRunner({ count: 1, offer: true, peers: [peer(9, "another-pool"), { name: `herdr-ci-${host}-check-slots`, labels: "" }] });
       expect(result.status).toBe(0);
       expect(result.stderr).not.toContain("waiting for room");
       expect(runnerRuns(calls)).toHaveLength(1);
@@ -2141,22 +2143,22 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
 
     it("holds a slot while a job started on this host less than 30 s ago, whatever pool it belongs to", async () => {
       // a runner of the other pool has just taken a job: its pressure shows up late, so the offer waits
-      await using runner = launchRunner({ count: 1, offer: true, offerPause: "30", peers: [peer(9, "self-hosted-ovis-main", true, 5)] });
+      await using runner = launchRunner({ count: 1, offer: true, offerPause: "30", peers: [peer(9, "another-pool", true, 5)] });
       await runner.until(/waiting for room on this host: a job started on this host \d+s ago, less than 30s/, "saw the young job", runner.stderr);
       expect(runner.calls()).not.toContain("registration-token");
-      writePeers(runner.peers, [peer(9, "self-hosted-ovis-main", true, 3600)]);
+      writePeers(runner.peers, [peer(9, "another-pool", true, 3600)]);
       expect(await runner.ended()).toBe(0);
       expect(runnerRuns(runner.calls())).toHaveLength(1);
     }, HUNG_RUN_MS);
 
     it("holds a slot for a young job also when the container's process list is longer than a pipe holds", async () => {
-      await using runner = launchRunner({ count: 1, offer: true, offerPause: "30", topPadding: true, peers: [peer(9, "self-hosted-ovis-main", true, 5)] });
+      await using runner = launchRunner({ count: 1, offer: true, offerPause: "30", topPadding: true, peers: [peer(9, "another-pool", true, 5)] });
       await runner.until(/waiting for room on this host: a job started on this host \d+s ago, less than 30s/, "saw the young job", runner.stderr);
       expect(runnerRuns(runner.calls())).toEqual([]);
     }, HUNG_RUN_MS);
 
     it("holds a slot while a container's processes cannot be read: it may run a job", async () => {
-      await using runner = launchRunner({ count: 1, offer: true, offerPause: "30", topFails: true, peers: [peer(9, "self-hosted-ovis-main")] });
+      await using runner = launchRunner({ count: 1, offer: true, offerPause: "30", topFails: true, peers: [peer(9, "another-pool")] });
       await runner.until(/waiting for room on this host: the processes of herdr-ci-\S+-9 cannot be read, so it may run a job/, "held for the unreadable container", runner.stderr);
       expect(runner.calls()).not.toContain("registration-token");
       expect(runnerRuns(runner.calls())).toEqual([]);
@@ -2195,17 +2197,17 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     it("holds a slot while another slot of its pool has claimed room and not started its container yet", async () => {
       const offerDir = runnerFolder("herdr-runner-offer-state-");
       const claim = join(offerDir, `offer-${host}.claim.herdr-ci-${host}-pr-7`);
-      writeFileSync(claim, `${pool("self-hosted-ovis")}\n`);
-      writeFileSync(join(offerDir, `offer-${host}.claim.herdr-ci-${host}-pr-8`), `${pool("self-hosted-ovis-main")}\n`);
-      writeFileSync(join(offerDir, `offer-${host}.claim.herdr-ci-${host}-pr-6`), `${pool("self-hosted-ovis", "owner/app")}\n`);
+      writeFileSync(claim, `${pool("ovis-linux")}\n`);
+      writeFileSync(join(offerDir, `offer-${host}.claim.herdr-ci-${host}-pr-8`), `${pool("another-pool")}\n`);
+      writeFileSync(join(offerDir, `offer-${host}.claim.herdr-ci-${host}-pr-6`), `${pool("ovis-linux", "owner/app")}\n`);
       const stale = join(offerDir, `offer-${host}.claim.herdr-ci-${host}-pr-9`);
-      writeFileSync(stale, `${pool("self-hosted-ovis")}\n`);
+      writeFileSync(stale, `${pool("ovis-linux")}\n`);
       utimesSync(stale, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
       await using runner = launchRunner({ count: 1, offer: true, offerPause: undefined, offerDir, peers: [] });
       await runner.until(/waiting for room on this host: the slot herdr-ci-\S+-pr-7 of this pool is starting its runner/, "saw the claim", runner.stderr);
       expect(runner.calls()).not.toContain("registration-token");
       // pr-7's container shows up: its claim goes, and the slot no longer waits for it
-      writePeers(runner.peers, [{ ...peer(7, "self-hosted-ovis", true), name: `herdr-ci-${host}-pr-7` }]);
+      writePeers(runner.peers, [{ ...peer(7, "ovis-linux", true), name: `herdr-ci-${host}-pr-7` }]);
       expect(await runner.ended()).toBe(0);
       expect(existsSync(claim)).toBe(false);
       expect(existsSync(stale)).toBe(false);
@@ -2237,14 +2239,14 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     });
 
     it("starts a reserved slot at once, with the gate on and an idle runner of the pull request pool waiting", async () => {
-      await using runner = launchRunner({ count: 2, args: ["--reserved", "1"], offer: true, offerPause: undefined, peers: [peer(9)] });
+      await using runner = launchRunner({ count: 2, args: ["--reserved", "1", "--reserved-labels", "another-pool"], offer: true, offerPause: undefined, peers: [peer(9)] });
       await runner.until(/\[herdr-ci-\S+-2\] waiting for room on this host/, "saw the pull request slot wait", runner.stderr);
       // the reserved slot is not gated: it starts while the other waits
       await runner.until(/--name herdr-ci-\S+-1 /, "started the reserved slot", runner.calls);
       const started = runnerRuns(runner.calls());
       expect(started).toHaveLength(1);
       expect(started[0]).toContain(`--name herdr-ci-${host}-1 `);
-      expect(started[0]).toContain("-e RUNNER_LABELS=self-hosted-ovis-main ");
+      expect(started[0]).toContain("-e RUNNER_LABELS=another-pool ");
       expect(runner.stderr()).not.toContain(`[herdr-ci-${host}-1] waiting for room`);
       writePeers(runner.peers, []);
       expect(await runner.ended()).toBe(0);

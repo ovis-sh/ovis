@@ -12,9 +12,11 @@ CI runs on GitHub's machines first. These are the spare: ephemeral Docker GitHub
 ```sh
 scripts/self-hosted-runner/run.sh                         # 1 slot, repo from the current checkout
 scripts/self-hosted-runner/run.sh --count 3
-scripts/self-hosted-runner/run.sh --repo OWNER/NAME --labels self-hosted-ovis --build
+scripts/self-hosted-runner/run.sh --repo OWNER/NAME --build
 scripts/self-hosted-runner/run.sh --once                  # one container per slot, then exit
 ```
+
+A runner registers with the label `ovis-linux`, the one `ci.yml` asks for ([When jobs come here](#when-jobs-come-here)). `--labels` replaces it: a list without `ovis-linux` makes a runner that gets no job.
 
 The image `herdr-ci-runner:local` is built when missing or with `--build`. The launcher never stops, kills or force-removes a runner container, since a runner that is or may be registered can be handed a job at any moment; the only one it removes is one docker reports as exited, by its id. Ctrl+C retires each slot's runner instead: it writes the container's retiring record, asks GitHub to remove the registration (GitHub refuses for a runner with a job, which then runs to its end), and leaves the container to end on its own (the runners are `--ephemeral`); the stop returns once that is asked, containers may outlive it, and the next launcher's slot waits for them. A slot that holds no container at the stop keeps its registration (its container may be about to start and register); one docker or GitHub cannot answer for is left as it is. The registrations of the launcher's own slots (`herdr-ci-<host>-1` to `herdr-ci-<host>-<count>`) that hold no container are removed at its next start, before it starts any runner. Runner containers are started with `--sig-proxy=false`, so a signal to the launcher or its whole process group (Ctrl+C, a group TERM) never reaches a runner. It then deletes the registrations of its own slots (`herdr-ci-<host>-1` to `herdr-ci-<host>-<count>`) still there; a launcher copy's runners (`herdr-ci-<host>-main-1`) and a slot past the count keep theirs. `--once` exits nonzero if a registration token or a container fails; its status is not the job's conclusion.
 
@@ -112,26 +114,19 @@ The job's side comes with the checked-out commit and the launcher's is the insta
 
 ## When jobs come here
 
-GitHub's machines come first. `ci-runner-route.sh` counts, once a run, the hosted jobs that run or wait; while they and this run's own 23 stay within 48 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them), its Linux tests run there. Over that they come to the runners with the label `ovis-linux`, unless eight jobs already wait for one. A run whose jobs GitHub has not made or not all listed yet counts as 23. When the jobs cannot be read at all, the count is unknown, not zero, and the run comes here. A fork's pull request never comes here.
+GitHub's machines come first. `ci-runner-route.sh` counts, once a run, the hosted jobs that run or wait; while they and this run's own 23 stay within 48 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them), its Linux tests run there. Over that they come to the runners with the label `ovis-linux`, unless eight jobs already wait for one. A run whose jobs GitHub has not made or not all listed yet counts as 23. When the jobs cannot be read, or not within 40 seconds, or more than 60 runs are live, the count is unknown, not zero, and the run comes here. A fork's pull request never comes here.
 
 ```sh
-gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 0     # every run here: GitHub's queue stands still
-gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 999   # none here: these hosts are off
+gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 0     # every run here: GitHub's queue is long
+gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 999   # nothing here: these hosts are off
 gh variable delete CI_HOSTED_LIMIT --repo ovis-sh/ovis           # back to 48
 ```
 
-`CI_LIGHT_LABELS` names the runners of the short jobs that begin and end a run (Detect changes, Integration and browser, CI verdict); unset, they are GitHub's. The merge queue waits for the last two, so give them runners that take nothing else: four slots registered with `--labels self-hosted-ovis-light`, and
-
-```sh
-gh variable set CI_LIGHT_LABELS --repo ovis-sh/ovis --body '["self-hosted","self-hosted-ovis-light"]'
-gh variable delete CI_LIGHT_LABELS --repo ovis-sh/ovis   # first, before those slots stop: a job waits for a label no runner has
-```
-
-On the maintainer PC the launchers are systemd user units (`ovis-ci-runner`, `ovis-ci-runner-main`, `ovis-ci-runner-pr`) that run a copy of this directory in `~/.local/share/ovis-ci-runner`. A launcher first builds the image when main's `scripts/self-hosted-runner` changed since its last start. Online runners: `gh api 'repos/ovis-sh/ovis/actions/runners?per_page=100' --jq '.runners[] | select(.status == "online") | .name'`.
+On the maintainer PC the launchers are systemd user units (`ovis-ci-runner`, `ovis-ci-runner-main`, `ovis-ci-runner-pr`) that run a copy of this directory in `~/.local/share/ovis-ci-runner`. A launcher first builds the image when main's `scripts/self-hosted-runner` changed since its last start. The online runners that take these jobs: `gh api --paginate 'repos/ovis-sh/ovis/actions/runners?per_page=100' --jq '.runners[] | select(.status == "online" and any(.labels[]; .name == "ovis-linux")) | .name'`.
 
 A job already queued keeps the machine it asked for: cancel its run and re-run it.
 
-Native Windows install and Hook kill tests, which `CI verdict` needs, always run on GitHub's machines: the first needs Windows, the second Docker. So while GitHub takes no job at all, no pull request can pass `CI verdict`, whatever the limit.
+The other jobs always run on GitHub's machines: the short ones that begin and end a run (Detect changes, Integration and browser, CI verdict), Native Windows install and Native macOS session identity, and Hook kill tests, which need Docker. So while GitHub takes no job at all, no run starts, whatever the limit.
 
 After changing these files, copy the directory to `~/.local/share/ovis-ci-runner` again on every host, by rename (`rsync -a`), not in place. A change to `run.sh` also needs a restart of the unit, which cancels the jobs in flight: restart while the slots are idle.
 

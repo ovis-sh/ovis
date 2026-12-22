@@ -8,7 +8,8 @@
 # or wait now, those that each older run still in Detect changes is about to queue, and its own stay within HOSTED_LIMIT.
 # A run whose jobs are not made yet, or not all listed, counts as a whole one.
 # Over it the run takes our runners, unless own_queue jobs wait for them already: GitHub's queue then moves faster.
-# A count that cannot be read is unknown, not zero: the run takes our runners then, which run one job each whatever waits.
+# A count that cannot be read, or not within the deadline, is unknown, not zero: the run takes our runners then, which run
+# one job each whatever waits.
 # HOSTED_LIMIT 0 sends every run to our runners; 999 sends none, whatever is known (these hosts are off).
 set -euo pipefail
 
@@ -20,7 +21,10 @@ run_jobs=23
 queued_job=86400
 hosted_job=21600
 own_queue=8
-bound=$(command -v timeout || command -v gtimeout || true)
+# more live runs than GitHub's 60 places, each with a job at least, are not read: a busy hour has about 30
+most_runs=60
+# seconds for the whole count: Detect changes ends after five minutes
+deadline=40
 
 answer() { echo "Runner: $1 ($2)" >&2; echo "linux=$1"; exit 0; }
 
@@ -32,14 +36,13 @@ limit=$((10#$limit))
 if (( limit == 0 )); then answer "$ours" "CI_HOSTED_LIMIT is 0"; fi
 if (( limit == 999 )); then answer "$hosted" "CI_HOSTED_LIMIT is 999"; fi
 
-# One page of the Actions API, asked again after two and four seconds when the server errs or does not answer: Detect
-# changes ends in five minutes at most, and a refusal (HTTP 4xx) would come again.
+# One page of the Actions API, asked again after two and four seconds when the server errs; a refusal (HTTP 4xx) would come again.
 page() {
   local out errors try
   errors=$(mktemp)
   for try in 0 2 4; do
     if [ "$try" -gt 0 ]; then sleep "$try"; fi
-    if out=$(${bound:+"$bound" 20} gh api "repos/$REPOSITORY/actions/$1" 2>"$errors"); then rm -f "$errors"; printf '%s\n' "$out"; return 0; fi
+    if out=$(gh api "repos/$REPOSITORY/actions/$1" 2>"$errors"); then rm -f "$errors"; printf '%s\n' "$out"; return 0; fi
     cat "$errors" >&2
     if grep -q 'HTTP 4[0-9][0-9]' "$errors"; then break; fi
   done
@@ -66,8 +69,6 @@ run_counts() {
     | ([$live[] | select(.status == "queued" and (.labels | sort) == ($ours | sort))] | length) as $waiting
     | "\($hosted) \($undecided) \($waiting)"' <<<"$jobs"
 }
-export -f page run_counts
-export ours bound run_jobs queued_job hosted_job REPOSITORY
 
 # The lists filtered by status can miss a run that started a minute or two ago, so the newest runs are read too.
 # GitHub updates a run when its jobs are made, not when they start: one is stale only after a day in the queue and six
@@ -79,9 +80,21 @@ live_runs() {
   done
 }
 
-if ! runs=$(live_runs) || ! counts=$(sort -nu <<<"$runs" | xargs -r -P 8 -n 1 bash -c 'set -euo pipefail; run_counts "$1"' _); then
+# Every live run's counts, eight runs at a time, up to the first that cannot be read (xargs ends at 255).
+count() {
+  local runs live
+  runs=$(live_runs | sort -nu)
+  live=$(wc -w <<<"$runs")
+  if (( live > most_runs )); then echo "$live runs are live, more than $most_runs: none is read" >&2; return 1; fi
+  xargs -r -P 8 -n 1 bash -c 'set -uo pipefail; run_counts "$1" || exit 255' _ <<<"$runs"
+}
+
+export -f page run_counts live_runs count
+export ours run_jobs queued_job hosted_job most_runs REPOSITORY
+bound=$(command -v timeout || command -v gtimeout || true)
+if ! counts=$(${bound:+"$bound" "$deadline"} bash -c 'set -euo pipefail; count'); then
   echo "::warning::how many hosted jobs run is unknown, so the limit $limit cannot be kept" >&2
-  answer "$ours" "the runs' jobs could not be read"
+  answer "$ours" "the live runs' jobs were not all read within $deadline s"
 fi
 read -r now older waiting <<<"$(awk '{ h += $1; d += $2; w += $3 } END { print h + 0, d + 0, w + 0 }' <<<"$counts")"
 expected=$(( now + (older + 1) * run_jobs ))

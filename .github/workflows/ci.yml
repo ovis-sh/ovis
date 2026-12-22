@@ -31,12 +31,12 @@ concurrency:
   group: validation-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Jobs run on GitHub's machines. While GitHub is busy a run's Linux tests take our own runners instead (Detect changes'
-# route step, scripts/ci-runner-route.sh), and CI_LIGHT_LABELS names the runners of the short jobs that begin and end a
-# run. Never for a fork's pull request (scripts/self-hosted-runner/README.md, scripts/light-runner-workflow.test.ts).
+# route step, scripts/ci-runner-route.sh), never a fork's pull request's (scripts/self-hosted-runner/README.md,
+# scripts/light-runner-workflow.test.ts).
 jobs:
   changes:
     name: Detect changes
-    runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LIGHT_LABELS || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     # actions: read is for route, ratchet and covered: the live runs' jobs, main's passed runs, and the merge queue run of a commit
     permissions:
@@ -110,6 +110,13 @@ jobs:
             sleep $((try * 5))
           done
           echo "::warning::The Actions API did not list main's passed CI runs."
+      # Bun for the next step, on a push to main alone (base): GitHub's image has none, and without it the push validates in full
+      - if: steps.ratchet.outputs.base != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/setup-ci
+        with:
+          cache: none
       # CI's own run of a push to main whose exact commit a merge queue run of this workflow passed: that run was its CI
       # (the queue makes main that very commit), so the heavy jobs do not run again and CI verdict names the run. Any
       # other run, a workflow that calls ci.yml, or an API that does not answer, validates in full. A release still runs
@@ -843,7 +850,7 @@ jobs:
     name: Integration and browser
     needs: [changes, integration, browser-main, browser-other]
     if: always()
-    runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LIGHT_LABELS || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Check results
@@ -949,7 +956,7 @@ jobs:
     name: CI verdict
     needs: [changes, fast, integration-browser, windows-install, hook-kill-tests]
     if: always()
-    runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LIGHT_LABELS || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read

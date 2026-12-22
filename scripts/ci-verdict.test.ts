@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ci.yml's CI verdict: the one required check. Its decision step runs here with each needed job's result planted.
-type Step = { id?: string; name?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> };
+type Step = { id?: string; name?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string>; "continue-on-error"?: boolean; "timeout-minutes"?: number };
 type Job = { name?: string; needs?: string[]; if?: string; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; strategy?: { matrix?: { shard?: string[] } }; steps?: Step[] };
 const root = fileURLToPath(new URL("../", import.meta.url));
 const ci = Bun.YAML.parse(readFileSync(`${root}.github/workflows/ci.yml`, "utf8")) as { jobs: Record<string, Job> };
@@ -103,7 +103,10 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
   });
 
   it("runs ci-queue-covered.ts only in ci.yml's own run of a push to main, decided before it", () => {
-    const step = ci.jobs["changes"]!.steps!.find((candidate) => candidate.id === "covered")!;
+    const steps = ci.jobs["changes"]!.steps!;
+    const step = steps.find((candidate) => candidate.id === "covered")!;
+    // GitHub's image has no Bun, and without one the step covers nothing: every push to main would run all of CI again
+    expect(steps[steps.indexOf(step) - 1]).toEqual({ if: "steps.ratchet.outputs.base != ''", "continue-on-error": true, "timeout-minutes": 1, uses: "./.github/actions/setup-ci", with: { cache: "none" } });
     const dir = mkdtempSync(join(tmpdir(), "ci-covered-"));
     try {
       // a bun that records each start and always answers a run: only the step's own gate keeps it from counting

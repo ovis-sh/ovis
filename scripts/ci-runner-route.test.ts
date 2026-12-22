@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,7 @@ case "$2" in
 esac
 if [ -f "$FAKE_GH/refuse-$f" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
 if [ -f "$FAKE_GH/down-$f" ]; then echo "gh: Service Unavailable (HTTP 503)" >&2; exit 1; fi
+if [ -f "$FAKE_GH/stall-$f" ]; then n=0; while [ $((n += 1)) -le 150 ]; do echo >> "$FAKE_GH/alive"; /bin/sleep 0.1; done; exit 1; fi
 if [ -f "$FAKE_GH/fail-$f" ]; then rm "$FAKE_GH/fail-$f"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
 cat "$FAKE_GH/$f.json"
 `);
@@ -59,9 +60,9 @@ function actions(runs: Record<number, Job[]>, lists: List[] = ["in_progress"], u
 }
 
 const pull = { EVENT_NAME: "pull_request", HEAD_REPO: repo, HOSTED_LIMIT: "48", GITHUB_RUN_ID: "500" };
-function route(env: Record<string, string>) {
+function route(env: Record<string, string>, path = script) {
   const { GITHUB_RUN_ID: _, ...inherited } = process.env;
-  const result = spawnSync("bash", [script], { encoding: "utf8", timeout: 20_000, env: { ...inherited, PATH: `${bin}:${process.env["PATH"]}`, REPOSITORY: repo, ...env } });
+  const result = spawnSync("bash", [path], { encoding: "utf8", timeout: 20_000, env: { ...inherited, PATH: `${bin}:${process.env["PATH"]}`, REPOSITORY: repo, ...env } });
   expect(result.error).toBeUndefined();
   return result;
 }
@@ -130,13 +131,13 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
   it("stays at GitHub over the limit once eight jobs wait for our runners too", () => {
     expect(linux({ ...pull, FAKE_GH: actions({ 1: running(50), 2: waiting(8, ["ovis-linux", "self-hosted"]) }) })).toBe(github);
-    expect(linux({ ...pull, FAKE_GH: actions({ 1: running(50), 2: [...waiting(7, ours), ...waiting(9, ["self-hosted", "self-hosted-ovis-light"])] }) })).toEqual(ours);
+    expect(linux({ ...pull, FAKE_GH: actions({ 1: running(50), 2: [...waiting(7, ours), ...waiting(9, ["self-hosted", "another-label"])] }) })).toEqual(ours);
   });
 
   it("reads a run once however many of GitHub's lists name it, and one that only the newest runs show", () => {
     const FAKE_GH = actions({ 1: running(25) }, ["in_progress", "queued", "newest"]);
     expect(linux({ ...pull, FAKE_GH })).toBe(github);
-    expect(readFileSync(join(FAKE_GH, "calls"), "utf8").split("\n").filter((call) => call.includes("/jobs"))).toHaveLength(1);
+    expect(jobReads(FAKE_GH)).toHaveLength(1);
     expect(linux({ ...pull, FAKE_GH: actions({ 1: running(26) }, ["newest"]) })).toEqual(ours);
   });
 
@@ -183,6 +184,42 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     writeFileSync(join(empty, "jobs-1.json"), "");
     expect(linux({ ...pull, FAKE_GH: empty })).toEqual(ours);
   });
+
+  const live = (count: number) => actions(Object.fromEntries(Array.from({ length: count }, (_, index) => [index + 1, running(1)])));
+  const jobReads = (state: string) => readFileSync(join(state, "calls"), "utf8").split("\n").filter((call) => call.includes("/jobs"));
+
+  it("answers at one deadline for the whole count when GitHub stalls, and leaves no read behind", () => {
+    const source = readFileSync(script, "utf8");
+    expect(source).toContain("\ndeadline=40\n");
+    const short = join(tempDir(), "route.sh");
+    writeFileSync(short, source.replace("\ndeadline=40\n", "\ndeadline=2\n"));
+    for (const [runs, stalled] of [[60, Array.from({ length: 60 }, (_, index) => `jobs-${index + 1}`)], [1, ["newest"]]] as const) {
+      const FAKE_GH = live(runs);
+      for (const f of stalled) writeFileSync(join(FAKE_GH, `stall-${f}`), "");
+      const began = performance.now();
+      const result = route({ ...pull, FAKE_GH }, short);
+      // one stalled read alone ends after 15 s
+      expect(performance.now() - began).toBeLessThan(10_000);
+      expect([result.status, result.stdout]).toEqual([0, `linux=${JSON.stringify(ours)}\n`]);
+      expect(result.stderr).toContain("::warning::how many hosted jobs run is unknown");
+      const alive = () => statSync(join(FAKE_GH, "alive")).size;
+      const answered = alive();
+      Bun.sleepSync(500);
+      expect(alive()).toBe(answered);
+    }
+  }, 30_000);
+
+  it("stops at the first runs whose jobs cannot be read, and reads none when more runs are live than GitHub has places", () => {
+    const down = live(60);
+    for (let id = 1; id <= 60; id += 1) writeFileSync(join(down, `down-jobs-${id}`), "");
+    expect(linux({ ...pull, FAKE_GH: down })).toEqual(ours);
+    // eight runs at a time, three tries each
+    expect(jobReads(down).length).toBeLessThanOrEqual(24);
+    for (const [runs, reads] of [[60, 60], [61, 0], [300, 0]] as const) {
+      const FAKE_GH = live(runs);
+      expect([runs, linux({ ...pull, FAKE_GH }), jobReads(FAKE_GH).length]).toEqual([runs, ours, reads]);
+    }
+  }, 30_000);
 
   it("counts a run as ci.yml's jobs after Detect changes, without the two that end it", () => {
     type CiJob = { strategy?: { matrix?: { shard?: unknown[] } } };
