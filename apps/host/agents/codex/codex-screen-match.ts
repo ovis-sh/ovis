@@ -27,9 +27,12 @@ export const CODEX_TOOL_CALL = /^\u2022 (?:Ran|You ran|Called|Explored|Searched|
  * the indented and blank lines each wraps onto, and the stretches between them. Neither a prompt nor a
  * tool's call or output is evidence of the conversation shown: any may quote any conversation's answer.
  */
-export function codexScreenParts(screen: string): { prompt: boolean; tool?: true; text: string }[] {
-  const parts: { prompt: boolean; tool?: true; text: string }[] = [];
-  for (const line of screen.split("\n")) {
+export function codexScreenParts(screen: string): { prompt: boolean; tool?: true; indentedReply?: true; clipped?: true; text: string }[] {
+  const parts: { prompt: boolean; tool?: true; indentedReply?: true; clipped?: true; text: string }[] = [];
+  let sawBlank = false;
+  let seenPrompt = false;
+  for (const line of screen.split(/\r?\n/)) {
+    if (!seenPrompt && parts.length === 0 && line.trim() === "") continue;
     const last = parts.at(-1);
     // the input box is marked "»" at Ultra reasoning effort (Codex 0.164 on): a draft in it is no answer shown either
     const prompt = /^(?:[\u203a\u00bb]|\s*\u21b3(?:\s|$))/.test(line);
@@ -40,10 +43,36 @@ export function codexScreenParts(screen: string): { prompt: boolean; tool?: true
     // ("Running x", "Edited a.ts", an MCP tool's name), four spaces in where an answer wraps at two. That row and the
     // rows it wraps onto belong to the tool.
     const tool = !prompt && (/^\s+\u2514(?:\s|$)/.test(line) || /^ {4,}[\u25b8\u25be\u2315] \S/.test(line) || CODEX_TOOL_CALL.test(line));
-    if (prompt || tool) parts.push({ prompt, ...(tool ? { tool } : {}), text: line });
-    else if (last !== undefined && (last.prompt || last.tool) && /^(?:\s|$)/.test(line)) last.text += `\n${line}`;
-    else if (last !== undefined && !last.prompt && !last.tool) last.text += `\n${line}`;
-    else parts.push({ prompt: false, text: line });
+    if (prompt || tool) {
+      parts.push({ prompt, ...(tool ? { tool } : {}), text: line });
+      if (prompt) seenPrompt = true;
+      sawBlank = false;
+    } else if (last !== undefined && (last.prompt || last.tool)) {
+      if (line.trim() === "") {
+        sawBlank = true;
+        last.text += `\n${line}`;
+      } else if (sawBlank && seenPrompt && /^ {2}\S/.test(line)) {
+        // Codex 0.179+ renders assistant replies indented by two spaces after a blank line without a leading bullet.
+        parts.push({ prompt: false, indentedReply: true, text: line });
+        sawBlank = false;
+      } else if (/^(?:\s|$)/.test(line)) {
+        last.text += `\n${line}`;
+      } else {
+        parts.push({ prompt: false, text: line });
+        sawBlank = false;
+      }
+    } else if (last !== undefined && last.clipped && /^(?:\s|$)/.test(line)) {
+      last.text += `\n${line}`;
+    } else if (last !== undefined && !last.prompt && !last.tool && !last.clipped) {
+      last.text += `\n${line}`;
+    } else if (!seenPrompt && /^ +\S/.test(line)) {
+      // Indented rows at the top of a clipped read may belong to a prompt or tool output whose header scrolled off.
+      parts.push({ prompt: false, clipped: true, text: line });
+      sawBlank = false;
+    } else {
+      parts.push({ prompt: false, text: line });
+      sawBlank = false;
+    }
   }
   return parts;
 }
