@@ -1476,6 +1476,27 @@ describe("a PC's page that failed for want of a network", () => {
     await run.settled(() => tries() === 2);
   }, 5000);
 
+  // the account read before the open is part of the attempt: a return of the network from before it is used up by it
+  it.each(["a press of Try again", "the wait's own next try"])("says after one wait that the account did not answer, when the network came back before %s", async (begun) => {
+    browser.setVisibility("visible");
+    const pressed = begun === "a press of Try again";
+    const run = await accountPc({ open: async () => { throw new MuxProtocolError(pressed ? "admission" : "auth_failed", ""); } });
+    jest.useFakeTimers();
+    await run.openPage();
+    await run.settled(() => pressed ? shows(run) === "failed" : waitingForTheRead(run));
+    window.dispatchEvent(new Event("online"));
+    run.holdDirectory();
+    if (pressed) run.current().onRetry(); else jest.advanceTimersByTime(65_000);
+    expect([shows(run), waitingForTheRead(run)]).toEqual(["connecting", false]);
+    jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+    await run.settled(() => shows(run) === "failed");
+    await Promise.resolve();
+    expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-unreachable" });
+    // a return after the attempt began still gets its one try
+    window.dispatchEvent(new Event("online"));
+    expect(shows(run)).toBe("connecting");
+  }, 5000);
+
   it("leaves a PC that is off to Check again", async () => {
     browser.setVisibility("visible");
     const { run } = await failing(() => new RelayPcOfflineError());
