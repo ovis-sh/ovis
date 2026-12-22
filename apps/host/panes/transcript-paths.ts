@@ -93,15 +93,18 @@ const NPM_ENTRIES: Partial<Record<string, RegExp>> = {
   pi: PI_NPM_ENTRY,
 };
 
-/** The agents whose own check reads the whole command, where a script's name alone does not tell. */
-const OWN_CHECKS: Partial<Record<string, (entry: { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }) => boolean>> = {
-  omo: ({ argv }) => isOmoProcess(argv ?? []),
-  hermes: isHermesForeground,
-};
+/**
+ * The agents whose own check reads the whole command, where a script's name alone does not tell. A Map: a program may
+ * give its pane any agent name, `toString` too, and that must find no check here.
+ */
+const OWN_CHECKS = new Map<string, (entry: { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }) => boolean>([
+  ["omo", ({ argv }) => isOmoProcess(argv ?? [])],
+  ["hermes", isHermesForeground],
+]);
 
 export function agentProcesses<T extends { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }>(processes: readonly T[], agent: string): T[] {
   const native = processes.filter((entry) => programName(entry.argv?.[0] ?? entry.argv0 ?? entry.name ?? "") === agent);
-  const ownCheck = OWN_CHECKS[agent];
+  const ownCheck = OWN_CHECKS.get(agent);
   const interpreted = processes.filter((entry) => {
     if (ownCheck) return ownCheck(entry);
     const argv = entry.argv ?? [];

@@ -20,6 +20,7 @@ import { WithheldEnterError } from "./composer.ts";
 import { GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedBehindMessage, NO_AGENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { grokScreen } from "./grok-screen.fake.ts";
 import { holdingCore } from "./holding-core.fake.ts";
+import { agentProcesses as agentProcessesOf } from "../panes/transcript-paths.ts";
 
 afterEach(() => mock.restore());
 
@@ -552,6 +553,15 @@ it.each([
     expect(d.submitted).toEqual([]);
     expect(d.writes).toEqual([]);
   }
+});
+
+// a program on herdr-core names its own pane (OSC 7501 `app`), so an agent's name can be any word
+it.each(["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__"])("types nothing into a shell whose pane calls its agent %s", async (agent) => {
+  expect(agentProcessesOf([{ name: "bash", argv: ["/bin/bash"] }], agent)).toEqual([]);
+  const d = delivery({ pid: 41001, name: "bash", argv: ["/bin/bash"] }, "idle", undefined, agent);
+  await d.submit(1, "immediate", "ls", { payload: "ls" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "agent_not_ready" });
+  expect([d.submitted, d.writes]).toEqual([[], []]);
 });
 
 function openCodeDelivery(currentLifetime?: () => string | undefined) {
