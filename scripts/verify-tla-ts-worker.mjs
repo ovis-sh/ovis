@@ -73,18 +73,17 @@ function mutantFiles(model, name) {
 }
 
 /**
- * The mutant's files in a folder laid out like the repository, with its packages linked. `compile` can take files in
+ * The mutant's files in `root`, laid out like the repository, with its packages linked. `compile` can take files in
  * memory, but it then finds a package by its `exports` alone, and no file named without its extension.
  */
-function writeMutant(files) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-mutant-")));
+function writeMutant(root, files) {
   for (const [path, text] of files) {
     const copy = join(root, relative(process.cwd(), path));
     mkdirSync(dirname(copy), { recursive: true });
     writeFileSync(copy, text);
   }
-  symlinkSync(resolve("node_modules"), join(root, "node_modules"), "dir");
-  return root;
+  // Windows lets anyone make a junction, and a directory symlink only with a right of its own
+  symlinkSync(resolve("node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 }
 
 function formatTrace(violation, formatValue) {
@@ -118,7 +117,11 @@ async function main() {
     let root;
     try {
       const source = readFileSync(fullPath, "utf8");
-      root = mutant && writeMutant(mutantFiles(model, mutant));
+      if (mutant) {
+        const broken = mutantFiles(model, mutant);
+        root = mkdtempSync(join(realpathSync(tmpdir()), "ovis-mutant-"));
+        writeMutant(root, broken);
+      }
       const compiled = await compile({ source, fileName: root ? join(root, model) : fullPath });
       const compileMs = performance.now() - compileStart;
       const notes = Array.isArray(compiled.notes) ? compiled.notes.map(String) : [];

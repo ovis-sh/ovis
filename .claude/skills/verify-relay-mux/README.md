@@ -58,7 +58,8 @@ to the adapter's 10 s grace. The attempt rules, deadlines, lanes, keys and refus
 handshake are not modelled: they are E-02's tests. Neither are the terminal paths (who retires a
 carrier, the order of wipe and close, a session that did not select resume), a second cut, nor a cut
 during the resume. `formal/relay-resume-adapter.tla.ts`, `relay-resume-table.tla.ts` and
-`relay-resume-attempt.tla.ts` check those, each on one end alone.
+`relay-resume-attempt.tla.ts` check those, each on one end alone, but not a session that did not select
+resume, nor the order of wipe and close.
 
 Apart from `pressure`, wire cost is the encoded length + 24 bytes. Neither the real frame sizes,
 engine windows nor flight constants are shrunk. Cost is charged even to tiny counted frames;
