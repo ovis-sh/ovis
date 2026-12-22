@@ -1,7 +1,8 @@
 name: Formal models (full)
 # Every TLA+ spec and TypeScript model at its larger bounds (`verify:tla --full`), once a week and by hand. Pull requests
 # and the merge queue run the smaller ones (`check fast`). Never required, and nothing here reruns itself or opens an
-# issue: a red run means main has an order of events that breaks a rule, or the search no longer fits its time.
+# issue. A red run means main has an order of events that breaks a rule, or the search no longer fits its time: the next
+# day's "Weekly CI report" (metrics.yml) opens with it, and with a search that has stopped running.
 on:
   schedule:
     - cron: '17 3 * * 0'

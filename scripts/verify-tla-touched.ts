@@ -10,11 +10,13 @@ import { repo, stripComments } from "./source-scan.ts";
 /** A change of one of these may change what any model does. A folder ends in a slash. */
 const SHARED = [
   "scripts/verify-tla.ts", "scripts/verify-tla-touched.ts", "scripts/verify-tla-ts-worker.mjs", "scripts/source-scan.ts", "scripts/check.ts",
-  "package.json", "tsconfig.json", ".claude/tla-tools/", ".github/actions/setup-ci/", ".github/workflows/ci.yml",
+  ".claude/tla-tools/", "patches/", ".github/actions/setup-ci/", ".github/workflows/ci.yml",
 ] as const;
+/** In any folder: what decides which tools and modules an install brings, and how an import resolves. */
+const RESOLUTION = /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\b.*\.json)$/;
 
 const isShared = (file: string, models: ReadonlySet<string>): boolean =>
-  SHARED.some((shared) => (shared.endsWith("/") ? file.startsWith(shared) : file === shared)) || (file.startsWith("formal/") && !models.has(file));
+  SHARED.some((shared) => (shared.endsWith("/") ? file.startsWith(shared) : file === shared)) || RESOLUTION.test(posix.basename(file)) || (file.startsWith("formal/") && !models.has(file));
 
 const transpilers = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
 
@@ -62,5 +64,6 @@ export function touchedModels<Model extends { readonly name: string; readonly fi
     const reads = modelReads(file, root);
     return reads === null || changed.some((path) => reads.has(path));
   });
-  return { models: touched, why: `${touched.length} of ${models.length} models read a changed file${touched.length ? `: ${touched.map(({ name }) => name).join(", ")}` : ""}` };
+  if (touched.length === 0) return { models: touched, why: `no model reads a changed file, so none of the ${models.length} ran` };
+  return { models: touched, why: `${touched.length} of ${models.length} models read a changed file: ${touched.map(({ name }) => name).join(", ")}` };
 }

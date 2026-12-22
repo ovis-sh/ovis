@@ -48,9 +48,16 @@ describe("the models a pull request needs", () => {
   it("runs every model where what changed is not known, or may change them all", () => withTempDir("tla-touched-", (root) => {
     write(root, TREE);
     for (const changed of [null, []]) expect(touchedModels(MODELS, changed, root).models).toEqual(MODELS);
-    for (const shared of ["formal/mutants.json", "formal/bounds.ts", "formal/three.tla.ts", "scripts/verify-tla.ts", "scripts/verify-tla-ts-worker.mjs", ".claude/tla-tools/bun.lock"]) {
+    for (const shared of ["formal/mutants.json", "formal/bounds.ts", "formal/three.tla.ts", "scripts/verify-tla.ts", "scripts/verify-tla-ts-worker.mjs", ".claude/tla-tools/bun.lock",
+      "bun.lock", "bunfig.toml", "package.json", "apps/web/package.json", "patches/one@1.0.0.patch", "tsconfig.json", "packages/mux/tsconfig.bun.json"]) {
       expect(touchedModels(MODELS, ["README.md", shared], root)).toEqual({ models: MODELS, why: `${shared} changed, so every model runs` });
     }
+    expect(touchedModels(MODELS, ["bun.lock"], root).models).toEqual(MODELS);
+  }));
+
+  it("says that no model ran where none reads a changed file", () => withTempDir("tla-touched-", (root) => {
+    write(root, TREE);
+    expect(touchedModels(MODELS, ["README.md"], root)).toEqual({ models: [], why: "no model reads a changed file, so none of the 2 ran" });
   }));
 
   it("always runs a model whose imports lead out of its sight", () => withTempDir("tla-touched-", (root) => {
