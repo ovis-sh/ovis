@@ -13,8 +13,8 @@ export interface SidebarActivity {
   seqs: (machineId: string) => ReadonlyMap<string, number>;
   status: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "agent_status" | "background_wait" | "finish_id" | "turn_failed">) => AgentStatus | undefined;
   /**
-   * The hub's change time the Activity order of several PCs' agents goes by (lib/agentRoster.ts), a held row's where
-   * its work began; absent, the pane's own.
+   * The time the Activity order of several PCs' agents goes by (lib/agentRoster.ts): `changeTime`, a held row's where
+   * its work began; absent, the pane's own `changed_at`.
    */
   changedAt?: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "changed_at">) => number | undefined;
 }
@@ -37,7 +37,7 @@ export const useSidebarActivity = (): SidebarActivity => useContext(SidebarActiv
 export const WORKING_HOLD_MS = 15_000;
 
 /**
- * A pane's run of work as the list draws it: the status seen last, the counter and the hub's change time it sorts by,
+ * A pane's run of work as the list draws it: the status seen last, the counter and the change time it sorts by,
  * the end of its pause's hold, and whether it came back to work within one.
  */
 interface WorkRun { raw: AgentStatus | undefined; seq: number | undefined; at: number | undefined; until?: number; resumed?: true }

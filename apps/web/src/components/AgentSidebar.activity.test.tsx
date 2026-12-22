@@ -1,11 +1,12 @@
 // The Activity order as drawn, beside the time each row shows: the real activity hook, stamps and list.
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
+import { act } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import machinesFixture from "../../site/demo/fixtures/machines.json";
 import { SettingsProvider } from "../lib/settings.ts";
-import { SidebarActivityProvider, useSidebarActivityState } from "../lib/sidebarActivity.tsx";
+import { SidebarActivityProvider, useSidebarActivityState, WORKING_HOLD_MS } from "../lib/sidebarActivity.tsx";
 import { useAgentStateStamping } from "../lib/useAgentStateSince.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 
@@ -75,4 +76,59 @@ describe("Activity order and the time each row shows", () => {
     await show(pc({ uncounted: { changed_at: T, ...core("idle", 0) }, counted: { seq: 5, changed_at: T - MIN } }));
     expect(drawn().map((row) => row.split(" ")[0])).toEqual(["counted", "uncounted"]);
   });
+
+  it("orders by the same times after a page reload and after a restart of Ovis", async () => {
+    const other = { changed_at: T - MIN, ...core("idle", 1) };
+    const opened = { agent_status: "done", changed_at: T - 22 * MIN, ...core("idle", 22) };
+    await show(pc({ opened, fresh: other }));
+    await page.render(null);
+    await show(pc({ opened: { ...opened, changed_at: T - 30_000, agent_status: "idle" }, fresh: other }));
+    expect(drawn()).toEqual(["fresh 1m", "opened 22m"]);
+    // the new Ovis counts its finishes anew and dates what it finds changed by its own start; the core went on alone
+    const after = pc({ opened: { ...opened, agent_status: "idle", changed_at: T }, fresh: { ...other, changed_at: T } });
+    after.snapshot!.finish_epoch = "after";
+    await show(after);
+    expect(drawn()).toEqual(["fresh 1m", "opened 22m"]);
+  });
+
+  for (const several of [false, true]) {
+    it(`keeps the place of an agent that flips between work and rest within a second, ${several ? "among several PCs" : "on one PC"}`, async () => {
+      const at = (state: string, ms: number) => ({ agent_status: state, changed_at: ms, core_status_time: { state, status_ms: ms } });
+      const steady = { steady: at("working", T - 5 * MIN) };
+      const look = (row: Row) => show(...(several ? [pc({ flips: row }), pc(steady, "remote")] : [pc({ flips: row, ...steady })]));
+      const order = () => drawn().map((row) => row.split(" ")[0]);
+      await look(at("working", T - 10 * MIN));
+      expect(order()).toEqual(["steady", "flips"]);
+      for (let ms = 200; ms <= 1_000; ms += 200) {
+        jest.setSystemTime(new Date(T + ms));
+        await look(at(ms % 400 === 0 ? "working" : "idle", T + ms));
+        expect(order()).toEqual(["steady", "flips"]);
+      }
+      // it stays at rest: the row moves once, when it is drawn at rest
+      await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS); });
+      expect(order()).toEqual(["flips", "steady"]);
+    });
+  }
+
+  for (const minutes of [-90, 90]) {
+    it(`orders one PC's agents alike when its clock is ${Math.abs(minutes)} minutes ${minutes < 0 ? "behind" : "ahead"}`, async () => {
+      // the server dates by its own clock, the PC's core by the PC's
+      const row = (ago: number, seen = ago) => ({ changed_at: T - seen * MIN, ...core("idle", ago - minutes) });
+      const order = () => drawn().map((entry) => entry.split(" ")[0]);
+      await show(pc({ old: row(22), fresh: row(1), middle: row(10) }, "remote"));
+      expect(order()).toEqual(["fresh", "middle", "old"]);
+      await show(pc({ old: row(22, 0), fresh: row(1), middle: row(10) }, "remote"));
+      jest.setSystemTime(new Date(T + 5 * MIN));
+      expect(order()).toEqual(["fresh", "middle", "old"]);
+    });
+  }
+
+  for (const [sort, rows] of [["wait", ["old 22m", "middle 10m", "fresh 1m"]], ["recent", ["fresh 1m", "middle 10m", "old 22m"]]] as const) {
+    it(`orders each state by the same times when Within a state is ${sort}`, async () => {
+      page.window.localStorage.setItem("ovis:agent-groups", "true");
+      page.window.localStorage.setItem("ovis:agent-group-sort", JSON.stringify(sort));
+      await show(pc(Object.fromEntries([["middle", 10], ["old", 22], ["fresh", 1]].map(([id, ago]) => [id, { agent_status: "working", changed_at: T, ...core("working", Number(ago)) }]))));
+      expect(drawn()).toEqual([...rows]);
+    });
+  }
 });

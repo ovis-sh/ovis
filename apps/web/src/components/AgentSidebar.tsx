@@ -550,7 +550,7 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
   const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
   const autoLabels = settings.autoTabNames ? firstLines : EMPTY_TAB_LABELS;
   const activity = useSidebarActivity();
-  // Settings → Agents order: herdr's order, or Activity across PCs using the hub's change times;
+  // Settings → Agents order: herdr's order, or Activity, across PCs by when each state began;
   // the pinned rows stand first, in the order they were pinned (lib/agentRoster.ts)
   // Settings → Agents order's By state, or the list alone (the switch's Agents)
   const stateGroups = settings.agentGroups || alone;
