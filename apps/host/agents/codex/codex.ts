@@ -1,7 +1,7 @@
 /** Native Codex rollouts contain both display events and model context. */
 import { remember } from "../../platform/remember.ts";
 import { Database } from "bun:sqlite";
-import { closeSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import nodePath, { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { processStartedAt, processStartLowerBound, processStartUpperBound } from "../../platform/process-start.ts";
@@ -9,7 +9,7 @@ import { ConversationReadPending, type FileIdentity, openBound, readBound } from
 import { paneRead, sessionSnapshot, type ProcessInfo } from "../../herdr/client.ts";
 import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
-import { windowsHeldFile } from "../../platform/windows-held-file.ts";
+import { heldSignature, storeSignature, windowsHeldAmong, windowsHeldFile, windowsStillHeld } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
@@ -19,7 +19,7 @@ import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, disp
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
 import { CodexStoreChanged, defaultCodexHome, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
-import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
+import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout, windowsAppServers } from "./codex-processes.ts";
 import { resumedThread } from "./codex-resume-argv.ts";
 export { defaultCodexHome, resumedThread };
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
@@ -1083,7 +1083,122 @@ export type CodexTranscript = { path: string; how: "served" | "held" | "inferred
  */
 export async function codexTranscriptPath(paneId: string, cwd: string, home = defaultCodexHome(), panes?: HerdrPane[], homeUnplaced = false, homeFromEarlierRead = false,
   proofs?: Map<string, string>): Promise<CodexTranscript | null> {
-  return retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs));
+  // one read per pane at a time: the polls and ticks that ask while one runs wait for it, and share its answer and proofs
+  const key = [paneId, cwd, home, homeUnplaced, homeFromEarlierRead].join("\0");
+  let flight = readsInFlight.get(key);
+  if (flight === undefined) {
+    const mine = new Map<string, string>();
+    const started = retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, mine))
+      .then((found) => ({ found, proofs: mine }));
+    flight = started;
+    readsInFlight.set(key, started);
+    void started.then(() => readsInFlight.delete(key), () => readsInFlight.delete(key));
+  }
+  const { found, proofs: given } = await flight;
+  if (proofs !== undefined) for (const [path, identity] of given) proofs.set(path, identity);
+  return found;
+}
+
+const readsInFlight = new Map<string, Promise<{ found: CodexTranscript | null; proofs: Map<string, string> }>>();
+
+/**
+ * A Windows pane's rollout as the Restart Manager proved it held, kept so a repeat read need not search again: it stands while
+ * the pane's processes are the same, the file is the same, no rollout has been created under the store since, and (every
+ * few seconds) one query of the one file still names the same holders.
+ */
+const WARM_HELD_MS = 5000;
+
+type ThreadMeta = { id: string | null; parent: string | null; spawned: boolean };
+const threadMetas = new Map<string, ThreadMeta>();
+/**
+ * What a rollout's first record says of its thread: its id, the thread that spawned it and whether it is a thread a Codex
+ * spawned for its own work (a sub-agent: `thread_source` "subagent"). Null while that record is not written in full (or is over
+ * 256 KB): it is asked again, never taken as "not spawned".
+ */
+function threadMeta(path: string): ThreadMeta | null {
+  const known = threadMetas.get(path);
+  if (known !== undefined) return known;
+  let meta: ThreadMeta;
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const chunk = Buffer.alloc(256 * 1024);
+      const text = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, 0)).toString("utf8");
+      const end = text.indexOf("\n");
+      if (end <= 0) return null;
+      const payload = (JSON.parse(text.slice(0, end)) as { payload?: { id?: unknown; parent_thread_id?: unknown; thread_source?: unknown; source?: unknown } }).payload;
+      meta = {
+        id: typeof payload?.id === "string" ? payload.id : null,
+        parent: typeof payload?.parent_thread_id === "string" ? payload.parent_thread_id : null,
+        spawned: payload?.thread_source === "subagent" || (typeof payload?.source === "object" && payload.source !== null && "subagent" in payload.source),
+      };
+    } finally { closeSync(fd); }
+  } catch { return null; }
+  threadMetas.set(path, meta);
+  if (threadMetas.size > 2048) threadMetas.delete(threadMetas.keys().next().value!);
+  return meta;
+}
+
+/** Whether a rollout is a thread a Codex spawned for its own work, which that Codex holds open beside the conversation its terminal shows. */
+export function spawnedThread(path: string): boolean {
+  return threadMeta(path)?.spawned === true;
+}
+
+/**
+ * Whether every one of `spawned` descends from the thread of `main` by the threads that spawned them (each named by the next's
+ * first record): then they are that conversation's own helpers, and holding them says nothing against `main` being what the
+ * terminal shows. Accepted edge: a terminal that moved to one of them (/agent) shows that thread's history, not the parent's.
+ */
+export function spawnedFrom(main: string, spawned: readonly string[]): boolean {
+  const root = threadMeta(main)?.id;
+  if (root === null || root === undefined) return false;
+  const parents = new Map<string, string | null>();
+  for (const path of spawned) {
+    const meta = threadMeta(path);
+    if (meta?.id == null) return false;
+    parents.set(meta.id, meta.parent);
+  }
+  return [...parents.keys()].every((id) => {
+    let at: string | null | undefined = id;
+    for (let hops = 0; at != null && hops <= parents.size; hops++) {
+      if (at === root) return true;
+      at = parents.get(at);
+    }
+    return false;
+  });
+}
+/**
+ * A Windows pane the Restart Manager's search found nothing held for, or only conversations a shared app server holds: kept for
+ * `UNPROVED_MS` so each tick does not search again. It stands while the pane's processes are the same and nothing was created in
+ * the store; `among` is what the server held then (null: nothing).
+ */
+const UNPROVED_MS = 30_000;
+const unprovedHeld = new Map<string, { processes: string; home: string; sig: string; at: number; among: string[] | null; serverPids: number[]; serverStarts: Map<number, number> }>();
+const WARM_HELD_PROOF_MS = 60_000;
+const warmHeld = new Map<string, { family: boolean; spawned: readonly string[]; proved: number; processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
+
+/**
+ * Which of `among` the pane shows, by its screen: the conversations a server holds are all the screen may show, each
+ * one is weighed whole, and the answer stands only while `recheck` still names the same ones (a resume in between may show another).
+ */
+async function inferredAmong(paneId: string, among: readonly string[], home: string, recheck: () => Promise<readonly string[] | null>): Promise<CodexTranscript | null> {
+  // which of its own conversations the TUI shows is the server's to say, and it does not: the screen tells it among
+  // those only, never among the folder's
+  // each one the server holds is weighed whole, and none may run a turn now: an answer another of them gave too, or
+  // streams and has not written yet, or wrote before a cut, proves nothing (a fork, a resumed copy)
+  if (among.length === 0 || !among.every(readWhole)) return null;
+  const shown = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }).catch(() => null);
+  const candidates = among.flatMap((path) => {
+    try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
+  });
+  if (shown === null || candidates.length !== among.length) return null;
+  // answers too short for the long match: the newest of them shown, each under its own prompt
+  // these threads are all the screen may show, so only they are weighed for a reply that quotes the tip
+  const matched = await orWithoutTip(shown.text, (text) => matchCodexTranscript(text, candidates, new Set(among))
+    ?? matchShortCodexAnswers(text, candidates.map((candidate) => ({ ...candidate, cut: false }))), (text) => tipStripped(text, candidates));
+  if (matched === null) return null;
+  const again = await recheck();
+  return again !== null && again.length === among.length && again.every((path, at) => path === among[at]) ? { path: matched, how: "inferred" } : null;
 }
 
 /** tipStrippedFor with the threads Codex has loaded here. */
@@ -1095,6 +1210,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   if (panes !== undefined) {
     const open = new Set(panes.map((pane) => pane.pane_id));
     for (const pane of [...boundRollouts.keys()]) if (!open.has(pane)) boundRollouts.delete(pane);
+    for (const pane of [...warmHeld.keys()]) if (!open.has(pane)) warmHeld.delete(pane);
+    for (const pane of [...unprovedHeld.keys()]) if (!open.has(pane)) unprovedHeld.delete(pane);
     for (const key of [...lookupAnswers.keys()]) if (!open.has(key.slice(key.indexOf("\0") + 1))) lookupAnswers.delete(key);
   }
   // before the processes are read: a holder the Restart Manager says started after it is a reused pid, no Codex of the pane
@@ -1112,12 +1229,62 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   if (process.platform === "win32" && !attached) {
     const starts = new Map<number, number>();
     for (const { pid, started } of codexProcesses) if (started !== undefined) starts.set(pid, started);
-    const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
+    const layout = { sessions: join(home, "sessions"), depth: 4 };
+    const warm = warmHeld.get(paneId);
+    if (warm !== undefined) {
+      // a hit does not renew `at`: only a recheck that ran and passed does, so the polls of a chat cannot keep it from running
+      const fresh = Date.now() - warm.at < WARM_HELD_MS;
+      const still = warm.processes === processes && warm.home === home && warm.sig !== "" && heldSignature(warm.name, layout.sessions) === warm.sig
+        && Date.now() - warm.proved < WARM_HELD_PROOF_MS
+        && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts, spawnedThread, warm.spawned));
+      if (still && (await codexProcessesOf(paneId)).key === processes) {
+        if (!fresh) warm.at = Date.now();
+        // beside threads that are not its own helpers the screen must show this one
+        if (warm.spawned.length > 0 && !warm.family) return inferredAmong(paneId, [warm.path], home, async () => [warm.path]);
+        proofs?.set(warm.path, warm.id);
+        return { path: warm.path, how: "held" };
+      }
+      warmHeld.delete(paneId);
+    }
+    const storeSig = storeSignature(layout.sessions);
+    const idle = unprovedHeld.get(paneId);
+    const sameStore = idle !== undefined && storeSig !== "" && idle.processes === processes && idle.home === home && idle.sig === storeSig;
+    const known = sameStore && Date.now() - idle.at < UNPROVED_MS ? idle : undefined;
+    const held = known !== undefined ? null : await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts, spawnedThread);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
+      unprovedHeld.delete(paneId);
+      warmHeld.delete(paneId);
+      warmHeld.set(paneId, { family: held.spawned === undefined || spawnedFrom(held.name, held.spawned), spawned: held.spawned ?? [], proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
+      if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
+      if (held.spawned !== undefined && !spawnedFrom(held.name, held.spawned)) return inferredAmong(paneId, [path], home, async () => [path]);
       proofs?.set(path, held.id);
       return { path, how: "held" };
+    }
+    // Codex 0.179 runs conversations in a managed app server child of the TUI, which holds their rollouts. It may serve
+    // other clients too (a closed pane's thread, an exec, a --remote TUI), so what it holds proves nothing alone: the
+    // screen picks among them, as it does among the conversations a server tells.
+    let among: string[] | null = known !== undefined ? known.among : null;
+    let serverPids: number[] = known?.serverPids ?? [];
+    let serverStarts = known?.serverStarts ?? new Map<number, number>();
+    if (known === undefined) {
+      const servers = await windowsAppServers(codexProcesses).catch(() => []);
+      serverStarts = new Map(servers.map(({ pid, started }) => [pid, started] as const));
+      serverPids = servers.map(({ pid }) => pid);
+      if (servers.length > 0) among = await windowsHeldAmong(layout, serverPids, askedAt, undefined, serverStarts);
+      if (storeSig !== "") {
+        unprovedHeld.delete(paneId);
+        unprovedHeld.set(paneId, { processes, home, sig: storeSig, at: Date.now(), among: among !== null && among.length > 0 ? among : null, serverPids, serverStarts });
+        if (unprovedHeld.size > 64) unprovedHeld.delete(unprovedHeld.keys().next().value!);
+      }
+    }
+    if (among !== null && among.length > 0) {
+      // the cached names only say what to weigh: that the server still holds exactly these is asked live, after the screen match
+      const names = among;
+      return (await codexProcessesOf(paneId)).key === processes
+        ? inferredAmong(paneId, names, home, () => windowsHeldAmong(layout, serverPids, Date.now(), undefined, serverStarts))
+        : null;
     }
   }
   const told = !attached && open.size === 0 ? await servedRollouts(paneId, codexProcesses, home) : null;
@@ -1126,24 +1293,11 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       proofs?.set(told.only.path, told.only.identity);
       return { path: told.only.path, how: "served" };
     }
-    // which of its own conversations the TUI shows is the server's to say, and it does not: the screen tells it among
-    // those only, never among the folder's
-    // each one the server holds is weighed whole, and none may run a turn now: an answer another of them gave too, or
-    // streams and has not written yet, or wrote before a cut, proves nothing (a fork, a resumed copy)
-    if (told.among.length === 0 || "running" in told || !told.among.every(readWhole)) return null;
-    const shown = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }).catch(() => null);
-    const candidates = told.among.flatMap((path) => {
-      try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
+    if ("running" in told) return null;
+    return inferredAmong(paneId, told.among, home, async () => {
+      const again = await servedRollouts(paneId, codexProcesses, home);
+      return again !== null && "among" in again && !("running" in again) ? again.among : null;
     });
-    if (shown === null || candidates.length !== told.among.length) return null;
-    // answers too short for the long match: the newest of them shown, each under its own prompt
-    // these threads are all the screen may show, so only they are weighed for a reply that quotes the tip
-    const matched = await orWithoutTip(shown.text, (text) => matchCodexTranscript(text, candidates, new Set(told.among))
-      ?? matchShortCodexAnswers(text, candidates.map((candidate) => ({ ...candidate, cut: false }))), (text) => tipStripped(text, candidates));
-    // the screen read is held to what the server held around it: a resume in between may show another
-    const again = matched === null ? null : await servedRollouts(paneId, codexProcesses, home);
-    return matched !== null && again !== null && "among" in again && !("running" in again) && again.among.length === told.among.length
-      && again.among.every((path, at) => path === told.among[at]) ? { path: matched, how: "inferred" } : null;
   }
   // an unlabelled pane on an app server elsewhere (--remote) shows that server's conversation: nothing this store
   // holds is proof of it, by the id its command line resumed or by an answer both happen to hold
