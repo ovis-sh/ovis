@@ -58,6 +58,7 @@ export type TlaTsModelName =
   | "typing-lease"
   | "pending-turn-gate"
   | "claude-redraw"
+  | "keyed-paste"
   | "check-slots"
   | "delegations"
   | "ws-submit-probe"
@@ -114,6 +115,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "claude-redraw",
     file: "formal/claude-redraw.tla.ts",
     target: "apps/host/core/claude-redraw.ts",
+  },
+  "keyed-paste": {
+    name: "keyed-paste",
+    file: "formal/keyed-paste.tla.ts",
+    target: "apps/host/core/keyed-paste.ts",
   },
   "pane-wait-list": {
     name: "pane-wait-list",

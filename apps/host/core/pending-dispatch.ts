@@ -13,6 +13,7 @@ import { closeMention, type HarnessTask } from "../agents/common/command-driver.
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
 import { claudeInputReady, claudePasteDrawn, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { ClaudeRedraw } from "./claude-redraw.ts";
+import { KeyedPaste, takesKeys } from "./keyed-paste.ts";
 import { PasteWatch } from "./paste-watch.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
@@ -25,7 +26,7 @@ import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prep
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { agentPickerWaits } from "../dialogs/registry.ts";
 import type { PendingInputs, PendingIdentity } from "../panes/pending-input.ts";
-import { copilotAfterPaste, nativeQueueInput, queueBoxEmpty, queueBoxHolds } from "./native-queue.ts";
+import { copilotAfterPaste, nativeQueueInput, queueBoxEmpty, queueBoxHolds, queueBoxShows } from "./native-queue.ts";
 import { piFollowUpKey } from "../agents/pi/pi-keys.ts";
 import { isQueueAgent, NATIVE_QUEUE_KEYS } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
@@ -411,6 +412,19 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         if (firstAgy) identity.agyPasted = closeMention(sent);
       }
       const typedBefore = inputLedger.inputMark(paneId);
+      const unsent = (): never => {
+        stranded = true;
+        throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
+      };
+      const keyed = takesKeys(agent) ? new KeyedPaste(async () => {
+        const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: QUEUE_BOX_MS }).then((read) => read.text, () => null);
+        return screen === null ? "unread" : queueBoxShows(agent, screen, closeMention(sent));
+      }, () => allowed() && inputLedger.inputMark(paneId) === typedBefore) : undefined;
+      if (keyed && !await keyed.shown(closeMention(sent).length)) {
+        authorizePending(owner, paneId, lease);
+        requireSelection();
+        unsent();
+      }
       // fixed wait: the TUI takes the paste before its Enter, which arriving with it could read as a newline
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
       const enterRefused = (error: unknown): never => {
@@ -487,10 +501,11 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const keys = queueKey ? (agent === "pi" ? [piFollowUpKey(lease.windows === true, { agentDir: identity.piSession?.agentDir })] : [...NATIVE_QUEUE_KEYS[agent]]) : [steeringClaude ? "ctrl+enter" : "Enter"];
       // Another client can type into the box, or a card come up over it, until this key goes; on herdr-core its attach
       // takes time as well. The last look before the key is for our paste alone in the box, of Pi, omp, OpenCode and
-      // Copilot. A box that was not read as empty before the paste (a style queueBoxes does not know) has no such look, and
-      // Codex, Gemini, Hermes, Agy and Grok have none: what is typed there goes with our message, as it always did.
-      // Nor is it seen in the moment between this look and the write, and while hc holds a key sent by name.
-      const readsBox = queueKey && queueBoxEmpty(agent, context.screen);
+      // Copilot, and of Codex on Windows, whose box has shown it by now. A box that was not read as empty before the paste (a
+      // style queueBoxes does not know) has no such look, and Codex elsewhere, Gemini, Hermes, Agy and Grok have none: what
+      // is typed there goes with our message, as it always did. Nor is it seen in the moment between this look and the
+      // write, and while hc holds a key sent by name.
+      const readsBox = keyed !== undefined || (queueKey && agent !== "codex" && queueBoxEmpty(agent, context.screen));
       let boxMark: number | undefined;
       let boxChanged = false;
       let boxLeft = QUEUE_BOX_MS;
@@ -525,6 +540,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         } }))
         .catch((error: unknown) => {
           if (refused) refuseResumed();
+          if (boxChanged && keyed) unsent();
           if (boxChanged) enterRefused(new HerdrError("pending_wait", "The agent's input changed before its queue key; check it in the terminal"));
           if (refusedPi) enterRefused(refusedPi);
           if (omoChanged || identity.piConflict) enterRefused(targetChanged("omo-or-pi-conflict"));
@@ -532,6 +548,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           if (targetRefusal) enterRefused(targetRefusal);
           throw error;
         });
+      const after = await keyed?.left();
+      if (after === "ours" || after === "more") unsent();
+      if (after === "unread") throw new HerdrError("submit_changed", "Pending-message delivery could not be confirmed. Check the terminal before sending again.");
       // the screen after its Enter says whether Grok queued the message, also from a Grok read at rest: another client
       // can start a turn before the Enter, and in minimal mode herdr does not tell a running turn. Compared with the
       // queue as read right before that Enter, with this delivery's paste in the prompt

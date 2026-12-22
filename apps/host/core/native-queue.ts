@@ -118,10 +118,17 @@ const OMP_EMPTY_HINT = /^\s*⇧⇥ to change thinking effort$/u;
 /** omp, OpenCode and Copilot show the end of a tall box with no sign of the rows above it; a lower box shows all its text. */
 const TALL_BOX_ROWS = 4;
 
+/** Codex's prompt mark (`»` at Ultra effort, `!` for a shell command), and its sign for rows out of sight above the box. */
+const CODEX_BOX_TOP = /^[›»!](?: |$)/u;
+const CODEX_BOX_CUT = /\s*↑$/u;
+/** What Codex draws in an empty box, without its blanks. */
+const CODEX_HINTS: ReadonlySet<string> = new Set(["AskCodextodoanything", "Askafollow-upquestion"]);
+
 /**
  * The box of each agent that queues with a key of its own, in the style it draws by default (recorded: Pi 1.4.0, omp
- * 18.14.0, OpenCode 2.2.2; Copilot 1.0.127). None: another style, or something drawn over the box or under it. Several:
- * a row of the text can look like the box's own edge, so every such row counts as one.
+ * 18.14.0, OpenCode 2.2.2; Copilot 1.0.127; Codex 0.179.0, read on Windows alone: keyed-paste.ts). None: another style,
+ * or something drawn over the box or under it. Several: a row of the text can look like the box's own edge, so every such
+ * row counts as one.
  */
 const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
   pi: (rows) => {
@@ -148,6 +155,17 @@ const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
     return rows.slice(0, lower).flatMap((line, top) => rule.test(line) && rows[top + 1]!.trimStart().startsWith("❯")
       ? [{ rows: [rows[top + 1]!.trimStart().slice(1), ...rows.slice(top + 2, lower)], cut: lower - top > TALL_BOX_ROWS }] : []);
   },
+  codex: (rows) => {
+    const top = findLastIndex(rows, line => CODEX_BOX_TOP.test(line));
+    if (top < 0) return [];
+    const text = [rows[top]!.replace(/^[›»]/u, ""), ...rows.slice(top + 1)];
+    // under the box is a blank row or a rule, then the status line; a low pane, or one without that line, has neither
+    const under = findLastIndex(text, (line, i) => i > 0 && (line === "" || rule.test(line)));
+    const boxes = under < 0 ? [text] : [text.slice(0, under), text];
+    if (CODEX_HINTS.has(inkOf(boxes[0]!.join("")))) return [{ rows: [], cut: false }];
+    return boxes.flatMap((box) => CODEX_BOX_CUT.test(box[0]!)
+      ? [{ rows: box, cut: false }, { rows: [box[0]!.replace(CODEX_BOX_CUT, ""), ...box.slice(1)], cut: true }] : [{ rows: box, cut: false }]);
+  },
 };
 
 const queueBoxes = (agent: string | null, screen: string): DrawnBox[] =>
@@ -157,12 +175,14 @@ const rowCount = (text: string): number => text.split("\n").length;
 const lineFeeds = (text: string): string => text.replace(/\r\n?/gu, "\n");
 /** What an agent keeps of a pasted text; `tab` is what a tab becomes. */
 const typedPart = (text: string, tab: string): string => lineFeeds(text).replace(/\t/gu, tab).replace(/[^\n\P{Cc}\x7f-\x9f]/gu, "");
+const PICTURE_PATH = /^\S[^\n]*\.(?:png|jpe?g|gif|webp|bmp|tiff?|ico|avif|heic|heif)["']?$/iu;
 /**
  * The sign each agent draws for a paste too long to show, were the paste `sent`. The number in the sign has to be the
- * agent's own count of our text: another client's paste of another length is not ours. omp alone has a sign without a count,
- * its icon and `#1` (18.14.0 draws that one; the other is in its text): a paste put in the place of ours is not seen there,
- * nor is one of our own length in the others. Read from the code of Pi 1.4.0, omp 18.14.0, OpenCode 2.2.2 and Copilot
- * 1.0.109, and checked against what they draw.
+ * agent's own count of our text: another client's paste of another length is not ours. omp has a sign without a count,
+ * its icon and `#1` (18.14.0 draws that one; the other is in its text), and so has Codex for a message that is the path of
+ * a picture alone: a paste put in the place of ours is not seen there, nor is one of our own length in the others. Read
+ * from the code of Pi 1.4.0, omp 18.14.0, OpenCode 2.2.2, Copilot 1.0.109 and Codex 0.179.0, and checked against what
+ * they draw.
  */
 const PASTE_SIGNS: Readonly<Record<string, (sent: string) => RegExp>> = {
   pi: (sent) => {
@@ -178,6 +198,11 @@ const PASTE_SIGNS: Readonly<Record<string, (sent: string) => RegExp>> = {
     const kept = typedPart(sent.replace(/[\u0085\u2028\u2029]/gu, "\n"), "    ").replace(/[\x7f-\x9f]/gu, "");
     // over 20 KB it goes to a file, and the sign has its size
     return new RegExp(`^\\[(?:Paste #\\d+ - ${rowCount(kept.replace(/\n$/u, ""))} lines|Saved pasted content to workspace \\(${(Buffer.byteLength(kept) / 1024).toFixed(1).replace(".", "\\.")} KB\\) id=\\d+)\\]$`, "u");
+  },
+  codex: (sent) => {
+    const characters = Array.from(lineFeeds(sent)).length;
+    if (characters > 1000) return new RegExp(`^\\[Pasted Content ${characters} chars\\]$`, "u");
+    return PICTURE_PATH.test(sent.trim()) ? /^\[Image #\d+\]$/u : /(?!)/u;
   },
 };
 /** A sign's rows as one line, without what only changes how a character looks. */
@@ -198,4 +223,15 @@ export function queueBoxHolds(agent: string | null, screen: string, sent: string
     const shown = inkOf(rows.join(""));
     return shown === ours || PASTE_SIGNS[agent!]!(sent).test(signOf(rows)) || (cut && shown !== "" && ours.endsWith(shown));
   });
+}
+
+/** What a box that held our paste alone shows now: that, our paste with something typed after it, or neither. */
+export function queueBoxShows(agent: string | null, screen: string, sent: string): "ours" | "more" | "other" {
+  if (queueBoxHolds(agent, screen, sent)) return "ours";
+  const ours = inkOf(sent);
+  return queueBoxes(agent, screen).some(({ rows, cut }) => {
+    const sign = signOf(rows), first = inkOf(rows[0] ?? "");
+    return inkOf(rows.join("")).startsWith(ours) || PASTE_SIGNS[agent!]!(sent).test(sign.slice(0, sign.indexOf("]") + 1))
+      || (cut && first !== "" && ours.includes(first));
+  }) ? "more" : "other";
 }
