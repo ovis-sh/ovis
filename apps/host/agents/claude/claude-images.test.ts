@@ -827,6 +827,39 @@ describe("finding a picture's record", () => {
     expect(appends).toBeGreaterThan(4);
   });
 
+  it("keeps the picture index when a page read goes on over the appended bytes at any place in a lookup", async () => {
+    let text = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
+    for (let at = 0; at < 3; at += 1) text += line({ type: "progress", uuid: id(100 + at), data: "x".repeat(1024 * 1024) });
+    /** a lookup with an append and a page read put at its `place`-th read or look at the file; how many places it had */
+    const paged = async (place: number, warm: boolean): Promise<number> => {
+      const path = transcript(text);
+      transcriptPage("claude-transcript", path);
+      if (warm) { exact(await transcriptImageAsync(path, `${id(1)}:0`)); appendFileSync(path, line({ type: "progress", data: "working" })); }
+      let places = 0;
+      let paging = false;
+      const step = () => {
+        if (paging || places++ !== place) return;
+        paging = true;
+        appendFileSync(path, line({ type: "progress", uuid: id(200), data: "working" }));
+        transcriptPage("claude-transcript", path);
+        paging = false;
+      };
+      const [read, stat] = [fs.readSync, fs.fstatSync];
+      const watches = [
+        spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => { const value = read(...args); step(); return value; }) as typeof fs.readSync),
+        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const value = stat(...args); step(); return value; }) as typeof fs.fstatSync),
+      ];
+      try { exact(await transcriptImageAsync(path, `${id(1)}:0`)); } finally { for (const watch of watches) watch.mockRestore(); }
+      expect({ place, warm, blind: clearScans.get(path)!.pictures!.blind }).toEqual({ place, warm, blind: null });
+      return places;
+    };
+    for (const warm of [false, true]) {
+      const places = await paged(-1, warm);
+      expect(places).toBeGreaterThan(5);
+      for (let place = 0; place < places; place += 1) await paged(place, warm);
+    }
+  }, 30_000);
+
   it("serves a picture whose record Claude was still writing as the lookup began", async () => {
     const record = line({ type: "user", uuid: id(2), parentUuid: id(1), message: { content: [picture] } });
     const path = transcript(line({ type: "user", uuid: id(1), parentUuid: null, message: { content: "look" } }) + record.slice(0, 200));

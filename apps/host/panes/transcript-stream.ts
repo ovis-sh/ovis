@@ -51,6 +51,8 @@ export interface TranscriptStream {
   unkept?: { scan: BoundaryScan; previous: BoundaryScan | undefined; previousScanned: number | undefined };
   seen?: { from: number; digest: bigint };
   pictures?: PictureIndex | undefined;
+  /** What `pictures` was built from as this read left it: a page read goes on from the kept index in place, also while a lookup is under way. */
+  pictureBytes?: PictureBytes | undefined;
   version?: { key: string; mtimeMs: number; ctimeMs: number; began: number; wall: number } | undefined;
 }
 
@@ -788,6 +790,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   }
   scan.tail = yield* bytesBeforeSteps(stream, scan.scanned);
   stream.pictures = scan.pictures;
+  stream.pictureBytes = scan.pictures && { ...scan.pictures.bytes };
   const kept = () => clearScans.get(path) === previous && previous?.scanned === previousScanned;
   if (!apart || (from === undefined && kept() && (stream.current === undefined || ((yield* stream.current()) && kept())))) {
     remember(clearScans, path, scan, 32);

@@ -509,11 +509,13 @@ function* vouchedPictureSteps(stream: TranscriptStream, apart: boolean): Steps<v
   if (index === undefined || (index.blind !== null && index.blind <= index.bytes.from)) return;
   if (version === undefined) return forgetPictures(index);
   if (vouchedFor(index, version)) return;
+  // not the index's own: a page read may have taken it past the end of this stream, or do so during the check
+  const bytes = stream.pictureBytes ?? index.bytes;
   let check = pictureChecks.get(version.key);
-  if (check === undefined || !sameBytes(check.bytes, index.bytes) || check.began < version.began || (check.stands === undefined && !apart)) {
-    check = { bytes: { ...index.bytes }, began: performance.now(), wall: Date.now() };
+  if (check === undefined || !sameBytes(check.bytes, bytes) || check.began < version.began || (check.stands === undefined && !apart)) {
+    check = { bytes: { ...bytes }, began: performance.now(), wall: Date.now() };
     if (apart) remember(pictureChecks, version.key, check, 32);
-    try { check.stands = yield* pictureBytesStandSteps(stream, index.bytes); }
+    try { check.stands = yield* pictureBytesStandSteps(stream, check.bytes); }
     finally { check.stands ??= false; }
   }
   while (check.stands === undefined) yield;
