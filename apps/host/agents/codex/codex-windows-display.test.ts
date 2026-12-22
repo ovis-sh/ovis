@@ -91,6 +91,23 @@ it("honors attached -c status overrides when verifying a displayed thread ID", (
   expect(statusConfigured(home, ['-ctui.status_line=["thread-id"]'], status)).toBe(true);
 });
 
+it.each([
+  ['"default"', true],
+  // Codex refuses any other word, and a table names an MCP server's own line, which can print any ID
+  ['"Default"', false], ['"other"', false], ['""', false], ['["default"]', false],
+  ['{ server = "custom", tool = "custom" }', false],
+  ['{ server = "default", tool = "default" }', false],
+] as const)("reads status_line_provider = %s as Codex's own status line: %s", (provider, builtin) => {
+  const status = { focus: "single", main: id } as const;
+  const config = (items: string) => writeFileSync(join(home, "config.toml"), `[tui]\nstatus_line = ${items}\nstatus_line_provider = ${provider}`);
+  config('["model-with-reasoning", "thread-id"]');
+  expect(statusConfigured(home, [], status)).toBe(builtin);
+  config('["model-with-reasoning", "thread-name"]');
+  expect(statusConfigured(home, [], status)).toBe(false);
+  config('["thread-id"]');
+  expect(statusConfigured(home, [], { focus: "single", main: "ov#0123456789abcdef0123" })).toBe(false);
+});
+
 it("rejects a writer whose cached Codex PID belongs to another process or has no start time", async () => {
   holders!.set(`thread-writer-locks/${id}.lock`, [7]);
   const writer = row(7, "C:\\codex.exe app-server --listen unix://");

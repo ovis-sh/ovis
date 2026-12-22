@@ -113,7 +113,9 @@ export function statusConfigured(home: string, args: readonly string[], status: 
   const tui = override === undefined ? statusSettings(home) : { status_line: override };
   if (!tui) return false;
   if (TOKEN.test(status.main)) return record(tui.status_line_provider).tool === "ovis_statusline";
-  return !tui.status_line_provider && Array.isArray(tui.status_line) && tui.status_line.includes("thread-id");
+  // Codex 0.171 added the setting; /statusline saves its own line as "default" and an MCP server's as a table.
+  const builtin = tui.status_line_provider === undefined || tui.status_line_provider === "default";
+  return builtin && Array.isArray(tui.status_line) && tui.status_line.includes("thread-id");
 }
 
 /** Only a complete, plain question and answer can contradict a settled page by text.
