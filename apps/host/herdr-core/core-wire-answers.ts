@@ -18,6 +18,7 @@ import { agentInfoOf, agyPlanReview, coreHost, effectiveStatus, type FirstTurn, 
 import { AdapterError } from "../../../packages/hc/errors.ts";
 import { decided, type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
+import { ownTerminals } from "../../../packages/hc/own-terminals.ts";
 import { checkoutFactsOf, checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, invalidateRepositoryCache, labeledWorktree, readGitDir, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
@@ -149,14 +150,16 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
    * app's document, and the git folder identity behind each workspace's facts that git gave.
    */
   type ReadResult = Awaited<ReturnType<typeof readCore>> & { gitIds: Map<string, string | null>; started: Map<string, string>; processInfos?: Record<string, PaneProcessInfo> };
+  // another machine's terminals are only mirrored in this core's memory: they are listed, which asks that machine
+  const terminals = options.otherMachine ? undefined : ownTerminals(hc);
   const readOnce = async (): Promise<ReadResult> => {
     const began = Date.now();
     const stamp = places.begin();
     const { shown, own, terminals: listed } = await readCore(hc, {
-      firstTurn, sessionOf, host: coreHost(options.otherMachine, platform),
-      shown: (terminals) => {
-        forgetTurns(new Set(terminals.map((terminal) => terminal.address)));
-        return options.codexSession && terminals.some(needsJob) ? terminals.map(withJob) : terminals;
+      firstTurn, sessionOf, host: coreHost(options.otherMachine, platform), terminals,
+      shown: (live) => {
+        forgetTurns(new Set(live.map((terminal) => terminal.address)));
+        return options.codexSession && live.some(needsJob) ? live.map(withJob) : live;
       },
     });
     const processInfos: Record<string, PaneProcessInfo> | undefined = options.otherMachine ? undefined : Object.fromEntries(
@@ -241,7 +244,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     if (!found.own) throw new AdapterError("unsupported", "the Herdr app arranges this core's workspaces, tabs and panes");
     return found;
   };
-  const layoutOptions = { snapshot: read, newId: newLayoutId, terminal, terminalEnv: options.terminalEnv, startFolder };
+  const layoutOptions = { snapshot: read, newId: newLayoutId, terminal, terminalEnv: options.terminalEnv, startFolder, terminals };
   const layouts = new LayoutStore(hc, layoutOptions);
   // Each operation keeps its own authority through snapshot, environment and reconnect waits.
   const guardedLayouts = (beforeWrite?: () => void) => !beforeWrite ? layouts : new LayoutStore({
@@ -643,8 +646,12 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     },
     async "pane.process_info"(params) {
       const paneId = paneIdOf(params);
-      // another machine's pids name nothing here: a reader must not take one of this PC's processes for it, nor fetch terminal.get over SSH only to discard it
-      if (options.otherMachine) return { type: "pane_process_info", process_info: { pane_id: paneId, other_machine: true, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] } };
+      // another machine's pids name nothing here: a reader must not take one of this PC's processes for it, nor fetch terminal.get over SSH only to discard it.
+      // One that holds a message to the program there asks for it, and gets it apart from the rest (core/far-program.ts)
+      if (options.otherMachine) {
+        const far = params["far"] === true ? { far: processInfoOf(await terminal(paneId)) } : {};
+        return { type: "pane_process_info", process_info: { pane_id: paneId, other_machine: true, shell_pid: null, foreground_process_group_id: null, foreground_processes: [], ...far } };
+      }
       const found = withJob(await terminal(paneId));
       // a template's program runs below the shell hc names in front: read the rest of that job (#4052)
       const job = runsCommandString(found.foreground) ? await jobProcessesBelow(found.foreground.pid) : null;

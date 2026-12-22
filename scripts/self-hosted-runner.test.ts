@@ -220,6 +220,8 @@ function runRunner(options: {
   repo?: string;
   defaultBranch?: string;
   branches?: string[];
+  /** The default branch's .claude/tla-tools/bun.lock, as the fake git names it. */
+  toolsLock?: string;
   slots?: "no-volume" | "fail" | "fail-later" | "started-elsewhere";
   networks?: "fail";
   network?: string;
@@ -282,6 +284,15 @@ function launchRunner(options: RunnerOptions) {
     stderr: stderrText,
     until,
     ended: () => Promise.race([exited, Bun.sleep(LOADED_BOUND_MS).then(() => "still running" as const)]),
+    /** How it ended, however long a loaded machine takes over its many small steps: hung is one that called and said nothing new for 10 s. */
+    endedOrHung: async () => {
+      for (let seen = ""; ;) {
+        const code = await Promise.race([exited, Bun.sleep(10_000).then(() => "hung" as const)]);
+        const now = calls() + stderrText();
+        if (code !== "hung" || now === seen) return code;
+        seen = now;
+      }
+    },
     async [Symbol.asyncDispose]() {
       // the whole group: its slot loops outlive a SIGKILL of the launcher alone (no EXIT trap runs) and would
       // poll the fixtures deleted below
@@ -682,6 +693,7 @@ case "$1" in
       case "$rev" in
         "refs/heads/$branch"|"refs/heads/$branch^{commit}") echo "$commit"; exit 0 ;;
         "refs/heads/$branch:bun.lock") echo "$lock"; exit 0 ;;
+        "refs/heads/$branch:.claude/tla-tools/bun.lock") [ -n "\${RUNNER_TEST_TOOLS_LOCK:-}" ] || exit 1; echo "$RUNNER_TEST_TOOLS_LOCK"; exit 0 ;;
         "$commit^{commit}") echo "$commit"; exit 0 ;;
         "$commit:scripts/self-hosted-runner")
           [ -z "\${RUNNER_TEST_TREE_GATE:-}" ] || read -r go < "$RUNNER_TEST_TREE_GATE"
@@ -812,6 +824,7 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       RUNNER_TEST_SELINUX: options.selinux ?? "",
       RUNNER_TEST_DEFAULT_BRANCH: options.defaultBranch ?? "main",
       RUNNER_TEST_BRANCHES: (options.branches ?? ["main"]).join(" "),
+      RUNNER_TEST_TOOLS_LOCK: options.toolsLock ?? "",
       XDG_CACHE_HOME: options.cacheHome ?? join(tempDir, "cache"),
       XDG_STATE_HOME: options.stateHome ?? join(tempDir, "state"),
       GIT_FETCH_EXIT: String(options.gitFetchExitCode ?? 0),
@@ -1435,27 +1448,21 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     }
   }, HUNG_RUN_MS);
 
-  it("leaves a slot's network it would make again that a container is on, and starts no runner in its slot", () => {
+  it("leaves a slot's network it would make again that a container is on, and starts no runner in its slot", async () => {
     for (const network of ["1 192.168.0.0/20", "1 10.213.0.0/24", "1"]) {
-      const { tempDir, args, env, logPath } = prepareRunner({ network });
-      try {
-        const result = spawnSync("bash", args, { encoding: "utf8", timeout: 10_000, env });
-        expect(result.error).toBeUndefined();
-        expect(result.status).toBe(1);
-        expect(result.stderr).toMatch(/\[herdr-ci-\S+-1\] .*herdr-ci-\S+-1-net \(\S.*; retrying in 30s/);
-        const calls = readFileSync(logPath, "utf8");
-        expect(calls).not.toContain("docker network create");
-        // the launcher's stop alone asks docker to remove it, and docker keeps it while a container is on it
-        expect(changesBeforeStop(calls)).toEqual([]);
-        expect(calls).toMatch(/^docker network rm herdr-ci-\S+-1-net$/m);
-        expect(readdirSync(tempDir).filter((file) => file.includes(".network-rm-"))).toEqual([]);
-        expect(calls).not.toContain("registration-token");
-        expect(calls.split("\n").filter((call) => runnerRun.test(call))).toEqual([]);
-      } finally {
-        rmSync(tempDir, { recursive: true, force: true });
-      }
+      await using launched = launchRunner({ network });
+      expect(await launched.endedOrHung()).toBe(1);
+      expect(launched.stderr()).toMatch(/\[herdr-ci-\S+-1\] .*herdr-ci-\S+-1-net \(\S.*; retrying in 30s/);
+      const calls = launched.calls();
+      expect(calls).not.toContain("docker network create");
+      // the launcher's stop alone asks docker to remove it, and docker keeps it while a container is on it
+      expect(changesBeforeStop(calls)).toEqual([]);
+      expect(calls).toMatch(/^docker network rm herdr-ci-\S+-1-net$/m);
+      expect(readdirSync(launched.tempDir).filter((file) => file.includes(".network-rm-"))).toEqual([]);
+      expect(calls).not.toContain("registration-token");
+      expect(calls.split("\n").filter((call) => runnerRun.test(call))).toEqual([]);
     }
-  });
+  }, HUNG_RUN_MS);
 
   it("refuses a block for the runner networks outside 10.0.0.0/8 and 172.16.0.0/16, or that is no network address, before starting anything", () => {
     for (const block of ["192.168.100.0/24", "192.168.0.0/16", "8.8.0.0/16", "100.64.0.0/16", "172.17.0.0/16", "172.30.0.0/24", "172.16.0.0/12", "10.213.0.1/16", "10.213.0.0/28", "10.213.0.0", "010.213.0.0/16"]) {
@@ -1940,6 +1947,20 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     }
     expect(readlinkSync(join(cacheDir, "bun/current"))).toBe(lockBlob);
     expect(readdirSync(join(cacheDir, "bun", lockBlob))).toEqual(["package@1.0.0"]);
+  });
+
+  it.skipIf(process.platform !== "linux")("builds the Bun cache with the model checker's packages, and again when either lockfile changes", () => {
+    const cacheHome = runnerFolder();
+    const bun = join(cacheHome, "ovis-ci-runner/owner/repo/bun");
+    const builds = (toolsLock?: string) => runRunner({ cacheHome, ...(toolsLock !== undefined && { toolsLock }) }).calls.split("\n").filter((call) => cacheBuild.test(call));
+    // a host whose cache is from before they were in it
+    expect(builds()).toHaveLength(1);
+    expect(readlinkSync(join(bun, "current"))).toBe(lockBlob);
+    for (const toolsLock of ["7".repeat(40), "8".repeat(40)]) {
+      expect(builds(toolsLock)).toHaveLength(1);
+      expect(readlinkSync(join(bun, "current"))).toBe(`${lockBlob}-${toolsLock}`);
+      expect(builds(toolsLock)).toEqual([]);
+    }
   });
 
   it.skipIf(process.platform !== "linux")("builds the Bun cache from the default branch's lockfile only, hardened, read-only to it and without package scripts", () => {

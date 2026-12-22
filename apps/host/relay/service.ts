@@ -23,6 +23,7 @@ import type { DirectCarrierOptions } from "./direct.ts";
 import { RelayLink, relayEnforcesPasses } from "./link.ts";
 import type { RelayLinkOptions } from "./link.ts";
 import { RelayPassKeeper, type RelayPassClock } from "./pass.ts";
+import { PrimaryRelay, type LinkPhase } from "./primary-relay.ts";
 import { pcSuites } from "./suites.ts";
 import type { RelayPassNotice } from "./link.ts";
 import { RelayUsageLog } from "./usage.ts";
@@ -67,17 +68,17 @@ export interface RelayServiceOptions {
   readonly serverVersion?: RelayLinkOptions["serverVersion"];
   readonly minSupportedClient?: RelayLinkOptions["minSupportedClient"];
   /**
-   * Regional relays to measure against `relay`. Ovis's own (shared/relay-regions.ts) when neither
+   * Regional relays to measure against `relay`. Ovis's own (packages/protocol/relay-regions.ts) when neither
    * `relay` nor OVIS_RELAY_URL names a relay; none otherwise, so a self-hosted relay stays the only one.
    */
   readonly regionalRelays?: readonly string[];
   readonly probe?: (relay: string, signal: AbortSignal) => Promise<number | null>;
   /**
-   * Direct connections on this PC's networks while the relay is on (server/relay/direct.ts), once
+   * Direct connections on this PC's networks while the relay is on (apps/host/relay/direct.ts), once
    * turned on: the real entrypoint passes `{}`; without it (tests) nothing listens on the network.
    */
   readonly direct?: Pick<DirectCarrierOptions, "addresses" | "peerAllowed" | "preferredPort" | "refreshMs" | "advertise" | "tailnetIp" | "tailnetAddresses">;
-  /** The account service a relay pass comes from (server/relay/pass.ts), or why none can be used; none is asked without it. */
+  /** The account service a relay pass comes from (apps/host/relay/pass.ts), or why none can be used; none is asked without it. */
   readonly accountService?: string | Error | undefined;
   readonly accountFetch?: (request: Request) => Promise<Response>;
   readonly passClock?: RelayPassClock;
@@ -105,8 +106,6 @@ const STAGING_SERVICE = originKey(STAGING_ACCOUNT_SERVICE);
 const REGIONAL_SHARE = 0.5;
 const REGION_TTL_MS = 24 * 60 * 60_000;
 const PROBE_TIMEOUT_MS = 5_000;
-/** Consecutive `relay_unreachable` failures on a regional relay before failing over to `GLOBAL_RELAY`. */
-const REGIONAL_FAILOVER_ATTEMPTS = 3;
 
 /** The best of three `/health` round trips; the first one opens the connection and is not counted. */
 async function probeRelay(relay: string, signal: AbortSignal): Promise<number | null> {
@@ -130,21 +129,38 @@ function offerName(): { name?: string } {
   return name ? { name } : {};
 }
 
+function noticeWithPass(notice: RelayPassNotice | null): RelayPassNotice | null {
+  return notice === null || notice.state === "ok" ? notice : { ...notice, state: "ok" };
+}
+
+interface LinkState {
+  readonly phase: LinkPhase;
+  readonly error: string | null;
+  readonly code: RelayErrorCode | null;
+  passNotice: RelayPassNotice | null;
+  passRefused: boolean;
+}
+
 export class RelayService {
   private phase: RelayStatus["phase"] = "off";
   private error: string | null = null;
   private errorCode: RelayErrorCode | null = null;
   private blocked: RelayStatus["blocked"] = null;
   private link: RelayLink | undefined;
-  /** Transitional global relay link kept while the active relay is regional so v0.5.17 global-only clients stay reachable. */
-  private fallbackLink: RelayLink | undefined;
-  private fallbackState: { phase: "connecting" | "online" | "error"; error: string | null; code: RelayErrorCode | null; passNotice: RelayPassNotice | null; passRefused: boolean } = {
+  /**
+   * The other link while this PC uses a regional relay: the global one, so v0.5.17 global-only clients stay reachable, or the
+   * regional one, tried again until it is well, while the global one is primary (PrimaryRelay).
+   */
+  private standbyLink: RelayLink | undefined;
+  private standbyState: LinkState = {
     phase: "connecting", error: null, code: null, passNotice: null, passRefused: false,
   };
   private activeRelay: string;
   private measuring: AbortController | undefined;
   private startGeneration = 0;
-  private regionalUnreachable = 0;
+  /** The regional relay this run chose, and which of the two links is primary; undefined while it uses one relay alone. */
+  private regional: string | undefined;
+  private primary: PrimaryRelay | undefined;
   private readonly regionalRelays: readonly string[];
   private readonly pinned: string | null;
   private readonly ovisRelays: readonly string[];
@@ -238,7 +254,7 @@ export class RelayService {
 
   status(): RelayStatus {
     return { phase: this.phase, relay: this.advertised, app: this.app,
-      sessions: (this.link?.sessions ?? 0) + (this.fallbackLink?.sessions ?? 0) + (this.directCarrier?.sessions ?? 0),
+      sessions: (this.link?.sessions ?? 0) + (this.standbyLink?.sessions ?? 0) + (this.directCarrier?.sessions ?? 0),
       blocked: this.blocked, error: this.error, error_code: this.exactErrorCode(), account_named: this.savedRelayAccount() !== null,
       ...(this.options.direct ? { direct: this.directStatus() } : {}),
       ...(this.passKeeper ? { pass: { state: this.passState(this.passKeeper), relay: this.passNotice?.state ?? null, enforce_at: this.passNotice?.enforce_at ?? null, refused: this.passRefused,
@@ -250,7 +266,7 @@ export class RelayService {
    * `new_sessions: false` while the pass the active relay holds this PC to says new client sessions to it are not
    * allowed (the one sent, or the one last sent while that relay still honors it), and only while that relay says
    * passes are on and this one holds (`relay` ok): a relay with passes off ignores it. With `enforced` it is what the
-   * link refuses a new device on (server/relay/link.ts).
+   * link refuses a new device on (apps/host/relay/link.ts).
    */
   private newSessions(): { new_sessions?: false } {
     if (this.passNotice?.state !== "ok") return {};
@@ -325,19 +341,23 @@ export class RelayService {
     return true;
   }
 
-  /** The account a pass taken outside the keeper was asked under (adoptPass): the next binding change to it asks for none. */
-  private adopted: string | null = null;
+  /** The pass a PC move brings to the change of binding it makes (switchWithPass). */
+  private brought: { readonly answer: unknown; readonly account: string } | null = null;
 
-  /** A pass a PC move asked for under `account` before switching to it: the keeper keeps it, and the switch asks no second. */
-  adoptPass(answer: unknown, account: string): void {
-    if (this.passKeeper?.adopt(answer)) this.adopted = account;
+  /**
+   * Runs `change`, a PC move's switch to `account`, with the pass it asked for under that account before: the change of
+   * binding takes it and asks no second. A switch that fails leaves the PC the pass of the account it is still in.
+   */
+  switchWithPass(answer: unknown, account: string, change: () => void): void {
+    this.brought = { answer, account };
+    try { change(); } finally { this.brought = null; }
   }
 
   /** The binding changed, so the next pass must name its account even if the last pass still works. */
   accountChanged(): void {
-    const adopted = this.adopted;
-    this.adopted = null;
-    if (adopted === null || adopted !== this.passAccount()) void this.passKeeper?.refresh();
+    const { brought } = this;
+    if (brought !== null && brought.account === this.passAccount() && this.passKeeper?.adopt(brought.answer)) return;
+    void this.passKeeper?.refresh();
   }
 
   /**
@@ -386,10 +406,13 @@ export class RelayService {
       stateDir: this.options.stateDir, identity: () => this.identity ?? identity, account: () => this.passAccount(), service,
       ...(this.options.accountFetch ? { fetch: this.options.accountFetch } : {}), ...(this.options.passClock ? { clock: this.options.passClock } : {}),
       onPass: (pass) => {
-        // the relay takes a renewal on the open control socket without a word: a notice that the pass was missing is over
-        if (this.passNotice !== null && this.passNotice.state !== "ok") this.passNotice = { ...this.passNotice, state: "ok" };
+        // a relay takes a renewal on the open control socket without a word: a notice that the pass was missing is over
+        this.passNotice = noticeWithPass(this.passNotice);
         if (this.passFor(this.activeRelay) === pass) this.link?.renewPass(pass);
-        if (this.fallbackLink && this.passFor(this.relay) === pass) this.fallbackLink.renewPass(pass);
+        if (this.standbyLink && this.passFor(this.activeRelay === this.relay ? this.regional ?? null : this.relay) === pass) {
+          this.standbyState.passNotice = noticeWithPass(this.standbyState.passNotice);
+          this.standbyLink.renewPass(pass);
+        }
       },
     });
     this.passKeeper.start();
@@ -406,9 +429,9 @@ export class RelayService {
         if (link && this.link === link) {
           this.passNotice = notice;
           this.passRefused = false;
-        } else if (link && this.fallbackLink === link) {
-          this.fallbackState.passNotice = notice;
-          this.fallbackState.passRefused = false;
+        } else if (link && this.standbyLink === link) {
+          this.standbyState.passNotice = notice;
+          this.standbyState.passRefused = false;
         }
         // the relay does not take the pass this PC sent (in grace it still lets the PC in): ask for a new one
         if (notice?.state === "invalid" || notice?.state === "expired") void this.passKeeper?.rejected();
@@ -416,7 +439,7 @@ export class RelayService {
       onPassRefused: () => {
         const link = getLink();
         if (link && this.link === link) this.passRefused = true;
-        else if (link && this.fallbackLink === link) this.fallbackState.passRefused = true;
+        else if (link && this.standbyLink === link) this.standbyState.passRefused = true;
         void this.passKeeper?.rejected();
       },
     };
@@ -518,45 +541,10 @@ export class RelayService {
     return { relay: chosen, save: true };
   }
 
-  private openFallbackLink(services: RequestServices, identity: RelayIdentity): void {
-    if (this.fallbackLink || this.pinned || this.activeRelay === this.relay) return;
-    this.fallbackState = { phase: "connecting", error: null, code: null, passNotice: null, passRefused: false };
-    this.startPass(identity, this.relay);
-    let link: RelayLink | undefined;
-    link = new RelayLink({
-      relay: this.relay, identity, services, port: this.port, ...this.passOptions(this.relay, () => link),
-      suites: () => pcSuites(),
-      connect: this.options.connect, clock: this.options.clock, random: this.options.random, serverVersion: this.options.serverVersion,
-      minSupportedClient: this.options.minSupportedClient,
-      directCarriers: (tailnet) => this.directCarriers(tailnet), relayHints: () => this.relayHints(),
-      sessions: this.signedIn, resumeTable: this.resumeTable,
-      onTraffic: this.countTraffic,
-      onState: (phase, error, code) => {
-        if (this.fallbackLink === link) {
-          this.fallbackState = { ...this.fallbackState, phase, error, code: code ?? null };
-          return;
-        }
-        if (this.link !== link) return;
-        this.phase = phase;
-        this.error = error;
-        this.errorCode = code ?? null;
-      },
-    });
-    this.fallbackLink = link;
-    link.start();
-  }
-
-  private openLink(relay: string, services: RequestServices, identity: RelayIdentity): void {
-    this.activeRelay = relay;
-    this.regionalUnreachable = 0;
-    this.phase = "connecting";
-    this.error = null;
-    this.errorCode = null;
-    this.passNotice = null;
-    this.passRefused = false;
+  /** The link to `relay`, whose state is the service's while it is the primary one and the standby's otherwise. */
+  private makeLink(relay: string, services: RequestServices, identity: RelayIdentity): RelayLink {
     this.startPass(identity, relay);
-    let link: RelayLink | undefined;
-    link = new RelayLink({
+    const link: RelayLink = new RelayLink({
       relay, identity, services, port: this.port, ...this.passOptions(relay, () => link),
       suites: () => pcSuites(),
       connect: this.options.connect, clock: this.options.clock, random: this.options.random, serverVersion: this.options.serverVersion,
@@ -565,43 +553,60 @@ export class RelayService {
       sessions: this.signedIn, resumeTable: this.resumeTable,
       onTraffic: this.countTraffic,
       onState: (phase, error, code) => {
-        if (this.fallbackLink === link) {
-          this.fallbackState = { ...this.fallbackState, phase, error, code: code ?? null };
-          return;
-        }
-        if (this.link !== link) return;
-        if (phase === "online") this.regionalUnreachable = 0;
-        if (phase === "error" && code === "relay_unreachable" && !this.pinned && this.activeRelay !== this.relay) {
-          this.regionalUnreachable += 1;
-          if (this.regionalUnreachable >= REGIONAL_FAILOVER_ATTEMPTS) {
-            this.link = undefined;
-            this.ending = Promise.all([this.ending, link?.stop()]).then(() => {});
-            if (this.enabled && !this.shuttingDown && this.identity && this.services) {
-              if (this.fallbackLink) {
-                const promoted = this.fallbackLink;
-                this.fallbackLink = undefined;
-                this.activeRelay = this.relay;
-                this.regionalUnreachable = 0;
-                this.link = promoted;
-                this.phase = this.fallbackState.phase;
-                this.error = this.fallbackState.error;
-                this.errorCode = this.fallbackState.code;
-                this.passNotice = this.fallbackState.passNotice;
-                this.passRefused = this.fallbackState.passRefused;
-              } else {
-                this.openLink(this.relay, this.services, this.identity);
-              }
-            }
-            return;
-          }
-        }
-        this.phase = phase;
-        this.error = error;
-        this.errorCode = code ?? null;
+        if (this.standbyLink === link) this.standbyState = { ...this.standbyState, phase, error, code: code ?? null };
+        else if (this.link === link) {
+          this.phase = phase;
+          this.error = error;
+          this.errorCode = code ?? null;
+        } else return;
+        if (relay === this.relay) this.primary?.globalIs(phase);
+        else this.primary?.regionalIs(phase, code === "relay_unreachable");
       },
     });
-    this.link = link;
-    link.start();
+    return link;
+  }
+
+  private openLink(relay: string, services: RequestServices, identity: RelayIdentity): void {
+    this.activeRelay = relay;
+    this.phase = "connecting";
+    this.error = null;
+    this.errorCode = null;
+    this.passNotice = null;
+    this.passRefused = false;
+    this.link = this.makeLink(relay, services, identity);
+    this.link.start();
+  }
+
+  /** Makes `relay` the primary one, with the global relay on standby: the link open to it already, else a new one. */
+  private openRegional(relay: string, services: RequestServices, identity: RelayIdentity): void {
+    const global = this.link;
+    if (global) this.standbyState = this.primaryState();
+    this.standbyLink = global;
+    this.regional = relay;
+    this.primary = new PrimaryRelay(this.options.clock ?? relayClock, () => this.swapLinks(), global !== undefined && this.standbyState.phase === "online");
+    this.openLink(relay, services, identity);
+    if (global) return;
+    this.standbyLink = this.makeLink(this.relay, services, identity);
+    this.standbyLink.start();
+  }
+
+  private primaryState(): LinkState {
+    return { phase: this.phase === "off" ? "connecting" : this.phase, error: this.error, code: this.errorCode, passNotice: this.passNotice, passRefused: this.passRefused };
+  }
+
+  /** The standby link is the primary one from here, and the primary one goes on as the standby: neither is closed. */
+  private swapLinks(): void {
+    const { link, standbyLink, standbyState: next, regional } = this;
+    if (!link || !standbyLink || regional === undefined) return;
+    this.standbyState = this.primaryState();
+    this.link = standbyLink;
+    this.standbyLink = link;
+    this.activeRelay = this.activeRelay === this.relay ? regional : this.relay;
+    this.phase = next.phase;
+    this.error = next.error;
+    this.errorCode = next.code;
+    this.passNotice = next.passNotice;
+    this.passRefused = next.passRefused;
   }
 
   /** Whether this PC's relay switch was ever set (start or stop saved it): an Ovis installed over SSH never set it. */
@@ -659,8 +664,7 @@ export class RelayService {
       } else {
         const cached = this.readCachedRegion();
         if (cached?.fresh) {
-          this.openLink(cached.relay, services, identity);
-          this.openFallbackLink(services, identity);
+          this.openRegional(cached.relay, services, identity);
         } else {
           // Connect to the global relay immediately so offers and existing v0.5.17 clients work during measurement.
           this.openLink(this.relay, services, identity);
@@ -674,12 +678,7 @@ export class RelayService {
               return;
             }
             if (choice.save) try { writePrivateState(this.regionPath(), { relay: choice.relay, measured_at: Date.now() }); } catch {}
-            // Keep the already-open global link as a transitional fallback for v0.5.17 mobile clients and in-flight QRs.
-            if (this.link && this.activeRelay === this.relay) {
-              this.fallbackLink = this.link;
-              this.fallbackState = { phase: this.phase === "off" ? "connecting" : this.phase, error: this.error, code: this.errorCode, passNotice: this.passNotice, passRefused: this.passRefused };
-            }
-            this.openLink(choice.relay, services, identity);
+            this.openRegional(choice.relay, services, identity);
           });
         }
       }
@@ -692,13 +691,15 @@ export class RelayService {
   private disconnect(): Promise<void> {
     this.startGeneration += 1;
     const link = this.link;
-    const fallback = this.fallbackLink;
+    const standby = this.standbyLink;
     this.link = undefined;
-    this.fallbackLink = undefined;
-    this.fallbackState = { phase: "connecting", error: null, code: null, passNotice: null, passRefused: false };
+    this.standbyLink = undefined;
+    this.primary?.stop();
+    this.primary = undefined;
+    this.regional = undefined;
+    this.standbyState = { phase: "connecting", error: null, code: null, passNotice: null, passRefused: false };
     this.measuring?.abort();
     this.measuring = undefined;
-    this.regionalUnreachable = 0;
     this.activeRelay = this.pinned ?? this.relay;
     this.phase = "off";
     this.error = null;
@@ -712,7 +713,7 @@ export class RelayService {
     // what was counted is saved before anything is awaited, as a server that is stopping may not live to see its
     // sessions end; what their goodbyes carry is saved once they have
     this.usageLog.flush();
-    this.ending = Promise.all([this.ending, link?.stop(), fallback?.stop(), this.stopDirect()]).then(() => this.usageLog.flush());
+    this.ending = Promise.all([this.ending, link?.stop(), standby?.stop(), this.stopDirect()]).then(() => this.usageLog.flush());
     return this.ending;
   }
 
@@ -734,7 +735,7 @@ export class RelayService {
     return direct.length > 0 ? { direct } : {};
   }
 
-  /** The mark of an offer whose code lets a device in only on its account's word (shared/relay-offer.ts `admission`). */
+  /** The mark of an offer whose code lets a device in only on its account's word (packages/mux/relay-offer.ts `admission`). */
   private admissionMark(code: string): { admission?: 1 } {
     return this.services?.devices.isPinnedCode(code) ? { admission: 1 } : {};
   }
