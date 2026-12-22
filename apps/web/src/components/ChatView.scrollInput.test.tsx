@@ -639,6 +639,29 @@ const backToTheEnd = {
     await frame(1_000);
     await act(async () => { scrolledTo(1242); pointer("pointerup", 350); });
   },
+  // the thumb met the track's end before the pointer was back where it began, as after a drag past the track's top
+  "its thumb dragged up and down again and let go above the press": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 380); scrolledTo(700); });
+    await frame(200);
+    await act(async () => { scrolledTo(1242); });
+    await frame(400);
+    await act(async () => { pointer("pointerup", 350); });
+  },
+  "its thumb dragged up and down again and let go at once above the press": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 380); scrolledTo(700); });
+    await frame(200);
+    await act(async () => { scrolledTo(1242); pointer("pointerup", 350); });
+  },
+  "its thumb dragged up and down again and let go before the page hears it": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 380); scrolledTo(700); });
+    await frame(200);
+    await act(async () => { pointer("pointerup", 385); scrolledTo(1242); });
+  },
+  "its thumb dragged up and down again and let go above the press before the page hears it": async (frame: (ms: number) => Promise<void>) => {
+    await act(async () => { pointer("pointerdown", 380); scrolledTo(700); });
+    await frame(200);
+    await act(async () => { pointer("pointerup", 350); scrolledTo(1242); });
+  },
 } as const;
 
 test.each(Object.keys(backToTheEnd) as (keyof typeof backToTheEnd)[])("a chat taken back to its end by the scrollbar, %s, follows it when the rows get shorter right after", async (way) => {
@@ -661,6 +684,21 @@ test.each(Object.keys(backToTheEnd) as (keyof typeof backToTheEnd)[])("a chat ta
   await runFrames();
   expect(scroller.scrollTop).toBe(1041);
   expect(jumps()).toHaveLength(0);
+});
+
+test("a thumb dragged up under output that Chat followed keeps the place it is heard at a second late", async () => {
+  await atVirtualEnd("thumb-up-under-output", true);
+  await act(async () => { pointer("pointerdown", 380); });
+  // a new row, and the list goes down to it under the thumb
+  await act(async () => { scroller.scrollHeight += 52; scrolledTo(1294); });
+  await runFrames();
+  await act(async () => { pointer("pointerup", 200); });
+  const later = performance.now() + 1_000;
+  using _clock = spyOn(performance, "now").mockImplementation(() => later);
+  await act(async () => { scroller.scrollHeight -= 201; scrolledTo(842); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(842);
+  expect(jumps()).toHaveLength(1);
 });
 
 test("a scroll up in the plain view after it followed new output to the end is measured from that end", async () => {

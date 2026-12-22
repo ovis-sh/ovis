@@ -129,14 +129,16 @@ export function useScrollFollow({
     let upwardTimer: ReturnType<typeof setTimeout> | null = null;
     let upwardFrame: number | null = null;
     let wentUp = false; // the input under way has scrolled the view up
+    let byScrollbar = false; // the input under way is the scrollbar's, which can turn with no input to say so
     const closeUpward = (): void => {
       if (upwardTimer !== null) clearTimeout(upwardTimer);
       if (upwardFrame !== null) cancelAnimationFrame(upwardFrame);
       upwardTimer = null; upwardFrame = null; wentUp = false;
       upwardScroll.current = false;
     };
-    const openUpward = (): void => {
+    const openUpward = (scrollbar = false): void => {
       closeUpward();
+      byScrollbar = scrollbar;
       upwardScroll.current = true;
       upwardTimer = setTimeout(() => {
         upwardTimer = null;
@@ -177,7 +179,9 @@ export function useScrollFollow({
         const press = scrollbarPress.current;
         if (event.type === "pointercancel") letGo();
         const dragged = press !== null && event.type === "pointerup" && event.clientY !== press.y;
-        if (dragged && event.clientY < press.y) openUpward();
+        // a thumb that went up and is back at the end has no move up to come, wherever the pointer is let go
+        const back = press?.movedUp && node !== null && node.scrollHeight - node.clientHeight - node.scrollTop <= READER_ALLOWANCE_PX;
+        if (dragged && event.clientY < press.y && !back) openUpward(true);
         if (node !== null && node.scrollTop < lastScrollTop.current) {
           scrollUpInputAt.current = Math.max(scrollUpInputAt.current, dragged ? performance.now() : pointerDragAt.current);
           if (dragged) onScrollRef.current(); // read it now: the list may deliver this scroll a frame late, after layout has followed the end
@@ -209,7 +213,7 @@ export function useScrollFollow({
             restoring.current = null;
             scrollbarInputAt.current = performance.now();
             scrollbarPress.current = { y: event.clientY, movedUp: false };
-            openUpward();
+            openUpward(true);
           }
         }
         else if (pointer !== null && event.buttons !== 0 && (event.clientX !== pointer.x || event.clientY !== pointer.y)) pointerDragAt.current = performance.now();
@@ -270,11 +274,11 @@ export function useScrollFollow({
       // before it reports the scroll (3.9), and that later shrink did not move the view
       scrollEventHeight.current = node.scrollHeight;
       if (strokeHold.current === "scroll") settleLater();
-      // a scrollbar press opens the window before its direction is known: one that moves down is not a move up
-      if (node.scrollTop > lastScrollTop.current && (scrollbarPress.current !== null || scrollbarInputAt.current !== -Infinity)) closeUpward();
+      // a scrollbar press opens the window before its direction is known, and a thumb can turn: a move down ends it
+      if (byScrollbar && node.scrollTop > lastScrollTop.current) closeUpward();
       // a view kept inside a transcript that got shorter went up too, but only to its end
       if (upwardScroll.current && node.scrollTop < lastScrollTop.current
-        && node.scrollHeight - node.clientHeight - node.scrollTop > READER_ALLOWANCE_PX) { openUpward(); wentUp = true; }
+        && node.scrollHeight - node.clientHeight - node.scrollTop > READER_ALLOWANCE_PX) { openUpward(byScrollbar); wentUp = true; }
     };
     const options = { capture: true, passive: true } as const;
     const types = ["wheel", "touchstart", "touchmove", "pointerdown", "pointermove", "pointerup", "pointercancel", "keydown", LAYOUT_SCROLL_START, LAYOUT_SCROLL_END] as const;
