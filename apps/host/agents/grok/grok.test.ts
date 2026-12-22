@@ -852,7 +852,11 @@ describe("exact store lookup", () => {
     };
     try {
       const child = Number(String((await once(launcher.stdout!, "data"))[0]));
-      while (readlinkSync(`/proc/${child}/exe`) !== executable) await Bun.sleep(5);
+      const deadline = Date.now() + 10_000;
+      while (readlinkSync(`/proc/${child}/exe`) !== executable) {
+        if (Date.now() > deadline) throw new Error("the launcher's child never became the grok executable");
+        await Bun.sleep(5);
+      }
       const ended = ["999999999"];
       expect(owner()).toBe(child);
       const again = [ended], twice = [ended, ended];
@@ -861,7 +865,8 @@ describe("exact store lookup", () => {
       expect([again, twice]).toEqual([[], []]);
       expect(owner([[String(launcher.pid)]])).toBe(child);
       const many = Array<string>(4096).fill(String(launcher.pid));
-      expect(owner([many, many])).toBeNull();
+      // the next list would be short enough: too many is an answer, not a list to read again
+      expect(owner([many])).toBeNull();
     } finally {
       const exited = once(launcher, "exit");
       launcher.stdin!.end();

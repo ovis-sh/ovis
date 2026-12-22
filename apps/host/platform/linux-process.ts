@@ -31,7 +31,7 @@ export function statOf(pid: number): string[] | null {
 /**
  * The children of every thread of a process; throws when they cannot be read. A thread may end meanwhile: "skip" goes
  * on without it, "reread" reads the whole process once more, as its children may have gone to a thread read before.
- * A child that changed threads between two reads is named twice. More than `maxThreads` threads are not read.
+ * A child that changed threads between two reads is named twice. More than `maxThreads` threads are not read, nor listed again.
  */
 export function childrenOf(pid: number, ended: "skip" | "reread", maxThreads = Infinity): number[] {
   const read = () => {
@@ -46,5 +46,9 @@ export function childrenOf(pid: number, ended: "skip" | "reread", maxThreads = I
     });
   };
   if (ended === "skip") return read();
-  try { return read(); } catch { return read(); }
+  try { return read(); }
+  catch (error) {
+    if (error instanceof RangeError) throw error;
+    return read();
+  }
 }
