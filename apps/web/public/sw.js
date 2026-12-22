@@ -571,10 +571,10 @@ self.addEventListener("pushsubscriptionchange", (event) => {
         fresh = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       }
       const response = await fetch("/api/push/subscribe", {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST", redirect: "error", headers: { "content-type": "application/json" },
         body: JSON.stringify({ subscription: fresh.toJSON(), ...(previous ? { replaces: previous.endpoint } : {}) }),
       });
-      if (!response.ok) throw new Error(`the PC did not take the new push subscription: ${response.status}`);
+      if (response.status !== 204) throw new Error(`the PC did not take the new push subscription: ${response.status}`);
     })(),
   );
 });

@@ -7,7 +7,8 @@ import type { PushService } from "./push-payload.ts";
  * a subscription receives pane titles until it is removed.
  *   GET    /api/push                        -> { public_key }
  *   POST   /api/push/subscribe { subscription, alerts?, replaces? } -> 204 (alerts: this device's AlertPrefs; replaces: the
- *          endpoint this subscription takes over from: it is dropped, and its alerts are kept when none are sent)
+ *          endpoint this subscription takes over from: if the caller registered it, it is dropped, and its alerts are kept
+ *          when none are sent; another owner's is left alone)
  *          | 410 subscription_gone (its push service retired the endpoint: subscribe anew)
  *   DELETE /api/push/subscribe { endpoint } -> 204
  *   POST   /api/push/test      { endpoint } -> 204 | 404 subscription_not_found | 410 subscription_gone | 502 push_failed

@@ -597,7 +597,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         500 internal_error when the write fails, and then nothing was revoked)
  *  GET    /api/push                      -> PushKey (the VAPID application server key)
  *  POST   /api/push/subscribe { subscription, replaces? }  -> 204 (a browser PushSubscription JSON; upsert by endpoint;
- *         `replaces` is the endpoint it takes over from: dropped, its alert choices kept when none are sent;
+ *         `replaces` is the endpoint it takes over from: dropped, its alert choices kept when none are sent,
+ *         and ignored unless the same sign-in registered it;
  *         an older server ignores it and drops the old one when its push service refuses it;
  *         a browser without a stream key is issued one: "Browser stream keys" below)
  *         | 410 subscription_gone (its push service answered 404/410 for that endpoint since the server
