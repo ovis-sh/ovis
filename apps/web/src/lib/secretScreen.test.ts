@@ -211,6 +211,28 @@ describe("read off libghostty's screen", () => {
     expect(await show(["$ ./login", "Password:", "", "Welcome"], [3, 7])).toBeNull();
   });
 
+  test("a prompt whose own line break came a moment later is answered once this page sent something and the program went a line further, and asks anew when it is asked again", async () => {
+    const { term, page, show } = await quick();
+    using _ = term;
+    // `echo "Password:"; echo; read -s; echo`: the cursor waits two lines below the words
+    expect(await show(["$ ./login", "Password:", "", "", "", ""], [1, 9])).toBe("Password:");
+    page.at += 40;
+    expect(await show(["$ ./login", "Password:", "", "", "", ""], [2, 0])).toBe("Password:");
+    page.at += 40;
+    expect(await show(["$ ./login", "Password:", "", "", "", ""], [3, 0])).toBe("Password:");
+    page.at += 2_000;
+    page.sent++;
+    // the answer is on its way: nothing on the screen says it was read
+    expect(await show(["$ ./login", "Password:", "", "", "", ""], [3, 0])).toBe("Password:");
+    expect(await show(["$ ./login", "Password:", "", "", "", ""], [4, 0])).toBeNull();
+    page.at += 5_000;
+    expect(await show(["$ ./login", "Password:", "", "", "", ""], [4, 0])).toBeNull();
+    // a wrong one: the same words again, drawn together with their line breaks
+    expect(await show(["$ ./login", "Password:", "", "", "Password:", "", "", ""], [6, 0])).toBe("Password:");
+    page.sent++;
+    expect(await show(["$ ./login", "Password:", "", "", "Password:", "", "", ""], [7, 0])).toBeNull();
+  });
+
   test("a prompt this page answered at once is answered, and so is one that stood long enough for an answer from elsewhere", async () => {
     for (const answer of ["here", "elsewhere"] as const) {
       const { term, page, show } = await quick();

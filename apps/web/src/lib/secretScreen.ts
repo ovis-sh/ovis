@@ -44,8 +44,10 @@ function printedPast(lines: readonly string[], prompt: string, columns: number):
  * script that prints its prompt with a line break and reads below it (`echo "Password:"; read -s`), or a screen
  * first seen after the answer. A terminal hands that script's words and its line break over apart, so the cursor may be
  * drawn on the prompt for a moment: one that leaves within ANSWER_TAKES_MS, with nothing sent from this page, was moved
- * by the program and answers nothing. What was seen is one pane's: it is kept while that pane's screen is drawn again (a
- * reconnect, a phone that let the pane go while hidden), and dropped when the terminal shows another pane.
+ * by the program and answers nothing. From there it is answered once this page has sent something and the cursor has
+ * gone a line further down; the same words asked again have it nearer again. What was seen is one pane's: it is kept
+ * while that pane's screen is drawn again (a reconnect, a phone that let the pane go while hidden), and dropped when the
+ * terminal shows another pane.
  * An unsettled redraw may reveal a prompt but may not dismiss one: a missing prompt or displaced cursor then
  * is not proof that typing is safe to keep in a draft. A `"reflow"` (herdr's own redraw for the pane's new size, which a
  * program that does not redraw leaves as its last screen) dismisses one only with the program's text printed below it:
@@ -100,7 +102,8 @@ export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { re
   let seen: Asking | null = null;
   let seenOn: string | null = null;
   let active: string | null = null;
-  let since = { at: 0, inputs: 0 };
+  /** When the cursor was first seen on the prompt, what was sent by then, and how many lines below it the program itself then went. */
+  let since: { at: number; inputs: number; below: number | null } = { at: 0, inputs: 0, below: null };
   const screen = (): { lines: string[]; starts: number[]; buffer: ReturnType<typeof screenRows> } => {
     const lines: string[] = [];
     const starts: number[] = [];
@@ -149,14 +152,17 @@ export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { re
       let first = last;
       while (first > 0 && asked[first - 1]!.trimEnd() === words) first--;
       const asking: Asking = { prompt, repeats: last - first, cut: first === 0 };
-      if (promptHasCursor(lines, starts, buffer.baseY + buffer.cursorY, buffer.cursorX, term.cols)) {
-        if (facts && (seen === null || !sameAsking(seen, asking))) since = { at: facts.now(), inputs: facts.inputs(pane) };
+      const cursorRow = buffer.baseY + buffer.cursorY;
+      const same = seen !== null && sameAsking(seen, asking);
+      if (promptHasCursor(lines, starts, cursorRow, buffer.cursorX, term.cols)) {
+        if (facts && (!same || since.below !== null)) since = { at: facts.now(), inputs: facts.inputs(pane), below: null };
         seen = asking;
         active = prompt;
-      } else if (seen === null || !sameAsking(seen, asking)) active = prompt;
+      } else if (!same) active = prompt;
       else if (settled === true) {
-        if (facts && facts.now() - since.at < ANSWER_TAKES_MS && facts.inputs(pane) === since.inputs) seen = null;
-        else active = null;
+        const below = starts.filter((row) => row <= cursorRow).length - 1 - last;
+        if (facts && facts.inputs(pane) === since.inputs && (since.below !== null || facts.now() - since.at < ANSWER_TAKES_MS)) since.below = below;
+        active = since.below !== null && below <= since.below ? prompt : null;
       }
       return active;
     },
