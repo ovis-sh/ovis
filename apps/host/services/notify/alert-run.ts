@@ -1,5 +1,3 @@
-import { PAGE_USE_LASTS_MS } from "../../../../packages/protocol/notify-policy.ts";
-
 /**
  * One alert on its way out: the wait before it goes, the wait while a window of the app is in use, and the further tries
  * for a device whose push service did not take it. What it says, and to whom, is read anew for each try by `send` (push.ts).
@@ -69,8 +67,8 @@ export class AlertRun<T> {
   private refuted = 0;
   private due: { readonly about: unknown } | null = null;
   private giveUpAt: number | null = null;
-  /** a page reported what it tells of as read (`read`); `left`: at some time since then no window was in use */
-  private report: { readonly at: number; left: boolean; sure: boolean } | null = null;
+  /** `shown`: a page says that somebody saw what it tells of; `yes`: and a window was in use with that */
+  private seen: "no" | "shown" | "yes" = "no";
 
   constructor(private readonly options: AlertRunOptions<T>) {}
 
@@ -92,37 +90,23 @@ export class AlertRun<T> {
   }
 
   /**
-   * A page reports what it tells of as read. `shown`: somebody just brought it into view there, which ends the alert. A
-   * page also reports what finished in the pane it has in front, and it does not know whether anybody is there: that
-   * ends the alert only once a window was used after the report (`readBySomeone`). Until then, whoever pressed Enter and
-   * walked away is still told.
+   * A page says that somebody saw what it tells of (packages/protocol/seen.ts, `new`), which ends the alert. An older page
+   * says so too where its pane came into view in front of nobody, so a window has to be in use: the word of that travels on
+   * another connection and may come later, so each look asks again.
    */
-  read(shown: boolean): void {
-    const { clock, inUse } = this.options;
-    this.report ??= { at: clock.now(), left: !inUse(), sure: false };
-    if (!shown || !inUse()) return;
-    this.report.sure = true;
-    this.cancel();
+  read(): void {
+    if (this.seen === "no") this.seen = "shown";
+    if (this.wasSeen()) this.cancel();
   }
 
-  /** A page said that its window came into use or no longer is: a visit between two looks counts too. */
-  windowsChanged(): void {
-    if (this.report === null || !this.readBySomeone()) return;
-    this.report.sure = true;
-    this.cancel();
-  }
-
-  /** In use says that a key or pointer came within PAGE_USE_LASTS_MS: that much later, or after a time out of use, it came after the report. */
-  private readBySomeone(): boolean {
-    const { report } = this;
-    if (report === null || report.sure) return report !== null;
-    if (!this.options.inUse()) { report.left = true; return false; }
-    return report.left || this.options.clock.now() - report.at >= PAGE_USE_LASTS_MS;
+  private wasSeen(): boolean {
+    if (this.seen === "shown" && this.options.inUse()) this.seen = "yes";
+    return this.seen === "yes";
   }
 
   /** Whether there is still something to tell. */
   private stands(): boolean {
-    return this.options.standing() && !this.readBySomeone() && (this.due === null || this.options.about() === this.due.about);
+    return this.options.standing() && !this.wasSeen() && (this.due === null || this.options.about() === this.due.about);
   }
 
   private async part(work: Promise<void>): Promise<void> {
@@ -155,7 +139,7 @@ export class AlertRun<T> {
     const refuted = this.refuted;
     const left = await send(to, {
       first: tries === 0, overtime,
-      stopped: () => !standing() || this.readBySomeone() || ((overtime || tries > 0) && this.refuted !== refuted),
+      stopped: () => !standing() || this.wasSeen() || ((overtime || tries > 0) && this.refuted !== refuted),
     });
     if (left === "held") return this.hold(to, tries);
     if (this.refuted !== refuted) return;

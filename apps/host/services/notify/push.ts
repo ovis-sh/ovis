@@ -594,8 +594,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       key, machineId, paneId, ...(about.questionAt === undefined ? {} : { questionAt: about.questionAt }), silenced: false,
       cancel: () => { for (const run of runs) run.cancel(); },
       dropLate: () => { for (const run of runs) run.dropLate(); },
-      ...(about.finish ? { read: (shown: boolean) => { for (const run of runs) run.read(shown); } } : {}),
-      windowsChanged: () => { for (const run of runs) run.windowsChanged(); },
+      ...(about.finish ? { read: () => { for (const run of runs) run.read(); } } : {}),
     };
     waiting.set(key, entry);
     unsent.add(entry);
@@ -680,8 +679,8 @@ export function createPushService(options: PushServiceOptions): PushService {
     const previous = lastStatus.get(key);
     lastStatus.set(key, status);
     if (previous === status) return;
-    // herdr-core says idle for a finish that is seen, and Ovis marked it so for a page that had the pane in front. Whether
-    // anybody was there is for the alert to find out (alert-run.ts `read`)
+    // herdr-core says idle for a finish that is seen, and Ovis marked it so for a page that had the pane in front, with
+    // somebody there or nobody: only a page that knows of somebody calls the alert off (`finishRead`)
     if (previous === "done" && status === "idle" && [...unsent].some((entry) => entry.key === key && entry.marked)) return;
     callOff(key);
     if (shouldNotifyStatus(previous, status)) alertFor(key, machineId, paneId, status, worked);
@@ -1008,14 +1007,10 @@ export function createPushService(options: PushServiceOptions): PushService {
       for (const entry of [...unsent]) {
         if (entry.key !== key || !entry.read) continue;
         if (marked) entry.marked = true;
-        entry.read(shown);
+        if (shown) entry.read();
       }
       // the chat webhook may still be trying. On herdr-core the pane says idle by now, as it does for an error
       if (shown && windowInUse() && hooked.get(key)?.kind === "done") bump(key);
-    },
-
-    windowsChanged() {
-      for (const entry of [...unsent]) entry.windowsChanged();
     },
 
     async onFailed(paneId, machineId = "local", failedBeforeQueuedTurn) {

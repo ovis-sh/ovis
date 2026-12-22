@@ -3,34 +3,28 @@
   "slow": true,
   "mutants": [
     {
-      "name": "a-page-with-nobody-there-reads-it",
-      "before": "return report.left || this.options.clock.now() - report.at >= PAGE_USE_LASTS_MS;",
-      "after": "return true;",
+      "name": "shown-to-nobody-ends-it",
+      "before": "if (this.seen === \"shown\" && this.options.inUse()) this.seen = \"yes\";",
+      "after": "if (this.seen === \"shown\") this.seen = \"yes\";",
       "breaks": "whoLeftIsTold"
     },
     {
-      "name": "shown-to-nobody-ends-it",
-      "before": "if (!shown || !inUse()) return;",
-      "after": "if (!shown) return;",
-      "breaks": "whoLeftIsTold"
+      "name": "a-word-before-the-window-is-in-use-is-lost",
+      "before": "if (this.seen === \"no\") this.seen = \"shown\";",
+      "after": "if (this.options.inUse()) this.seen = \"yes\";",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "forgets-that-it-was-seen-once-the-window-is-left",
+      "before": "return this.seen === \"yes\";",
+      "after": "return this.seen === \"yes\" && this.options.inUse();",
+      "breaks": "nothingWrongWasTold"
     },
     {
       "name": "a-window-that-came-into-use-loses-it",
       "before": "if (left === \"held\") return this.hold(to, tries);",
       "after": "if (left === \"held\") return;",
       "breaks": "whoLeftIsTold"
-    },
-    {
-      "name": "coming-back-is-not-reading",
-      "before": "{ report.left = true; return false; }",
-      "after": "return false;",
-      "breaks": "nothingWrongWasTold"
-    },
-    {
-      "name": "a-short-visit-is-not-seen",
-      "before": "if (this.report === null || !this.readBySomeone()) return;",
-      "after": "return;",
-      "breaks": "nothingWrongWasTold"
     },
     {
       "name": "tried-again-after-the-roster-denied-it",

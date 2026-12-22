@@ -265,13 +265,11 @@ export interface PushService {
   firstStatus(paneId: string, created: AgentStatus, status: AgentStatus, machineId?: string, reported?: AgentStatus): Promise<void>;
   onStatus(paneId: string, status: AgentStatus, machineId?: string, reported?: AgentStatus): Promise<void>;
   /**
-   * A page reports the pane's last finish as read: `shown` when somebody just brought it into view there, else because
-   * the pane was in front when it came, with somebody there or nobody. An alert still waiting for it is called off once
-   * a person is known to have been there. `marked`: herdr-core is told that the finish is seen, and answers with a status.
+   * A page reports the pane's last finish as read. `shown`: somebody saw it there, which calls off an alert still waiting
+   * for it. Else the page only had the pane in front, with somebody there or nobody, and the alert stands. `marked`:
+   * herdr-core is told that the finish is seen, and answers with a status.
    */
   finishRead(paneId: string, how: { shown: boolean; marked: boolean }, machineId?: string): void;
-  /** a page said that its window came into use or no longer is (`inUse`); a connection that dropped or came back says neither */
-  windowsChanged(): void;
   onEnded(paneId: string, machineId?: string): Promise<void>;
   /** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, as an ended one */
   onTerminalsLost(machineId?: string): Promise<void>;
@@ -467,9 +465,8 @@ export interface Scheduled {
   cancel: () => void;
   /** a roster says that what it tells of is over: what waits past its first due time goes */
   dropLate: () => void;
-  /** a finish's: a page reports it as read (alert-run.ts `read`) */
-  read?: (shown: boolean) => void;
-  windowsChanged: () => void;
+  /** a finish's: a page says that somebody saw it (alert-run.ts `read`) */
+  read?: () => void;
   /** a page reported it as read and Ovis told herdr-core so: the core's idle that follows says no more than the page did */
   marked?: boolean;
 }

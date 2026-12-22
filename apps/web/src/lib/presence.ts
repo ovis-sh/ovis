@@ -3,6 +3,7 @@ import { PAGE_USE_LASTS_MS } from "../../../../packages/protocol/notify-policy.t
 /** Whether somebody uses this page: visible, with focus, and a key or a pointer in it within PAGE_USE_LASTS_MS. The server holds back alerts meanwhile. */
 
 const listeners = new Set<(active: boolean) => void>();
+const useListeners = new Set<() => void>();
 let usedAt = -Infinity;
 let pointer: { readonly x: number; readonly y: number } | null = null;
 let told = false;
@@ -14,7 +15,7 @@ export function pageInFront(): boolean {
   return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
 }
 
-function pageInUse(): boolean {
+export function pageInUse(): boolean {
   return pageInFront() && Date.now() - usedAt < PAGE_USE_LASTS_MS;
 }
 
@@ -38,6 +39,7 @@ function used(event: Event): void {
   }
   usedAt = Date.now();
   if (!told) update();
+  if (pageInFront()) for (const listener of [...useListeners]) listener();
 }
 
 const USES = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
@@ -58,6 +60,23 @@ function watch(): () => void {
   };
 }
 
+function unwatchIfUnheard(): void {
+  if (listeners.size + useListeners.size > 0) return;
+  unwatch?.();
+  unwatch = null;
+}
+
+/** Runs `listener` at each key or pointer in the page, after those of `watchPageInUse` heard that it came into use by it. */
+export function onPageUse(listener: () => void): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") return () => {};
+  unwatch ??= watch();
+  useListeners.add(listener);
+  return () => { useListeners.delete(listener); unwatchIfUnheard(); };
+}
+
+/** What a page knows of the person at it, for what it says of a finish in front (sidebarActivity.tsx). */
+export const PAGE_USE = { inUse: pageInUse, onUse: onPageUse };
+
 /** Tells `listener` whether the page is in use, now and at each change. */
 export function watchPageInUse(listener: (active: boolean) => void): () => void {
   if (typeof window === "undefined" || typeof document === "undefined") return () => {};
@@ -65,10 +84,5 @@ export function watchPageInUse(listener: (active: boolean) => void): () => void 
   update();
   listeners.add(listener);
   listener(told);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size > 0) return;
-    unwatch?.();
-    unwatch = null;
-  };
+  return () => { listeners.delete(listener); unwatchIfUnheard(); };
 }

@@ -62,18 +62,21 @@ async function openWindow() {
     return socket;
   };
   let ws = await connect();
-  const close = (): Promise<unknown> => new Promise((resolve) => { ws.onclose = resolve; ws.close(); });
-  const inUse = async (active: boolean): Promise<void> => {
+  const close = async (): Promise<void> => {
+    if (ws.readyState === WebSocket.CLOSED) return;
+    await new Promise((resolve) => { ws.onclose = resolve; ws.close(); });
+  };
+  const inUse = async (active: boolean, at = ws): Promise<void> => {
     // answered in order: once the pong is here, the server knows
-    const answered = new Promise((resolve) => { ws.onmessage = ({ data }) => { if (String(data).includes('"pong"')) resolve(null); }; });
-    ws.send(JSON.stringify({ type: "presence", active }));
-    ws.send(JSON.stringify({ type: "ping", id: 1 }));
+    const answered = new Promise((resolve) => { at.onmessage = ({ data }) => { if (String(data).includes('"pong"')) resolve(null); }; });
+    at.send(JSON.stringify({ type: "presence", active }));
+    at.send(JSON.stringify({ type: "ping", id: 1 }));
     await answered;
   };
   await inUse(true);
   handlers.onBaseline(snapshot().panes as never, new Set(), Date.now(), new Map(), []);
   await clientSnapshot();
-  const read = async (body: { pc: string; epoch: string; id: number; presented: "new" | "held" }): Promise<void> => {
+  const read = async (body: { pc: string; epoch: string; id: number; presented?: "new" | "held" }): Promise<void> => {
     const answer = await fetch(`${base}/api/seen`, { method: "POST", headers: { "content-type": "application/json", origin: base, "x-herdr-web": "1" }, body: JSON.stringify({ pane: "w1:p1", ...body }) });
     expect(answer.status).toBe(200);
   };
@@ -88,7 +91,7 @@ async function openWindow() {
     await push.settled();
     return phone.received.map(({ payload }) => payload.body);
   };
-  return { push, ws, inUse, read, finish, bodies, close, reconnect: async () => { await close(); ws = await connect(); } };
+  return { push, ws, inUse, read, finish, bodies, close, connect, reconnect: async () => { await close(); ws = await connect(); } };
 }
 
 it("does not push a finish read in the open window", async () => {
@@ -123,26 +126,62 @@ it("pushes one the page reports by itself, for a pane left in front of nobody", 
   ws.close();
 }, 20_000);
 
-it("does not push one the page reported, once the window was left and used again before the push was due", async () => {
+it("does not push one the page had in front, once somebody used that page", async () => {
   const { inUse, read, finish, bodies, close } = await openWindow();
   jest.useFakeTimers();
-  await read({ pc: "local", ...await finish(), presented: "held" });
-  for (const active of [false, true, false]) await inUse(active);
-  jest.advanceTimersByTime(2 * MINUTE);
+  const done = await finish();
+  await read({ pc: "local", ...done, presented: "held" });
+  await inUse(false);
+  jest.advanceTimersByTime(MINUTE / 2);
+  await inUse(true);
+  await read({ pc: "local", ...done, presented: "new" });
+  await inUse(false);
+  jest.advanceTimersByTime(6 * MINUTE);
   expect(await bodies()).toEqual([]);
   await close();
 }, 20_000);
 
-it("pushes one the page reported when its connection only dropped and came back", async () => {
-  const { inUse, read, finish, bodies, close, reconnect } = await openWindow();
+// the page says no more than that it has the pane in front: whatever windows do after that, it is no proof that somebody read it
+type Desk = Awaited<ReturnType<typeof openWindow>>;
+const AFTER_THE_REPORT: Record<string, (desk: Desk) => Promise<void>> = {
+  "its connection drops while the push is held, and comes back": async ({ inUse, close, reconnect }) => {
+    jest.advanceTimersByTime(70_000);
+    await close();
+    jest.advanceTimersByTime(3_000);
+    await reconnect();
+    await inUse(true);
+    jest.advanceTimersByTime(30_000);
+    await inUse(false);
+  },
+  "an older page says in use for as long as it has focus": async () => {},
+  "another device is used for a moment, the one with the pane idle": async ({ inUse, connect }) => {
+    await inUse(false);
+    const other = await connect();
+    await inUse(true, other);
+    jest.advanceTimersByTime(2_000);
+    await inUse(false, other);
+    other.close();
+  },
+  "another device is used for a moment, the one with the pane closed": async ({ inUse, close, connect }) => {
+    jest.advanceTimersByTime(70_000);
+    await close();
+    jest.advanceTimersByTime(3_000);
+    const other = await connect();
+    await inUse(true, other);
+    jest.advanceTimersByTime(2_000);
+    await inUse(false, other);
+    other.close();
+  },
+};
+it.each(Object.keys(AFTER_THE_REPORT).flatMap((what) => [[what, "held"], [what, undefined]] as const))("pushes one a page only had in front, though %s (it says %s)", async (what, presented) => {
+  const desk = await openWindow();
   jest.useFakeTimers();
-  await read({ pc: "local", ...await finish(), presented: "held" });
-  await reconnect();
-  for (const active of [true, false]) await inUse(active);
-  jest.advanceTimersByTime(2 * MINUTE);
-  expect(await bodies()).toEqual(["work finished"]);
-  await close();
-}, 20_000);
+  await desk.read({ pc: "local", ...await desk.finish(), ...(presented && { presented }) });
+  await AFTER_THE_REPORT[what]!(desk);
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await desk.bodies()).toEqual(["work finished"]);
+  await desk.close();
+}, 5_000);
 
 it("takes a late report of an earlier finish for that one only", async () => {
   const { ws, inUse, read, finish, bodies } = await openWindow();

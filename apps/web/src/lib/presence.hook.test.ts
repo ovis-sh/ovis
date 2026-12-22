@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { openPage, type Page } from "./page.fixture.ts";
-import { watchPageInUse } from "./presence.ts";
+import { onPageUse, watchPageInUse } from "./presence.ts";
 
 const MINUTE = 60_000;
 
@@ -82,6 +82,23 @@ describe("whether a page is in use", () => {
     expect(told).toEqual([false, true, false]);
     event("keydown");
     expect(told).toEqual([false, true, false, true]);
+  });
+
+  it("tells of each key or pointer in a page in front, after the page was said to be in use by it", () => {
+    const heard: string[] = [];
+    const stops = [onPageUse(() => { heard.push(told.at(-1) ? "in use" : "not in use"); })];
+    event("keydown");
+    event("pointermove", { screenX: 10, screenY: 10 });
+    expect(heard).toEqual(["in use"]);
+    event("pointermove", { screenX: 11, screenY: 10 });
+    expect(heard).toHaveLength(2);
+    focused = false;
+    event("pointermove", { screenX: 12, screenY: 10 });
+    expect(heard).toHaveLength(2);
+    focused = true;
+    stops.pop()!();
+    event("keydown");
+    expect(heard).toHaveLength(2);
   });
 
   it("tells each connection, one that opens later too, and hears nothing once all are closed", () => {

@@ -111,7 +111,6 @@ describe("an alert while somebody is at a window", () => {
 });
 
 describe("a finish that was read", () => {
-  const LEFT_IN_FRONT = { shown: false, marked: false };
   const SHOWN = { shown: true, marked: false };
 
   it.each(["local", "pc-2"])("is not told once somebody brought it into view (PC %s)", async (machineId) => {
@@ -153,32 +152,15 @@ describe("a finish that was read", () => {
     expect(fake.tries).toBe(1);
   });
 
-  it.each([["Herdr 1", false], ["herdr-core", true]] as const)("is not told to whoever watched it finish and left later (%s)", async (_runtime, marked) => {
+  it.each([["Herdr 1", false], ["herdr-core", true]] as const)("is not told to whoever watched it finish and used the page then (%s)", async (_runtime, marked) => {
     const { push, clock, at } = desk();
     await push.onStatus("w1:p1", "done");
     push.finishRead("w1:p1", { shown: false, marked });
     if (marked) await push.onStatus("w1:p1", "idle");
-    await clock.to(3 * MINUTE);
+    push.finishRead("w1:p1", { shown: true, marked });
     at.inUse = false;
     await clock.to(60 * MINUTE);
     expect(fake.tries).toBe(0);
-  });
-
-  const LEFT = false, BACK = true;
-  it.each([
-    ["with nobody at any window as it finished", false, [BACK, LEFT], []],
-    ["after they had left the pane in front", true, [LEFT, BACK, LEFT], []],
-    ["unless they only left", true, [LEFT], ["work finished"]],
-  ] as const)("is not told to whoever was at a window again and left before the alert was due, %s", async (_when, inUse, windows, told) => {
-    const { push, clock, at, received } = desk();
-    at.inUse = inUse;
-    await push.onStatus("w1:p1", "done");
-    push.finishRead("w1:p1", LEFT_IN_FRONT);
-    await clock.to(3_000);
-    for (const now of windows) { at.inUse = now; push.windowsChanged(); }
-    await clock.to(60 * MINUTE);
-    expect(await received(told.length)).toEqual([...told]);
-    expect(fake.tries).toBe(told.length);
   });
 
   /** Whether the chat webhook would still send, some time after somebody brought the finish into view and left. */
@@ -219,7 +201,7 @@ describe("a finish that was read", () => {
   it("leaves the next finish of the pane alone", async () => {
     const { push, clock, at, received } = desk();
     await push.onStatus("w1:p1", "done");
-    push.finishRead("w1:p1", LEFT_IN_FRONT);
+    push.finishRead("w1:p1", SHOWN);
     await push.onStatus("w1:p1", "working");
     await push.onStatus("w1:p1", "done");
     await clock.to(3 * MINUTE);

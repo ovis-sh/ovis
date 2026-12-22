@@ -528,7 +528,8 @@ whether the test was sent or failed; a missing subscription offers **Turn alerts
 An Ovis window in use on any device holds back alerts: one in front, with a key, a pointer or a touch in the last two
 minutes. They go out about ten seconds after the last such window was left, hidden or no longer used. A question, a
 finish or an error goes out after five minutes in any case; that a terminal ended does not, as you were there all along.
-A finish you read meanwhile is not sent. Each pane keeps one alert: a new one replaces its last.
+A finish is not sent once you opened its pane, or touched a key or the pointer in the window that shows it. Each pane
+keeps one alert: a new one replaces its last.
 
 An alert for an approval or a question with two short options (**Allow** / **Deny**, **Yes** /
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening

@@ -213,9 +213,8 @@ describe("an alert while a window is in use", () => {
   });
 });
 
-describe("a finish a page reports as read", () => {
-  const TWO_MINUTES = 120_000;
-  /** Due after a minute; `changes`: when a window comes into use or is left, and what a page reports. */
+describe("a finish somebody saw at a page", () => {
+  /** Due after a minute; `changes`: when a window comes into use or is left, and when a page says that somebody saw it. */
   async function told(changes: [number, (run: AlertRun<string>, state: { inUse: boolean }) => void][], inUse = false) {
     const { clock, run, state, times } = alert();
     state.inUse = inUse;
@@ -226,33 +225,22 @@ describe("a finish a page reports as read", () => {
     return times();
   }
 
-  it("is not told once somebody brought its pane into view", async () => {
-    expect(await told([[70_000, (run) => run.read(true)]], true)).toEqual([]);
-    expect(await told([[1_000, (run) => run.read(true)]], true)).toEqual([]);
+  it("is not told, before it was due or while it is held", async () => {
+    expect(await told([[1_000, (run) => run.read()]], true)).toEqual([]);
+    expect(await told([[70_000, (run) => run.read()]], true)).toEqual([]);
   });
 
-  it("is told to whoever pressed Enter and walked away, though its pane was left in front", async () => {
-    // the last key was a minute before the finish: the page counts as in use for one more
-    expect(await told([[1, (run) => run.read(false)], [50_000, (_run, state) => { state.inUse = false; }]], true)).toEqual([60_000]);
-    expect(await told([[1, (run) => run.read(false)], [100_000, (_run, state) => { state.inUse = false; }]], true)).toEqual([112_000]);
+  it("is told where no window is in use: an older page says so with nobody there", async () => {
+    expect(await told([[1, (run) => run.read()]])).toEqual([60_000]);
   });
 
-  it("is told when nobody was there at all, whatever the page says", async () => {
-    expect(await told([[1, (run) => run.read(false)]])).toEqual([60_000]);
-    expect(await told([[1, (run) => run.read(true)]])).toEqual([60_000]);
-  });
-
-  it("is not told to whoever sat before it: a window still in use after two minutes was used since", async () => {
-    expect(await told([[1, (run) => run.read(false)], [TWO_MINUTES + 5_000, (_run, state) => { state.inUse = false; }]], true)).toEqual([]);
-  });
-
-  it("is not told to whoever comes back to it before it goes out", async () => {
-    expect(await told([[1, (run) => run.read(false)], [59_000, (_run, state) => { state.inUse = true; }]])).toEqual([]);
+  it("is not told where the word that the window is in use comes later", async () => {
+    expect(await told([[1, (run) => run.read()], [3_000, (_run, state) => { state.inUse = true; }]])).toEqual([]);
   });
 
   it("does not go out where the reading comes while its title is looked up, nor again where a first try failed", async () => {
     const seen: boolean[] = [];
-    const { clock, run, state, times } = alert({ answers: [(now) => { state.inUse = true; run.read(true); seen.push(now.stopped()); return []; }] });
+    const { clock, run, state, times } = alert({ answers: [(now) => { state.inUse = true; run.read(); seen.push(now.stopped()); return []; }] });
     void run.start(["a"]);
     await clock.to(1_000);
     expect(seen).toEqual([true]);
@@ -260,7 +248,7 @@ describe("a finish a page reports as read", () => {
     void failed.run.start(["a"]);
     await failed.clock.to(5);
     failed.state.inUse = true;
-    failed.run.read(true);
+    failed.run.read();
     await failed.clock.to(1_000);
     expect([times(), failed.times()]).toEqual([[0], [0]]);
   });
