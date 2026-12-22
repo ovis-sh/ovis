@@ -937,7 +937,7 @@ it("tells that another PC's terminal ended whose agent quit before it moved", as
   const stateDir = mkdtempSync(join(tmpdir(), "herdr-machine-moved-"));
   cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }));
   const told: string[] = [];
-  const pushService = createPushService({ stateDir, webhook: { prefs: () => null, wants: () => true, generation: () => 0, send: ({ kind, pane_id }) => { told.push(`${kind} ${pane_id}`); } } });
+  const pushService = createPushService({ stateDir, webhook: { prefs: () => null, wants: () => true, generation: () => 0, destination: () => null, send: ({ kind, pane_id }) => { told.push(`${kind} ${pane_id}`); } } });
   const { manager, drive, remote, runtime, send } = await remoteFixture({ pushService });
   const at = (pane_id: string, agent: string | null) => { const next = snapshot(agent === null ? "unknown" : "idle"); Object.assign(next.panes[0]!, { pane_id, agent }); return next; };
   for (const agent of ["codex", null]) { remote.set(at("w1:p1", agent)); await drive.refresh(runtime); }
