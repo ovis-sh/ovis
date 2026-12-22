@@ -39,11 +39,11 @@ final class RegistryCheckTests: XCTestCase {
         XCTAssertEqual(refused?.message, "/Users/me")
         XCTAssertEqual(refused?.command, "chmod g-w,o-w ~")
         XCTAssertEqual(refusal("UNSAFE \(bridges)\nHOMEUNSAFE /Users/me\n")?.kind, "home-unsafe")
-        for (why, fix) in [("mode", "chmod g-w,o-w ~"), ("owner", "sudo chown \"$(id -u)\" ~"), ("acl", "chmod -N ~"), ("unread", "ls -ld ~")] {
+        for (why, fix) in [("mode", "chmod g-w,o-w ~"), ("owner", "ls -ld ~"), ("acl", "chmod -N ~"), ("unread", "ls -ld ~")] {
             XCTAssertEqual(refusal("HOMEUNSAFE /Users/me\nHOMEWHY \(why)\n")?.command, fix, why)
         }
         // the reason right after the refusal alone, as remote-host.ts refuseUnsafe
-        XCTAssertEqual(refusal("HOMEWHY acl\nHOMEUNSAFE /Users/me\nHOMEWHY owner\nHOMEWHY mode\n")?.command, "sudo chown \"$(id -u)\" ~")
+        XCTAssertEqual(refusal("HOMEWHY acl\nHOMEUNSAFE /Users/me\nHOMEWHY owner\nHOMEWHY mode\n")?.command, "ls -ld ~")
         for answer in ["HOMEUNSAFE /Users/me\nlauncher=launchd\nHOMEWHY acl\n", "HOMEUNSAFE /Users/me\nHOMEWHY other\nHOMEWHY acl\n", "HOMEWHY acl\nHOMEUNSAFE /Users/me\n"] {
             XCTAssertEqual(refusal(answer)?.command, "chmod g-w,o-w ~", answer)
         }

@@ -4,7 +4,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
-import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, systemTools, type BridgeDescriptor } from "./bridge.ts";
+import * as herdrClient from "../../herdr/client.ts";
+import { bridgeIdentity, bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, systemTools, type BridgeDescriptor } from "./bridge.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { homeUnsafe, registryUnsafe, toolMissing } from "./machine-setup.ts";
 import { guardLibrary, guardPath, OwnerGuardReleaseFailed } from "../../platform/owner-guard.ts";
@@ -275,6 +276,19 @@ describe("the bridges' folders", () => {
       spyOn(fs, "fstatSync").mockImplementation(((fd: number, options?: fs.StatSyncOptions) => signed(fstat(fd, options))) as typeof fs.fstatSync),
     ];
     try { expect(ensureBridgeRegistry(bridges, `${tools}:/usr/bin:/bin`).folders.map(({ path }) => path)).toEqual(folders); }
+    finally { for (const spy of spies) spy.mockRestore(); }
+  });
+
+  // the app holds this id to what stat(1) prints of the socket there (bridge-proof.ts coreSocketConfined): past 2^53 a number rounds it
+  it.each([["past 2^53", (1n << 53n) + 1n], ["past 2^63", (1n << 63n) + 43n]])("names herdr's socket by the inode stat(1) prints when it is %s", async (_, inode) => {
+    const socket = join(root, "herdr-core.sock"), real = fs.statSync(root, { bigint: true });
+    const numbered = ((_path: fs.PathLike, options?: fs.StatSyncOptions) => options?.bigint ? { dev: real.dev, ino: BigInt.asIntN(64, inode) } : { dev: Number(real.dev), ino: Number(inode) }) as unknown as typeof fs.statSync;
+    const spies = [
+      spyOn(herdrClient, "herdrSocketPath").mockReturnValue(socket),
+      spyOn(herdrClient, "ping").mockResolvedValue({ version: "0.1.23", protocol: 22, runtime: "herdr-core" }),
+      spyOn(fs, "statSync").mockImplementation(numbered),
+    ];
+    try { expect((await bridgeIdentity(false)).socket_id).toBe(`${real.dev}:${inode}`); }
     finally { for (const spy of spies) spy.mockRestore(); }
   });
 

@@ -45,14 +45,14 @@ final class RegistryCheck {
     }
 
     /**
-     * What fixes a home folder the PC refused, run there, by the reason it gave (`HOMEWHY`, as
-     * apps/host/services/machines/machine-setup.ts homeUnsafe has its advice): another owner, a Mac's access list, an owner
-     * and mode that could not be read, or else its mode.
+     * The command to run on the PC for a home folder it refused, by the reason it gave (`HOMEWHY`, as
+     * apps/host/services/machines/machine-setup.ts homeUnsafe has its advice): for a Mac's access list or its mode, what
+     * fixes it; for another owner, or an owner and mode that could not be read, what shows them. Never a chown: the folder
+     * may be another account's.
      */
     static String homeFix(String why) {
-        if ("owner".equals(why)) return "sudo chown \"$(id -u)\" ~";
         if ("acl".equals(why)) return "chmod -N ~";
-        if ("unread".equals(why)) return "ls -ld ~";
+        if ("owner".equals(why) || "unread".equals(why)) return "ls -ld ~";
         return "chmod g-w,o-w ~";
     }
 

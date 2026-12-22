@@ -31,14 +31,14 @@ public enum RegistryCheck {
         return "sh -c '" + inner.replacingOccurrences(of: "'", with: "'\\''") + "'; "
     }
 
-    /// What fixes a home folder the PC refused, run there, by the reason it gave (`HOMEWHY`, as
-    /// apps/host/services/machines/machine-setup.ts homeUnsafe has its advice): another owner, a Mac's access list, an owner
-    /// and mode that could not be read, or else its mode.
+    /// The command to run on the PC for a home folder it refused, by the reason it gave (`HOMEWHY`, as
+    /// apps/host/services/machines/machine-setup.ts homeUnsafe has its advice): for a Mac's access list or its mode, what
+    /// fixes it; for another owner, or an owner and mode that could not be read, what shows them. Never a chown: the folder
+    /// may be another account's.
     public static func homeFix(_ why: String?) -> String {
         switch why {
-        case "owner": return "sudo chown \"$(id -u)\" ~"
         case "acl": return "chmod -N ~"
-        case "unread": return "ls -ld ~"
+        case "owner", "unread": return "ls -ld ~"
         default: return "chmod g-w,o-w ~"
         }
     }

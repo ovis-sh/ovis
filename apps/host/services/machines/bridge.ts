@@ -165,7 +165,7 @@ export function ensureBridgeRegistry(dir = bridgeRegistry(), tools?: string): Ch
   return checked;
 }
 
-/** A folder's device and inode as stat(1) prints them: unsigned, where a bigint stat gives an NFS inode past 2^63 as negative (#4089). */
+/** A path's device and inode as stat(1) prints them: unsigned, where a bigint stat gives an NFS inode past 2^63 as negative (#4089). */
 const idOf = (stats: { dev: bigint; ino: bigint }): string => `${BigInt.asUintN(64, stats.dev)}:${BigInt.asUintN(64, stats.ino)}`;
 /** A folder's device and inode, as the check prints them; a link is refused. */
 function identity(path: string): string {
@@ -332,14 +332,14 @@ function writeLegacyRegistration(legacy: LegacyHold, body: string): boolean {
 export async function bridgeIdentity(sidecar = sidecarAvailable()): Promise<BridgeIdentity> {
   const socket = socketPath();
   let stat;
-  try { stat = statSync(socket); } catch (error) {
+  try { stat = statSync(socket, { bigint: true }); } catch (error) {
     // A herdr that is not running leaves no socket (on Windows, no marker). Said by code and
     // without the path: the server that asked shows this to whoever is adding the PC.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HerdrError("socket_missing", "herdr's socket is missing; herdr is not running for this session");
     throw error;
   }
   const info = attachableIdentity(await ping(), sidecar);
-  return { pid: process.pid, managed_remote: process.env["OVIS_REMOTE"] === "1", bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: `${stat.dev}:${stat.ino}`, herdr: info };
+  return { pid: process.pid, managed_remote: process.env["OVIS_REMOTE"] === "1", bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: idOf(stat), herdr: info };
 }
 /**
  * Whether the bridge a descriptor names still runs: a PID now held by a process of another birth
