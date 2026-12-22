@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jobProcessesBelow, linuxForegroundJob, linuxTerminalChild, readsTerminal, takesLines } from "./foreground-job.ts";
@@ -98,6 +98,7 @@ describe.skipIf(process.platform !== "linux")("the program an agent gave its ter
     ["below an agent that a launcher started, and that started itself again", `if [ "$1" ]; then ${editor}; else bash the-agent again; fi`, "sh -c 'bash the-agent; :'", found("sh -c echo child; read -r x")],
     ["the newer of two", `sleep 60 <&0 & sleep 0.1; ${editor}`, undefined, found("sh -c echo child; read -r x")],
     ["a program that keeps the terminal and does not read it", "sh -c 'echo child; sleep 60; :' <&0 & wait", undefined, found("sh -c echo child; sleep 60; :", { reads: false })],
+    ["an editor on the terminal by its other name", `${editor} < /dev/tty`, undefined, found("sh -c echo child; read -r x")],
     ["none: the launcher of an agent at rest", "echo child; read -r x", "sh -c 'bash the-agent; :'", null],
     ["none: a tool server on a pipe", `: | ${waits}`, undefined, null],
     ["none: a command without input", `${waits} < /dev/null`, undefined, null],
@@ -105,6 +106,17 @@ describe.skipIf(process.platform !== "linux")("the program an agent gave its ter
     ["none: no agent there", editor, "bash ./the-agent", null],
   ])("%s", async (_, script, launch, expected) => {
     expect(await below(script, launch, expected?.reads)).toEqual(expected);
+  });
+
+  it("none: a program that stays in the agent's job with another terminal for its input", async () => {
+    const other = Bun.spawn(["sleep", "60"], { terminal: { cols: 80, rows: 24 } });
+    try {
+      expect(await below(`${waits} < ${readlinkSync(`/proc/${other.pid}/fd/0`)}`)).toBeNull();
+    } finally {
+      other.terminal!.close();
+      other.kill();
+      await other.exited;
+    }
   });
 
   it("says nothing of a terminal that is not there", async () => {

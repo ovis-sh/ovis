@@ -47,6 +47,7 @@ describe.skipIf(process.platform !== "linux")("terminalHolder", () => {
     ["a window editor of an agent whose box nobody reads", "nobody", { whole: true }, true],
     // held for no reason, a message would be held every day
     ["a program that has the terminal from the agent's start", "claude", { reads: true, after: 3_000 }, false],
+    ["the same while the terminal still takes whole lines, as an agent's does that starts", "claude", { whole: true, after: 3_000 }, false],
     ["vim under an agent whose box nobody reads", "nobody", {}, false],
     ["a helper started later that keeps the terminal beside Claude's box", "claude", { shows: CLAUDE_BOX }, false],
     ["the same beside Codex's box", "codex", { shows: CODEX_BOX }, false],
@@ -68,6 +69,17 @@ describe.skipIf(process.platform !== "linux")("terminalHolder", () => {
     child.mockClear();
     await terminalHolder("p", "claude");
     expect(child.mock.calls[0]![1](screenOf("/home/user/.hermes/hermes-agent/ui-tui/dist/entry.js"))).toBe(false);
+  });
+
+  it.each<[string, string, string, string[], boolean]>([
+    ["Gemini's screen, which it starts as itself once more (0.74.1)", "gemini", "node", ["/usr/bin/node", "--max-old-space-size=94332", "/usr/bin/gemini"], true],
+    ["Claude's native build under its version and title", "claude", "2.1.354", ["Claude"], true],
+    ["an editor that runs in node", "gemini", "node", ["/usr/bin/node", "--no-warnings", "/usr/bin/editor", "/tmp/gemini"], false],
+    ["a shell that starts one", "gemini", "sh", ["sh", "-c", "gemini"], false],
+  ])("knows the agent's own program: %s", async (_, agent, name, argv, its) => {
+    below();
+    await terminalHolder("p", agent);
+    expect(child.mock.calls[0]![1]({ pid: 44, name, argv })).toBe(its);
   });
 
   it("waits out a program that is gone a moment later, as the ps that Codex runs, or by the time its screen was read", async () => {

@@ -1015,7 +1015,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   }
   const drainAgain = new Set<string>();
   const screenWaits = new ScreenWaits(
-    (paneId, { mark }) => pending.queued(paneId) && pending.mark(paneId) === mark && pending.current(paneId) === "blocked",
+    (paneId, { mark }) => !stopped && pending.queued(paneId) && pending.mark(paneId) === mark && pending.current(paneId) === "blocked",
     (paneId, { before, mark }) => {
       pending.observe(paneId, before, mark, "dialog");
       if (pendingDrains.has(paneId)) drainAgain.add(paneId); else drainPending(paneId);

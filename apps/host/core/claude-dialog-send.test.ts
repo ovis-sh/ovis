@@ -381,6 +381,31 @@ it.skipIf(!linux)("types nothing into a program Claude opened, takes messages in
   await settled();
 });
 
+it.skipIf(!linux)("looks no more at a program Claude opened once the server stops", async () => {
+  using _open = spyOn(jobs, "linuxTerminalChild").mockReturnValue({ pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true });
+  const pauses: (() => void)[] = [];
+  using _pause = spyOn(Bun, "sleep").mockImplementation((ms) => ms === 77 ? new Promise((resolve) => { pauses.push(resolve); }) : Promise.resolve());
+  screen = ["● Done", "", RULE, "❯ ", RULE, "  ? for shortcuts"].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  const pane = { pane_id: "w:p1", terminal_id: "w:p1", agent: "claude", agent_status: "idle" } as HerdrPane;
+  const { owner, delivery } = attachedQueue(() => pane, () => {}, {
+    paneId: "w:p1", options: { submitDelayMs: 0, claudeDialogPollMs: 77 }, submitText: submit(), deadline: 20_000,
+  });
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "w:p1", text: "hello", payload: "hello", delivery: "queue" });
+  delivery.drainPending("w:p1");
+  const paused = async (times: number) => { while (pauses.length < times) await client.paneProcessInfo("w:p1"); };
+  await paused(1);
+  pauses[0]!();
+  await paused(2);
+  delivery.stopPending();
+  calls = [];
+  pauses[1]!();
+  // the answer to a request that a look now would have gone before
+  await client.paneProcessInfo("w:p1");
+  expect(calls.map((call) => call.method)).toEqual(["pane.process_info"]);
+});
+
 it.skipIf(!linux)("keeps Chat in the terminal when the foreground cannot be read", async () => {
   screen = DIALOG;
   record("waiting", "dialog open");

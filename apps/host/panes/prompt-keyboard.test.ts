@@ -296,6 +296,14 @@ describe("the look right before each key", () => {
     deadline.abort();
     expect(await looked).toBe(false);
   });
+
+  test.each([["refuses", { pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true }], ["goes on", null]] as const)("what has the terminal decides once the deadline is over too: %s", async (_, program) => {
+    inFront("pi", "agent");
+    const deadline = new AbortController();
+    deadline.abort();
+    holder.mockResolvedValueOnce(program);
+    expect(await on("linux", () => look("pi", deadline.signal))).toBe(program === null);
+  });
 });
 
 // Process trees recorded 2026-12-22 on Linux (Kiro 3.6.2 and 3.13.0, Hermes 0.21.5), each agent started from bash in a terminal of its own.

@@ -197,13 +197,14 @@ export class MoveLapsed extends KeyRefused {}
  * and an agent whose every card is looked at (Keyboard) and that lost the input since the read takes none either: the
  * shell would, as would a program any agent opened there (terminalHolder). A stop between this look and herdr writing the
  * key is not seen: herdr's send_keys takes no condition on the foreground. An answer has little time for all its keys, so
- * it asks herdr for the pane's `processes` once.
+ * it asks herdr for the pane's `processes` once. The look for such a program goes on past the `deadline`: an answer to pi
+ * that was given up still makes the rest of its moves.
  */
 export async function beforeKey(paneId: string, agent: string, deadline: AbortSignal, processes?: () => Promise<ProcessInfo | null | undefined>): Promise<void> {
   if (agent === "pi" && await piAskRefusesKeys(paneId, deadline)) throw new PiAskFormOpen("pi-ask form");
   const keyboard = agentDriver(agent).prompt?.keyboard;
   if (keyboard && keyboard.cards === undefined && !(await ownsInput(keyboard, paneId, deadline))) throw new NotInFront("foreground");
-  if (await untilAborted(terminalHolder(paneId, agent, processes), deadline)) throw new NotInFront("terminal");
+  if (await terminalHolder(paneId, agent, processes) !== null) throw new NotInFront("terminal");
 }
 
 export class DshNotAsking extends KeyRefused {}
