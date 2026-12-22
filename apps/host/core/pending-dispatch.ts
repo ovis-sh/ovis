@@ -413,8 +413,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const typedBefore = inputLedger.inputMark(paneId);
       // fixed wait: the TUI takes the paste before its Enter, which arriving with it could read as a newline
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
+      // "cancelled": a read of the pane's Claude that others overtook each time (unlessOvertaken)
       const enterRefused = (error: unknown): never => {
-        if (agentOnly && error instanceof HerdrError && [TARGET_CHANGED.code, AGENT_NOT_READY.code, "agent_blocked", "pending_wait"].includes(error.code)) {
+        if (agentOnly && error instanceof HerdrError && [TARGET_CHANGED.code, AGENT_NOT_READY.code, "agent_blocked", "pending_wait", "cancelled"].includes(error.code)) {
           stranded = true;
           throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
         }
