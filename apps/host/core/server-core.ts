@@ -37,7 +37,7 @@ import { onConversationDelta } from "../agents/common/conversation-delta.ts";
 import { DelegationBook } from "./delegations.ts";
 import { NativeTasks } from "./native-tasks.ts";
 import { MachineJobs } from "./machine-jobs.ts";
-import { CollieBook } from "./collies.ts";
+import { CollieBook, namingCollies } from "./collies.ts";
 import { collieFile } from "./collie-file.ts";
 import { sendDelegatedTask } from "./delegation-send.ts";
 
@@ -159,8 +159,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       return read();
     });
   }
-  const clientSnapshot = batchUntilReadStarts(status.clientSnapshot);
-  const passiveSnapshot = batchUntilReadStarts(status.passiveSnapshot);
+  const clientSnapshot = batchUntilReadStarts(namingCollies(collies, status.clientSnapshot));
+  const passiveSnapshot = batchUntilReadStarts(namingCollies(collies, status.passiveSnapshot));
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),

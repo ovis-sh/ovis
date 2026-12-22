@@ -28,7 +28,7 @@ import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
-import type { CollieBook } from "./collies.ts";
+import { type CollieBook, namingCollies } from "./collies.ts";
 import { Finishes } from "../panes/finishes.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
@@ -547,7 +547,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     get stopped() { return stopped; }, get codex() { return codex; }, get opencodeAgents() { return opencodeAgents; }, get omo() { return omo; }, get gjc() { return gjc; }, get letta() { return letta; }, get ownStatus() { return ownStatus; }, get claudeEnds() { return claudeEnds; }, get claudeAgents() { return claudeAgents; }, get plans() { return plans; }, get taskAgents() { return taskAgents; },
   };
   const rawSnapshot = (current?: () => boolean): Promise<SessionSnapshot> => readRawSnapshot(snapshotHub, current);
-  const { deliverySnapshot, ...shown } = sessions.snapshots({
+  const { clientSnapshot, passiveSnapshot, deliverySnapshot } = sessions.snapshots({
     get stopped() { return stopped; },
     orderSequence: options.orderSequence,
     read: current => readRawSnapshot(snapshotHub, current, raw => ({
@@ -557,9 +557,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     passive: raw => views.passive(raw),
     display: raw => stopped ? raw : views.display(raw),
   });
-  const marked = collies?.marked ?? (async (snapshot: SessionSnapshot) => snapshot);
-  const clientSnapshot = () => shown.clientSnapshot().then(marked);
-  const passiveSnapshot = () => shown.passiveSnapshot().then(marked);
   let visitReadAt = -Infinity;
   function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: { surface?: TelemetrySurface | undefined; ingress?: TelemetryIngress | undefined } = {}): void {
     const telemetry = options.telemetry;
@@ -598,7 +595,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }
   const paneStatus = (id: string, status: AgentStatus, about?: StatusDetails) =>
     views.frame(id, status, finishes.status(id, status), about);
-  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
+  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, namingCollies(collies, clientSnapshot), { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 

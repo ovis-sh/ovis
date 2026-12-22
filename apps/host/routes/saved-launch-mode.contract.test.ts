@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IsolatedCore, coreFolder, stoppedCleanly } from "../../../scripts/test-hc.ts";
+import type { Machine } from "../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { createOvisClient, type OvisClient } from "../../../packages/sdk/index.ts";
 
@@ -125,6 +126,9 @@ async function checkCollie(root: string, env: Record<string, string>, runtime: R
   expect(await answers.find((answer) => !answer.ok)!.json()).toMatchObject({ error: { code: "collie_exists" } });
   const { pid } = await launched("claude");
   expect(await collies()).toEqual([collie]);
+  // the PC list, which a page draws its sidebar from, reads the roster on its own
+  const listed = async () => (await (await fetch(`${server.url}/api/machines`)).json() as { machines: Machine[] }).machines.find((machine) => machine.kind === "local")?.snapshot?.collies;
+  await until(async () => (await listed())?.includes(collie) || undefined, "the PC list to name the Collie");
 
   // another agent of the project is none, and the first worktree, which gives the workspace its repository, ends nothing
   expect((await post("/api/tab/create", { workspace_id: project, agent: { kind: "claude" } })).status).toBe(200);
