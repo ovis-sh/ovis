@@ -11,14 +11,13 @@ import { firstMessageFault, hasNoControlCharacters } from "../../../packages/pro
 import { agentOf, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, targetRefusals } from "../core/index.ts";
 import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
-import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
 import { parseAgyTrust } from "../dialogs/agy.ts";
-import { paneProcessInfo, paneRead } from "../herdr/client.ts";
-import { agentProcessInFront } from "../panes/agent-process.ts";
+import { paneRead } from "../herdr/client.ts";
+import { agentProcessInFront, processesInFront } from "../panes/agent-process.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { processStartIdentity, processStartUpperBound } from "../platform/process-start.ts";
-import { descendantProcesses, windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
+import { windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
@@ -82,21 +81,9 @@ interface AgentRun { readonly pid: number; readonly start: number | null; readon
 
 /** The agent's process in front of the pane. `null`: only other programs are there. `undefined`: the read says nothing. */
 export async function agentInFront(paneId: string, agent: TaskAgent, pid?: number, platform = process.platform, table = windowsProcessTable): Promise<AgentRun | null | undefined> {
-  const info = await paneProcessInfo(paneId).catch(() => null);
+  const info = await processesInFront(paneId, agent, platform, table);
   if (!info) return undefined;
-  let listed: { pid: number; name: string; argv?: string[] | null }[] = info.foreground_processes ?? [];
-  if (platform === "win32" && info.shell_pid && !info.other_machine) {
-    // Windows has no foreground group: the runtime can name the pane's shell alone, and the agent runs below it
-    const rows = await table().catch(() => null);
-    if (!rows?.length) return undefined;
-    listed = [...listed, ...descendantProcesses(rows, info.shell_pid).map(row => ({ ...row, name: "" }))];
-  } else if (!listed.length && agent === "codex") {
-    // herdr-core on Linux names no process for a Codex that keeps other programs from reading it
-    const codex = await codexProcessesOf(paneId, info).catch(() => null);
-    listed = (codex?.list ?? []).map(row => ({ pid: row.pid, name: agent }));
-  }
-  if (!listed.length) return undefined;
-  const front = agentProcessInFront({ ...info, foreground_processes: listed }, agent, pid);
+  const front = agentProcessInFront(info, agent, pid);
   if (!front) return null;
   const started = windowsProcessStarted(front.pid);
   return { pid: front.pid, start: started ?? processStartIdentity(front.pid), begunBy: started ?? processStartUpperBound(front.pid) };

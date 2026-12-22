@@ -28,6 +28,7 @@ import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
+import type { CollieBook } from "./collies.ts";
 import { Finishes } from "../panes/finishes.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
@@ -93,7 +94,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -138,6 +139,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   paneGone?: (paneId: string) => void;
   usage: UsageService;
   usageLogin: UsageLoginService;
+  collies?: Pick<CollieBook, "marked">;
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
@@ -526,7 +528,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     get stopped() { return stopped; }, get codex() { return codex; }, get opencodeAgents() { return opencodeAgents; }, get omo() { return omo; }, get gjc() { return gjc; }, get letta() { return letta; }, get ownStatus() { return ownStatus; }, get claudeEnds() { return claudeEnds; }, get claudeAgents() { return claudeAgents; }, get plans() { return plans; }, get taskAgents() { return taskAgents; },
   };
   const rawSnapshot = (current?: () => boolean): Promise<SessionSnapshot> => readRawSnapshot(snapshotHub, current);
-  const { clientSnapshot, passiveSnapshot, deliverySnapshot } = sessions.snapshots({
+  const { deliverySnapshot, ...shown } = sessions.snapshots({
     get stopped() { return stopped; },
     orderSequence: options.orderSequence,
     read: current => readRawSnapshot(snapshotHub, current, raw => ({
@@ -536,6 +538,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     passive: raw => views.passive(raw),
     display: raw => stopped ? raw : views.display(raw),
   });
+  const marked = collies?.marked ?? (async (snapshot: SessionSnapshot) => snapshot);
+  const clientSnapshot = () => shown.clientSnapshot().then(marked);
+  const passiveSnapshot = () => shown.passiveSnapshot().then(marked);
   let visitReadAt = -Infinity;
   function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: { surface?: TelemetrySurface | undefined; ingress?: TelemetryIngress | undefined } = {}): void {
     const telemetry = options.telemetry;

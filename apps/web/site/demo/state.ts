@@ -406,10 +406,13 @@ export function orderOf(machineId: string): DemoOrder {
   if (!order) { const epoch = crypto.randomUUID(); order = { epoch, seq: 0, legacy: false, accepted: epoch, cached: null }; orders.set(machineId, order); }
   return order;
 }
+/** the panes called as a project's Collie on this PC */
+export const collies = new Set<string>();
 export function readSnapshot(machine: Machine): SessionSnapshot | null {
   if (!machine.snapshot) return null;
   const order = orderOf(machine.id);
-  return order.legacy ? structuredClone(machine.snapshot) : { ...structuredClone(machine.snapshot), order_epoch: order.epoch, read_seq: order.seq };
+  if (order.legacy) return structuredClone(machine.snapshot);
+  return { ...structuredClone(machine.snapshot), collies: machine.snapshot.panes.flatMap(({ pane_id }) => collies.has(pane_id) ? [pane_id] : []), order_epoch: order.epoch, read_seq: order.seq };
 }
 export function readRoster(): Machine[] {
   return machines.map((machine) => {

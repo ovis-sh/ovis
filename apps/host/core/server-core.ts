@@ -1,11 +1,12 @@
 import type { WebSocketHandler } from "bun";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as after } from "node:timers/promises";
 import type { PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import { paneRead, ping, HerdrError } from "../herdr/client.ts";
+import { paneRead, ping, HerdrError, sessionSnapshot } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
+import { launchedInFront, processesInFront } from "../panes/agent-process.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import type { OmpLookups } from "../panes/prompt-askings.ts";
@@ -34,7 +35,12 @@ import { onConversationDelta } from "../agents/common/conversation-delta.ts";
 import { DelegationBook } from "./delegations.ts";
 import { NativeTasks } from "./native-tasks.ts";
 import { MachineJobs } from "./machine-jobs.ts";
+import { CollieBook } from "./collies.ts";
+import { collieFile } from "./collie-file.ts";
 import { sendDelegatedTask } from "./delegation-send.ts";
+
+/** how long a snapshot waits for the process of a project's Collie */
+const COLLIE_WAIT_MS = 1_000;
 
 type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & ConstructorParameters<typeof AgentController>[0] & Parameters<typeof createStatusHub>[0]["options"] & {
     herdrIdentity?: () => string | null;
@@ -108,6 +114,13 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   // deadlines move them; with no task it runs nothing
   const nativeTasks = new NativeTasks(options.stateDir);
   const jobs = new MachineJobs(options.stateDir);
+  const collies = new CollieBook(collieFile(options.stateDir), {
+    roster: () => sessionSnapshot(),
+    front: async (pane) => {
+      const info = await Promise.race([processesInFront(pane.pane_id, pane.agent), after(COLLIE_WAIT_MS, undefined, { ref: false })]);
+      return info?.foreground_processes && { pids: info.foreground_processes.map(({ pid }) => pid), launched: launchedInFront(info, pane.agent)?.pid ?? null };
+    },
+  });
   const delegations = new DelegationBook({
     waiting: (paneId) => status.cards.waiting(paneId),
     // one more connection of this host's own socket handlers, sending as a page does (delegation-send.ts)
@@ -127,7 +140,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     },
   });
   pendingFrames.tasks.watch((receipt, key) => delegations.receipt(receipt, key));
-  const status = createStatusHub({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
+  const status = createStatusHub({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin, collies,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
     observed: (message) => delegations.observe(message), paneGone: (paneId) => delegations.paneGone(paneId) });
@@ -192,7 +205,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 
   return {
     readPaneServices: () => { sessions.lifetime.observe(); return status; },
-    sessions, agents, delegations, nativeTasks, jobs, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sessions, agents, delegations, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).

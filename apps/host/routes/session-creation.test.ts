@@ -5,6 +5,9 @@ import type { SharedPreferences } from "../../../packages/protocol/preferences.t
 import { AgentController, SessionManager } from "../core/index.ts";
 import * as herdr from "../herdr/client.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
+import { CollieBook } from "../core/collies.ts";
+
+const noCollies = new CollieBook({ rows: [], save() {} }, { roster: () => { throw new Error("No Collie is called"); }, front: async () => undefined });
 
 function fixture() {
   let runtime = "first";
@@ -16,7 +19,7 @@ function fixture() {
     const url = new URL(path, "http://test.invalid");
     const request = new Request(url, { method: "POST", body: JSON.stringify(body) });
     const response = await handleWorkspaceRequest(request, url, path, { timeout() {} }, {
-      sessions, agents, broadcastAll: unexpected,
+      sessions, agents, collies: noCollies, broadcastAll: unexpected,
       askFirstMessage: () => ({ at() {}, end() {} }),
       queueFirstMessage: async (_pane, text) => {
         replace();
@@ -64,7 +67,7 @@ it("broadcasts session-changed immediately on POST /api/tab/close", async () => 
     new Request(url, { method: "POST", body: JSON.stringify({ tab_id: "w1:t1" }) }),
     url, "/api/tab/close", { timeout() {} },
     {
-      sessions, agents,
+      sessions, agents, collies: noCollies,
       broadcastAll: (message) => sent.push(message),
       askFirstMessage: () => ({ at() {}, end() {} }),
       queueFirstMessage: async () => { throw new Error("unused"); },
@@ -106,7 +109,7 @@ it("runs GET /api/worktree/inventory with bounded concurrency and reuses listing
   const pending = handleWorkspaceRequest(
     new Request(url), url, "/api/worktree/inventory", { timeout() {} },
     {
-      sessions, agents, broadcastAll() {},
+      sessions, agents, collies: noCollies, broadcastAll() {},
       askFirstMessage: () => ({ at() {}, end() {} }),
       queueFirstMessage: async () => { throw new Error("unused"); },
     },
@@ -143,7 +146,7 @@ async function launchedWith(path: string, body: object, saved: SharedPreferences
   const url = new URL(path, "http://test.invalid");
   const headers = caller === "sdk" ? { [SDK_CLIENT_HEADER]: "ovis-sdk" } : undefined;
   const response = await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify(body), ...(headers && { headers }) }), url, path, { timeout() {} }, {
-    sessions, agents, broadcastAll() {},
+    sessions, agents, collies: noCollies, broadcastAll() {},
     askFirstMessage: () => ({ at() {}, end() {} }),
     queueFirstMessage: async () => { throw new Error("unused"); },
   }, () => { throw new Error("unused"); });

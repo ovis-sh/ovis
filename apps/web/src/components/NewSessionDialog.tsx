@@ -24,6 +24,7 @@ import {
 import { segmentedClasses } from "./ui/segmented.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useAgentSkills } from "../lib/useAgentSkills.ts";
+import { canBeCollie, collieMessage } from "../lib/collie.ts";
 import { useT } from "../lib/i18n.ts";
 import { latestRead, READ_AGAIN_MS, READ_AGAIN_TIMES, readAgainUntil } from "../lib/latestRead.ts";
 import { loadSettings, useSettings } from "../lib/settings.ts";
@@ -52,6 +53,8 @@ export interface NewTabTarget {
   workspaceLabel: string;
   cwd: string | null;
   number: number;
+  /** the agent this tab starts is called as the project's Collie (lib/collie.ts) */
+  collie?: boolean;
 }
 
 export interface NewSessionDialogProps {
@@ -91,7 +94,7 @@ const newSessionDrafts = new Map<string, NewSessionDraft>();
 // a draft is the server's it was typed for, never offered to the next one opened in that tab
 function newSessionDraftKey(machineId: string, tab: NewTabTarget | null): string {
   const server = serverIdOfPath(window.location?.pathname ?? "") ?? "";
-  return `${server}\n${machineId}\n${tab ? `tab:${tab.workspaceId}` : "workspace"}`;
+  return `${server}\n${machineId}\n${tab ? `${tab.collie ? "collie" : "tab"}:${tab.workspaceId}` : "workspace"}`;
 }
 
 function readNewSessionDraft(key: string): NewSessionDraft | null {
@@ -163,7 +166,10 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const [pendingStep, setPendingStep] = useState<string | null>(null);
   const promptEdited = useRef(false);
   const gitFieldRef = useRef<HTMLInputElement>(null);
-  const [agents, setAgents] = useState<AgentKind[]>(() => peekAgentKinds(machineId) ?? []);
+  const [everyAgent, setAgents] = useState<AgentKind[]>(() => peekAgentKinds(machineId) ?? []);
+  const collie = tab?.collie === true;
+  const offered = (kinds: AgentKind[]): AgentKind[] => collie ? kinds.filter(({ kind }) => canBeCollie(kind)) : kinds;
+  const agents = offered(everyAgent);
   const agentLaunch = useLaunchAgent(() => prefill?.agent ?? rememberedAgent(), settings, open && !watching);
   const agentKind = agentLaunch.kind;
   const [cwd, setCwd] = useState(defaultCwd ?? "");
@@ -252,8 +258,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     setRefreshing(false);
     setRecentFolders(recentDirectories.read(machineId));
     const remembered = rememberedAgent();
-    const stored = filled?.agent ?? remembered;
-    agentLaunch.reset(stored);
+    const last = filled?.agent ?? remembered;
+    agentLaunch.reset(collie && !canBeCollie(last) ? "claude" : last);
     const cachedKinds = peekAgentKinds(machineId);
     if (cachedKinds !== null) setAgents(cachedKinds);
     let cancelled = false;
@@ -262,7 +268,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       .then((next) => {
         if (cancelled || !latest()) return;
         setAgents(next);
-        agentLaunch.keepAvailable(next, remembered);
+        const kinds = offered(next);
+        agentLaunch.keepAvailable(kinds, collie ? kinds[0]?.kind : remembered);
       })
       .catch((reason: unknown) => {
         if (!cancelled && latest()) setError(userErrorMessage(reason));
@@ -359,8 +366,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const pendingLabel = pendingStep ?? (selectedAgent ? t("Starting {agent}… up to 60s", { agent: selectedAgent.label }) : t("Starting shell…"));
   const fieldsDisabled = pending || refreshing || createdPaneId !== null;
   const can = launchCapabilities(agentKind);
-  const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind !== "" ? prompt : "" }, modes);
-  const launch = "fault" in launched || agentLaunch.checkingEffort ? null : launched;
+  const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind === "" ? "" : collie ? collieMessage(prompt, t) : prompt }, modes);
+  const launch = "fault" in launched || agentLaunch.checkingEffort || (collie && agentKind === "") ? null : launched;
   const pickerHints = Object.fromEntries(agents.flatMap((agent) => {
     const takes = launchCapabilities(agent.kind);
     return takes.model && takes.efforts.length > 0 ? [[agent.kind, t("model, effort")]] : [];
@@ -450,7 +457,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       setCreatedKept(true);
       return;
     }
-    if (settings.autoTabNames && agentKind !== "" && result.agent_started) learnTabLabel(machineId, result.pane_id, prompt);
+    if (settings.autoTabNames && !collie && agentKind !== "" && result.agent_started) learnTabLabel(machineId, result.pane_id, prompt);
     const messageWaits = outcome.kind === "queued";
     writeNewSessionDraft(draftKey, null);
     setPending(false);
@@ -469,7 +476,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     // a tab keeps the workspace's folder, which the dialog shows and does not ask for. The first message of an
     // agent whose command line does not take it rides on this request: the bridge queues it for the agent's first
     // ready turn and types it through this page's connection, so this page never types it itself
-    const request = createRequest({ tab, directory, name }, launch, machineSessions?.peek(machineId)?.connection ?? null);
+    const request = createRequest({ tab, directory, name: collie && name.trim() === "" ? t("Collie") : name }, launch, machineSessions?.peek(machineId)?.connection ?? null);
     const started = startNewSession(guard.current, request, async (body) => {
       rememberAgent(agentKind);
       return tab ? await createTab({ ...body, workspace_id: tab.workspaceId }) : await createWorkspace(body);
@@ -624,7 +631,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     setCwdError(null);
   };
 
-  const promptHint = launch?.prompt?.via === "positional" || (prompt.trim() === "" && can.positionalPrompt)
+  const promptHint = collie ? t("Say what you want done. The agent is told first what a Collie does.") : launch?.prompt?.via === "positional" || (prompt.trim() === "" && can.positionalPrompt)
     ? t("Sent to {agent} as it starts.", { agent: agentLabel })
     : t("Queued for {agent}'s first turn: sent once it is ready, shown as a pending message until then.", { agent: agentLabel });
 
@@ -632,7 +639,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const dialogTitle = adding && !watching
     ? t("Install an agent · {name}", { name: pcTitle })
     : tab
-      ? `${t("New tab")} · ${tab.workspaceLabel}`
+      ? `${t(collie ? "Call the Collie" : "New tab")} · ${tab.workspaceLabel}`
       : `${t("New workspace")} · ${pcTitle}`;
   const tabFolder = tab ? (tab.cwd ?? tab.workspaceLabel) : "";
 
@@ -661,7 +668,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       </UiDialogBody> : <><UiDialogBody className="pb-2">
         <div className="field">
           <span className="field-label" id="new-session-agent">{t("Agent")}</span>
-          <AgentPicker ref={firstFieldRef} agents={agents} value={agentKind} disabled={fieldsDisabled} labelledBy="new-session-agent" hints={pickerHints} addAgent={watching ? undefined : { label: t("Add another agent…"), onSelect: () => setAdding(true) }} onChange={pickAgent} />
+          <AgentPicker ref={firstFieldRef} agents={agents} shell={!collie || agents.length === 0} value={agentKind} disabled={fieldsDisabled} labelledBy="new-session-agent" hints={pickerHints} addAgent={watching ? undefined : { label: t("Add another agent…"), onSelect: () => setAdding(true) }} onChange={pickAgent} />
         </div>
         {tab ? (
           <div className="field">
@@ -856,7 +863,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             maxLength={MAX_LABEL_CHARS}
             disabled={fieldsDisabled}
             autoComplete="off"
-            placeholder={tab ? String(tab.number) : directoryBasename(cwd)}
+            placeholder={collie ? t("Collie") : tab ? String(tab.number) : directoryBasename(cwd)}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
