@@ -546,6 +546,34 @@ it("steps back again when Settings is opened anew after a step that never landed
   });
 });
 
+it("steps back again as Settings, opened again before the wait for a step that never landed was over, closes", async () => {
+  await withSettings(async ({ settings, land, drop }) => {
+    place.paneId = "p1";
+    await mount([P1]);
+    await closeOntoP2(settings, 1);
+    drop();
+    await act(async () => { settings.recordSettings([{ page: "chat", keyBar: false }]); place.settings = "chat"; draw(); });
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    await act(async () => { settings.recordSettings([]); place.settings = null; draw(); });
+    expect(settings.settingsStepPending()).toBe(true);
+    await land();
+    expect([index, addresses()[0], settings.settingsEntry(window.history.state), asked]).toEqual([0, P2, null, []]);
+  });
+});
+
+for (const waited of [0, 1000]) it(`follows a jump past the entry Settings was opened over, ${waited} ms into its step back, and leaves the entry it lands on alone`, async () => {
+  const P0 = "?ws=w1-api&pane=p0&view=chat", listed = roster();
+  await withSettings(async ({ settings, jump }) => {
+    place.snapshot = { ...listed, panes: [...listed.panes, { ...listed.panes[0]!, pane_id: "p0" }] };
+    place.paneId = "p1";
+    await mount([P0, P1]);
+    await closeOntoP2(settings, 1);
+    await act(async () => { jest.advanceTimersByTime(waited); });
+    await act(async () => { jump(0); });
+    expect([index, place.paneId, addresses()[0]]).toEqual([0, "p0", P0]);
+  });
+});
+
 /** Settings opened over the place shown (its list too where `levels` is 2, as on a phone) and closed as p2 is picked. */
 async function closeOntoP2(settings: typeof settingsHistory, levels: number): Promise<void> {
   await act(async () => { settings.recordSettings([{ page: null, keyBar: false }, { page: "chat", keyBar: false }].slice(2 - levels)); place.settings = "chat"; draw(); });
@@ -624,7 +652,7 @@ it("makes no second entry of the pane whose entry the history had strayed onto, 
 });
 
 /** Settings' history on this test's own window, a step landing only when `land` says so: on the entry it named as it was asked, as the browser does. */
-async function withSettings(run: (at: { settings: typeof settingsHistory; land: () => Promise<void>; landing: () => void }) => Promise<void>): Promise<void> {
+async function withSettings(run: (at: { settings: typeof settingsHistory; land: () => Promise<void>; landing: () => void; drop: () => void; jump: (to: number) => void }) => Promise<void>): Promise<void> {
   const history = window.history, land = history.go.bind(history);
   let target: number | null = null;
   history.go = (steps = 0) => { target = index + steps; };
@@ -635,7 +663,7 @@ async function withSettings(run: (at: { settings: typeof settingsHistory; land: 
   await mock.module("./settingsHistory.ts", () => settings);
   jest.useFakeTimers();
   const landing = (): void => { const to = target; target = null; if (to !== null) land(to - index); };
-  try { await run({ settings, landing, land: () => act(async () => { landing(); }) }); }
+  try { await run({ settings, landing, drop: () => { target = null; }, jump: (to) => { target = null; land(to - index); }, land: () => act(async () => { landing(); }) }); }
   finally {
     jest.useRealTimers();
     history.go = land;

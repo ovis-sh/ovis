@@ -108,7 +108,7 @@ function writeState(method: "pushState" | "replaceState", state: unknown, url?: 
 }
 
 function rewind(by: number): void {
-  if (pending !== null) return;
+  if (pending?.claim) return;
   const depth = (settingsEntry(window.history.state)?.depth ?? 0) - by;
   const request = { from: window.history.state, depth, level: held[depth - 1] ?? null, expired: false, reopened: false, claim: true };
   pending = request;
@@ -260,16 +260,16 @@ if (typeof window !== "undefined") {
       reconcile();
       return;
     }
-    const matches = pending !== null && (entry?.depth ?? 0) === pending.depth
-      && (pending.level === null || (entry !== null && same(pending.level, entry)));
-    const own = matches && pending?.claim === true;
-    const left = settingsEntry(previous);
-    const forwardAbove = fieldOf(event.state, ABOVE_KEY) !== undefined && fieldOf(event.state, ABOVE_KEY) === fieldOf(previous, BASE_KEY);
-    const ontoBase = fieldOf(event.state, BASE_KEY) !== undefined && fieldOf(event.state, BASE_KEY) === fieldOf(previous, BASE_KEY);
-    const baseLost = fieldOf(previous, LOST_KEY) === true;
-    const anchor = fieldOf(previous, ANCHOR_KEY);
+    // the entry a step left, as it was: the place may have been written on it since
+    const from = pending?.from ?? previous;
+    const forwardAbove = fieldOf(event.state, ABOVE_KEY) !== undefined && fieldOf(event.state, ABOVE_KEY) === fieldOf(from, BASE_KEY);
+    const anchor = fieldOf(from, ANCHOR_KEY);
     const ontoUnder = anchor === undefined || fieldOf(event.state, SHEET_UNDER_KEY) === anchor;
-    steppedOff = !skipped && entry === null && !forwardAbove && (own || (left !== null && (ontoBase || (baseLost && ontoUnder))));
+    const ontoBase = fieldOf(event.state, BASE_KEY) === fieldOf(from, BASE_KEY) || (fieldOf(from, LOST_KEY) === true && ontoUnder);
+    const matches = pending !== null && (entry?.depth ?? 0) === pending.depth
+      && (entry === null ? ontoBase : pending.level === null || same(pending.level, entry));
+    const own = matches && pending?.claim === true;
+    steppedOff = !skipped && entry === null && settingsEntry(from) !== null && !forwardAbove && ontoBase;
     if (pending !== null && (matches || event.state !== pending.from)) releasePending();
     const rebuild = entry !== null && deferredHere(event.state);
     for (const listener of [...listeners]) listener(entry, own || rebuild);
