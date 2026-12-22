@@ -20,7 +20,7 @@ import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
-import { plainPosixShell } from "../platform/shell-quote.ts";
+import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
 import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
@@ -146,7 +146,6 @@ export function verifyOmoArrival(
 const WINDOWS_SHELL = /(?:^|[\\/])(?:pwsh|powershell|cmd)(?:\.exe)?$/iu;
 const EXTRA_INTERACTIVE_SHELL = /(?:^|\/)-?(?:tcsh|csh|nu|elvish|xonsh)$/u;
 const EXTRA_SHELL_FLAGS = new Set(["-l", "--login", "-i", "--interactive"]);
-const POSIX_SHELL_NAME = /^-?(?:sh|bash|dash|zsh|ksh|mksh|ash|fish|tcsh|csh|nu|elvish|xonsh)$/u;
 
 function plainInteractiveShell(argv: readonly string[]): boolean {
   // Reuse herdr-core's `startShellOf` for Windows so default hc PowerShell panes

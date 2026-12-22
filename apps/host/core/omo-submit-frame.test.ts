@@ -31,7 +31,9 @@ let screen: string;
 let promptRefused: boolean;
 let on: Partial<Record<string, () => void>>;
 let writes: string[];
-const children: ReturnType<typeof Bun.spawn>[] = [];
+const children: Bun.Subprocess<"pipe", "pipe">[] = [];
+/** the program each OmO of a test started itself, by the OmO's PID */
+const started = new Map<number, number>();
 
 const raw = (): HerdrPane => ({
   agent: label, agent_status: "idle", pane_id: ID, workspace_id: "w", tab_id: "w:t1", terminal_id: ID, cwd: root, focused: false, revision: 0,
@@ -66,6 +68,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  for (const pid of started.values()) process.kill(pid);
+  started.clear();
   await Promise.all(children.splice(0).map(async (child) => { child.kill(); await child.exited; }));
   forgetAbsentClaudePanes([]);
   listener.stop(true);
@@ -75,12 +79,28 @@ afterEach(async () => {
 });
 
 async function spawned(name: string, argv: string[], env: Record<string, string>): Promise<Process> {
-  const child = Bun.spawn(["sh", "-c", "echo ready; read -r stop"], { cwd: root, env: { ...env, PATH: process.env["PATH"] ?? "" }, stdin: "pipe", stdout: "pipe" });
+  // a line on its stdin makes it exec that program, under the PID, start, environment and records it has; `sleep` is its own child
+  const script = 'sleep 60 >/dev/null <&- & echo "$!"; read -r next; case $next in "") ;; bash) exec bash --norc ;; *) exec -a "$next" sleep 60 ;; esac';
+  const child = Bun.spawn(["bash", "-c", script], { cwd: root, env: { ...env, PATH: process.env["PATH"] ?? "" }, stdin: "pipe", stdout: "pipe" });
   children.push(child);
   const reader = child.stdout.getReader();
-  expect(new TextDecoder().decode((await reader.read()).value)).toBe("ready\n");
+  started.set(child.pid, Number(new TextDecoder().decode((await reader.read()).value)));
   reader.releaseLock();
   return { pid: child.pid, name, argv, cwd: root };
+}
+
+/** `own` execs `program`: the same process, as the system tells it afterwards. */
+async function execs(own: Process, program: string): Promise<Process> {
+  const child = children.find(({ pid }) => pid === own.pid)!;
+  await child.stdin.write(`${program}\n`);
+  await child.stdin.flush();
+  const words = () => readFileSync(`/proc/${own.pid}/cmdline`, "utf8").split("\0").slice(0, -1);
+  const deadline = Date.now() + 10_000;
+  while (words()[0] !== program) {
+    if (Date.now() > deadline) throw new Error(`the OmO did not become ${program}: ${words().join(" ")}`);
+    await Bun.sleep(5);
+  }
+  return { ...own, name: program, argv: words() };
 }
 
 const holder = (session: string, pid: number) => join(root, "agent/sessions", omoSessionFolder(root), "session-holders", session, `${pid}.json`);
@@ -166,6 +186,17 @@ describe.skipIf(process.platform !== "linux").each(ways)("a submit frame for an 
     expect(writes).toEqual(pasted(delivery));
   });
 
+  it.each<[string, string[]]>([
+    ["a Claude that prints", ["claude", "-p", "hi"]],
+    ["a Claude that prints, by the long option,", ["claude", "--model", "opus", "--print", "hi"]],
+    ["a Codex MCP server", ["codex", "mcp-server"]],
+  ])("arrives while %s runs that the OmO started itself", async (_what, argv) => {
+    const { app, own, fed } = await shown();
+    front = [own, fed, { pid: started.get(own.pid)!, name: argv[0]!, argv, cwd: root }];
+    expect(await app.send(delivery)).toMatchObject({ ok: true });
+    expect(writes).toEqual(delivery === "queue" ? PASTED : ["hello<Enter>"]);
+  });
+
   // what the pane's foreground job became since the message was written, before the hub looked again
   const now: [string, (own: Process, fed: Process) => Promise<Process[]>][] = [
     ["a person's Claude runs instead of the OmO", async (own) => { rmSync(holder(SESSION, own.pid)); return [await claude(["claude"])]; }],
@@ -175,6 +206,11 @@ describe.skipIf(process.platform !== "linux").each(ways)("a submit frame for an 
     ["a person's Codex runs beside the OmO", async (own, fed) => [own, fed, await spawned("codex", ["codex"], {})]],
     ["the fed Claude became one that reads the terminal, under the same PID", async (own, fed) => [own, { ...fed, argv: ["claude"] }]],
     ["the OmO's own PID now runs a person's Claude", async (own, fed) => [{ ...own, name: "claude", argv: ["claude"] }, fed]],
+    ["the OmO execed a shell", async (own, fed) => [await execs(own, "bash"), fed]],
+    ["the OmO execed Pi", async (own, fed) => [await execs(own, "pi"), fed]],
+    ["the OmO execed Codex", async (own, fed) => [await execs(own, "codex"), fed]],
+    ["the OmO's own PID now runs a Claude another program feeds", async (own) => [{ ...own, name: "claude", argv: [...FED] }]],
+    ["a person's Claude prints beside the OmO", async (own, fed) => [own, fed, await claude(["claude", "-p", "hi"])]],
     ["the OmO is gone and its Claude is left", async (own, fed) => { rmSync(holder(SESSION, own.pid)); return [fed]; }],
     ["the OmO went to another session", async (own, fed) => { rmSync(holder(SESSION, own.pid)); hold(OTHER, own.pid); return [own, fed]; }],
   ];

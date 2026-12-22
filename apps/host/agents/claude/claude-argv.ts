@@ -199,3 +199,13 @@ export function claudeFedByProgram(argv: readonly string[] | null | undefined): 
   const options = end < 0 ? argv ?? [] : argv!.slice(0, end);
   return options.some((word, at) => word === "--input-format=stream-json" || (word === "--input-format" && options[at + 1] === "stream-json"));
 }
+
+/** Whether this Claude prints one answer and exits (`-p`, `--print`): it draws no input box. An argv that cannot be read says no. */
+export function claudePrints(argv: readonly string[] | null | undefined): boolean {
+  const args = argv ?? [];
+  for (let at = 1; at < args.length && args[at] !== "--"; at++) {
+    if (args[at] === "-p" || args[at] === "--print") return true;
+    at = optionEnd(args, at);
+  }
+  return false;
+}

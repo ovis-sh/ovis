@@ -73,9 +73,17 @@ describe.skipIf(process.platform === "win32")("another program that may take an 
     ["a Claude another program feeds", ["claude", "--input-format", "stream-json"], false],
     ["a Claude that reads the terminal", ["claude"], true],
     ["a Claude whose command line cannot be read", [], true],
+    ["a Claude that prints, not started by the OmO", ["claude", "-p", "hi"], true],
     ["a shell tool", ["bash", "-c", "ls"], false],
   ])("%s", (_what, argv, expected) => {
     const name = argv[0] === "bash" ? "bash" : "claude";
     expect(otherReaderBeside(process.pid, [{ pid: 2 ** 22 + 2, name, argv }])).toBe(expected);
+  });
+
+  it.each<[string[], boolean]>([
+    [["omo"], false], [["/opt/team-ai/bin/run", "--profile", "work"], false],
+    [["bash"], true], [["-zsh"], true], [["/bin/sh", "-i"], true], [["pi"], true], [["codex"], true], [[], true],
+  ])("the holder's own PID running %j", (argv, expected) => {
+    expect(otherReaderBeside(2 ** 22 + 1, [{ pid: 2 ** 22 + 1, argv }])).toBe(expected);
   });
 });
