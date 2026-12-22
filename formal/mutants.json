@@ -162,5 +162,35 @@
       "after": "answeredAt !== undefined",
       "breaks": "nothingWrongWasSeen"
     }
+  ],
+  "formal/task-receipts.tla.ts": [
+    {
+      "name": "a-row-on-its-way-is-taken-for-a-waiting-one",
+      "target": "apps/host/core/task-receipts.ts",
+      "before": "      entry.parked = row.state === \"held\";\n      this.noteTry(entry, row.state);\n",
+      "after": "      entry.parked = row.state === \"held\";\n",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "an-old-turn-ends-the-new-send",
+      "target": "apps/host/core/task-receipts.ts",
+      "before": "if (this.entries.get(key) === entry) this.report(key, outcome);",
+      "after": "this.report(key, outcome);",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-left-page-ends-the-try",
+      "target": "apps/host/core/task-receipts.ts",
+      "before": "if (state === \"uncertain\" && !entry.flying)",
+      "after": "if (state === \"uncertain\")",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "an-unsure-try-is-never-told",
+      "target": "apps/host/core/task-receipts.ts",
+      "before": "    if (entry.unsure) this.report(key, \"outcome_unknown\");\n",
+      "after": "",
+      "breaks": "followsWhatStillRuns"
+    }
   ]
 }

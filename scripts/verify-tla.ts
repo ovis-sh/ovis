@@ -66,7 +66,8 @@ export type TlaTsModelName =
   | "relay-resume-policy"
   | "mirror-scheduler"
   | "pane-wait-list"
-  | "card-waits";
+  | "card-waits"
+  | "task-receipts";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -110,6 +111,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "ws-submit-probe",
     file: "formal/ws-submit-probe.tla.ts",
     target: "apps/web/src/lib/wsSubmit.ts",
+  },
+  "task-receipts": {
+    name: "task-receipts",
+    file: "formal/task-receipts.tla.ts",
+    target: "apps/host/core/task-receipts.ts",
   },
   "relay-resume-policy": {
     name: "relay-resume-policy",
