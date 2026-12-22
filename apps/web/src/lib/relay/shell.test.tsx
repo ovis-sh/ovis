@@ -2086,7 +2086,8 @@ describe("the hosted shell's front page", () => {
         accountStore, accountService: SERVICE, accountProviders: ["github"],
         accountFetch: async (input, init) => {
           const path = new URL(String(input)).pathname;
-          if (path === "/v1/pcs") { dirAsked.resolve(); return directory.promise; }
+          // as a browser's: a request that was given up on takes no answer any more
+          if (path === "/v1/pcs") { dirAsked.resolve(); return new Promise<Response>((resolve, reject) => { init?.signal?.addEventListener("abort", () => { reject(init.signal?.reason); }); void directory.promise.then(resolve); }); }
           if (path === "/v1/devices/challenge") return Response.json({ challenge_id: "ch-1", challenge: "c" });
           if (path === "/v1/devices") { registered.resolve(); return Response.json({ no: 1, key: (JSON.parse(String(init?.body ?? "{}")) as { key?: string }).key }); }
           if (path === "/v1/providers") return new Response(null, { status: 404 });
@@ -2098,7 +2099,7 @@ describe("the hosted shell's front page", () => {
       jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS - 1);
       await drain();
       expect(last().state.kind).toBe("connecting");
-      jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS * 2);
+      jest.advanceTimersByTime(1);
       await until(() => last().state.kind !== "connecting", "the front page");
       expect(last().state).toMatchObject({ kind: "empty", account: { kind: "signed-in", pcs: null, error: expect.stringContaining("could not be reached") } });
       expect(went).toEqual([]);
