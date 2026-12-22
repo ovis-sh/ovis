@@ -499,6 +499,116 @@ test.each([false, true])("a wheel's late pixel leaves the end even with growth b
   expect(jumps()).toHaveLength(1);
 });
 
+/** Collects the timers that close an input's window, to end it by hand; the test's undo puts the real ones back. */
+const inputWindows = () => {
+  const realTimeout = globalThis.setTimeout;
+  const windows: (() => void)[] = [];
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, wait?: number, ...rest: unknown[]) => {
+    if (wait === 500) { windows.push(callback); return 0; }
+    return realTimeout(callback, wait, ...rest);
+  }) as unknown as typeof setTimeout);
+  undo.push(() => timers.mockRestore());
+  return windows;
+};
+const pressKey = (key: string) => box().dispatchEvent(new page.window.KeyboardEvent("keydown", { key, keyCode: key === "PageUp" ? 33 : 38, bubbles: true }) as unknown as Event);
+/** The reader's input for a move up; the browser has not said yet that it scrolled. */
+const upwardInputs = {
+  wheel: () => { box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -400, bubbles: true }) as unknown as Event); },
+  "finger still down": () => { fingers("touchstart", [200]); fingers("touchmove", [600]); },
+  "lifted finger": () => { fingers("touchstart", [200]); fingers("touchmove", [600]); fingers("touchend", []); },
+  PageUp: () => { pressKey("PageUp"); },
+  "scrollbar thumb": () => { pointer("pointerdown", 600); pointer("pointerup", 410); },
+  "scrollbar track": () => { pointer("pointerdown", 20); pointer("pointerup", 20); },
+} as const;
+const UPWARD = Object.keys(upwardInputs) as (keyof typeof upwardInputs)[];
+
+// A slow page: the scroll an input made is heard long after it, and the rows above were measured shorter meanwhile.
+test.each(UPWARD)("a scroll up by %s that the chat hears a second late keeps its place though the rows got shorter", async (input) => {
+  await atVirtualEnd(`late-shrink-${input}`, true);
+  await act(async () => { upwardInputs[input](); });
+  const later = performance.now() + 1_000;
+  using _clock = spyOn(performance, "now").mockImplementation(() => later);
+  await act(async () => { scroller.scrollTop -= 400; scroller.scrollHeight -= 201; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(842);
+  expect(jumps()).toHaveLength(1);
+
+  // the reader stays there when a new row comes
+  await act(async () => { scroller.scrollHeight += 300; measure(400); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(842);
+});
+
+test.each(["wheel", "PageUp"] as const)("a scroll up by %s still counts after the view was kept inside a transcript that got shorter first", async (input) => {
+  await atVirtualEnd(`clamp-then-up-${input}`, true);
+  await act(async () => { upwardInputs[input](); });
+  const later = performance.now() + 1_000;
+  using _clock = spyOn(performance, "now").mockImplementation(() => later);
+  // the browser puts the view at the shorter transcript's end, and that scroll ends before the reader's is heard
+  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop = 1041; scroll(); });
+  await runFrames();
+  expect(jumps()).toHaveLength(0);
+  await act(async () => { scroll(); });
+  await act(async () => { scroller.scrollHeight -= 60; scroller.scrollTop -= 400; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(641);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("Jump to latest ends the scroll up before it: rows measured shorter on the way down are followed", async () => {
+  await atVirtualEnd("jump-after-up", true);
+  await act(async () => {
+    upwardInputs.wheel();
+    scroller.scrollTop -= 400;
+    box().dispatchEvent(new page.window.Event("scroll") as unknown as Event); // the wheel's glide goes on
+  });
+  await runFrames();
+  expect(jumps()).toHaveLength(1);
+  await act(async () => { page.one<HTMLButtonElement>('[aria-label="Jump to latest"]').click(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+  const later = performance.now() + 1_000;
+  using _clock = spyOn(performance, "now").mockImplementation(() => later);
+  await act(async () => { scroll(); });
+  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop -= 190; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1041);
+  expect(jumps()).toHaveLength(0);
+});
+
+test("one line up by a key that the chat hears a second late leaves the end", async () => {
+  await atVirtualEnd("late-arrow", true);
+  await act(async () => { pressKey("ArrowUp"); });
+  const later = performance.now() + 1_000;
+  using _clock = spyOn(performance, "now").mockImplementation(() => later);
+  await act(async () => { scroller.scrollTop -= 40; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1202);
+  expect(jumps()).toHaveLength(1);
+});
+
+test.each(["nothing", ...UPWARD] as const)("a chat at its end follows it when the rows get shorter after %s, and no scroll of the reader's", async (input) => {
+  const windows = inputWindows();
+  await atVirtualEnd(`shrink-follows-${input}`, true);
+  if (input !== "nothing") {
+    await act(async () => { upwardInputs[input](); if (input === "finger still down") fingers("touchend", []); });
+    // the page has drawn since the input, and nothing scrolled
+    await act(async () => { for (const end of windows.splice(0)) end(); });
+    await runFrames();
+  }
+  const later = performance.now() + 1_000;
+  using _clock = spyOn(performance, "now").mockImplementation(() => later);
+  // layout left the view above the shorter transcript's end
+  await act(async () => { scroller.scrollHeight -= 201; scroller.scrollTop -= 190; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1041);
+  expect(jumps()).toHaveLength(0);
+  await act(async () => { scroller.scrollHeight += 300; measure(400); });
+  await runFrames();
+  if (input === "nothing" || input === "PageUp" || input.startsWith("scrollbar")) expect(scroller.scrollTop).toBe(1341);
+  expect(jumps()).toHaveLength(0);
+});
+
 test("a scroll up in the plain view after it followed new output to the end is measured from that end", async () => {
   const render = (agentStatus: "idle" | "working") => page.render(createElement(SettingsProvider, null, createElement(ChatView, {
     paneId: "plain-follow-then-up", refreshKey: 0, connected: true, ended: false, agent: null, agentStatus,
