@@ -4,7 +4,8 @@
  * with every app build at or above the oldest client it supports (apps/host/relay/client-floor.ts). This builds the
  * hosted shell of a release tag in a worktree of its own, serves it as Cloudflare Pages would (pages-static.ts) with
  * the app's contract set on the page (lib/appShell.ts), and opens this checkout's PC through the Bun relay: it pairs,
- * attaches a terminal, types, and reads the output back in the page and in herdr's own pane.
+ * attaches a terminal, types, reads the output back in the page and in herdr's own pane, and opens the PC again by the
+ * pairing it saved, which no code or screen on the PC helps along.
  *
  * The tag is by default the oldest client a store build carries (apps/host/relay/store-app-versions.json) at or above the
  * floor; while no store build carries one, the latest release at or below this checkout's version, which the first store
@@ -146,6 +147,16 @@ async function smoke(shellDir: string, label: string): Promise<string[]> {
           assert.match((await paneRead({ paneId: pane })).text, /^skew-ok\s*$/m, "herdr's own pane printed it");
           await shot(page, "client-skew-terminal.png");
           note(`terminal: pane ${pane} attached, typed "echo skew-ok" + Enter -> skew-ok in the page and in herdr's pane.read`);
+
+          const paired = (): string[] => app.context.services.devices.list(null).filter((device) => device.via_relay).map((device) => device.id);
+          const before = paired();
+          await page.reload();
+          const settled = page.locator('.app, main[data-relay-state]:not([data-relay-state="connecting"])').first();
+          await settled.waitFor();
+          assert.equal(await page.locator(".app").count(), 1, `the saved pairing opened the PC, and not: ${await settled.innerText()}`);
+          assert.deepEqual(paired(), before, "it signed in as the device it was, with no second pairing");
+          await waitUntil(async () => /^skew-ok\s*$/m.test(await text()), "the terminal back after the reload", 30_000);
+          note("reload: the saved pairing signs in by itself, as the same device, and the terminal is back");
         } catch (error) {
           await shot(page, "client-skew-failure.png").catch(() => undefined);
           throw error;
