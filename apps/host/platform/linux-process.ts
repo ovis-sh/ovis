@@ -11,6 +11,12 @@ export function argvWords(text: string): string[] {
   return words;
 }
 
+/** The live command line of a process, or null when unreadable. */
+export function argvOf(pid: number): string[] | null {
+  if (process.platform !== "linux") return null;
+  try { return argvWords(readFileSync(`/proc/${pid}/cmdline`, "utf8")); } catch { return null; }
+}
+
 /** The fields of a `stat` line from the state on (0 state, 1 parent, 2 process group, 19 start); null when it is none. The name before them may hold ") ". */
 export function statWords(text: string): string[] | null {
   const close = text.lastIndexOf(") ");
