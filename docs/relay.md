@@ -903,7 +903,7 @@ app whose `HELLO` offered `account-opens-all-1`: an older one hears `auth_failed
 | `flow_control_error` | data past a stream's window |
 | `resource_exhausted` | too many new streams or frames a second, or a queue over its limit |
 | `timeout` | admission or a keepalive took too long |
-| `internal_error` | something failed on the other side |
+| `internal_error` | something failed on the other side. Also a device's sign-in or session while the PC cannot tell who its devices are: `devices.json` cannot be read, or a removal could not be written. No device gets in then, and the app keeps its key and tries again |
 | `held` | the PC keeps this device waiting (older PCs); the app shows a neutral waiting line and retries |
 | `not_listed` | this device is not on the account's list this PC read (removed, or signed out) |
 | `admission` | this PC no longer admits this device |

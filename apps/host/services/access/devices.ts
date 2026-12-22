@@ -140,6 +140,9 @@ export class DeviceStore {
     return this.core.pc !== null && this.core.accountError !== null;
   }
 
+  /** The PC cannot tell who its devices are now: a device it does not find may stand all the same, so its refusal is no word against the key. */
+  get cannotTell(): boolean { return this.error !== null || this.failsClosed; }
+
   /** The admission group's members (device-admission.ts). */
   admits(key: string | undefined, options?: { pairingHere?: boolean; retainId?: string }): boolean { return this.core.admission.admits(key, options); }
   keptOut(key: string, options?: { pairingHere?: boolean }): KeptOut | null { return this.core.admission.keptOut(key, options); }

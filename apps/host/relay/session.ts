@@ -395,6 +395,8 @@ export class RelaySession implements ResumeHost {
           : devices.pairRelay(frame.payload.code, frame.payload.label, frame.payload.public_key, undefined, this.admitNewDevice, frame.payload.kind ?? inferDeviceKind(frame.payload.label))?.device;
         // no auth_failed: the code held and was not spent, and the relay closes this client for the pass
         if (this.refused) return;
+        // noted when the look itself found nothing: the PC may be able to tell again before this sign-in ends
+        let untold = device === null && devices.cannotTell;
         if (frame.type === FrameType.AUTH && device === null && devices.opensAll()) {
           // Step 2 (S2-25): an account-joined row signs in with its registered key; its refusal is told only after the proof
           const joined = await devices.matchAccountRelay(frame.payload.device_id, this.nonce, frame.payload.signature, this.options.serverId);
@@ -405,6 +407,7 @@ export class RelaySession implements ResumeHost {
             return;
           }
           if (joined !== null) { await this.enterProved(joined.match); return; }
+          untold ||= devices.cannotTell;
         }
         // read now, not at HELLO: the sign-in itself may have been what made this PC ask and leave
         if (!device && this.listingErrors && frame.type === FrameType.AUTH && devices.readdRequired()
@@ -412,8 +415,9 @@ export class RelaySession implements ResumeHost {
           if (this.mux.active) this.refuseListing("readd");
           return;
         }
-        if (device && frame.type === FrameType.AUTH) await this.enterProved(device);
-        else this.enter(device);
+        if (frame.type === FrameType.PAIR) this.enter(device);
+        else if (device) await this.enterProved(device);
+        else this.refuseKey("auth_failed", untold);
         return;
       }
       case FrameType.WELCOME: case FrameType.AUTH_OK:
@@ -467,7 +471,16 @@ export class RelaySession implements ResumeHost {
     if (verdict === "unreachable") this.close(this.listingErrors ? "account_unreachable" : "internal_error", "account_unreachable");
     // the answer that made this PC leave came in this very sign-in: the device that proved its key hears what its next one would
     else if (verdict === "readd" || (verdict === "refused" && this.keyProven && this.options.services.devices.readdRequired())) this.close(this.listingErrors ? "account_readd_required" : "auth_failed", "account_readd_required");
-    else this.close("auth_failed");
+    else this.refuseKey("auth_failed");
+  }
+
+  /**
+   * No row for a device's key. A client deletes its key on either code, so a PC that cannot tell who its devices are
+   * (DeviceStore.cannotTell) says `internal_error`, which every client takes for a PC to try again later. The device
+   * stays out all the same, and every key hears the same.
+   */
+  private refuseKey(code: "auth_failed" | "auth_revoked", untold = false): void {
+    this.close(untold || this.options.services.devices.cannotTell ? "internal_error" : code);
   }
 
   /** A verified AUTH or PAIR becomes this session's one principal. */
@@ -489,7 +502,7 @@ export class RelaySession implements ResumeHost {
     if (!row || !this.mux.active) {
       // a row that stopped standing while its proof was checked (an account row that expired) ends the session; with
       // the flag off nothing changes
-      if (!row && this.mux.active && devices.opensAll()) { this.close("auth_failed"); return; }
+      if (!row && this.mux.active && devices.opensAll()) { this.refuseKey("auth_failed"); return; }
       this.unwatch();
       return;
     }
@@ -506,7 +519,7 @@ export class RelaySession implements ResumeHost {
       type: FrameType.AUTH_OK, flags: 0, stream_id: 0,
       payload: { session_id: this.sessionId, device_id: device.id, role: device.role, ...this.hints(row.provisional) },
     }, undefined, () => {
-      if (!this.options.services.devices.sessionRow(device.id)) { this.close("auth_revoked"); return; }
+      if (!this.options.services.devices.sessionRow(device.id)) { this.refuseKey("auth_revoked"); return; }
       // the frame waited in the queue past the listing's answer: the device asks again rather than enter on an old one
       if (this.listedFor !== undefined && !this.options.services.accountMailbox.listingFresh(this.listedFor)) { this.close("timeout"); return; }
       // the id the answer named, which the app stamps on every stream it opens
@@ -560,7 +573,7 @@ export class RelaySession implements ResumeHost {
     if (this.state !== "ready" || !this.device) { this.close("protocol_error"); return; }
     const row = this.options.services.devices.sessionRow(this.device.id);
     // while the last answers of a row that went are on their way, a new stream is refused and they still go out
-    if (!row) { if (!this.leaving) this.close("auth_revoked"); return; }
+    if (!row) { if (!this.leaving) this.refuseKey("auth_revoked"); return; }
     if (row.provisional) return { ...this.device, provisional: true };
     return row.role === this.device.role ? this.device : { ...this.device, role: row.role };
   }
