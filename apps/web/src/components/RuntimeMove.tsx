@@ -14,7 +14,7 @@ import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import { cancelMove, confirmStopAll, fetchBridgeHealth, fetchMovePlan, installHerdrCore, prepareStopAll, reopenMoveAgents, startMove, stopMovePane } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
-import { MOVE_PROGRESS_EVENT, takeMoveProgress } from "../lib/moveProgressRequest.ts";
+import { MOVE_PROGRESS_EVENT, takeMoveProgress, type MoveProgressRequest } from "../lib/moveProgressRequest.ts";
 import { moveInProgress, moveModeOf, runningCommands, said, type MoveMode } from "../lib/runtimeMove.ts";
 import { awaitRestart } from "../lib/runtimeSwitch.ts";
 import { MovingView, PlanView, ResultView, WaitingView, useFreshStartReview } from "./RuntimeMoveViews.tsx";
@@ -81,23 +81,27 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   }, [bootId]);
   // a move started from the one-time suggestion: its wait, with Cancel, is shown as if it was started here. Taken as the
   // read starts and kept by this page, so a page closed, or a read that failed, leaves nothing to open on a later visit
-  const progressAsked = useRef(false);
+  const progressAsked = useRef<MoveProgressRequest | null>(null);
   useEffect(() => {
     let asked = new AbortController();
     const read = (): void => {
       asked.abort();
       const { signal } = asked = new AbortController();
-      if (takeMoveProgress()) progressAsked.current = true;
+      progressAsked.current = takeMoveProgress() ?? progressAsked.current;
       void fetchMovePlan(signal).then((next) => {
         if (signal.aborted) return;
         setAnswer(next);
         setLookup({ boot: bootId, read: true });
         // whatever the state: a move that can go at once still reads idle until its server has checked the core
-        if (progressAsked.current) openDialog();
-        progressAsked.current = false;
+        const request = progressAsked.current;
+        progressAsked.current = null;
+        if (request === null) return;
+        // the move is under way: the server's health may already be the one it restarted into
+        if (request.boot === null) openDialog();
+        else { from.current = request.boot; setOpen(true); }
       }, () => {
         if (signal.aborted) return;
-        progressAsked.current = false;
+        progressAsked.current = null;
         setLookup({ boot: bootId, read: false });
       });
     };

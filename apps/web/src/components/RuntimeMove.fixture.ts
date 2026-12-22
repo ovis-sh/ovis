@@ -22,19 +22,21 @@ interface MovePageOptions {
   answer: () => MovePlanResponse;
   /** the runtime the rows show; herdr with a move to herdr-core when left out */
   rows?: Rows;
+  /** the boot GET /api/health names; "boot-1" when left out */
+  boot?: () => string;
   /** the test's own answer to another request, which gets a 503 without one */
   respond?: (path: string, init?: RequestInit) => Response | undefined;
 }
 
 /** Settings' runtime rows and the move dialog they open, over a fake bridge. No repeating timer fires: a test runs its own. */
-export function openMovePage({ answer, rows = ON_HERDR, respond }: MovePageOptions) {
+export function openMovePage({ answer, rows = ON_HERDR, boot = () => "boot-1", respond }: MovePageOptions) {
   const page = openPage();
   // the dialog's focus trap asks for the window's own classes and animations, as in a browser
   page.setGlobals({ Event: page.window.Event, matchMedia: page.window.matchMedia.bind(page.window) });
   Object.defineProperty(page.window.HTMLElement.prototype, "getAnimations", { configurable: true, value: () => [] });
   const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(input instanceof Request ? input.url : input, "http://localhost").pathname;
-    if (path === "/api/health") return Response.json({ herdr_runtime: rows.facts, web_ui: { boot_id: "boot-1" } });
+    if (path === "/api/health") return Response.json({ herdr_runtime: rows.facts, web_ui: { boot_id: boot() }, accepted: true });
     if (path === "/api/runtime/move") return Response.json(answer());
     return respond?.(path, init) ?? new Response(null, { status: 503 });
   }, { preconnect: () => {} }));

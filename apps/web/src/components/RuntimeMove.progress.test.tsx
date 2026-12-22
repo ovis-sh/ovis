@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { askMoveProgress, takeMoveProgress } from "../lib/moveProgressRequest.ts";
+import { restartState } from "../lib/runtimeSwitch.ts";
 import { useSettingsDialog } from "../lib/useSettingsDialog.ts";
 import { actUntil } from "../lib/page.fixture.ts";
 import { button, dialog, openMovePage, text, type MovePage } from "./RuntimeMove.fixture.ts";
@@ -18,11 +19,11 @@ afterEach(async () => { takeMoveProgress(); await rows?.close(); rows = undefine
 
 test("a move the suggestion started opens its dialog, with the wait's Cancel, as Settings opens, once", async () => {
   rows = openMovePage({ answer: () => waiting });
-  askMoveProgress();
+  askMoveProgress("boot-1");
   await rows.render();
   await actUntil(() => dialog() !== null);
   expect(button("Cancel")).not.toBeNull();
-  expect(takeMoveProgress()).toBe(false);
+  expect(takeMoveProgress()).toBeNull();
 });
 
 test("Settings opened on its own shows the row alone; the request made while it is open opens the dialog", async () => {
@@ -30,7 +31,7 @@ test("Settings opened on its own shows the row alone; the request made while it 
   await rows.render();
   await actUntil(() => button("Waiting…") !== null);
   expect(dialog()).toBeNull();
-  await act(async () => { askMoveProgress(); });
+  await act(async () => { askMoveProgress("boot-1"); });
   await actUntil(() => dialog() !== null);
   expect(text()).toContain("Cancel");
 });
@@ -51,7 +52,7 @@ function holdNextRead(page: MovePage): (answer: MovePlanResponse) => Promise<voi
 test("Settings closed before the PC answered takes the request with it: the next visit shows the row alone", async () => {
   rows = openMovePage({ answer: () => waiting });
   const give = holdNextRead(rows);
-  askMoveProgress();
+  askMoveProgress("boot-1");
   await rows.render();
   await rows.page.render(null);
   await give(waiting);
@@ -63,7 +64,7 @@ test("Settings closed before the PC answered takes the request with it: the next
 test("a read that failed takes the request with it: the next visit shows the row alone", async () => {
   let refused = 0;
   rows = openMovePage({ answer: () => { if (refused === 0) { refused++; throw new TypeError("no connection"); } return waiting; } });
-  askMoveProgress();
+  askMoveProgress("boot-1");
   await rows.render();
   await actUntil(() => refused === 1 && button("Move…") === null);
   // the same page reads again once the server's boot changed, and so does a later visit
@@ -78,16 +79,16 @@ test("a read that failed takes the request with it: the next visit shows the row
 
 test("a move the PC took but has not begun yet, which still reads idle, opens its dialog", async () => {
   rows = openMovePage({ answer: () => idle });
-  askMoveProgress();
+  askMoveProgress("boot-1");
   await rows.render();
   await actUntil(() => dialog() !== null);
-  expect(takeMoveProgress()).toBe(false);
+  expect(takeMoveProgress()).toBeNull();
 });
 
 test("a page that learns the server's boot while it reads still opens the dialog", async () => {
   rows = openMovePage({ answer: () => waiting });
   const give = holdNextRead(rows);
-  askMoveProgress();
+  askMoveProgress("boot-1");
   await rows.render();
   await rows.render("boot-2");
   await actUntil(() => dialog() !== null);
@@ -100,7 +101,7 @@ test("an older read's late answer does not replace the one the request asked for
   rows = openMovePage({ answer: () => waiting });
   const give = holdNextRead(rows);
   await rows.render();
-  await act(async () => { askMoveProgress(); });
+  await act(async () => { askMoveProgress("boot-1"); });
   await actUntil(() => dialog() !== null);
   expect(dialog()?.dataset["view"]).toBe("waiting");
   await give(idle);
@@ -112,7 +113,21 @@ test("Settings closed before its page was loaded forgets the request", async () 
   let close = (): void => {};
   function Probe() { close = useSettingsDialog(null).closeSettings; return null; }
   await rows.page.render(createElement(Probe));
-  askMoveProgress();
+  askMoveProgress("boot-1");
   await act(async () => { close(); });
-  expect(takeMoveProgress()).toBe(false);
+  expect(takeMoveProgress()).toBeNull();
+});
+
+test("a move whose server restarted before the dialog read its health is still seen as back", async () => {
+  let status: MovePlanResponse["status"] = { state: "moving", step: "switching", done: 1, total: 1 };
+  rows = openMovePage({ answer: () => ({ ...waiting, status }), boot: () => "boot-2" });
+  askMoveProgress("boot-1");
+  await rows.render();
+  await actUntil(() => dialog()?.dataset["view"] === "moving");
+  // whatever health the page asked for as the dialog opened has answered
+  await act(async () => { await Promise.all(rows!.fetch.mock.results.map((result) => result.value)); });
+  status = { state: "done" };
+  await act(async () => { for (const [run] of rows!.intervals.mock.calls) (run as () => void)(); });
+  await actUntil(() => dialog()?.dataset["view"] === "done");
+  await actUntil(() => restartState() === null);
 });
