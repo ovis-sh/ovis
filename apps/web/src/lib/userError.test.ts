@@ -3,6 +3,9 @@ import { ApiError } from "@ovis/sdk/host";
 import { errorFrom, fetchSession } from "./api.ts";
 import { withChatReadDeadline } from "./chatReadDeadline.ts";
 import { setCurrentLanguage, translate } from "./i18n.ts";
+import { HERDR_TOO_OLD, toolMissing } from "../../../host/services/machines/machine-setup.ts";
+import { UNSUPPORTED_HOST } from "../../../host/services/machines/remote-host.ts";
+import { MIN_HERDR_VERSION } from "../../../host/herdr/version.ts";
 import { RemoteResponseInvalid, RemoteResponseTooLarge } from "../../../host/platform/remote-json.ts";
 import { failureReason, machineErrorText, offersRetry, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
 
@@ -100,6 +103,13 @@ describe("machineErrorText", () => {
     expect(shown).toBe(translate("ko", "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }));
     expect(shown).toContain(path);
     expect(shown).not.toContain("can be changed by other accounts");
+  });
+
+  it.each([toolMissing("awk, stat"), HERDR_TOO_OLD, UNSUPPORTED_HOST])("shows why a PC stays refused in the UI language: %s", (words) => {
+    const shown = machineErrorText(words, (key, vars) => translate("ko", key, vars));
+    expect(shown).toMatch(/[가-힣]/);
+    expect(shown).not.toMatch(/Ovis could not|incompatible|supported/);
+    for (const kept of ["awk, stat", MIN_HERDR_VERSION]) expect(shown.includes(kept)).toBe(words.includes(kept));
   });
 
   it("shows the server's sentences for an unusable PC answer in the UI language", () => {

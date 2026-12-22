@@ -3,6 +3,7 @@
  * (own-update.ts): the action a setup stops for, a step's words, and the few answers and limits both use.
  */
 import type { BridgeDescriptor } from "./bridge.ts";
+import { MIN_HERDR_VERSION } from "../../herdr/version.ts";
 import { REMOTE_BUNDLE_VERSION, type FoundHerdrSession, type FoundOvis, type MachineAction, type SetupErrorCode, type SetupStepCode } from "../../../../packages/protocol/machines.ts";
 
 /** an update asked for one release while the PC offers another by now: nothing of it is installed */
@@ -76,6 +77,8 @@ export const toolMissing = (commands: string): string => `Ovis could not check t
 export class ToolMissing extends Error {
   constructor(commands: readonly string[]) { super(toolMissing(commands.join(", "))); }
 }
+
+export const HERDR_TOO_OLD = `The installed herdr is incompatible. Update it to ${MIN_HERDR_VERSION} or newer before connecting. It was left unchanged.`;
 
 export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";
 export class BridgePortTaken extends Error {

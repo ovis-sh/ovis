@@ -31,6 +31,34 @@ const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname|Permissi
  */
 export const NO_ROSTER_MS = 10_000;
 
+/**
+ * What only a person can end: Ovis, or ssh, refused the PC for something that stays as it is until somebody changes it,
+ * so another try answers the same. The one list of them. Each is known by its words, as they are all the roster
+ * carries, from an older server too; ssh-final-refusals.test.ts holds them to the code that raises them. Any failure not
+ * here is a passing one: herdr or Ovis away or not answering, a timeout, a port another program took for one try.
+ */
+const FINAL_REFUSALS: readonly RegExp[] = [
+  // the home folder or a registration others could change, or a check of them that could not run (machine-setup.ts HomeUnsafe, RegistryUnsafe, ToolMissing)
+  /\bso (?:Ovis|it) did not trust (?:it|them)\b/,
+  // a bridge without the protection it had, or offering it where none may (BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL)
+  /\bso Ovis did not send it its key\b/,
+  // the PC's system or herdr, or the settings of its SSH account
+  /^Only Linux, macOS .* PCs are supported\./,
+  /^The installed herdr is incompatible\./,
+  /^The SSH account's (?:XDG_CONFIG_HOME|profile directory|herdr configuration directory)\b.* could not be read on this PC$/,
+  /^Remote bridge\/socket is incompatible; update it explicitly$/,
+  // this PC's own files: its record of protected connections, its SSH config
+  /cannot be read as the PCs' protected connections; fix or remove it$/,
+  /^The SSH config for .* sets LocalForward, RemoteForward or DynamicForward\b/,
+  // ssh's own last line on a server key that changed or is not known
+  /^Host key verification failed\.?\s*$/m,
+];
+
+/** Whether a failure is one of FINAL_REFUSALS, or a sign-in the PC refused. */
+function finalRefusal(words: string): boolean {
+  return FINAL_REFUSALS.some((refusal) => refusal.test(words)) || sshFailure(words)?.reason === "auth";
+}
+
 type RetryFacts = Pick<Machine, "state"> & Partial<Pick<Machine, "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms">>;
 
 /**
@@ -41,17 +69,22 @@ export function retryingAfterFailure(machine: RetryFacts): machine is RetryFacts
   return !!machine.enabled && machine.state === "reconnecting" && machine.error != null && !machine.action_required && !machine.updating && !machine.herdr_profile_id;
 }
 
-export type SshAway = "unreachable" | "unresponsive";
+export type SshAway = "unreachable" | "refused" | "unresponsive";
 
 /**
  * Why an SSH PC the server keeps retrying fails, the one reading of it on every device (pcSession, and the PC's own
  * pc-links answer): ssh itself did not get in (`unreachable`: its refusal, silence, unknown name or refused key does not
- * prove it off), or it got in and what came after kept failing for as long as an open may take to bring its roster
- * (`unresponsive`, so a herdr restarting is waited out). Null while neither says which yet.
+ * prove it off), or the PC was refused for what only a person can end (`refused`, FINAL_REFUSALS: at once and for as long
+ * as it is so, its own words are the reason, whoever saved the PC), or ssh got in and what came after kept failing for as
+ * long as an open may take to bring its roster (`unresponsive`, so a herdr restarting is waited out). Null while none
+ * says which yet.
  */
 export function sshAway(machine: RetryFacts): SshAway | null {
-  if (!retryingAfterFailure(machine)) return null;
-  if (SSH_DID_NOT_CONNECT.test(machine.error) && sshFailure(machine.error) !== null) return "unreachable";
+  const { herdr_profile_id: _saved, ...tried } = machine;
+  const retrying = retryingAfterFailure(machine);
+  if (retrying && SSH_DID_NOT_CONNECT.test(machine.error) && sshFailure(machine.error) !== null) return "unreachable";
+  if (retryingAfterFailure(tried) && finalRefusal(tried.error)) return "refused";
+  if (!retrying) return null;
   return (machine.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null;
 }
 

@@ -61,6 +61,18 @@ it("names an SSH PC's way, and marks one the account does not list with a tag th
   expect((await draw({ outside: false })).querySelector(".is-outside")).toBeNull();
 });
 
+it("says why Ovis refused an SSH PC under its word, and nothing more of a failure the next try may clear", async () => {
+  const refusal = "This PC's home folder /home/ann can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.";
+  const lines = async (patch: Partial<Machine>) => {
+    await page.render(createElement(SettingsProvider, null, createElement("ul", null, createElement(MyPcRow, { machine: { ...ssh, state: "reconnecting", failing_ms: 60_000, ...patch }, outside: false, items: [] }))));
+    return [...page.container.querySelectorAll(".settings-description")].map((line) => line.textContent);
+  };
+  expect(await lines({ error: refusal })).toEqual(["Could not reach this machine", refusal]);
+  expect(await lines({ error: "Too many authentication failures" })).toEqual(["Could not reach this machine", "Box did not accept this web server's SSH key or password."]);
+  expect(await lines({ error: "Remote herdr unavailable (503)" })).toEqual(["Could not reach this machine"]);
+  expect(await lines({ state: "connected", error: null })).toEqual(["On"]);
+});
+
 it("offers Remove PC from the row's menu button, which the keyboard and a screen reader reach, and runs it", async () => {
   const removed = mock(() => {});
   const row = await draw({ onRemove: removed });
