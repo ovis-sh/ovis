@@ -63,6 +63,15 @@ describe("one alert's tries", () => {
     expect(tries.slice(1).map(({ at, to }) => [at, ...to])).toEqual([[10, "quick"], [500, "busy"]]);
   });
 
+  it("tries for an hour after the first failure at most, however often the push service asks for more", async () => {
+    const half = RETRY_AFTER_MAX_MS / 2;
+    const { clock, run, state, times } = alert({ answers: [[again("busy", half)], [again("busy", half)], [again("busy", half)]] });
+    void run.start(["busy"], 5);
+    await clock.to(10 * RETRY_AFTER_MAX_MS);
+    expect(times()).toEqual([5, 5 + half, 5 + 2 * half]);
+    expect([state.over, clock.waiting()]).toEqual([1, 0]);
+  });
+
   it("does not repeat what is no longer so", async () => {
     const { clock, run, state, times } = alert({ answers: [[again("a")]] });
     void run.start(["a"]);

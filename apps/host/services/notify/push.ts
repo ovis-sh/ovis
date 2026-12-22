@@ -675,8 +675,8 @@ export function createPushService(options: PushServiceOptions): PushService {
       if ((status === "blocked" || overtime || !first) && changes.get(pane.key) !== statusAt) return [];
       if (!overtime && options.inUse?.()) return "held";
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
-      // a device that dropped out meanwhile is not written to, nor one that does not want this kind
-      const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId));
+      // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or so short a turn's finish
+      const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && delayFor(subscription.alerts ?? DEFAULT_ALERTS, status, worked) !== null);
       const hook = first && delay === hookDelay && options.webhook?.wants(kind) === true;
       if (live.length === 0 && !hook) return [];
       const sent = pane.sent === true;

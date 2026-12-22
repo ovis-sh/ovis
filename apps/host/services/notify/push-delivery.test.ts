@@ -197,6 +197,27 @@ describe("a push its service did not take", () => {
     expect(fake.tries).toBe(2);
   });
 
+  it.each([["short", 1_000, 0], ["long", 60_000, 1]] as const)("tries a %s turn's finish again as the device wants it by then: only long ones", async (_turn, worked, times) => {
+    let at = 0;
+    const { push, clock } = timed({ timing: { ...now, longTurn: 60_000, retries: [100, 1_000] }, now: () => at });
+    push.subscribe(fake.subscription, { input: true, done: "always" });
+    push.seed([pane("w1:p1", "idle", "claude")]);
+    await push.onStatus("w1:p1", "working");
+    at = worked;
+    fake.answerWith(503);
+    await push.onStatus("w1:p1", "done");
+    await clock.to(0);
+    expect(fake.tries).toBe(1);
+    fake.answerWith(201);
+    push.subscribe(fake.subscription, { input: true, done: "long" });
+    await clock.to(10_000);
+    expect(fake.received).toHaveLength(times);
+  });
+
+  it.each([["at rest", "done", [["w2:p1", "work finished"]]], ["back at work", "working", []]] as const)("repeats a finish under the pane's new ID after a move, unless its agent works again (%s)", async (_state, status, expected) => {
+    expect(await failedThen((push) => push.moved("w1:p1", "w2:p1", status), "done")).toEqual(expected.map((row) => [...row]));
+  });
+
   it("repeats a question under the pane's new ID after a move", async () => {
     expect(await failedThen((push) => push.moved("w1:p1", "w2:p1", "blocked"))).toEqual([["w2:p1", "waiting for your input"]]);
   });

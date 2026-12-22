@@ -17,7 +17,7 @@ export const ALERT_CLOCK: AlertClock = {
   },
 };
 
-/** A push service that asks to be left alone for longer is not asked again: the alert would be old news. */
+/** How long after its first failure an alert is still tried again, whatever its push service asks for: later it would be old news. */
 export const RETRY_AFTER_MAX_MS = 60 * 60_000;
 
 /** `held`: a window came into use before anything was sent. Else the devices a later try may reach, and the wait each one's push service asks for. */
@@ -61,6 +61,7 @@ export class AlertRun<T> {
   /** how often a roster said that what it tells of is over (`dropLate`) */
   private refuted = 0;
   private tried: { readonly about: unknown } | null = null;
+  private giveUpAt: number | null = null;
 
   constructor(private readonly options: AlertRunOptions<T>) {}
 
@@ -128,8 +129,11 @@ export class AlertRun<T> {
   private again(to: T, after: number, tries: number): void {
     const { retries, heldUntil, clock, track } = this.options;
     const least = retries[tries];
-    if (this.cancelled || least === undefined || after > RETRY_AFTER_MAX_MS) return;
-    void this.part(this.wait(Math.max(least, after), true, () => {
+    this.giveUpAt ??= clock.now() + RETRY_AFTER_MAX_MS;
+    if (this.cancelled || least === undefined) return;
+    const wait = Math.max(least, after);
+    if (clock.now() + wait > this.giveUpAt) return;
+    void this.part(this.wait(wait, true, () => {
       const work = this.attempt([to], tries + 1, heldUntil !== undefined && clock.now() >= heldUntil);
       track(work);
       return work;
