@@ -25,18 +25,20 @@ export function statOf(pid: number): string[] | null {
 /**
  * The children of every thread of a process; throws when they cannot be read. A thread may end meanwhile: "skip" goes
  * on without it, "reread" reads the whole process once more, as its children may have gone to a thread read before.
+ * A child that changed threads between two reads is named twice. More than `maxThreads` threads are not read.
  */
-export function childrenOf(pid: number, ended: "skip" | "reread"): number[] {
-  const read = () => readdirSync(`/proc/${pid}/task`).flatMap((task) => {
-    try { return readFileSync(`/proc/${pid}/task/${task}/children`, "utf8").split(/\s+/).filter(Boolean).map(Number); }
-    catch (error) {
-      if (ended === "skip" && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-  });
-  try { return read(); }
-  catch (error) {
-    if (ended === "skip") throw error;
-    return read();
-  }
+export function childrenOf(pid: number, ended: "skip" | "reread", maxThreads = Infinity): number[] {
+  const read = () => {
+    const tasks = readdirSync(`/proc/${pid}/task`);
+    if (tasks.length > maxThreads) throw new RangeError("too many threads");
+    return tasks.flatMap((task) => {
+      try { return readFileSync(`/proc/${pid}/task/${task}/children`, "utf8").split(/\s+/).filter(Boolean).map(Number); }
+      catch (error) {
+        if (ended === "skip" && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+    });
+  };
+  if (ended === "skip") return read();
+  try { return read(); } catch { return read(); }
 }
