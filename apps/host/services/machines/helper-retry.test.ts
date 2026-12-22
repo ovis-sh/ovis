@@ -31,11 +31,16 @@ function fixture({ auto = true, download = () => new Response("Not Found", { sta
   const before = process.env["OVIS_BUNDLE_MANIFEST"];
   process.env["OVIS_BUNDLE_MANIFEST"] = "https://releases.invalid/manifest.json";
   const asked: string[] = [];
-  const world = { download, sshUp: true, bridge: true };
+  const world = { download, sshUp: true, bridge: true, password: false };
   const spies = [
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (url: unknown) => { asked.push(String(url)); return world.download(); }, { preconnect: fetch.preconnect })),
     spyOn(console, "warn").mockImplementation(() => {}),
-    spyOn(SshConnection.prototype, "start").mockImplementation(async () => { if (!world.sshUp) throw new Error("ssh: connect to host lab.invalid port 22: Connection timed out"); }),
+    spyOn(SshConnection.prototype, "start").mockImplementation(async function (this: SshConnection, challenge) {
+      if (!world.sshUp) throw new Error("ssh: connect to host lab.invalid port 22: Connection timed out");
+      if (!world.password) return;
+      if (!challenge) throw new Error("u@lab.invalid: Permission denied (publickey,password).");
+      this.usedSecret = true;
+    }),
     spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
     spyOn(SshConnection.prototype, "connected").mockImplementation(() => true),
     spyOn(SshConnection.prototype, "run").mockImplementation(async (script: string) => {
@@ -78,7 +83,7 @@ describe("a helper that cannot be downloaded", () => {
     const { inside, runtime, asked, view } = fixture();
     void inside.reconnect(runtime);
     await until(() => asked.length >= 1 && !runtime.machine.updating && runtime.machine.state !== "reconnecting" || waiting(runtime)() && asked.length >= 1, "the first download");
-    expect(view()).toMatchObject({ state: "reconnecting", error: LATER, action_required: null });
+    expect(view()).toMatchObject({ state: "reconnecting", error: LATER, update_error: NOT_NOW, action_required: null });
     expect(view().retry_in_ms).toBeGreaterThanOrEqual(0);
     // it answered over SSH: it is not a PC that does not respond
     expect(view().failing_ms).toBeUndefined();
@@ -177,6 +182,7 @@ describe("a helper that cannot be downloaded", () => {
       const stop = manager.subscribe(() => { told.push(view().error); });
       end(manager);
       stop();
+      expect(JSON.stringify(view())).not.toContain("tries again");
       left[name] = { error: view().error, told: told.at(-1) };
       for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     }
@@ -216,6 +222,18 @@ describe("a helper that cannot be downloaded", () => {
     expect(view()).toMatchObject({ state: "error", error: NOT_NOW, action_required: "update_bridge" });
     expect(runtime.retry).toBeUndefined();
     expect(asked).toHaveLength(2);
+  });
+
+  it("asks again where a password signed in: the saved key of a try by itself would not get in", async () => {
+    const { manager, runtime, asked, view, world } = fixture();
+    world.password = true;
+    const signedIn = manager.setup({ destination: "lab.invalid", machine_id: ID, update_remote: true });
+    await until(() => manager.job(signedIn.id)!.phase === "approval", "the review");
+    manager.action(signedIn.id, { action: "approve" });
+    await until(() => manager.job(signedIn.id)!.phase === "failed", "the failed update");
+    expect(asked).toHaveLength(1);
+    expect(view()).toMatchObject({ state: "error", error: NOT_NOW, action_required: "update_bridge" });
+    expect(runtime.retry).toBeUndefined();
   });
 
   it("keeps a download that is not the right helper as an error to look at", async () => {

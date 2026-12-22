@@ -53,12 +53,12 @@ export async function* chunksOf(stream: ReadableStream<Uint8Array>): AsyncGenera
   finally { reader.releaseLock(); }
 }
 
-/** the last failed download logged: the tries that follow it by themselves fail alike, and say it once */
-let logged: string | undefined;
+/** the failed downloads logged since one worked: the tries that follow by themselves fail alike, and each kind is said once */
+const logged = new Set<string>();
 /** The person is told that the helper did not come (HelperUnavailable); why, and what a developer can do, goes to the server's log. */
 function unavailable(cause: unknown, hint = ""): HelperUnavailable {
   const line = `Remote bundle download failed: ${cause instanceof Error ? cause.message : String(cause)}.${hint}`;
-  if (line !== logged) { logged = line; console.warn(line); }
+  if (!logged.has(line)) { logged.add(line); console.warn(line); }
   return new HelperUnavailable(cause);
 }
 
@@ -107,7 +107,7 @@ async function download(url: string, sha256: string, cacheDir: string, report: (
     await sink.end();
     if (hash.digest("hex") !== sha256) throw new Error("Remote bundle checksum mismatch");
     await rename(part, join(cacheDir, `${sha256}.tgz`));
-    logged = undefined;
+    logged.clear();
   } catch (error) {
     try { await sink.end(); } catch {}
     await rm(part, { force: true });

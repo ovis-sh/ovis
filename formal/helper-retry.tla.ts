@@ -17,7 +17,8 @@
  * Bounds: 1 PC, 2 presses, 2 cancels, 1 Disconnect, 2 changes of the setting, 1 bridge put back; downloads and connects
  * may fail for ever. Left out: how long a wait is (`retryLater`), which failure counts as a helper that did not come
  * (`remote-bundle.test.ts`, `helper-retry.test.ts`), a pressed update whose PC goes away before its helper was asked for
- * (it is pressed for again, as before), a PC herdr saved whose bridge was not approved, a PC moved to
+ * (it is pressed for again, as before), a PC herdr saved whose bridge was not approved, a PC that
+ * signed in with a password (both ask again), a PC moved to
  * another address, other PCs in the queue of updates, and an update refused because too many setups run.
  *
  * Traceability: `lost`, `retryLater`, `reconnect`, `observe`, `patch` and `dropUpdate` in `apps/host/services/machines/machines.ts`,

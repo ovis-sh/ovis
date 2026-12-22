@@ -9,7 +9,7 @@ import { validateTarget } from "../access/machine-security.ts";
 import { readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
 import { SshConnection } from "./ssh.ts";
 import { appRelease, samePc, type InstallConnect } from "./pc-install.ts";
-import { HELPER_LATER, helperMissed, helperSettled, HelperUnavailable, updateCancelled, updatesUnasked } from "./helper-retry.ts";
+import { HELPER_LATER, HELPER_UNAVAILABLE, helperMissed, helperSettled, HelperUnavailable, updateCancelled, updatesUnasked } from "./helper-retry.ts";
 import { BRIDGE_ANSWER_MS, bridgeUnreachable, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, setupStepWords } from "./machine-setup.ts";
 import type { MachineManager } from "./machines.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
@@ -264,8 +264,9 @@ export class MachineSetups {
       if (ownsRuntime && !this.manager.stopped && !job.abort.signal.aborted && job.public.phase !== "cancelled") {
         this.manager.remoteDiagnostics.failed(machineId, e instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: machineId });
       }
-      // the helper of an update that nobody has to be asked for again is tried for by itself (a new PC's has no such try)
-      let helperLater = e instanceof HelperUnavailable && ownsRuntime && job.update && !!existing && !moving && !job.fromInstall
+      // the helper of an update that nobody has to be asked for again is tried for by itself (a new PC's has no such try,
+      // nor one a password signed in to: the try has the saved key only, and that is registered after the helper)
+      let helperLater = e instanceof HelperUnavailable && !ssh.usedSecret && ownsRuntime && job.update && !!existing && !moving && !job.fromInstall
         && runtime.machine.enabled && !this.manager.stopped && this.manager.mayConnect(runtime) && this.manager.mayManageBridge(runtime);
       if (helperLater) {
         helperMissed(runtime, !job.scheduled);
@@ -305,7 +306,8 @@ export class MachineSetups {
         job.public.action_required = e instanceof MachineActionRequired ? e.action : job.update ? "update_bridge" : null;
         job.public.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined;
         job.public.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined;
-        if (ownsRuntime && job.runtime) job.runtime.machine.update_error = error;
+        // why it failed stays there after the tries end, so it promises none
+        if (ownsRuntime && job.runtime) job.runtime.machine.update_error = helperLater ? HELPER_UNAVAILABLE : error;
         this.manager.emit();
       }
     } finally {

@@ -57,6 +57,16 @@ describe("remote bundle sources", () => {
     } finally { release.mockRestore(); }
   });
 
+  it("logs each kind of failed download once, also while PCs of two platforms keep trying in turn", async () => {
+    const options = { manifest: "https://releases.invalid/manifest.json" };
+    const release = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response("", { status: 418 }), { preconnect: fetch.preconnect }));
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const platform of ["linux-x64", "darwin-arm64", "linux-x64", "darwin-arm64"]) await expect(bundleFile(platform, new AbortController().signal, options)).rejects.toBeInstanceOf(HelperUnavailable);
+      expect(warned.mock.calls.map(([line]) => /manifest for (\S+) answered HTTP 418/.exec(String(line))?.[1])).toEqual(["linux-x64", "darwin-arm64"]);
+    } finally { warned.mockRestore(); release.mockRestore(); }
+  });
+
   it("installs each Mac architecture from local manifests without a published release", async () => {
     for (const platform of ["darwin-arm64", "darwin-x64"]) {
       const { directory, manifest, bytes, sha256 } = fixture(platform);

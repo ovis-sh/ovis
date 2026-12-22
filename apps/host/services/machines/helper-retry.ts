@@ -4,7 +4,7 @@
  * PC that cannot be reached: the reconnect finds the older bridge again and starts the update anew.
  */
 
-/** where no try follows by itself: a PC being added, or one whose bridge update was not approved */
+/** where no try follows by itself: a PC being added, one a password signed in to, or one whose bridge update was not approved */
 export const HELPER_UNAVAILABLE = "The Ovis helper for this PC could not be downloaded. Try again in a few minutes.";
 export const HELPER_LATER = "The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.";
 
