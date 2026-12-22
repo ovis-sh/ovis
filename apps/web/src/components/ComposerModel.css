@@ -26,8 +26,7 @@
 }
 
 /* Shared triggers use the same selected name and effort as the panel. */
-.model-field-button,
-.fap-model-fields {
+.model-field-button {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -61,8 +60,6 @@
 .model-field-button > span:first-child { display: inline-flex; flex: none; }
 .model-field-name,
 .picker-current { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fap-model-fields { max-width: 100%; }
-.fap-model-fields .model-field-button { width: auto; max-width: var(--popover-w); }
 
 /* Known levels use the same meter even when an agent reports its current choice first. */
 .picker-effort-glyph {
@@ -144,6 +141,8 @@
 
 .picker-current { text-align: end; }
 .picker-count { font-variant-numeric: tabular-nums; }
+/* its height leaves out its border: with forced colors a second pixel of line then takes nothing from the field (MENU_SEARCH_FOCUS_CLS) */
+.composer-model-search { box-sizing: content-box; height: calc(var(--picker-head) - var(--hairline)); }
 .composer-model-search:focus-within { border-bottom-color: var(--accent); }
 .composer-model-search > svg, .picker-row > svg, .picker-custom > svg, .picker-clear > svg, .picker-star > svg {
   flex: none;

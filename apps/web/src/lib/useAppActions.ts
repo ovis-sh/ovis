@@ -15,6 +15,7 @@ import { adjacentTabPane, adjacentWorkspacePane, agentStepOrder, drawnAgentList,
 import { lastViewedPane } from "./lastViewedPane.ts";
 import { currentSidebarPins, pinnedWorkspaceIds } from "./sidebarPins.ts";
 import { pinnedTabIds } from "./tabPins.ts";
+import { collieTabs } from "./collie.ts";
 import { sortWorkspacesByName } from "./workspaceOrder.ts";
 import type { AppActions, PaneView, PaneControls } from "./actions.ts";
 import { selectionStill } from "./selectionMark.ts";
@@ -80,7 +81,6 @@ export interface AppActionInputs {
   machinesRef: ReturnType<typeof useMachinesRef>["machinesRef"];
   /** The PCs the sidebar shows (no hidden one), for Previous/Next agent with no Agents list drawn */
   shownMachinesRef: { readonly current: readonly Machine[] };
-  closeFapIfOpen: () => void;
   followPaneMove: (machineId: string, from: string, to: string) => void;
   moveRefused: ReturnType<typeof useMoveRefused>;
   layoutRefused: ReturnType<typeof useLayoutRefused>;
@@ -115,7 +115,7 @@ export function useAppActions({
   selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
   terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
   setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-  machinesRef, shownMachinesRef, closeFapIfOpen, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
+  machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
   setAddPcPreset, setMachineDialog, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
   requestSearch, split, soloSlot, guideShown, paneLocked
 }: AppActionInputs): AppActions {
@@ -167,13 +167,13 @@ export function useAppActions({
       selectAdjacentTab: (direction) => {
         const roster = snapshotRef.current;
         const viewed: ViewedPane = (scope, id) => lastViewedPane(scope, selectedMachineId, id);
-        const next = roster ? adjacentTabPane(roster, selectedPaneId, direction, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes)) : null;
+        const next = roster ? adjacentTabPane(roster, selectedPaneId, direction, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes), collieTabs(latestSettings.current, roster)) : null;
         if (next) selectPane(next);
       },
       selectTabNumber: (number) => {
         const roster = snapshotRef.current;
         const viewed: ViewedPane = (scope, id) => lastViewedPane(scope, selectedMachineId, id);
-        const next = roster ? numberedTabPane(roster, selectedPaneId, number, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes)) : null;
+        const next = roster ? numberedTabPane(roster, selectedPaneId, number, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes), collieTabs(latestSettings.current, roster)) : null;
         if (next) selectPane(next);
       },
       selectAdjacentWorkspace: (direction) => {
@@ -200,7 +200,7 @@ export function useAppActions({
         const drawn = drawnAgentList();
         const list = drawn === null ? null : { visible: drawn.visible.filter(reachable), all: drawn.all };
         const next = stepAgent(list, () => agentStepOrder(shownMachinesRef.current, currentSidebarPins()).filter(reachable), current, direction);
-        if (next) { closeFapIfOpen(); selectTarget(next.machineId, next.paneId); }
+        if (next) selectTarget(next.machineId, next.paneId);
       },
       setView,
       counted: appCounted((): AppCountingState => ({ actions, machineId: selectedMachineId, tabTarget: newTabTarget() !== null })),
@@ -219,7 +219,7 @@ export function useAppActions({
         const { machineId, workspace, cwd } = found;
         setDrawerOpen(false);
         setNewSessionMachineId(machineId);
-        setNewTab({ workspaceId: workspace.workspace_id, workspaceLabel: workspace.label, cwd, number: workspace.tab_count + 1 });
+        setNewTab({ workspaceId: workspace.workspace_id, workspaceLabel: workspace.label, cwd, number: workspace.tab_count + 1, collie: target?.collie === true });
         setNewSessionOpen(true);
       },
       renameTab: () => {
@@ -365,7 +365,7 @@ export function useAppActions({
       renameTabOf: auth?.role === "watch" || guideShown ? null : askTabOf(requestRename),
       closeTabOf: auth?.role === "watch" || guideShown ? null : askTabOf(requestCloseTab),
     }),
-    [closeOffered, tabCloseOffered, requestCloseTab, requestRename, auth?.role, guideShown, revealFiles, canReopenPanel, reopenClosedPanel, selectPane, selectTarget, closeFapIfOpen, selectedPaneId, selectedPane?.own_tab, selectedMachineId, appLayout, reorderCoordinator, tabStripMounted, setView, view, terminalPeek, endPeek, updateSettings, resolvedTheme, canSignOut, lock, bell.run, enableNotifications, load, afterTabCreate, layoutRefused, moveRefused, lenses, openSidebarFilter, selectedSearchable, requestSearch, split, soloSlot, settings.webLinks, settings.sidebarBackgroundWorkspaces, openWebPage],
+    [closeOffered, tabCloseOffered, requestCloseTab, requestRename, auth?.role, guideShown, revealFiles, canReopenPanel, reopenClosedPanel, selectPane, selectTarget, selectedPaneId, selectedPane?.own_tab, selectedMachineId, appLayout, reorderCoordinator, tabStripMounted, setView, view, terminalPeek, endPeek, updateSettings, resolvedTheme, canSignOut, lock, bell.run, enableNotifications, load, afterTabCreate, layoutRefused, moveRefused, lenses, openSidebarFilter, selectedSearchable, requestSearch, split, soloSlot, settings.webLinks, settings.sidebarBackgroundWorkspaces, openWebPage],
   );
   return actions;
 }

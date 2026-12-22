@@ -8,7 +8,7 @@ import { HerdrSocket } from "../lib/ws.ts";
 import { MachineSession, type MachineMessage } from "../lib/machineSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ViewportIntentGate } from "../lib/viewportIntent.ts";
-import { PaneCachedContext, PaneWatchedContext, PanePresentedContext, PaneFollowContext, PaneShownContext, PaneSubmitContext } from "../lib/paneSubmitContext.ts";
+import { PaneCachedContext, PaneWatchedContext, PanePresentedContext, PaneFollowContext, PaneShownContext, PaneTerminalContext, PaneSubmitContext } from "../lib/paneSubmitContext.ts";
 import { NO_MODIFIER_LATCH, NO_STICKY_MODIFIERS, releaseLatched, type ModifierLatch, type StickyModifiers } from "../lib/keys.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { EMPTY_DRAFT, draftIsEmpty, type InputDraft } from "../lib/draft.ts";
@@ -20,6 +20,7 @@ import { arrangeNotices, dismissNotice, NO_DISMISSALS, settleDismissed, type Dis
 import { agentDisplayLabel, claudeMainAtRest } from "../lib/compose.ts";
 import { paneLensFlags, type PeekRequest, type TerminalPeek } from "../lib/terminalPeek.ts";
 import { chatComposerMounted } from "../lib/paneLens.ts";
+import { useChatReadOnly } from "../lib/chatReadOnly.ts";
 import { FrameGate, inputRowState, readScreen, readScreenLines, readsInputRow, type InputRowState } from "../lib/inputRow.ts";
 import { frameRows } from "../lib/terminalScreen.ts";
 import { outcomeCommand } from "../lib/outcomeChip.ts";
@@ -35,7 +36,7 @@ import "./TerminalInput.css";
 import { TerminalInput, type TerminalInputHandle } from "./TerminalInput.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { FindBar } from "./FindBar.tsx";
-import { TerminalSelectOverlay } from "./TerminalSelectOverlay.tsx";
+import { TerminalSelectOverlay, TerminalHistorySnapshot } from "./TerminalSelectOverlay.tsx";
 import { TerminalViewportTools, type TerminalSearchState } from "./TerminalViewportTools.tsx";
 import { PanePlaceholder, PaneTerminalBanners } from "./PaneTerminalBanners.tsx";
 import { TerminalSelectionHandles, TerminalSelectionRow } from "./TerminalSelectionParts.tsx";
@@ -54,6 +55,7 @@ import { Composer } from "./Composer.tsx";
 import { COMPOSER_GREETING_BASE_CLS } from "./composerClasses.ts";
 import { ComposerNotices } from "./ComposerNotices.tsx";
 import { PendingMessages } from "./PendingMessages.tsx";
+import { ReadOnlyComposer } from "./ReadOnlyComposer.tsx";
 import type { AgentStatus, ClientRole, PlanSummary } from "../../../../packages/protocol/protocol.ts";
 import { rememberUploadedImage } from "../lib/uploadedImages.ts";
 import type { PaneControls, PaneView } from "../lib/actions.ts";
@@ -751,6 +753,9 @@ export function PaneTerminal({
   const [readingPane, setReadingPane] = useState<string | null>(null);
   if (readingPane !== null && readingPane !== readTarget) setReadingPane(null);
   const reading = readingPane !== null && readingPane === readTarget;
+  const [snapshotFor, setSnapshotFor] = useState<string | null>(null);
+  const canReadSnapshot = reading && !terminalHistory && !secretActive && connected && outputReady && !unsupported && !held && !released;
+  if (snapshotFor !== null && (!canReadSnapshot || snapshotFor !== readTarget)) setSnapshotFor(null);
   const canPaste = !reading && active && presented && shown && keyboardControlUsable && !follow && !unsupported
     && !released && !secretActive && !linePasting && !lineComposing && nativeSelectText === null;
   const canReviewPaste = canPaste && coarse && !chatView;
@@ -853,14 +858,16 @@ export function PaneTerminal({
   const folder = greetingFolder(cwd);
   const [claims, setClaims] = useState(0);
   const onSendClaim = useCallback((delta: 1 | -1) => setClaims((current) => current + delta), []);
-  const composerMounted = chatComposerMounted({ presented, paneId, chatMounted, secretActive, observing, ended });
+  const readOnly = useChatReadOnly(machineId, paneId, agent, connected);
+  const composerPlace = chatComposerMounted({ presented, paneId, chatMounted, secretActive: secretActive && !readOnly, observing, ended });
+  const composerMounted = composerPlace && !readOnly;
   const chatAgent = agent ?? (chatMetadata?.pane === paneId && chatMetadata.source === "gemini-transcript" ? "gemini" : null);
   const recapShown = presented && shown && chatView && chatPrompt?.pane !== paneId && agentStatus !== "working";
   const recapTerminal = connected && outputReady && parsedTarget === outputTarget && !outputError && !unsupported
     && !secretActive && !held && !released && !ended ? terminal : null;
   const chatSession = codexTarget ?? agentSession;
   const recap = useAgentRecap(recapTerminal, outputTarget, chatAgent, chatSession, recapShown);
-  const greetingDue = presented && chatView && paneId !== null && agent !== null && !secretActive && !observing && !ended && claims === 0
+  const greetingDue = presented && chatView && paneId !== null && agent !== null && !readOnly && !secretActive && !observing && !ended && claims === 0
     && showsGreeting({ memory: greetingMemory(paneStorageId(machineId, paneId)), agentStatus, queued: queued.length + pending.length, folder });
   const greeted = greetingDue && greetingRoom;
   const sending = claims > 0 || pending.length > 0 || (paneId !== null && greetingMemory(paneStorageId(machineId, paneId)).pending > 0);
@@ -898,7 +905,7 @@ export function PaneTerminal({
   const answerLeft = answerLeftOwner !== null && answerLeftAt !== null ? { owner: answerLeftOwner, at: answerLeftAt } : null;
   const noticesDocked = presented && paneId !== null && chatView && !secretActive && !observing && !ended;
   const canTakeOver = socketRef.current?.canTakeOver() === true;
-  const noticeItems = paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere: openHere, held, outputError, ended, connected, draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy: activePendingCopy, stillOpen, showStillOpen, answerLeft, t });
+  const noticeItems = paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere: openHere, held, outputError, ended, connected, draft: readOnly ? EMPTY_DRAFT : draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy: activePendingCopy, stillOpen, showStillOpen, answerLeft, t });
   const settledNotices = settleDismissed(dismissedNotices, noticeItems);
   if (settledNotices !== dismissedNotices) setDismissedNotices(settledNotices);
   const shownNotices = noticesDocked ? arrangeNotices(noticeItems, settledNotices) : [];
@@ -928,7 +935,7 @@ export function PaneTerminal({
 
   const { sendApplicationPage, sendApplicationWheel } = usePanePaging({ active, paneId, controls, pageScroll, shortcutSettings, paneRef, socketRef, termRef, stackRef, agentRef, mirroredRef, activeRef, presentedRef, chatViewRef, observeRef, heldRef, endedRef, releasedRef, secretRef, composingRef, compositionCommitPendingRef, cancelTouchRef });
 
-  const secretInput = presented && paneId !== null && !reading && secretField && !observing && !ended && connected && outputReady ? <SecretInput
+  const secretInput = presented && paneId !== null && !reading && secretField && !(chatView && readOnly) && !observing && !ended && connected && outputReady ? <SecretInput
     key={`${paneId}:${secret.prompt}`} prompt={secret.prompt} active={active} unchecked={secret.unchecked}
     onSend={(value) => {
       const sent = socketRef.current?.sendSecret(paneId, secret.prompt, value, () => secretRef.current === secret.prompt) ?? null;
@@ -945,21 +952,22 @@ export function PaneTerminal({
   const [lineAtScreenBottom, setLineAtScreenBottom] = useState(false);
   useInputSlotLayout({ stackRef, inputSlot, foldKeys, keysOpen, setKeysOpen, clearModifiers, lineLast, setLineAtScreenBottom });
 
-  const selectionRow = paneId !== null && !chatView && selectionQuote?.pane === paneId &&
-    <TerminalSelectionRow paneId={paneId} machineId={machineId} title={title} selectionQuote={selectionQuote} touchHandles={touchHandles} paneRef={paneRef} chatViewRef={chatViewRef}
+  const quotes = !readOnly || selectionQuote?.action === "copy";
+  const selectionRow = paneId !== null && !chatView && selectionQuote?.pane === paneId && (quotes || touchHandles !== null) &&
+    <TerminalSelectionRow quotes={quotes} paneId={paneId} machineId={machineId} title={title} selectionQuote={selectionQuote} touchHandles={touchHandles} paneRef={paneRef} chatViewRef={chatViewRef}
       termRef={termRef} cancelTouchRef={cancelTouchRef} captureNativeSelectTextRef={captureNativeSelectTextRef} selectionSheetGeneration={selectionSheetGeneration} noteClipboard={noteClipboard} setNativeSelectText={setNativeSelectText}
       paste={canPaste ? { target: inputLine ? t("Input line") : t("Terminal"), run: pasteFromBar } : undefined} />;
 
   const findBarShown = presented && findOpen && !chatView && paneId !== null;
   const terminalKeyBarShown = presented && paneId !== null && !reading && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
-  const chatKeyBarShown = presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
+  const chatKeyBarShown = presented && paneId !== null && !readOnly && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
   const hasKeyBar = terminalKeyBarShown || chatKeyBarShown;
   const blockWhileReading = reading ? (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
   } : undefined;
 
-  usePaneHostClasses({ stackRef, paneId, findBarShown, reportFindBar, composerMounted, hasKeyBar });
+  usePaneHostClasses({ stackRef, paneId, findBarShown, reportFindBar, composerMounted: composerPlace, hasKeyBar });
 
   return (
     // A press on the peek's dimmed, inert composer lands on the stack itself: it keeps the keyboard
@@ -985,7 +993,7 @@ export function PaneTerminal({
         peek={peek} autoPeek={autoPeek} onEndPeek={onEndPeek} onOpenTerminal={onOpenTerminal} clipboardNote={clipboardNote} pendingCopy={activePendingCopy}
         selectionRow={touchHandles === null && selectionRow}>
         {findBarShown && (
-          <FindBar key={paneId} paneId={paneId} viewportIntent={viewportIntent} onResult={setSearchState} activePane={active} focusRequest={findRequest} disabled={!connected || held || ended || released || !outputReady}
+          <FindBar key={JSON.stringify([paneId, terminalId, terminalHistory])} paneId={paneId} localTerminal={terminalHistory ? terminal : undefined} viewportIntent={viewportIntent} onResult={setSearchState} activePane={active} focusRequest={findRequest} disabled={!connected || held || ended || released || !outputReady}
             onClose={() => { setFindOpen(false); if (activeRef.current && !coarse) termRef.current?.focus(); }} />
         )}
       </PaneTerminalBanners>
@@ -1012,7 +1020,7 @@ export function PaneTerminal({
         <span className="terminal-font-size" ref={pinchBadgeRef} hidden aria-hidden="true" />
         <span className="visually-hidden" ref={pinchStatusRef} aria-live="polite" />
         {paneId !== null && <TerminalViewportTools key={paneId} viewportIntent={viewportIntent} terminal={terminal} paneId={paneId}
-          pageScroll={chatView ? undefined : pageScroll}
+          localHistory={terminalHistory} pageScroll={chatView ? undefined : pageScroll}
           lineScroll={chatView ? undefined : lineScroll} emptyHistoryRef={emptyHistoryRef}
           {...(!reading && { onApplicationPage: sendApplicationPage, onApplicationWheel: sendApplicationWheel })}
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
@@ -1079,6 +1087,7 @@ export function PaneTerminal({
             interactive={!viewOnly && role === "interact"}
             watching={deviceWatching}
             quotable={!secretActive}
+            readOnly={readOnly}
             cwd={cwd}
             promptContext={[agentDisplayLabel(agent), workspaceLabel, cwd, machineName].filter((part): part is string => part !== null && part !== "").join(" · ")}
             searchRequest={searchRequest}
@@ -1088,11 +1097,12 @@ export function PaneTerminal({
       </div>
       {/* the queue is the composer's, so it shows under the chat lens only: there alone is an open
           Codex question known (heldByOpenQueue), and Send now must not type into one */}
-      {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} inert={peek !== null} readyForQueue={readyForQueue}
+      {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} readOnly={readOnly} inert={peek !== null} readyForQueue={readyForQueue}
         heldFold={heldFold} heldHidden={heldHidden} heldToggle={heldToggle} setHeldToggle={setHeldToggle} setHeldOpened={setHeldOpened} heldListRef={heldListRef} connected={connected} held={held} secretActive={secretActive}
         heldByOpenQueue={heldByOpenQueue} queueSending={queueSending} setQueueSending={setQueueSending} sendingRef={sendingRef} queueError={queueError} setQueueError={setQueueError} sendComposerText={sendComposerText} />}
       {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
         key={`pending-${queueOwner}`}
+        readOnly={readOnly}
         active={active}
         inert={peek !== null}
         messages={pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
@@ -1108,7 +1118,9 @@ export function PaneTerminal({
         onDiscard={(id, displayOnly) => actOnPending(id, displayOnly ? "dismiss" : "discard")}
       />}
       {presented && paneId !== null && chatMounted && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
+      {composerPlace && readOnly && <ReadOnlyComposer inert={peek !== null} notices={composerNotices} onOpenTerminal={onOpenTerminal} />}
       {composerMounted && paneId !== null && (
+        <PaneTerminalContext value={active && shown && !viewOnly && !follow && !held && peek === null ? onOpenTerminal : undefined}>
         <Composer
           key={paneId}
           paneId={paneId}
@@ -1148,6 +1160,7 @@ export function PaneTerminal({
           onUploadImage={uploadImage}
           secretUp={secretUp}
         />
+        </PaneTerminalContext>
       )}
       {/* In the terminal lens the input line and the masked input float over the grid's last rows
           from a slot that keeps one row's height in flow: a line that grows while it is typed, a
@@ -1159,7 +1172,10 @@ export function PaneTerminal({
         {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} onDictating={setDictating} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
           {...(foldKeys ? { keyControls: <LineKeysButton open={keysOpen} onToggle={() => setKeysOpen((open) => !open)} /> } : {})} />)}
       </div>}
-      {reading && <div className="flex shrink-0 justify-center bg-panel border-t border-border p-[var(--space-1)] pb-[max(var(--space-1),env(safe-area-inset-bottom))]">
+      {snapshotFor !== null && canReadSnapshot && paneId !== null &&
+        <TerminalHistorySnapshot key={snapshotFor} paneId={paneId} onClose={() => setSnapshotFor(null)} />}
+      {reading && <div className="flex shrink-0 justify-center gap-2 bg-panel border-t border-border p-[var(--space-1)] pb-[max(var(--space-1),env(safe-area-inset-bottom))]">
+        {canReadSnapshot && <button type="button" className="btn min-h-[var(--touch-target)]" onClick={() => setSnapshotFor(readTarget)}>{t("Read a copy")}</button>}
         <button type="button" className="btn min-h-[var(--touch-target)]" onClick={() => setReadingPane(null)}>{t("Exit reading mode")}</button>
       </div>}
       {terminalKeyBarShown && <KeyBar {...(readTarget !== null && !secretActive && { onRead: startReading })} disabled={nativeSelectText !== null || !connected || !inputReady || held || ended || viewOnly} onKey={pressKey}

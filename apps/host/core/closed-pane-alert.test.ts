@@ -79,7 +79,8 @@ it("does not move a queued finish into a roster showing the terminal already blo
   handlers.onPaneMoved(pane.pane_id, moved.pane_id, "done");
 
   await h.status.push.settled();
-  expect(device.received).toHaveLength(0);
+  // the question nobody had heard of is told, and the finish before it is not
+  expect(device.received.map(({ payload }) => ({ id: payload.pane_id, body: payload.body }))).toEqual([{ id: moved.pane_id, body: bodies.blocked }]);
 });
 
 it("does not cancel a tracked agent's question when the move describes its provider", async () => {
@@ -141,7 +142,8 @@ describe.each(["blocked", "done"] as const)("a %s alert still waiting when its p
   });
 });
 
-it.each(["blocked", "done"])("cancels a pending %s alert on a verified conversation switch", async status => {
+// a status names no conversation: the finish may be the next one's own, a question that is gone is not
+it.each([["blocked", "calls off", []], ["done", "keeps", [bodies.done]]] as const)("on a verified conversation switch a pending %s alert: %s it", async (status, _does, expected) => {
   const h = hub(undefined, undefined, undefined, undefined, { short: 1000, long: 1000, longTurn: 0 });
   (h.status.push.onStatus as Mock<typeof h.status.push.onStatus>).mockRestore();
   h.status.push.subscribe(device.subscription);
@@ -153,5 +155,5 @@ it.each(["blocked", "done"])("cancels a pending %s alert on a verified conversat
   h.herdrSays(selected("next"));
   await h.snapshot();
   await h.status.push.settled();
-  expect(device.received).toEqual([]);
+  expect(device.received.map((sent) => sent.payload.body)).toEqual([...expected]);
 });

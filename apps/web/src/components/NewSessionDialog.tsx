@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Tabs } from "@base-ui/react/tabs";
 import { FolderOpen, GitBranch, X } from "lucide-react";
 
-import type { AgentKind, SlashCommand } from "../../../../packages/protocol/protocol.ts";
+import type { AgentKind, SlashCommand, CreateWorkspaceRequest, WorkspaceCreated, WorktreeOpened } from "../../../../packages/protocol/protocol.ts";
 import type { GitResolveResponse } from "../../../../packages/protocol/pull-request.ts";
 import { MAX_LABEL_CHARS } from "../../../../packages/protocol/labels.ts";
 import { ApiError } from "@ovis/sdk/host";
@@ -24,6 +24,7 @@ import {
 import { segmentedClasses } from "./ui/segmented.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useAgentSkills } from "../lib/useAgentSkills.ts";
+import { canBeCollie, cardsNote, collieLead, collieMessage } from "../lib/collie.ts";
 import { useT } from "../lib/i18n.ts";
 import { latestRead, READ_AGAIN_MS, READ_AGAIN_TIMES, readAgainUntil } from "../lib/latestRead.ts";
 import { loadSettings, useSettings } from "../lib/settings.ts";
@@ -52,6 +53,8 @@ export interface NewTabTarget {
   workspaceLabel: string;
   cwd: string | null;
   number: number;
+  /** the agent this tab starts is called as the project's Collie (lib/collie.ts) */
+  collie?: boolean;
 }
 
 export interface NewSessionDialogProps {
@@ -91,7 +94,7 @@ const newSessionDrafts = new Map<string, NewSessionDraft>();
 // a draft is the server's it was typed for, never offered to the next one opened in that tab
 function newSessionDraftKey(machineId: string, tab: NewTabTarget | null): string {
   const server = serverIdOfPath(window.location?.pathname ?? "") ?? "";
-  return `${server}\n${machineId}\n${tab ? `tab:${tab.workspaceId}` : "workspace"}`;
+  return `${server}\n${machineId}\n${tab ? `${tab.collie ? "collie" : "tab"}:${tab.workspaceId}` : "workspace"}`;
 }
 
 function readNewSessionDraft(key: string): NewSessionDraft | null {
@@ -137,13 +140,13 @@ function directoryBasename(value: string): string {
 
 const skillToken = (skill: SlashCommand): string => `${skill.trigger ?? "/"}${skill.name}`;
 
-export function insertToken(text: string, at: number, token: string): { text: string; caret: number } {
+export function insertToken(text: string, at: number, token: string, room = MAX_COMPOSER_CHARS): { text: string; caret: number } {
   const before = text.slice(0, at);
   const after = text.slice(at);
   const lead = before !== "" && !/\s$/.test(before) ? " " : "";
   const trail = after === "" || !/^\s/.test(after) ? " " : "";
   const head = `${before}${lead}${token}${trail}`;
-  return { text: `${head}${after}`.slice(0, MAX_COMPOSER_CHARS), caret: Math.min(head.length, MAX_COMPOSER_CHARS) };
+  return { text: `${head}${after}`.slice(0, room), caret: Math.min(head.length, room) };
 }
 
 export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPending, onCreated, machineName, prefill = null, onDraft, worktrees = [], onOpenPane, watching = false, groupKept }: NewSessionDialogProps) {
@@ -163,7 +166,12 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const [pendingStep, setPendingStep] = useState<string | null>(null);
   const promptEdited = useRef(false);
   const gitFieldRef = useRef<HTMLInputElement>(null);
-  const [agents, setAgents] = useState<AgentKind[]>(() => peekAgentKinds(machineId) ?? []);
+  const [everyAgent, setAgents] = useState<AgentKind[]>(() => peekAgentKinds(machineId) ?? []);
+  const collie = tab?.collie === true;
+  const offered = (kinds: AgentKind[]): AgentKind[] => collie ? kinds.filter(({ kind }) => canBeCollie(kind)) : kinds;
+  const agents = offered(everyAgent);
+  // what a Collie does goes before the person's words, in the one message the PC takes
+  const promptRoom = MAX_COMPOSER_CHARS - (collie ? collieLead(t) : 0);
   const agentLaunch = useLaunchAgent(() => prefill?.agent ?? rememberedAgent(), settings, open && !watching);
   const agentKind = agentLaunch.kind;
   const [cwd, setCwd] = useState(defaultCwd ?? "");
@@ -252,8 +260,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     setRefreshing(false);
     setRecentFolders(recentDirectories.read(machineId));
     const remembered = rememberedAgent();
-    const stored = filled?.agent ?? remembered;
-    agentLaunch.reset(stored);
+    const last = filled?.agent ?? remembered;
+    agentLaunch.reset(collie && !canBeCollie(last) ? "claude" : last);
     const cachedKinds = peekAgentKinds(machineId);
     if (cachedKinds !== null) setAgents(cachedKinds);
     let cancelled = false;
@@ -262,7 +270,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       .then((next) => {
         if (cancelled || !latest()) return;
         setAgents(next);
-        agentLaunch.keepAvailable(next, remembered);
+        const kinds = offered(next);
+        agentLaunch.keepAvailable(kinds, collie ? kinds[0]?.kind : remembered);
       })
       .catch((reason: unknown) => {
         if (!cancelled && latest()) setError(userErrorMessage(reason));
@@ -359,8 +368,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const pendingLabel = pendingStep ?? (selectedAgent ? t("Starting {agent}… up to 60s", { agent: selectedAgent.label }) : t("Starting shell…"));
   const fieldsDisabled = pending || refreshing || createdPaneId !== null;
   const can = launchCapabilities(agentKind);
-  const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind !== "" ? prompt : "" }, modes);
-  const launch = "fault" in launched || agentLaunch.checkingEffort ? null : launched;
+  const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind === "" ? "" : collie ? collieMessage(prompt, agentKind, t) : prompt }, modes);
+  const launch = "fault" in launched || agentLaunch.checkingEffort || (collie && !canBeCollie(agentKind)) ? null : launched;
   const pickerHints = Object.fromEntries(agents.flatMap((agent) => {
     const takes = launchCapabilities(agent.kind);
     return takes.model && takes.efforts.length > 0 ? [[agent.kind, t("model, effort")]] : [];
@@ -401,7 +410,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const insertSkill = (skill: SlashCommand): void => {
     const field = promptField.current;
     const at = field !== null && document.activeElement === field ? field.selectionEnd : prompt.length;
-    const next = insertToken(prompt, at, skillToken(skill));
+    const next = insertToken(prompt, at, skillToken(skill), promptRoom);
     // committed now and the caret placed in the same task, as the composer's completions are: a
     // placement deferred to the next frame would land behind a key typed right after the tap
     flushSync(() => setPrompt(next.text));
@@ -411,9 +420,57 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     box.setSelectionRange(next.caret, next.caret);
   };
 
+  const openCreated = (pane: string): void => {
+    made.current = true;
+    if (!createdStarted && onOpenPane) onOpenPane(pane);
+    else onCreated(pane, createdStarted, createdKept);
+  };
+
+  // A start can time out after the shell already took the line. Inspect that pane before retrying.
+  const unconfirmedLaunch = (request: CreateWorkspaceRequest, result: { pane_id: string; agent_started?: boolean; error?: { message: string } }): boolean => {
+    if (!agentKind || result.agent_started === true) return false;
+    setPending(false);
+    setPendingStep(null);
+    // Keep a pending first message in the launch form. A shell in an unconfirmed pane is no recipient.
+    if (!request.first_message) writeNewSessionDraft(draftKey, null);
+    const why = t("Ovis couldn't confirm that {agent} started. Check the new terminal before trying again.", { agent: agentLabel });
+    setError({ message: request.first_message ? why + " " + t("Your first message is still in this form.") : why, detail: result.error?.message ?? null });
+    setCreatedPaneId(result.pane_id);
+    return true;
+  };
+
+  // Git, PR and folder launches all receive a separate receipt for a queued first message.
+  const finishLaunch = (request: CreateWorkspaceRequest, result: WorkspaceCreated | WorktreeOpened, ahead: ReturnType<typeof catchTypeAhead> | null): void => {
+    setPendingStep(null);
+    if (unconfirmedLaunch(request, result)) return;
+    const outcome = firstMessageOutcome(request, result);
+    if (outcome.kind === "not_queued") {
+      composerDrafts.set(`ovis:composer-draft:${paneStorageId(machineId, result.pane_id)}`, request.first_message!, "replace");
+      writeNewSessionDraft(draftKey, null);
+      setPending(false);
+      setError({
+        message: outcome.error
+          ? t("{agent} started, but its first message was not queued. It is in the new tab's message box: open the tab and send it.", { agent: agentLabel })
+          : t("{agent} started, but this PC's bridge does not take a first message yet. It is in the new tab's message box: open the tab and send it.", { agent: agentLabel }),
+        detail: outcome.error?.message ?? null,
+      });
+      setCreatedPaneId(result.pane_id);
+      setCreatedStarted(true);
+      setCreatedKept(true);
+      return;
+    }
+    if (settings.autoTabNames && !collie && agentKind !== "" && result.agent_started) learnTabLabel(machineId, result.pane_id, prompt);
+    const messageWaits = outcome.kind === "queued";
+    writeNewSessionDraft(draftKey, null);
+    setPending(false);
+    ahead?.handTo(machineId, result.pane_id);
+    made.current = true;
+    onCreated(result.pane_id, agentKind !== "" && result.agent_started !== false, messageWaits);
+  };
+
   const startWorkspace = async (directory: string): Promise<void> => {
     if (pending || refreshing || guard.current.busy()) return;
-    if (createdPaneId !== null) { onCreated(createdPaneId, createdStarted, createdKept); return; }
+    if (createdPaneId !== null) return openCreated(createdPaneId);
     if (launch === null) return;
     setPending(true);
     setError(null);
@@ -421,7 +478,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     // a tab keeps the workspace's folder, which the dialog shows and does not ask for. The first message of an
     // agent whose command line does not take it rides on this request: the bridge queues it for the agent's first
     // ready turn and types it through this page's connection, so this page never types it itself
-    const request = createRequest({ tab, directory, name }, launch, machineSessions?.peek(machineId)?.connection ?? null);
+    const request = createRequest({ tab, directory, name: collie && name.trim() === "" ? t("Collie") : name }, launch, machineSessions?.peek(machineId)?.connection ?? null);
     const started = startNewSession(guard.current, request, async (body) => {
       rememberAgent(agentKind);
       return tab ? await createTab({ ...body, workspace_id: tab.workspaceId }) : await createWorkspace(body);
@@ -461,40 +518,10 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
         const next = assignAgentGroup(held, sidebarPinKey(machineId, result.pane_id), picked, kept === undefined ? undefined : (key) => kept.has(key));
         if (next !== null && JSON.stringify(next) !== JSON.stringify(held)) updateSettings({ agentGroupOf: next });
       }
-      if (agentKind && !result.agent_started && result.error?.message) {
-        ahead?.drop();
-        setPending(false);
-        writeNewSessionDraft(draftKey, null);
-        setError({ message: t("The workspace opened, but {agent} did not start. Check that it is installed on the PC, then open it again.", { agent: agentLabel }), detail: result.error.message });
-        setCreatedPaneId(result.pane_id);
-        return;
-      }
       if (!tab && (!agentKind || result.agent_started)) {
         setRecentFolders(recentDirectories.remember(machineId, [directory.trim()], true));
       }
-      const outcome = firstMessageOutcome(request, result);
-      if (outcome.kind === "not_queued") {
-        composerDrafts.set(`ovis:composer-draft:${paneStorageId(machineId, result.pane_id)}`, request.first_message!, "replace");
-        writeNewSessionDraft(draftKey, null);
-        setPending(false);
-        setError({
-          message: outcome.error
-            ? t("{agent} started, but its first message was not queued. It is in the new tab's message box: open the tab and send it.", { agent: agentLabel })
-            : t("{agent} started, but this PC's bridge does not take a first message yet. It is in the new tab's message box: open the tab and send it.", { agent: agentLabel }),
-          detail: outcome.error?.message ?? null,
-        });
-        setCreatedPaneId(result.pane_id);
-        setCreatedStarted(true);
-        setCreatedKept(true);
-        return;
-      }
-      if (settings.autoTabNames && agentKind !== "" && result.agent_started) learnTabLabel(machineId, result.pane_id, prompt);
-      const messageWaits = outcome.kind === "queued";
-      writeNewSessionDraft(draftKey, null);
-      setPending(false);
-      ahead?.handTo(machineId, result.pane_id);
-      made.current = true;
-      onCreated(result.pane_id, agentKind !== "" && result.agent_started !== false, messageWaits);
+      finishLaunch(request, result, ahead);
     } catch (reason: unknown) {
       ahead?.drop();
       setPending(false);
@@ -513,7 +540,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
 
   const startFromGit = async (): Promise<void> => {
     if (pending || refreshing || guard.current.busy()) return;
-    if (createdPaneId !== null) { onCreated(createdPaneId, createdStarted, createdKept); return; }
+    if (createdPaneId !== null) return openCreated(createdPaneId);
     if (launch === null || gitResolved === null || gitResolving) return;
     setPending(true);
     setError(null);
@@ -532,12 +559,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
           cwd: res.existing.cwd,
           label: name.trim() || `${res.repo_name} #${res.number}`,
         });
-        setPending(false);
-        setPendingStep(null);
-        writeNewSessionDraft(draftKey, null);
-        ahead?.handTo(machineId, created.pane_id);
-        made.current = true;
-        onCreated(created.pane_id, agentKind !== "" && created.agent_started !== false, firstMessageOutcome(baseReq, created).kind === "queued");
+        finishLaunch(baseReq, created, ahead);
         return;
       }
 
@@ -551,13 +573,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
           ...(baseReq.agent ? { agent: baseReq.agent } : {}),
           ...(baseReq.first_message ? { first_message: baseReq.first_message, ...(baseReq.first_message_connection ? { first_message_connection: baseReq.first_message_connection } : {}) } : {}),
         });
-        setPending(false);
-        setPendingStep(null);
-        writeNewSessionDraft(draftKey, null);
-        ahead?.handTo(machineId, wt.pane_id);
-        made.current = true;
-        const queued = Boolean(baseReq.first_message && wt.first_message && "id" in wt.first_message);
-        onCreated(wt.pane_id, agentKind !== "" && wt.agent_started !== false, queued);
+        finishLaunch(baseReq, wt, ahead);
         return;
       }
 
@@ -584,13 +600,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
           ...(baseReq.first_message ? { first_message: baseReq.first_message, ...(baseReq.first_message_connection ? { first_message_connection: baseReq.first_message_connection } : {}) } : {}),
         });
         setRecentFolders(recentDirectories.remember(machineId, [targetPath], true));
-        setPending(false);
-        setPendingStep(null);
-        writeNewSessionDraft(draftKey, null);
-        ahead?.handTo(machineId, wt.pane_id);
-        made.current = true;
-        const queued = Boolean(baseReq.first_message && wt.first_message && "id" in wt.first_message);
-        onCreated(wt.pane_id, agentKind !== "" && wt.agent_started !== false, queued);
+        finishLaunch(baseReq, wt, ahead);
         return;
       }
 
@@ -600,12 +610,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
         cwd: targetPath,
       });
       setRecentFolders(recentDirectories.remember(machineId, [targetPath], true));
-      setPending(false);
-      setPendingStep(null);
-      writeNewSessionDraft(draftKey, null);
-      ahead?.handTo(machineId, created.pane_id);
-      made.current = true;
-      onCreated(created.pane_id, agentKind !== "" && created.agent_started !== false, firstMessageOutcome(baseReq, created).kind === "queued");
+      finishLaunch(baseReq, created, ahead);
     } catch (reason: unknown) {
       ahead?.drop();
       setPending(false);
@@ -628,7 +633,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     setCwdError(null);
   };
 
-  const promptHint = launch?.prompt?.via === "positional" || (prompt.trim() === "" && can.positionalPrompt)
+  const promptHint = collie ? `${t("Say what you want done. The agent is told first what a Collie does.")} ${cardsNote(agentKind, agentLabel, t)}`.trim() : launch?.prompt?.via === "positional" || (prompt.trim() === "" && can.positionalPrompt)
     ? t("Sent to {agent} as it starts.", { agent: agentLabel })
     : t("Queued for {agent}'s first turn: sent once it is ready, shown as a pending message until then.", { agent: agentLabel });
 
@@ -636,7 +641,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const dialogTitle = adding && !watching
     ? t("Install an agent · {name}", { name: pcTitle })
     : tab
-      ? `${t("New tab")} · ${tab.workspaceLabel}`
+      ? `${t(collie ? "Call the Collie" : "New tab")} · ${tab.workspaceLabel}`
       : `${t("New workspace")} · ${pcTitle}`;
   const tabFolder = tab ? (tab.cwd ?? tab.workspaceLabel) : "";
 
@@ -661,11 +666,11 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
         </button>
       </UiDialogHeader>
       {adding && !watching ? <UiDialogBody className="pb-2">
-        <AddAgentPanel onReady={addedAgent} onOpenTerminal={(paneId) => { if (onOpenPane) onOpenPane(paneId); else onClose(); }} onBack={() => setAdding(false)} />
+        <AddAgentPanel collie={collie} onReady={addedAgent} onOpenTerminal={(paneId) => { if (onOpenPane) onOpenPane(paneId); else onClose(); }} onBack={() => setAdding(false)} />
       </UiDialogBody> : <><UiDialogBody className="pb-2">
         <div className="field">
           <span className="field-label" id="new-session-agent">{t("Agent")}</span>
-          <AgentPicker ref={firstFieldRef} agents={agents} value={agentKind} disabled={fieldsDisabled} labelledBy="new-session-agent" hints={pickerHints} addAgent={watching ? undefined : { label: t("Add another agent…"), onSelect: () => setAdding(true) }} onChange={pickAgent} />
+          <AgentPicker ref={firstFieldRef} agents={agents} shell={!collie || agents.length === 0} value={agentKind} disabled={fieldsDisabled} labelledBy="new-session-agent" hints={pickerHints} addAgent={watching ? undefined : { label: t("Add another agent…"), onSelect: () => setAdding(true) }} onChange={pickAgent} />
         </div>
         {tab ? (
           <div className="field">
@@ -860,7 +865,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             maxLength={MAX_LABEL_CHARS}
             disabled={fieldsDisabled}
             autoComplete="off"
-            placeholder={tab ? String(tab.number) : directoryBasename(cwd)}
+            placeholder={collie ? t("Collie") : tab ? String(tab.number) : directoryBasename(cwd)}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
@@ -895,7 +900,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             className="input new-session-prompt h-auto min-h-[calc(var(--control-h)*2.5)] resize-y px-3 py-2 leading-[var(--lh-base)]"
             value={prompt}
             rows={3}
-            maxLength={MAX_COMPOSER_CHARS}
+            maxLength={promptRoom}
             disabled={fieldsDisabled}
             placeholder={t("Optional")}
             aria-describedby="new-session-prompt-hint"
@@ -928,11 +933,11 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       </UiDialogBody>
       <UiDialogFooter>
         <button type="button" className="btn btn-ghost" disabled={pending} onClick={cancelDialog}>{t("Cancel")}</button>
-        <button type="submit" className="btn btn-primary new-session-submit" disabled={pending || refreshing || (!createdPaneId && launch === null) || (!tab && sourceMode === "git" && (gitResolving || gitResolved === null || gitError !== null))}>
+        <button type="submit" className="btn btn-primary new-session-submit" disabled={pending || refreshing || (createdPaneId === null && (launch === null || (!tab && sourceMode === "git" && (gitResolving || gitResolved === null || gitError !== null))))}>
           {t(pending
             ? "Starting…"
             : createdPaneId !== null
-              ? "Open"
+              ? createdStarted ? "Open" : "Open Terminal"
               : !tab && sourceMode === "git" && gitResolved
                 ? gitResolved.kind === "repo"
                   ? (gitResolved.existing ? "Open workspace" : "Clone & Start")

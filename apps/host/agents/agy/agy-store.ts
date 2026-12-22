@@ -1,15 +1,20 @@
 /** Agy owns one presence lock for the conversation currently displayed in this process. */
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { heldPaths, LOCK, processIdentity } from "./agy-presence.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
+import { argvOf } from "../../platform/linux-process.ts";
 import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
 import { agyStartScreenUnused } from "../common/start-screen.ts";
 
-export interface AgyStore { root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined }
+export interface AgyStore {
+  root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined;
+  /** set only on what Windows allows to be read (AgyReading), so that never passes for a store input is bound to */
+  readOnly?: never;
+}
 
 /** Only paths held by the selected process are candidates; directory contents aren't evidence. */
 export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "root" | "session" | "path" | "ledgerIdentity"> | null {
@@ -88,7 +93,12 @@ export function agyVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.id;
 }
 
-/** Only for checking the first task's report. Never use an old visit to send input. */
+/** The store this visit was made for, as it was last read. */
+export function agyVisitStore(paneId: string): AgyStore | null {
+  return visits.get(paneId)?.store ?? null;
+}
+
+/** Only for knowing a new Agy's first conversation as its own. Never use an old visit to send input. */
 export function agyOpeningVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.emptyVisit;
 }
@@ -169,11 +179,8 @@ const AGY_SESSION_FLAGS = new Set(["-c", "--continue", "--conversation", "--remo
 
 function agyProcessArgv(owner: { pid: number; argv?: string[] | null }): string[] | null {
   if (Array.isArray(owner.argv) && owner.argv.length > 0) return owner.argv;
-  if (process.platform !== "linux") return null;
-  try {
-    const argv = readFileSync(`/proc/${owner.pid}/cmdline`, "utf8").split("\0").filter(Boolean);
-    return argv.length > 0 ? argv : null;
-  } catch { return null; }
+  const argv = argvOf(owner.pid)?.filter(Boolean);
+  return argv?.length ? argv : null;
 }
 
 function agyStartedOnNoSession(owner: { pid: number; argv?: string[] | null }): boolean {
@@ -181,9 +188,24 @@ function agyStartedOnNoSession(owner: { pid: number; argv?: string[] | null }): 
   return argv !== null && !argv.slice(1).some((arg) => AGY_SESSION_FLAGS.has(arg) || /^--(?:conversation|remote-agent|prompt|prompt-interactive)=/.test(arg));
 }
 
+/**
+ * Agy 1.6.1 folds a paste above half the terminal height (at most 15 lines), or with a
+ * line longer than 1000 code points. It labels the whole paste, including the first line.
+ * Only the first fold after our guarded paste into an empty editor can stand for that draft.
+ * Keep the same banner, rules, footer and whole-box checks as for visible text.
+ */
+function agyFirstScreen(screen: string, pasted?: string): boolean {
+  if (agyStartScreenUnused(screen, pasted)) return true;
+  if (!pasted || !screen.includes("[Pasted text #1 ")) return false;
+  const lines = pasted.split("\n");
+  if (lines.length > 1 && agyStartScreenUnused(screen, `[Pasted text #1 +${lines.length} lines]`)) return true;
+  return lines.length <= 15 && lines.some(line => Array.from(line).length > 1000)
+    && agyStartScreenUnused(screen, `[Pasted text #1 ${Array.from(pasted).length} chars]`);
+}
+
 export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">, screen: string, pasted?: string): Promise<string | null> {
   // Windows names held locks from a shared, cached scan: an empty answer there proves no absence
-  if (process.platform === "win32" || pane.agent !== "agy" || !agyStartScreenUnused(screen, pasted)) return null;
+  if (process.platform === "win32" || pane.agent !== "agy" || !agyFirstScreen(screen, pasted)) return null;
   try {
     const owner = await agyPaneProcess(pane.pane_id);
     if (!owner || !agyStartedOnNoSession(owner)) return null;
@@ -225,7 +247,7 @@ export async function agyShown(pane: Pick<HerdrPane, "agent" | "pane_id">): Prom
   } catch { return undefined; }
 }
 
-export function sameAgyStore(a: AgyStore, b: AgyStore | null): boolean {
+export function sameAgyStore(a: Omit<AgyStore, "readOnly">, b: Omit<AgyStore, "readOnly"> | null): boolean {
   return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path
     && a.ledgerIdentity === b.ledgerIdentity;
 }

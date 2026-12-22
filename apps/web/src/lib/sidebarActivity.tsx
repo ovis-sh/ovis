@@ -98,6 +98,7 @@ interface SharedFinish extends SeenFinish {
   presented: SeenPresentation;
   told?: SeenPresentation;
   retry?: () => Promise<boolean>;
+  send?: () => Promise<boolean>;
   sending?: SeenPresentation;
 }
 interface ShareRecovery {
@@ -108,6 +109,7 @@ interface ShareRecovery {
 }
 export type PanePresence = "front" | "loading" | "covered";
 const unobscured = (): PanePresence => "front";
+const alwaysUsed = { inUse: () => true, onUse: (_listener: () => void) => () => {} };
 
 function sameSeen(left: ReadonlyMap<string, MachineSeen>, right: ReadonlyMap<string, MachineSeen>): boolean {
   if (left.size !== right.size) return false;
@@ -136,7 +138,7 @@ function sameEpochMap(left: ReadonlyMap<string, string | undefined>, right: Read
 }
 
 export function useSidebarActivityState(machines: readonly Machine[], selectedMachineId: string, presentedPaneId: string | null, panePresence: () => PanePresence = unobscured,
-  share?: (finish: SeenFinish, presented: SeenPresentation) => Promise<void>): SidebarActivity {
+  share?: (finish: SeenFinish, presented: SeenPresentation) => Promise<void>, pageUse: typeof alwaysUsed = alwaysUsed): SidebarActivity {
   const memories = useRef(new Map<string, { epoch: string | undefined; memory: SeqMemory }>());
   const prevSeqsByMachine = useRef<Map<string, ReadonlyMap<string, number>>>(new Map());
   const seqsByMachine = useMemo(() => {
@@ -238,6 +240,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
   const shared = useRef(new Map<string, SharedFinish>());
   const recovery = useRef<ShareRecovery>({ timer: undefined, unauthorized: false, running: false, wait: 1_000 });
   const shareRef = useRef(share); shareRef.current = share;
+  const presenceRef = useRef(panePresence); presenceRef.current = panePresence;
   const front = useRef<string | null>(null);
   const arriving = useRef<string | null>(null);
   useEffect(() => {
@@ -269,6 +272,14 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       shared.current.clear();
     };
   }, []);
+  // the pane was in front already as it finished, or came there with nobody at the page: the next key or pointer is somebody's
+  useEffect(() => pageUse.onUse(() => {
+    const finish = front.current === null ? undefined : shared.current.get(front.current);
+    if (finish?.told !== "held" || presenceRef.current() !== "front") return;
+    delete finish.told;
+    finish.presented = "new";
+    void finish.send?.();
+  }), [pageUse]);
   useEffect(() => {
     const gate = recovery.current;
     const schedule = () => {
@@ -330,7 +341,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
         nextFront = frontKey;
         if (front.current !== frontKey) arriving.current = frontKey;
       }
-      const presented: SeenPresentation = frontKey !== null && arriving.current === frontKey ? "new" : "held";
+      const presented: SeenPresentation = frontKey !== null && arriving.current === frontKey && pageUse.inUse() ? "new" : "held";
       if (pane && arriving.current === frontKey) arriving.current = null;
       if (pane?.agent_status === "done" && !pane.background_wait && pane.finish_id !== undefined && pane.finish_id > 0) {
         const answer = conversationFinishEvidence.answer(seenKey(machine.id, epoch, pane.pane_id), pane.finish_id);
@@ -373,6 +384,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
               }
               return true;
             };
+            sent.send = send;
             if (gate.unauthorized || (!shownAgain && (gate.running || gate.timer !== undefined))) { sent.presented = "held"; sent.retry = send; }
             else void send();
           }
@@ -390,7 +402,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       if (epoch) next.set(machine.id, { epoch, record: loadSeen(machine.id, epoch) });
     }
     if (!sameSeen(seenRef.current, next)) setSeen(next);
-  }, [machines, selectedMachineId, presentedPaneId, panePresence, pageVisible]);
+  }, [machines, selectedMachineId, presentedPaneId, panePresence, pageVisible, pageUse]);
 
   const status = useMemo<SidebarActivity["status"]>(() => (machineId, pane) => {
     const epoch = epochsByMachine.get(machineId);
