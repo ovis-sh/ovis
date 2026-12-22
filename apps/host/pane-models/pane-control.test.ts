@@ -6,6 +6,7 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import type { LeaseServerFrame } from "../../../packages/protocol/typing-lease.ts";
 import * as herdr from "../herdr/client.ts";
+import { createPiAskBridge, type PiSessionContext } from "../integrations/pi-ask.ts";
 import * as codex from "../approvals/codex.ts";
 import * as omoSocket from "../panes/omo-pane-socket.ts";
 import * as omoControl from "../agents/omo/omo-control.ts";
@@ -713,11 +714,13 @@ describe("a model change at the pane's write gate", () => {
     const socket = join(dir, "4242.sock");
     let session = "/sessions/a.jsonl";
     let posts = 0;
+    let asked: unknown;
     const server = Bun.serve({
       unix: socket,
-      fetch: (request) => {
+      fetch: async (request) => {
         if (new URL(request.url).pathname === "/v1/state") return Response.json({ version: 1, flows: [], pid: 4242, sessionFile: session });
-        if (request.method === "POST") { posts++; return Response.json({ version: PI_BRIDGE_MODEL_VERSION, pid: 4242, ok: true }); }
+        // as an extension from before `sessionFile` answers: it reads the pid and the pick
+        if (request.method === "POST") { posts++; asked = await request.json(); return Response.json({ version: PI_BRIDGE_MODEL_VERSION, pid: 4242, ok: true }); }
         return Response.json({ version: PI_BRIDGE_MODEL_VERSION, pid: 4242, models: [{ id: "p/a", label: "A", levels: ["off", "low", "high"] }, { id: "p/b", label: "B", levels: [] }], current: "p/a", thinkingLevel: "low" });
       },
     });
@@ -743,6 +746,7 @@ describe("a model change at the pane's write gate", () => {
     expect(updated?.binding).not.toBe(listing!.binding);
     await again.change({ effort: "high" });
     expect([posts, inputLedger.mark(paneId)]).toEqual([1, before + 1]);
+    expect(asked).toEqual({ pid: 4242, effort: "high", sessionFile: "/sessions/b.jsonl" });
   });
 
   it("sends nothing to a pi whose session changed in the same terminal", async () => {
@@ -758,6 +762,96 @@ describe("a model change at the pane's write gate", () => {
     const before = inputLedger.mark(paneId);
     await expect(control.change({ effort: "high" })).rejects.toThrow("The agent in this pane changed: pick again from its list");
     expect(inputLedger.mark(paneId)).toBe(before);
+  });
+});
+
+describe("a pick on its way to a pi whose person moves to another session, with the extension pi loads", () => {
+  type Session = { file: string; model: string; level: string };
+
+  /**
+   * A pi with Ovis's own extension on a real socket. `move` is the person's /new or /resume: pi 0.69 and later end the
+   * extension of the session they leave and load another for the next one, as pi 1.4.0 does live; `keeps`: a pi that goes
+   * on with the one it has. `wait` runs wherever a change waits on something, so a test can move at each of these points.
+   */
+  async function movingPi(keeps: boolean, wait: () => void | Promise<void>) {
+    const left: Session = { file: "/sessions/a.jsonl", model: "p/a", level: "low" }, next: Session = { file: "/sessions/b.jsonl", model: "p/a", level: "low" };
+    let shown = left;
+    const models = ["a", "b"].map((id) => ({ provider: "p", id, name: id.toUpperCase() }));
+    const socket = join(newDir(), "4242.sock");
+    const extension = (own: () => Session) => createPiAskBridge({
+      events: { on: () => () => {}, emit: () => {} }, socketPath: socket, pid: 4242,
+      models: {
+        getThinkingLevel: () => own().level,
+        setModel: async (model) => { own().model = `p/${(model as { id: string }).id}`; return true; },
+        setThinkingLevel: (level) => { own().level = level; },
+        // pi ends an extension only once its requests are answered: the move goes on beside this one
+        levels: async () => { void wait(); return ["low", "high"]; },
+      },
+    });
+    const context = (own: Session): PiSessionContext => ({
+      hasUI: true, sessionManager: { getSessionFile: () => own.file, getBranch: () => [] },
+      get model() { return models.find(({ id }) => own.model === `p/${id}`); },
+      // the first thing the extension reads once a request came in
+      get scopedModels() { void wait(); return models.map((model) => ({ model })); },
+      modelRegistry: { find: (_provider, id) => models.find((model) => model.id === id) },
+    });
+    let loaded = extension(keeps ? () => shown : () => left);
+    await loaded.start(context(left));
+    restores.push(() => { void loaded.stop(); });
+    return { left, next, socket, move: (): Promise<void> => {
+      shown = next;
+      return keeps ? loaded.start(context(next)) : loaded.stop().then(() => { loaded = extension(() => next); return loaded.start(context(next)); });
+    } };
+  }
+
+  /** What became of a change for which the person moved at its `at`-th wait (0: never), and how often it waited. */
+  async function pickedAndMoved(at: number, keeps: boolean, named: boolean, change: { model: string } | { effort: string }) {
+    const paneId = freshPane();
+    let waits = Number.NEGATIVE_INFINITY, moved: Promise<void> | undefined;
+    const wait = () => { if (++waits === at) moved = live.move(); return moved; };
+    const live = await movingPi(keeps, wait);
+    // herdr's own pi integration names the session on Herdr 1, and here the old one to the end; herdr-core names none
+    seen.set(paneId, { agent: "pi", ...(named ? { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: live.left.file } } : {}) });
+    bridges.set(paneId, { pid: 4242, socket: live.socket, still: async () => { await wait(); return true; } });
+    const control = (await paneControl(paneId, lane))!;
+    expect(await control.read()).not.toBeNull();
+    waits = 0;
+    const said = await control.change(change).then(() => "applied", (error: Error) => error.message);
+    const waited = waits;
+    await moved;
+    const { left, next } = live;
+    return { waited, end: { said, left: [left.model, left.level], next: [next.model, next.level] } };
+  }
+
+  let seen: ReturnType<typeof panes>;
+  const bridges = new Map<string, pi.PiForegroundBridge>();
+  function herdrWithPis() {
+    seen = panes({});
+    spy(omoSocket, "omoPaneSocket", (async () => null) as typeof omoSocket.omoPaneSocket);
+    spy(pi, "piForegroundBridge", (async (paneId: string) => bridges.get(paneId) ?? null) as typeof pi.piForegroundBridge);
+  }
+
+  const cases = [true, false].flatMap((named) => [true, false].flatMap((keeps) => [{ effort: "high" }, { model: "p/b" }].map((change) =>
+    [named ? "Herdr 1" : "herdr-core", keeps ? "one extension for both" : "an extension for each", "model" in change ? "model" : "level", { named, keeps, change }] as const)));
+  it.each(cases)("%s, %s: changes the %s of the session it was picked for or of none, and says which", async (_runtime, _extension, _what, { named, keeps, change }) => {
+    herdrWithPis();
+    const untouched = ["p/a", "low"], picked = "model" in change ? ["p/b", "low"] : ["p/a", "high"];
+    const applied = { said: "applied", left: picked, next: untouched };
+    const calm = await pickedAndMoved(0, keeps, named, change);
+    expect(calm.end).toEqual(applied);
+    // the first three waits are Ovis reading the choices again, before anything is sent. Bun's server, unlike the Node pi
+    // runs on, leaves such a read without an answer once it closes, and each would take its whole time limit
+    const first = keeps ? 1 : 4;
+    const ends = await Promise.all(Array.from({ length: calm.waited - first + 1 }, (_, index) => pickedAndMoved(first + index, keeps, named, change)));
+    const refused = ends.filter(({ end }) => end.said !== "applied");
+    for (const { end } of ends) if (end.said === "applied") expect(end).toEqual(applied);
+    for (const { end } of refused) expect(end).toEqual({ said: expect.any(String), left: untouched, next: untouched });
+    // never a word about models or levels, which were not the reason
+    expect([...new Set(refused.map(({ end }) => end.said))].filter((said) => ![
+      "The agent in this pane changed: pick again from its list", "pi is no longer the one program in this pane", "pi's extension could not be reached; nothing was sent",
+    ].includes(said))).toEqual([]);
+    // the person moved both before the change took hold and after it
+    expect([refused.length >= 5, refused.length < ends.length]).toEqual([true, true]);
   });
 });
 
