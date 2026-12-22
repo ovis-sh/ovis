@@ -477,7 +477,7 @@ export class RelaySession implements ResumeHost {
   /**
    * No row for a device's key. A client deletes its key on either code, so a PC that cannot tell who its devices are
    * (DeviceStore.cannotTell) says `internal_error`, which every client takes for a PC to try again later. The device
-   * stays out all the same, and every key hears the same.
+   * stays out all the same, and every key refused here hears the same.
    */
   private refuseKey(code: "auth_failed" | "auth_revoked", untold = false): void {
     this.close(untold || this.options.services.devices.cannotTell ? "internal_error" : code);

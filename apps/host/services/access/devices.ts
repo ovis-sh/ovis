@@ -10,6 +10,7 @@
  * (type, answer, manage) or only to watch. A durable enrollment is announced (`onPaired`) once
  * its write succeeded, so every other session can hear of a device it did not pair.
  */
+import { existsSync } from "node:fs";
 import type { RowOrigin } from "../../account/admission-order.ts";
 import type { AccountBinding, AccountClear, PcAccountState } from "../../account/pc-binding.ts";
 import { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
@@ -101,6 +102,9 @@ export class DeviceStore {
         this.state.devices = [];
         this.state.gateClosedAt ??= new Date().toISOString();
       }
+    } else if (existsSync(core.revokeAllPath)) {
+      // no start can finish it before devices.json reads again: the account rows it covers stand on disk until then
+      this.state.denyProblem = "Revoke all could not be finished while devices.json cannot be read: only this PC itself gets in until it is.";
     }
     const now = Date.now();
     // A future legacy creation time cannot make an old credential an approver or put its Revoke ahead of another.
