@@ -133,6 +133,17 @@ describe.each([["claude", "herdr"], ["codex", "herdr"], ["claude", "herdr-core"]
     expect(await p.alerts()).toEqual(["shop: work finished"]);
   });
 
+  it.each(["before", "after"])("calls off the finish right before it when it starts to work within the delay, %s a read shows it: somebody is at the keyboard", async (order) => {
+    const p = await atRestInA();
+    p.tells("working", p.rest);
+    if (order === "before") p.tells("working");
+    await p.reads("B", order === "before" ? "working" : p.rest);
+    if (order === "after") p.tells("working");
+    expect(await p.alerts(false)).toEqual([]);
+    p.tells(p.rest);
+    expect(await p.alerts()).toEqual(["about B: work finished"]);
+  });
+
   it("calls off the question the former one asked, not its own", async () => {
     const p = await atRestInA();
     p.tells("working", "blocked");

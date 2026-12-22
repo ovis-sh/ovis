@@ -1865,6 +1865,66 @@ describe("answer buttons on a question's alert (#2916)", () => {
     expect(fake.received.map((r) => r.payload.body)).toEqual(["work finished"]);
   });
 
+  describe("another conversation that asks in the pane now", () => {
+    const former = prompt({ id: "former" });
+    const own = prompt({ id: "own", kind: "question", title: "Pick one", question: "Ship it?", options: [{ label: "Yes", description: null }, { label: "No", description: null }] });
+    const asks = { ...pane("w1:p1", "blocked", "the new one"), cwd: "/work/shop" };
+
+    /** The former one's question, its pane and prompt read as of before the switch until `finish`; every later read is of the new one. */
+    async function formerAsks(short: number) {
+      fake.received.length = 0;
+      const started = deferred();
+      const slow = deferred();
+      const hooks: string[] = [];
+      let switched = false;
+      const read = async <T>(before: T, after: T): Promise<T> => {
+        if (switched) return after;
+        started.resolve();
+        await slow.promise;
+        return before;
+      };
+      const push = createPushService({ loopbackHttp: true, stateDir, timing: { short, long: short, longTurn: 0 },
+        lookupPane: () => read({ title: "the old one" }, { title: "the new one" }), lookupPrompt: () => read(onScreen(former), onScreen(own)),
+        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, send: ({ title }) => { hooks.push(title); } } });
+      push.subscribe(fake.subscription);
+      push.seed([pane("w1:p1", "working", "the old one")]);
+      await push.onStatus("w1:p1", "blocked");
+      return { push, hooks, started: started.promise, finish: slow.resolve, switch: () => { switched = true; push.newConversation(asks); } };
+    }
+    const ownAlert = [["the new one", "own", "Pick one\nShip it?", ["Yes", "No"]]];
+    const alerts = () => fake.received.map(({ payload }) => [payload.title, payload.prompt_id, payload.body, payload.actions?.map(({ label }) => label)]);
+
+    it.each(["before", "after"])("is alerted for once, with its own words and buttons, when the former one's were being read and arrive %s its own", async (order) => {
+      const h = await formerAsks(0);
+      await h.started;
+      h.switch();
+      if (order === "after") await fake.waitFor(({ payload }) => payload.prompt_id === "own", "the new one's question", 5_000);
+      h.finish();
+      await h.push.settled();
+      expect(alerts()).toEqual(ownAlert);
+      expect(h.hooks).toEqual(["the new one"]);
+    });
+
+    it("is alerted for once when the former one's alert was still waiting", async () => {
+      const h = await formerAsks(30);
+      h.switch();
+      await h.push.settled();
+      expect(alerts()).toEqual(ownAlert);
+      expect(h.hooks).toEqual(["the new one"]);
+    });
+
+    it("is not alerted for again when the question already went out, which may be its own", async () => {
+      fake.received.length = 0;
+      let sent = 0;
+      const push: PushService = subscribed({ lookupPrompt: async () => onScreen(own), onAlertDelivered: () => { if (++sent === 1) push.newConversation(asks); } });
+      push.seed([pane("w1:p1", "working", "claude")]);
+      await push.onStatus("w1:p1", "blocked");
+      push.newConversation(asks);
+      await push.settled();
+      expect(fake.received.map(({ payload }) => payload.prompt_id)).toEqual(["own"]);
+    });
+  });
+
   it("offers buttons only for what the screen shows whole, verbatim, whichever reader read it", async () => {
     const shown = prompt({ title: "Bash command", question: "Do you want to proceed?", body: "echo safe" });
     const none = { prompt_id: undefined, actions: undefined };

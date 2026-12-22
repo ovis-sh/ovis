@@ -200,8 +200,9 @@ export interface PushService {
   /** a pane closed with no exit of its own: its alerts are called off, silently (an exit's alert is `onEnded`'s) */
   closed(paneId: string, machineId?: string): void;
   /**
-   * Another conversation runs in the pane, as this row of it says. What the former one asked is called off, unless the
-   * pane asks now. A finish still goes out: a status names no conversation, so one told before this row may be the new one's.
+   * Another conversation runs in the pane, as this row of it says. What the former one asked is called off. If the pane
+   * asks now, a question not sent yet is alerted for anew, so that what it says is read from here on. A finish still goes
+   * out: a status names no conversation, so one told before this row may be the new one's.
    */
   newConversation(pane: HerdrPane, machineId?: string): void;
   resetLocal(): void;
@@ -392,6 +393,8 @@ export interface Scheduled {
   /** where the pane is, once another conversation runs in it: the finish may be either's, so its alert names neither */
   place?: string;
   silenced: boolean;
+  /** a question's alert went out: another conversation's row does not ask for it again, as it may be that one's */
+  sent?: boolean;
   cancel: () => void;
   cancelDeferrals: () => void;
 }

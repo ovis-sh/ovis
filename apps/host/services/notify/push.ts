@@ -604,9 +604,13 @@ export function createPushService(options: PushServiceOptions): PushService {
     const previous = lastStatus.get(key);
     lastStatus.set(key, status);
     if (previous === status) return;
-    const presenceDeadline = performance.now() + FOCUSED_ALERT_WAIT_MS;
     callOff(key);
-    if (!shouldNotifyStatus(previous, status)) return;
+    if (shouldNotifyStatus(previous, status)) alertFor(key, machineId, paneId, status, worked);
+  }
+
+  /** `worked`: how long the turn that ended took, where it is known */
+  function alertFor(key: string, machineId: string, paneId: string, status: AgentStatus, worked: number | null): void {
+    const presenceDeadline = performance.now() + FOCUSED_ALERT_WAIT_MS;
     if (muted(machineId, paneId)) return;
     const groups = new Map<number, PushSubscriptionRecord[]>();
     for (const subscription of store().values()) {
@@ -640,6 +644,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       });
       const hook = delay === hookDelay && options.webhook?.wants(kind) === true;
       if (live.length === 0 && !hook) return;
+      pane.sent = true;
       const message = statusMessage(pane.paneId, title, status, kind);
       if (hook) tellWebhook(pane.key, machineId, pane.paneId, message, hookAt, ignorePresence ? statusAt : undefined);
       if (live.length === 0) return;
@@ -817,7 +822,13 @@ export function createPushService(options: PushServiceOptions): PushService {
 
     newConversation({ terminal_title: _title, terminal_title_stripped: _stripped, ...pane }, machineId = "local") {
       const key = paneStorageId(machineId, pane.pane_id);
+      const question = currentQuestion(key);
       if (lastStatus.get(key) === "blocked" && pane.agent_status !== "blocked") forget(key, true);
+      else if (question && !question.sent) {
+        // its words and buttons may have been read before this row: they are read again for the one the pane asks now
+        callOff(key);
+        alertFor(key, machineId, pane.pane_id, "blocked", null);
+      }
       for (const entry of unsent) if (entry.key === key && entry.questionAt === undefined) entry.place = pushPaneTitle(pane);
     },
 

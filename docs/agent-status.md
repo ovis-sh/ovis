@@ -98,8 +98,9 @@ cannot assign those finishes to another conversation.
    starts another visit. This distinction is for [status continuity](../packages/protocol/agent-status.ts)
    only. Recheck the full session binding for actions.
    A status names no conversation, and a new one is learned only from a later read. Once it is,
-   what the former conversation asked is no longer notified. A finish still is, named by its place
-   (the pane's own label or its folder, and the tab) because it may be either conversation's.
+   what the former conversation asked is no longer notified. If the pane asks now, its question is
+   read again before its notification goes out. A finish is still notified, named by its place (the
+   pane's own label or its folder, and the tab) because it may be either conversation's.
 4. [PaneTurn](../apps/host/core/status-turns.ts) keeps hook prompts, late stops and failures
    together. A move transfers the turn. Pending messages and approvals still follow their
    separate target and permission checks. Unfinished screen reads stay at the old address.
