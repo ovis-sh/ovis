@@ -3,7 +3,7 @@ import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findHc, runningCoreFacts } from "./discovery.ts";
-import { coreConnection, coreFactsSettled, coreHistoryBudget, HC_MOVED, hcBin, hcRecovery, type RuntimeAgents, startRuntime } from "./runtime.ts";
+import { coreConnection, coreFactsSettled, coreHistoryBudget, HC_MOVED, hcBin, hcRecovery, type RuntimeAgents, startRuntime, windowsCoreReached } from "./runtime.ts";
 import { capabilities, HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { socketAddress } from "../herdr/legacy/socket.ts";
 import { finishHerdrIdentity } from "../panes/finishes.ts";
@@ -466,6 +466,30 @@ it.skipIf(platform === "win32")("names the herdr by the core hc reached: the sam
   expect(await run()).toBe(before);
   await serve(102);
   expect(await run()).not.toBe(before);
+});
+
+it("knows a Windows core only with the moment its process began", () => {
+  const core = { socket: "pipe", pid: 4_120 };
+  expect(windowsCoreReached(core, (pid) => pid * 10)).toEqual({ ...core, started: 41_200 });
+  expect(windowsCoreReached(core, () => undefined)).toBeNull();
+  expect(windowsCoreReached(core, () => { throw new Error("GetProcessTimes failed"); })).toBeNull();
+});
+
+it.skipIf(platform !== "win32")("names the herdr on Windows by the core's process: the same after a server restart, another for a new core", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-windows-identity-"));
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  const next = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60_000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  children.push({ kill: async () => { next.kill(); await next.exited; } });
+  const run = async (pid: number): Promise<string | null> => {
+    const adapter = await startRuntime(join(dir, "state"), noAgents, standIn, noLogin, { connect: () => new FakeHcCore({ pid }).transport() });
+    if (!adapter) throw new Error("runtime did not start");
+    try { return finishHerdrIdentity(); } finally { await adapter.stop(); }
+  };
+  const before = await run(process.pid);
+  expect(before).not.toBeNull();
+  expect(await run(process.pid)).toBe(before);
+  expect(await run(next.pid)).not.toBe(before);
 });
 
 /**
