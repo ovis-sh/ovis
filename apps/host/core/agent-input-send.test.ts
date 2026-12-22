@@ -391,6 +391,33 @@ it("sends to Codex's side chat only what was written in it, and to the main one 
   } finally { noteCodexChat("w:p1", "t1", null); }
 });
 
+it("keeps the Codex chat a message came from, though Chat goes over to the other one while the send waits", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  const layouts = readFileSync(join(import.meta.dir, "../fixtures/codex-side-chat-layouts-0.179.0.txt"), "utf8").split(/^## /m), name = "herdr-core, 90 columns: side";
+  screens.visible = layouts.find((section) => section.startsWith(`${name}\n`))!.slice(name.length + 1).trimEnd();
+  noteCodexChat("w:p1", "t1", "main");
+  try {
+    const sent = createSubmitText({
+      options: { submitDelayMs: 0 }, lastTyped: new Map([["w:p1", Date.now()]]), attachments: new Map(), terminalAttach: async () => false,
+      SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 50, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+    })("w:p1", "for main", "for main", Date.now(), false);
+    noteCodexChat("w:p1", "t1", "side");
+    await expect(sent).rejects.toMatchObject({ code: "pending_target_changed", check: "codex-other-chat-in-front" });
+    expect(prompted()).toBeFalse();
+  } finally { noteCodexChat("w:p1", "t1", null); }
+});
+
+it("does not send to a side chat of a narrow pane though the read has a row more above it", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  const layouts = readFileSync(join(import.meta.dir, "../fixtures/codex-side-chat-layouts-0.179.0.txt"), "utf8").split(/^## /m), name = "herdr-core, 50 columns: side";
+  screens.visible = `a row above\n${layouts.find((section) => section.startsWith(`${name}\n`))!.slice(name.length + 1).trimEnd()}`;
+  noteCodexChat("w:p1", "t1", "main");
+  try {
+    expect(await refused()).toMatchObject({ code: "pending_target_changed" });
+    expect(prompted()).toBeFalse();
+  } finally { noteCodexChat("w:p1", "t1", null); }
+});
+
 it("takes no colours from a viewport that is not the live screen: a draft shown there, over an empty live composer, is no draft", async () => {
   pane = { agent: "codex", argv: ["codex"] };
   screens.visible = recorded("codex-0.167.0/composer-ultra-draft-100.ansi");

@@ -54,12 +54,17 @@ export function codexColumnsOf(screen: string): BoxColumns {
   return { main, side, front: FOR_SIDE.test(foot) ? "main" : foot === "" && codexBoxShown(main) ? "side" : null };
 }
 
-/** Which of Codex's two chats the keys go to: the main one where no side chat is open, null when that is not certain. */
-export function codexChatInFront(screen: string): "main" | "side" | null {
+/** Codex's main conversation or the side chat opened from it: one terminal, a box for each, and the keys go to one of them. */
+export type CodexChat = "main" | "side";
+
+/** Which of Codex's two chats the keys go to; null when the screen does not say. */
+export function codexChatInFront(screen: string): CodexChat | null {
   if (codexSidebarVisible(screen)) return codexColumnsOf(screen).front;
-  const rows = screen.trimEnd().split("\n").map((row) => row.trimEnd());
-  // under 100 columns the side chat has the whole screen: its tabs are the first row, where the main one leaves a mark at most
+  const rows = screen.trimEnd().split("\n").map((row) => row.trimEnd()), foot = rows.at(-1)!;
   const box = rows[findLastIndex(rows, (row) => /^[›»]/.test(row))] ?? "";
   // any footer that names the side chat counts, also one with words not recorded: taken for the main one, it would get its messages
-  return /(?:^| · )Side (?:\d+\/\d+ )?from main/.test(rows.at(-1)!.trim()) || (SIDE_TABS.test(rows[0]!) && !/^[›»] Ask Codex to do anything$/.test(box)) ? "side" : "main";
+  if (/(?:^| · )Side (?:\d+\/\d+ )?from main/.test(foot.trim()) || SIDE_EDITOR.test(box)) return "side";
+  if (/^[›»] Ask Codex to do anything$/.test(box) || FOR_SIDE.test(foot)) return "main";
+  // over a draft in a narrow pane its tabs alone tell; what a conversation quotes stands further in, and a read can begin above the pane
+  return rows.some((row) => SIDE_TABS.test(row)) ? "side" : null;
 }

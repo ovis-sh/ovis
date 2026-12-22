@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import { boxOnScreen } from "../dialogs/own-box.ts";
+import { noteCodexChat } from "../panes/codex-chat-shown.ts";
 import * as commandSends from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
 import type { Client } from "./connections.ts";
@@ -607,6 +608,45 @@ describe("a message to Codex on Windows", () => {
       rig.hooks.read = () => { if (rig.codex.screen().includes("some length one message")) rig.codex.sideInFront = true; };
       expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false });
       expect([rig.codex.text, side.text, rig.codex.keys, side.keys]).toEqual([LONG, "a side draft", [], []]);
+    });
+
+    // Chat showed `shown`; `narrow`: the one in front has the whole screen
+    it.each(each.flatMap(([runtime, delivery, framed]) => ([["main", "side", true], ["side", "main", true], ["side", "main", false], ["main", "side", false]] as const)
+      .map(([shown, front, narrow]) => [runtime, delivery, shown, front, narrow ? "narrow" : "wide", framed] as const)))(
+      "is refused when Chat showed the other one (%s, %s, Chat %s, terminal %s, %s)", async (_, delivery, shown, front, width, framed) => {
+        const { rig, side } = split(front, framed);
+        using _rig = rig;
+        rig.codex.narrow = width === "narrow";
+        noteCodexChat("p", "p", shown);
+        try {
+          expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false, code: "pending_target_changed" });
+          expect([rig.codex.text, side.text, rig.codex.keys, side.keys]).toEqual(["", "", [], []]);
+        } finally { noteCodexChat("p", "p", null); }
+      });
+
+    it.each(each)("goes into the one Chat showed where that one has the whole screen (%s, %s)", async (_, delivery, framed) => {
+      for (const shown of ["main", "side"] as const) {
+        const { rig, side } = split(shown, framed);
+        using _rig = rig;
+        rig.codex.narrow = true;
+        noteCodexChat("p", "p", shown);
+        try { expect(await rig.send(LONG, delivery)).toMatchObject({ ok: true }); } finally { noteCodexChat("p", "p", null); }
+        expect([rig.codex.sent, side.sent]).toEqual(shown === "main" ? [[LONG], []] : [[], [LONG]]);
+        mock.restore();
+      }
+    });
+
+    it.each(each)("gets no Enter when the person goes over to the other one before it, which has the whole screen (%s, %s)", async (_, delivery, framed) => {
+      for (const shown of ["main", "side"] as const) {
+        const { rig, side } = split(shown, framed);
+        using _rig = rig;
+        rig.codex.narrow = true;
+        noteCodexChat("p", "p", shown);
+        rig.hooks.read = () => { if (rig.codex.screen().includes("some length one message")) rig.codex.sideInFront = shown === "main"; };
+        try { expect(await rig.send(LONG, delivery)).toMatchObject({ ok: false }); } finally { noteCodexChat("p", "p", null); }
+        expect([rig.codex.keys, side.keys]).toEqual([[], []]);
+        mock.restore();
+      }
     });
 
     it.each(each)("is sent when its Enter is what opens it (%s, %s)", async (_, delivery, framed) => {

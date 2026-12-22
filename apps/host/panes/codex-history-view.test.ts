@@ -12,7 +12,7 @@ import { AgentController } from "../core/agent-controller.ts";
 import { type ConversationPage, ConversationReadPending, HistoryChanged } from "../agents/common/conversation-shared.ts";
 import { codexDisplayPage, loadedCodexView, readCodexHistoryView } from "./codex-history-view.ts";
 import { codexSidebarVisible } from "../dialogs/codex-side-chat.ts";
-import { codexChatShown } from "./codex-chat-shown.ts";
+import { codexChatOn, codexChatShown } from "./codex-chat-shown.ts";
 import { codexDisplayProcess, codexDisplayRollout } from "../agents/codex/codex-display.ts";
 import * as runtime from "../runtime/capabilities.ts";
 import { resumeReport } from "../agents/resume-report.ts";
@@ -872,11 +872,11 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     const page = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
     await display.of(all["herdr-core, 90 columns: side"]!);
     expect(await page()).not.toBeNull();
-    expect(codexChatShown(pane.pane_id, pane.terminal_id)).toBe("side");
-    expect(codexChatShown(pane.pane_id, "another terminal")).toBeUndefined();
+    expect(codexChatOn(codexChatShown(pane.pane_id), pane.terminal_id)).toBe("side");
+    expect(codexChatOn(codexChatShown(pane.pane_id), "another terminal")).toBeUndefined();
     await display.of(all["herdr-core, 90 columns: main"]!);
     expect(await page()).not.toBeNull();
-    expect(codexChatShown(pane.pane_id, pane.terminal_id)).toBe("main");
+    expect(codexChatOn(codexChatShown(pane.pane_id), pane.terminal_id)).toBe("main");
   });
 
   it("sees a side column by its tabs once a draft has replaced its placeholder", () => {

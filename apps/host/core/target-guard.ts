@@ -19,6 +19,7 @@ import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
+import { codexChatShown, type ShownCodexChat } from "../panes/codex-chat-shown.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
@@ -32,6 +33,12 @@ export const TARGET_CHANGED_FAULT = {
   message: "The pane's terminal or agent session changed; review the message before sending it again",
 } as const;
 
+/** The refusal of a message for one of Codex's two chats while the other one has the keys on this screen. */
+export function otherChatFault(identity: Pick<PendingIdentity, "agent" | "codexChat">, screen: string): HerdrError | null {
+  const message = boxOnScreen(identity.agent)?.otherChat(screen, identity.codexChat);
+  return message ? withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, message), "codex-other-chat-in-front") : null;
+}
+
 /** Immutable target facts captured when a Chat submit frame arrives, before any async lane/roster wait. */
 export interface SubmittedTarget {
   readonly paneId: string;
@@ -43,6 +50,8 @@ export interface SubmittedTarget {
   readonly codexSelection: string | null | undefined;
   readonly codexServedAtArrival: boolean;
   readonly codexReport?: CodexResumeHint | undefined;
+  /** Which of Codex's two chats Chat showed as the frame came. */
+  readonly codexChat?: ShownCodexChat | undefined;
   /** The OmO session shown on this pane at submit time, before any due tracker refresh can move it (#6647). */
   readonly omoDisplayedSession: string | null;
   readonly pi: ReturnType<typeof submittedPi> | undefined;
@@ -66,6 +75,7 @@ export function captureSubmittedTarget(
     codexServedAtArrival: codexServed,
     codexReport: typed || codexServed ? undefined : codexResumeHint(paneId) ?? undefined,
     codexSelection: codexServed ? (servedSelection(paneId)?.selection ?? null) : undefined,
+    codexChat: typed ? undefined : codexChatShown(paneId),
     omoDisplayedSession,
     pi: withPi ? submittedPi(paneId) : undefined,
   };
@@ -345,6 +355,8 @@ export function createTargetWriter(
     const ownBox = boxOnScreen(identity.agent);
     if (ownBox && ((deps.platform ?? process.platform) === "win32" || identity.farPid !== undefined)) {
       const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
+      const other = otherChatFault(identity, screen);
+      if (other) return fail(other);
       const holds = () => options.text !== undefined && queueBoxHolds(identity.agent, screen, options.text);
       if (!ownBox.shown(screen, holds)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
     }

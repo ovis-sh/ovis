@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { codexOwnScreenOpen } from "./codex.ts";
-import { codexChatInFront, codexColumnsOf } from "./codex-side-chat.ts";
+import { codexChatInFront, codexColumnsOf, SIDE_FOOTER } from "./codex-side-chat.ts";
 import { boxOnScreen } from "./own-box.ts";
 
 const FIXTURES = join(import.meta.dir, "../fixtures"), box = boxOnScreen("codex")!;
@@ -66,6 +66,23 @@ describe("Codex with a Side Chat open", () => {
   it("takes a footer that names the side chat in words not recorded for the side chat's", () => {
     const { screen } = layouts.find(({ name }) => name === "herdr-core, 110 columns, --no-alt-screen: side")!;
     expect(codexChatInFront(screen.replace("Side 1/1 from main · ", "Side 2/3 from main · main needs an answer (1) · "))).toBe("side");
+  });
+
+  it("knows a side chat by its box or its tabs in a pane too narrow for the footer, with a row more above it too", () => {
+    const { screen } = layouts.find(({ name }) => name === "herdr-core, 50 columns: side")!, inline = screen.split("\n").slice(1).join("\n");
+    expect(screen).not.toContain("Side from");
+    for (const shown of [screen, `a row above\n${screen}`, inline]) expect(codexChatInFront(shown)).toBe("side");
+    const drafted = (rows: string) => rows.replace("› Ask a follow-up question", "› a draft").replace(/← for agents · \? for shortcuts/, "");
+    expect(codexChatInFront(`a row above\n${drafted(screen)}`)).toBe("side");
+    // nothing on it says which
+    expect(codexChatInFront(drafted(inline))).toBeNull();
+  });
+
+  it("reads every word Codex 0.179.0 has for how the main one stands", () => {
+    // from its program: "main" and "parent" with these
+    for (const state of ["needs input", "needs approval", "failed", "closed", "finished"]) {
+      expect(SIDE_FOOTER.test(`Side from main thread · main ${state} · ^/ to switch · ^c to archive`)).toBe(true);
+    }
   });
 
   it("says main for a Codex without a side chat and for an answer that quotes one", () => {

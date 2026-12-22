@@ -17,6 +17,8 @@ import { agentGet, HerdrError, type ProcessInfo } from "../herdr/client.ts";
 import { noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { shownInputBox } from "../agents/claude/claude-input.ts";
 import { capabilities } from "../runtime/capabilities.ts";
+import type { CodexChat } from "../dialogs/codex-side-chat.ts";
+import { codexChatOn } from "../panes/codex-chat-shown.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
@@ -58,7 +60,7 @@ export type PendingFramesContext = {
   elapsed: () => number;
   resumeKey: (client: Client, paneId: string, id?: string) => string | undefined;
   PI_RESUME_MS: number;
-  completed: { paneId: string; key: string; id: string; outcome: "sent" | "discarded" | "consumed" | "held" | "uncertain" | "sending"; at: number; hash?: string; gone?: true; agySelection?: string | undefined; pi?: PendingIdentity | undefined; }[];
+  completed: { paneId: string; key: string; id: string; outcome: "sent" | "discarded" | "consumed" | "held" | "uncertain" | "sending"; at: number; hash?: string; gone?: true; agySelection?: string | undefined; pi?: PendingIdentity | undefined; codexChat?: PendingIdentity["codexChat"]; }[];
   submitting: Set<string>;
   requestBook: (client: Client) => PendingRequestBook<SubmitReply>;
   requestFingerprint: (message: Frame<"submit">, agentOnly: boolean) => string;
@@ -262,7 +264,11 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         const cold = !submittedClaude && !laneBusy(message.pane_id);
         const requireAgy = (identity: PendingIdentity, confirmedOtherForeground = false) =>
           verifyAgyArrival(arrival, identity, confirmedOtherForeground);
-        const requireCodex = (identity: PendingIdentity) => verifyCodexArrival(arrival, identity);
+        const requireCodex = (identity: PendingIdentity) => {
+          verifyCodexArrival(arrival, identity);
+          // Ovis's own server names the main conversation
+          if (!identity.codexSelection) identity.codexChat = codexChatOn(arrival.codexChat, identity.terminalId);
+        };
         /** Another agent than Agy is proven in front, or only the pane's shell while the runtime names none. */
         const agyGone = ({ agent }: PendingIdentity, recognized: boolean, shellAlone: boolean) =>
           agent !== "agy" && (recognized || (agent === null && shellAlone));
@@ -460,7 +466,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           if (!held || held.text !== message.text) throw new HerdrError("pending_target_changed", "No withheld paste of this message is known on this pane; nothing was pressed");
           return { action: message.withheld, identity: held.identity, pasted: held.pasted };
         };
-        const dispatch = async (heldAgy?: string, heldPi?: PendingIdentity) => {
+        const dispatch = async (heldAgy?: string, heldPi?: PendingIdentity, heldChat?: CodexChat) => {
           const originalPi = message.resend_id === undefined ? undefined : pending.resendPi(message.resend_id) ?? heldPi;
           // a held receipt alone (its sender's record gone) is known only here; this send arrived when its frame came
           submitted?.into(originalPi);
@@ -528,6 +534,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               throw targetChanged("queued-target-mismatch");
             }
             if (originalPi) adoptHeldPiPin(current.identity, originalPi);
+            current.identity.codexChat = pending.resendCodexChat(message.resend_id) ?? heldChat ?? current.identity.codexChat;
           }
           if (agentOnly && (current === null || !agentRuns(current.identity, current.recognized))) throw noAgent();
           // Immediate OmO sends enforce arrival continuity (also where another program replaced OmO) and the live-owner pin (#6646, #6647).
@@ -640,7 +647,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             let sent: Awaited<ReturnType<typeof pending.resend>>;
             try {
               sent = await pending.resend(pane, id, hash, async () => {
-                try { await dispatch(held?.agySelection, held?.pi); typedNow = true; return { ok: true }; }
+                try { await dispatch(held?.agySelection, held?.pi, held?.codexChat); typedNow = true; return { ok: true }; }
                 catch (error) { return { ok: false, ...pendingFault(error, options.herdrFailure) }; }
               }, message.resend_generation);
             } catch (error) {

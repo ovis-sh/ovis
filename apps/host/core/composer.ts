@@ -35,8 +35,7 @@ import { codexQuestionsCollapsed } from "../panes/prompt-read.ts";
 import { agentPickerWaits, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
 import { withoutEchoedDevinDraft } from "../dialogs/fallback.ts";
 import { codexOwnScreenOpen, CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
-import { codexChatInFront } from "../dialogs/codex-side-chat.ts";
-import { codexChatShown } from "../panes/codex-chat-shown.ts";
+import { codexChatOn, codexChatShown } from "../panes/codex-chat-shown.ts";
 import { type PendingIdentity, PendingInputError } from "../panes/pending-input.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
@@ -47,7 +46,7 @@ import type { ClaudeInput } from "./claude-box.ts";
 import { claudeCheckSays, type ClaudeInputLook, ClaudeRedraw } from "./claude-redraw.ts";
 import { maskedPromptAtAnyWidth } from "./masked-prompt.ts";
 import { keyedLine, TYPED_LINE_MAX } from "./keyed-line.ts";
-import { withFinalConfirm } from "./target-guard.ts";
+import { otherChatFault, withFinalConfirm } from "./target-guard.ts";
 import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
 import { openCodeEditor } from "../../../packages/protocol/opencode-input.ts";
 
@@ -187,7 +186,7 @@ export function pendingIdentity(pane: HerdrPane): PendingIdentity {
     session: agentSessionKey(pane.agent_session),
     codexSelection,
     // Ovis's own server names the main conversation, whichever the terminal has in front
-    codexChat: agent !== "codex" ? undefined : codexSelection ? "main" : codexChatShown(pane.pane_id, pane.terminal_id),
+    codexChat: codexSelection ? "main" : codexChatOn(codexChatShown(pane.pane_id), pane.terminal_id),
     codexReport: agent === "codex" ? codexResumeHint(pane.pane_id, pane.terminal_id) ?? undefined : undefined,
     claudeSelection: pane.agent_session?.source === OVIS_CLAUDE_SOURCE ? pane.agent_session.selection : undefined,
   };
@@ -253,11 +252,6 @@ function checkOpenCodeDraft(live: string, identity?: PendingIdentity): void {
   }
 }
 
-const OTHER_CODEX_CHAT = {
-  main: "Codex's side chat is in front in the terminal. Switch to the main chat there (ctrl+/), then send.",
-  side: "Codex's side chat is not in front in the terminal anymore. Check the conversation, then send.",
-};
-
 /**
  * Any other agent's input box whose recorded shape reports typed text (packages/protocol/input-row.ts typedDraft), refused
  * with input_draft only when it shows text a person typed: the paste would join it and the Enter send both
@@ -279,9 +273,8 @@ export async function freeAgentInput(paneId: string, agent: string | null, ident
     const live = (await paneRead({ paneId, source: "detection", format: "text" })).text;
     if (codexScreens && codexOwnScreenOpen(live)) throw new HerdrError("agent_blocked", CODEX_OWN_SCREEN_MESSAGE);
     // the keys go to the chat in front, which is not the one the message was written in once ctrl+/ was pressed there
-    if (agent === "codex" && identity?.codexChat !== undefined && (codexChatInFront(live) ?? identity.codexChat) !== identity.codexChat) {
-      throw withCheck(new HerdrError("pending_target_changed", OTHER_CODEX_CHAT[identity.codexChat]), "codex-other-chat-in-front");
-    }
+    const other = identity && otherChatFault({ agent, codexChat: identity.codexChat }, live);
+    if (other) throw other;
     if (agent === "opencode") checkOpenCodeDraft(live, identity);
     if (codexScreens !== "queue" && !drawsColour(colors)) return;
     if (!showsLive(colors, live)) continue;
@@ -351,7 +344,7 @@ interface Submission {
    * found in front to say otherwise (#7039): the same terminal as an OmO is that OmO, not a Pi, while a fresh look at the
    * pane's processes finds an omo there holding the session the send was verified for (omoHoldsNow).
    */
-  verified?: Pick<PendingIdentity, "agent" | "terminalId" | "omoSession"> | undefined;
+  verified?: Pick<PendingIdentity, "agent" | "terminalId" | "omoSession" | "codexChat"> | undefined;
   clearDraft?: string | undefined;
   confirmation?: { draft: string | null; identity: PendingIdentity; box?: string | null } | undefined;
   sendAnyway?: boolean;
@@ -423,6 +416,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       afterWriteFailure, writer = ovisWriter("composer"), expectedTarget, withheld } = submission;
     let activeWriter: Writer = writer;
     const submittedClaude = "submittedClaude" in submission ? submission.submittedClaude : claudeGeneration(paneId);
+    const chatAtStart = codexChatShown(paneId);
     ({ text, payload } = submitFraming(text, payload, fromTerminal));
     const requireTarget = (pane: HerdrPane | undefined) => {
       if (expectedTarget !== undefined && (!pane || sessionBinding(pane, currentLifetime?.()) !== expectedTarget || !selectionCurrent(pane))) {
@@ -562,6 +556,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         }
         inTime();
         const identity = pane ? pendingIdentity(pane) : null;
+        // the page may have been read again since the message came, and may show Codex's other chat by now
+        if (identity && !identity.codexSelection) identity.codexChat = verified ? verified.codexChat : codexChatOn(chatAtStart, identity.terminalId);
         const agyTarget = submission.agySelection
           ?? (submission.agyBound ? (identity?.agent === "agy" ? null : undefined)
             : identity?.agent === "agy" ? await agySelection(paneId) : undefined);
