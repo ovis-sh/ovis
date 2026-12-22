@@ -626,7 +626,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   };
   const stateWords = machine.action_required === "setup" ? t("Setup needed") : asksWhatToConnect(machine) ? t("Choose what to connect to") : words;
   const wayLine = machine.kind === "relay" ? machine.route !== "direct" ? t("through the relay") : machine.direct_via === "tailscale" ? t("Tailscale, direct") : machine.direct_via === "lan" ? t("Same Wi-Fi, direct") : t("Direct connection")
-    : machine.kind === "address" ? t("by its address") : t("over SSH");
+    : machine.kind === "address" ? t("by its address") : machine.kind === "session" ? t("a herdr session of this PC") : t("over SSH");
   const stateLine = machine.kind === "hc" || machine.kind === "local" ? stateWords : `${stateWords} · ${wayLine}`;
   const manageNote = machine.kind === "hc" ? t("A machine of herdr-core. Add, rename or remove it with hc machine or in the Herdr app.") : machine.herdr_profile_id ? t("Managed by herdr. Rename, disable or remove it there.") : null;
   const manageItems = (): RowMenuItem[] => manageActions(machine, { busy, canHide }).map(({ id, disabled }): RowMenuItem => {

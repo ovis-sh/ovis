@@ -6,7 +6,7 @@ import { ACCOUNT_OWNER_ONLY, mutatingMethod, proxyReadNeedsDrive } from "../serv
 import { subscribeMachineEvents, type MachineEventDocument } from "../services/machines/machine-events.ts";
 import { postedWire, rosterWire, wireMachine, wireMachineEvent, type WireMachine } from "../../../packages/protocol/compact-agents.ts";
 import { isForwardBind, type MachineForwardRequest, type MachineForwardResponse, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PcUpdateAll, type PcUpdateStarted, type SetupAction, type SetupRequest } from "../../../packages/protocol/machines.ts";
-import { MachineManager, PcUpdateRefused } from "../services/machines/machines.ts";
+import { LOCAL_SESSION_NO_MOVE, LocalSessionError, MachineManager, PcUpdateRefused } from "../services/machines/machines.ts";
 import { MachineActionRequired } from "../services/machines/machine-setup.ts";
 import { MachineForwardError } from "../services/machines/port-forward.ts";
 import { canSendSecret, sameOrigin } from "../services/access/machine-security.ts";
@@ -267,6 +267,21 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return fail(`address_pc_${error.failure}`, message, status);
       }
     }
+    // Add a connection → a herdr session of this PC: the ones running here, and adding one (MachineManager.addLocalSession)
+    if (parts[0] === "local-sessions" && parts.length === 1) {
+      setRequestRoute("/api/machines/local-sessions");
+      // socket paths and session names are the owner's to see, as /api/bridge?discover=herdr's
+      if (!owner || readOnly) return fail("owner_only", OWNER_ONLY, 403);
+      if (request.method === "GET") return jsonResponse({ sessions: await manager.listLocalSessions() }, 200, { "cache-control": "no-store" });
+      if (request.method !== "POST") return fail("method_not_allowed", "Use GET or POST", 405);
+      const body: unknown = await request.json().catch(() => null);
+      if (!isJsonObject(body)) return fail("invalid_body", "Expected a herdr socket_path", 400);
+      try { return jsonResponse({ machine: wireMachine(await manager.addLocalSession(body.socket_path, body.name), postedWire(body)) }, 201); }
+      catch (error) {
+        if (!(error instanceof LocalSessionError)) throw error;
+        return fail(`local_session_${error.failure}`, error.message, error.failure === "invalid" ? 400 : error.failure === "refused" ? 403 : 409);
+      }
+    }
     if (parts[0] === "ssh-candidates" && parts.length === 1) {
       setRequestRoute("/api/machines/ssh-candidates");
       // adding a PC is a driving device's; a watching one is not told which hosts this PC knows either
@@ -404,6 +419,8 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
     // a move's plan names every pane's folder and conversation, and the rest move or end them: a driving device's only
     if (readOnly && movePath) return fail("read_only", "this device can only watch", 403);
     if (movePath && !owner) return fail("forbidden", MOVE_OWNER_ONLY, 403);
+    // its server is this Ovis's child, serving that session's herdr: a move there would move a session this Ovis does not own
+    if (movePath && manager.kindOf(id) === "session") return fail("move_unavailable", LOCAL_SESSION_NO_MOVE, 409);
     // that PC refuses a move route with a query (updateRequestAllowed), which would read as an Ovis too old below
     if (movePath && url.search !== "") return fail("invalid_query", "The move routes take no query", 400);
     if (movePath && request.method !== "GET" && !updateRequestAllowed(request)) return fail("forbidden", MOVE_FROM_PAGE, 403);

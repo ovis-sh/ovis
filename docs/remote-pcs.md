@@ -4,6 +4,45 @@ Use **Settings → PCs & devices → Add a connection → SSH** (or its **Tailsc
 
 The **Tailscale** tab lists the PCs of your own Tailscale login, one row a PC: ssh config hosts that reach one the same way (the same User, ssh's port) are that row, under its Tailscale machine name, the dim text saying which alias and user it opens, and Connect opens the alias named as the PC, else the first of them; a host that reaches it on another port, as another user, or with a User a Match may set is a row of its own. Each row has **Connect**, which opens the setup dialog with that address filled in, or **Added** once it is added. The **SSH** tab has one field for an SSH address, then **Add by address**, a text link to another PC's `https://` address and its code ([By its address](#by-its-address)), and, under **ssh config**, one button per PC it can find (a git forge's host, such as `github.com` or a `Host` whose `HostName` is one, is no PC and is left out): a host of the ssh config opens the setup dialog with its address filled in, and a PC saved in herdr opens its setup. Together they list the PCs saved in herdr that are not connected yet, the hosts of the connection server's own ssh config (`~/.ssh/config` and the files its `Include` lines name, a wildcard `Include`'s folders listed through their open handle on Linux with glibc, what they match opened through it too, and by path elsewhere, where a listing gives names only (a folder swapped after its check can redirect it, so a name from outside home can be listed and a file can be missed): any host those files name or set an option for, and any host after that `Include`, is listed but never claims a Tailscale PC; on Linux the folders are read synchronously, so a home on a stalled network mount can freeze the server while the list is built; hosts named only by a pattern and everything under `Match` are left out), and the other online, untagged PCs of its own Tailscale login, by their MagicDNS name. The list stops at 200 rows, and each Tailscale PC it lists keeps its row within them (the first 32 of the login, as for the other Tailscale lists): config hosts fill only the rows left. A Tailscale PC is reached over SSH like any other address, never through the relay, and a PC a config host already names (by alias or HostName) is listed once, unless every such host reaches it on another port or with a User a Match may set: then the PC keeps its own row too. The list says each config host's User and Port when the config sets them. A PC already added shows **Added**. The list is read from `GET /api/machines/ssh-candidates`, which reads both sources and connects to nothing; a watching device, an open LAN window, a Portal visitor and a device on the relay are refused (`read_only`, `owner_only`), and then see only the field; a window refused as `owner_only` that shows the tabs (an open LAN window; the relay shell and a Portal visitor show neither) is told in one line in the **Tailscale** tab where the list can be seen: on the PC itself, or from a device paired with it directly.
 
+## Other herdr sessions on this PC
+
+You can run more than one herdr session on one PC, for example `herdr --session work` beside the
+default session. One Ovis can show all of them. You do not need SSH for this.
+
+1. Start the other session with herdr, for example `herdr --session work server`.
+2. Open **Settings → PCs & devices → Add a connection → SSH**.
+3. Under **herdr sessions on this PC**, press the name of the session.
+
+The session then shows in the sidebar as a PC of its own. Rename, turn off, hide or remove it as
+any other PC.
+
+How it works:
+
+- Ovis finds the sessions as `GET /api/machines/local-sessions` does: the sockets under this
+  account's herdr folders (`~/.config/herdr/herdr.sock` and `~/.config/herdr/sessions/<name>/herdr.sock`)
+  that answer. The list does not show the session that this Ovis serves itself (`HERDR_SOCKET`).
+- Ovis starts a child server of its own for each added session. The child serves that session's
+  socket on `127.0.0.1` only, with a token of its own, and Ovis connects to it as to an SSH PC's
+  bridge. The child uses this account, this home folder and this server's environment, so files,
+  transcripts and agents work as on this PC. It always serves the session's own herdr, also when
+  this Ovis serves herdr-core.
+- Before each connection, Ovis checks the socket with the same rules as for a chosen session on a
+  remote PC: it must be a socket of this account, under this account's herdr folders, reached
+  through no link, and it must answer. Ovis refuses another socket.
+- When the session stops, the PC shows **Reconnecting…** and Ovis stops its child server. Ovis
+  tries again with the usual back-off (1 to 60 seconds). It does not start the session. When the
+  session runs again, the PC connects again. **Check again** tries at once.
+- There is nothing to install or update: the child is this Ovis. Update, setup and a move to
+  herdr-core are refused for such a PC. Update this Ovis instead.
+- Ovis saves these PCs in `<stateDir>/local-sessions.json`, apart from `machines.json`, so an older
+  release that does not know them still starts. Each child keeps its state in
+  `<stateDir>/local-sessions/<id>/`.
+
+`POST /api/machines/local-sessions` with `{ "socket_path": "…" }` adds a session. It answers
+`local_session_invalid` (400), `local_session_served` (409, the session this Ovis serves),
+`local_session_added` (409), `local_session_gone` (409, not running) or `local_session_refused`
+(403, a socket this account cannot use safely). Both routes are for the owner only.
+
 **Machines already saved in herdr appear automatically.** The connection server reads its account's
 `herdr machine list --json` at startup and every five seconds after the previous read finishes. Failed reads back off up to five minutes and
 log only a changed failure; a successful read resets the delay. It
@@ -217,7 +256,8 @@ and herdr's default session only.
   herdr-core), then asked to install the release its card showed. The install ends once that update has
   installed, or fails with its words. Without a launcher nothing is stopped (`no_launcher`). A release before 0.4.13 cannot be updated from here this way.
   When the launcher stopped it but failed to start it again, Update asks the launcher once more.
-- The installer sets Ovis up for herdr's default session only: a PC added with a named session is
+- The installer sets Ovis up for herdr's default session only (for another session on the same PC, see
+  [Other herdr sessions on this PC](#other-herdr-sessions-on-this-pc)): a PC added with a named session is
   offered no install (`updatable: false`, with why).
 - `POST /api/machines/:id/update` runs that install as any update; `POST /api/machines/install`
   with `{ "machine_id": … }` does the same, and with an SSH address (`destination`, `port`,
@@ -288,6 +328,7 @@ The current server keeps one status-only WebSocket per remote PC without attachi
 | `GET /api/pc-links` | This PC's map facts: `{ v: 1, checked_at, links, browsers, devices }`. SSH and address links contain display fields, never endpoints, error text or snapshots. `browsers` lists devices paired here, not account-joined rows. `devices` names live account devices by `account_device_key`, a SHA-256 hex fingerprint of the public key string, not the key. Connection details have the same visibility as in `/api/devices`. Read from this PC's own window or a paired or account device. An older PC answers 404, with no roster fallback. |
 | `GET /api/machines?verify_source_boot=:id` | The roster plus `verified_source_boot: { machine_id, boot_id }`, the boot id of the server behind that PC asked for during this request (a remote one by the manager's authenticated `GET /api/health` over its connection, never a cached answer). 400 for an empty or repeated query, 404 for an unknown PC, 503 `source_unverified` when no fresh proof came, and 503 with `Retry-After: 1` when that PC's last health call started under a second ago: the browser asks again at its next poll, reconnect or roster from another server lifetime. The manager runs at most one such call per PC and starts them at least 1000 ms apart; that bound, not the browser's coalescing or the 15 s deadline, is what limits the load on a remote PC. It adds no access beyond the authenticated reads the proxy already makes |
 | `GET /api/machines/events` | SSE roster and machine-scoped status events |
+| `GET/POST /api/machines/local-sessions` | List or add another herdr session of this PC ([Other herdr sessions on this PC](#other-herdr-sessions-on-this-pc)) |
 | `POST /api/machines/setup` | Create an interactive setup job |
 | `GET/POST/DELETE /api/machines/setup/:id` | Inspect, answer/approve, cancel |
 | `POST/DELETE /api/machines/:id/update` | Start or stop waiting for the PC's update ([Updating PCs from here](#updating-pcs-from-here)) |

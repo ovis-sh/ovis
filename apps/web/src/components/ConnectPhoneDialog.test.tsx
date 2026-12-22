@@ -84,6 +84,9 @@ describe("Connect a phone on a phone", () => {
   let assigned: string[];
   const relayCodes = new Map<string, string>();
   let extraCandidates: object[];
+  let localSessions: object[];
+  let localSessionAsked: unknown[];
+  let localSessionRefusal: string | null;
   let candidatesRefused: string | null;
   /** the bodies of POST /api/machines/address, and whether the next one is refused as a wrong code */
   /** what GET /api/portal answers; null: a PC with no Portal (404) */
@@ -126,6 +129,9 @@ describe("Connect a phone on a phone", () => {
     assigned = [];
     relayCodes.clear();
     extraCandidates = [];
+    localSessions = [];
+    localSessionAsked = [];
+    localSessionRefusal = null;
     candidatesRefused = null;
     addressAsked = [];
     portalNow = null;
@@ -175,6 +181,12 @@ describe("Connect a phone on a phone", () => {
         { name: "winvm", destination: "winvm.tail.ts.net", detail: "winvm.tail.ts.net", source: "tailscale", tailnet: "winvm.tail.ts.net" },
         ...extraCandidates,
       ] });
+      if (path === "/api/machines/local-sessions" && init?.method === "POST") {
+        localSessionAsked.push(JSON.parse(init.body as string));
+        if (localSessionRefusal !== null) return Response.json({ error: { code: "local_session_gone", message: localSessionRefusal } }, { status: 409 });
+        return Response.json({ machine: { id: "second-pc", name: "mini · second", kind: "session", local_session: { socket_path: "/h/.config/herdr/sessions/second/herdr.sock", session: "second", label: "second" }, enabled: true, state: "connecting", error: null, snapshot: null } }, { status: 201 });
+      }
+      if (path === "/api/machines/local-sessions") return Response.json({ sessions: localSessions });
       if (path === "/api/machines/address") {
         addressAsked.push(JSON.parse(String(init?.body)));
         if (addressGate) await addressGate;
@@ -1093,6 +1105,41 @@ describe("Connect a phone on a phone", () => {
     await act(async () => { button("build-box").click(); });
     expect(connected).toEqual(["build-box"]);
     expect(all("a")).toEqual([]);
+  });
+
+  it("offers the other herdr sessions of this PC one press each, adds one with no SSH and opens it, and says an added one is added", async () => {
+    localSessions = [
+      { socket_path: "/h/.config/herdr/sessions/second/herdr.sock", session: "second", label: "second" },
+      { socket_path: "/h/.config/herdr/sessions/ngo/herdr.sock", session: "ngo", label: "ngo", added: "ngo-pc" },
+    ];
+    const added: (AddPcPreset | undefined)[] = [];
+    const connected: string[] = [];
+    await mount(<Ssh machines={[]} onAddPc={(preset) => { added.push(preset); }} onConnectMachine={(machine) => { connected.push(machine.id); }} />);
+    await until(() => all('[data-testid="local-sessions"]').length === 1, "the herdr sessions of this PC");
+    expect(text(one('[data-testid="local-sessions"]'))).toContain("herdr sessions on this PC");
+    expect(text(one('[data-testid="local-sessions"]'))).toContain("ngo · Added");
+    await act(async () => { button("second").click(); });
+    await until(() => connected.length === 1, "the added session to open");
+    expect(localSessionAsked).toEqual([{ socket_path: "/h/.config/herdr/sessions/second/herdr.sock", actions: MACHINE_ACTIONS }]);
+    expect(connected).toEqual(["second-pc"]);
+    expect(added).toEqual([]);
+  });
+
+  it("words a herdr session the server would not add with its own words, and shows no section when none runs", async () => {
+    localSessions = [{ socket_path: "/h/.config/herdr/sessions/second/herdr.sock", session: "second", label: "second" }];
+    localSessionRefusal = "That herdr session is not running. Start it with herdr, then add it.";
+    const connected: string[] = [];
+    await mount(<Ssh machines={[]} onAddPc={() => undefined} onConnectMachine={(machine) => { connected.push(machine.id); }} />);
+    await until(() => all('[data-testid="local-sessions"]').length === 1, "the herdr sessions of this PC");
+    await act(async () => { button("second").click(); });
+    await until(() => all('[data-testid="local-sessions"] [role="alert"]').length === 1, "the refusal");
+    expect(text(one('[data-testid="local-sessions"] [role="alert"]'))).toBe("That herdr session is not running. Start it with herdr, then add it.");
+    expect(connected).toEqual([]);
+    await page.render(null);
+    localSessions = [];
+    await mount(<Ssh machines={[]} onAddPc={() => undefined} onConnectMachine={() => undefined} />);
+    await until(() => requests.filter((path) => path === "/api/machines/local-sessions").length >= 2, "the second read");
+    expect(all('[data-testid="local-sessions"]')).toHaveLength(0);
   });
 
   it("in SSH, says an added host is added and offers an open config host", async () => {

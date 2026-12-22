@@ -126,6 +126,7 @@ export const ROUTES = {
   "machines/install/:job_id": { pc: null, local: false, watcher: "passes" },
   "machines/legacy-relay": { pc: null, local: false, watcher: "passes" },
   "machines/legacy-relay/:id": { pc: null, local: false, watcher: "passes" },
+  "machines/local-sessions": { pc: null, local: false, watcher: "passes" },
   "machines/runtime/move-all": { pc: null, local: false, watcher: "passes" },
   "machines/settings": { pc: null, local: false, watcher: "passes" },
   "machines/setup": { pc: null, local: false, watcher: "passes" },

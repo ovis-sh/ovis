@@ -45,6 +45,7 @@ export const MACHINES_KO: Record<string, string> = {
   "{name} has a bridge connection conflict{others}.": "{name}의 브리지 연결이 충돌합니다{others}.",
   "over SSH": "SSH 경유",
   "by its address": "주소로 연결",
+  "a herdr session of this PC": "이 PC의 herdr 세션",
   "through the relay": "릴레이 경유",
   "{state} · updated every {seconds} s": "{state} · {seconds}초마다 갱신",
   "No saved sessions": "저장된 세션이 없습니다",

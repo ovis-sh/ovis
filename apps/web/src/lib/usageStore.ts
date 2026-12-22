@@ -18,7 +18,7 @@ export interface UsageMachine {
   readonly id: string;
   readonly name: string;
   readonly state: string;
-  readonly kind?: "local" | "ssh" | "relay" | "hc" | "address" | undefined;
+  readonly kind?: "local" | "ssh" | "relay" | "hc" | "address" | "session" | undefined;
   readonly server_id?: string | undefined;
   readonly relay?: { readonly server_id: string } | undefined;
   readonly bridge_fallback?: true | undefined;

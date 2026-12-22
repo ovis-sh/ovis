@@ -36,7 +36,10 @@ export interface Machine {
   name: string;
   /** hc: another machine of this PC's herdr-core (`hc machine add`), reached through that core */
   /** address: another PC's own Ovis added by its https address, paired as a device that drives it */
-  kind: "local" | "ssh" | "relay" | "hc" | "address";
+  /** session: another herdr session on this PC (`herdr --session <name>`), served by a child server of this one, no SSH */
+  kind: "local" | "ssh" | "relay" | "hc" | "address" | "session";
+  /** a `session` PC's herdr socket on this PC, and its session name (absent for herdr's default session) */
+  local_session?: FoundHerdrSession;
   /** Last observation from the core's machine list, for PCs reached through hc. */
   logout_warning?: LogoutWarning;
   target?: SshTarget | undefined;

@@ -45,6 +45,7 @@ export const MACHINES_ZH: Record<string, string> = {
   "{name} has a bridge connection conflict{others}.": "{name} 的桥接连接发生冲突{others}。",
   "over SSH": "通过 SSH",
   "by its address": "通过地址",
+  "a herdr session of this PC": "此 PC 的 herdr 会话",
   "through the relay": "通过中继",
   "{state} · updated every {seconds} s": "{state} · 每 {seconds} 秒更新",
   "No saved sessions": "没有已保存的会话",

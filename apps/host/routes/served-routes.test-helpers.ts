@@ -89,6 +89,7 @@ export const SERVED: Readonly<Record<RoutePath, string>> = {
   "machines/install/:job_id": "GET DELETE",
   "machines/legacy-relay": "GET DELETE",
   "machines/legacy-relay/:id": "DELETE",
+  "machines/local-sessions": "GET POST",
   "machines/runtime/move-all": "POST",
   "machines/settings": "GET PATCH",
   "machines/setup": "POST",

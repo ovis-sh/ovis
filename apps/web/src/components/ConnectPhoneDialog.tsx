@@ -22,6 +22,7 @@ import { inRelayShell, type RelayState } from "../lib/useRelay.ts";
 import type { PairedDevice } from "../../../../packages/protocol/access.ts";
 import type { PortalStatus, RemoteAccess } from "../../../../packages/protocol/protocol.ts";
 import { CommandToCopy } from "./CommandToCopy.tsx";
+import { LocalSessionPicks } from "./LocalSessionPicks.tsx";
 import { RelayTab, type RelayAccount } from "./ConnectPhoneRelayTab.tsx";
 import { PhonePanel } from "./PhonePanel.tsx";
 import { atDots } from "./RelayAddPc.tsx";
@@ -439,7 +440,8 @@ function TypedPcForm({ onAddPc, onConnectMachine }: { onAddPc: (preset?: AddPcPr
 /**
  * SSH: its one field (TypedPcForm) takes an SSH alias, user@host or a tailnet name, or another PC's Ovis by its https
  * address and the code that PC shows. Under it the hosts of this PC's ssh config and the PCs saved in herdr, one press
- * each. A list that could not be read is the Tailscale tab's to say and to read again: the field needs none.
+ * each, and the other herdr sessions of this PC (LocalSessionPicks), which need no SSH. A list that could not be read
+ * is the Tailscale tab's to say and to read again: the field needs none.
  */
 export function SshTab({ found: { found, stateOf }, machines, onAddPc, onConnectMachine }: { found: FoundPcs; machines: readonly Machine[]; onAddPc: (preset?: AddPcPreset) => void; onConnectMachine: (machine: Machine) => void }) {
   const t = useT();
@@ -460,6 +462,7 @@ export function SshTab({ found: { found, stateOf }, machines, onAddPc, onConnect
           </div>
         </section>
       )}
+      <LocalSessionPicks onConnectMachine={onConnectMachine} />
       {found === null && <p className="settings-hint" role="status">{t("Looking for PCs…")}</p>}
     </>
   );

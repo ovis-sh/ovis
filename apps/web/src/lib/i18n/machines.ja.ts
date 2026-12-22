@@ -45,6 +45,7 @@ export const MACHINES_JA: Record<string, string> = {
   "{name} has a bridge connection conflict{others}.": "{name} のブリッジ接続が競合しています{others}。",
   "over SSH": "SSH 経由",
   "by its address": "アドレス経由",
+  "a herdr session of this PC": "この PC の herdr セッション",
   "through the relay": "リレー経由",
   "{state} · updated every {seconds} s": "{state} · {seconds}秒ごとに更新",
   "No saved sessions": "保存されたセッションはありません",

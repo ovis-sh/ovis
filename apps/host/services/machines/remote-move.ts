@@ -2,6 +2,7 @@ import type { Machine, MoveAllResponse, PcMoveOffer, PcMoveStatus } from "../../
 import type { MoveUnavailable } from "../../../../packages/protocol/runtime-move.ts";
 import { isJsonObject } from "../../platform/http.ts";
 import type { MachineManager } from "./machines.ts";
+import { LOCAL_SESSION_NO_MOVE } from "./machines-parts.ts";
 import { discard, parseJson, readCapped, REMOTE_LIMITS } from "../../platform/remote-json.ts";
 
 export const PC_UPDATE_REQUIRED = "Update Ovis on that PC first, then move it.";
@@ -68,6 +69,7 @@ async function startMove(manager: MachineManager, id: string, revision: string):
   if (!machine) return { outcome: "refused", code: "machine_not_found", message: "This PC is not in the list." };
   if (machine.kind === "local") return { outcome: "refused", code: "move_unavailable", message: "Move this PC from Settings > About." };
   if (machine.kind === "hc") return { outcome: "refused", code: "move_unavailable", message: "This PC is a machine of herdr-core: it has no herdr session to move." };
+  if (machine.kind === "session") return { outcome: "refused", code: "move_unavailable", message: LOCAL_SESSION_NO_MOVE };
   const endpoint = manager.endpoint(id);
   if (!endpoint) return { outcome: "refused", code: "machine_offline", message: "This PC is disconnected." };
   let response: Response;

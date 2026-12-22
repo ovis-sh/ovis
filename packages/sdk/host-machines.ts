@@ -1,5 +1,5 @@
 import { readMachineRoster, rosterPath } from "./roster.ts";
-import { MACHINE_ACTIONS, type BridgeHealth, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type SetupAction, type SetupJob, type SetupRequest } from "../protocol/machines.ts";
+import { MACHINE_ACTIONS, type BridgeHealth, type FoundHerdrSession, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type SetupAction, type SetupJob, type SetupRequest } from "../protocol/machines.ts";
 import type { HostHttp } from "./host-http.ts";
 
 export interface SshCandidate {
@@ -66,6 +66,10 @@ export function createMachinesRequests(http: HostHttp) {
   const findSshCandidates = () => machineRequest<{ pcs: SshCandidate[] }>("/ssh-candidates");
   /** POST /api/machines/address: pairs with another PC's Ovis at that https address by the six-digit code it shows, and adds it. */
   const addAddressPc = (address: string, code: string) => machineRequest<{ machine: Machine }>("/address", "POST", { address, code, actions: MACHINE_ACTIONS });
+  /** GET /api/machines/local-sessions: the other herdr sessions running on this PC, each with the PC that serves it if added. */
+  const findLocalSessions = () => machineRequest<{ sessions: (FoundHerdrSession & { added?: string })[] }>("/local-sessions");
+  /** POST /api/machines/local-sessions: adds a herdr session of this PC as a PC of its own, with no SSH. */
+  const addLocalSession = (socketPath: string) => machineRequest<{ machine: Machine }>("/local-sessions", "POST", { socket_path: socketPath, actions: MACHINE_ACTIONS });
   const startMachineSetup = (request: SetupRequest) => machineRequest<SetupJob>("/setup", "POST", request);
   const fetchMachineSetup = (id: string) => machineRequest<SetupJob>(`/setup/${encodeURIComponent(id)}`);
   const answerMachineSetup = (id: string, action: SetupAction) => machineRequest<SetupJob>(`/setup/${encodeURIComponent(id)}`, "POST", action);
@@ -75,7 +79,7 @@ export function createMachinesRequests(http: HostHttp) {
 
   return {
     fetchBridgeHealth, fetchMachines, verifySourceBoot, machineRequest, askMachineRetry,
-    findSshCandidates, addAddressPc, startMachineSetup, fetchMachineSetup,
+    findSshCandidates, addAddressPc, findLocalSessions, addLocalSession, startMachineSetup, fetchMachineSetup,
     answerMachineSetup, startPcInstall, fetchPcInstall,
   };
 }

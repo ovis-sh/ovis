@@ -407,6 +407,10 @@ machines/legacy-relay/:id  DELETE
   wrong  405 method_not_allowed "Use GET or DELETE"
   beside 1 52 58 5 2 2 1 1 1 58 58 2 59 58 58
 
+machines/local-sessions  GET POST
+  wrong  405 method_not_allowed "Use GET or POST"
+  beside 1 52 52 5 2 2 1 1 1 52 52 2 4 5 52
+
 machines/runtime/move-all  POST
   wrong  405 method_not_allowed "Use POST"
   beside 1 52 52 52 2 2 1 1 1 52 52 2 29 30 52

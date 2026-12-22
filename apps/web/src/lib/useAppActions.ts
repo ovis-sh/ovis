@@ -324,7 +324,8 @@ export function useAppActions({
       },
       connectPc: (machine, update = false) => {
         setSettingsOpen(false);
-        if (pairedPc(machine) && !update) {
+        // a paired PC or a herdr session of this PC has nothing to set up: open it
+        if ((pairedPc(machine) || machine.kind === "session") && !update) {
           const at = picks.current;
           void load().finally(() => { if (picks.current === at) selectTarget(machine.id, null); });
           return;

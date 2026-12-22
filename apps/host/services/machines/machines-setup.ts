@@ -12,7 +12,7 @@ import { appRelease, samePc, type InstallConnect } from "./pc-install.ts";
 import { BRIDGE_ANSWER_MS, bridgeUnreachable, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, setupStepWords } from "./machine-setup.ts";
 import type { MachineManager } from "./machines.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
-import { actionStep, ADDRESS_PC_UPDATES, HC_MACHINE_MANAGED, JOBS_FULL, type JobState, pastThisApp, PcUpdateRefused, PREVIEW_INSTALLS_NOTHING, PREVIEW_NO_ACCOUNT_ADD, type Runtime, sameRelease, SETUP_JOBS_AT_ONCE, type SetupRun, SSH_REFUSED, TERMINAL, UNREAD_RELEASE, verificationFailure, waitsOnApproval } from "./machines-parts.ts";
+import { actionStep, ADDRESS_PC_UPDATES, HC_MACHINE_MANAGED, JOBS_FULL, LOCAL_SESSION_NO_UPDATE, type JobState, pastThisApp, PcUpdateRefused, PREVIEW_INSTALLS_NOTHING, PREVIEW_NO_ACCOUNT_ADD, type Runtime, sameRelease, SETUP_JOBS_AT_ONCE, type SetupRun, SSH_REFUSED, TERMINAL, UNREAD_RELEASE, verificationFailure, waitsOnApproval } from "./machines-parts.ts";
 
 /** How a setup was asked for (MachineManager.setup): by the server for an update, or as an install's own connect. */
 export interface SetupOptions { auto?: boolean; expectedRevision?: string; keysOnly?: boolean; fromInstall?: boolean }
@@ -153,6 +153,7 @@ export class MachineSetups {
     if (accountAdd && this.manager.previewProfile) throw new Error(PREVIEW_NO_ACCOUNT_ADD);
     if (existing?.machine.kind === "address") throw new Error(ADDRESS_PC_UPDATES);
     if (existing?.machine.kind === "hc") throw new Error(HC_MACHINE_MANAGED);
+    if (existing?.machine.kind === "session") throw new Error(LOCAL_SESSION_NO_UPDATE);
     if (existing && [...this.manager.jobs.values()].some((j) => j.public.machine_id === existing.machine.id && !["connected", "failed", "cancelled"].includes(j.public.phase))) throw new Error("A connection job for this PC is already running");
     if ([...this.manager.jobs.values()].some((job) => (!TERMINAL.has(job.public.phase) || job.closing) && samePc(job.public.target, target))) throw new Error("This app is already connecting to this PC; wait for that to finish, or cancel it.");
     const id = randomUUID();

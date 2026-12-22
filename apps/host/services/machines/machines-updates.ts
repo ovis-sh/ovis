@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { MachineSettings, PcUpdateAll, PcUpdateOffer, SetupJob } from "../../../../packages/protocol/machines.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { CHANGED_OFFER, MachineActionRequired } from "./machine-setup.ts";
-import { ADDRESS_PC_UPDATES, DEFAULT_SESSION_ONLY, HC_MACHINE_MANAGED, INSTALL_FROM_CARD, type JobState, NOT_BRIDGE_APPROVED, NOT_CONNECT_APPROVED, OWN_UPDATES_AT_ONCE, pastThisApp, PcUpdateRefused, type Runtime, TERMINAL } from "./machines-parts.ts";
+import { ADDRESS_PC_UPDATES, DEFAULT_SESSION_ONLY, HC_MACHINE_MANAGED, INSTALL_FROM_CARD, LOCAL_SESSION_NO_UPDATE, type JobState, NOT_BRIDGE_APPROVED, NOT_CONNECT_APPROVED, OWN_UPDATES_AT_ONCE, pastThisApp, PcUpdateRefused, type Runtime, TERMINAL } from "./machines-parts.ts";
 import type { MachineManager } from "./machines.ts";
 import { appRelease, INSTALLER } from "./pc-install.ts";
 import { followOwnUpdate, offerFromStatus, OwnUpdateCancelled, readOwnStatus } from "./pc-update.ts";
@@ -34,7 +34,8 @@ export class MachineUpdates {
   updateOffer(runtime: Runtime): PcUpdateOffer | null {
     const machine = runtime.machine;
     // a disabled PC is not this app's to touch: updating it would connect it again (setup enables what it connects)
-    if (machine.kind === "hc" || !machine.enabled) return null;
+    // a herdr session of this PC runs this Ovis: it has no Ovis of its own to update
+    if (machine.kind === "hc" || machine.kind === "session" || !machine.enabled) return null;
     if (machine.state === "connected") {
       if (!runtime.ownOffer) return null;
       const offer = { ...runtime.ownOffer, revision: runtime.offerRevision ?? null };
@@ -113,6 +114,7 @@ export class MachineUpdates {
     if (!runtime) throw new Error("PC not found");
     if (runtime.machine.kind === "address") throw new Error(ADDRESS_PC_UPDATES);
     if (runtime.machine.kind === "hc") throw new Error(HC_MACHINE_MANAGED);
+    if (runtime.machine.kind === "session") throw new Error(LOCAL_SESSION_NO_UPDATE);
     // its own Ovis updating itself: a bridge update would disconnect it and take over its progress
     if (runtime.ownJob) throw new PcUpdateRefused("This PC is already updating.");
     if (!this.manager.mayConnect(runtime)) throw new MachineActionRequired("Connect this machine first", "connect");

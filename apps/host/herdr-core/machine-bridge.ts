@@ -96,6 +96,35 @@ export async function startMachineBridge(machine: Pick<HcMachine, "id" | "name">
     OVIS_HC_BIN: hcBin(),
     OVIS_HC_ENV: JSON.stringify(pick(CORE_ENV)),
   };
+  return startChildServer(machine.name, env, signal);
+}
+
+/**
+ * What a session's server leaves out of this server's environment: what makes this server the one it is (its port,
+ * token, boot id, state folder, profile and runtime, a herdr-core machine's or session's names) and its own herdr's
+ * address. The boot id stays out so each child start has an order epoch of its own: a child that started again under
+ * the parent's epoch would count read_seq from zero, and its snapshots would lose to the cached one.
+ */
+export const NOT_SESSION_ENV = /^(?:PORT|HOST|HERDR_SOCKET|HERDR_SOCKET_PATH|HC_SESSION|HC_SOCKET|OVIS_(?:TOKEN|BOOT_ID|STATE_DIR|RUNTIME|FIRST_RUNTIME|PROFILE|PREVIEW|PREVIEW_PROFILE|REMOTE|MANAGED|HC_.*))$/;
+
+/**
+ * Another herdr session on this PC (`herdr --session <name>`): this server's own code, in a process of its own, serving
+ * the herdr API of that session's socket on loopback, as an SSH PC's bridge serves its own (apps/host/remote-entry.ts).
+ * It is this PC and this account, so it keeps this server's environment and home: the agents' files here are that
+ * session's too. It always serves that session's own herdr (OVIS_RUNTIME=herdr), whatever runtime this server serves.
+ * Its state lives under `stateDir`; it ends with this server (it holds the stdin this one keeps open).
+ */
+export async function startSessionBridge(pc: { id: string; name: string; socket: string }, stateDir: string, signal?: AbortSignal): Promise<MachineBridge> {
+  // made under this server's own checked folder one level at a time, as a herdr-core machine's (above)
+  const dir = stateSubfolder(stateSubfolder(stateDir, "local-sessions"), pc.id);
+  checkStateFolder(dir);
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) if (value !== undefined && !NOT_SESSION_ENV.test(name)) env[name] = value;
+  return startChildServer(pc.name, { ...env, HERDR_SOCKET: pc.socket, OVIS_RUNTIME: "herdr", OVIS_LOCAL_SESSION_STATE: dir }, signal);
+}
+
+/** Starts machine-entry.ts with `env`, and waits for the port and token it answers on. `label` names it in errors. */
+async function startChildServer(label: string, env: Record<string, string>, signal?: AbortSignal): Promise<MachineBridge> {
   const ready = Promise.withResolvers<{ port: number; token: string }>();
   const child = Bun.spawn(entryCommand("machine"), {
     cwd: ROOT, env, windowsHide: true, stdin: "pipe", stdout: "inherit", stderr: "inherit",
@@ -114,11 +143,11 @@ export async function startMachineBridge(machine: Pick<HcMachine, "id" | "name">
   };
   void child.exited.then((code) => {
     clearTimeout(stopTimer);
-    ready.reject(new Error(`The server for ${machine.name} stopped before it answered (exit ${code})`));
+    ready.reject(new Error(`The server for ${label} stopped before it answered (exit ${code})`));
   });
-  const timer = setTimeout(() => ready.reject(new Error(`The server for ${machine.name} did not start within ${READY_MS / 1000}s`)), READY_MS);
+  const timer = setTimeout(() => ready.reject(new Error(`The server for ${label} did not start within ${READY_MS / 1000}s`)), READY_MS);
   // this server is stopping: a child that has not answered yet is not waited for until READY_MS
-  const abort = () => ready.reject(new Error(`The server for ${machine.name} was stopped before it answered`));
+  const abort = () => ready.reject(new Error(`The server for ${label} was stopped before it answered`));
   if (signal?.aborted) abort();
   else signal?.addEventListener("abort", abort, { once: true });
   try {

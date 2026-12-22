@@ -40,7 +40,7 @@ export const {
 
 export const {
   fetchBridgeHealth, fetchMachines, verifySourceBoot, machineRequest, askMachineRetry,
-  findSshCandidates, addAddressPc, startMachineSetup, fetchMachineSetup,
+  findSshCandidates, addAddressPc, findLocalSessions, addLocalSession, startMachineSetup, fetchMachineSetup,
   answerMachineSetup, startPcInstall, fetchPcInstall,
 } = host.machines;
 

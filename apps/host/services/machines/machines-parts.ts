@@ -2,7 +2,7 @@
  * MachineManager's types, constants and small helpers (machines.ts): the runtime and job state shapes, the error classes,
  * the release checks, the messages the manager shows, and the relay-PC helpers it calls.
  */
-import type { AccountAddTarget, Machine, MachineSettings, PcUpdateOffer, SetupJob, SetupStepCode, SshTarget } from "../../../../packages/protocol/machines.ts";
+import type { AccountAddTarget, FoundHerdrSession, Machine, MachineSettings, PcUpdateOffer, SetupJob, SetupStepCode, SshTarget } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { alertStatus } from "../../../../packages/protocol/notify-policy.ts";
 import type { FinishEpochLedger } from "../../panes/finish-epoch-ledger.ts";
@@ -20,15 +20,18 @@ import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.t
 import type { MachineBridge } from "../../herdr-core/machine-bridge.ts";
 import type { AccountAddChannel } from "./account-add-channel.ts";
 import { addressOrigin, type AddressPcForward } from "./address-pc.ts";
+import { validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 
 export type StoredMachine = { id: string; name: string; enabled: boolean; snapshot?: SessionSnapshot | null }
-  & ({ kind?: "ssh"; target: SshTarget; server_id?: string; bridge_fallback?: true } | { kind: "address"; address: string });
+  & ({ kind?: "ssh"; target: SshTarget; server_id?: string; bridge_fallback?: true } | { kind: "address"; address: string } | { kind: "session"; local_session: FoundHerdrSession });
 export interface Runtime {
   machine: Machine;
   ssh?: SshConnection | undefined;
   webForwards?: WebForwards | undefined;
   forward?: AddressPcForward | undefined;
   hc?: { id: string; name: string; bridge?: MachineBridge | undefined };
+  /** a `session` PC's own server (startSessionBridge), while it runs */
+  session?: MachineBridge | undefined;
   endpoint?: { url: string; token: string } | undefined;
   observer?: WebSocket | undefined;
   retry?: ReturnType<typeof setTimeout> | undefined;
@@ -146,6 +149,29 @@ export const ADDRESS_PC_UPDATES = "A PC added by its address runs its own Ovis, 
 export function savedOrigin(value: unknown): value is string {
   try { return addressOrigin(value) === value; } catch { return false; }
 }
+/** A `session` PC's herdr session as saved, or null: its socket, its label, and its name when not herdr's default. */
+export function savedSession(value: unknown): FoundHerdrSession | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { socket_path: socket, label, session } = value as Record<string, unknown>;
+  if (!validHerdrSocket(socket) || typeof label !== "string" || label.length > 256) return null;
+  if (session !== undefined && (typeof session !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(session))) return null;
+  return { socket_path: socket, label, ...(session === undefined ? {} : { session }) };
+}
+/** Why POST /api/machines/local-sessions added no PC, answered as `local_session_<failure>`. */
+export class LocalSessionError extends Error {
+  constructor(readonly failure: "invalid" | "served" | "added" | "gone" | "refused", message: string) { super(message); }
+}
+/** How the manager reaches the herdr sessions of this PC; MachineManager's `sessions` option replaces them in a test. */
+export interface LocalSessions {
+  /** a session PC's own server (startSessionBridge) */
+  start(pc: { id: string; name: string; socket: string }, signal: AbortSignal): Promise<MachineBridge>;
+  /** chosenHerdrSocketStatus: this account's socket under its herdr folders, and answering */
+  status(socket: string): Promise<"usable" | "gone" | "refused">;
+  /** discoverHerdrSessions: the sessions running on this PC */
+  find(): Promise<FoundHerdrSession[]>;
+  /** the socket of the herdr this server serves itself */
+  served(): string;
+}
 export const JOBS_FULL = "Finish or cancel the current connection jobs first";
 export const SETUP_JOBS_AT_ONCE = 4;
 export const DEFAULT_SESSION_ONLY = "Installing from here sets Ovis up for herdr's default session only, and this PC is added with a named session. Install it on that PC, or add it without a session.";
@@ -186,6 +212,8 @@ export const MOVE_OFFER_MS = { idle: 60_000, active: 5000 };
 /** how often pages have a PC asked about its older bridges (MachineManager.rosterShown); a PC that connects is asked at once */
 export const LEFTOVER_ASK_MS = 60_000;
 export const HC_MACHINE_MANAGED = "This PC is a machine of herdr-core: add, rename or remove it with `hc machine` or in the Herdr app.";
+export const LOCAL_SESSION_NO_UPDATE = "This PC is a herdr session of this PC: it runs this Ovis, so it has nothing to set up or update. Update this Ovis instead.";
+export const LOCAL_SESSION_NO_MOVE = "This PC is a herdr session of this PC: Ovis does not move it to herdr-core from here.";
 export const SOURCE_CHECK_INTERVAL_MS = 1000;
 export const DEMANDED_RETRY_INTERVAL_MS = 5000;
 export interface SourceCheck { token: number; promise: Promise<string | null>; abort: AbortController }

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
-import { LOCAL_MACHINE, pcServerId, type AccountAddTarget, type HerdrIdentity, type RemoteOvis, type Machine, type SetupStepCode, type MachineEvent, type MachineSettings, type PcInstallJob, type PcInstallRequest, type PcUpdateAll, type PcUpdateOffer, type SetupAction, type SetupJob, type SetupProgress, type SetupRequest, type SshTarget } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, pcServerId, type AccountAddTarget, type FoundHerdrSession, type HerdrIdentity, type RemoteOvis, type Machine, type SetupStepCode, type MachineEvent, type MachineSettings, type PcInstallJob, type PcInstallRequest, type PcUpdateAll, type PcUpdateOffer, type SetupAction, type SetupJob, type SetupProgress, type SetupRequest, type SshTarget } from "../../../../packages/protocol/machines.ts";
 import type { ServerMessage, SessionSnapshot, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { questionMarks } from "../notify/question-book.ts";
@@ -42,14 +42,17 @@ import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
 import { MachineUpdates } from "./machines-updates.ts";
 import { accountTake as takeAccountOverSsh, inspectForAccount as inspectAccountOverSsh } from "./account-add-channel.ts";
-import type { HcMachine, MachineBridge } from "../../herdr-core/machine-bridge.ts";
+import { type HcMachine, type MachineBridge, startSessionBridge } from "../../herdr-core/machine-bridge.ts";
+import { chosenHerdrSocketStatus, discoverHerdrSessions, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
+import { herdrSocketPath } from "../../herdr/channel.ts";
+import { sameSocket } from "../../../../packages/hc/test-session.ts";
 import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc, removeAddressPcToken, saveAddressPcToken } from "./address-pc.ts";
 import { predatesFinish, snapshotAfterStatus } from "../../../../packages/protocol/pane-status.ts";
 import { RemoteFailures } from "./remote-failures.ts";
 import { deleteLegacyRelayPc, readLegacyRelayPcs, readLegacyRelayPcsSnapshot, type LegacyRelayPc, type LegacyRelayPcsSnapshot } from "./legacy-relay-pcs.ts";
-import { DEFAULT_SETTINGS, DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, type JobState, LEFTOVER_ASK_MS, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, type Runtime, savedOrigin, SETUP_JOBS_AT_ONCE, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine, TERMINAL, waitsOnApproval } from "./machines-parts.ts";
+import { DEFAULT_SETTINGS, DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, type JobState, LocalSessionError, type LocalSessions, savedSession, LEFTOVER_ASK_MS, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, type Runtime, savedOrigin, SETUP_JOBS_AT_ONCE, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine, TERMINAL, waitsOnApproval } from "./machines-parts.ts";
 
-export { AccountAddError, accountAddTarget, actionStep, DEMANDED_RETRY_INTERVAL_MS, type JobState, olderOrderRead, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, PcUpdateRefused, type Runtime, SOURCE_CHECK_INTERVAL_MS, type SourceProof } from "./machines-parts.ts";
+export { AccountAddError, accountAddTarget, actionStep, DEMANDED_RETRY_INTERVAL_MS, type JobState, LOCAL_SESSION_NO_MOVE, LocalSessionError, olderOrderRead, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, PcUpdateRefused, type Runtime, SOURCE_CHECK_INTERVAL_MS, type SourceProof } from "./machines-parts.ts";
 export { AgentNews, bridgeAgentNews } from "./agent-news.ts";
 
 const pcLabel = (): string => `Ovis on ${hostname()}`.slice(0, 64);
@@ -80,6 +83,9 @@ export class MachineManager {
   private written: string | undefined;
   private addressStatePath: string;
   private addressWritten: string | undefined;
+  private sessionStatePath: string;
+  private sessionWritten: string | undefined;
+  private readonly sessions: LocalSessions;
   private setAside: string[] = [];
   /** @internal */ readonly sshDir: string;
   private local: Machine = { id: LOCAL_MACHINE, name: hostname(), kind: "local", enabled: true, state: "connecting", error: null, snapshot: null };
@@ -124,7 +130,8 @@ export class MachineManager {
   readonly previewProfile: boolean;
 
   constructor(readonly stateDir: string, private push: PushService, private completions: CompletionTracker, private readLocal: () => Promise<SessionSnapshot> = () => this.completions.readSnapshot(sessionSnapshot, labelOmoPanes),
-    options: { restoreReplaced?: () => boolean; installer?: string; bootId?: string | undefined; localFinishEpoch?: () => string; now?: () => number; ownUpdate?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number }; moveOfferMs?: { idle: number; active: number }; previewProfile?: boolean; serverId?: (() => string | undefined) | undefined; sshCandidates?: SshCandidatesOptions | undefined } = {}) {
+    options: { restoreReplaced?: () => boolean; installer?: string; bootId?: string | undefined; localFinishEpoch?: () => string; now?: () => number; ownUpdate?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number }; moveOfferMs?: { idle: number; active: number }; previewProfile?: boolean; serverId?: (() => string | undefined) | undefined; sshCandidates?: SshCandidatesOptions | undefined; sessions?: Partial<LocalSessions> } = {}) {
+    this.sessions = { start: (pc, signal) => startSessionBridge(pc, stateDir, signal), status: (socket) => chosenHerdrSocketStatus(socket), find: () => discoverHerdrSessions(), served: () => herdrSocketPath(), ...options.sessions };
     this.bootId = options.bootId;
     this.sshCandidateOptions = options.sshCandidates ?? {};
     this.serverId = options.serverId;
@@ -142,6 +149,7 @@ export class MachineManager {
     this.statePath = join(stateDir, "machines.json");
     this.pins = new BridgePins(join(stateDir, "bridge-pins"));
     this.addressStatePath = join(stateDir, "address-pcs.json");
+    this.sessionStatePath = join(stateDir, "local-sessions.json");
     this.sshDir = join(stateDir, "ssh");
     this.installer = new PcInstaller({ sshDir: this.sshDir, connect: (request) => this.installConnect(request), onChange: (job) => this.showInstall(job), restore: () => options.restoreReplaced?.() === true, bridgePinned: (pin) => this.pins.has(pin), leftRunning: (machineId, leftover) => this.leftRunning(machineId, leftover), ...(options.installer ? { installer: options.installer } : {}) });
     this.settingsPath = join(stateDir, "machine-settings.json");
@@ -156,8 +164,9 @@ export class MachineManager {
     if (this.profileState.setAside !== null) this.setAside.push(basename(this.profileState.setAside));
     // bytes that are not JSON (a crash can leave the file all NULs) are moved aside and the app starts
     // without saved PCs; JSON that is not a list of PCs still refuses to start, so nothing replaces it
-    for (const path of [this.statePath, this.addressStatePath]) {
+    for (const path of [this.statePath, this.addressStatePath, this.sessionStatePath]) {
       const addressPcs = path === this.addressStatePath;
+      const sessionPcs = path === this.sessionStatePath;
       const read = readStateDocument(path);
       if (read.kind === "malformed") {
         const aside = setAsideDamaged(path);
@@ -174,7 +183,10 @@ export class MachineManager {
           if (addressPcs) {
             if (item.kind !== "address" || !savedOrigin(item.address)) throw new Error("Invalid machine registration");
             machine = { ...common, kind: "address", address: item.address };
-          } else if (item.kind === "address" || (item as { kind?: unknown }).kind === "relay") throw new Error("Invalid machine registration");
+          } else if (sessionPcs) {
+            if (item.kind !== "session" || !savedSession(item.local_session)) throw new Error("Invalid machine registration");
+            machine = { ...common, kind: "session", local_session: savedSession(item.local_session)! };
+          } else if (item.kind === "address" || item.kind === "session" || (item as { kind?: unknown }).kind === "relay") throw new Error("Invalid machine registration");
           else machine = { ...common, kind: "ssh", target: validateTarget(item.target), ...(typeof item.server_id === "string" && SERVER_ID_PATTERN.test(item.server_id) ? { server_id: item.server_id } : {}), ...(item.bridge_fallback === true ? { bridge_fallback: true as const } : {}) };
           const runtime = this.runtime(machine);
           this.machines.set(item.id, runtime);
@@ -505,10 +517,11 @@ export class MachineManager {
    * fails before it leaves the PC off disk, as it leaves no key or token (#2833).
    * @internal
    */
-  persist(last?: "address"): void {
+  persist(last?: "address" | "session"): void {
     if (last !== "address") this.persistAddress();
+    if (last !== "session") this.persistSessions();
     const owned = [...this.machines.values()].filter(({ machine }) => !machine.herdr_profile_id && machine.kind !== "hc").map(({ machine }) => machine);
-    const data: StoredMachine[] = owned.filter((m) => m.kind !== "address").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), ...(m.bridge_fallback ? { bridge_fallback: true as const } : {}), enabled: m.enabled, snapshot: m.snapshot }));
+    const data: StoredMachine[] = owned.filter((m) => m.kind !== "address" && m.kind !== "session").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), ...(m.bridge_fallback ? { bridge_fallback: true as const } : {}), enabled: m.enabled, snapshot: m.snapshot }));
     const text = JSON.stringify(data);
     // the PCs' registrations are written last: a save that fails before them leaves them as they were on disk, so a
     // PC moved to another address (setup) is saved there only when nothing else of its save can still fail (#2075)
@@ -516,6 +529,18 @@ export class MachineManager {
     this.profileState.flush();
     if (text !== this.written || !holdsDocument(this.statePath, text)) { writePrivateState(this.statePath, data); this.written = text; }
     if (last === "address") this.persistAddress();
+    if (last === "session") this.persistSessions();
+  }
+  /** local-sessions.json: PCs a release from before them would refuse in machines.json, as address-pcs.json's */
+  private persistSessions(): void {
+    const path = this.sessionStatePath;
+    const pcs: StoredMachine[] = [...this.machines.values()].map(({ machine }) => machine).filter((m) => m.kind === "session")
+      .map((m) => ({ id: m.id, name: m.name, kind: "session", local_session: m.local_session!, enabled: m.enabled, snapshot: m.snapshot }));
+    const text = JSON.stringify(pcs);
+    if (text !== this.sessionWritten || !holdsDocument(path, text)) {
+      if (pcs.length > 0 || this.sessionWritten !== undefined || existsSync(path)) writePrivateState(path, pcs);
+      this.sessionWritten = text;
+    }
   }
   /** address-pcs.json: PCs a release from before them would refuse in machines.json */
   private persistAddress(): void {
@@ -714,7 +739,7 @@ export class MachineManager {
     const maxInlineRetries = 1;
     let inlineRetries = 0;
     try {
-      if ((runtime.forward || runtime.hc) && !runtime.machine.herdr) {
+      if ((runtime.forward || runtime.hc || runtime.session) && !runtime.machine.herdr) {
         await this.readRelayHerdr(runtime, endpoint, generation);
         if (generation !== runtime.generation || this.stopped) return;
       }
@@ -852,7 +877,7 @@ export class MachineManager {
       if (runtime.hc && message.type === "pane-status") this.scheduleRefresh(runtime, generation, 2_000);
       else if (["pane-status", "pane-exited", "session-changed"].includes(message.type)) void this.refresh(runtime).catch(lost);
     }, lost);
-    ws.onclose = socketHandler(() => lost(new Error(runtime.forward ? "Connection to this PC was lost" : runtime.hc ? "This machine's server connection was lost" : "SSH bridge connection interrupted")), lost);
+    ws.onclose = socketHandler(() => lost(new Error(runtime.forward ? "Connection to this PC was lost" : runtime.hc ? "This machine's server connection was lost" : runtime.session ? "Connection to this herdr session was lost" : "SSH bridge connection interrupted")), lost);
     ws.onerror = socketHandler(() => ws.close(), lost);
   }
   private lost(runtime: Runtime, generation: number, error: unknown): void {
@@ -924,6 +949,26 @@ export class MachineManager {
       } catch (e) { this.lost(runtime, generation, e); }
       return;
     }
+    if (runtime.machine.kind === "session") {
+      const socket = runtime.machine.local_session!.socket_path;
+      try {
+        delete runtime.machine.herdr;
+        const status = await this.sessions.status(socket);
+        if (status !== "usable") throw new Error(status === "gone" ? "This herdr session is not running. Start it with herdr, and Ovis connects again." : "This herdr session's socket is not one this account can use safely.");
+        if (generation !== runtime.generation || this.stopped) return;
+        const prior = this.bridgeWork.get(runtime.machine.id) ?? Promise.resolve();
+        await this.trackBridgeWork(runtime.machine.id, prior.catch(() => undefined).then(async () => {
+          if (generation !== runtime.generation || this.stopped) return;
+          const bridge = await this.sessions.start({ id: runtime.machine.id, name: runtime.machine.name, socket }, this.stopping.signal);
+          if (generation !== runtime.generation || this.stopped) { await bridge.stop(); return; }
+          runtime.session = bridge; runtime.endpoint = bridge.endpoint;
+          void bridge.exited.then(() => this.lost(runtime, generation, new Error("This herdr session's server stopped")));
+        }));
+        if (generation !== runtime.generation || this.stopped) return;
+        await this.observe(runtime); this.emit();
+      } catch (e) { this.lost(runtime, generation, e); }
+      return;
+    }
     if (runtime.machine.kind === "address") {
       try {
         delete runtime.machine.herdr;
@@ -979,6 +1024,11 @@ export class MachineManager {
       const drain = runtime.hc.bridge.stop().catch((error) => console.warn("Could not stop the machine bridge:", error));
       void this.trackBridgeWork(runtime.hc.id, drain);
       runtime.hc.bridge = undefined;
+    }
+    if (runtime.session) {
+      const drain = runtime.session.stop().catch((error) => console.warn("Could not stop the herdr session's server:", error));
+      void this.trackBridgeWork(runtime.machine.id, drain);
+      runtime.session = undefined;
     }
     runtime.verification?.abort.abort(); runtime.verification = undefined;
     runtime.acceptedEpoch = undefined; runtime.candidate = undefined; runtime.candidateRun = undefined; delete runtime.machine.source_boot_id;
@@ -1162,6 +1212,51 @@ export class MachineManager {
     }
     this.emit();
     try { await this.observe(runtime); this.emit(); } catch (e) { this.lost(runtime, generation, e); }
+    return runtime.machine;
+  }
+
+  /**
+   * The herdr sessions running on this PC that a `session` PC can serve: not the one this server serves itself, each
+   * with the id of the PC that serves it already (`added`).
+   */
+  async listLocalSessions(): Promise<(FoundHerdrSession & { added?: string })[]> {
+    // one spelling of each (sameSocket): discovery names a socket through its folder's real path, HERDR_SOCKET may not
+    const served = sameSocket(this.sessions.served());
+    return (await this.sessions.find()).filter((found) => sameSocket(found.socket_path) !== served).map((found) => {
+      const added = this.sessionPcAt(found.socket_path);
+      return added ? { ...found, added: added.machine.id } : found;
+    });
+  }
+  private sessionPcAt(socket: string): Runtime | undefined {
+    const wanted = sameSocket(socket);
+    return [...this.machines.values()].find(({ machine }) => machine.kind === "session" && sameSocket(machine.local_session!.socket_path) === wanted);
+  }
+  /**
+   * Add a connection → a herdr session of this PC: a PC served by a child server of this one (startSessionBridge), with
+   * no SSH, no install and no update of its own. `socket` must be this account's herdr socket, answering now
+   * (chosenHerdrSocketStatus), and not the one this server serves.
+   */
+  async addLocalSession(socket: unknown, name?: unknown): Promise<Machine> {
+    if (this.stopped) throw new Error("Server stopping");
+    if (!validHerdrSocket(socket)) throw new LocalSessionError("invalid", "Choose a herdr session of this PC.");
+    if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 100)) throw new LocalSessionError("invalid", "Enter a PC name (1–100 characters)");
+    if (sameSocket(socket) === sameSocket(this.sessions.served())) throw new LocalSessionError("served", "This Ovis serves that herdr session already: it is this PC.");
+    if (this.sessionPcAt(socket)) throw new LocalSessionError("added", "That herdr session is added already.");
+    const status = await this.sessions.status(socket);
+    if (status !== "usable") throw new LocalSessionError(status, status === "gone" ? "That herdr session is not running. Start it with herdr, then add it." : "That herdr session's socket is not one this account can use safely.");
+    if (this.stopped) throw new Error("Server stopping");
+    if (this.sessionPcAt(socket)) throw new LocalSessionError("added", "That herdr session is added already.");
+    const session = /\/sessions\/([a-zA-Z0-9_-]{1,64})\/herdr\.sock$/.exec(socket)?.[1];
+    const label = session ?? "Default session";
+    const runtime = this.runtime({
+      id: randomUUID(), name: typeof name === "string" ? name.trim() : `${hostname()} · ${label}`.slice(0, 100), kind: "session",
+      local_session: { socket_path: socket, label, ...(session ? { session } : {}) }, enabled: true, state: "connecting", error: null, snapshot: null,
+    });
+    this.machines.set(runtime.machine.id, runtime);
+    try { this.persist("session"); }
+    catch (error) { this.machines.delete(runtime.machine.id); throw error; }
+    this.emit();
+    void this.reconnect(runtime);
     return runtime.machine;
   }
 
