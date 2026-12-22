@@ -410,6 +410,24 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     }
   });
 
+  it.each([["the same conversation", original, true], ["another conversation", next, false]] as const)("reads a record again that Claude is just writing, and lets the write go only to %s", async (_what, sessionId, passes) => {
+    const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+    const record = join(root, "sessions", `${front.pid}.json`), read = claudeSessions.claudeForegroundSession;
+    writeFileSync(record, "");
+    let writing = true;
+    spyOn(claudeSessions, "claudeForegroundSession").mockImplementation((processes, home, capture, strict) =>
+      read(processes, home, capture && ((...guard) => {
+        capture(...guard);
+        if (!writing) return;
+        writing = false;
+        // a file of its own: the read under way still gets the empty one it opened
+        rmSync(record);
+        select(sessionId);
+      }), strict));
+    expect(await target.confirm(async () => true)).toBe(passes);
+    expect(target.current()).toBe(passes);
+  });
+
   it.each(["same", "different"])("rejects the same approval on a replacement foreground PID with the %s session", async session => {
     const other = Bun.spawn(["bash", "-c", "echo; read -r line"], {
       env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: root }, stdin: "pipe", stdout: "pipe", stderr: "ignore",

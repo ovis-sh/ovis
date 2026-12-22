@@ -147,6 +147,31 @@ describe("claudeProcessSession", () => {
     expect(await claudeProcessSession(home, -1)).toBeNull();
   });
 
+  // Claude writes its record in place: a read between the two steps of that finds this much of it
+  for (const [name, length] of [["empty", 0], ["cut off", 40]] as const) {
+    it.skipIf(!NATIVE)(`reads a record again that it found ${name}, and vouches for the last read alone`, async () => {
+      const home = nativeRecord();
+      const path = join(home, ".claude", "sessions", `${process.pid}.json`);
+      const whole = readFileSync(path, "utf8");
+      const opened: (() => boolean)[] = [];
+      const read = (written: boolean) => {
+        writeFileSync(path, whole.slice(0, length));
+        opened.length = 0;
+        return claudeSessions.claudeProcessRecord(home, process.pid, undefined, undefined, undefined, undefined, undefined, (unchanged) => {
+          if (opened.push(unchanged) > 1 || !written) return;
+          // a file of its own: the first read still gets what it opened
+          writeFileSync(`${path}.whole`, whole);
+          renameSync(`${path}.whole`, path);
+        });
+      };
+      expect((await read(true))?.sessionId).toBe(SESSION);
+      expect(opened.map((unchanged) => unchanged())).toEqual([false, true]);
+      // it stays so
+      expect(await read(false)).toBeNull();
+      expect(opened).toHaveLength(3);
+    });
+  }
+
   it.skipIf(!NATIVE)("does not wait on a FIFO or follow a link in the record's place", async () => {
     const home = nativeRecord();
     const path = join(home, ".claude", "sessions", `${process.pid}.json`);

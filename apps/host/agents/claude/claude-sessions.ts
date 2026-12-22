@@ -427,7 +427,7 @@ export async function claudeProcessRecord(
     const path = join(configDir, "sessions", `${pid}.json`);
     let text: string | null;
     try {
-      text = await readSmallFile(path, 16 * 1024, capture);
+      text = await readPidRecord(path, capture);
     } catch (error) {
       if (unreadable === "throw" && !absent(error)) throw new UnreadableClaudeRecord(path, { cause: error });
       throw error;
@@ -490,6 +490,22 @@ export async function readSmallFile(path: string, max: number, capture?: RecordG
     }
     return bytes.subarray(0, length).toString("utf8");
   } finally { await file.close(); }
+}
+
+const wholeJson = (text: string): boolean => { try { JSON.parse(text); return true; } catch { return false; } };
+
+/**
+ * A PID record's text (readSmallFile). Claude writes it in place, several times a turn, so a read can find it empty or cut
+ * off: in 130 writes of a real Claude for 0.1 ms, once for 1.2 ms. Such a record is read again, twice at most, and each read
+ * gives `capture` its own guard in the place of the one before.
+ */
+async function readPidRecord(path: string, capture?: RecordGuard): Promise<string | null> {
+  let text = await readSmallFile(path, 16 * 1024, capture);
+  for (let again = 1; again <= 2 && text !== null && !wholeJson(text); again++) {
+    await Bun.sleep(3);
+    text = await readSmallFile(path, 16 * 1024, capture);
+  }
+  return text;
 }
 
 /** Text Claude takes for the start of an id, never for part of a name. */
