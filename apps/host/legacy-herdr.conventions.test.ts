@@ -57,13 +57,13 @@ const NUMBERED = /\\(?:(?:u00|u\{0*|x)(?:2f|5c|6[1-9a-f]|7[0-9a])|0?57|134|1[4-7
 
 /**
  * Whether a string or an import in `code` can name a path into `folder`, by the folder's last segment as it stands in the
- * text: a backslash or a line break may split it, and a separator, a quote or a template's `${` follows it. Parsing all
+ * text: backslashes and line breaks may split it, and a separator, a quote or a template's `${` follows it. Parsing all
  * the repository's code takes far longer than reading it, and few files name the folder.
  */
 function mayName(file: string, code: string, folder: string, packages: ReadonlyMap<string, string> = new Map()): boolean {
   // what stands in the folder names its neighbours without naming it
   if (file.startsWith(folder) || [...packages.values()].some((dir) => `${dir}/`.startsWith(folder))) return true;
-  const split = String.raw`(?:\\\s*)?`;
+  const split = String.raw`(?:\\\s*)*`;
   const leaf = folder.split("/").filter(Boolean).at(-1)!;
   return NUMBERED.test(code) || new RegExp(`${leaf.split("").join(split)}${split}[/\\\\"'\`$?]`).test(code);
 }
@@ -199,8 +199,8 @@ describe("legacy herdr", () => {
     expect(found(`import type Legacy = require("${subpath}");\nexport type Reply = Legacy.Reply;`)).toBe(1);
     expect(found(`export { socketCall } from "${subpath}";`)).toBe(1);
     expect(found(`import { herdrRpc } from "../herdr/client.ts";\n// "${to}" was the dial`)).toBe(0);
-    // the same names with a letter or a slash escaped, or a line break inside
-    for (const spelled of ["leg\\x61cy/", "leg\\u0061cy/", "leg\\u{61}cy/", "\\legacy/", "lega\\\ncy/", "legacy\\/", "legacy\\x2f"]) {
+    // the same names with a letter or a slash escaped, or one or more line breaks inside
+    for (const spelled of ["leg\\x61cy/", "leg\\u0061cy/", "leg\\u{61}cy/", "\\legacy/", "lega\\\ncy/", "lega\\\n\\\r\n\\\ncy/", "legacy\\/", "legacy\\x2f"]) {
       expect(found(`export { socketCall } from "${to.replace("legacy/", spelled)}";`), spelled).toBe(1);
       expect(legacyStrings(from, `const dial = "${to.replace("legacy/", spelled)}";`, legacyStems(known), known), spelled).toHaveLength(1);
     }
