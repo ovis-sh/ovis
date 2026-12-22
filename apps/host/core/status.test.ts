@@ -97,16 +97,22 @@ async function inAGap(agent: string, before: AgentStatus) {
   const says = (status: AgentStatus, front: "agent" | "other") => h.herdrSays(row("w1", status, front === "agent", agent), row("w2", "idle", front === "other"));
   h.herdrSays(row("w1", before, false, agent));
   const waits: (() => void)[] = [];
-  let reading = 0;
+  /** what the collector still has to do: a roster to read, or one or a wait's end it has only just been given */
+  let busy = 0;
+  const given = () => { busy += 1; setTimeout(() => { busy -= 1; }, 0); };
   let lifecycle: SubscribeHandlers | null = null;
   let status: SubscribeHandlers | null = null;
   let held: Promise<void> | null = null;
-  const calm = async () => { do await Bun.sleep(1); while (reading > 0); };
-  const settle = async () => { for (await calm(); waits.length > 0; await calm()) for (const run of waits.splice(0)) run(); };
+  const until = async (done: () => boolean, what: string) => {
+    const deadline = Date.now() + 4000;
+    while (!done()) { if (Date.now() > deadline) throw new Error(`${what}: told ${h.last().status ?? "nothing"}`); await Bun.sleep(1); }
+  };
+  const calm = () => until(() => busy === 0, "the collector is not done");
+  const settle = async () => { for (await calm(); waits.length > 0; await calm()) for (const run of waits.splice(0)) { given(); run(); } };
   const collector = originalCollector(handlers as never, {
     snapshot: async () => {
-      reading += 1;
-      try { return await collectorSnapshot(); } finally { reading -= 1; await held; }
+      busy += 1;
+      try { return await collectorSnapshot(); } finally { busy -= 1; await held; given(); }
     },
     subscribe: (subscriptions, callbacks) => {
       if (subscriptions[0]?.type === "pane.agent_status_changed") status = callbacks; else lifecycle = callbacks;
@@ -127,9 +133,13 @@ async function inAGap(agent: string, before: AgentStatus) {
   return {
     h, says, event, calm, settle, stop: () => collector.stop(),
     start: () => status!.onStarted?.(),
-    hold: () => { const gate = Promise.withResolvers<void>(); held = gate.promise; return () => { held = null; gate.resolve(); }; },
+    hold: () => { const gate = Promise.withResolvers<void>(); held = gate.promise; return () => { held = null; given(); gate.resolve(); }; },
     focus: (on: "agent" | "other") => tells(() => lifecycle, "pane_focused", { pane_id: on === "agent" ? "w1:p1" : "w2:p1" }),
-    shows: async () => ({ told: h.last().status, listed: (await h.status.clientSnapshot()).panes[0]?.agent_status, finishes: h.alerts.filter((alert) => alert === "done").length }),
+    /** `told` can wait for a look at Codex's own files */
+    shows: async (expected: { told: AgentStatus; listed: AgentStatus; finishes: number }) => {
+      await until(() => h.last().status === expected.told, `not told as ${expected.told}`);
+      expect({ told: h.last().status, listed: (await h.status.clientSnapshot()).panes[0]?.agent_status, finishes: h.alerts.filter((alert) => alert === "done").length }).toEqual(expected);
+    },
   };
 }
 
@@ -152,7 +162,7 @@ describe("a change in a gap, and the pane at the front", () => {
         if (when === "while its replay waits") come();
         if (page !== "no page open") await gap.h.status.clientSnapshot();
         await gap.settle();
-        expect(await gap.shows()).toEqual({ told: "idle", listed: seen, finishes: 0 });
+        await gap.shows({ told: "idle", listed: seen, finishes: 0 });
       } finally { gap.stop(); }
     });
 
@@ -165,7 +175,7 @@ describe("a change in a gap, and the pane at the front", () => {
         gap.focus("agent"); gap.focus("other");
         gap.says(seen, "other");
         await gap.settle();
-        expect(await gap.shows()).toEqual({ told: "done", listed: "done", finishes: 1 });
+        await gap.shows({ told: "done", listed: "done", finishes: 1 });
       } finally { gap.stop(); }
     });
 
@@ -179,9 +189,9 @@ describe("a change in a gap, and the pane at the front", () => {
         if (heard === "other") gap.focus("other");
         gap.says(seen, listed);
         await gap.settle();
-        expect(await gap.shows()).toEqual({ told: "done", listed: "done", finishes: 1 });
+        await gap.shows({ told: "done", listed: "done", finishes: 1 });
         // the focus that was still on its way settles it
-        if (listed === "agent") { gap.focus("agent"); expect(await gap.shows()).toMatchObject({ told: "idle", listed: seen }); }
+        if (listed === "agent") { gap.focus("agent"); await gap.shows({ told: "idle", listed: seen, finishes: 1 }); }
       } finally { gap.stop(); }
     });
 
@@ -193,7 +203,7 @@ describe("a change in a gap, and the pane at the front", () => {
         await gap.settle();
         gap.says(seen, "agent"); gap.event(seen);
         await gap.settle();
-        expect(await gap.shows()).toEqual({ told: "done", listed: "done", finishes: 1 });
+        await gap.shows({ told: "done", listed: "done", finishes: 1 });
       } finally { gap.stop(); }
     });
 
@@ -217,7 +227,7 @@ describe("a change in a gap, and the pane at the front", () => {
       if (page !== "no page open") await gap.h.status.clientSnapshot();
       gap.start();
       await gap.settle();
-      expect(await gap.shows()).toEqual({ told: "idle", listed: "idle", finishes: 0 });
+      await gap.shows({ told: "idle", listed: "idle", finishes: 0 });
       expect(gap.h.alerts).toContain("idle");
     } finally { gap.stop(); }
   });
@@ -232,7 +242,7 @@ describe("a change in a gap, and the pane at the front", () => {
         gap.says("idle", "agent"); gap.focus("agent"); gap.event("idle");
         if (!stays) { gap.focus("other"); gap.says("idle", "other"); }
         await gap.settle();
-        expect(await gap.shows()).toEqual({ told, listed: told, finishes });
+        await gap.shows({ told, listed: told, finishes });
       } finally { gap.stop(); }
     }
   });
