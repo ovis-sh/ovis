@@ -2,7 +2,7 @@ import type { WebSocketHandler } from "bun";
 import { setImmediate, setTimeout as after } from "node:timers/promises";
 import type { PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import { paneRead, ping, HerdrError, sessionSnapshot } from "../herdr/client.ts";
+import { paneGet, paneRead, ping, HerdrError, sessionSnapshot } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
@@ -19,12 +19,12 @@ import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
 import { promptBoxEmpty } from "../agents/common/start-screen.ts";
-import { type Client, createConnections, type SocketData } from "./connections.ts";
+import { type Client, createConnections, send, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
 import { createLeaseFrames } from "./lease-frames.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import { createPromptWatch } from "./prompt-watch.ts";
-import { createSocket } from "./socket.ts";
+import { asksFrame, createSocket } from "./socket.ts";
 import { AgentController } from "./agent-controller.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import { SessionManager } from "./session-manager.ts";
@@ -32,7 +32,10 @@ import { createStatusHub } from "./status.ts";
 import { ATTACH_HELD_RETRY_MS, ATTACH_HOLD_MS, ATTACH_RELOOKUP_FOR_MS, ATTACH_RETRY_FOR_MS } from "./terminal-process.ts";
 import { createTerminalRegistry } from "./terminals.ts";
 import { onConversationDelta } from "../agents/common/conversation-delta.ts";
-import { DelegationBook } from "./delegations.ts";
+import { askRoster } from "./ask-target.ts";
+import { askJournal } from "./ask-journal.ts";
+import { AskBook } from "./asks.ts";
+import { DelegationBook, type DelegationPorts } from "./delegations.ts";
 import { NativeTasks } from "./native-tasks.ts";
 import { MachineJobs } from "./machine-jobs.ts";
 import { CollieBook } from "./collies.ts";
@@ -121,15 +124,25 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       return info?.foreground_processes && { pids: info.foreground_processes.map(({ pid }) => pid), launched: launchedInFront(info, pane.agent)?.pid ?? null };
     },
   });
+  // one more connection of this host's own socket handlers, sending as a page does (delegation-send.ts)
+  const sendAsPage: DelegationPorts["send"] = (order) => sendDelegatedTask({
+    open: (client) => socketHandlers.open(client as Parameters<typeof socketHandlers.open>[0]),
+    message: (client, raw) => socketHandlers.message(client as Parameters<typeof socketHandlers.message>[0], raw),
+    close: (client, code, reason) => socketHandlers.close(client as Parameters<typeof socketHandlers.close>[0], code, reason),
+    scopeOf: (client, paneId, requestId) => pendingFrames.tasks.keyOf(client, paneId, requestId),
+  }, order);
+  // the questions a project's Collie asks its person (asks.ts); with none asked it tells no page anything
+  const asks = new AskBook({
+    ...askJournal(options.stateDir),
+    send: sendAsPage,
+    publish: (all) => { for (const client of clients) send(client, asksFrame(client, all)); },
+    now: () => Date.now(),
+    roster: async () => askRoster(await passiveSnapshot()),
+    gone: (paneId) => paneGet(paneId).then(() => false, (error: unknown) => error instanceof HerdrError && error.code === "pane_not_found"),
+  });
   const delegations = new DelegationBook({
     waiting: (paneId) => status.cards.waiting(paneId),
-    // one more connection of this host's own socket handlers, sending as a page does (delegation-send.ts)
-    send: (order) => sendDelegatedTask({
-      open: (client) => socketHandlers.open(client as Parameters<typeof socketHandlers.open>[0]),
-      message: (client, raw) => socketHandlers.message(client as Parameters<typeof socketHandlers.message>[0], raw),
-      close: (client, code, reason) => socketHandlers.close(client as Parameters<typeof socketHandlers.close>[0], code, reason),
-      scopeOf: (client, paneId, requestId) => pendingFrames.tasks.keyOf(client, paneId, requestId),
-    }, order),
+    send: sendAsPage,
     publish: (frame) => { nativeTasks.observe(frame.delegations, (id) => delegations.ending(id)); status.broadcastAll(frame); },
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
@@ -143,9 +156,10 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const status = createStatusHub({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin, collies,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
-    observed: (message) => delegations.observe(message), paneGone: (paneId) => delegations.paneGone(paneId) });
+    observed: (message) => { delegations.observe(message); asks.observe(message); },
+    paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); } });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
-  sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); });
+  sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); asks.runtimeReplaced(); });
   const { push, alertWebhook, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;
   function batchUntilReadStarts(read: () => Promise<SessionSnapshot>) {
     let queued: Promise<SessionSnapshot> | undefined;
@@ -160,6 +174,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),
+    asks: () => { try { return asks.list(); } catch { return []; } },
     typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
@@ -205,7 +220,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 
   return {
     readPaneServices: () => { sessions.lifetime.observe(); return status; },
-    sessions, agents, delegations, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sessions, agents, delegations, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
@@ -237,6 +252,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
         for (const paneId of attachments.keys()) reconcileOutput(paneId);
       }, 100);
       outputTimer.unref();
+      // a terminal may have ended while no host ran
+      void asks.settle();
     },
     stop(beforeTerminals: () => void): Promise<void> | undefined {
       stopped = true;

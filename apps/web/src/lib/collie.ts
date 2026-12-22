@@ -13,6 +13,14 @@ import { useSettingsSelector } from "./settingsSelectors.ts";
 /** The agents that can hand work to another one, as they can be handed it. */
 export const canBeCollie = (agent: string | null | undefined): boolean => TASK_AGENTS.some((kind) => kind === agent);
 
+/** The agent that is told to ask with question cards. Another one asks in its replies, and the dialog says why. */
+const ASKS_WITH_CARDS = "claude";
+export function cardsNote(agent: string, label: string, t: Translate): string {
+  if (agent === "" || agent === ASKS_WITH_CARDS) return "";
+  // the host refuses Codex (apps/host/routes/ask-routes.ts)
+  return agent === "codex" ? t("Question cards do not work with {agent} yet: it asks you in its replies.", { agent: label }) : t("Nobody has tested question cards with {agent} yet: it asks you in its replies.", { agent: label });
+}
+
 const NONE: readonly string[] = [];
 type Switch = Pick<Settings, "collie">;
 
@@ -46,7 +54,7 @@ export function collieOffer(settings: Switch, workspace: WorkspaceInfo, snapshot
 }
 
 /** What the agent is told, as an ordinary first message: the person reads it in Chat before their own words. */
-export function collieMessage(words: string, t: Translate): string {
-  const role = `${t("You are the Collie of this project. Split the work, hand each part to an agent in its own worktree or tab, and check what comes back. Ask me only what I have to decide.")} ${t("Ask me before you delete anything that loses work, deploy or spend money.")}`;
+export function collieMessage(words: string, agent: string, t: Translate): string {
+  const role = `${t("You are the Collie of this project. Split the work, hand each part to an agent in its own worktree or tab, and check what comes back. Ask me only what I have to decide.")} ${t("Ask me before you delete anything that loses work, deploy or spend money.")}${agent === ASKS_WITH_CARDS ? ` ${t("When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.")}` : ""}`;
   return words.trim() === "" ? role : `${role}\n\n${words.trim()}`;
 }

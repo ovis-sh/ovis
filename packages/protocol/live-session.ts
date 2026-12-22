@@ -72,3 +72,14 @@ export function sameBoundSession(a: string, b: string): boolean {
   const first = session(a);
   return first !== null && first === session(b);
 }
+
+/**
+ * The conversation a sessionBinding names, for what outlives one send: without the pane ID, which a move changes, and the
+ * selection, which a host restart makes anew. A Pi branch stays: another branch of its file is another conversation.
+ */
+export function boundConversation(binding: string): string {
+  const [, , key] = JSON.parse(binding) as [string, string, string];
+  const [terminal, agent, session] = JSON.parse(key) as [string, string, string];
+  const [, kind, , value, selection] = JSON.parse(session) as string[];
+  return JSON.stringify([terminal, agent, kind, value, ...(agent === "pi" ? [selection] : [])]);
+}
