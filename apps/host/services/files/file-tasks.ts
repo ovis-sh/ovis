@@ -12,6 +12,7 @@ import type { CommandsOperation } from "../../panes/commands.ts";
 import type { RecordTailOperation } from "../../panes/record-cards.ts";
 import type { FileOpName } from "../../platform/file-pool.ts";
 import { readWindowsRawHandle, type Held } from "../../platform/held-open.ts";
+import { windowsFileUsers, type WindowsFileUsersOperation } from "../../platform/windows-restart-manager.ts";
 import {
   describeWithin,
   fileInfo,
@@ -48,7 +49,7 @@ type Operations =
   | InfoOperation | NamedOperation | WithinOperation | DescribeOperation | WalkOperation | DocumentsOperation
   | AgyCatalogOperation | GrokHistoryOperation | RecordTailOperation | AgyPendingOperation | HermesPendingOperation
   | ClaudeTasksOperation | CommandsOperation | RenderOperation | OpenOperation | TextReadOperation
-  | VerifiedStatOperation | VerifiedOpenOperation | ReadWinHandleOperation;
+  | VerifiedStatOperation | VerifiedOpenOperation | ReadWinHandleOperation | WindowsFileUsersOperation;
 
 type OperationsByName = { [Operation in Operations as Operation["request"]["op"]]: Operation };
 type RequestByName = { [Name in keyof OperationsByName]: OperationsByName[Name]["request"] };
@@ -91,6 +92,7 @@ const handlers: FileTaskHandlers = {
   "stat-verified": (task) => statVerified(task.path, task.root, scopeToPolicy(task)),
   "open-verified": (task) => openVerified(task.path, task.root, task.get, task.render, task.download, task.media, task.opened, task.openedWin, task.fastDiskMs ?? FAST_DISK_MS, task),
   "read-win-handle": (task) => readWinHandle(task.handle, task.position, task.length),
+  "windows-file-users": (task) => windowsFileUsers(task.paths),
 };
 
 export function runFileTask<Name extends FileOpName>(task: FileTask<Name>): ResultByName[Name] {

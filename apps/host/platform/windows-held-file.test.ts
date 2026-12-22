@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import { ompTranscriptPath } from "../panes/transcript-paths.ts";
 import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, windowsOmpHeld, type OmpRoute } from "../agents/omp/omp.ts";
-import { forgetWindowsHeldFile } from "./windows-held-file.ts";
+import { forgetWindowsHeldFile, windowsHeldFile, windowsStillHeld } from "./windows-held-file.ts";
 import type { ProcessRow } from "./windows-processes.ts";
 
 type Holders = NonNullable<Parameters<typeof windowsOmpHeld>[1]>;
@@ -238,4 +238,109 @@ it("keeps a herdr-reported Windows profile transcript when the process supplies 
     sample.mockRestore();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+describe("Windows held-file search cost", () => {
+  it("finds the pane's file among files other processes hold in few Restart Manager queries", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-search-")));
+    try {
+      const names = Array.from({ length: 16 }, (_, i) => {
+        const file = join(root, `rollout-${i}.jsonl`);
+        writeFileSync(file, "{}");
+        utimesSync(file, 100 - i, 100 - i);
+        return file;
+      });
+      const mine = names[5]!;
+      const owner = { pid: process.pid + 1, started: 1n };
+      // other Codex panes hold five of the others: a union query holds them all, a half of them is still positive
+      const others = new Map(names.filter((_, i) => i !== 5 && i % 3 === 0).map((file, i) => [file, { pid: process.pid + 10 + i, started: 5n }]));
+      let queries = 0;
+      const holders = (paths: readonly string[]) => {
+        queries++;
+        return paths.flatMap((file) => file === mine ? [owner] : others.has(file) ? [others.get(file)!] : []);
+      };
+      const found = await windowsHeldFile({ sessions: root, depth: 1 }, [owner.pid], Date.now(), undefined, holders);
+      expect(found?.name).toBe(mine);
+      // a search that asks about both halves of every positive batch needs two more queries per halving
+      expect(queries).toBeLessThanOrEqual(9);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("Windows held-file recheck", () => {
+  it("holds a file only while no other transcript is held by the same processes", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-still-")));
+    try {
+      const mine = join(root, "rollout-a.jsonl");
+      const resumed = join(root, "rollout-b.jsonl");
+      writeFileSync(mine, "{}");
+      writeFileSync(resumed, "{}");
+      const id = (await windowsHeldFile({ sessions: root, depth: 1 }, [process.pid + 1], Date.now(), undefined,
+        (paths) => paths.includes(mine) ? [{ pid: process.pid + 1, started: 1n }] : []))!.id;
+      const owner = { pid: process.pid + 1, started: 1n };
+      const layout = { sessions: root, depth: 1 };
+      expect(await windowsStillHeld(layout, mine, id, [owner.pid], Date.now(), (paths) => paths.includes(mine) ? [owner] : [])).toBe(true);
+      // the same process holds another one now: the conversation moved, so the old binding is not proved
+      expect(await windowsStillHeld(layout, mine, id, [owner.pid], Date.now(), (paths) => paths.length === 1 && paths[0] === mine || paths.includes(resumed) ? [owner] : [])).toBe(false);
+      expect(await windowsStillHeld(layout, mine, id, [owner.pid], Date.now(), () => [])).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("Windows held-file with threads the pane's Codex spawned", () => {
+  it("proves the thread the pane shows beside the sub-agent threads it holds, only when told which are spawned", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-spawned-")));
+    try {
+      const names = ["main", "child-1", "child-2", "other"].map((name, i) => {
+        const file = join(root, `rollout-${name}.jsonl`);
+        writeFileSync(file, "{}");
+        utimesSync(file, 100 - i, 100 - i);
+        return file;
+      });
+      const [main, first, second, other] = names as [string, string, string, string];
+      const owner = { pid: process.pid + 1, started: 1n };
+      const foreign = { pid: process.pid + 2, started: 2n };
+      // the pane's Codex holds its thread and two spawned ones; another process holds a fourth
+      const holders = (paths: readonly string[]) => paths.flatMap((file) => file === other ? [foreign] : [main, first, second].includes(file) ? [owner] : []);
+      const layout = { sessions: root, depth: 1 };
+      const spawned = (path: string) => path === first || path === second;
+      expect(await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, holders)).toBeNull();
+      const found = await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, holders, undefined, spawned);
+      expect(found?.name).toBe(main);
+      // a spawned thread that is the only one held is not the pane's
+      expect(await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, (paths) => paths.includes(first) ? [owner] : [], undefined, spawned)).toBeNull();
+      // and the recheck of the shown one stands beside them, but not beside another that is not spawned
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders, undefined, spawned)).toBe(true);
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders)).toBe(false);
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders, undefined, (path) => path === first)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("Windows held-file with many spawned threads", () => {
+  it("proves within the query cap and rechecks in few queries beside six spawned threads, naming the ones held", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-many-")));
+    try {
+      const files = Array.from({ length: 12 }, (_, i) => {
+        const file = join(root, `rollout-${i}.jsonl`);
+        writeFileSync(file, "{}");
+        utimesSync(file, 100 - i, 100 - i);
+        return file;
+      });
+      const main = files[6]!;
+      const children = [files[1]!, files[2]!, files[4]!, files[8]!, files[9]!, files[11]!];
+      const owner = { pid: process.pid + 1, started: 1n };
+      let queries = 0;
+      const holders = (paths: readonly string[]) => { queries++; return paths.some((file) => file === main || children.includes(file)) ? [owner] : []; };
+      const layout = { sessions: root, depth: 1 };
+      const spawned = (path: string) => children.includes(path);
+      const found = await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, holders, undefined, spawned);
+      expect(found?.name).toBe(main);
+      expect([...found!.spawned!].sort()).toEqual([...children].sort());
+      expect(queries).toBeLessThan(64);
+      queries = 0;
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders, undefined, spawned, found!.spawned)).toBe(true);
+      expect(queries).toBeLessThanOrEqual(3);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });
