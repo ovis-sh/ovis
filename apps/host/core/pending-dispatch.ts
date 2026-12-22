@@ -272,7 +272,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         if (box === "text") throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
         // as the writer refuses every write while the box is not there (target-guard.ts)
         if (box === "covered") throw withCheck(new HerdrError("agent_blocked", boxOnScreen(agent)!.refusal), "own-box-not-shown");
-      } else await freeAgentInput(paneId, agent, context.identity, identity.requireEmptyCodexEditor ? "queue" : undefined);
+      } else await freeAgentInput(paneId, agent, { ...context.identity, codexChat: identity.codexChat }, identity.requireEmptyCodexEditor ? "queue" : undefined);
       const input = native || (automatic && (agent === "grok" || agent === "agy" || agent === "opencode" || agent === "copilot" || agent === "gemini"))
         ? nativeQueueInput(agent, context, options.openCodeStateDir) : null;
       const firstAgy = identity.agySelection?.startsWith("unwritten:agy:");

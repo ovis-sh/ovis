@@ -1,12 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codexColumnsOf } from "./codex-side-chat.ts";
+import { codexOwnScreenOpen } from "./codex.ts";
+import { codexChatInFront, codexColumnsOf } from "./codex-side-chat.ts";
 import { boxOnScreen } from "./own-box.ts";
 
 const FIXTURES = join(import.meta.dir, "../fixtures"), box = boxOnScreen("codex")!;
-const windows = readFileSync(join(FIXTURES, "codex-side-chat-windows.txt"), "utf8").split(/^## /m).slice(1)
+const sections = (file: string) => readFileSync(join(FIXTURES, file), "utf8").split(/^## /m).slice(1)
   .map((section) => ({ name: section.slice(0, section.indexOf("\n")), screen: section.slice(section.indexOf("\n") + 1).trimEnd() }));
+const windows = sections("codex-side-chat-windows.txt");
+// 0.179.0 on Linux: the two columns, the one a narrow pane has room for, and the one of --no-alt-screen
+const layouts = sections("codex-side-chat-layouts-0.179.0.txt");
 
 describe("Codex with a Side Chat open", () => {
   it("says which box takes the keys: its own last row does, over a draft in either or in both, and in a turn", () => {
@@ -51,5 +55,32 @@ describe("Codex with a Side Chat open", () => {
 
   it("tells nothing of the two columns Codex drew before 0.171, without tabs", () => {
     expect(codexColumnsOf("a │ b\n› │› Ask a follow-up question\n  model · ~ │ Side from main thread · ^/ to switch").front).toBeNull();
+  });
+
+  it("says which of the two has the keys where only one is on the screen, at rest, at work and without the alternate screen", () => {
+    expect(layouts).toHaveLength(23);
+    for (const { name, screen } of layouts) expect([name, codexChatInFront(screen)]).toEqual([name, name.includes(": main") ? "main" : "side"]);
+    for (const { name, screen } of windows) if (!name.includes("approval")) expect([name, codexChatInFront(screen)]).toEqual([name, name.includes(", main") ? "main" : "side"]);
+  });
+
+  it("takes a footer that names the side chat in words not recorded for the side chat's", () => {
+    const { screen } = layouts.find(({ name }) => name === "herdr-core, 110 columns, --no-alt-screen: side")!;
+    expect(codexChatInFront(screen.replace("Side 1/1 from main · ", "Side 2/3 from main · main needs an answer (1) · "))).toBe("side");
+  });
+
+  it("says main for a Codex without a side chat and for an answer that quotes one", () => {
+    const footer = "  ← for agents · Side from main thread · ^/ to switch · ^c to archive";
+    for (const screen of ["› Ask Codex to do anything\n\n  model · ~/work\n  ← for agents · ? for shortcuts",
+      `• it draws\n Side chat  ×     +  ›\n${footer}\n\n› Ask Codex to do anything\n\n  model · ~/work\n  ← for agents · ? for shortcuts`,
+      ` Side chat  ×     +  ›\n${footer}\n\n› Ask Codex to do anything\n\n  model · ~/work\n  ← for agents · ? for shortcuts`]) expect(codexChatInFront(screen)).toBe("main");
+  });
+
+  // ctrl+c in a side chat; the Enter behind a pasted message answers it
+  it("knows the question whether to archive the side chat for a screen of Codex's own", () => {
+    const asked = layouts.filter(({ name }) => name.endsWith(": asked to archive"));
+    expect(asked).toHaveLength(4);
+    for (const { name, screen } of layouts) expect([name, codexOwnScreenOpen(screen)]).toEqual([name, name.endsWith(": asked to archive")]);
+    const quoted = asked.find(({ name }) => name === "herdr-core, 90 columns: asked to archive")!.screen + "\n  ← for agents · ? for shortcuts";
+    expect(codexOwnScreenOpen(quoted)).toBe(false);
   });
 });

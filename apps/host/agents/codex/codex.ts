@@ -25,7 +25,7 @@ export { defaultCodexHome, resumedThread };
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
 import { footedAnswerMatches, footedTailTranscript, footedShortTranscript, footedTurnOwner } from "./codex-footed.ts";
 import { titledCandidate } from "./codex-titles.ts";
-import { codexSidebarVisible } from "../../dialogs/codex-side-chat.ts";
+import { codexChatInFront, codexSidebarVisible } from "../../dialogs/codex-side-chat.ts";
 import { forgetAllCodexQuestionScans, forgetCodexQuestionScanFor, type QueuedQuestion, unansweredCodexQuestions } from "./codex-questions.ts";
 export { type QueuedQuestion, unansweredCodexQuestions };
 
@@ -1242,7 +1242,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     boundNewer = [];
   }
   const asRead = paths.length ? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }) : null;
-  if (asRead && codexSidebarVisible(asRead.text)) return null;
+  // which of the two a side chat's screen shows is told by its thread alone (codex-display.ts)
+  if (asRead && (codexSidebarVisible(asRead.text) || codexChatInFront(asRead.text) === "side")) return null;
   const hidden = store?.lockHolderBirth !== undefined;
   // The process environment identifies a store, not which of its threads is on screen.
   const checkPeers = hidden || folderRollouts.size > 1 || crowded;

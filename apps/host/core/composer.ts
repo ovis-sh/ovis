@@ -35,6 +35,8 @@ import { codexQuestionsCollapsed } from "../panes/prompt-read.ts";
 import { agentPickerWaits, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
 import { withoutEchoedDevinDraft } from "../dialogs/fallback.ts";
 import { codexOwnScreenOpen, CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
+import { codexChatInFront } from "../dialogs/codex-side-chat.ts";
+import { codexChatShown } from "../panes/codex-chat-shown.ts";
 import { type PendingIdentity, PendingInputError } from "../panes/pending-input.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
@@ -179,10 +181,13 @@ async function paneRootsAs(pane: HerdrPane | undefined, kind: string): Promise<A
 
 export function pendingIdentity(pane: HerdrPane): PendingIdentity {
   const agent = resolveAgent(pane).agent;
+  const codexSelection = agent === "codex" ? codexMessageSelection(pane) : undefined;
   return {
     agent, terminalId: pane.terminal_id,
     session: agentSessionKey(pane.agent_session),
-    codexSelection: agent === "codex" ? codexMessageSelection(pane) : undefined,
+    codexSelection,
+    // Ovis's own server names the main conversation, whichever the terminal has in front
+    codexChat: agent !== "codex" ? undefined : codexSelection ? "main" : codexChatShown(pane.pane_id, pane.terminal_id),
     codexReport: agent === "codex" ? codexResumeHint(pane.pane_id, pane.terminal_id) ?? undefined : undefined,
     claudeSelection: pane.agent_session?.source === OVIS_CLAUDE_SOURCE ? pane.agent_session.selection : undefined,
   };
@@ -248,6 +253,11 @@ function checkOpenCodeDraft(live: string, identity?: PendingIdentity): void {
   }
 }
 
+const OTHER_CODEX_CHAT = {
+  main: "Codex's side chat is in front in the terminal. Switch to the main chat there (ctrl+/), then send.",
+  side: "Codex's side chat is not in front in the terminal anymore. Check the conversation, then send.",
+};
+
 /**
  * Any other agent's input box whose recorded shape reports typed text (packages/protocol/input-row.ts typedDraft), refused
  * with input_draft only when it shows text a person typed: the paste would join it and the Enter send both
@@ -268,6 +278,10 @@ export async function freeAgentInput(paneId: string, agent: string | null, ident
     const colors = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
     const live = (await paneRead({ paneId, source: "detection", format: "text" })).text;
     if (codexScreens && codexOwnScreenOpen(live)) throw new HerdrError("agent_blocked", CODEX_OWN_SCREEN_MESSAGE);
+    // the keys go to the chat in front, which is not the one the message was written in once ctrl+/ was pressed there
+    if (agent === "codex" && identity?.codexChat !== undefined && (codexChatInFront(live) ?? identity.codexChat) !== identity.codexChat) {
+      throw withCheck(new HerdrError("pending_target_changed", OTHER_CODEX_CHAT[identity.codexChat]), "codex-other-chat-in-front");
+    }
     if (agent === "opencode") checkOpenCodeDraft(live, identity);
     if (codexScreens !== "queue" && !drawsColour(colors)) return;
     if (!showsLive(colors, live)) continue;
