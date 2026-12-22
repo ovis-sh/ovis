@@ -26,6 +26,8 @@ describe("a pane's document panel", () => {
   let stats: string[];
   let gone: Set<string>;
   let refused: Set<string>;
+  /** how many of the next requests for a file never reach the PC */
+  let lost: number;
   let opened: string[];
   let popups: string[];
   let pages: string[];
@@ -45,6 +47,7 @@ describe("a pane's document panel", () => {
     stats = [];
     gone = new Set();
     refused = new Set();
+    lost = 0;
     opened = [];
     popups = [];
     pages = [];
@@ -60,6 +63,7 @@ describe("a pane's document panel", () => {
         const name = path.split("/").at(-1) ?? "";
         if (url.pathname === "/api/fs/stat") {
           stats.push(path);
+          if (lost > 0) { lost -= 1; throw new TypeError("Failed to fetch"); }
           if (gone.has(name) || name.startsWith("folder")) return Response.json({ error: { code: "not_found", message: "no readable file at that path" } }, { status: 404 });
           if (refused.has(name)) return Response.json({ error: { code: "open_refused", message: "Target could not be opened safely." } }, { status: 403 });
           const picture = name.startsWith("picture");
@@ -278,6 +282,20 @@ describe("a pane's document panel", () => {
     await act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
     await flush(() => state() === "forbidden");
   });
+
+  it("asks again by itself for a file whose request was lost while the PC stayed connected", async () => {
+    lost = 2;
+    await open("docs/a.md");
+    await draw();
+    const state = () => page.container.querySelector<HTMLElement>(".file-viewer-gone")?.dataset["failure"];
+    await flush(() => state() === "offline");
+    const deadline = Date.now() + 9_000;
+    while (!shownBody().includes("Body of a.md.") && Date.now() < deadline) await act(async () => { await Bun.sleep(50); });
+    expect(shownBody()).toContain("Body of a.md.");
+    expect(state()).toBeUndefined();
+    // the first read, one question that was lost too, one that was answered, and the read after it
+    expect(stats).toHaveLength(4);
+  }, 12_000);
 
   it("keeps a picture in a tab of its own, drawn as a picture", async () => {
     await open("docs/a.md");
