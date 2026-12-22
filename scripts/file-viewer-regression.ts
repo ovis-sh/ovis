@@ -20,7 +20,9 @@ async function openSettingsByKeys(page: Page): Promise<void> {
 async function fileAction(scope: Locator | Page, name: string): Promise<Locator> {
   const link = scope.getByRole("link", { name, exact: true });
   if (await link.isVisible()) return link;
-  const item = scope.getByRole("menuitem", { name, exact: true });
+  // a pane's menu hangs from the page, not from the viewer
+  const page = "page" in scope ? scope.page() : scope;
+  const item = page.getByRole("menuitem", { name, exact: true });
   if (!(await item.isVisible())) await scope.getByRole("button", { name: "More", exact: true }).click();
   await item.waitFor();
   return item;
