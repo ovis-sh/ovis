@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from "bun:test";
 import { act, createElement } from "react";
 import * as clipboard from "../lib/clipboard.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
@@ -71,6 +71,34 @@ describe("SSH bridge security notices", () => {
     await act(async () => { button("Copy")!.click(); });
     expect(button("Copied")).toBeDefined();
     expect(copied.mock.calls.map(([text]) => text)).toEqual(["kill 111", "kill 222"]);
+  });
+
+  it("says nothing on the next PC of a copy that ends only after it is shown", async () => {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    spyOn(clipboard, "copyText").mockImplementation(() => promise);
+    const [mac, linux] = [`ssh-mac-late-${crypto.randomUUID()}`, `ssh-linux-late-${crypto.randomUUID()}`];
+    await draw("Mac", mac, { id: mac, leftover_bridge: { command: "kill 111" } });
+    await act(async () => { button("Copy")!.click(); });
+    await draw("Linux", linux, { id: linux, leftover_bridge: { command: "kill 222" } });
+    await act(async () => { resolve(true); });
+    expect(button("Copy")).toBeDefined();
+    expect(button("Copied")).toBeUndefined();
+  });
+
+  it("says Copied for its whole moment after a second copy too", async () => {
+    spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+    const id = `ssh-twice-${crypto.randomUUID()}`;
+    await draw("Mac", id, { id, leftover_bridge: { command: "kill 111" } });
+    jest.useFakeTimers();
+    try {
+      await act(async () => { button("Copy")!.click(); });
+      await act(async () => { jest.advanceTimersByTime(1500); });
+      await act(async () => { button("Copied")!.click(); });
+      await act(async () => { jest.advanceTimersByTime(1500); });
+      expect(button("Copied")).toBeDefined();
+      await act(async () => { jest.advanceTimersByTime(200); });
+      expect(button("Copy")).toBeDefined();
+    } finally { jest.useRealTimers(); }
   });
 
   it("offers no Copy without a stop command, or on the protected-channel notice", async () => {

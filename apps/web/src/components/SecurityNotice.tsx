@@ -20,8 +20,8 @@ const dismissedRows = new Set<string>();
 export function SecurityNotice({ pc, row }: { readonly machineId?: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "bridge_fallback" | "leftover_bridge"> | undefined }) {
   const t = useT();
   const [, dismissedNow] = useState(0);
-  // the command copied: Copied speaks of it only while it is the one shown
-  const [copied, setCopied] = useState<string | null>(null);
+  // the last copy: Copied speaks of its command only, and each copy starts its moment anew
+  const [copied, setCopied] = useState<{ command: string } | null>(null);
   useEffect(() => {
     if (copied === null) return;
     const timer = window.setTimeout(() => setCopied(null), 1600);
@@ -51,7 +51,7 @@ export function SecurityNotice({ pc, row }: { readonly machineId?: string; reado
         </UiTooltip>
       </UiTooltipProvider>
       <div className="notice-actions">
-        {command !== null && <Button className="pointer-coarse:[&.btn]:min-h-[var(--touch-target)]" onClick={() => void copyText(command).then((ok) => { if (ok) setCopied(command); })}>{t(copied === command ? "Copied" : "Copy")}</Button>}
+        {command !== null && <Button className="pointer-coarse:[&.btn]:min-h-[var(--touch-target)]" onClick={() => void copyText(command).then((ok) => { if (ok) setCopied({ command }); })}>{t(copied?.command === command ? "Copied" : "Copy")}</Button>}
         <Button className="pointer-coarse:[&.btn]:min-h-[var(--touch-target)]" onClick={() => { dismissedRows.add(quiet.key); dismissedNow((count) => count + 1); }}>{t("OK")}</Button>
       </div>
     </div>
