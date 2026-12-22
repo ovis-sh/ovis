@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useLayoutEffect, useRef, type MouseEvent } from "react";
 import { FolderGit2, Package, Puzzle, UserRound, X, type LucideIcon } from "lucide-react";
 
 import type { SlashCommand } from "../../../../packages/protocol/protocol.ts";
@@ -44,12 +44,22 @@ export interface ComposerMenusProps {
   onClose: (event: MouseEvent<HTMLButtonElement>) => void;
 }
 
+/** The close button stays put while the list scrolls: marks the rows it is over now, which then end before it. */
+function markUnderClose(menu: HTMLElement | null): void {
+  const close = menu?.querySelector(".composer-menu-close")?.getBoundingClientRect();
+  if (!menu || !close) return;
+  const rows = [...menu.querySelectorAll<HTMLElement>('[role="option"]')].map((row) => ({ row, box: row.getBoundingClientRect() }));
+  for (const { row, box } of rows) row.toggleAttribute("data-under-close", box.top < close.bottom && box.bottom > close.top);
+}
+
 /** The composer's suggestion menus above the box: the slash or `@` list, a file list that could not be read, a slash word that matches nothing. */
 export function ComposerMenus({
   menuId, trigger, menuOpen, filesFailedShown, slashUnmatched, selectedIndex, atChoices, hasAtSkills, files, filesFailed,
   orderedCommands, groupedBySource, skillTriggers, onPick, onClose,
 }: ComposerMenusProps) {
   const t = useT();
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => markUnderClose(menuRef.current));
   const menuClose = (
     <button type="button" className={COMPOSER_MENU_CLOSE_CLS} aria-label={t("Close suggestions")} title={t("Close suggestions")}
       onMouseDown={(event) => event.preventDefault()}
@@ -59,7 +69,7 @@ export function ComposerMenus({
   );
   return <>
     {menuOpen && trigger && (
-      <div className={COMPOSER_MENU_CLS}>
+      <div ref={menuRef} className={COMPOSER_MENU_CLS} onScroll={(event) => markUnderClose(event.currentTarget)}>
         {menuClose}
         <div id={menuId} className="composer-menu-list flex-none flex flex-col" role="listbox" aria-label={t(trigger.kind === "slash" ? "Slash commands" : hasAtSkills ? "Skills and files" : "Files")}>
         {(() => {
@@ -101,7 +111,7 @@ export function ComposerMenus({
                   {Owner !== null && <Owner aria-hidden="true" />}
                   <span className={description === "" ? COMPOSER_MENU_MAIN_CLS : `${COMPOSER_MENU_MAIN_CLS} ${COMPOSER_MENU_NAMED_CLS}`}>{prefix}{command.name}</span>
                   {owner !== null && <span className="visually-hidden">{owner}</span>}
-                  {description !== "" && <span className={`${COMPOSER_MENU_HINT_CLS}${command.origin !== undefined ? " [@media(max-width:480px)]:pl-[calc(var(--icon-size-md)+var(--space-2))]" : ""}`}>{description}</span>}
+                  {description !== "" && <span className={`${COMPOSER_MENU_HINT_CLS}${command.origin !== undefined ? " [@media(max-width:480px)]:ps-[calc(var(--icon-size-md)+var(--space-2))]" : ""}`}>{description}</span>}
                   {withSource && owner === null && <span className={command.source === "builtin" ? "visually-hidden" : COMPOSER_MENU_SOURCE_CLS}>{t(SOURCE_LABEL[command.source])}</span>}
                 </button>
               );

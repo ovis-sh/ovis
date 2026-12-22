@@ -5,3 +5,6 @@
 
 ### Fixed
 - On a phone, "No command matches" in the command list no longer runs under the close button.
+- In the command list, a long name is cut short instead of pushing its description or source out of
+  the row, the close button no longer covers a source while the list scrolls, and high contrast mode
+  shows which row is chosen.
