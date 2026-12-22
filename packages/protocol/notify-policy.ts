@@ -105,7 +105,8 @@ export function paneNotificationTag(paneId: string, machineId = "local"): string
  * a quick answer is read where it was asked), or every one.
  * `permission`: an agent that said it waits for a permission (herdr-core's `agent_kind`); absent,
  * it follows `input`, as it did before there was a choice. A blocked agent that does not say what it
- * waits for is `input`. `error`: a turn that stopped on an error (OmO and GJC say so); absent is off.
+ * waits for is `input`. `error`: a turn that stopped on an error (Claude Code, Codex, OmO,
+ * GJC and Letta say so); absent is on.
  * `pcs_off`: the PCs whose panes this device hears nothing of, each by its relay ID where it has one
  * (one both its own server and every roster know it by), else by its name; absent is none.
  */
@@ -158,7 +159,7 @@ export function alertKindAllowed(prefs: AlertPrefs, kind: AlertKind): boolean {
     case "permission": return prefs.permission ?? prefs.input;
     case "done":
     case "ended": return prefs.done !== "off";
-    case "error": return prefs.error === true;
+    case "error": return prefs.error ?? true;
   }
 }
 

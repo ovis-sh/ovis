@@ -1,6 +1,7 @@
 /** The Web Push service. What it is told and keeps (its files, the alert timing, the PushService contract) is in push-payload.ts, which describes it all. */
 
 import { remember } from "../../platform/remember.ts";
+import { AgentPanes } from "../../../../packages/protocol/agent-panes.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
@@ -418,6 +419,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   const turnStart = new Map<string, number>();
   /** measured duration of the last reported turn, kept while a card wait still covers a finish */
   const turnWorked = new Map<string, number | null>();
+  const agentPanes = new AgentPanes();
   const waiting = new Map<string, Scheduled>();
   const unsent = new Set<Scheduled>();
   const inFlight = new Set<Promise<void>>();
@@ -582,6 +584,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   /** `timed`: a turn this change begins is timed from now; a first reading came after its turn began. `reported`: status without card-wait overlay, which long-turn duration is measured from. */
   async function statusChanged(paneId: string, status: AgentStatus, machineId: string, timed: boolean, reported: AgentStatus = status): Promise<void> {
     const key = paneStorageId(machineId, paneId);
+    agentPanes.heard(key, status);
     const previousReported = lastReported.get(key);
     lastReported.set(key, reported);
     let worked: number | null = null;
@@ -753,6 +756,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         titles.set(key, `${machineName ? machineName + " · " : ""}${withWindowName(pushPaneTitle(pane), window)}`);
         if (window !== null) windows.set(key, window); else windows.delete(key);
         workspaces.set(key, pane.workspace_id);
+        agentPanes.see(key, pane);
         if (pane.agent_kind) kinds.set(key, pane.agent_kind); else kinds.delete(key);
         if (!lastStatus.has(key)) lastStatus.set(key, pane.agent_status);
         if (!lastReported.has(key)) lastReported.set(key, seedOptions?.reported?.get(pane.pane_id) ?? pane.agent_status);
@@ -811,7 +815,7 @@ export function createPushService(options: PushServiceOptions): PushService {
 
     resetLocal() {
       for (const entry of unsent) if (entry.machineId === "local") { entry.silenced = true; entry.cancel(); }
-      for (const store of [lastStatus, lastReported, titles, windows, workspaces, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked]) {
+      for (const store of [lastStatus, lastReported, titles, windows, workspaces, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked, agentPanes]) {
         for (const key of store.keys()) if (!key.startsWith("remote:")) store.delete(key);
       }
     },
@@ -856,6 +860,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     moved(from, to, status, machineId = "local") {
       const before = paneStorageId(machineId, from);
       const after = paneStorageId(machineId, to);
+      if (before !== after) agentPanes.moved(before, after);
       if (before === after || !lastStatus.has(before)) return;
       if (status === "working") {
         // Preserve ordinary finish delivery on a move, but the long presence fallback requires no follow-up.
@@ -946,7 +951,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       changes.delete(key);
       turnStart.delete(key);
       turnWorked.delete(key);
-      if (muted(machineId, paneId)) return;
+      if (!agentPanes.had(key) || muted(machineId, paneId)) return;
       const to = [...store().values()].filter((subscription) => {
         const prefs = subscription.alerts ?? DEFAULT_ALERTS;
         return alertKindAllowed(prefs, "ended") && alertPcAllowed(prefs, ...pcKeys(machineId));

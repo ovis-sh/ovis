@@ -344,6 +344,30 @@ describe("push delivery", () => {
     expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis"]);
   });
 
+  it("says nothing of a plain shell that was exited, as a person does all day in their own terminal", async () => {
+    const push = subscribed();
+    push.seed([pane("w1:p1", "unknown", "zsh")]);
+    await push.onEnded("w1:p1");
+    // nor of one nothing was heard of yet
+    await push.onEnded("w1:p2");
+    await push.settled();
+    expect(fake.received).toHaveLength(0);
+  });
+
+  it("tells of the terminal an agent ran in, also after the agent quit or the pane moved, and not of a new shell under its ID", async () => {
+    const push = subscribed();
+    push.seed([{ ...pane("w1:p1", "unknown", "claude"), agent: "claude" }]);
+    push.seed([pane("w1:p1", "unknown", "zsh")]);
+    push.moved("w1:p1", "w2:p1", "unknown");
+    await push.onEnded("w1:p1");
+    expect(fake.received).toHaveLength(0);
+    await push.onEnded("w2:p1");
+    expect(fake.received.map((received) => received.payload.pane_id)).toEqual(["w2:p1"]);
+    push.seed([{ ...pane("w2:p1", "unknown", "zsh"), terminal_id: "term_new" }]);
+    await push.onEnded("w2:p1");
+    expect(fake.received).toHaveLength(1);
+  });
+
   it("tells the device a pane's terminal ended, under its last known title", async () => {
     const push = subscribed();
     push.seed([pane("w1:p1", "working", "vim notes.md")]);
@@ -785,15 +809,16 @@ describe("alert timing and each device's choice", () => {
     expect(await ask({ input: false, done: "off", permission: true })).toEqual([]);
   });
 
-  it("tells a turn that stopped on an error only to a device that asked, unless the pane moves on first", async () => {
-    const off = timed({ input: true, done: "always" });
+  it("tells a turn that stopped on an error unless the device turned that off, or the pane moves on first", async () => {
+    const off = timed({ input: true, done: "always", error: false });
     await off.push.onStatus("w1:p1", "working");
     await off.push.onStatus("w1:p1", "idle");
     await off.push.onFailed("w1:p1");
     await off.push.settled();
     expect(fake.received).toHaveLength(0);
 
-    const on = timed({ input: true, done: "off", error: true });
+    // a device that never chose hears of errors
+    const on = timed({ input: true, done: "off" });
     await on.push.onStatus("w1:p1", "working");
     await on.push.onStatus("w1:p1", "idle");
     await on.push.onFailed("w1:p1");
@@ -933,6 +958,7 @@ it("persists device ownership and refuses revoked and legacy subscriptions after
   expect(JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8"))[0].device_id).toBe("device-a");
   active.clear();
   const restarted = createPushService({ loopbackHttp: true, stateDir, canDeliver });
+  restarted.seed([pane("w1:p1", "working", "claude")]);
   await restarted.onEnded("w1:p1");
   expect(fake.received).toHaveLength(0);
   restarted.revokeDevice("device-a");
@@ -943,6 +969,7 @@ it("persists device ownership and refuses revoked and legacy subscriptions after
   await migrated.onEnded("w1:p1");
   expect(fake.received).toHaveLength(0);
   migrated.subscribe(fake.subscription, undefined, null);
+  migrated.seed([pane("w1:p1", "working", "claude")]);
   await migrated.onEnded("w1:p1");
   expect(fake.received).toHaveLength(1);
 });
@@ -1069,6 +1096,7 @@ it("keeps a subscription made through the open LAN only while the LAN stays open
   });
   expect((await handlePushRequest(request, "/api/push/subscribe", push, undefined))?.status).toBe(204);
   expect(JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8"))[0]).not.toHaveProperty("device_id");
+  push.seed([pane("w1:p1", "working", "claude"), pane("w1:p2", "working", "claude")]);
   await push.onEnded("w1:p1");
   expect(fake.received).toHaveLength(1);
   // pairing a device closes the open LAN: its earlier subscriber hears nothing more

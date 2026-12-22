@@ -7,6 +7,7 @@ import { alertPaneTitle } from "../components/SidebarParts.tsx";
 import type { Settings } from "./settings-model.ts";
 import type { SelectionMark } from "./selectionMark.ts";
 import { alertPcAllowed, dismissedAlertStatus, dismissPaneNotifications, shouldNotifyStatus, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
+import { AgentPanes } from "../../../../packages/protocol/agent-panes.ts";
 import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { dismissBlockedDroplet, dropletAllows, endedTurn, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
@@ -99,7 +100,9 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     for (const event of events) window.addEventListener(event, unlock, true);
     return () => { for (const event of events) window.removeEventListener(event, unlock, true); };
   }, [settings.alertSound]);
+  const agentPanes = useRef(new AgentPanes());
   const onRoster = useCallback((machines: Machine[]) => {
+    for (const machine of machines) for (const pane of machine.snapshot?.panes ?? []) agentPanes.current.see(paneStorageId(machine.id, pane.pane_id), pane);
     const { pcsOff } = readAlertFilters();
     const keyed = keyedAlertPcs(pcsOff, machines);
     if (keyed !== pcsOff) updateAlertFilters({ pcsOff: keyed });
@@ -114,6 +117,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
   }, []);
   const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const key = paneStorageId(machine.id, message.pane_id);
+    agentPanes.current.heard(key, message.agent_status);
     const previous = statusRef.current.get(key);
     const status = alertStatus(message.agent_status, message.background_wait);
     statusRef.current.set(key, status);
@@ -132,6 +136,8 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
   const onPaneExited = useCallback((machine: Machine, message: PaneExitedMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
     const worked = endedTurn(turnStartRef.current, lastTurnRef.current, paneStorageId(machine.id, message.pane_id), Date.now());
+    if (pane) agentPanes.current.see(paneStorageId(machine.id, pane.pane_id), pane);
+    if (!agentPanes.current.had(paneStorageId(machine.id, message.pane_id))) return;
     if (!alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
     if (pane && !paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) && dropletAllows(alertsRef.current, "done", worked)) {
       dropIn(machine, pane, "ended");

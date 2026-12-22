@@ -36,8 +36,8 @@ describe("the language of the chat webhook's messages", () => {
     await act(async () => { document.querySelector<HTMLButtonElement>("button[type='submit']")!.click(); });
     await act(async () => { document.querySelector<HTMLElement>("[role='switch']")!.click(); });
     expect(saves.map((save) => save.alerts)).toEqual([
-      { input: true, done: "long", language: "ko" },
-      { input: false, done: "long", language: "ko" },
+      { input: true, done: "long", error: true, language: "ko" },
+      { input: false, done: "long", error: true, language: "ko" },
     ]);
   });
 });
