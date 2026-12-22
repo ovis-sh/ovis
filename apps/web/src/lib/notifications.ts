@@ -176,7 +176,8 @@ async function show(paneId: string | null, title: string, notice: { body: string
   const alertId = crypto.randomUUID();
   const options: NotificationOptions = { body: notice.body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId, ...(notice.kind ? { kind: notice.kind } : {}) }, icon: "/icons/icon-192.png?v=sheep2" };
   try {
-    const registration = await alertWorker();
+    // no wait in the desktop app: an answer that comes at once must find the alert to close
+    const registration = desktop ? undefined : await alertWorker();
     if (registration?.active) {
       // iOS keeps the pane's earlier alerts despite the tag: close them as a push does (apps/web/public/sw.js),
       // only the ones up before this alert, so one shown meanwhile stays

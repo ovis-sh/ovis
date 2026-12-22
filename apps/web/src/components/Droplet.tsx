@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { X } from "lucide-react";
-import { flickVelocity, onDismissBlockedDroplet, onDroplet, type PressSample, type QueuedDroplet } from "../lib/droplet.ts";
+import { flickVelocity, onDismissDroplet, onDroplet, type PressSample, type QueuedDroplet } from "../lib/droplet.ts";
 import { useT } from "../lib/i18n.ts";
 import { useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { STATUS_WORD } from "../lib/status.ts";
@@ -120,9 +120,9 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
     leave();
   }), [leave]);
 
-  useEffect(() => onDismissBlockedDroplet((machineId, paneId) => {
+  useEffect(() => onDismissDroplet((machineId, paneId, kind) => {
     const matches = (notice: QueuedDroplet | null) =>
-      notice?.kind === "blocked" && notice.machineId === machineId && notice.paneId === paneId;
+      notice?.kind === kind && notice.machineId === machineId && notice.paneId === paneId;
     if (matches(pending.current)) pending.current = null;
     if (matches(currentRef.current)) leave();
   }), [leave]);

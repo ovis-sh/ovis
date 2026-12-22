@@ -11,7 +11,7 @@ import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { pageInUse } from "./presence.ts";
 import { machineOnline } from "./relay/pcSession.ts";
-import { dismissBlockedDroplet, dropletAllows, endedTurn, isNews, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
+import { dismissDroplet, dropletAllows, endedTurn, isNews, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
 import { canPlayAlertSound, playAlertSound, recheckAlertSounds, unlockAlertSound, type AlertSoundKind } from "./alertSound.ts";
 import { createAlertTurnPlayer } from "./alertTurns.ts";
 import { splitShows, type SplitState } from "./split.ts";
@@ -28,7 +28,7 @@ function statusToTell(pane: Pick<HerdrPane, "agent_status" | "background_wait" |
 
 const alerting = (list: Machine[]) => list.map((machine) => ({
   id: machine.id,
-  snapshot: machine.snapshot && { panes: machine.snapshot.panes.map((pane) => ({ pane_id: pane.pane_id, agent_status: statusToTell(pane), agent_kind: (pane as HerdrPane).agent_kind })) },
+  snapshot: machine.snapshot && { panes: machine.snapshot.panes.map((pane) => ({ pane_id: pane.pane_id, agent_status: statusToTell(pane) })) },
 }));
 
 /**
@@ -41,7 +41,7 @@ function dismissResolvedAlert({ machineId, paneId }: { machineId: string; paneId
   const status = dismissedAlertStatus(previous, next);
   if (!status) return;
   void dismissPaneNotifications(paneId, machineId, status);
-  if (status === "blocked") dismissBlockedDroplet(machineId, paneId);
+  if (status !== "done") dismissDroplet(machineId, paneId, status);
 }
 
 /** A pane's name in an alert: its sidebar name, then its window's (tab's) own name as the PC's roster lists it. */
@@ -50,6 +50,7 @@ function alertName(machine: Machine, pane: HerdrPane): string {
 }
 
 export interface AlertSignalsParams {
+  locked: boolean | null;
   settings: Settings;
   selectionRef: RefObject<SelectionMark>;
   drawerOpenRef: RefObject<boolean>;
@@ -65,7 +66,7 @@ export interface AlertSignalsParams {
   alertSoundRef: RefObject<boolean>;
 }
 
-export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef }: AlertSignalsParams) {
+export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef }: AlertSignalsParams) {
   const dropIn = useCallback((machine: Machine, pane: HerdrPane, kind: DropletKind) => {
     if (!alertsOnRef.current || document.visibilityState !== "visible") return;
     const open = selectionRef.current;
@@ -127,7 +128,24 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     asked.current.delete(key);
     if (told) waiting.tell(told.agentKind);
   }, []);
-  useEffect(() => () => { for (const key of [...asked.current.keys()]) settleAsked(key, null); }, []);
+  const dropAsked = useCallback((machineId?: string) => {
+    for (const [key, waiting] of asked.current) if (machineId === undefined || waiting.machineId === machineId) settleAsked(key, null);
+  }, []);
+  // a device locked out is told nothing more
+  useEffect(() => () => { dropAsked(); }, [locked]);
+  /** Panes as last listed whose question was answered since: the page keeps such a row for a moment, and what it asked with it. */
+  const answered = useRef(new WeakSet<HerdrPane>());
+  /** A PC's roster says what its panes ask, or that they ask nothing any more. */
+  const settleByRoster = useCallback((machine: Machine) => {
+    if (!machine.snapshot) return;
+    const listed = new Map(machine.snapshot.panes.map((pane) => [paneStorageId(machine.id, pane.pane_id), pane]));
+    for (const [key, { machineId }] of asked.current) {
+      if (machineId !== machine.id) continue;
+      const pane = listed.get(key);
+      if (!pane || statusToTell(pane) !== "blocked") settleAsked(key, null);
+      else if (pane.agent_kind) settleAsked(key, { agentKind: pane.agent_kind });
+    }
+  }, []);
   /**
    * The newest roster, by PC then pane, of the connected PCs only: no other can say that a pane is gone.
    * `known`: what this page took each pane for right after it.
@@ -138,6 +156,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
   const onRosterOpened = useCallback(() => { latest.current = { panes: new Map(), known: new Map() }; }, []);
   const onAlertPaneMoved = useCallback((machineId: string, from: string, to: string) => {
     const before = paneStorageId(machineId, from);
+    // the next roster lists the pane under its new ID only: its question is told now, as it was asked
     settleAsked(before, {});
     moved.current.set(before, paneStorageId(machineId, to));
   }, []);
@@ -166,16 +185,10 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     const keyed = keyedAlertPcs(pcsOff, machines);
     if (keyed !== pcsOff) updateAlertFilters({ pcsOff: keyed });
     const next = alerting(machines);
-    for (const machine of next) {
-      const listed = new Set(machine.snapshot?.panes.map((pane) => paneStorageId(machine.id, pane.pane_id)));
-      if (machine.snapshot) for (const [key, { machineId }] of asked.current) if (machineId === machine.id && !listed.has(key)) settleAsked(key, null);
-      for (const pane of machine.snapshot?.panes ?? []) {
-        const key = paneStorageId(machine.id, pane.pane_id);
-        dismissResolvedAlert({ machineId: machine.id, paneId: pane.pane_id }, statusRef.current.get(key), pane.agent_status);
-        if (pane.agent_status !== "blocked") settleAsked(key, null);
-        else if (pane.agent_kind) settleAsked(key, { agentKind: pane.agent_kind });
-      }
+    for (const machine of next) for (const pane of machine.snapshot?.panes ?? []) {
+      dismissResolvedAlert({ machineId: machine.id, paneId: pane.pane_id }, statusRef.current.get(paneStorageId(machine.id, pane.pane_id)), pane.agent_status);
     }
+    for (const machine of machines) settleByRoster(machine);
     seedStatuses(statusRef.current, next, { started: turnStartRef.current, lasted: lastTurnRef.current });
     tidyAlerts(machines);
   }, []);
@@ -188,23 +201,29 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
     const worked = trackTurn(turnStartRef.current, key, previous, status, Date.now());
     if (worked !== null) lastTurnRef.current.set(key, worked);
-    if (status !== "blocked") settleAsked(key, null);
+    if (status !== "blocked") {
+      settleAsked(key, null);
+      if (pane) answered.current.add(pane);
+    }
     if (!pane || !isNews(previous, status)) return;
     const heard = () => !paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) && alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name);
     // one rule for the card, the sound and the notification: what this device chose to hear
-    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string) => {
-      if (!heard() || !dropletAllows(alertsRef.current, status, worked, agentKind)) return;
+    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string): boolean => {
+      if (!heard() || !dropletAllows(alertsRef.current, status, worked, agentKind)) return false;
       if (surfaces.inApp) {
         const kind = status === "blocked" ? "blocked" : status === "failed" ? "failed" : "done";
         dropIn(machine, pane, kind);
         chime(machine, pane, kind === "done" ? "done" : "blocked");
       }
       if (surfaces.notification && alertsOnRef.current && !pushOnRef.current) void showPaneStatusNotification(message.pane_id, `${machine.name} · ${alertName(machine, pane)}`, status, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id, agentKind);
+      return true;
     };
-    if (status !== "blocked" || pane.agent_kind) { tell({ inApp: true, notification: true }, pane.agent_kind); return; }
+    const agentKind = answered.current.has(pane) ? undefined : pane.agent_kind;
+    if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }
     // the card and the sound do not name what is asked: they wait only where this device chose the two apart
     const alike = alertsAllow(alertsRef.current, "blocked", "permission") === alertsAllow(alertsRef.current, "blocked");
-    if (alike) tell({ inApp: true, notification: false });
+    // what is off as the question comes stays quiet, all of it
+    if (alike && !tell({ inApp: true, notification: false })) return;
     settleAsked(key, null);
     asked.current.set(key, {
       machineId: machine.id,
@@ -225,9 +244,10 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
   }, []);
   // one notice for the PC, which the ended alerts' choice governs: none of its panes tells its own end
   const onTerminalsLost = useCallback((machine: Machine) => {
+    dropAsked(machine.id);
     if (alertsRef.current.done === "off" || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
     if (alertsOnRef.current && document.visibilityState === "visible") showDroplet({ machineId: machine.id, paneId: "", agent: null, title: machine.name, machine: null, kind: "lost" });
     if (alertsOnRef.current && !pushOnRef.current) void showTerminalsLostNotification(machine.name, machine.id);
   }, []);
-  return { dropIn, chime, onRoster, onRosterOpened, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
+  return { dropIn, chime, onRoster, onRosterOpened, onPcRoster: settleByRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
 }

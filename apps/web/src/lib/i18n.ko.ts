@@ -198,6 +198,8 @@ const BASE: Record<string, string> = {
   "soon": "준비 중",
   "Terminal": "터미널",
   "Open Terminal": "터미널 열기",
+  "This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.": "이 PC에서 선택한 대화로 보낼 수 없습니다. 초안은 남아 있습니다. 터미널을 사용하세요.",
+  "Read only": "읽기 전용",
   "herdr {version} · protocol {protocol}": "herdr {version} · 프로토콜 {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · 프로토콜 {protocol}",
   "live": "연결됨",
@@ -387,7 +389,7 @@ const BASE: Record<string, string> = {
 
   "The question on screen changed; check it and answer again.": "화면의 질문이 바뀌었습니다. 확인하고 다시 답하세요.",
   "The answer could not be confirmed as sent.": "답변 전송을 확인할 수 없습니다.",
-  "The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next.": "답변 전송을 확인할 수 없습니다. Codex 입력창에 초안이 남아 있을 수 있으니 다음 전송 전에 확인하세요.",
+  "The answer could not be confirmed as sent. A draft may be left in the agent's input: check it before you send anything next.": "답변 전송을 확인할 수 없습니다. 에이전트 입력창에 초안이 남아 있을 수 있으니 다음 전송 전에 확인하세요.",
   "This answer cannot be sent from here as written. Change it, or answer in the terminal.": "이 답변은 지금 형태로는 여기서 보낼 수 없습니다. 답변을 고치거나 터미널에서 답하세요.",
   "Reconnect": "다시 연결",
   "Discard": "버리기",

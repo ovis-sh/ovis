@@ -319,7 +319,7 @@ function shownAfter(previous: Machine[], answer: RosterAnswer): Machine[] {
   return sameData(previous, next) ? previous : next;
 }
 
-export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef }: {
+export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef }: {
   machineSessions: MachineSessionRegistry;
   locked: boolean | null;
   onRosterStream: (update: RosterStreamUpdate, pollingOnly?: boolean) => void;
@@ -327,6 +327,7 @@ export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, 
   ledger: RefObject<RosterLedger>;
   recovery: RefObject<Set<string>>;
   onRoster: ReturnType<typeof useAlertSignals>["onRoster"];
+  onPcRoster: ReturnType<typeof useAlertSignals>["onPcRoster"];
   reorderCoordinator: ReorderCoordinator;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
   rosterIn: () => void;
@@ -503,6 +504,7 @@ export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, 
       pruneWaitingSends([row]);
       docPanels.observe([row]);
       observePaneSessions([row], readAfter);
+      onPcRoster(row);
       optimisticRoster.reconcileMachines([row]);
       reorderCoordinator.roster(withOtherPcs(pageRoster(machinesRef.current)), { kind: "event" });
     });
