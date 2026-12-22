@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CI_JOBS, matrixJobs } from "./release-ci-reuse.ts";
+import { CI_BROWSER_SHARDS, CI_JOBS, matrixJobs } from "./release-ci-reuse.ts";
 import { DEPLOY_ACTIONS, type Job, parseWorkflow, root, runScript, scriptProblems, type Step, stepList } from "./shell-workflow-rules.ts";
 
 type CallJob = Job & { name?: string; with?: Record<string, unknown>; secrets?: string | Record<string, string>; "continue-on-error"?: boolean; strategy?: unknown };
@@ -180,11 +180,14 @@ describe("release-validate.yml", () => {
     });
   });
 
-  test("runs the upgrade probe on a GitHub-hosted runner, with no token and no cache", () => {
+  test("runs both upgrade probes on a GitHub-hosted runner, with no token and no cache", () => {
     expect(upgrade["runs-on"]).toBe("ubuntu-24.04");
     expect(upgrade.needs).toBeUndefined();
     expect(upgrade.steps!.find((candidate) => candidate.uses === "./.github/actions/setup-ci")!.with).toEqual({ cache: "none" } as unknown as Record<string, string>);
     expect(upgrade.steps!.at(-1)!.run).toBe("bun scripts/upgrade-probe.ts");
+    // the source install's own, which checks out the release before: it needs the whole history
+    expect(upgrade.steps!.at(-2)!.run).toBe("bun scripts/source-upgrade-probe.ts");
+    expect(upgrade.steps![0]!.with).toMatchObject({ "fetch-depth": 0 });
     expect(JSON.stringify(upgrade)).not.toMatch(/token/i);
   });
 
@@ -367,7 +370,7 @@ describe.skipIf(process.platform === "win32")("the reuse job's answer", () => {
     total_count: 1,
     workflow_runs: [{ id: RUN, path: ".github/workflows/ci.yml", event: "push", head_branch: "main", head_sha: SHA, status: "completed", conclusion, run_attempt: 1, repository: { full_name: REPO }, head_repository: { full_name: REPO } }],
   });
-  const names = [...CI_JOBS, ...matrixJobs(3)];
+  const names = [...CI_JOBS, ...matrixJobs(CI_BROWSER_SHARDS)];
   const passed = { total_count: names.length, jobs: names.map((name) => ({ name, run_id: RUN, run_attempt: 1, head_sha: SHA, status: "completed", conclusion: "success" })) };
 
   test("with the script itself: a green run of main is a yes, a failed one and a GitHub that fails are a no", async () => {
