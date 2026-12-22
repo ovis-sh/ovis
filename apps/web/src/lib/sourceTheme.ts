@@ -1,6 +1,8 @@
-import { createCSSVariablesTheme, registerCustomTheme } from "@pierre/diffs";
+import { createCSSVariablesTheme, registerCustomTheme, setCustomExtension } from "@pierre/diffs";
 
 export const SOURCE_THEME = "herdr-source";
+// names highlight.ts knows and Pierre does not, or reads as another language (.m as Wolfram, .pl as Prolog)
+for (const [name, language] of [["m", "objective-c"], ["pl", "perl"], ["gradle", "groovy"], ["sbt", "scala"], ["GNUmakefile", "makefile"], ["Podfile", "ruby"], ["Jenkinsfile", "groovy"]] as const) setCustomExtension(name, language);
 // Shared CSS-variable palette for Pierre's Highlights (WASM) engine, adding Markdown heading and list marker tokens.
 registerCustomTheme(SOURCE_THEME, async () => {
   const theme = createCSSVariablesTheme({
