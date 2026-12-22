@@ -93,9 +93,11 @@ async function inAGap(agent: string, before: AgentStatus) {
   const transcript = join(root, "no-tasks.jsonl");
   writeFileSync(transcript, line({ type: "user", origin: { kind: "human" }, timestamp: new Date(at).toISOString(), message: { role: "user", content: "go" } }));
   const h = hub(transcript, undefined, undefined, () => "same");
-  const row = (id: string, status: AgentStatus, focused = false, runs: string | null = null) => ({ pane_id: `${id}:p1`, terminal_id: `t${id}`, workspace_id: id, tab_id: `${id}:t1`, agent: runs, agent_status: status, focused, revision: 0 });
-  const says = (status: AgentStatus, front: "agent" | "other") => h.herdrSays(row("w1", status, front === "agent", agent), row("w2", "idle", front === "other"));
-  h.herdrSays(row("w1", before, false, agent));
+  const row = (id: string, status: AgentStatus, focused = false) => ({ pane_id: `${id}:p1`, terminal_id: `t${id}`, workspace_id: id, tab_id: `${id}:t1`, agent: null, agent_status: status, focused, revision: 0 });
+  const session = agent === "claude" ? { agent_session: claude.agent_session } : {};
+  /** `other`: what is not as it was in the agent's pane */
+  const says = (status: AgentStatus, front: "agent" | "other", other: object = {}) => h.herdrSays({ ...row("w1", status, front === "agent"), agent, ...session, ...other }, row("w2", "idle", front === "other"));
+  h.herdrSays({ ...row("w1", before), agent, ...session });
   const waits: (() => void)[] = [];
   /** what the collector still has to do: a roster to read, or one or a wait's end it has only just been given */
   let busy = 0;
@@ -146,8 +148,8 @@ async function inAGap(agent: string, before: AgentStatus) {
 describe("a change in a gap, and the pane at the front", () => {
   const agents = [["codex", "unknown", "unknown"], ["claude", "done", "idle"]] as const;
   for (const [agent, unseen, seen] of agents) {
-    const moments = ["before the snapshot is asked for", "while the snapshot is on its way", "while its replay waits"] as const;
-    it.each(moments.flatMap((when) => [[when, "no page open"], [when, "a page reading the roster"]] as const))(`${agent}: a finish the person came to is known, and neither marked nor alerted (%s, %s)`, async (when, page) => {
+    // nothing read says which was first, and a missed finish costs more than a spare alert
+    it.each(["before the snapshot is asked for", "while the snapshot is on its way", "while its replay waits"] as const)(`${agent}: a finish is told when the person came to it %s`, async (when) => {
       const gap = await inAGap(agent, "working");
       try {
         gap.says(unseen, "other");
@@ -160,48 +162,17 @@ describe("a change in a gap, and the pane at the front", () => {
         answer();
         await gap.calm();
         if (when === "while its replay waits") come();
-        if (page !== "no page open") await gap.h.status.clientSnapshot();
-        await gap.settle();
-        await gap.shows({ told: "idle", listed: seen, finishes: 0 });
-      } finally { gap.stop(); }
-    });
-
-    it(`${agent}: a finish is told when the person left again before the second snapshot`, async () => {
-      const gap = await inAGap(agent, "working");
-      try {
-        gap.says(unseen, "other");
-        gap.start();
-        await gap.calm();
-        gap.focus("agent"); gap.focus("other");
-        gap.says(seen, "other");
         await gap.settle();
         await gap.shows({ told: "done", listed: "done", finishes: 1 });
       } finally { gap.stop(); }
     });
 
-    it.each([["herdr's snapshot no longer has it there", "agent", "other"], ["the last focus Ovis heard went elsewhere", "other", "agent"]] as const)(`${agent}: a finish is told when %s`, async (_why, heard, listed) => {
-      const gap = await inAGap(agent, "working");
-      try {
-        gap.says(unseen, "other");
-        gap.start();
-        await gap.calm();
-        gap.focus("agent");
-        if (heard === "other") gap.focus("other");
-        gap.says(seen, listed);
-        await gap.settle();
-        await gap.shows({ told: "done", listed: "done", finishes: 1 });
-        // the focus that was still on its way settles it
-        if (listed === "agent") { gap.focus("agent"); await gap.shows({ told: "idle", listed: seen, finishes: 1 }); }
-      } finally { gap.stop(); }
-    });
-
-    it(`${agent}: a turn that goes on when the person comes, and ends later in front of them, is told as ever`, async () => {
+    it.each([["the same agent", {}], ["the agent that took the pane over", { agent_session: { ...claude.agent_session, agent, value: "another conversation" } }]] as const)(`${agent}: a finish is told when the person came first and went on to a phone, which moves no focus (%s)`, async (_who, other) => {
       const gap = await inAGap(agent, "working");
       try {
         gap.says("working", "agent"); gap.focus("agent");
+        gap.says(seen, "agent", other);
         gap.start();
-        await gap.settle();
-        gap.says(seen, "agent"); gap.event(seen);
         await gap.settle();
         await gap.shows({ told: "done", listed: "done", finishes: 1 });
       } finally { gap.stop(); }
@@ -232,19 +203,19 @@ describe("a change in a gap, and the pane at the front", () => {
     } finally { gap.stop(); }
   });
 
-  it("claude: herdr's own word that a finish was seen waits for the snapshot too", async () => {
-    for (const [stays, told, finishes] of [[true, "idle", 0], [false, "done", 1]] as const) {
-      const gap = await inAGap("claude", "working");
-      try {
-        gap.says("done", "other");
-        gap.start();
-        await gap.calm();
-        gap.says("idle", "agent"); gap.focus("agent"); gap.event("idle");
-        if (!stays) { gap.focus("other"); gap.says("idle", "other"); }
-        await gap.settle();
-        await gap.shows({ told, listed: told, finishes });
-      } finally { gap.stop(); }
-    }
+  it.each([
+    ["terminal", { terminal_id: "another" }],
+    ["agent", { agent: "gemini" }],
+    ["conversation", { agent_session: { ...claude.agent_session, value: "another conversation" } }],
+    ["conversation, which nothing names,", { agent_session: null }],
+  ] as const)("claude: herdr's idle of another %s in the pane is no word of the finish told before the gap", async (_what, other) => {
+    const gap = await inAGap("claude", "done");
+    try {
+      gap.says("idle", "agent", other); gap.focus("agent");
+      gap.start();
+      await gap.settle();
+      expect(gap.h.alerts).toEqual([]);
+    } finally { gap.stop(); }
   });
 });
 

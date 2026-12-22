@@ -1,4 +1,4 @@
-import { isAgentBusy, statusTime } from "../../../packages/protocol/agent-status.ts";
+import { differentStatusOwner, isAgentBusy, statusTime } from "../../../packages/protocol/agent-status.ts";
 import { HerdrLifetime } from "./herdr-lifetime.ts";
 import type { AgentStatus, CoreStatusTime, HerdrPane, TabInfo } from "../../../packages/protocol/protocol.ts";
 import type { collectorHerdr, EventFrame, HerdrError, Subscription } from "../herdr/client.ts";
@@ -38,14 +38,10 @@ import type { collectorHerdr, EventFrame, HerdrError, Subscription } from "../he
  *   closed on its account, and an event herdr had sent but this side had not read yet goes
  *   with it (traced: the snapshot already showed `unknown`, the event for it never came).
  *
- * - A finish in such a gap whose pane a person came to is told as `seen`: the turn is over, and nobody is alerted to what
- *   they look at. That takes three things: the last focus read was for this pane (a passing one is nobody's), it came
- *   while a change of the pane could go unheard or waited to be told, and the snapshot that tells the finish, asked for
- *   after it, has the pane `focused`. If the last two differ the person has left, or their focus is still to be read:
- *   the finish is told as any is, since a missed alert costs more than a spare one, and a focus read later calls it off.
- *   A pane that was simply in front all along is told as ever (completion.ts says why), and so is one heard at work
- *   again after the person came. herdr turns a `done` they came to into `idle`: that event alone waits for the snapshot
- *   too, and one lost in the gap is told from it.
+ * - A finish in such a gap is told although a person came to its pane in the same gap: nothing read here says which was
+ *   first, and they may have gone on to a phone, which moves no focus. A missed finish costs more than a spare alert.
+ *   Only herdr knows the order: once it said `done` of a conversation and says `idle` of the same one after a focus, the
+ *   finish was seen, and that word, whose event the gap swallowed, is told (`seen`).
  *
  * - A pane created while this listens has no status subscription until a snapshot shows it: a question it asked or a
  *   finish in that time is the snapshot's first reading, which takes it silently. Its creation frame carries the status
@@ -75,8 +71,24 @@ export interface StatusReplay {
   agent: string | null;
   /** when that snapshot was asked for (`Date.now()`) */
   askedAt?: number;
-  /** the turn ended before a person came to the pane, who is still there: it is over, and nobody is to be told */
+  /** herdr itself says that a person came to the finish it had told as `done` */
   seen?: boolean;
+}
+
+/** What a pane was last told as. */
+interface Told {
+  readonly status: AgentStatus;
+  readonly agent: string | null;
+  /** a person came to it since, at rest */
+  readonly seen?: boolean;
+  /** whose it is: the last row a snapshot showed with a status told of the pane. An event names no terminal and no conversation */
+  owner?: HerdrPane | undefined;
+}
+
+/** Whether herdr now says of a finish it had told as `done` that a person came to it. An unknown conversation is no evidence. */
+function finishSeen(told: Told, pane: HerdrPane): boolean {
+  return told.seen === true && told.status === "done" && pane.agent_status === "idle" && told.agent === pane.agent
+    && !!told.owner?.agent_session && !!pane.agent_session && !differentStatusOwner(told.owner, pane);
 }
 
 export interface StatusCollectorHandlers {
@@ -377,18 +389,11 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
   let resyncFor: number | null = null;
   let statusEvents = 0;
   const lastEventOf = new Map<string, number>();
-  const heard = new Map<string, { status: AgentStatus; agent: string | null; seen?: boolean }>();
+  const heard = new Map<string, Told>();
   const actedOn = new Map<string, number>();
   const trackedPanes = new Map<string, number>();
   const exitedAt = new Map<string, number>();
   const focusedAt = new Map<string, number>();
-  /**
-   * the pane a person last brought to the front, if nothing listened to its status then or a change of it was still to be
-   * told: only that focus can have come after a finish which is told later. Null once the pane is heard again
-   */
-  let cameUnheard: string | null = null;
-  /** the panes whose change waits to be told, or (the status connection about to close) may never be heard */
-  let owed: ReadonlySet<string> = new Set();
   /** what each pane created while this listens began as, and when its frame was read, until a snapshot reads it */
   const born = new Map<string, { status: AgentStatus; seq: number }>();
   /**
@@ -458,7 +463,6 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
     beforeStructure = null;
     deferredDiscovery = false;
     replayFor = resyncFor = null;
-    cameUnheard = null;
     for (const history of [heard, lastEventOf, actedOn, exitedAt, focusedAt, born, displayAgents]) history.clear();
     // A replacement is not a pane exit. The native verification is retired by its owner.
     trackedPanes.clear();
@@ -481,17 +485,10 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
           if (!parsed || !subscribedPaneIds.has(parsed.paneId)) return;
           if (retired.get(parsed.paneId) === "moved" && isAgentBusy(parsed.status)) handlers.onMovedWork?.(parsed.paneId, parsed.status);
           if (retired.has(parsed.paneId)) return;
-          if (cameUnheard === parsed.paneId && parsed.status === "idle" && isAgentBusy(heard.get(parsed.paneId)?.status)) {
-            // herdr says `idle` once somebody came to a finish it never told here: a snapshot tells it, and whether they stayed
-            replayFor = statusGeneration;
-            void reconcile();
-          } else {
-            if (cameUnheard === parsed.paneId) cameUnheard = null;
-            lastEventOf.set(parsed.paneId, ++statusEvents);
-            heard.set(parsed.paneId, { status: parsed.status, agent: parsed.agent });
-            born.delete(parsed.paneId);
-            handlers.onStatus(parsed.paneId, parsed.status, parsed.agent, undefined, parsed.time);
-          }
+          lastEventOf.set(parsed.paneId, ++statusEvents);
+          heard.set(parsed.paneId, { status: parsed.status, agent: parsed.agent, owner: heard.get(parsed.paneId)?.owner });
+          born.delete(parsed.paneId);
+          handlers.onStatus(parsed.paneId, parsed.status, parsed.agent, undefined, parsed.time);
           const shown = displayAgents.get(parsed.paneId);
           displayAgents.set(parsed.paneId, parsed.displayAgent);
           if (shown !== undefined && shown !== parsed.displayAgent) scheduleStructureChange();
@@ -609,21 +606,18 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
       const newerThan = (paneId: string, seq: number): boolean => Math.max(lastEventOf.get(paneId) ?? 0, actedOn.get(paneId) ?? 0, focusedAt.get(paneId) ?? 0) > seq;
       const replays: HerdrPane[] = [];
       for (const pane of snapshot.panes) {
-        const before = heard.get(pane.pane_id);
-        // still at the same work once it is listened to again: what ends from here on ends in front of the person
-        if (cameUnheard === pane.pane_id && (resynced || (afterGap && (before === undefined || before.status === pane.agent_status)))) cameUnheard = null;
         const focusOnly = resynced && Math.max(lastEventOf.get(pane.pane_id) ?? 0, actedOn.get(pane.pane_id) ?? 0) <= askedAt;
         if (newerThan(pane.pane_id, askedAt) && !focusOnly) continue;
-        // a rest seen at the front may read as another rest, which is no news, except that a `done` is over; work since then is
-        const settled = before?.seen && !isAgentBusy(pane.agent_status) && !(before.status === "done" && pane.agent_status === "idle");
-        if (before === undefined || resynced || settled) heard.set(pane.pane_id, { status: pane.agent_status, agent: pane.agent ?? null });
-        else if (replaying && before.status !== pane.agent_status) replays.push(pane);
+        const before = heard.get(pane.pane_id);
+        // a rest seen at the front may read as another rest, which is no news unless herdr says so of its own `done`; work since then is
+        const settled = before?.seen && !isAgentBusy(pane.agent_status) && !finishSeen(before, pane);
+        if (before === undefined || resynced || settled) heard.set(pane.pane_id, { status: pane.agent_status, agent: pane.agent ?? null, owner: pane });
+        else if (before.status === pane.agent_status) before.owner = pane;
+        else if (replaying) replays.push(pane);
       }
       if (replays.length > 0 || leaving) {
         const generation = statusGeneration;
-        owed = new Set((leaving ? snapshot.panes : replays).map((pane) => pane.pane_id));
         await new Promise<void>((resolve) => { deps.clock.after(deps.replaySettleMs, resolve); });
-        owed = new Set();
         if (stopped) return;
         if (stale()) { reconcilePending = true; return; }
         const still = !recovering && generation === statusGeneration && statusSubscription !== null;
@@ -631,10 +625,8 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
           const before = heard.get(pane.pane_id);
           if (newerThan(pane.pane_id, askedAt) || before === undefined || before.status === pane.agent_status) continue;
           const agent = pane.agent ?? null;
-          // herdr's answer and the last focus read must agree: where they differ, a finish is told rather than missed
-          const seen = !isAgentBusy(pane.agent_status) && (before.seen || (cameUnheard === pane.pane_id && pane.focused));
-          if (cameUnheard === pane.pane_id) cameUnheard = null;
-          heard.set(pane.pane_id, { status: pane.agent_status, agent });
+          const seen = finishSeen(before, pane);
+          heard.set(pane.pane_id, { status: pane.agent_status, agent, owner: pane });
           handlers.onStatus(pane.pane_id, pane.agent_status, agent, { before: before.status, agent: before.agent, askedAt: askedTime, ...(seen ? { seen } : {}) }, pane.core_status_time);
         }
       }
@@ -713,7 +705,6 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
         const passing = deps.focusFromMove(paneId);
         if (!passing) {
           focusedAt.set(paneId, ++statusEvents);
-          cameUnheard = gap || owed.has(paneId) || !subscribedPaneIds.has(paneId) || retired.has(paneId) ? paneId : null;
           const told = heard.get(paneId);
           if (told !== undefined && !isAgentBusy(told.status)) heard.set(paneId, { ...told, seen: true });
         }
@@ -745,7 +736,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, given: C
           // resting baseline; a resting payload must not erase unfinished work.
           const before = heard.get(previousPaneId);
           heard.delete(previousPaneId);
-          heard.set(paneId, before === undefined || isAgentBusy(status) ? { status, agent } : before);
+          heard.set(paneId, before === undefined || isAgentBusy(status) ? { status, agent, owner: before?.owner } : before);
           // a new pane moved before a snapshot read it is handled from here as any pane is
           born.delete(previousPaneId);
           actedOn.set(previousPaneId, ++statusEvents);

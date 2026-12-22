@@ -737,7 +737,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       waits.forget(paneId);
       return;
     }
-    reportStatus(paneId, raw, agent, { askedAt: replay?.askedAt, seen: replay?.seen, time });
+    reportStatus(paneId, raw, agent, { askedAt: replay?.askedAt, time });
   }
 
   /**
@@ -848,11 +848,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     };
   });
 
-  /**
-   * `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`).
-   * `seen`: a person came to the pane after its turn ended, as a focus would tell of a finish already known (`onFocus`)
-   */
-  function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, seen, time }: { askedAt?: number | undefined; seen?: boolean | undefined; time?: CoreStatusTime | undefined } = {}): void {
+  /** `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`) */
+  function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time }: { askedAt?: number | undefined; time?: CoreStatusTime | undefined } = {}): void {
     const valid = lifetime.capture();
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
@@ -875,8 +872,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const claudeAnswered = claudeEnd === "answered" && turns.get(paneId)?.claudeFailed;
     if (claudeAnswered) turns.forPane(paneId).claudeFailed = false;
     const failedRest = possibleRest(raw) && (codex.failed(paneId) || (agent === "claude" && turns.get(paneId)?.claudeFailed));
-    const observed = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
-    const status = seen && completions.seen(paneId) ? "idle" : observed;
+    const status = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
     if (askedAt === undefined) pending.status(paneId, queueStatus(paneId, status)); else pending.baseline(paneId, queueStatus(paneId, status), askedAt);
     drainPending(paneId);
     const tracker = omo.runs(paneId) ? null : agent === "claude" ? claudeAgents : agent === "opencode" ? opencodeAgents : holdsTaskTurn(agent) ? taskAgents : null;
