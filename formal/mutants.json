@@ -235,6 +235,43 @@
       "breaks": "nothingWrongWasSeen"
     }
   ],
+  "formal/leftover-bridges.tla.ts": [
+    {
+      "name": "asked-again-is-forgotten",
+      "target": "apps/host/services/machines/leftover-bridges.ts",
+      "before": "this.round.again = true; return;",
+      "after": "return;",
+      "breaks": "aGoneOneIsLetGo"
+    },
+    {
+      "name": "ended-connection-is-believed",
+      "target": "apps/host/services/machines/leftover-bridges.ts",
+      "before": "      if (!current()) break;\n",
+      "after": "",
+      "breaks": "aRunningOneIsNamed"
+    },
+    {
+      "name": "answer-goes-by-the-pid",
+      "target": "apps/host/services/machines/leftover-bridges.ts",
+      "before": "const at = asked.indexOf(bridge);",
+      "after": "const at = asked.findIndex(({ pid }) => pid === bridge.pid);",
+      "breaks": "aRunningOneIsNamed"
+    },
+    {
+      "name": "no-answer-lets-go",
+      "target": "apps/host/services/machines/leftover-bridges.ts",
+      "before": ".catch(() => \"runs\" as const)",
+      "after": ".catch(() => \"gone\" as const)",
+      "breaks": "aRunningOneIsNamed"
+    },
+    {
+      "name": "one-started-again-is-dropped",
+      "target": "apps/host/services/machines/leftover-bridges.ts",
+      "before": "if (typeof now === \"object\" && ",
+      "after": "if (false && typeof now === \"object\" && ",
+      "breaks": "aRunningOneIsNamed"
+    }
+  ],
   "formal/relay-resume-adapter.tla.ts": [
     {
       "name": "a-copy-goes-before-its-receipt",
@@ -490,6 +527,85 @@
       "before": "![...line.pending.values()].some((call) => call.channel)",
       "after": "false",
       "breaks": "atRestNothingIsKeptForAStreamThatEnded"
+    }
+  ],
+  "formal/account-list.tla.ts": [
+    {
+      "name": "an-answer-for-an-earlier-sign-in-is-shown",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    else if (!this.host.same(still, out.session)) this.start(still);\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-read-under-way-answers-a-later-call",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "serves: this.calls,",
+      "after": "serves: this.calls + 1,",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-failed-read-forgets-the-list",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "let value = this.shown?.value;",
+      "after": "let value: T | undefined;",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "another-accounts-list-stays",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "this.shown.session?.account !== session.account",
+      "after": "this.shown.session === undefined",
+      "breaks": "anotherAccountsListIsGone"
+    },
+    {
+      "name": "a-read-that-lost-its-place-lands",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    if (this.out !== out) return;\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "two-reads-at-a-time",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "(!under.slow || under.serves >= call)",
+      "after": "under.serves >= call",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "an-unreadable-sign-in-takes-the-answer",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "landed = this.kept(unread);",
+      "after": "void unread;",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-change-of-sign-in-goes-unheard",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    else if (of === undefined || !this.host.same(of, session)) this.start(session);\n",
+      "after": "",
+      "breaks": "anotherAccountsListIsGone"
+    },
+    {
+      "name": "a-sign-out-goes-unheard",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    if (session === undefined) this.signedOut();\n    else if (of",
+      "after": "    if (session === undefined) return;\n    else if (of",
+      "breaks": "anotherAccountsListIsGone"
+    },
+    {
+      "name": "an-overtaken-change-of-sign-in-counts",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "    if (change !== this.changes) return;\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-call-that-a-change-overtook-counts",
+      "target": "apps/web/src/lib/account/accountList.ts",
+      "before": "      if (changes !== this.changes) continue;\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
     }
   ]
 }
