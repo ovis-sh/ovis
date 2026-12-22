@@ -177,7 +177,7 @@ export function processInDeepSleep(pid: number): boolean {
  * Linux: the PID holds a process that has exited but whose parent has not reaped it yet (state Z).
  * It runs no code and holds nothing, whoever it was, yet it still answers signal 0 with its birth.
  */
-function exitedUnreaped(pid: number): boolean {
+export function exitedUnreaped(pid: number): boolean {
   return process.platform === "linux" && statOf(pid)?.[0] === "Z";
 }
 
