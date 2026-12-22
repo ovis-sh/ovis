@@ -34,7 +34,8 @@ import { prepareRun } from "./prepare-run.ts";
 import { ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions } from "./machines-setup.ts";
 import { closeWebForward, openWebForward, type ForwardHolder } from "./port-forward.ts";
-import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
+import { leftoverBridge, leftoverNow, reachBridge } from "./bridge-proof.ts";
+import { LeftoverBridges } from "./leftover-bridges.ts";
 import { BridgePins } from "./bridge-pins.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
@@ -45,7 +46,7 @@ import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAd
 import { predatesFinish, snapshotAfterStatus } from "../../../../packages/protocol/pane-status.ts";
 import { RemoteFailures } from "./remote-failures.ts";
 import { deleteLegacyRelayPc, readLegacyRelayPcs, readLegacyRelayPcsSnapshot, type LegacyRelayPc, type LegacyRelayPcsSnapshot } from "./legacy-relay-pcs.ts";
-import { DEFAULT_SETTINGS, DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, type JobState, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, type Runtime, savedOrigin, SETUP_JOBS_AT_ONCE, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine, TERMINAL, waitsOnApproval } from "./machines-parts.ts";
+import { DEFAULT_SETTINGS, DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, type JobState, LEFTOVER_ASK_MS, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, type Runtime, savedOrigin, SETUP_JOBS_AT_ONCE, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine, TERMINAL, waitsOnApproval } from "./machines-parts.ts";
 
 export { AccountAddError, accountAddTarget, actionStep, DEMANDED_RETRY_INTERVAL_MS, type JobState, olderOrderRead, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, PcUpdateRefused, type Runtime, SOURCE_CHECK_INTERVAL_MS, type SourceProof } from "./machines-parts.ts";
 export { AgentNews, bridgeAgentNews } from "./agent-news.ts";
@@ -357,7 +358,8 @@ export class MachineManager {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  /** @internal */ runtime(machine: Machine): Runtime { return { machine, attempts: 0, generation: 0, refreshing: false, refreshQueued: false, snapshotRevision: 0, terminals: new Set(), finishes: new FinishEpochLedger(machine.snapshot), failures: new RemoteFailures() }; }
+  /** @internal `leftovers`: those of the same PC's row this one takes the place of */
+  runtime(machine: Machine, leftovers: Runtime["leftovers"] = new LeftoverBridges(leftoverNow, () => this.emit())): Runtime { return { machine, leftovers, attempts: 0, generation: 0, refreshing: false, refreshQueued: false, snapshotRevision: 0, terminals: new Set(), finishes: new FinishEpochLedger(machine.snapshot), failures: new RemoteFailures() }; }
   list(): Machine[] {
     const own = this.serverId?.();
     for (const runtime of this.machines.values()) {
@@ -367,6 +369,9 @@ export class MachineManager {
       else delete runtime.machine.retry_in_ms;
       if (runtime.machine.state === "reconnecting" && runtime.failingSince !== undefined) runtime.machine.failing_ms = Math.max(0, Math.round(this.now() - runtime.failingSince));
       else delete runtime.machine.failing_ms;
+      const leftover = runtime.leftovers.shown();
+      if (leftover) runtime.machine.leftover_bridge = { command: leftover.command };
+      else delete runtime.machine.leftover_bridge;
     }
     const machines = [own ? { ...this.local, server_id: own } : this.local, ...[...this.machines.values()].map((r) => r.machine)];
     // Serving a roster never observes changes: it can be a cached snapshot or a read between a
@@ -391,10 +396,17 @@ export class MachineManager {
     return false;
   }
 
-  subscribe(listener: (event: MachineEvent) => void, { internal = false } = {}): () => void {
+  subscribe(listener: (event: MachineEvent) => void, { internal = false, asks = false } = {}): () => void {
     this.listeners.set(listener, internal ? "internal" : "roster");
     listener({ type: "machines", machines: this.list() });
+    if (asks) this.rosterShown();
     return () => this.listeners.delete(listener);
+  }
+  /** A page of an owner that may act opened, came back or polls: what the PCs' rows say still runs is looked at again, each PC at most once in LEFTOVER_ASK_MS. */
+  rosterShown(): void {
+    for (const runtime of this.machines.values()) {
+      if (runtime.leftoversAskedAt === undefined || this.now() - runtime.leftoversAskedAt >= LEFTOVER_ASK_MS) this.checkLeftovers(runtime);
+    }
   }
   /** @internal */ emit(event?: MachineEvent): void {
     if (this.stopped) return;
@@ -530,12 +542,21 @@ export class MachineManager {
   resolveFor(body: unknown): Promise<void> { return this.setups.resolveFor(body); }
   private installConnect: InstallConnect = (request) => this.setups.installConnect(request);
   /** a server an install left running (found only in the old folder): its row says so, once */
-  private leftRunning(machineId: string, leftover: Pick<BridgeDescriptor, "pid" | "birth">): void {
+  private leftRunning(machineId: string, leftover: Parameters<typeof leftoverBridge>[0]): void {
     const runtime = this.machines.get(machineId);
-    if (!runtime || runtime.machine.leftover_bridge) return;
-    runtime.machine.leftover_bridge = { command: leftoverStopCommand(leftover, "posix") };
+    if (!runtime?.leftovers.found(leftoverBridge(leftover, "posix"))) return;
     console.warn(`ssh_bridge_left_running reason=old_folder_only machine=${runtime.machine.id}`);
     this.emit();
+  }
+  /**
+   * @internal Asks a connected PC which of the older bridges its row names are gone. Not while it moves to another
+   * address or session: until that is saved the row is still the PC it was, and the connection may be to another one.
+   */
+  checkLeftovers(runtime: Runtime): void {
+    const { ssh, generation } = runtime;
+    if (!ssh || runtime.move || runtime.machine.state !== "connected" || this.stopped) return;
+    if (runtime.leftovers.shown()) runtime.leftoversAskedAt = this.now();
+    void runtime.leftovers.check(ssh, () => ssh.connected() && generation === runtime.generation && !this.stopped);
   }
   private showInstall(job: PcInstallJob): void { this.setups.showInstall(job); }
   updateAll(): PcUpdateAll { return this.updates.updateAll(); }
@@ -746,6 +767,7 @@ export class MachineManager {
     runtime.poll = setInterval(() => void this.refresh(runtime).catch((e) => this.lost(runtime, generation, e)), runtime.hc ? 30_000 : 5000);
     runtime.poll.unref();
     if (runtime.ssh || runtime.forward) this.watchMove(runtime, generation);
+    this.checkLeftovers(runtime);
   }
   private watchMove(runtime: Runtime, generation: number): void {
     const watch = runtime.moveWatch ??= { reading: false, again: false };

@@ -2,25 +2,9 @@ import { useEffect, useRef, useState } from "react";
 
 import type { EditableText } from "../../../../packages/protocol/files.ts";
 import { ApiError } from "@ovis/sdk/host";
+import { draftKey, draftOf, keepDraft } from "../lib/fileDrafts.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
-
-const drafts = new Map<string, { file: EditableText; draft: string }>();
-const draftKey = (machineId: string, path: string): string => `${machineId}\u0000${path}`;
-
-/** A reload or a closed tab would lose every draft kept: while one is, the browser asks first. */
-const askBeforeUnload = (event: BeforeUnloadEvent): void => event.preventDefault();
-function keepDraft(key: string, kept: { file: EditableText; draft: string } | null): void {
-  const had = drafts.size > 0;
-  if (kept === null) drafts.delete(key);
-  else drafts.set(key, kept);
-  if (!had && drafts.size > 0) window.addEventListener("beforeunload", askBeforeUnload);
-  if (had && drafts.size === 0) window.removeEventListener("beforeunload", askBeforeUnload);
-}
-
-export function hasDraft(machineId: string, path: string): boolean {
-  return drafts.has(draftKey(machineId, path));
-}
 
 type EditorState =
   | { kind: "opening" }
@@ -35,11 +19,13 @@ export interface TextFileEditorProps {
   paneId: string;
   name: string;
   docked?: boolean;
+  /** The person asked for it from a menu that is gone: the text takes the keyboard once it is there, unless something else has it. */
+  takesKeyboard?: boolean;
   onDone: (saved: boolean) => void;
   onChanged: (changed: boolean) => void;
 }
 
-export function TextFileEditor({ path, paneId, name, docked = false, onDone, onChanged }: TextFileEditorProps) {
+export function TextFileEditor({ path, paneId, name, docked = false, takesKeyboard = false, onDone, onChanged }: TextFileEditorProps) {
   const t = useT();
   const { fetchEditableText, saveEditableText } = useMachineApi();
   const key = draftKey(useMachineId(), path);
@@ -50,7 +36,7 @@ export function TextFileEditor({ path, paneId, name, docked = false, onDone, onC
 
   useEffect(() => {
     let live = true;
-    const kept = opens === 0 ? drafts.get(key) : undefined;
+    const kept = opens === 0 ? draftOf(key) : undefined;
     if (kept !== undefined) {
       setFile(kept.file);
       setDraft(kept.draft);
@@ -76,6 +62,14 @@ export function TextFileEditor({ path, paneId, name, docked = false, onDone, onC
     if (file === null) return;
     keepDraft(key, changed ? { file, draft } : null);
   }, [key, file, draft, changed]);
+  const text = useRef<HTMLTextAreaElement>(null);
+  const opened = file !== null;
+  useEffect(() => {
+    const now = document.activeElement;
+    if (!opened || !takesKeyboard || window.matchMedia("(pointer: coarse)").matches || (now !== null && now !== document.body && now.closest(".file-viewer-more-menu") === null)) return;
+    text.current?.focus({ preventScroll: true });
+    text.current?.setSelectionRange(0, 0);
+  }, [opened, takesKeyboard]);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -91,10 +85,10 @@ export function TextFileEditor({ path, paneId, name, docked = false, onDone, onC
     if (file === null) return;
     setState({ kind: "saving" });
     try {
-      const submitted = drafts.get(key);
+      const submitted = draftOf(key);
       await saveEditableText({ pane_id: paneId, path: file.path, revision: file.revision, text: draft });
       if (mounted.current) finish(true);
-      else if (submitted !== undefined && drafts.get(key) === submitted) keepDraft(key, null);
+      else if (submitted !== undefined && draftOf(key) === submitted) keepDraft(key, null);
     } catch (reason) {
       if (!mounted.current) return;
       const code = reason instanceof ApiError ? reason.code : null;
@@ -160,7 +154,7 @@ export function TextFileEditor({ path, paneId, name, docked = false, onDone, onC
     ? "file-editor flex-auto self-stretch min-w-0 min-h-[min(60dvh,28rem)] flex flex-col gap-[var(--space-2)] px-[var(--space-3)]"
     : "file-editor flex-auto self-stretch min-w-0 min-h-[min(60dvh,28rem)] flex flex-col gap-[var(--space-2)]"}>
     {bar}
-    {file !== null && <textarea className="file-editor-text flex-auto min-h-0 w-full m-0 p-[var(--space-3)] border border-border-hairline rounded-md bg-input text-text font-mono text-[length:calc(var(--fs-xs)*var(--file-source-scale,1))] pointer-coarse:text-[length:max(var(--fs-input),calc(var(--fs-xs)*var(--file-source-scale,1)))] leading-[var(--lh-base)] whitespace-pre resize-none" value={draft} onChange={(event) => setDraft(event.target.value)}
+    {file !== null && <textarea ref={text} className="file-editor-text flex-auto min-h-0 w-full m-0 p-[var(--space-3)] border border-border-hairline rounded-md bg-input text-text font-mono text-[length:calc(var(--fs-xs)*var(--file-source-scale,1))] pointer-coarse:text-[length:max(var(--fs-input),calc(var(--fs-xs)*var(--file-source-scale,1)))] leading-[var(--lh-base)] whitespace-pre resize-none" value={draft} onChange={(event) => setDraft(event.target.value)}
       readOnly={state.kind === "saving" || state.kind === "confirming"} aria-label={t("Text of {name}", { name })}
       spellCheck={false} autoCapitalize="off" autoCorrect="off" />}
   </div>;

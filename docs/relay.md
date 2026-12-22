@@ -816,7 +816,8 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   [`scripts/shell-build.ts`](../scripts/shell-build.ts)), in a frame sandboxed with `allow-scripts`
   alone. Until you press **Run scripts** above the page, the host draws it in a frame of its own
   that allows no script (`sandbox=""`), so nothing in the page runs; after the press it writes the
-  page into its own document. The host's Content-Security-Policy is the PC's policy for rendered
+  page into its own document. A tab beside a pane remembers the press for that file in this browser
+  until **Stop scripts** (`apps/web/src/lib/pageScripts.ts`). The host's Content-Security-Policy is the PC's policy for rendered
   pages (`pagePolicy(null)`), so the page's inline scripts run once you asked for them, while the
   sandbox's opaque origin keeps it away from the app, its device keys and the relay connection.
   As on a direct connection, the PC puts the page's own pictures, scripts and media into it, up to
@@ -1276,7 +1277,7 @@ plugin; a browser stays on the relay.
 | [`apps/host/relay/suites.ts`](../apps/host/relay/suites.ts) | the suites the PC accepts, and `OVIS_RELAY_SUITE2` |
 | [`packages/crypto/resume-keys.ts`](../packages/crypto/resume-keys.ts) | resume secrets, keys and the ratchet |
 | [`packages/mux/relay-resume.ts`](../packages/mux/relay-resume.ts) | resume on both ends: the frame buffer, the counts, the parked engine and the phone's attempts |
-| [`apps/host/relay/resume.ts`](../apps/host/relay/resume.ts) | the PC's resume table: candidates, the window's deadline and the gate |
+| [`apps/host/relay/resume-table.ts`](../apps/host/relay/resume-table.ts) | the PC's resume table: candidates, the window's deadline and the gate; [`resume.ts`](../apps/host/relay/resume.ts) gives it the real cryptography |
 | [`apps/web/src/lib/relay/`](../apps/web/src/lib/relay) | the hosted app: channel, device key, transport, file loading and screens |
 | [`apps/web/public/sw.js`](../apps/web/public/sw.js) | the service worker; in the hosted app it also answers file addresses through the relay |
 | [`scripts/shell-build.ts`](../scripts/shell-build.ts) | the hosted app's build (`bun run build:shell`, into `dist-shell/`) |
