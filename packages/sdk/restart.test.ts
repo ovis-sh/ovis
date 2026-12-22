@@ -10,8 +10,9 @@ const health = () => Response.json({ ok: true, bridge_protocol: 1 });
 const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) await close(); });
 
-/** One address at which an Ovis goes away and comes back. `seen` holds every request but the health checks. */
+/** One address at which an Ovis goes away and comes back. `seen` holds every request but the health checks, `shown` what each one was let to know. */
 function address() {
+  const shown: { readonly path: string; readonly authorization: string | null }[] = [];
   const seen: { readonly path: string; readonly body: string }[] = [];
   let server: ReturnType<typeof Bun.serve> | undefined;
   let port = 0;
@@ -20,6 +21,7 @@ function address() {
       port, hostname: "127.0.0.1",
       async fetch(request) {
         const path = new URL(request.url).pathname;
+        shown.push({ path, authorization: request.headers.get("authorization") });
         if (path === "/api/health") return look();
         const body = await request.text();
         seen.push({ path, body });
@@ -36,7 +38,7 @@ function address() {
     return new Promise<Response>(() => {});
   };
   closers.push(down);
-  return { seen, up, down, takeAndDie, url: () => `http://127.0.0.1:${port}` };
+  return { seen, shown, up, down, takeAndDie, url: () => `http://127.0.0.1:${port}` };
 }
 
 /** `waiting` resolves once a call of this client waits for its Ovis. */
@@ -195,6 +197,29 @@ it.each([
   expect((await task).message).toBe(`The outcome of tasks.start is not known: Ovis at ${ovis.url()} went away before it answered. tasks.list shows the task if it was started.`);
   expect(ovis.seen.length).toBe(1);
 });
+
+it.each([["token", { token: "SENTINEL_TOKEN" }, "Bearer SENTINEL_TOKEN"], ["device token", { deviceToken: "SENTINEL_TOKEN" }, "Device SENTINEL_TOKEN"]])(
+  "shows its %s to an Ovis that came back, and to nothing that only took its port", async (_name, credential, header) => {
+    const ovis = address();
+    ovis.up(() => Response.json({}));
+    await ovis.down();
+    const { client, waiting } = clientOf(ovis.url(), credential);
+    const read = client.tasks.list();
+    await waiting;
+    ovis.up(() => Response.json({ tasks: ["t"] }));
+    expect(await read).toEqual(["t"] as never);
+    expect(ovis.shown.map(({ path, authorization }) => [path, authorization])).toEqual([["/api/health", null], [TASK_PATH, header]]);
+
+    const taken = address();
+    taken.up(() => Response.json({}));
+    await taken.down();
+    const other = clientOf(taken.url(), credential);
+    const lost = caught(other.client.tasks.list());
+    await other.waiting;
+    taken.up(() => Response.json({}), () => Response.json({ ok: true }));
+    await lost;
+    expect(taken.shown).toEqual([{ path: "/api/health", authorization: null }]);
+  });
 
 it("looks once more as the wait ends, so that a wait shorter than the first pause is one too", async () => {
   const ovis = address();

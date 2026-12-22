@@ -178,7 +178,7 @@ function toWebSocketUrl(url: URL): URL {
  * Creates a portable HTTP/WebSocket transport targeting an Ovis host.
  * Attaches `Authorization: Bearer <token>` or `Authorization: Device <deviceToken>`,
  * `Origin`, and `X-Herdr-Machine: 1` for `/api/machines` paths only when the resolved URL
- * matches the configured base origin.
+ * matches the configured base origin. A request with `credentials: "omit"` carries no `Authorization`.
  */
 export function createHttpTransport(options: HttpTransportOptions): OvisTransport {
   assertKnownKeys(options as unknown as Record<string, unknown>, HTTP_TRANSPORT_OPTION_KEYS, "createHttpTransport");
@@ -214,10 +214,10 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     return { "x-ovis-client": caller.name, ...(plain(caller.tool) ? { "x-ovis-tool": caller.tool } : {}) };
   };
 
-  const buildHeaders = (target: URL, sameOrigin: boolean, input?: RequestInit["headers"]): Headers => {
+  const buildHeaders = (target: URL, sameOrigin: boolean, input?: RequestInit["headers"], anonymous = false): Headers => {
     const headers = new Headers(input);
     if (sameOrigin) for (const [name, value] of Object.entries(callerHeaders())) if (!headers.has(name)) headers.set(name, value);
-    if (sameOrigin && authHeader !== undefined && !headers.has("authorization")) {
+    if (sameOrigin && !anonymous && authHeader !== undefined && !headers.has("authorization")) {
       headers.set("authorization", authHeader);
     }
     if (sameOrigin && !headers.has("origin")) {
@@ -290,7 +290,7 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     fetch(path: string, init?: RequestInit): Promise<Response> {
       const target = resolveTarget(path);
       const sameOrigin = target.origin === base.origin;
-      const headers = buildHeaders(target, sameOrigin, init?.headers);
+      const headers = buildHeaders(target, sameOrigin, init?.headers, init?.credentials === "omit");
       // judged on what is actually sent: a configured token, one the caller put in the request, or a cookie, and a
       // browser sends its own cookies on any same-origin request unless told to omit them
       const isCredentialed = headers.has("authorization") || headers.has("cookie") || init?.credentials === "include"
@@ -465,7 +465,8 @@ export async function transportRead<T>(
   const back = async (): Promise<boolean> => {
     const limit = AbortSignal.timeout(BACK_MS);
     try {
-      const response = await transport.fetch(BACK_PATH, { method: "GET", cache: "no-store", signal: signal ? AbortSignal.any([signal, limit]) : limit });
+      // without the credential: an Ovis tells anyone that it is one, and another program may have taken the port meanwhile
+      const response = await transport.fetch(BACK_PATH, { method: "GET", cache: "no-store", credentials: "omit", redirect: "error", signal: signal ? AbortSignal.any([signal, limit]) : limit });
       if (!response.ok) {
         await response.body?.cancel();
         return false;
