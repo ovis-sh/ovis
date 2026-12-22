@@ -28,6 +28,7 @@ import { composerLift, greetingMemory, greetingFits, greetingFolder, roomOverCom
 import { answerHint, answerRefusal } from "../lib/promptAnswer.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useSessionHistoryOffered } from "../lib/useSessionHistoryOffered.ts";
+import { keyedConversation } from "../../../../packages/protocol/live-session.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { KeyBar, LineKeysButton } from "./KeyBar.tsx";
@@ -1130,6 +1131,7 @@ export function PaneTerminal({
           agent={chatAgent}
           agentStatus={agentStatus}
           codexTarget={codexTarget}
+          conversation={agentSession === null ? null : keyedConversation(agentSession)}
           backgroundTasks={backgroundTasks}
           plan={plan}
           backgroundWait={backgroundWait}

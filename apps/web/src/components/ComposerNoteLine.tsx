@@ -5,10 +5,15 @@ import { useT } from "../lib/i18n.ts";
 import { failureReason, offersRetry } from "../lib/userError.ts";
 import type { Attachment, ComposerNote, PastedAttachmentNote } from "./ComposerAttachments.tsx";
 import { COMPOSER_NOTE_ACTION_CLS, COMPOSER_NOTE_BASE_CLS } from "./composerClasses.ts";
-import { isUploadWaitNote } from "./composerTaps.ts";
+
+const INFO_CLS = "is-info bg-surface-frame-panel border [border-width:var(--hairline)] border-border-hairline shadow-highlight";
+const ICON_CLS = "composer-note-icon flex-none w-[var(--icon-size-md)] h-[var(--icon-size-md)]";
+const TEXT_CLS = "composer-note-text flex-[1_1_12rem] min-w-0 [overflow-wrap:anywhere] whitespace-pre-line";
 
 export interface ComposerNoteLineProps {
   note: ComposerNote | null;
+  /** Send was pressed and waits for the files (lib/uploadWait.ts): said for as long as it waits, over any other note */
+  waitsForUpload: boolean;
   attachments: readonly Attachment[];
   connected: boolean;
   sending: boolean;
@@ -27,7 +32,7 @@ export interface ComposerNoteLineProps {
 }
 
 /** Why the message in the box did not go: on the box's top edge, read with it, its one way on beside it. */
-export function ComposerNoteLine({ note, attachments, connected, sending, cannotSend, onRetry, onPasteAsText, onSendDraft, onSendOver, onSendWithheld, onTakeBack, onCancelUploadWait }: ComposerNoteLineProps) {
+export function ComposerNoteLine({ note, waitsForUpload, attachments, connected, sending, cannotSend, onRetry, onPasteAsText, onSendDraft, onSendOver, onSendWithheld, onTakeBack, onCancelUploadWait }: ComposerNoteLineProps) {
   const t = useT();
   const failed = note !== null && typeof note === "object" && "failure" in note ? note : null;
   const pastedNote = note !== null && typeof note === "object" && "pastedAttachment" in note ? note : null;
@@ -38,7 +43,7 @@ export function ComposerNoteLine({ note, attachments, connected, sending, cannot
     : failed.failure.cause !== null || (failed.failure.detail !== null && failedReason !== failed.failure.detail)
       ? failed.failure.detail
       : null;
-  const noteLine = note === null ? null : typeof note === "string" ? note : isUploadWaitNote(note) ? t("Sends when the upload finishes.") : "failure" in note
+  const noteLine = note === null ? null : typeof note === "string" ? note : "failure" in note
     ? [failedReason === null ? t("{name} could not be attached", { name: note.attachment.file.name }) : t("{name} could not be attached: {reason}", { name: note.attachment.file.name, reason: failedReason }), note.attachment.leftOut].filter((part) => part !== null).join(" ")
     : "message" in note ? note.message
     : "pastedAttachment" in note
@@ -48,16 +53,23 @@ export function ComposerNoteLine({ note, attachments, connected, sending, cannot
           ? t("Attached 1 line ({chars} chars) as {name}.", { chars: formatChars(note.chars), name: pastedTile.file.name })
           : t("Attached {lines} lines ({chars} chars) as {name}.", { lines: formatChars(note.lines), chars: formatChars(note.chars), name: pastedTile.file.name })
     : note.note;
+  if (waitsForUpload) return (
+    <div className={`${COMPOSER_NOTE_BASE_CLS} ${INFO_CLS}`} role="status">
+      <FileText className={`${ICON_CLS} text-accent`} aria-hidden="true" />
+      <div className={TEXT_CLS}>{t("Sends when the upload finishes.")}</div>
+      <button type="button" className={COMPOSER_NOTE_ACTION_CLS} onClick={onCancelUploadWait}>{t("Cancel")}</button>
+    </div>
+  );
   if (note === null || noteLine === null) return null;
-  const isInfo = pastedNote !== null || isUploadWaitNote(note);
-  const iconCls = `composer-note-icon flex-none w-[var(--icon-size-md)] h-[var(--icon-size-md)] ${isInfo ? "text-accent" : "text-status-blocked"}`;
+  const isInfo = pastedNote !== null;
+  const iconCls = `${ICON_CLS} ${isInfo ? "text-accent" : "text-status-blocked"}`;
   return (
     <div
-      className={`${COMPOSER_NOTE_BASE_CLS} ${isInfo ? "is-info bg-surface-frame-panel border [border-width:var(--hairline)] border-border-hairline shadow-highlight" : "bg-danger-tint border [border-width:var(--hairline)] border-[color-mix(in_srgb,var(--status-blocked)_35%,transparent)]"}`}
+      className={`${COMPOSER_NOTE_BASE_CLS} ${isInfo ? INFO_CLS : "bg-danger-tint border [border-width:var(--hairline)] border-[color-mix(in_srgb,var(--status-blocked)_35%,transparent)]"}`}
       role={isInfo ? "status" : "alert"}
     >
       {isInfo ? <FileText className={iconCls} aria-hidden="true" /> : <TriangleAlert className={iconCls} aria-hidden="true" />}
-      <div className="composer-note-text flex-[1_1_12rem] min-w-0 [overflow-wrap:anywhere] whitespace-pre-line">
+      <div className={TEXT_CLS}>
         {noteLine}
         {failed !== null && (failed.failure.advice !== null || shownDetail !== null) && <details className="composer-note-details whitespace-normal mt-[var(--space-1)] text-text-dim text-xs">
           <summary className="relative inline-block cursor-pointer">{t("Details")}</summary>
@@ -67,9 +79,7 @@ export function ComposerNoteLine({ note, attachments, connected, sending, cannot
       </div>
       {/* the draft named above, never what has replaced it since: the server checks; a box it could
           not tell empty, sent over only in the same Claude terminal the refusal was for */}
-      {typeof note === "object" && (isUploadWaitNote(note)
-        ? <button type="button" className={COMPOSER_NOTE_ACTION_CLS} onClick={onCancelUploadWait}>{t("Cancel")}</button>
-        : "failure" in note
+      {typeof note === "object" && ("failure" in note
         ? (offersRetry(note.failure) || pastedFallback !== undefined) && <div className="composer-note-actions flex gap-[var(--space-2)] ml-auto">
           {offersRetry(note.failure) && <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={!connected} onClick={() => onRetry(note.attachment)}>{t("Try again")}</button>}
           {pastedFallback !== undefined && <button type="button" className={COMPOSER_NOTE_ACTION_CLS} onClick={() => onPasteAsText(pastedFallback)}>{t("Paste as text")}</button>}

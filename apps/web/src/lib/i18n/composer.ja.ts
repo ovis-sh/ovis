@@ -62,6 +62,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "Plan mode": "プランモード",
   "Uploading file…": "ファイルをアップロードしています…",
   "Sends when the upload finishes.": "アップロードが終わると送信します。",
+  "Not sent: the upload did not finish. Attach the file again.": "アップロードが終わらなかったため送信していません。ファイルをもう一度添付してください。",
   "{max}-character limit · {count} over": "{max} 文字の上限 · {count} 文字超過",
   "{max}-character limit": "{max} 文字の上限",
   "{count} characters left": "残り {count} 文字",

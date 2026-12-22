@@ -7,9 +7,9 @@ import { composerDrafts } from "../lib/composerDraft.ts";
 import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
 import { useT } from "../lib/i18n.ts";
 import { imageLabel, labelsUpload, type BoxEdit, type ImageLabels } from "../lib/imageLabels.ts";
+import type { UploadWait } from "../lib/uploadWait.ts";
 import { uploadFailure } from "../lib/userError.ts";
 import type { Attachment, ComposerNote, PastedAttachmentNote } from "./ComposerAttachments.tsx";
-import type { UploadWait } from "./composerTaps.ts";
 
 const UPLOADS_AT_ONCE = 3;
 const ATTACH_LIMIT = 100;
@@ -38,7 +38,7 @@ export interface ComposerAttachmentsInput {
   setNote: Dispatch<SetStateAction<ComposerNote | null>>;
   readSelection: () => { start: number; end: number; direction?: "forward" | "backward" | "none" };
   onUploadImage: (file: File) => Promise<string>;
-  uploadWait: RefObject<UploadWait | null>;
+  uploadWait: UploadWait;
 }
 
 /**
@@ -192,7 +192,7 @@ export function useComposerAttachments({
     const moved = (position: number) => (position >= next.at ? position + next.length : position);
     const start = moved(selected.start);
     const end = selected.start < selected.end && selected.end === next.at ? selected.end : moved(selected.end);
-    if (uploadWait.current?.text === textRef.current) uploadWait.current.text = next.text;
+    uploadWait.follow(textRef.current, next.text);
     textRef.current = next.text;
     placesText.current = next.text;
     caretRef.current = start;

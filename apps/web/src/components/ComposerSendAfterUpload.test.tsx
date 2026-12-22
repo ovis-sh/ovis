@@ -24,7 +24,7 @@ beforeEach(async () => {
   aborted = 0;
   props = {
     paneId: pane, agent: "claude", agentStatus: "idle", connected: true, autoFocus: false,
-    onSend: (...args) => { if (args[0] === "yes") return "an older refusal"; sent.push(args); return true; },
+    onSend: (...args) => { sent.push(args); return true; },
     onAbort() { aborted++; },
     onUploadImage: () => { const { promise, resolve, reject } = Promise.withResolvers<string>(); uploads.push({ resolve, reject }); return promise; },
   };
@@ -231,18 +231,114 @@ it("promises nothing for a lone /command, whose file waits for more text", async
   expect(sent).toHaveLength(0);
 });
 
-it("says a message another send kept back was not sent, over a note from before", async () => {
+it("says a message another send kept back was not sent, over the paste's own note", async () => {
   await type("read this ");
   await paste();
   await press("Enter");
-  const reply = [...page.container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "yes")!;
-  await act(async () => { reply.click(); });
-  await settle();
-  expect(note()).toContain("an older refusal");
   await act(async () => { composerDrafts.begin(draftKey); });
   await finish();
   expect(sent).toHaveLength(0);
   expect(note()).toContain("Not sent. Send it again.");
+  await act(async () => { composerDrafts.end(draftKey); });
+});
+
+it("keeps the first press: Enter after Alt+Enter leaves the message one to hold", async () => {
+  await paste();
+  await press("Enter", { altKey: true });
+  await press("Enter");
+  await finish();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]![5]).toBe(true);
+});
+
+it("takes no quick reply before the message that waits, so nothing hides that it waits", async () => {
+  const yes = () => [...page.container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "yes")!;
+  await paste();
+  expect(yes().disabled).toBe(false);
+  await press("Enter");
+  expect(yes().disabled).toBe(true);
+  await act(async () => { yes().click(); });
+  expect(note()).toContain("Sends when the upload finishes.");
+  await press("Escape");
+  expect(yes().disabled).toBe(false);
+  expect(note()).toContain("Uploading file…");
+});
+
+it("takes the wait back with one Escape while the text ends in a word the menu looks up", async () => {
+  await paste();
+  await typeInBox("read @nothing-like-it");
+  await act(async () => { page.one<HTMLButtonElement>('button[aria-label="Send message"]').click(); });
+  expect(note()).toContain("Sends when the upload finishes.");
+  await press("Escape");
+  expect(note()).not.toContain("Sends when the upload finishes.");
+  await finish();
+  expect(sent).toHaveLength(0);
+});
+
+it.each([
+  ["a new conversation begins in the pane", { conversation: "two" }],
+  ["another agent runs in the pane", { agent: "pi" }],
+  ["the agent ends", { agent: null, conversation: null }],
+] satisfies [string, Partial<ComposerProps>][])("does not send after the upload when %s", async (_, now) => {
+  await page.render(<Composer {...props} conversation="one" />);
+  await type("read this");
+  await paste();
+  await press("Enter");
+  await page.render(<Composer {...props} conversation="one" {...now} />);
+  expect(note()).toContain("Not sent. Send it again.");
+  await finish();
+  expect(sent).toHaveLength(0);
+});
+
+it("goes on waiting while the PC names no conversation for a moment, and sends only once it does", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
+  await paste();
+  await press("Enter");
+  await page.render(<Composer {...props} conversation={null} />);
+  expect(note()).toContain("Sends when the upload finishes.");
+  await page.render(<Composer {...props} conversation="one" />);
+  await finish();
+  expect(sent).toHaveLength(1);
+  await paste();
+  await press("Enter");
+  await page.render(<Composer {...props} conversation={null} />);
+  await finish(1);
+  expect(sent).toHaveLength(1);
+  expect(note()).toContain("Not sent. Send it again.");
+});
+
+it("asks for no second send when another tab took the message out of the box", async () => {
+  await type("read this");
+  await paste();
+  await press("Enter");
+  await act(async () => { composerDrafts.set(draftKey, "", "replace"); });
+  await finish();
+  expect(sent).toHaveLength(0);
+  expect(note()).not.toContain("Not sent");
+});
+
+it("says, back in the pane, that a message left waiting did not go, once", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
+  await type("read this");
+  await paste();
+  await press("Enter");
+  await page.render(<div />);
+  await finish();
+  await page.render(<Composer {...props} conversation="one" />);
+  expect(note()).toContain("Not sent: the upload did not finish. Attach the file again.");
+  expect(sent).toHaveLength(0);
+  await page.render(<div />);
+  await page.render(<Composer {...props} conversation="one" />);
+  expect(note()).toBe("");
+});
+
+it("tells nothing of it in another conversation that has the pane by then", async () => {
+  await page.render(<Composer {...props} conversation="one" />);
+  await paste();
+  await press("Enter");
+  await page.render(<div />);
+  await page.render(<Composer {...props} conversation="two" />);
+  expect(note()).toBe("");
 });
 
 it("sends nothing when the pane is left before the upload ends", async () => {

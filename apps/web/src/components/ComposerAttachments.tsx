@@ -18,9 +18,7 @@ export type Attachment = {
 export type PastedAttachmentNote = { readonly pastedAttachment: Attachment; readonly text: string; readonly place: number; readonly lines: number; readonly chars: number };
 export type UploadFailure = { attachment: Attachment; failure: UserFailure; readonly pastedFallback?: PastedAttachmentNote };
 export type TooLargePasteNote = { readonly attachment: Attachment; readonly message: string; readonly pastedFallback: PastedAttachmentNote };
-/** Send was pressed while files upload; `before` is the note it took the place of */
-export type UploadWaitNote = { readonly sendsAfterUpload: true; readonly before: ComposerNote | null };
-export type ComposerNote = string | DraftRefusal | UploadFailure | TooLargePasteNote | PastedAttachmentNote | UploadWaitNote;
+export type ComposerNote = string | DraftRefusal | UploadFailure | TooLargePasteNote | PastedAttachmentNote;
 
 /** The files attached to the message, one tile each: its preview or name, how its upload stands, and its remove button. */
 export function AttachmentTiles({ attachments, onPreview, onRemove }: {

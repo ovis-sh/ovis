@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { fieldText, MAX_COMPOSER_CHARS, removeMention, type PlacedMention } from "../lib/compose.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
@@ -6,7 +6,8 @@ import { formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { countPasteLines, createPastedTextFile, keptOfInsertion, shouldAttachLongPaste } from "../lib/composerLongPaste.ts";
 import { useT } from "../lib/i18n.ts";
 import { trackAcceptSwipe, type SwipeMove, type SwipeVerdict } from "../lib/swipeAccept.ts";
-import type { Attachment, ComposerNote, PastedAttachmentNote, UploadWaitNote } from "./ComposerAttachments.tsx";
+import { takeLeft, type UploadWait, type UploadWaitView } from "../lib/uploadWait.ts";
+import type { Attachment, ComposerNote, PastedAttachmentNote } from "./ComposerAttachments.tsx";
 
 const COMMIT_WAIT_MS = 300;
 
@@ -126,68 +127,34 @@ export function useCommitWait({ connected, drops, send, sendRef, connectedRef, t
   return { commitWait, sendTapped, sendCommitted };
 }
 
-/** What Send was pressed on while its files upload. `text` follows the paths those uploads put in, and nothing else. */
-export interface UploadWait {
-  text: string;
-  readonly draftKey: string;
-  /** composerDrafts.replacements: a write from elsewhere, though of the same text, took the files out of it */
-  readonly replacements: number;
-  readonly pressedOn: number;
-  /** the question card open then, which the message answers; one opened or answered since would make it another message */
-  readonly card: string | null;
-  readonly comments: string;
-  readonly attachments: readonly number[];
-  readonly uploads: readonly number[];
-  readonly now: boolean;
-  readonly hold: boolean;
-}
-
-export const isUploadWaitNote = (note: ComposerNote | null): note is UploadWaitNote =>
-  note !== null && typeof note === "object" && "sendsAfterUpload" in note;
-
 export interface UploadWaitInput {
-  wait: RefObject<UploadWait | null>;
-  text: string;
-  draftKey: string;
-  replacements: number;
-  drops: RefObject<number>;
+  wait: UploadWait;
+  view: UploadWaitView;
   connected: boolean;
-  card: string | null;
-  comments: string;
   attachments: readonly Attachment[];
   note: ComposerNote | null;
   sendRef: RefObject<(clearDraft?: string, sendAnyway?: boolean, now?: boolean, hold?: boolean) => boolean>;
   setNote: Dispatch<SetStateAction<ComposerNote | null>>;
 }
 
-/** Send pressed while files upload: the message goes once, when they are all in, and only as it was pressed. */
-export function useUploadWait({ wait, text, draftKey, replacements, drops, connected, card, comments, attachments, note, sendRef, setNote }: UploadWaitInput) {
+/** Send pressed while files upload (lib/uploadWait.ts): sends the message once they are in, or says that it did not go. Answers whether one waits. */
+export function useUploadWait({ wait, view, connected, attachments, note, sendRef, setNote }: UploadWaitInput): boolean {
   const t = useT();
-  const end = useCallback((next: (note: UploadWaitNote) => ComposerNote | null) => {
-    wait.current = null;
-    setNote((note) => isUploadWaitNote(note) ? next(note) : note);
-  }, [setNote, wait]);
-  const cancelUploadWait = useCallback(() => end((note) => note.before), [end]);
-  // every render: the text, the files, the connection and the Codex conversation can each end the wait
+  const { draftKey, conversation } = view;
+  // every render: anything the press goes by can end the wait
   useEffect(() => {
-    const pressed = wait.current;
-    if (pressed === null) return;
-    if (pressed.draftKey !== draftKey) { end(() => null); return; }
-    if (!connected) { end(() => t("Not sent: the terminal is disconnected.")); return; }
-    const uploads = attachments.filter(({ id }) => pressed.uploads.includes(id));
-    // the failed upload's own note, or the count of characters over, says why
-    if (uploads.some(({ state }) => state === "error" || state === "no-room")) { end(() => null); return; }
-    if (pressed.pressedOn !== drops.current || pressed.text !== text || pressed.replacements !== replacements || pressed.card !== card || pressed.comments !== comments
-      || attachments.length !== pressed.attachments.length || !attachments.every(({ id }) => pressed.attachments.includes(id))) {
-      end(() => t("Not sent. Send it again."));
-      return;
-    }
-    if (attachments.some(({ state }) => state === "uploading")) return;
-    end(() => null);
+    const step = wait.next(view, connected, attachments);
+    if (step.is === "disconnected") setNote(t("Not sent: the terminal is disconnected."));
+    else if (step.is === "changed") setNote(t("Not sent. Send it again."));
     // a note from before this send says nothing of it; one the send itself set does
-    if (!sendRef.current(undefined, false, pressed.now, pressed.hold)) setNote((current) => current === null || current === note ? t("Not sent. Send it again.") : current);
+    else if (step.is === "send" && !sendRef.current(undefined, false, step.now, step.hold)) setNote((current) => current === null || current === note ? t("Not sent. Send it again.") : current);
   });
-  return cancelUploadWait;
+  // as the box comes and goes, whatever changes in between
+  useEffect(() => {
+    if (takeLeft(draftKey, conversation)) setNote(t("Not sent: the upload did not finish. Attach the file again."));
+    return () => wait.leave();
+  }, [draftKey, wait]);
+  return useSyncExternalStore(wait.subscribe, wait.waiting);
 }
 
 export interface PasteAndSendInput {
