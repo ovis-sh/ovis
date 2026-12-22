@@ -245,7 +245,8 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }));
 
     const writes: string[] = [];
-    spyOn(herdr, "agentPrompt").mockImplementation(async (_target, text, _sock, guard, _hand, confirm) => {
+    const prompted = spyOn(herdr, "agentPrompt").mockResolvedValue(undefined);
+    spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
       // Holder switches from A to B during screen/attach window before write lands.
       liveSession = "session-B";
       if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
@@ -260,7 +261,9 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     });
 
     await submit(1, "message for A only", { agent_only: true });
+    expect(liveSession).toBe("session-B");
     expect(writes).toEqual([]);
+    expect(prompted).not.toHaveBeenCalled();
     expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
@@ -1636,5 +1639,41 @@ describe("the check behind a refused arrival", () => {
     expect(checks.map((error) => error.check)).toEqual([
       "codex-arrival-selection-changed", "codex-arrival-unexpected-selection", "omo-arrival-session-changed", "omo-arrival-agent-changed", "agy-owned-agent-changed",
     ]);
+  });
+});
+
+describe("Codex's own box as the last check on Windows", () => {
+  const BOX = "› Ask Codex to do anything\n\n  stub default · C:\\work\n  ← for agents · ? for shortcuts";
+  const VIM = `hello\n~\n~\n"/c/work/.tmpLlsj99.md" 0 lines, 0 bytes`;
+  const gate = (platform: NodeJS.Platform, screen: string | Error) => {
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => {
+      if (screen instanceof Error) throw screen;
+      return { text: screen } as Awaited<ReturnType<typeof herdr.paneRead>>;
+    });
+    spyOn(codexSend, "confirmCodexMessage").mockResolvedValue(true);
+    const writer = createTargetWriter("composer", undefined, "p", { agent: "codex", terminalId: "p", session: null, processPid: 41002 } as Parameters<typeof createTargetWriter>[3], {
+      omoSessionOf: () => null, verifyLiveOmoOwner: async () => true, stillInFront: async () => {}, platform,
+    });
+    const guard = writer.kind === "ovis" ? writer.targetGuard : undefined;
+    if (!guard?.confirm) throw new Error("no confirm");
+    return { read, confirm: guard.confirm, refusal: () => guard.refusal?.() };
+  };
+
+  it("lets a write through over the box", async () => {
+    const { read, confirm } = gate("win32", BOX);
+    expect(await confirm()).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["an editor Codex opened", VIM], ["a screen that cannot be read", new Error("gone")]] as const)("refuses over %s", async (_what, screen) => {
+    const { confirm, refusal } = gate("win32", screen);
+    expect(await confirm()).toBe(false);
+    expect(refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
+  });
+
+  it("asks nothing more where the foreground process group tells", async () => {
+    const { read, confirm } = gate("linux", VIM);
+    expect(await confirm()).toBe(true);
+    expect(read).not.toHaveBeenCalled();
   });
 });
