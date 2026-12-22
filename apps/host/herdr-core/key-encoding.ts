@@ -95,8 +95,8 @@ const ARROWS = new Set(["up", "down", "left", "right"]);
  * The bytes for a key Ovis presses by itself, where hc 0.1.23 writes the same ones (measured for every key Pi can be
  * given, a card's keys and Codex's queue keys, in each mode of `modes`): Esc, Space, Shift+Tab, an arrow or a chord of
  * one, in kitty's mode a chord of a text or control key as `CSI code ; m u`, in legacy mode Alt or Ctrl alone with either.
- * Measured on Linux, and the chords of text and control keys on Windows too, where ConPTY hands on both forms, though it
- * asks for key records.
+ * Measured on Linux and Windows. ConPTY asks for key records and still hands on these bytes: a program that reads records
+ * and one that reads bytes each get what the same key by name gives them.
  * null leaves the key to hc: terminals write the rest unlike each other (function keys, Shift on a letter), or its legacy
  * code is Enter's, Tab's or Esc's own (Ctrl+Enter, Ctrl+I).
  */
