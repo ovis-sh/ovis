@@ -54,10 +54,11 @@ it("a bridge update's stage says its seconds, right again as soon as the page sh
   expect(words()).toMatch(/3[67] s/);
 });
 
-it("a countdown is right as soon as the page shows again", async () => {
+it("a countdown rests while the page is hidden and is right as soon as it shows again", async () => {
   await show(<JoinWait pc="desk" retryAt={START + 60_000} />);
   await turn("hidden");
   await pass(20_000);
+  expect(words()).toContain("again in 60 s");
   await turn("visible");
   expect(words()).toContain("again in 40 s");
 });
