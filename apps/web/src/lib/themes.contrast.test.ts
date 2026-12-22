@@ -148,10 +148,16 @@ describe("theme contrast", () => {
     const checkDerived = (label: string, seeds: Base16): void => {
       const { mode, vars } = deriveTheme(seeds);
       expect(contrastFailures(mode, (role) => vars[role as keyof typeof vars]), label).toEqual([]);
+      const colors = { ...(mode === "light" ? light : dark), ...Object.fromEntries(Object.entries(vars).map(([role, value]) => [`--${role}`, value])) };
+      const bubble = paint("var(--bubble-bg)", colors);
+      for (const role of ["text-strong", "text", "text-dim"] as const) checkContrast(`${label}: ${role} on the bubble the page paints`, vars[role], bubble);
+      if (label !== "random") checkContrast(`${label}: the bubble`, bubble, vars.bg, 1.05);
     };
 
     checkDerived("solarized-light", solarizedLight);
     checkDerived("mid-gray", midGray);
+    checkDerived("mid-gray, black text", { ...midGray, base00: "#787878", base01: "#787878", base02: "#787878", base05: "#000000", base0D: "#ffffff" });
+    checkDerived("solarized-dark", { ...solarizedLight, base00: "#002b36", base01: "#073642", base02: "#586e75", base05: "#839496" });
 
     const color = fc.integer({ min: 0, max: 0xffffff }).map((n) => `#${n.toString(16).padStart(6, "0")}`);
     const palette = fc.tuple(...BASE16_KEYS.map(() => color)).map((values) =>

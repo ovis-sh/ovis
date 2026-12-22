@@ -78,7 +78,7 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         await waitDrawn(page, () => document.documentElement.dataset["palette"] === "custom", undefined, "the example file's import");
         await dialog.getByRole("status").filter({ hasText: "Imported Lamplight." }).waitFor();
         const want = deriveTheme(example.theme[scheme]!).vars;
-        for (const role of ["bg", "bg-elevated", "text", "text-dim", "accent", "notice", "notice-tint", "term-bg", "syntax-keyword"] as const) {
+        for (const role of ["bg", "bg-elevated", "text", "text-dim", "accent", "notice", "notice-tint", "bubble-bg", "primary", "primary-hover", "term-bg", "syntax-keyword"] as const) {
           assert.equal(await token(page, `--${role}`), want[role], `${where}: --${role} is the colour derived from the file`);
         }
         assert.equal(await page.evaluate(() => document.documentElement.dataset["theme"]), scheme);

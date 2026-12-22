@@ -22,7 +22,7 @@ export const BASE16_KEYS = [
 export type Base16Key = (typeof BASE16_KEYS)[number];
 export type Base16 = Readonly<Record<Base16Key, string>>;
 
-export type RoleName = keyof typeof ROLES | "notice-tint" | (typeof INDICATOR_ROLES)[number] | (typeof LIGHT_ANSI_ROLES)[keyof typeof LIGHT_ANSI_ROLES];
+export type RoleName = keyof typeof ROLES | "notice-tint" | "bubble-bg" | (typeof INDICATOR_ROLES)[number] | (typeof LIGHT_ANSI_ROLES)[keyof typeof LIGHT_ANSI_ROLES];
 
 type Under = string | ((candidate: Vector) => Vector);
 interface Ground { readonly color: Under; readonly floor: number }
@@ -102,13 +102,15 @@ function stepped(bg: string, way: number, ratio: number): string | null {
 }
 
 const TEXT_STEP = 12;
+/** Weight of `--text` in `:root`'s `--bubble-bg: color-mix(in srgb, var(--text) 8%, var(--bg))`. */
+const BUBBLE_TINT = 0.08;
 /** How far off the ground a surface lies that the theme has to make itself, as contrast with the ground: the built-in themes' medians. */
 const RAISED = 1.1;
 const ROW = 1.2;
 /** Under this a surface cannot be told from the ground it lies on (the built-in themes' least is 1.09). */
 const TELLS = 1.05;
 
-function place(seeds: Base16, text: string): { elevated: string; hover: string; crowded: string[] } {
+function place(seeds: Base16, text: string): { elevated: string; hover: string; bubble: string; crowded: string[] } {
   const bg = seeds.base00;
   const reads = reading(bg, text);
   const away = luminance(rgb(text)) > luminance(rgb(bg)) ? -1 : 1;
@@ -123,42 +125,17 @@ function place(seeds: Base16, text: string): { elevated: string; hover: string; 
     if (near !== null) crowded.push(near);
     return moved;
   };
-  return { elevated: settle(seeds.base01, RAISED, false), hover: settle(seeds.base02, ROW, true), crowded };
+  return { elevated: settle(seeds.base01, RAISED, false), hover: settle(seeds.base02, ROW, true), bubble: settle(blend(text, bg, BUBBLE_TINT), RAISED, false), crowded };
 }
 
 const NOTICE_TINT = { dark: 0.12, light: 0.06 } as const;
-/** Weight of `--text` in `:root`'s `--bubble-bg: color-mix(in srgb, var(--text) 8%, var(--bg))`. */
-export const BUBBLE_TINT = 0.08;
+/** The most OKLab chroma a primary button keeps of the text colour: the built-in themes' neutral ink (neutralInk in scripts/herdr-theme-proposal.ts). */
+const INK_CHROMA = 0.025;
 
-function fitBubbleAccent(seed: string, bg: string, text: string): string {
-  const bgRgb = rgb(bg);
-  const bgLum = luminance(bgRgb);
-  const textLum = luminance(rgb(text));
-  const passes = (candidate: Vector, margin = 0): boolean => {
-    if (ratio(luminance(candidate), bgLum) < INDICATOR_FLOOR + margin) return false;
-    const bubbleLum = luminance(drawn(over(candidate, bgRgb, BUBBLE_TINT)));
-    return ratio(textLum, bubbleLum) >= TEXT_FLOOR + margin;
-  };
-  const own = rgb(seed);
-  if (passes(own)) return seed;
-  const [L, a, b] = lab(own);
-  for (const scale of CHROMA) {
-    const at = (l: number): Vector => drawn(fromLab([l, a * scale, b * scale]));
-    for (let step = 1; step <= STEPS; step++) {
-      for (const direction of [1, -1]) {
-        const l = L + direction * step / STEPS;
-        if (l < 0 || l > 1 || !passes(at(l), MARGIN)) continue;
-        let passing = l, failing = l - direction / STEPS;
-        for (let i = 0; i < 12; i++) {
-          const mid = (passing + failing) / 2;
-          if (passes(at(mid), MARGIN)) passing = mid;
-          else failing = mid;
-        }
-        return hex(at(passing));
-      }
-    }
-  }
-  return passes([255, 255, 255]) ? "#ffffff" : "#000000";
+function neutral(color: string): string {
+  const [L, a, b] = lab(rgb(color));
+  const chroma = Math.hypot(a, b);
+  return chroma <= INK_CHROMA ? color : hex(fromLab([L, a * INK_CHROMA / chroma, b * INK_CHROMA / chroma]));
 }
 
 /**
@@ -172,12 +149,14 @@ export const INDICATORS: Readonly<Record<Mode, Readonly<Record<(typeof INDICATOR
 
 export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName, string> } {
   const bg = seeds.base00;
-  let accent = fit(seeds.base0D, [ground(bg, INDICATOR_FLOOR)]);
-  let bubbleBg = blend(accent, bg, BUBBLE_TINT);
+  const accent = fit(seeds.base0D, [ground(bg, INDICATOR_FLOOR)]);
   const onGround = [ground(bg, TEXT_FLOOR)];
   const plain = fit(seeds.base05, onGround);
-  let text = [[seeds.base01, seeds.base02], [seeds.base01]]
+  // a sent message's bubble is tinted with the text's own colour, so it moves with the text
+  const onBubble = ground((candidate) => over(candidate, rgb(bg), BUBBLE_TINT), TEXT_FLOOR);
+  let text = [[seeds.base01, seeds.base02], [seeds.base01], []]
     .map((kept) => [...onGround, ...kept.map((surface) => ground(surface, TEXT_FLOOR))])
+    .flatMap((grounds) => [[...grounds, onBubble], grounds])
     .map((grounds) => ({ grounds, candidate: fit(seeds.base05, grounds) }))
     .find(({ grounds, candidate }) => clears(candidate, grounds) && deltaE(plain, candidate) <= TEXT_STEP)?.candidate ?? plain;
   let surfaces = place(seeds, text);
@@ -185,37 +164,7 @@ export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName,
     text = fit(text, [...onGround, ...surfaces.crowded.map((surface) => ground(surface, TEXT_FLOOR))]);
     surfaces = place(seeds, text);
   }
-  // Sent user bubbles mix `--accent` into `--bg` via `:root`'s `--bubble-bg`; keep text readable on
-  // that tinted surface without flipping the scheme's dark/light polarity.
-  if (contrast(text, bubbleBg) < TEXT_FLOOR) {
-    const darkSide = luminance(rgb(text)) > luminance(rgb(bg));
-    const sameSide = (candidate: string): boolean => (luminance(rgb(candidate)) > luminance(rgb(bg))) === darkSide;
-    const onBubble = [...onGround, ground(bubbleBg, TEXT_FLOOR)];
-    const withSurfaces = [...onBubble, ground(surfaces.elevated, TEXT_FLOOR), ground(surfaces.hover, TEXT_FLOOR)];
-    const keptSurfaces = fit(text, withSurfaces);
-    if (clears(keptSurfaces, withSurfaces) && sameSide(keptSurfaces) && deltaE(text, keptSurfaces) <= TEXT_STEP) {
-      text = keptSurfaces;
-    } else {
-      const moved = fit(text, onBubble);
-      if (clears(moved, onBubble) && sameSide(moved)) {
-        text = moved;
-        surfaces = place(seeds, text);
-        if (surfaces.crowded.length > 0) {
-          const extra = [...onBubble, ...surfaces.crowded.map((surface) => ground(surface, TEXT_FLOOR))];
-          const tightened = fit(text, extra);
-          if (clears(tightened, extra) && sameSide(tightened)) {
-            text = tightened;
-            surfaces = place(seeds, text);
-          }
-        }
-      }
-    }
-    if (contrast(text, bubbleBg) < TEXT_FLOOR) {
-      accent = fitBubbleAccent(seeds.base0D, bg, text);
-      bubbleBg = blend(accent, bg, BUBBLE_TINT);
-    }
-  }
-  const { elevated, hover } = surfaces;
+  const { elevated, hover, bubble } = surfaces;
   const dark = luminance(rgb(text)) > luminance(rgb(bg));
   const mode: Mode = dark ? "dark" : "light";
   const onSurfaces = (floor: number): Ground[] => [bg, elevated, hover].map((surface) => ground(surface, floor));
@@ -236,18 +185,19 @@ export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName,
   const indicator = [...onSurfaces(INDICATOR_FLOOR), ground(noticeTint, INDICATOR_FLOOR)];
   const statusText = [...onSurfaces(TEXT_FLOOR), ground(noticeTint, TEXT_FLOOR)];
 
-  const textDim = fit(seeds.base04, [...onSurfaces(TEXT_FLOOR), ground(bubbleBg, TEXT_FLOOR), ground(noticeTint, INDICATOR_FLOOR)]);
+  const textDim = fit(seeds.base04, [...onSurfaces(TEXT_FLOOR), ground(bubble, TEXT_FLOOR), ground(noticeTint, INDICATOR_FLOOR)]);
   const working = fit(seeds.base0D, statusText);
   const blocked = fit(seeds.base08, statusText);
   const done = fit(seeds.base0B, statusText);
-  // Primary buttons stay neutral ink (text on bg) so accent stays reserved for focus rings, switches, links and dots.
-  const primary = text;
+  // Primary buttons stay neutral ink (text on bg) so accent stays reserved for focus rings, switches, links and dots:
+  // a coloured text gives its lightness, not its hue
+  const primary = fit(neutral(text), onGround);
   const onPrimary = bg;
-  const hovered = [mix(primary, bg), mix(primary, dark ? "#ffffff" : "#000000")].find((fill) => contrast(onPrimary, fill) >= TEXT_FLOOR) ?? primary;
+  const hovered = [mix(primary, bg), mix(primary, dark ? "#ffffff" : "#000000")].map(neutral).find((fill) => contrast(onPrimary, fill) >= TEXT_FLOOR) ?? primary;
   const statusAlpha = dark ? 0.14 : 0.12;
   const shadow = dark ? "#000000" : text;
 
-  const roles: Record<keyof typeof ROLES | "notice-tint", string> = {
+  const roles: Record<keyof typeof ROLES | "notice-tint" | "bubble-bg", string> = {
     bg, "bg-panel": bg, "bg-elevated": elevated, "bg-hover": hover, "bg-input": elevated,
     border: seeds.base02, "border-strong": seeds.base03,
     text, "text-dim": textDim, "text-strong": text,
@@ -265,7 +215,7 @@ export function deriveTheme(seeds: Base16): { mode: Mode; vars: Record<RoleName,
     "line-number": textDim,
     "syntax-function": fit(seeds.base0D, panels), "syntax-keyword": fit(seeds.base0E, panels), "syntax-string": fit(seeds.base0B, panels),
     "syntax-number": fit(seeds.base09, panels), "syntax-type": fit(seeds.base0A, panels), "syntax-variable": text, "syntax-meta": fit(seeds.base0C, panels),
-    "bubble-border": "var(--border)",
+    "bubble-bg": bubble, "bubble-border": "var(--border)",
     "shadow-drawer": `${SHADOW_GEOMETRY[mode]["shadow-drawer"][0]} ${rgba(shadow, dark ? 0.6 : 0.22)}`,
     "shadow-pop": `${SHADOW_GEOMETRY[mode]["shadow-pop"][0]} ${rgba(shadow, dark ? 0.55 : 0.16)}, ${SHADOW_GEOMETRY[mode]["shadow-pop"][1]} var(--border)`,
     "shadow-card": `${SHADOW_GEOMETRY[mode]["shadow-card"][0]} ${rgba(shadow, dark ? 0.35 : 0.07)}`,
