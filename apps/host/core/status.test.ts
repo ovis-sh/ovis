@@ -1,3 +1,4 @@
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -7,6 +8,7 @@ import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as transcriptClaude from "../agents/claude/transcript-claude.ts";
+import { claudeShowing } from "../agents/claude/claude-box.fake.ts";
 import * as transcriptPaths from "../panes/transcript-paths.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import * as copilot from "../agents/copilot/copilot-foreground.ts";
@@ -1964,8 +1966,9 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
     const spies: { mockRestore(): void }[] = [];
     afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
 
-    async function delivering(keys: "a stand-in" | "herdr's own client" = "a stand-in", windows = false) {
+    async function delivering(keys: "a stand-in" | "herdr's own client" | "a served herdr-core" = "a stand-in", windows = false) {
       const writes: string[] = [];
+      let screen = "";
       const on: { read?: () => void; paste?: () => void; connect?: () => void; held?: (fresh: boolean) => boolean } = {};
       const asked: boolean[] = [];
       const steps: ("screen" | "processes" | "hold as last read" | "hold read now" | "paste" | "keys")[] = [];
@@ -1984,9 +1987,9 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
       });
       h = await workingClaude(delivery.pending as never, delivery.drainPending);
       spies.push(
-        spyOn(herdr, "paneRead").mockImplementation(async () => { steps.push("screen"); on.read?.(); return { text: "" } as never; }),
-        spyOn(herdr, "paneSendText").mockImplementation(async (_paneId, text) => { steps.push("paste"); writes.push(`paste ${text}`); on.paste?.(); }),
+        spyOn(herdr, "paneRead").mockImplementation(async () => { steps.push("screen"); on.read?.(); return { text: screen } as never; }),
       );
+      if (keys !== "a served herdr-core") spies.push(spyOn(herdr, "paneSendText").mockImplementation(async (_paneId, text) => { steps.push("paste"); writes.push(`paste ${text}`); screen = claudeShowing(text); on.paste?.(); }));
       if (keys === "a stand-in") {
         spies.push(spyOn(herdr, "paneSendKeys").mockImplementation(async (_paneId, sent, _socket, guard) => {
           steps.push("keys");
@@ -1994,7 +1997,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
           if (guard && !guard()) throw new herdr.HerdrError("cancelled", "herdr pane.send_keys was not sent: the sender may no longer send");
           writes.push(`keys ${sent.join(",")}`);
         }));
-      } else {
+      } else if (keys === "herdr's own client") {
         const socket = join(root, `keys${++sockets}.sock`);
         const before = process.env["HERDR_SOCKET"];
         process.env["HERDR_SOCKET"] = socket;
@@ -2030,7 +2033,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         for (let seen: unknown = null; seen !== lane;) { seen = lane; await lane.catch(() => undefined); await new Promise((resolve) => setTimeout(resolve, 0)); }
       };
       const waiting = () => delivery.pending.list(client, h.pane.pane_id).map((message) => message.state);
-      return { h, delivery, writes, client, submit, flush, on, asked, steps, waiting, results: () => frames.filter((frame) => frame.type === "submit-result") };
+      return { h, delivery, writes, client, submit, flush, on, asked, steps, waiting, cleared: () => { screen = ""; }, shows: (text: string) => { screen = claudeShowing(`\u001b[200~${text}\u001b[201~`); }, results: () => frames.filter((frame) => frame.type === "submit-result") };
     }
     const wakes = (h: Pick<Fixture, "path" | "herdrSays" | "pane">, told: boolean) => {
       fires(h.path);
@@ -2176,6 +2179,23 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
       expect(results()).toMatchObject([{ id: 17, ok: true }]);
     });
 
+    it.each([
+      ["kitty's mode", PAINTS.kitty, '"\\u001b[13;5u" on the paste'],
+      // no code of its own there: hc's named key as before, which it holds for 3 s
+      ["no mode", PAINTS.legacy, "ctrl+enter by name on a changed box"],
+      ["Windows, no mode asked", PAINTS.conpty, "ctrl+enter by name on a changed box"],
+      ["Windows, kitty's mode asked", PAINTS.conptyKitty, '"\\u001b[13;5u" on the paste'],
+    ])("steers Claude on herdr-core with Ctrl+Enter in the bytes of its terminal's mode (%s)", async (_, paint, reached) => {
+      let pasted = () => {};
+      using core = holdingCore(join(root, "steer"), { paint, pasted: () => { pasted(); } });
+      const { h, submit, flush, results, shows } = await delivering("a served herdr-core");
+      pasted = () => { shows("steer"); h.next(); h.herdrSays({ ...h.pane, agent_status: "working" }); };
+      await submit(19, "steer");
+      await flush();
+      expect(core.input).toEqual([reached]);
+      expect(results()).toMatchObject([{ id: 19, ok: true }]);
+    });
+
     it("commits a queued message on a native Windows pane with Enter, as anywhere: only a steer needs the key record", async () => {
       const d = await delivering("a stand-in", true);
       const { writes, submit, flush, results } = d;
@@ -2213,6 +2233,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         } else expect(d.waiting()).toEqual(["uncertain"]);
         if (read === 0) {
           rests(d.h, told);
+          d.cleared();
           if (sent === "typed at once") await d.submit(21, "after");
           await d.flush();
           expect(d.writes.slice(1)).toEqual(sent === "typed at once" ? ["paste \u001b[200~after\u001b[201~", "keys Enter"] : []);
@@ -2251,6 +2272,7 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         const d = await wakeDuringConnect(sent, only, h => wakes(h, told));
         if (sent === "typed at once") {
           rests(d.h, told);
+          d.cleared();
           await d.submit(25, "next", only);
           await d.flush();
           expect(d.writes.slice(1)).toEqual(["paste \u001b[200~next\u001b[201~", "keys Enter"]);
