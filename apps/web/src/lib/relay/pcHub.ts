@@ -18,11 +18,6 @@ export function probeInSight(shown: boolean, hidden: boolean): boolean {
   return shown && !hidden;
 }
 
-/** The page supplies its cross-tab stamp. A forced check bypasses it. */
-export function pcProbeWait(now: number, last: number): number {
-  return PC_RECHECK_MS - (now - last);
-}
-
 type Identified = { readonly server_id: string };
 /**
  * One row per PC for the lists (display and launch): a saved row wins over the account's, since its PC's own page opens
@@ -76,9 +71,12 @@ export function rosterUsable(self: Pick<Machine, "state"> | null | undefined): b
   return self?.state === "connected";
 }
 
-/** A page PC that exhausted its roster/admission deadlines answers probes all the same; only a press re-offers it. */
+/**
+ * A page PC that exhausted its roster/admission deadlines answers probes all the same, and so does one open in too many
+ * windows; only a press re-offers it.
+ */
 export function reofferOnEvidence(reason: RelayFailure | undefined, newer: boolean): boolean {
-  return newer && reason !== "pc-unresponsive";
+  return newer && reason !== "pc-unresponsive" && reason !== "too-many-windows";
 }
 
 /** After a page failure retry the open with bounded backoff. */

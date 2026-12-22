@@ -84,7 +84,9 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
   const linkWorkspaceId = selectedPane?.workspace_id ?? (selectedPaneId === null ? null : undefined);
   const linkSlug = slugOf(selectedWorkspace?.label) || null;
   const linkFile = viewing && viewing.machineId === selectedMachineId && (viewing.paneId === null || viewing.paneId === selectedPaneId) ? viewing.path : null;
-  const fileLeft = viewing !== null && linkFile === null;
+  // a file opened over another pane than its own (Reopen, a diff's Open file) is not left while that pane is the one shown
+  const fileOver = viewing?.over !== undefined && viewing.over.machineId === selectedMachineId && viewing.over.paneId === selectedPaneId;
+  const fileLeft = viewing !== null && linkFile === null && !fileOver;
   const shownSelection = useRef({ machineId: selectedMachineId, paneId: selectedPaneId });
   const popMoving = useRef(false);
   const popStill = useRef(0);
@@ -150,7 +152,8 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
       machine: selectedMachineId, workspace: linkWorkspaceId, workspaceSlug: linkSlug, pane: selectedPaneId, view: selectedPaneId ? view : null, file: linkFile,
       settings: settingsOpen ? settingsPage : null, section: settingsOpen && settingsPage === settingsLinkPage ? settingsLinkSection : null,
       sidebar: wideScreen && sidebarCollapsed ? "hidden" : null,
-      create: newSessionOpen ? { kind: newTab ? "tab" : "workspace", cwd: newFields?.cwd ?? null, name: newFields?.name ?? null, agent: newFields?.agent ?? null } : null,
+      // a link opens the ordinary dialog, which would start no Collie
+      create: newSessionOpen && !newTab?.collie ? { kind: newTab ? "tab" : "workspace", cwd: newFields?.cwd ?? null, name: newFields?.name ?? null, agent: newFields?.agent ?? null } : null,
     };
     const previous = writtenLink.current;
     const search = linkSearch(link, pageSearch());
