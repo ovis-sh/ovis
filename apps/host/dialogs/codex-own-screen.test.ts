@@ -156,6 +156,26 @@ describe("codexBoxShown", () => {
     expect(codexBoxShown(under("› typed with no status line"))).toBeTrue();
   });
 
+  // Codex 0.179.0 on Windows, recorded on Herdr 1 (0.9.3), where it frames its box
+  const rule = "─".repeat(119);
+  const status = ["  stub default · C:\\work", "  ← for agents · ? for shortcuts                       ⚠ 2 warnings · f2 to view"];
+  it.each([
+    ["an empty box", ["› Ask Codex to do anything"]],
+    ["a message of two rows", ["› hello from the queue, long enough to be broken into more than one row of the box", "  Herdr 1 for Windows, end"]],
+    ["a shell command", ["! dir"]],
+  ])("finds it between its two rules (%s)", (_, box) => {
+    expect(codexBoxShown(["  Worked for 1s • 4:18 PM", "", rule, ...box, rule, ...status].join("\n"))).toBeTrue();
+    // a rule that frames nothing is another program's
+    expect(codexBoxShown(["  Worked for 1s • 4:18 PM", "", ...box, rule, ...status].join("\n"))).toBeFalse();
+    expect(codexBoxShown([rule, ...box, rule, "^G Help"].join("\n"))).toBeFalse();
+  });
+
+  it("finds it on every box recorded with herdr-core, a shell command's too", () => {
+    const recorded = readFileSync(new URL("../fixtures/codex-boxes-windows-80.txt", import.meta.url), "utf8").split(/^## /m).slice(1);
+    // its answer to /status has the box's place
+    for (const screen of recorded) expect(codexBoxShown(screen.slice(screen.indexOf("\n") + 1).trimEnd())).toBe(!screen.startsWith("slash, sent"));
+  });
+
   // vim 9.2 and Windows' edit as Codex 0.179.0's Ctrl+G opened them on Windows, and nano's key rows
   it.each([
     ["vim", ["", "~", "~", '"/c/work/.tmpLlsj99.md" 0 lines, 0 bytes']],

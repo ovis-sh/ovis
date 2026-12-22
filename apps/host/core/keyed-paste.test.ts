@@ -53,6 +53,12 @@ describe("Codex's box on Windows", () => {
   it("is read over the rule Herdr 1 has under it", () => {
     for (const name of ["short", "ml", "image", "ko", "long2"]) expect([name, queueBoxHolds("codex", ruled(recorded[name]!), TEXTS[name]!)]).toEqual([name, true]);
     expect(queueBoxHolds("codex", ruled(recorded["short, sent"]!), TEXTS["short"]!)).toBe(false);
+    // recorded there
+    const long = "hello from the queue, long enough to be broken into more than one row of the box that Codex draws in this pane on Herdr 1 for Windows, end";
+    const box = ["› hello from the queue, long enough to be broken into more than one row of the box that Codex draws in this pane on", "  Herdr 1 for Windows, end"];
+    const rule = "─".repeat(119), status = ["  stub default · C:\\ovqe\\work · q1awtx", "                              ⚠ 2 warnings · f2 to view"];
+    expect(queueBoxShows("codex", ["", rule, ...box, rule, ...status].join("\n"), long)).toBe("ours");
+    expect(queueBoxShows("codex", ["", rule, "! dir", rule, ...status].join("\n"), "!dir")).toBe("ours");
   });
 
   it("holds nothing while only a part of our text has come, or another paste has its place", () => {
