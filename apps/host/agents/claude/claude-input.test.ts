@@ -234,32 +234,36 @@ describe("a long message in Claude's box (#6966)", () => {
 describe("a message with invisible characters", () => {
   const whole = (sent: string, shown: string) => claudePasteMatches(boxOf(80, [`❯ <${shown}>`]), `<${sent}>`);
   const reader = (sent: string, shown: string) => claudeReaderPasteMatches(`Claude Code v2.1.354\nmanual mode on\n$  <${shown}>`, `<${sent}>`);
-  const between = (points: string) => points.split(" ").map((point) => `q${String.fromCodePoint(parseInt(point, 16))}z`);
+  /** Names a test by code points: a raw U+009F in the output hides all that follows it from what counts the results. */
+  const named = (...sents: string[]) => sents.map((sent) => [Array.from(sent, (char) => char.codePointAt(0)!.toString(16)).join(" "), sent] as const);
+  const between = (points: string) => points.split(" ").map((point) => [point, `q${String.fromCodePoint(parseInt(point, 16))}z`] as const);
   const FAMILY = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
 
-  test.each(between("1 8 b c e 1f 7f 80 85 9f 1160 180e 200b 200e 200f 2060 2065 206a 206f feff 1bca0 1bca3 1d173 1d17a e0000 e0001 e001f"))("is matched by the box, and by the prompt without one, that leaves %j out", (sent) => {
+  test.each(between("1 8 b c e 1f 7f 80 85 9f 1160 180e 200b 200e 200f 2060 2065 206a 206f feff 1bca0 1bca3 1d173 1d17a e0000 e0001 e001f"))("is matched by the box, and by the prompt without one, that leaves %s out", (_points, sent) => {
     expect([whole(sent, "qz"), reader(sent, "qz")]).toEqual([true, true]);
     // a box that does draw it shows somebody else's text, or a Claude that keeps it
     expect(whole(sent, sent)).toBe(false);
   });
 
-  test.each([...between("ad 600 605 6dd 70f 8e2 200d fe0f fe0e"), "\ud55c\u200d\uae00", "\u06cc\u200d\u062e", "\u0915\u200d\u0937", "1\u200d2", "\u{1f468}\u200d", "\u{1f468}\u200dz"])("is matched by the box that leaves %j out, which the prompt without one draws", (sent) => {
+  test.each([
+    ...between("ad 600 605 6dd 70f 8e2 200d fe0f fe0e"), ...named("\ud55c\u200d\uae00", "\u06cc\u200d\u062e", "\u0915\u200d\u0937", "1\u200d2", "\u{1f468}\u200d", "\u{1f468}\u200dz"),
+  ])("is matched by the box that leaves out what is invisible in %s, which the prompt without one draws", (_points, sent) => {
     const shown = sent.replace(/\p{Cf}|\p{Variation_Selector}/gu, "");
     expect([whole(sent, shown), whole(sent, sent)]).toEqual([true, false]);
     expect([reader(sent, shown), reader(sent, sent)]).toEqual([false, true]);
   });
 
-  test.each([
+  test.each(named(
     FAMILY, "\u2764\ufe0f", "\u2764\ufe0e", "\u2764\ufe0f\u200d\u{1f525}", "\u{1f3f3}\ufe0f\u200d\u{1f308}", "1\ufe0f\u20e3", "\u{1f469}\u{1f3fd}\u200d\u{1f4bb}", "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
     "\u0915\u094d\u200d\u0937", "\u0915\u094d\u200d", "\u0dc1\u0dca\u200d\u0dbb", "\u0645\u06cc\u200c\u062e", "q\u200cz", "q\u034fz",
-  ])("keeps %j, which Claude draws: it never equals its parts", (sent) => {
+  ))("keeps %s, which Claude draws: it never equals its parts", (_points, sent) => {
     expect([whole(sent, sent), reader(sent, sent)]).toEqual([true, true]);
     const parts = sent.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
     expect([whole(sent, parts), whole(parts, sent), reader(sent, parts), reader(parts, sent)]).toEqual([false, false, false, false]);
   });
 
   test("shows a mark that turns the direction of writing as a replacement character", () => {
-    for (const sent of between("61c 202a 202e 2066 2069")) {
+    for (const [, sent] of between("61c 202a 202e 2066 2069")) {
       expect([whole(sent, "q\ufffdz"), reader(sent, "q\ufffdz"), whole(sent, "qz"), reader(sent, "qz")]).toEqual([true, true, false, false]);
     }
   });

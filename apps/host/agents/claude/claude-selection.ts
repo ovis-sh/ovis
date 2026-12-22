@@ -25,13 +25,14 @@ const CLAUDE_START_MS = 10_000;
 
 /**
  * For a message that came at `since`, before anyone had looked at the pane's Claude: the generation of the conversation it
- * had by then. Its record names one and was not written since, and Claude writes it whenever it changes the conversation.
- * Undefined when that is not proven, nor by a read that another one overtook: it may have seen another conversation.
+ * had by then. Its record names one and was not written since, nor between the look at its time and the end of this read,
+ * and Claude writes it whenever it changes the conversation. Undefined when that is not proven, nor by a read that another
+ * one overtook: it may have seen another conversation.
  */
 export async function claudeGenerationAt(paneId: string, since: number): Promise<string | undefined> {
-  let written = Infinity;
-  const choice = await foregroundChoice(paneId, undefined, (_unchanged, at) => { written = at; }).catch(() => null);
-  return choice && written < since - FILE_CLOCK_MS ? choice.selection : undefined;
+  let written = Infinity, unchanged = () => false;
+  const choice = await foregroundChoice(paneId, undefined, (same, at) => { unchanged = same; written = at; }).catch(() => null);
+  return choice && written < since - FILE_CLOCK_MS && unchanged() ? choice.selection : undefined;
 }
 
 export const claudeJustStarted = (birth: number | null | undefined, now: number): boolean => birth != null && now - birth < CLAUDE_START_MS;
