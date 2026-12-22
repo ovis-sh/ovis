@@ -229,7 +229,7 @@ export class PcInstaller {
      * stopped is never copied or started again: a failed or cancelled replacement leaves it stopped */
     restore?: () => boolean;
     /** a server found only in the folder older releases used, which this install leaves running: its PC's row says so once */
-    leftRunning?: (machine_id: string, leftover: Pick<BridgeDescriptor, "pid" | "birth">) => void;
+    leftRunning?: (machine_id: string, leftover: BridgeDescriptor) => void;
     /** whether a bridge slot of a PC has advertised the protected channel (bridge-pins.ts); absent, every slot counts as pinned */
     bridgePinned?: (pin: string) => boolean }) {
     this.pollMs = options.pollMs ?? 1000;
@@ -429,7 +429,7 @@ export class PcInstaller {
         // any live one at this socket, whatever its pid: one restarted since the plan was made is that server still, and
         // a launcher asked to restart would stop it
         leftover = live.find((d) => d.legacy);
-        if (leftover && request.machine_id) this.options.leftRunning?.(request.machine_id, { pid: leftover.pid, ...(leftover.birth !== undefined ? { birth: leftover.birth } : {}) });
+        if (leftover && request.machine_id) this.options.leftRunning?.(request.machine_id, leftover);
         // only the very process the plan was made for, only a server this app did not start, and only while that pid
         // still runs an Ovis server: a pid reused by another program since is never signalled
         const shown = owned.find((d) => d.pid === plan.pid && !d.managed_remote && (plan.token === undefined || d.token === plan.token));

@@ -23,7 +23,7 @@ import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcri
 import { descendantArgv, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
 import { bridgeRegistry, descriptorPath, ensureBridgeRegistry, legacyRegistry, registerBridge } from "./bridge.ts";
-import { leftoverBridge, leftoverGone, stopRegisteredBridge } from "./bridge-proof.ts";
+import { leftoverBridge, leftoverNow, stopRegisteredBridge } from "./bridge-proof.ts";
 import { registryUnsafe } from "./machine-setup.ts";
 import type { SshConnection } from "./ssh.ts";
 import { windowsCimBirth } from "../../platform/process-owner.ts";
@@ -911,7 +911,7 @@ it.skipIf(!onWindows)("runs nothing an argument holds when herdr-core's PowerShe
   expect(letThrough).toEqual(shells.map((shell) => ({ shell, started: passed })));
 }), 120_000);
 
-// the older helper's notice (bridge-proof.ts leftoverGone): asked of Windows itself, not of an answer handed in
+// the older helper's notice (bridge-proof.ts leftoverNow): asked of Windows itself, not of an answer handed in
 it.skipIf(!onWindows)("keeps an older helper's notice while its process runs and lets it go once it ended", async () => {
   const ssh = { runPowerShell: async (script: string) => {
     const ran = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64")], { stdout: "pipe", stderr: "pipe", windowsHide: true });
@@ -921,10 +921,11 @@ it.skipIf(!onWindows)("keeps an older helper's notice while its process runs and
   const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000);"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
   try {
     const birth = { platform: "win32", value: windowsCimBirth(child.pid)! };
-    const known = leftoverBridge({ pid: child.pid, birth }, "windows"), unknown = leftoverBridge({ pid: child.pid }, "windows");
-    expect([await leftoverGone(ssh, known), await leftoverGone(ssh, unknown)]).toEqual([false, false]);
-    expect(await leftoverGone(ssh, leftoverBridge({ pid: child.pid, birth: { ...birth, value: "1000" } }, "windows"))).toBe(true);
+    const registered = { pid: child.pid, socket_path: `none-${crypto.randomUUID()}`, bundle_version: "60", managed_remote: true };
+    const known = leftoverBridge({ ...registered, birth }, "windows"), unknown = leftoverBridge(registered, "windows");
+    expect([await leftoverNow(ssh, known), await leftoverNow(ssh, unknown)]).toEqual(["runs", "runs"]);
+    expect(await leftoverNow(ssh, leftoverBridge({ ...registered, birth: { ...birth, value: "1000" } }, "windows"))).toBe("gone");
     child.kill(); await child.exited;
-    expect([await leftoverGone(ssh, known), await leftoverGone(ssh, unknown)]).toEqual([true, true]);
+    expect([await leftoverNow(ssh, known), await leftoverNow(ssh, unknown)]).toEqual(["gone", "gone"]);
   } finally { child.kill(); }
 }, 60_000);

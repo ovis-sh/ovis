@@ -34,7 +34,7 @@ import { prepareRun } from "./prepare-run.ts";
 import { ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions } from "./machines-setup.ts";
 import { closeWebForward, openWebForward, type ForwardHolder } from "./port-forward.ts";
-import { leftoverBridge, leftoverGone, reachBridge } from "./bridge-proof.ts";
+import { leftoverBridge, leftoverNow, reachBridge } from "./bridge-proof.ts";
 import { LeftoverBridges } from "./leftover-bridges.ts";
 import { BridgePins } from "./bridge-pins.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
@@ -359,7 +359,7 @@ export class MachineManager {
     }
   }
   /** @internal `leftovers`: those of the same PC's row this one takes the place of */
-  runtime(machine: Machine, leftovers: Runtime["leftovers"] = new LeftoverBridges(leftoverGone, () => this.emit())): Runtime { return { machine, leftovers, attempts: 0, generation: 0, refreshing: false, refreshQueued: false, snapshotRevision: 0, terminals: new Set(), finishes: new FinishEpochLedger(machine.snapshot), failures: new RemoteFailures() }; }
+  runtime(machine: Machine, leftovers: Runtime["leftovers"] = new LeftoverBridges(leftoverNow, () => this.emit())): Runtime { return { machine, leftovers, attempts: 0, generation: 0, refreshing: false, refreshQueued: false, snapshotRevision: 0, terminals: new Set(), finishes: new FinishEpochLedger(machine.snapshot), failures: new RemoteFailures() }; }
   list(): Machine[] {
     const own = this.serverId?.();
     for (const runtime of this.machines.values()) {
@@ -537,7 +537,7 @@ export class MachineManager {
   resolveFor(body: unknown): Promise<void> { return this.setups.resolveFor(body); }
   private installConnect: InstallConnect = (request) => this.setups.installConnect(request);
   /** a server an install left running (found only in the old folder): its row says so, once */
-  private leftRunning(machineId: string, leftover: Pick<BridgeDescriptor, "pid" | "birth">): void {
+  private leftRunning(machineId: string, leftover: Parameters<typeof leftoverBridge>[0]): void {
     const runtime = this.machines.get(machineId);
     if (!runtime?.leftovers.found(leftoverBridge(leftover, "posix"))) return;
     console.warn(`ssh_bridge_left_running reason=old_folder_only machine=${runtime.machine.id}`);
@@ -550,7 +550,7 @@ export class MachineManager {
   checkLeftovers(runtime: Runtime): void {
     const { ssh, generation } = runtime;
     if (!ssh || runtime.move || runtime.machine.state !== "connected" || this.stopped) return;
-    void runtime.leftovers.check(ssh, () => generation === runtime.generation && !this.stopped);
+    void runtime.leftovers.check(ssh, () => ssh.connected() && generation === runtime.generation && !this.stopped);
   }
   private showInstall(job: PcInstallJob): void { this.setups.showInstall(job); }
   updateAll(): PcUpdateAll { return this.updates.updateAll(); }

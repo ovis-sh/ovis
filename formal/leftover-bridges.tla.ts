@@ -7,12 +7,16 @@
  *
  * Verifies:
  * - `aRunningOneIsNamed`: while a bridge that was found still runs, the row names one, and it is one found.
+ *   One an older Ovis elsewhere started again unasked counts once an answer told of it.
  * - `aGoneOneIsLetGo`: once a page or a connect asked after a bridge ended, and every question since was answered, the row
  *   does not name it.
  *
- * Bounds: 1 PC, 2 bridges (the second under a pid of its own or, once the first ended, under the first's), 2 connections,
- * 1 page, 1 question the PC never answers (with 2 pages it passes as well, in 2 minutes). Left out: what the PC is asked and how its answer is read
- * (bridge-proof.ts leftoverGone, tested against real processes), and a PC whose row moves to another address.
+ * Bounds: 1 PC, 2 bridges (the second under a pid of its own or, once the first ended, under the first's; found by this
+ * app, started again elsewhere once the first ended, or both), 2 connections,
+ * 1 page, 1 question the PC never answers (so the end of a check after its second turn, with
+ * a page that asks during that turn, is left to bridge-fallback.test.ts). Left out: what the PC is asked and how its answer is read
+ * (bridge-proof.ts leftoverNow, tested against real processes), a bridge started
+ * again after the PC was asked (it is not known until something finds it), and a PC whose row moves to another address.
  *
  * An answer over a connection that ended may be anything (the row can have moved to another PC and back meanwhile), so
  * what the PC read is followed only while its connection lasts.
@@ -23,10 +27,15 @@ import { LeftoverBridges } from "../apps/host/services/machines/leftover-bridges
 
 interface Bridge { readonly name: 0 | 1; readonly pid: number }
 interface Link { readonly nr: number }
-interface Question { readonly link: number; readonly about: 0 | 1; read: boolean | null; readonly settle: (gone: boolean) => void; readonly fail: (error: Error) => void }
+interface Question { readonly link: number; readonly about: 0 | 1; read: "runs" | "gone" | "back" | null; readonly settle: (now: "runs" | "gone" | Bridge) => void; readonly fail: (error: Error) => void }
 
 /** each bridge: not there yet, found and running, or ended */
 const life: ("none" | "runs" | "ended")[] = ["none", "none"];
+/** this app knows of that bridge: it found it, or an answer told of it */
+const known = [false, false];
+/** the second one is the first, started again elsewhere: that PC's registration names it */
+let cameBack = false;
+let secondPid = 2;
 /** a page or a connect asked since that bridge ended, and nothing asked since went unanswered */
 const askedSince = [false, false];
 const questions: Question[] = [];
@@ -37,7 +46,7 @@ let pages = 0;
 let failed = false;
 
 const bridges = new LeftoverBridges<Bridge, Link>(
-  (over, bridge) => new Promise<boolean>((settle, fail) => { questions.push({ link: over.nr, about: bridge.name, read: null, settle, fail }); }),
+  (over, bridge) => new Promise<"runs" | "gone" | Bridge>((settle, fail) => { questions.push({ link: over.nr, about: bridge.name, read: null, settle, fail }); }),
   () => {},
 );
 
@@ -59,6 +68,7 @@ export const connects = (): void => {
 export const connectionEnds = (): void => {
   if (link === null) return;
   link = null;
+  for (const question of questions) question.read = null;
   askedSince[0] = false;
   askedSince[1] = false;
 };
@@ -73,13 +83,26 @@ export const pageAsks = (): void => {
 export const firstIsFound = (): void => {
   if (life[0] !== "none") return;
   life[0] = "runs";
+  known[0] = true;
   bridges.found({ name: 0, pid: 1 });
 };
 
 export const secondIsFound = (samePid: boolean): void => {
-  if (life[0] === "none" || life[1] !== "none" || (samePid && life[0] === "runs")) return;
+  if (life[0] === "none" || known[1] || life[1] === "ended") return;
+  if (life[1] === "none") {
+    if (samePid && life[0] === "runs") return;
+    secondPid = samePid ? 1 : 2;
+  } else if (samePid) return;
   life[1] = "runs";
-  bridges.found({ name: 1, pid: samePid ? 1 : 2 });
+  known[1] = true;
+  bridges.found({ name: 1, pid: secondPid });
+};
+
+export const firstIsStartedAgain = (samePid: boolean): void => {
+  if (life[0] !== "ended" || life[1] !== "none") return;
+  life[1] = "runs";
+  cameBack = true;
+  secondPid = samePid ? 1 : 2;
 };
 
 export const bridgeEnds = (name: 0 | 1): void => {
@@ -89,7 +112,7 @@ export const bridgeEnds = (name: 0 | 1): void => {
 export const pcReads = (at: 0 | 1): void => {
   const question = questions[at];
   if (question === undefined || question.read !== null || question.link !== link?.nr) return;
-  question.read = life[question.about] === "ended";
+  question.read = life[question.about] === "runs" ? "runs" : question.about === 0 && cameBack && life[1] === "runs" ? "back" : "gone";
 };
 
 export const answers = (at: 0 | 1, how: "read" | "no answer" | "about another PC"): void => {
@@ -97,9 +120,9 @@ export const answers = (at: 0 | 1, how: "read" | "no answer" | "about another PC
   if (question === undefined) return;
   const live = question.link === link?.nr;
   if (how === "read" && question.read === null) return;
-  // over an ended connection an answer may be anything, so only the two ways it can go are told apart, never what was read
-  if (live ? how === "about another PC" : how === "read") return;
-  if (how === "no answer" && live) {
+  // over an ended connection the worst answer is that it is gone: no answer there says no more than a check left unfinished
+  if (live === (how === "about another PC")) return;
+  if (how === "no answer") {
     if (failed) return;
     failed = true;
     askedSince[0] = false;
@@ -107,12 +130,16 @@ export const answers = (at: 0 | 1, how: "read" | "no answer" | "about another PC
   }
   questions.splice(at, 1);
   if (how === "no answer") question.fail(new Error("no answer"));
-  else question.settle(how === "about another PC" ? true : question.read === true);
+  else if (how === "about another PC" || question.read === null) question.settle("gone");
+  else if (question.read === "back") {
+    known[1] = true;
+    question.settle({ name: 1, pid: secondPid });
+  } else question.settle(question.read);
 };
 
 export const aRunningOneIsNamed = (): boolean => {
   const shown = bridges.shown();
-  return life.every((state, name) => state !== "runs" || (shown !== undefined && (shown.name === name || life[shown.name] !== "none")));
+  return life.every((state, name) => state !== "runs" || !known[name] || (shown !== undefined && known[shown.name] === true));
 };
 
 export const aGoneOneIsLetGo = (): boolean => {

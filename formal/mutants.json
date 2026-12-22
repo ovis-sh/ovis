@@ -188,8 +188,15 @@
     {
       "name": "no-answer-lets-go",
       "target": "apps/host/services/machines/leftover-bridges.ts",
-      "before": ".catch(() => false)",
-      "after": ".catch(() => true)",
+      "before": ".catch(() => \"runs\" as const)",
+      "after": ".catch(() => \"gone\" as const)",
+      "breaks": "aRunningOneIsNamed"
+    },
+    {
+      "name": "one-started-again-is-dropped",
+      "target": "apps/host/services/machines/leftover-bridges.ts",
+      "before": "if (typeof now === \"object\" && ",
+      "after": "if (false && typeof now === \"object\" && ",
       "breaks": "aRunningOneIsNamed"
     }
   ]

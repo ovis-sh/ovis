@@ -13,7 +13,7 @@ import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge
 import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BRIDGE_LEGACY_CHANNEL, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { parseBirth, parseLstart, type ProcessBirth, recordedBirthMatch } from "../../platform/process-owner.ts";
 import { bornAs, posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
-import { BUNDLE_DIR, type RemoteHost, WINDOWS_BRIDGES, WINDOWS_REGISTRY } from "./remote-host.ts";
+import { BUNDLE_DIR, legacyEntry, legacyName, posixLegacy, type RemoteHost, WINDOWS_BRIDGES, WINDOWS_REGISTRY, windowsLegacy } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { type BridgePins, remotePin } from "./bridge-pins.ts";
@@ -168,74 +168,117 @@ export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kin
   return answer.trim() === "registered";
 }
 
+/** What names an older bridge left running, as its registration tells it. */
+type LeftoverRegistration = Pick<BridgeDescriptor, "pid" | "birth" | "socket_path" | "bundle_version" | "managed_remote">;
+
 /**
  * The one command a person can run on that PC to stop an older bridge left running beside the new one (prepare-run.ts):
  * it stops only the process at that registration's pid, and only while it is still that bridge, by the start time it
- * recorded and an ovis-server remote command line. Never by name. Null when it recorded no start time this PC can read
- * back: then only a restart of that PC is offered.
+ * recorded and a command line that runs from its own version's folder: no newer bridge's does, and releases up to 0.5.3
+ * ran it there as `bin/bun server/remote-entry.ts`, not as `ovis-server remote`. Never by name. Null when it recorded no
+ * start time this PC can read back, or is that PC's own Ovis, which runs from no such folder: then no command is offered.
  */
-export function leftoverStopCommand(descriptor: Pick<BridgeDescriptor, "pid" | "birth">, kind: RemoteHost["kind"]): string | null {
+export function leftoverStopCommand(descriptor: LeftoverRegistration, kind: RemoteHost["kind"]): string | null {
   const birth = pinnedBirth(descriptor, kind);
-  if (!birth || !Number.isSafeInteger(descriptor.pid) || descriptor.pid <= 0) return null;
-  const pid = descriptor.pid;
-  if (kind === "windows") return `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value} -and $p.CommandLine -like '*ovis-server*remote*') { Stop-Process -Id ${pid} }`;
-  return `${bornAs(pid, birth)} && case "$(ps -o args= -p ${pid})" in *ovis-server*remote*) kill ${pid};; esac`;
+  const { pid, bundle_version: version } = descriptor;
+  if (!birth || !Number.isSafeInteger(pid) || pid <= 0 || descriptor.managed_remote === false || typeof version !== "string" || !/^\d{1,6}$/.test(version)) return null;
+  if (kind === "windows") return `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value} -and $p.CommandLine -like '*\\remote-v${version}\\*') { Stop-Process -Id ${pid} }`;
+  return `${bornAs(pid, birth)} && case "$(ps -o args= -p ${pid})" in */remote-v${version}/*) kill ${pid};; esac`;
 }
 
 /** An older bridge left running on a PC (leftover-bridges.ts), as its registration named it. */
 export interface LeftoverBridge {
   readonly kind: RemoteHost["kind"];
   readonly pid: number;
-  /** the birth it recorded, where this PC can read one back; else the birth of the process first seen at its pid (leftoverGone) */
+  /** the herdr socket it serves: what its registration's file is named after */
+  readonly socket: string;
+  /** the birth it recorded, where this PC can read one back; else the birth of the process first seen at its pid (leftoverNow) */
   birth: ProcessBirth | null;
   /** leftoverStopCommand's */
   readonly command: string | null;
 }
-export const leftoverBridge = (descriptor: Pick<BridgeDescriptor, "pid" | "birth">, kind: RemoteHost["kind"]): LeftoverBridge =>
-  ({ kind, pid: descriptor.pid, birth: pinnedBirth(descriptor, kind), command: leftoverStopCommand(descriptor, kind) });
+export const leftoverBridge = (descriptor: LeftoverRegistration, kind: RemoteHost["kind"]): LeftoverBridge =>
+  ({ kind, pid: descriptor.pid, socket: descriptor.socket_path, birth: pinnedBirth(descriptor, kind), command: leftoverStopCommand(descriptor, kind) });
 
 /**
- * What runs at a pid now, in one line: `none` when the PC shows that nothing does (its process table was read, and no
- * signal reaches that pid), or the platform, the process's state and its birth as process-owner.ts records it. Nothing
- * when it cannot tell. Never a test that fails both for another process and for a PC that could not read (bornAs).
+ * What one look at an older bridge reads on its PC, in one command, a line each:
+ * - `was …`, what runs at its pid: `none` when the PC shows that nothing does (its process table was read, and no signal
+ *   reaches that pid), or the platform, the process's state and its birth as process-owner.ts records it. Nothing when it
+ *   cannot tell: never a test that fails both for another process and for a PC that could not read (bornAs).
+ * - `BODY …`, what the folder older releases use registers for its socket now, read after that: an older Ovis on another
+ *   computer that lost this bridge starts it again, unasked, as a new process with a registration of its own.
+ * - `is <pid> …`, what runs at the pid named there, as above.
+ * - `new <pid>`, whom this app's own folder registers for that socket, read last: the new bridge also writes itself into
+ *   the old folder when no older one is there.
  */
-const processAt = (pid: number): string => [
-  `p=${pid}; case "$(uname -s)" in`,
-  "Linux)",
-  "  b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null); s=$(cat /proc/$p/stat 2>/dev/null)",
+const posixLook = ({ pid, socket }: LeftoverBridge): string => [
+  "at() {",
+  '  p=$1; w=$2; case "$(uname -s)" in',
+  "  Linux)",
+  "    b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null); s=$(cat /proc/$p/stat 2>/dev/null)",
   // the fields after the command's name, which may hold spaces and brackets itself: the state is the first, the start the 20th
-  "  if [ -n \"$s\" ]; then set -f; set -- ${s##*\") \"}; [ -z \"$b\" ] || echo \"linux $1 $b:${20}\"",
-  "  elif [ -r /proc/self/stat ] && ! kill -0 $p 2>/dev/null; then echo none; fi ;;",
-  "Darwin)",
-  "  s=$(LC_ALL=C TZ=UTC ps -o stat= -o lstart= -p $p 2>/dev/null); c=$?",
-  "  if [ -n \"$s\" ]; then echo \"darwin $s\"",
-  "  elif [ $c -eq 1 ] && [ -n \"$(ps -o pid= -p $$ 2>/dev/null)\" ] && ! kill -0 $p 2>/dev/null; then echo none; fi ;;",
-  "esac; true",
+  '    if [ -n "$s" ]; then set -f; set -- ${s##*") "}; [ -z "$b" ] || echo "$w linux $1 $b:${20}"',
+  '    elif [ -r /proc/self/stat ] && ! kill -0 $p 2>/dev/null; then echo "$w none"; fi ;;',
+  "  Darwin)",
+  "    s=$(LC_ALL=C TZ=UTC ps -o stat= -o lstart= -p $p 2>/dev/null); c=$?",
+  '    if [ -n "$s" ]; then echo "$w darwin $s"',
+  '    elif [ $c -eq 1 ] && [ -n "$(ps -o pid= -p $$ 2>/dev/null)" ] && ! kill -0 $p 2>/dev/null; then echo "$w none"; fi ;;',
+  "  esac",
+  "}",
+  `named() { head -c 16385 "$1" 2>/dev/null | sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' | head -n 1; }`,
+  `at ${pid} was`,
+  posixLegacy([socket]),
+  `q=$(named "${posixRegistry({ legacy: true })}/${legacyName(socket)}"); [ -z "$q" ] || at "$q" "is $q"`,
+  `echo "new $(named "${posixRegistry({})}/${legacyName(socket)}")"`,
 ].join("\n");
-const windowsProcessAt = (pid: number): string => [
-  "try {",
-  `  $p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop`,
-  "  if ($p) { if ($p.CreationDate) { Write-Output ('win32 R ' + ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()) } }",
-  `  elseif (-not (Get-Process -Id ${pid} -ErrorAction SilentlyContinue)) { Write-Output 'none' }`,
-  "} catch {}",
+const windowsLook = ({ pid, socket }: LeftoverBridge): string => [
+  "function At($i,$w) { try {",
+  "  $o = Get-CimInstance Win32_Process -Filter \"ProcessId=$i\" -ErrorAction Stop",
+  "  if ($o) { if ($o.CreationDate) { \"$w win32 R \" + ([DateTimeOffset]$o.CreationDate).ToUnixTimeMilliseconds() } }",
+  "  elseif (-not (Get-Process -Id $i -ErrorAction SilentlyContinue)) { \"$w none\" }",
+  "} catch {} }",
+  "function Named($f) { try { (Get-Content -LiteralPath $f -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).pid } catch {} }",
+  `At ${pid} 'was'`,
+  windowsLegacy([socket]),
+  `$q = Named (Join-Path "${WINDOWS_REGISTRY}" '${legacyName(socket)}'); if ($q) { At $q "is $q" }`,
+  `'new ' + (Named (Join-Path "${WINDOWS_BRIDGES}" '${legacyName(socket)}'))`,
 ].join("\n");
 const LEFTOVER_ANSWER_MS = 20_000;
 
+/** A process as a look's line tells it against a recorded birth: `gone` is nothing there, one ended but not yet reaped, or another process */
+function toldOf(pid: number, birth: ProcessBirth | null, line: string | undefined): { state: "gone" | "unknown" } | { state: "runs"; birth: ProcessBirth } {
+  if (line === "none") return { state: "gone" };
+  const [, platform, state, value] = /^(linux|darwin|win32) (\S+) +(.+)$/.exec(line ?? "") ?? [];
+  if (platform === undefined) return { state: "unknown" };
+  if (state!.startsWith("Z")) return { state: "gone" };
+  const now = parseBirth({ platform, value: platform === "darwin" ? parseLstart(value!) : value, ...(platform === "win32" ? { source: "cim" } : {}) });
+  if (!now || (birth && birth.platform !== now.platform)) return { state: "unknown" };
+  return birth && recordedBirthMatch(pid, birth, { state: "identified", birth: now }, null) === "other" ? { state: "gone" } : { state: "runs", birth: now };
+}
+
 /**
- * Whether an older bridge left running is gone, by that PC's own answer: nothing runs at its pid, only an ended process
- * not yet reaped does, or a process of another birth (recordedBirthMatch). Everything else keeps it. One that recorded no
- * birth is told from a later process at its pid by the birth first read there.
+ * An older bridge left running, by that PC's own answer now: it runs, it is gone, or it came back as the process its
+ * registration names. Whatever the PC cannot tell counts as running. One that recorded no birth is told from a later
+ * process at its pid by the birth first read there.
  */
-export async function leftoverGone(ssh: SshConnection, bridge: LeftoverBridge): Promise<boolean> {
-  const said = (bridge.kind === "windows" ? await ssh.runPowerShell(windowsProcessAt(bridge.pid), undefined, LEFTOVER_ANSWER_MS) : await ssh.run(processAt(bridge.pid), undefined, LEFTOVER_ANSWER_MS)).trim();
-  if (said === "none") return true;
-  const [, platform, state, value] = /^(linux|darwin|win32) (\S+) +(.+)$/.exec(said) ?? [];
-  if (platform === undefined) return false;
-  if (state!.startsWith("Z")) return true;
-  const birth = parseBirth({ platform, value: platform === "darwin" ? parseLstart(value!) : value, ...(platform === "win32" ? { source: "cim" } : {}) });
-  if (!birth) return false;
-  bridge.birth ??= birth;
-  return bridge.birth.platform === birth.platform && recordedBirthMatch(bridge.pid, bridge.birth, { state: "identified", birth }, null) === "other";
+export async function leftoverNow(ssh: SshConnection, bridge: LeftoverBridge): Promise<"runs" | "gone" | LeftoverBridge> {
+  const said = (bridge.kind === "windows" ? await ssh.runPowerShell(windowsLook(bridge), undefined, LEFTOVER_ANSWER_MS) : await ssh.run(posixLook(bridge), undefined, LEFTOVER_ANSWER_MS)).split("\n").map((line) => line.trim());
+  const line = (name: string): string | undefined => said.find((text) => text.startsWith(`${name} `))?.slice(name.length + 1).trim();
+  const was = toldOf(bridge.pid, bridge.birth, line("was"));
+  if (was.state === "runs") bridge.birth ??= was.birth;
+  // the last line there, or the read did not come to its end
+  const last = said.filter((text) => text !== "").at(-1);
+  if (was.state !== "gone" || last === undefined || !/^new( \d+)?$/.test(last)) return "runs";
+  const entry = legacyEntry(said);
+  if (entry === undefined) return "gone";
+  if (entry === null) return "runs";
+  // the new bridge's own entry (only it names a channel, and this app's folder names it too), or none this app would take
+  if (entry.bridge_key !== undefined || last === `new ${entry.pid}` || entry.socket_path !== bridge.socket || !Number.isSafeInteger(entry.pid) || entry.pid <= 0) return "gone";
+  const back = leftoverBridge(entry, bridge.kind);
+  // an entry with no birth left by the bridge that is gone, its pid now another process's
+  if (!back.birth && back.pid === bridge.pid) return "gone";
+  const is = toldOf(back.pid, back.birth, line(`is ${back.pid}`));
+  return is.state === "runs" ? back : is.state === "gone" ? "gone" : "runs";
 }
 
 /**

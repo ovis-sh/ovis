@@ -40,9 +40,11 @@ function pcs() {
   const legacyAsked: string[] = [];
   /** every command the PCs were asked */
   const asked: string[] = [];
-  /** what each PC says runs at an older bridge's pid (bridge-proof.ts leftoverGone), and how often it was asked */
+  /** what each PC says runs at an older bridge's pid (bridge-proof.ts leftoverNow), and how often it was asked */
   const leftovers = new Map<string, (pid: number) => string | Promise<string>>();
   const leftoverAsked: number[] = [];
+  /** the older bridge each PC's old folder names once the first is gone */
+  const cameBack = new Map<string, BridgeDescriptor>();
   /** the runtime each PC's bridge serves; herdr where none is named */
   const runtimes = new Map<string, "herdr-core">();
   /** how many pins the store held when each PC's bridge was first asked something */
@@ -52,12 +54,18 @@ function pcs() {
     spyOn(posixHost, "installBundle").mockImplementation(async () => { throw new Error("nothing is installed here"); }),
     spyOn(SshConnection.prototype, "start").mockResolvedValue(undefined),
     spyOn(SshConnection.prototype, "close").mockImplementation(() => {}),
+    spyOn(SshConnection.prototype, "connected").mockReturnValue(true),
   ];
   cleanups.push(() => { for (const mock of mocks) mock.mockRestore(); });
   mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
     asked.push(script);
-    const at = /^p=(\d+); case/.exec(script);
-    if (at) { leftoverAsked.push(Number(at[1])); return (leftovers.get(this.target.destination) ?? (() => ""))(Number(at[1])); }
+    const at = /^at (\d+) was$/m.exec(script);
+    if (at) {
+      leftoverAsked.push(Number(at[1]));
+      const said = await (leftovers.get(this.target.destination) ?? (() => ""))(Number(at[1]));
+      const old = said === "none" ? cameBack.get(this.target.destination) : undefined;
+      return [`was ${said}`, ...(old ? [registryLine(old), `is ${old.pid} linux S ${old.birth!.value}`] : []), "new 31025"].join("\n");
+    }
     const descriptor = bridges.get(this.target.destination)!;
     const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
     const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : descriptor ? registryLine(descriptor) : "";
@@ -103,7 +111,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { port: front.port, listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, carried, hostKeys, junk, unsafe, legacy, legacyAsked, asked, leftovers, leftoverAsked, runtimes, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
+  return { bridges, heard, forwards, carried, hostKeys, junk, unsafe, legacy, legacyAsked, asked, leftovers, leftoverAsked, cameBack, runtimes, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -457,19 +465,21 @@ describe("the protected channel's fallback for bridges too old for it", () => {
   });
 
   it("gives the one command that stops only that older bridge, by its pid, start time and command line", () => {
-    const linux = { pid: 4321, birth: { platform: "linux", value: "1b4e28ba-2fa1-41d2-883f-0016d3cca427:987" } };
+    const registered = { pid: 4321, socket_path: SOCKET, bundle_version: "60", managed_remote: true };
+    const linux = { ...registered, birth: { platform: "linux", value: "1b4e28ba-2fa1-41d2-883f-0016d3cca427:987" } };
     const posix = leftoverStopCommand(linux, "posix")!;
     expect(posix).toContain("/proc/$born_of/stat");
     expect(posix).toContain("1b4e28ba-2fa1-41d2-883f-0016d3cca427:987");
-    expect(posix).toMatch(/\*ovis-server\*remote\*\) kill 4321;;/);
+    expect(posix).toMatch(/ \*\/remote-v60\/\*\) kill 4321;;/);
     // the one signal it sends, to that pid alone
     expect([...posix.matchAll(/\bkill\S* [^;]*/g)].map((match) => match[0])).toEqual(["kill 4321"]);
-    const windows = leftoverStopCommand({ pid: 4321, birth: { platform: "win32", value: "1734000000000" } }, "windows")!;
+    const windows = leftoverStopCommand({ ...registered, birth: { platform: "win32", value: "1734000000000" } }, "windows")!;
     expect(windows).toContain("ProcessId=4321");
     expect(windows).toContain("ToUnixTimeMilliseconds() -eq 1734000000000");
+    expect(windows).toContain("'*\\remote-v60\\*'");
     expect(windows).toContain("Stop-Process -Id 4321");
     // no start time it can check: no command, only a restart
-    expect(leftoverStopCommand({ pid: 4321 }, "posix")).toBeNull();
+    expect(leftoverStopCommand(registered, "posix")).toBeNull();
   });
 
   describe("the notice of an older bridge left running", () => {
@@ -570,7 +580,7 @@ describe("the protected channel's fallback for bridges too old for it", () => {
 
     it("names a second older bridge once the first is gone", async () => {
       const { fixture, made, id, older, page } = await besideOlder("second");
-      const second = { pid: 31999, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:31999" } };
+      const second = { ...older, pid: 31999, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:31999" } };
       const first = Promise.withResolvers<string>();
       fixture.leftovers.set("second", (pid) => pid === OLD ? first.promise : born(pid));
       page();
@@ -579,6 +589,47 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       expect(pc(made.list(), id)!.leftover_bridge).toEqual({ command: leftoverStopCommand(older, "posix") });
       first.resolve("none");
       await until(made, (all) => pc(all, id)!.leftover_bridge?.command === leftoverStopCommand(second, "posix"));
+    });
+
+    for (const runtime of [undefined, "herdr-core"] as const) {
+      it(`names the one an older Ovis elsewhere started again under a new pid, until that one is gone, on ${runtime ?? "herdr"}`, async () => {
+        const name = `again-${runtime ?? "herdr"}`;
+        const { fixture, made, id, older, page, row } = await besideOlder(name, runtime);
+        const again = { ...older, pid: 32001, birth: { platform: "linux", value: "00000000-0000-4000-8000-000000000000:32001" } };
+        fixture.cameBack.set(name, again);
+        fixture.leftovers.set(name, (pid) => pid === OLD ? "none" : born(pid));
+        page();
+        await until(made, (all) => pc(all, id)!.leftover_bridge?.command === leftoverStopCommand(again, "posix"));
+        fixture.cameBack.delete(name);
+        page();
+        await Bun.sleep(20);
+        expect(row().leftover_bridge).toBeDefined();
+        fixture.leftovers.set(name, () => "none");
+        page();
+        await until(made, (all) => pc(all, id)!.leftover_bridge === undefined);
+      });
+    }
+
+    it("takes no answer over a connection whose ssh has ended, though nothing has told so yet", async () => {
+      const { said, row, asked, page } = await besideOlder("master-gone");
+      said.now = "none";
+      const ended = spyOn(SshConnection.prototype, "connected").mockReturnValue(false);
+      page(); await asked(2);
+      expect(row().leftover_bridge).toBeDefined();
+      ended.mockReturnValue(true);
+    });
+
+    it("ends a check after its second turn, however often pages ask", async () => {
+      const { said, asked, page } = await besideOlder("asks-on");
+      const turns = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+      said.now = turns[0]!.promise;
+      page(); await asked(2);
+      said.now = turns[1]!.promise;
+      page(); page(); turns[0]!.resolve(born(OLD)); await asked(3);
+      page(); page(); turns[1]!.resolve(born(OLD));
+      await Bun.sleep(30); await asked(3);
+      // the next one asks anew
+      page(); await asked(4);
     });
 
     it("is kept through a move to another session of that PC, and asked there only once the move is saved", async () => {
