@@ -207,6 +207,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "Waiting for input": "入力待ち",
   "Submit these answers?": "これらの回答を送信しますか?",
   "Submit your answers?": "回答を送信しますか?",
+  "Submit answers": "回答を送信",
   "The message waits in its input. Send it as it is now?": "メッセージが入力欄で待っています。今のまま送信しますか?",
   "No goal set": "目標は未設定",
   "The question is out of view in the terminal.": "質問はターミナルの見えない位置にあります。",
