@@ -2,30 +2,27 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as darwin from "../../platform/darwin-process.ts";
 import * as unixPeer from "../../platform/unix-peer.ts";
 import * as heldThreads from "./codex-held-threads.ts";
 import { remoteServer } from "./codex-remote-server.ts";
 
 const platform = process.platform;
-let home: string, socket: string, server: string, holder: Partial<heldThreads.HeldThread>, listens: { path: string; pid: number } | null;
+let home: string, socket: string, server: string[], holder: Partial<heldThreads.HeldThread>, listens: { path: string; pid: number } | null;
 let spies: { mockRestore(): void }[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-codex-remote-")));
+  // a folder on a Mac often has a space in its name ("Application Support")
+  home = realpathSync(mkdtempSync(join(tmpdir(), "ovis codex remote-")));
   socket = join(home, "codex.sock");
   writeFileSync(socket, "");
-  server = `/opt/homebrew/bin/codex app-server --listen unix://${socket}`;
+  server = ["/opt/homebrew/bin/codex", "app-server", "--listen", `unix://${socket}`];
   holder = { pid: 41, exec: false };
   listens = { path: socket, pid: 41 };
-  const spawn = Bun.spawn;
   spies = [
     spyOn(heldThreads, "heldThreadIds").mockImplementation(async () => new Map([["a", { loadedAt: 1, exec: false, pid: 41, ...holder }]])),
     spyOn(unixPeer, "socketListener").mockImplementation(async (path, pid) => listens?.path === path && listens.pid === pid ? "proof" : null),
-    // the command line as ps prints it on macOS
-    spyOn(Bun, "spawn").mockImplementation(((command: string[], options: object) => {
-      expect(command).toEqual(["/bin/ps", "-ww", "-o", "command=", "-p", "41"]);
-      return spawn(["/bin/sh", "-c", 'printf "%s\\n" "$1"', "ps", server], options);
-    }) as typeof Bun.spawn),
+    spyOn(darwin, "darwinArgv").mockImplementation((pid) => pid === 41 ? server : null),
   ];
   Object.defineProperty(process, "platform", { value: "darwin" });
 });
@@ -46,8 +43,8 @@ it.skipIf(platform === "win32")("finds the app server of a remote TUI on this Ma
 });
 
 it.skipIf(platform === "win32").each<[string, () => void]>([
-  ["is on another socket", () => { server = server.replace("codex.sock", "other.sock"); }],
-  ["is no app server", () => { server = "/opt/homebrew/bin/codex resume a"; }],
+  ["is on another socket", () => { server[3] = `unix://${home}/other.sock`; }],
+  ["is no app server", () => { server = ["/opt/homebrew/bin/codex", "resume", "a"]; }],
   ["does not listen there", () => { listens = null; }],
   ["is a codex exec run", () => { holder.exec = true; }],
   ["runs on Windows, where this is not told", () => { Object.defineProperty(process, "platform", { value: "win32" }); }],

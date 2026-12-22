@@ -1,18 +1,12 @@
 /** A TUI on `codex --remote` whose app server runs on this PC, started by hand or by a service, not by its launcher. */
 import { realpathSync } from "node:fs";
-import { argvOf } from "../../platform/linux-process.ts";
 import { socketListener } from "../../platform/unix-peer.ts";
 import { codexAppServerSocket, optionValue } from "../../herdr-core/codex-executable.ts";
 import { heldThreadIds } from "./codex-held-threads.ts";
 import { loopbackAddress, loopbackListener } from "./codex-loopback-peer.ts";
+import { codexProcessArgv } from "./tmux-terminal.ts";
 
 const isRemote = (argv: readonly string[]) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote="));
-
-async function commandLine(pid: number): Promise<string[]> {
-  if (process.platform === "linux") return argvOf(pid) ?? [];
-  const child = Bun.spawn(["/bin/ps", "-ww", "-o", "command=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore", timeout: 3000 });
-  return (await new Response(child.stdout).text()).trim().split(/\s+/);
-}
 
 /**
  * Where the conversation of these processes is: `local` without `--remote`; `here` when an app server that listens on the
@@ -29,7 +23,7 @@ export async function remoteServer(processes: readonly { argv?: string[] }[], ho
       ? await socketListener(realpathSync(endpoint.slice("unix://".length)), pid) !== null
       : process.platform === "linux" && loopbackAddress(endpoint) !== null && await loopbackListener(endpoint, pid) !== null;
     const writers = new Set([...await heldThreadIds(home) ?? []].flatMap(([, { pid, exec }]) => exec ? [] : [pid]));
-    for (const pid of writers) if (codexAppServerSocket(await commandLine(pid)) === endpoint && await listens(pid)) return "here";
+    for (const pid of writers) if (codexAppServerSocket(codexProcessArgv(pid) ?? []) === endpoint && await listens(pid)) return "here";
   } catch {}
   return "elsewhere";
 }

@@ -551,6 +551,14 @@ async function loadedConversation(screen: string, weighed: readonly string[], ho
 }
 
 /**
+ * Whether the 1 MiB read of a thread before this began with its first words, those a fork took over in the files before
+ * its own included: its own file only grows, so one that still fits did then too.
+ */
+function beginsWhole(path: string, segments: readonly HistorySegment[]): boolean {
+  try { return segments.slice(0, -1).reduce((bytes, { end }) => bytes + end, statSync(path).size) <= 1024 * 1024; } catch { return false; }
+}
+
+/**
  * A running peer can display an answer before Codex records it, and an interrupted one keeps what Codex
  * never records. A match on that answer alone cannot identify a pane. Require its prompt above a message
  * of that turn, recorded only by the matching thread: Codex records a prompt before its turn shows anything.
@@ -573,10 +581,8 @@ function distinguishesActivePeers(screen: string, path: string, candidates: Cand
   return candidates.every(peer => {
     const thread = threads.get(peer.path);
     if (peer.path === path || !thread) return true;
-    // what a fork took over is in the files before its own, which the text begins with while they all fit in it
-    const whole = thread.segments.reduce((bytes, { end }) => bytes + end, 0) <= 1024 * 1024;
     const exchanges = codexExchanges(peer.text);
-    return whole && exchanges.length > 0 && exchanges.every(other => promptKey(other.user) !== prompt);
+    return beginsWhole(peer.path, thread.segments) && exchanges.length > 0 && exchanges.every(other => promptKey(other.user) !== prompt);
   });
 }
 
