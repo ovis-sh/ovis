@@ -65,6 +65,20 @@ describe("the panes Codex drew", () => {
   });
 });
 
+describe("a rival whose whole answer is what the pane shows", () => {
+  const asked = "Which pages explain the export?";
+  const linked = Array.from({ length: 8 }, (_, at) => `Read [page ${at + 1} of the export guide](https://example.com/export/${at + 1}).`).join("\n\n");
+  const plain = told("export").split("\n\n").slice(-4).join("\n\n");
+  it.each([["plain words", plain, plain], ["links", linked, linked.replace(/\[(.*?)\]\(.*?\)/g, "$1")]])("makes a longer one that ends with the same rows unclear: %s", (_, answer, visible) => {
+    const drawn = pane(`› ${asked}`, "", ...visible.split("\n").map((line) => line && `  ${line}`));
+    const longer = rollout("longer", { asked, answer: `The export has its own guide.\n\n${answer}` });
+    expect(either(drawn, [longer]), "alone").toBe("longer");
+    expect(either(drawn, [longer, rollout("whole", { asked, answer })])).toBeNull();
+    expect(either(drawn, [rollout("whole", { asked, answer }), longer])).toBeNull();
+    expect(either(drawn, [longer, rollout("later", { asked, answer }, { asked: "Thanks", answer: "You are welcome." })])).toBeNull();
+  });
+});
+
 describe("an answer without its bullet that is no sure sign", () => {
   const reply = "죄송합니다. 처음부터 오비스에서 모델명만 입력하면 실행되고, 키는 자동 저장되고, 설정 이력까지 문서화하는 흐름으로 처리했어야 했습니다.\n\n앞으로는 요청의 최종 목적과 실제 사용 편의성까지 고려해서 한 번에 처리하겠습니다. 문서에는 사용자가 다시 찾아볼 수 있도록 바꾼 값과 그 이유를 날짜와 함께 남기겠습니다.";
   const end = reply.split("\n\n")[1]!;

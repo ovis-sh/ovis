@@ -1,12 +1,12 @@
 /** Which conversation a Codex pane on Windows shows when Codex's shared daemon, not the pane's own process, holds every thread. */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
-import * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import * as herdr from "../../herdr/client.ts";
+import * as lockedFiles from "../../platform/windows-locked-files.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as windows from "../../platform/windows-processes.ts";
 import { codexTranscriptPath } from "./codex.ts";
@@ -17,13 +17,13 @@ const first = "01a29d88-1555-70c2-afc5-970e569b830e";
 const second = "01a29d90-2666-7a11-8c04-1b2c3d4e5f60";
 const third = "01a29d99-3777-7b22-9d15-2c3d4e5f6071";
 // numbers no process on the machine that runs the test has
-const TUI = 2147483640, DAEMON = 2147483641, OTHER = 2147483642, EXEC = 2147483643;
+const TUI = 2147483640, DAEMON = 2147483641, OTHER = 2147483642, EXEC = 2147483643, OTHER_TUI = 2147483644;
 const platform = process.platform;
 const answer = (what: string) => `The nightly report failed because the ${what} job started before the import had finished, so I moved it one hour later.`;
 
 let home: string, cwd: string, screen: string;
 let rows: windows.ProcessRow[];
-/** who has each file open, by its name; undefined when the Restart Manager does not answer */
+/** who has each file open, by its name, a lock file locked; undefined when Windows does not answer */
 let open: Map<string, number[]> | undefined;
 let asked: string[][];
 let spies: { mockRestore(): void }[];
@@ -31,7 +31,6 @@ let spies: { mockRestore(): void }[];
 const filetime = (pid: number) => BigInt((rows.find((row) => row.pid === pid)?.started ?? 1) + 11_644_473_600_000) * 10_000n;
 const lock = (id: string) => join(home, "thread-writer-locks", `${id}.lock`);
 const rollout = (id: string) => join(home, "sessions", "2026", "12", "22", `rollout-2026-12-22T20-34-31-${id}.jsonl`);
-const lockQueries = () => asked.filter((paths) => paths.some((path) => path.endsWith(".lock") && path.includes("thread-writer-locks")));
 
 interface Exchange { prompt: string; reply?: string; running?: true }
 function thread(id: string, exchanges: Exchange[], { folder = cwd, loaded = true } = {}): void {
@@ -82,6 +81,7 @@ beforeEach(() => {
     { pid: DAEMON, parent: 1, path: "C:\\codex\\codex.exe", commandLine: "codex.exe app-server --listen unix:// --managed-daemon", started: 2000 },
     { pid: OTHER, parent: 1, path: "C:\\tools\\backup.exe", commandLine: "backup.exe", started: 3000 },
     { pid: EXEC, parent: 1, path: "C:\\codex\\codex.exe", commandLine: "codex.exe exec resume", started: 4000 },
+    { pid: OTHER_TUI, parent: 1, path: "C:\\codex\\codex.exe", commandLine: "codex.exe -c model=o3", started: 5000 },
   ];
   open = new Map([["state_5.sqlite", [TUI, DAEMON]]]);
   asked = [];
@@ -97,6 +97,9 @@ beforeEach(() => {
     spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => rows.map((row) => ({ ...row }))),
     spyOn(windows, "windowsProcessStarted").mockImplementation((pid) => rows.find((row) => row.pid === pid)?.started),
     spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(users),
+    // the machine that runs the test refuses no read of a locked file: one somebody has open here is locked
+    spyOn(lockedFiles, "windowsLockedFilesAsync").mockImplementation(async (folder) => open === undefined ? null
+      : lockedFiles.windowsLockedFiles(folder, (path) => (open!.get(path.split(/[\\/]/).at(-1)!) ?? []).length > 0)),
   ];
   Object.defineProperty(process, "platform", { value: "win32" });
   windows.forgetWindowsProcessTable();
@@ -154,7 +157,7 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
     expect(await shown()).toBeNull();
   });
 
-  it("says it cannot tell when the Restart Manager does not answer", async () => {
+  it("says it cannot tell when Windows does not answer", async () => {
     screen = drawn([mine]);
     open = undefined;
     expect(await shown()).toBeNull();
@@ -168,58 +171,66 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
     expect(await shown()).toBe(rollout(first));
   });
 
-  it.each([
-    ["nobody, as after a crash", []],
-    ["a program that is no Codex", [OTHER]],
-    ["a codex exec run, which draws no screen", [EXEC]],
-    ["two processes", [DAEMON, OTHER]],
-  ])("shows no thread whose lock file is used by %s", async (_, users) => {
-    screen = drawn([mine]);
-    open!.set(`${first}.lock`, users);
-    expect(await shown()).toBeNull();
-    open!.set(`${second}.lock`, users);
-    open!.set(`${first}.lock`, [DAEMON]);
-    expect(await shown(), "the other thread's user is not asked about").toBe(rollout(first));
-  });
-
   it("still waits for a turn another Codex runs", async () => {
     thread(second, [theirs, { prompt: "And now?", running: true }]);
     open!.set(`${second}.lock`, []);
     screen = drawn([mine]);
     expect(await shown(), "left by a crash").toBe(rollout(first));
-    // the same file, used again: Codex takes a lock file that is there without changing its time
-    open!.set(`${second}.lock`, [EXEC]);
+    // the same file, locked again: Codex takes a lock file that is there without changing its time
+    open!.set(`${second}.lock`, [OTHER_TUI]);
     screen = drawn([{ ...mine, reply: `${mine.reply} It runs at five now.` }]);
     expect(await shown()).toBeNull();
   });
 
-  it("asks about one lock file, however many threads are loaded", async () => {
-    for (let at = 0; at < 20; at++) thread(third.replace(/..$/, `${at + 10}`), [{ prompt: `Count to ${at}`, reply: answer(`copy number ${at}`) }]);
+  it("shows it beside a tab of another folder, and not when that one gave the same reply or runs a turn", async () => {
+    const reply = "Three mails are left: the invoice of the printer, the holiday plan, and the reminder of the library.";
+    thread(third, [{ prompt: "Which mails are left?", reply }], { folder: "/elsewhere" });
     screen = drawn([mine]);
-    asked = [];
     expect(await shown()).toBe(rollout(first));
-    expect(lockQueries()).toEqual([[lock(first)]]);
+    thread(third, [{ prompt: "Which mails are left?", reply }, { prompt: "And now?", running: true }], { folder: "/elsewhere" });
+    expect(await shown()).toBeNull();
+  });
+
+  it("shows a tab's conversation while a codex exec runs beside it, however many do", async () => {
+    screen = drawn([mine]);
+    thread(third, [{ prompt: "Count the files", running: true }], { folder: "/elsewhere" });
+    open!.set(`${third}.lock`, [EXEC]);
+    expect(await shown(), "one in another folder").toBe(rollout(first));
+    thread(third, [{ prompt: "Count the files", running: true }]);
+    open!.set(`${third}.lock`, [EXEC]);
+    expect(await shown(), "one in this folder").toBe(rollout(first));
+    for (let at = 0; at < 40; at++) {
+      const run = third.replace(/..$/, `${at + 10}`);
+      thread(run, [{ prompt: `Count to ${at}`, running: true }], { folder: "/elsewhere" });
+      open!.set(`${run}.lock`, [EXEC]);
+    }
+    expect(await shown(), "forty more").toBe(rollout(first));
+  });
+
+  it("takes a thread another Codex of this home has, as on Linux and macOS: only the screen says whose it is", async () => {
+    open!.set(`${first}.lock`, [OTHER_TUI]);
+    screen = drawn([mine]);
+    expect(await shown()).toBe(rollout(first));
+  });
+
+  it("does not take a thread for a codex exec run's that another program may have, or that Windows does not answer for", async () => {
+    const exec = async () => (await heldThreadIds(home))!.get(first)!.exec;
+    open!.set(`${first}.lock`, [EXEC]);
+    expect(await exec()).toBe(true);
+    open!.set(`${first}.lock`, [EXEC, OTHER]);
+    expect(await exec()).toBe(false);
+    open!.set(`${first}.lock`, [EXEC]);
+    rows.find((row) => row.pid === EXEC)!.commandLine = "codex.exe";
+    windows.forgetWindowsProcessTable();
+    asked = [];
+    expect(await exec()).toBe(false);
+    expect(asked, "nobody is asked for without a codex exec run").toEqual([]);
   });
 
   it("gives up above the 32 threads that are weighed", async () => {
     for (let at = 0; at < 31; at++) thread(third.replace(/..$/, `${at + 10}`), [{ prompt: `Count to ${at}`, reply: answer(`copy number ${at}`) }]);
     screen = drawn([mine]);
     expect(await shown()).toBeNull();
-  });
-
-  it("counts a lock file it cannot look at", async () => {
-    expect([...(await heldThreadIds(home))!.keys()].sort()).toEqual([first, second]);
-    const look = fs.lstatSync;
-    using _look = spyOn(fs, "lstatSync").mockImplementation(((path: string, ...rest: never[]) => {
-      if (path === lock(second)) throw Object.assign(new Error("delete pending"), { code: "EPERM" });
-      return look(path, ...rest);
-    }) as typeof fs.lstatSync);
-    expect([...(await heldThreadIds(home))!.keys()].sort()).toEqual([first, second]);
-    using _gone = spyOn(fs, "lstatSync").mockImplementation(((path: string, ...rest: never[]) => {
-      if (path === lock(second)) throw Object.assign(new Error("gone"), { code: "ENOENT" });
-      return look(path, ...rest);
-    }) as typeof fs.lstatSync);
-    expect([...(await heldThreadIds(home))!.keys()]).toEqual([first]);
   });
 
   it("follows the same rule where Chat reads the screen itself", async () => {

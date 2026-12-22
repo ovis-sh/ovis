@@ -18,6 +18,7 @@ import * as processStart from "../../platform/process-start.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
 import * as kiro from "./kiro-terminal.ts";
 import * as tmux from "./tmux-terminal.ts";
+import * as lockedFiles from "../../platform/windows-locked-files.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as windows from "../../platform/windows-processes.ts";
 import * as herdr from "../../herdr/client.ts";
@@ -759,6 +760,7 @@ it.each(["display", "history"])("withholds a Windows %s page when the writer PID
   using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text, format: "text", source: "detection", truncated: false });
   using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => [{ ...writer }]);
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => pid === writer.pid ? writer.started : 90);
+  using _locks = spyOn(lockedFiles, "windowsLockedFilesAsync").mockResolvedValue([{ name: `${thread}.lock`, changed: 1 }]);
   using _users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async paths => {
     const owner = paths.some(file => file.endsWith("state_5.sqlite")) ? { pid: tui.pid, started: 90 } : writer;
     return [{ pid: owner.pid, started: BigInt(owner.started + 11_644_473_600_000) * 10_000n }];

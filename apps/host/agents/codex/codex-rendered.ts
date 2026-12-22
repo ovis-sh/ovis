@@ -22,8 +22,9 @@ import {
   type Candidate,
 } from "./codex-screen-match.ts";
 
-/** The one row Codex keeps a question on: its words, cut to the pane's width with an ellipsis
- * (codex-rs rust-v0.179.0, tui/src/transcript_view/prompt_header.rs). */
+/** The one row Codex keeps a question on: its words, cut to the pane's width with an ellipsis. Only
+ * Codex 0.159 and later mark that row with "›" (codex-rs, tui/src/transcript_view/prompt_header.rs);
+ * an earlier one draws "›" on a question itself, whose answer then follows with its bullet. */
 function keptOnTop(asked: string, row: string): boolean {
   const words = collapsed(asked);
   return words !== "" && (words === row || row.length > 1 && row.endsWith("…") && words.startsWith(row.slice(0, -1).trimEnd()));
@@ -98,7 +99,7 @@ export async function verifyRenderedCodexMatch(input: {
 }): Promise<{ path: string; how: "inferred" } | "unmatched" | null> {
   const rendered = renderedCodexAnswer(input.screenText, input.candidates);
   if (rendered === null) return "unmatched";
-  let active = input.open;
+  let active = input.open, limit = HELD_THREAD_LIMIT;
   if (input.open.size === 0) {
     if (process.platform === "darwin") {
       const mac = await readHeldRollouts("all-codex", input.home);
@@ -108,9 +109,10 @@ export async function verifyRenderedCodexMatch(input: {
       const loaded = await input.loadedKeys();
       if (loaded === null) return null;
       active = loaded;
+      limit = Infinity; // loadedRollouts has counted the tabs among them
     }
   }
-  if (!active.has(rendered) || active.size > HELD_THREAD_LIMIT) return null;
+  if (!active.has(rendered) || active.size > limit) return null;
   const allPaths = [...new Set([...input.paths, ...active])];
   try {
     const readPane = input.readPane ?? (() => paneRead({ paneId: input.paneId, source: "recent", lines: 400, stripAnsi: true }));

@@ -2,17 +2,18 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as lockedFiles from "../../platform/windows-locked-files.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import { statusConfigured } from "./codex-display-status.ts";
-import { heldThreadIds, leftBehind, showableThread, windowsThreadHolder } from "./codex-held-threads.ts";
+import { heldThreadIds, windowsThreadHolder } from "./codex-held-threads.ts";
 import { windowsCodexHome } from "./codex-home.ts";
 
 const id = "01a278c8-a4d8-7bb3-8f99-82628e04046f";
 const platform = process.platform;
 let home: string;
 let holders: Map<string, number[]> | null;
-let users: ReturnType<typeof spyOn>;
+let users: ReturnType<typeof spyOn>, locks: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-codex-windows-")));
@@ -25,12 +26,14 @@ beforeEach(() => {
   users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async (paths) =>
     holders && paths.flatMap((path) => holders!.get(path.slice(home.length + 1).replaceAll("\\", "/")) ?? [])
       .map((pid) => ({ pid, started: 11_644_473_600_001n * 10_000n + 9_999n })));
+  locks = spyOn(lockedFiles, "windowsLockedFilesAsync").mockImplementation(async (folder) => lockedFiles.windowsLockedFiles(folder, () => true));
   Object.defineProperty(process, "platform", { value: "win32" });
 });
 
 afterEach(() => {
   Object.defineProperty(process, "platform", { value: platform });
   users.mockRestore();
+  locks.mockRestore();
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -40,7 +43,7 @@ it("lists a store's thread locks unverified, and proves the one asked for", asyn
   const lock = `thread-writer-locks/${id}.lock`;
   const table = async () => [row(7, "C:\\codex.exe app-server --listen unix://"), row(8, "C:\\codex.exe exec hi"), row(9, "C:\\backup.exe")];
   for (const displayPid of [undefined, 7]) expect([...(await heldThreadIds(home, displayPid))!]).toEqual([[id, expect.objectContaining({ unverified: true })]]);
-  // left behind by a crash: nothing holds it
+  // nothing has it open
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
   holders!.set(lock, [7]);
   expect(await windowsThreadHolder(home, id, table)).toMatchObject({ pid: 7, exec: false });
@@ -52,23 +55,6 @@ it("lists a store's thread locks unverified, and proves the one asked for", asyn
   }
   holders = null;
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
-});
-
-it("tells a crash's lock file from one in use, and never guesses when the Restart Manager does not answer", async () => {
-  const other = id.replace(/.$/, "0");
-  expect(await leftBehind(home, [id, other])).toBe(true);
-  holders!.set(`thread-writer-locks/${other}.lock`, [9]);
-  expect(await leftBehind(home, [id, other])).toBe(false);
-  expect(await leftBehind(home, [id])).toBe(true);
-  // this server looked at it
-  holders!.set(`thread-writer-locks/${id}.lock`, [process.pid]);
-  expect(await leftBehind(home, [id])).toBe(true);
-  holders = null;
-  expect(await leftBehind(home, [id])).toBe(false);
-  expect(await showableThread(home, id)).toBe(false);
-  Object.defineProperty(process, "platform", { value: "linux" });
-  expect(await leftBehind(home, [id]), "elsewhere only threads in use are listed").toBe(false);
-  expect(await showableThread(home, id)).toBe(true);
 });
 
 it.each([

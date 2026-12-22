@@ -13,7 +13,6 @@ import type { CodexResumeHint } from "./codex-resume-hint.ts";
 import { rolloutHeader } from "./codex-rollout-paths.ts";
 import { type Candidate, completedTurnOf, footedAnswer, footedView, turnOf } from "./codex-screen-match.ts";
 import { activeExchange, codexColumns, completedExchange, runningQuestion } from "./codex-display-screen.ts";
-import { showableThread } from "./codex-held-threads.ts";
 import { sharedDisplayWriters, type SharedDisplayWriters } from "./codex-display-locks.ts";
 import { codexDisplayStatus, statusConfigured } from "./codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "./codex-display-store.ts";
@@ -128,7 +127,7 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
     }
     const thread = loaded.get(path)!;
     const id = rolloutThread(path);
-    if (!thread.offered || thread.child || !id || hint && hint.threadId !== id || rolloutHeader(path)?.id !== id || !await showableThread(home, id)) return null;
+    if (!thread.offered || thread.child || !id || hint && hint.threadId !== id || rolloutHeader(path)?.id !== id) return null;
     if (columns?.focus === "side") {
       const child = working ? activeExchange(columns.side, candidates) : completedExchange(columns.side, candidates);
       if (!child || child.path === path || loaded.get(child.path)?.child) return null;

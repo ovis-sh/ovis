@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import * as darwin from "../../platform/darwin-process.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
+import * as lockedFiles from "../../platform/windows-locked-files.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as processes from "../common/agent-processes.ts";
 import { loadedCodexView } from "./codex-display-store.ts";
@@ -193,9 +194,10 @@ describe("on Windows", () => {
       looks++;
       return locks.filter(({ id }) => paths.includes(lockFile(id))).map(({ pid }) => ({ pid, started: filetime(pid) }));
     });
+    const locked = spyOn(lockedFiles, "windowsLockedFilesAsync").mockImplementation(async () => locks.map(({ id }) => ({ name: `${id}.lock`, changed: 1 })));
     const table = spyOn(processes, "recentProcessTable").mockImplementation(async () => [...commandLines].map(([pid, commandLine]): ProcessRow =>
       ({ pid, parent: 1, path: "C:\\codex\\codex.exe", commandLine, started: births.get(pid)! })));
-    restore.unshift(() => { users.mockRestore(); table.mockRestore(); });
+    restore.unshift(() => { users.mockRestore(); locked.mockRestore(); table.mockRestore(); });
     pretend("win32");
   });
 
