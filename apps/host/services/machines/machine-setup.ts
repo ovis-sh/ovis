@@ -58,7 +58,7 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
  */
 /**
  * What the check of a home folder failed on (remote-host.ts ovis_ok): group or world write, not this account's or root's, a
- * macOS access list that lets others change it, or an owner and mode that could not be read.
+ * macOS access list seen to let others change it, or an owner, a mode or a macOS access list that could not be read.
  */
 export const HOME_REFUSALS = ["mode", "owner", "acl", "unread"] as const;
 export type HomeRefusal = typeof HOME_REFUSALS[number];

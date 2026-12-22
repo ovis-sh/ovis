@@ -60,6 +60,10 @@ public class RegistryCheckTest {
         assertEquals("home-unsafe", refusal("UNSAFE " + BRIDGES + "\nHOMEUNSAFE /home/me\n").kind);
         String[][] fixes = { { "mode", "chmod g-w,o-w ~" }, { "owner", "sudo chown \"$(id -u)\" ~" }, { "acl", "chmod -N ~" }, { "unread", "ls -ld ~" } };
         for (String[] fix : fixes) assertEquals(fix[0], fix[1], refusal("HOMEUNSAFE /home/me\nHOMEWHY " + fix[0] + "\n").command);
+        // the reason right after the refusal alone, as remote-host.ts refuseUnsafe
+        assertEquals("sudo chown \"$(id -u)\" ~", refusal("HOMEWHY acl\nHOMEUNSAFE /home/me\nHOMEWHY owner\nHOMEWHY mode\n").command);
+        String[] none = { "HOMEUNSAFE /home/me\nlauncher=plugin\nHOMEWHY acl\n", "HOMEUNSAFE /home/me\nHOMEWHY other\nHOMEWHY acl\n", "HOMEWHY acl\nHOMEUNSAFE /home/me\n" };
+        for (String answer : none) assertEquals(answer, "chmod g-w,o-w ~", refusal(answer).command);
     }
 
     @Test

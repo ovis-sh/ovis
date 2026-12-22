@@ -42,6 +42,11 @@ final class RegistryCheckTests: XCTestCase {
         for (why, fix) in [("mode", "chmod g-w,o-w ~"), ("owner", "sudo chown \"$(id -u)\" ~"), ("acl", "chmod -N ~"), ("unread", "ls -ld ~")] {
             XCTAssertEqual(refusal("HOMEUNSAFE /Users/me\nHOMEWHY \(why)\n")?.command, fix, why)
         }
+        // the reason right after the refusal alone, as remote-host.ts refuseUnsafe
+        XCTAssertEqual(refusal("HOMEWHY acl\nHOMEUNSAFE /Users/me\nHOMEWHY owner\nHOMEWHY mode\n")?.command, "sudo chown \"$(id -u)\" ~")
+        for answer in ["HOMEUNSAFE /Users/me\nlauncher=launchd\nHOMEWHY acl\n", "HOMEUNSAFE /Users/me\nHOMEWHY other\nHOMEWHY acl\n", "HOMEWHY acl\nHOMEUNSAFE /Users/me\n"] {
+            XCTAssertEqual(refusal(answer)?.command, "chmod g-w,o-w ~", answer)
+        }
     }
 
     func testRefusesABodyThatIsNoRegistrationWithItsPath() {

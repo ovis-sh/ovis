@@ -161,9 +161,10 @@ export interface RemoteHost {
  */
 /**
  * Whether a macOS `ls -led` listing (its first line the file's, as ls -l prints it, then one line per ACL entry) shows no
- * right others may use to change the path: exit 0 only then. Every right named must be one macOS knows (man chmod), and an
- * allow entry for anyone but the owner may hold only those that change nothing (reading, listing, searching, executing,
- * and the inheritance flags). An allow entry, inherited or carrying inheritance flags, that gives anyone but the
+ * right others may use to change the path: exit 0 only then, 3 when it shows one, any other status when it is not understood
+ * (or awk could not run): never told as a right that was seen, whose advice removes the list. Every right named must be
+ * one macOS knows (man chmod), and an allow entry for anyone but the owner may hold only those that change nothing
+ * (reading, listing, searching, executing, and the inheritance flags). An allow entry, inherited or carrying inheritance flags, that gives anyone but the
  * file's owner a right that writes, appends, deletes, adds an entry, or changes attributes, permissions or the owner is
  * refused; a deny entry grants nothing (macOS puts `group:everyone deny delete` on every home folder); a line that is not
  * a well-formed entry, or no listing at all (ls failed), is refused.
@@ -175,7 +176,7 @@ export interface RemoteHost {
  */
 export const LINUX_MOUNT_TYPE = "function oct(t) { return substr(t, 1, 1) * 64 + substr(t, 2, 1) * 8 + substr(t, 3, 1) } function dec(s, out) { out = \"\"; while (match(s, /\\\\[0-7][0-7][0-7]/)) { out = out substr(s, 1, RSTART - 1) sprintf(\"%c\", oct(substr(s, RSTART + 1, 3))); s = substr(s, RSTART + 4) } return out s } { t = \"\"; for (i = 7; i <= NF; i++) if ($i == \"-\") { t = $(i + 1); break } m = dec($5); if ((p == m || index(p, (m == \"/\" ? \"/\" : m \"/\")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }";
 
-export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known || (kind == \"allow\" && who != \"user:\" owner && !harmless)) bad = 1 } } END { exit (NR >= 1 && !bad) ? 0 : 1 }";
+export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known) bad = 1; else if (kind == \"allow\" && who != \"user:\" owner && !harmless) seen = 1 } } END { exit (NR < 1 || bad) ? 1 : seen ? 3 : 0 }";
 
 /**
  * The checks both the registry read and the bridge's start make, as shell functions: a path's own stat line (no link
@@ -188,8 +189,8 @@ export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-
 const POSIX_CHECKS = `ovis_uid=$(id -u); ovis_stop=
 ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 2>/dev/null; else stat -c '%d:%i %a %u' "$1" 2>/dev/null; fi; }
 ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
-ovis_acl() { test "$ovis_os" = Darwin || return 0; ovis_l=$(ls -led "$1" 2>/dev/null) || { ovis_why=unread; return 1; }; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}'; }
-ovis_ok() { ovis_why=unread; set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; ovis_why=owner; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; ovis_why=mode; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_why=acl; ovis_acl "$4"; }
+ovis_acl() { test "$ovis_os" = Darwin || return 0; ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}' && return 0; test $? != 3 || ovis_why=acl; return 1; }
+ovis_ok() { ovis_why=unread; set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; ovis_why=owner; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; ovis_why=mode; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_why=unread; ovis_acl "$4"; }
 ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$ovis_l" | grep -qxF "$2"; }
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
 ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_s=$(ovis_pathstat "$ovis_home"); ovis_ids=\${ovis_s%% *}; ovis_ok "$ovis_s" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\nHOMEWHY %s\n' "$ovis_home" "$ovis_why"; ovis_stop=1; return 1; }`;
@@ -275,14 +276,17 @@ const VERDICT_COMMANDS = ["id", "stat", "awk"];
 /**
  * Throws the refusal a check printed (POSIX_CHECKS, or the Windows ones): a home folder others may change, or another path;
  * told as every command it could not find instead (posixTools) when id, stat or awk is among them, as it could not judge
- * the path then. Any other command missing leaves the path's own refusal.
+ * the path then. Any other command missing leaves the path's own refusal. A home folder's reason is the line right after
+ * its refusal, where the check prints it, and no other line's (the phones' RegistryCheck copies read it the same way).
  */
 export function refuseUnsafe(lines: string[]): void {
-  const home = lines.find((line) => line.startsWith("HOMEUNSAFE "))?.slice(11).trim();
+  const refused = lines.findIndex((line) => line.startsWith("HOMEUNSAFE ") && line.slice(11).trim() !== "");
+  const home = lines[refused]?.slice(11).trim();
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
   const missing = lines.filter((line) => line.startsWith("NOTOOL ")).map((line) => line.slice(7).trim());
   if ((home || unsafe) && missing.some((command) => VERDICT_COMMANDS.includes(command))) throw new ToolMissing(missing);
-  if (home) throw new HomeUnsafe(home, HOME_REFUSALS.find((why) => lines.some((line) => line.trim() === `HOMEWHY ${why}`)));
+  const next = lines[refused + 1] ?? "";
+  if (home) throw new HomeUnsafe(home, HOME_REFUSALS.find((why) => next.startsWith("HOMEWHY ") && next.slice(8).trim() === why));
   if (unsafe) throw new RegistryUnsafe(unsafe);
 }
 
