@@ -204,8 +204,12 @@ function agyAwaitsDraw(paneId: string, screen: string): boolean {
 const COPILOT_DRAW_MS = 250;
 const COPILOT_DRAW_STEP_MS = 50;
 
-/** `screen`, or the screen once the Copilot dialog on it has been up long enough to be drawn whole, or is gone. */
-async function copilotDrawn(paneId: string, screen: string): Promise<string> {
+/**
+ * `screen`, or the screen once the Copilot dialog on it has been up long enough to be drawn whole. Null where that is not
+ * known: a read did not come in time, another screen took the dialog's place, which may be another program's, or the pane
+ * closed or got another session meanwhile (forgetPromptAsking). The next look at the pane starts from what it is then.
+ */
+async function copilotDrawn(paneId: string, screen: string): Promise<string | null> {
   const dialog = copilotDialogText(screen);
   if (dialog === null) { copilotDialogSeen.delete(paneId); return screen; }
   let seen = copilotDialogSeen.get(paneId);
@@ -213,15 +217,19 @@ async function copilotDrawn(paneId: string, screen: string): Promise<string> {
   if (seen?.dialog !== dialog || seen.at > Date.now()) copilotDialogSeen.set(paneId, seen = { dialog, at: Date.now() });
   const drawnBy = seen.at + COPILOT_DRAW_MS;
   let latest = screen;
-  while (Date.now() < drawnBy && copilotDialogText(latest) !== null) {
+  while (Date.now() < drawnBy) {
     await Bun.sleep(COPILOT_DRAW_STEP_MS);
-    latest = await liveScreen(paneId);
+    const reading = liveScreen(paneId);
+    reading.catch(() => undefined);
+    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy - Date.now())).then(() => null)]);
+    if (read === null || copilotDialogText(read) !== dialog || copilotDialogSeen.get(paneId) !== seen) return null;
+    latest = read;
   }
   return latest;
 }
 
-/** By agent: the screen to read a card from, for one that draws its dialog in more than one step. */
-const DRAWN_WHOLE: Readonly<Record<string, (paneId: string, screen: string) => Promise<string>>> = { copilot: copilotDrawn };
+/** By agent: the screen to read a card from, for one that draws its dialog in more than one step; null for no card yet. */
+const DRAWN_WHOLE: Readonly<Record<string, (paneId: string, screen: string) => Promise<string | null>>> = { copilot: copilotDrawn };
 
 async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string | undefined; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
   if (known.prompt !== null || status !== "blocked") { agyAskSeen.delete(paneId); copilotDialogSeen.delete(paneId); }
@@ -234,7 +242,9 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   // no reader knows, the one pass that may show the card while herdr says no answer is waited for
   if (status !== "blocked" && SCREEN_READ_AGENTS.has(agent)) return null;
   const read = known.screen ?? await liveScreen(paneId);
-  const screen = await DRAWN_WHOLE[agent]?.(paneId, read) ?? read;
+  const drawn = DRAWN_WHOLE[agent];
+  const screen = drawn ? await drawn(paneId, read) : read;
+  if (screen === null) return { prompt: null, screen: read };
   if (status !== "blocked" && !agentPickerWaits(agent, screen)) return null;
   // Codex's collapsed question queue reads blocked while its main prompt takes a message; a
   // model list of Claude Code's or Codex's that no reader could read is left to the terminal

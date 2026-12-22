@@ -7,6 +7,8 @@ import { agentPickerOwnsScreen, parseFallbackPrompt } from "../dialogs/fallback.
 import { registry } from "../dialogs/registry.ts";
 import { listenAsHerdr } from "./prompt-socket.fixture.ts";
 import { handlePromptRequest } from "./prompt.ts";
+import { forgetPromptAsking } from "./prompt-askings.ts";
+import * as herdr from "../herdr/client.ts";
 import * as recordCards from "./record-cards.ts";
 import * as agy from "./agy-selection.ts";
 
@@ -476,6 +478,65 @@ test.each([
   const read = parseFallbackPrompt("copilot", screen);
   expect(`${read.question}\n${read.body}`).toContain(elsewhere);
   expect(parseFallbackPrompt("copilot", screen.replace(elsewhere, elsewhere.toUpperCase())).id).not.toBe(read.id);
+});
+
+// the wait for a new dialog's rows is time in which the pane can go to something else: a card made then would name Copilot
+// over another program's words
+/** the first of the wait's own reads: the two before it find the dialog, new to a pane that forgot the last test's */
+const WAITING = 3;
+const MENU = "Deploy to production?\n❯ 1. Yes\n  2. No\n\nEnter to select · Esc to cancel\n";
+test.each([
+  ["another program's menu", MENU],
+  ["the shell Copilot exited to", `${EDIT.trimEnd()}\n$ \n`],
+  ["another dialog of Copilot's", recorded("copilot-1.0.121-approve-command-b")],
+])("shows no card where %s took the place of Copilot's dialog before it was drawn whole", async (_what, screen) => {
+  await withPane("copilot", "blocked", EDIT, async (pane) => {
+    forgetPromptAsking("p_1");
+    let reads = 0;
+    pane.onRead = () => { if (++reads === WAITING) pane.screen = screen; };
+    expect(await card()).toBeNull();
+    // read before herdr names the pane's new agent, it is still a card of Copilot's, refused once herdr does
+    const { id } = (await card())!;
+    pane.agent = "aider";
+    expect(await answer(id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+    expect(pane.sent).toEqual([]);
+  });
+});
+
+test("shows no card where the pane exited while Copilot's dialog was waited for, though the screen is the same", async () => {
+  await withPane("copilot", "blocked", EDIT, async (pane) => {
+    forgetPromptAsking("p_1");
+    let reads = 0;
+    pane.onRead = () => { if (++reads === WAITING) forgetPromptAsking("p_1"); };
+    expect(await card()).toBeNull();
+    expect((await card())!.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+  });
+});
+
+test("ends the wait for Copilot's dialog in time where a read of the screen hangs, and shows its card at the next look", async () => {
+  await withPane("copilot", "blocked", EDIT, async () => {
+    forgetPromptAsking("p_1");
+    const read = herdr.paneRead;
+    const hung = Promise.withResolvers<void>();
+    let reads = 0;
+    using _slow = spyOn(herdr, "paneRead").mockImplementation(async (options) => { if (++reads === WAITING) await hung.promise; return await read(options); });
+    const from = performance.now();
+    const looked = card();
+    expect(await Promise.race([looked, Bun.sleep(2_000).then(() => "held")])).toBeNull();
+    expect(performance.now() - from).toBeLessThan(1_000);
+    hung.resolve();
+    await looked;
+    expect((await card())!.question).toBe(parseFallbackPrompt("copilot", EDIT).question);
+  });
+});
+
+// a box taller than the pane is answered from what it shows: no row of it may be taken for the banner, whose drawing is left out
+test.each([["a line of the diff", /^│ \d +  .*│$/m], ["the path", /^│ \/home.*│$/m]])("tells two Copilot dialogs taller than the pane apart by a drawing in %s", (_what, at) => {
+  const tall = EDIT.replace("to navigate · enter", "to navigate · pgup/pgdn to scroll · enter");
+  const row = at.exec(tall)![0];
+  const id = (drawing: string) => parseFallbackPrompt("copilot", tall.replace(row, `│ ${`${drawing}  │  /deploy — ship it`.padEnd(row.length - 4)} │`)).id;
+  expect(tall).not.toBe(EDIT);
+  expect(id("██ ▘▝▐")).not.toBe(id("█ ▘▝ █"));
 });
 
 test("reads drawing glyphs outside Copilot's banner logo as written", () => {

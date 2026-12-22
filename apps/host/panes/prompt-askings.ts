@@ -102,7 +102,7 @@ export function askingAnswered(paneId: string, asking: Asking | undefined, parse
 /** On replacement no pane ID keeps an asking; on an exit only that pane loses it. */
 export function forgetPromptAsking(paneId?: string): void {
   forgetCards(paneId);
-  if (paneId !== undefined) { askings.delete(paneId); return; }
+  if (paneId !== undefined) { askings.delete(paneId); copilotDialogSeen.delete(paneId); return; }
   promptEpoch++;
   for (const cache of [askings, heldCandidates, chatSent, hookHeard, fallbackLogged, queueFronts, appliedClaudeReads,
     answersUnderWay, answerTurns, formsAnswered, trustsAnswered, openCodeClosed, queueRollouts, agyAskSeen, copilotDialogSeen]) cache.clear();
