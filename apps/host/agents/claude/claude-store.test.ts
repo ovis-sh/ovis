@@ -13,6 +13,7 @@ import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeFor
 import * as claudeSessions from "./claude-sessions.ts";
 import { ConversationReadPending } from "../common/conversation-shared.ts";
 import { procStartTime } from "../../platform/darwin-process.ts";
+import { ODD_NAME, procFiles, statLine } from "../../platform/linux-process.fake.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 
 const NATIVE = process.platform === "linux" || process.platform === "darwin";
@@ -159,6 +160,21 @@ describe("claudeProcessSession", () => {
     const started = Date.now();
     expect(await claudeProcessSession(home, process.pid)).toBeNull();
     expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it.skipIf(process.platform !== "linux")("compares the start after the last ') ' of the name, and refuses a process that is gone or cannot be read", async () => {
+    const home = nativeRecord({ procStart: "4242" });
+    const session = async (stat: string | { code: string }) => {
+      using _files = procFiles({ [`/proc/${process.pid}/stat`]: stat });
+      return await claudeProcessSession(home, process.pid).catch((error: { code: string }) => error.code);
+    };
+    for (const name of ["claude", ODD_NAME]) {
+      expect(await session(statLine({ name })), name).toBe(SESSION);
+      expect(await session(statLine({ name, start: "4243" })), name).toBeNull();
+    }
+    for (const stat of [{ code: "ENOENT" }, { code: "ESRCH" }, { code: "EACCES" }, "", "7 (claude) S 1 7\n"]) expect(await session(stat)).toBeNull();
+    // a failure of the server itself says nothing about the process
+    expect(await session({ code: "EMFILE" })).toBe("EMFILE");
   });
 });
 
