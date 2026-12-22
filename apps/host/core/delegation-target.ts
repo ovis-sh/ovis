@@ -7,14 +7,14 @@
 import { sidebarAgents } from "../../../packages/protocol/agent-roster.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
-import { paneProcessInfo } from "../herdr/client.ts";
-import { agentProcessInFront } from "../panes/agent-process.ts";
+import { agentProcessInFront, processesInFront } from "../panes/agent-process.ts";
+import { agyLedger } from "../panes/agy-selection.ts";
 import { exitedUnreaped } from "../platform/process-owner.ts";
 import { processAlive, processStartIdentity, processStartUpperBound } from "../platform/process-start.ts";
-import { descendantProcesses, windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
+import { windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
 import type { DelegationPin } from "./delegations.ts";
 import { confirmedTargets } from "./session-targets.ts";
+import { conversationIn, placeOf, type SeenWorker } from "./task-worker.ts";
 
 /**
  * The agents whose plain Chat text takes a session target (pending-frames.ts matchesTarget, the Pi branch). OpenCode's
@@ -34,21 +34,9 @@ export interface AgentRun { readonly pid: number; readonly start: number | null;
 
 /** The agent's process in front of the pane. `null`: only other programs are there. `undefined`: the read says nothing. */
 export async function agentInFront(paneId: string, agent: string, pid?: number, platform = process.platform, table = windowsProcessTable): Promise<AgentRun | null | undefined> {
-  const info = await paneProcessInfo(paneId).catch(() => null);
+  const info = await processesInFront(paneId, agent, platform, table);
   if (!info) return undefined;
-  let listed: { pid: number; name: string; argv?: string[] | null }[] = info.foreground_processes ?? [];
-  if (platform === "win32" && info.shell_pid && !info.other_machine) {
-    // Windows has no foreground group: the runtime can name the pane's shell alone, and the agent runs below it
-    const rows = await table().catch(() => null);
-    if (!rows?.length) return undefined;
-    listed = [...listed, ...descendantProcesses(rows, info.shell_pid).map(row => ({ ...row, name: "" }))];
-  } else if (!listed.length && agent === "codex") {
-    // herdr-core on Linux names no process for a Codex that keeps other programs from reading it
-    const codex = await codexProcessesOf(paneId, info).catch(() => null);
-    listed = (codex?.list ?? []).map(row => ({ pid: row.pid, name: agent }));
-  }
-  if (!listed.length) return undefined;
-  const front = agentProcessInFront({ ...info, foreground_processes: listed }, agent, pid);
+  const front = agentProcessInFront(info, agent, pid);
   if (!front) return null;
   const started = windowsProcessStarted(front.pid);
   return { pid: front.pid, start: started ?? processStartIdentity(front.pid), begunBy: started ?? processStartUpperBound(front.pid) };
@@ -64,6 +52,15 @@ export async function pinTarget(snapshot: SessionSnapshot, paneId: string): Prom
   if (!binding) return null;
   const run = await agentInFront(paneId, pane.agent);
   return { pin: { binding, terminal: pane.terminal_id, agent: pane.agent, pid: run?.pid ?? null, start: run?.start ?? null }, agent, status: pane.agent_status };
+}
+
+/** The agents whose binding does not name their conversation: it is the ledger their process holds. */
+const LEDGERS: ReadonlyMap<string, (paneId: string, binding: string) => string | null> = new Map([["agy", (paneId, binding) => agyLedger(paneId, binding)]]);
+
+/** What a native task knows its worker by (task-worker.ts). It waits for nothing, so it tells of the conversation just pinned. */
+export function seenWorker({ agent, pin: { binding, terminal, pid, start } }: PinnedTarget, paneId: string, lifetime: string): SeenWorker {
+  return { binding, place: placeOf(lifetime, terminal), conversation: LEDGERS.get(agent)?.(paneId, binding) ?? conversationIn(binding),
+    run: pid === null || start === null ? null : `${pid}@${start}` };
 }
 
 /**
