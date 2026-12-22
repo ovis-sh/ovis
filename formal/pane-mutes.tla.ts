@@ -11,21 +11,23 @@
  * - `aMuteStaysWithItsPane`: by then every pane whose terminal was muted is muted, wherever it is now.
  * - `noMuteIsLeftBehind`: by then the list names no pane that is gone (while herdr has any pane at all).
  *
- * Bounds: 2 numbers, 2 terminals, and 4 more steps in all of: a third terminal, 2 moves, 2 presses, and 1 stop of Ovis or
- * failed save. Left out: a press on a number whose terminal changed since the last roster; and before a roster showed a
- * pane just muted, that pane moving, its number given out again or Ovis stopping (until then a mute goes by the number
- * alone). The panes of other PCs, whose rosters come through the same calls, are in pane-mutes.test.ts, as are a page shown a
- * pane before the collector's roster has it, and a failed write of the terminals.
+ * Bounds: 2 numbers, 2 terminals, and 3 more steps in all of: a third terminal, 2 moves, 2 presses, and 1 stop of Ovis
+ * or failed save. `--full` takes 4 steps, for which the 2 GB a pull request's runner gives Node are too few. Left out: a
+ * press on a number whose terminal changed since the last roster; and before a roster showed a pane just muted, that pane
+ * moving, its number given out again or Ovis stopping (until then a mute goes by the number alone). The panes of other
+ * PCs, whose rosters come through the same calls, are in pane-mutes.test.ts, as are a page shown a pane before the
+ * collector's roster has it, and a failed write of the terminals.
  *
  * Traceability: `apps/host/services/notify/pane-mutes.ts`, `apps/host/core/status-collector.ts`
  */
 import { PaneMutes } from "../apps/host/services/notify/pane-mutes.ts";
+import { FULL } from "./bounds.ts";
 
 type Pane = "p1" | "p2";
 const TERMINALS = 3;
 const MOVES = 2;
 const PRESSES = 2;
-const IN_ALL = 4;
+const IN_ALL = FULL ? 4 : 3;
 
 /** the terminal under each number now (0: none) */
 const world: Record<Pane, number> = { p1: 1, p2: 0 };
