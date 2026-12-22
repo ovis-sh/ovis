@@ -416,14 +416,6 @@ describe("CompletionTracker", () => {
     expect(handed.current("p")).toBe("done");
     expect(handed.replayed("p", "idle", { before: "unknown", agent: "claude" })).toBe(false);
     expect(handed.current("gone")).toBeUndefined();
-    // the person came to it, which herdr itself says: its alert is called off, though a page's read may show that already
-    const seen = new CompletionTracker(null);
-    for (const shown of ["done", "idle"] as const) {
-      seen.observe("p", shown, "claude");
-      expect(seen.replayed("p", "idle", { before: "done", agent: "claude", seen: true })).toBe(true);
-    }
-    seen.observe("p", "working", "claude");
-    expect(seen.replayed("p", "idle", { before: "done", agent: "claude", seen: true })).toBe(false);
     expect(tracker.replayed("fresh", "working", { before: "idle", agent: "claude" })).toBe(true);
     expect(tracker.replayed("fresh", "blocked", { before: "idle", agent: "claude" })).toBe(true);
   });

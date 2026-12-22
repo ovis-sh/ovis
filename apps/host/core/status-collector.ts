@@ -9,7 +9,7 @@ import { holdsTaskTurn } from "../../../packages/protocol/task-agents.ts";
 import { collectorHerdr } from "../herdr/client.ts";
 import type { BackgroundWait } from "../panes/background-wait.ts";
 import type { CardWaits } from "../panes/card-waits.ts";
-import type { startStatusCollector, StatusReplay } from "../herdr-host/collector.ts";
+import type { startStatusCollector } from "../herdr-host/collector.ts";
 import type { CompletionTracker } from "../panes/completion.ts";
 import type { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
@@ -30,7 +30,7 @@ const HOLDER_LOST_QUIET_MS = 5_000;
  * gate stays the hub's: the handlers ask it through `gate`.
  */
 export type StatusCollectorHub = {
-  readonly onStatus: (paneId: string, read: AgentStatus, agent: string | null, replay?: StatusReplay, time?: CoreStatusTime) => void;
+  readonly onStatus: (paneId: string, read: AgentStatus, agent: string | null, replay?: { before: AgentStatus; agent: string | null; askedAt?: number; }, time?: CoreStatusTime) => void;
   readonly sessions: SessionManager;
   readonly broadcastAll: (message: ServerMessage) => void;
   readonly completions: CompletionTracker;

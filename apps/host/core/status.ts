@@ -18,7 +18,7 @@ import { codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
 import { onServedStatus, servedSelection, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
-import { startStatusCollector, type StatusReplay } from "../herdr-host/collector.ts";
+import { startStatusCollector } from "../herdr-host/collector.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
@@ -686,7 +686,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 
   let bridgeAgents: AgentNews = lifetime.store(() => new AgentNews(), next => { bridgeAgents = next; });
 
-  function onStatus(paneId: string, read: AgentStatus, agent: string | null, replay?: StatusReplay, time?: CoreStatusTime): void {
+  function onStatus(paneId: string, read: AgentStatus, agent: string | null, replay?: { before: AgentStatus; agent: string | null; askedAt?: number }, time?: CoreStatusTime): void {
     lifetime.observe();
     // Provider aliases of a recognized OmO are not a change of agent; a shell or another kind is.
     options.observeHookAgent?.(paneId, agent !== null && OMO_ALIASES.includes(agent) && omo.runs(paneId) ? "omo" : agent);

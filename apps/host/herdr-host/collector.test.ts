@@ -795,7 +795,7 @@ function recorder() {
   };
   const handlers: StatusCollectorHandlers = {
     onStatus: (paneId, status, _agent, replay) => {
-      log.statuses.push(`${paneId}:${status}${replay ? ` (was ${replay.before}${replay.seen ? ", seen" : ""})` : ""}`);
+      log.statuses.push(`${paneId}:${status}${replay ? ` (was ${replay.before})` : ""}`);
       log.order.push(`${paneId}:${status}`);
     },
     onBaseline: (_panes, _newer, _askedAt, created) => {
@@ -1094,43 +1094,14 @@ describe("startStatusCollector recovery", () => {
     expect(log.statuses).toHaveLength(1);
   });
 
-  for (const [before, after, told] of [["idle", "working", ["w1:p1:working (was idle)"]], ["idle", "blocked", ["w1:p1:blocked (was idle)"]], ["done", "idle", []]] as const) it(`${told.length > 0 ? "tells" : "says nothing of"} a pane that came to the front at rest and turned from ${before} to ${after} in a gap`, async () => {
-    const { herdr, log } = await listening([paneOf("w1:p1", before)]);
-    await addWorkspace(herdr, [paneOf("w1:p1", before)], 30);
+  for (const after of ["working", "blocked"]) it(`tells a pane that came to the front at rest and turned to ${after} in a gap`, async () => {
+    const { herdr, log } = await listening([paneOf("w1:p1", "idle")]);
+    await addWorkspace(herdr, [paneOf("w1:p1", "idle")], 30);
     herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w1:p1" } });
     herdr.setPanes([paneOf("w1:p1", after), paneOf("w2:p1", "idle")]);
     herdr.status()!.start();
     await elapse(30);
-    expect(log.statuses).toEqual([...told]);
-  });
-
-  const claude = (agent_status: string, value = "a", pane_id = "w1:p1") => ({ ...paneOf(pane_id, agent_status), terminal_id: "t1", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "hook", value } }) as HerdrPane;
-  it("tells that herdr calls the finish it had told as `done` seen, of the same conversation and after a focus only", async () => {
-    for (const [value, focus, told] of [["a", true, ["w1:p1:idle (was done, seen)"]], ["b", true, []], ["a", false, ["w1:p1:idle (was done)"]]] as const) {
-      const { herdr, log } = await listening([claude("done")]);
-      await addWorkspace(herdr, [claude("done")], 30);
-      if (focus) herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w1:p1" } });
-      herdr.setPanes([claude("idle", value), paneOf("w2:p1", "idle")]);
-      herdr.status()!.start();
-      await elapse(30);
-      expect(log.statuses).toEqual([...told]);
-      stopCollectors();
-    }
-  });
-
-  it("knows whose finish an event told, though no snapshot showed it before the pane moved and the person came", async () => {
-    for (const [value, told] of [["a", ["w2:p1:idle (was done, seen)"]], ["b", []]] as const) {
-      const { herdr, log } = await listening([claude("working")]);
-      herdr.status()!.emit(statusFrame("w1:p1", "done"));
-      herdr.lifecycle().emit({ event: "pane_moved", data: { type: "pane_moved", previous_pane_id: "w1:p1", pane: { pane_id: "w2:p1", agent_status: "done", agent: "claude" } } });
-      herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w2:p1" } });
-      herdr.setPanes([claude("idle", value, "w2:p1")]);
-      await elapse(30);
-      herdr.status()!.start();
-      await elapse(30);
-      expect(log.statuses).toEqual(["w1:p1:done", ...told]);
-      stopCollectors();
-    }
+    expect(log.statuses).toEqual([`w1:p1:${after} (was idle)`]);
   });
 
   it("tells the finish of a pane that moved while a replay waited", async () => {
@@ -1147,7 +1118,7 @@ describe("startStatusCollector recovery", () => {
     expect(herdr.status()!.paneIds).toEqual(["w3:p1", "w1:p2", "w2:p1"]);
   });
 
-  it("forgets what a pane was heard as once it came to the front, and recovers silently when a snapshot fails in a gap", async () => {
+  it("says nothing of a pane that came to the front and went on as it was, and recovers silently when a snapshot fails in a gap", async () => {
     const { herdr, log } = await listening([paneOf("w1:p1", "working"), paneOf("w1:p2", "working")]);
     herdr.lifecycle().emit({ event: "pane_focused", data: { type: "pane_focused", pane_id: "w1:p1" } });
     await addWorkspace(herdr, [paneOf("w1:p1", "working"), paneOf("w1:p2", "working")]);

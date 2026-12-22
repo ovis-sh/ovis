@@ -191,30 +191,16 @@ describe("a change in a gap, and the pane at the front", () => {
     });
   }
 
-  it.each(["no page open", "a page reading the roster"] as const)("claude: a finish told before the gap is called off when the person came to it in the gap, which loses herdr's word of it (%s)", async (page) => {
+  // the gap loses herdr's `idle`, and the same is read where a later turn ended unheard: one spare alert, not a lost one
+  it.each(["no page open", "a page reading the roster"] as const)("claude: a finish told before the gap keeps its alert when the person came to it in the gap (%s)", async (page) => {
     const gap = await inAGap("claude", "done");
     try {
       gap.says("idle", "agent"); gap.focus("agent");
       if (page !== "no page open") await gap.h.status.clientSnapshot();
       gap.start();
       await gap.settle();
-      await gap.shows({ told: "idle", listed: "idle", finishes: 0 });
-      expect(gap.h.alerts).toContain("idle");
-    } finally { gap.stop(); }
-  });
-
-  it.each([
-    ["terminal", { terminal_id: "another" }],
-    ["agent", { agent: "gemini" }],
-    ["conversation", { agent_session: { ...claude.agent_session, value: "another conversation" } }],
-    ["conversation, which nothing names,", { agent_session: null }],
-  ] as const)("claude: herdr's idle of another %s in the pane is no word of the finish told before the gap", async (_what, other) => {
-    const gap = await inAGap("claude", "done");
-    try {
-      gap.says("idle", "agent", other); gap.focus("agent");
-      gap.start();
-      await gap.settle();
       expect(gap.h.alerts).toEqual([]);
+      expect((await gap.h.status.clientSnapshot()).panes[0]?.agent_status).toBe("idle");
     } finally { gap.stop(); }
   });
 });

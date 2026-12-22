@@ -140,17 +140,14 @@ export class CompletionTracker {
    * Between two statuses at rest it is news only while the pane is shown as working (`unknown`
    * under another agent's name reads as work going on): herdr reads a finish nobody saw
    * as `done` in one place and `idle` in another, and that difference must not undo a DONE.
-   * That a person came to a finish (`seen`) is news to its alert even where a page's own read
-   * already showed the rest, but not once newer work is shown.
    */
-  replayed(paneId: string, status: AgentStatus, before: { before: AgentStatus; agent: string | null; seen?: boolean }): boolean {
+  replayed(paneId: string, status: AgentStatus, before: { before: AgentStatus; agent: string | null }): boolean {
     const shown = this.reported.get(paneId);
     const unseenWork = isAgentBusy(before.before) && !isAgentBusy(status) && !this.worked.has(paneId) && !this.finished.has(paneId) && (shown === undefined || !isAgentBusy(shown));
     if (shown === undefined || unseenWork) {
       this.observe(paneId, before.before, before.agent);
       return true;
     }
-    if (before.seen) return !isAgentBusy(shown);
     if (this.reportedOnly() && status !== shown) return true;
     return isAgentBusy(shown) || isAgentBusy(status) || isAgentBusy(before.before);
   }
