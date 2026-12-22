@@ -210,6 +210,22 @@ export class SocketState {
     resolve();
   }
 
+  /** The counts behind HerdrSocket.inputLease. */
+  inputLease(paneId: string): string {
+    return `${this.connectionEpoch}:${this.roleChanges}:${this.leaseChanges.get(paneId) ?? 0}`;
+  }
+
+  changeLease(paneId: string): void {
+    this.leaseChanges.set(paneId, (this.leaseChanges.get(paneId) ?? 0) + 1);
+    this.noteInputChange();
+  }
+
+  changeRole(mode: ClientRole): void {
+    this.mode = mode;
+    this.roleChanges += 1;
+    this.noteInputChange();
+  }
+
   loseInput(paneId: string): void {
     this.inputLosses.set(paneId, (this.inputLosses.get(paneId) ?? 0) + 1);
     this.noteInputChange();
@@ -250,7 +266,6 @@ export interface SocketPorts {
   /** a frame that sets what the PC holds for a pane, never input: kept for a resume while the relay carrier is down (HerdrSocket.send) */
   send(message: ClientMessage): boolean;
   emit(message: ServerMessage): void;
-  changeLease(paneId: string): void;
   inputLease(paneId: string): string;
   accountOpensAll(): boolean;
   endProbe(answered?: boolean): void;

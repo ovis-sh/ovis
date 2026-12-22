@@ -197,7 +197,6 @@ export class HerdrSocket {
       rawSend: (message) => this.rawSend(message),
       send: (message) => this.send(message),
       emit: (message) => this.emit(message),
-      changeLease: (paneId) => this.changeLease(paneId),
       inputLease: (paneId) => this.inputLease(paneId),
       accountOpensAll: () => this.accountOpensAll(),
       endProbe: (answered) => this.endProbe(answered),
@@ -225,17 +224,12 @@ export class HerdrSocket {
    * a readiness or a role that went and came back meanwhile, or a reconnect, is another lease.
    */
   inputLease(paneId: string): string {
-    return `${this.conn.connectionEpoch}:${this.conn.roleChanges}:${this.conn.leaseChanges.get(paneId) ?? 0}`;
+    return this.conn.inputLease(paneId);
   }
 
   /** Identifies the current readiness and link stretch for `paneId`; advances on attach, readiness, role, connection, or link cycles. */
   inputStretch(paneId: string): string {
     return `${this.inputLease(paneId)}:${this.conn.linkChanges}`;
-  }
-
-  private changeLease(paneId: string): void {
-    this.conn.leaseChanges.set(paneId, (this.conn.leaseChanges.get(paneId) ?? 0) + 1);
-    this.conn.noteInputChange();
   }
 
   get state(): ConnectionState {
@@ -828,7 +822,7 @@ export class HerdrSocket {
     this.conn.outputSeen.delete(paneId);
     this.conn.paneWrites.delete(paneId);
     this.conn.inputReady.delete(paneId);
-    this.changeLease(paneId);
+    this.conn.changeLease(paneId);
     this.conn.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit, announcementOwed: keepSize || this.conn.mode === "observe" });
     this.send({ type: "attach", pane_id: paneId, cols, rows, flow_control: "ack", compress: TERMINAL_ZSTD, ...(windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(keepSize ? { keep_size: true } : {}) });
     if (this.conn.conversationWanted.has(paneId) && this.conn.features.has("conversation-watch")) {
@@ -941,7 +935,7 @@ export class HerdrSocket {
     this.conn.outputSeen.delete(paneId);
     this.conn.paneWrites.delete(paneId);
     this.conn.inputReady.delete(paneId);
-    this.changeLease(paneId);
+    this.conn.changeLease(paneId);
     this.conn.attached.delete(paneId);
     this.conn.loseInput(paneId);
     const stream = this.conn.zstdStreams.get(paneId);
@@ -1138,11 +1132,9 @@ export class HerdrSocket {
 
   /** Sets the connection's role. Not queued: the role replays before the attaches on reconnect. */
   setMode(mode: ClientRole): void {
-    this.conn.mode = mode;
+    this.conn.changeRole(mode);
     // an observer's attach promoted before the server finished it is no longer announced to
     if (mode === "interact") for (const state of this.conn.attached.values()) if (!state.keepSize) state.announcementOwed = false;
-    this.conn.roleChanges += 1;
-    this.conn.noteInputChange();
     if (this.connected) this.sendRole();
   }
 
