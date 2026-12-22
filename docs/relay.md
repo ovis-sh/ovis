@@ -1154,8 +1154,11 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   ([`apps/host/relay/primary-relay.ts`](../apps/host/relay/primary-relay.ts), checked by
   `formal/relay-primary.tla.ts`). After three `relay_unreachable` failures of the regional relay in a
   row, the global one is the primary one. A failure counts only while the global link is online: with
-  both away it is the PC's own network that is gone. The link to the regional relay goes on trying
-  with its usual delays, up to 30 seconds apart. Once it was online for a minute without a break, or
+  both down, nothing tells a broken regional relay from a PC without a network, and there is no
+  better relay to change to. The link to the regional relay goes on trying as every control link does:
+  1 second longer per failed attempt up to 30 seconds, each wait varied by up to 20%. After a refusal
+  for the pass it waits for a new pass, or for 30 minutes, and after a permanent refusal of the PC's
+  key it stops. Once it was online for a minute without a break, or
   at once when the global relay is away, the regional relay is the primary one again. No link is
   closed for a change, so a session goes on over the relay it is on, and one that waits to be resumed
   can be resumed over either.

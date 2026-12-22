@@ -38,7 +38,7 @@ export class PrimaryRelay {
     }
     this.stop();
     if (phase !== "error" || !unreachable || this.current === "global") return;
-    // with the global relay away too it is this PC's network that is gone, and says nothing of the regional relay
+    // with the global link down too nothing says the regional relay is at fault, and there is no better one to change to
     this.failures = this.globalOnline ? this.failures + 1 : 0;
     if (this.failures >= REGIONAL_FAILOVER_ATTEMPTS) this.set("global");
   }

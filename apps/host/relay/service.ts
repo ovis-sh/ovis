@@ -129,6 +129,10 @@ function offerName(): { name?: string } {
   return name ? { name } : {};
 }
 
+function noticeWithPass(notice: RelayPassNotice | null): RelayPassNotice | null {
+  return notice === null || notice.state === "ok" ? notice : { ...notice, state: "ok" };
+}
+
 interface LinkState {
   readonly phase: LinkPhase;
   readonly error: string | null;
@@ -402,10 +406,13 @@ export class RelayService {
       stateDir: this.options.stateDir, identity: () => this.identity ?? identity, account: () => this.passAccount(), service,
       ...(this.options.accountFetch ? { fetch: this.options.accountFetch } : {}), ...(this.options.passClock ? { clock: this.options.passClock } : {}),
       onPass: (pass) => {
-        // the relay takes a renewal on the open control socket without a word: a notice that the pass was missing is over
-        if (this.passNotice !== null && this.passNotice.state !== "ok") this.passNotice = { ...this.passNotice, state: "ok" };
+        // a relay takes a renewal on the open control socket without a word: a notice that the pass was missing is over
+        this.passNotice = noticeWithPass(this.passNotice);
         if (this.passFor(this.activeRelay) === pass) this.link?.renewPass(pass);
-        if (this.standbyLink && this.passFor(this.activeRelay === this.relay ? this.regional ?? null : this.relay) === pass) this.standbyLink.renewPass(pass);
+        if (this.standbyLink && this.passFor(this.activeRelay === this.relay ? this.regional ?? null : this.relay) === pass) {
+          this.standbyState.passNotice = noticeWithPass(this.standbyState.passNotice);
+          this.standbyLink.renewPass(pass);
+        }
       },
     });
     this.passKeeper.start();
