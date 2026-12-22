@@ -74,6 +74,14 @@ describe.each([["Herdr 1", served.HERDR], ["herdr-core", served.HERDR_CORE]] as 
     expect(await keys()).toEqual(["claude:uuid-a", "claude:uuid-b"]);
   });
 
+  it("is not known where the pane's Claude has two config directories exported", async () => {
+    const read = await claudeSessions.environSource(`CLAUDE_CONFIG_DIR=${dir("a")}\0CLAUDE_CONFIG_DIR=${dir("b")}\0`);
+    claudeSessions.processDirs.set(`${PANES[1][1]}\0claude`, { read, at: Date.now() });
+    expect(await keys()).toEqual(["claude:uuid-a", undefined]);
+    write("a");
+    expect(await keys()).toEqual(["claude:uuid-a", undefined]);
+  });
+
   it("is not known where the server's store stands in for the pane's, before its first message and after it", async () => {
     const configured = process.env["CLAUDE_CONFIG_DIR"];
     process.env["CLAUDE_CONFIG_DIR"] = dir("a");

@@ -1417,17 +1417,20 @@ describe("a Claude process's store source", () => {
     expect(await processClaudeConfigDir(pid, [], home)).not.toBe(join(paneHome, ".claude"));
   });
 
-  it("proves no store where the server's stands in for a pane store it could not verify, nor where two are exported", async () => {
-    const home = tempDir();
-    const reads: claudeSessions.SourceRead[] = [
-      { source: { state: "absent" }, legacy: null, home: join(home, "missing-pane-home") },
-      await claudeSessions.environSource(`CLAUDE_CONFIG_DIR=${home}\0CLAUDE_CONFIG_DIR=${tempDir()}\0`),
+  it.skipIf(!NATIVE)("proves the pane's own default store, and none where the server's stands in for it or two are exported", async () => {
+    const home = tempDir(), paneHome = tempDir();
+    mkdirSync(join(paneHome, ".claude"));
+    const absent = (pane: string): claudeSessions.SourceRead => ({ source: { state: "absent" }, legacy: null, home: pane });
+    const cases: [read: claudeSessions.SourceRead, proven: string[]][] = [
+      [absent(paneHome), [join(paneHome, ".claude")]],
+      [absent(join(home, "missing-pane-home")), []],
+      [await claudeSessions.environSource(`CLAUDE_CONFIG_DIR=${home}\0CLAUDE_CONFIG_DIR=${tempDir()}\0`), []],
     ];
-    for (const read of reads) {
+    for (const [read, expected] of cases) {
       claudeSessions.processDirs.set("4190001\0claude", { read, at: Date.now() });
       const proven: string[] = [];
-      expect(await processClaudeConfigDir(4_190_001, ["claude"], home, "linux", undefined, (dir) => { proven.push(dir); })).not.toBeNull();
-      expect(proven).toEqual([]);
+      expect(await processClaudeConfigDir(4_190_001, ["claude"], home, process.platform, undefined, (dir) => { proven.push(dir); })).not.toBeNull();
+      expect(proven).toStrictEqual(expected);
     }
   });
 
