@@ -49,7 +49,8 @@ import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/st
 import { herdrStateDir } from "./plugin-state.ts";
 import { followSavedPort, GIVEN_STATE_DIR_VARIABLE, LOG_FILE, movePort, origin, OWNER_FILE, PID_FILE, pidIn, port, runningStateDir, settleContext, settleRequestedStateDir, settleStateDir, STATE_DIR, warnShadowed } from "./plugin-context.ts";
 import { forgetServer, liveProcess, provedServer, recordedPid, recordedServer, takeTurn, writeRecord } from "./plugin-record.ts";
-import { type AppHealth, appHealth, bridgeHealth, health, healthError, profileRecord, serverFetch, type ShownDevice, stateDirWayOut } from "./plugin-server.ts";
+import { type AppHealth, appHealth, bridgeHealth, health, healthError, noNetwork, profileRecord, serverFetch, type ShownDevice, stateDirWayOut } from "./plugin-server.ts";
+import { NO_NETWORK, NO_NETWORK_HINT } from "../../packages/sdk/no-network.ts";
 import { stop, stopDependencies, stopSpawned } from "./plugin-stop.ts";
 import { pair, phone } from "./plugin-pair.ts";
 import { handOn, linkCommand, pairRelayCommand, phoneSetup, skillCommand } from "./plugin-commands.ts";
@@ -753,14 +754,15 @@ async function statusJson(): Promise<number> {
   const phase = answer?.relay ?? null;
   process.stdout.write(`${JSON.stringify({
     version: runningVersion() ?? builtVersion,
-    running: answer !== null,
+    // null: not known, as this shell may not ask
+    running: noNetwork() ? null : answer !== null,
     server_id: serverId,
     relay: phase === null ? null : { on: phase !== "off", connected: phase === "online", phase },
     account: account?.account ?? null,
     account_known: account !== null,
     waiting_for_add: account?.waiting ?? null,
     // the PC cannot read its own account state, and lets only itself in: what it cannot read
-    problem: told !== null && "problem" in told ? told.problem : null,
+    problem: noNetwork() ? `Not asked: ${NO_NETWORK}. ${NO_NETWORK_HINT}` : told !== null && "problem" in told ? told.problem : null,
   })}\n`);
   return 0;
 }
@@ -770,7 +772,9 @@ async function status(args: readonly string[] = []): Promise<number> {
   if (args.includes("--json")) return await statusJson();
   const pid = recordedPid();
   const answer = await appHealth();
-  process.stdout.write(`${answer !== null ? "running" : "down"} ${origin}${pid === null ? "" : ` (pid ${pid})`}\n`);
+  const unasked = noNetwork();
+  process.stdout.write(`${answer !== null ? "running" : unasked ? "unknown" : "down"} ${origin}${pid === null ? "" : ` (pid ${pid})`}${unasked ? `: ${NO_NETWORK}` : ""}\n`);
+  if (unasked) process.stderr.write(`${NO_NETWORK_HINT}\n`);
   // on stderr: install.sh reads status's stdout lines, and a folder's name could begin with "running"
   if (answer === null) process.stderr.write(stateDirWayOut());
   if (typeof answer?.engineDown === "string") process.stdout.write(`engine: down${answer.engineDown === "" ? "" : ` (${answer.engineDown})`}\n`);

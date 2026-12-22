@@ -19,6 +19,7 @@ import {
   type OvisSurfaceEntry,
   type OvisWebSocketLike,
 } from "../../packages/sdk/index.ts";
+import { networkForbidden } from "../../packages/sdk/transport.ts";
 import { DEFAULT_OVIS_URL, sdkHelp } from "./sdk-help.ts";
 import { exitAfterOutput } from "./cli-output.ts";
 import { followTasks, parseFollowed, type Followed } from "./follow-tasks.ts";
@@ -107,24 +108,25 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   let listener: { now(): Promise<void>; open(path: string): OvisWebSocketLike; lost(): void };
   if (desktop === null) {
     const { bridgeAnswer } = await import("./plugin-server.ts");
-    let stranger = false;
-    const unverified = () => new OvisError({
+    let last: Awaited<ReturnType<typeof bridgeAnswer>> = null;
+    const barred = () => last === "barred" ? networkForbidden(transport.baseUrl) : null;
+    const unverified = () => barred() ?? new OvisError({
       kind: "unreachable",
       code: "host_unverified",
       message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
       hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
       // another program holds the port: no restart of Ovis to wait for (packages/sdk/transport.ts awayAtAddress)
-      ...(stranger ? { details: { answered: true } } : {}),
+      ...(last === "stranger" ? { details: { answered: true } } : {}),
     });
     let verified = false;
     let asking: Promise<boolean> | null = null;
     const ask = (): Promise<boolean> => {
       if (asking !== null) return asking;
       const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {
-        const ovis = answer !== null && answer !== "stranger";
+        const ovis = answer !== null && typeof answer !== "string";
         if (asking === asked) {
           verified = ovis;
-          stranger = answer === "stranger";
+          last = answer;
           if (!verified) asking = null;
         }
         return ovis;
@@ -137,7 +139,7 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
     await ask();
     listener = {
       now: async () => { if (!verified && !await ask()) throw unverified(); },
-      open: (path) => socketOnceAnswered(verified ? Promise.resolve(true) : ask(), () => transport.openSocket(path), lost),
+      open: (path) => socketOnceAnswered(verified ? Promise.resolve(true) : ask(), () => transport.openSocket(path), lost, barred),
       lost,
     };
   } else {
@@ -185,8 +187,9 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
 /**
  * A socket to a found host that opens only once `answered` says the host answered as an Ovis: CONNECTING until then, and
  * closed without opening where it did not. `ended` is told when it closes or fails, whether it opened or not.
+ * `barred` is the error where this shell may not open connections at all.
  */
-function socketOnceAnswered(answered: Promise<boolean>, open: () => OvisWebSocketLike, ended: () => void): OvisWebSocketLike {
+function socketOnceAnswered(answered: Promise<boolean>, open: () => OvisWebSocketLike, ended: () => void, barred: () => OvisError | null): OvisWebSocketLike {
   let real: OvisWebSocketLike | undefined;
   let closed = false;
   const shut = (reason: string) => {
@@ -207,7 +210,11 @@ function socketOnceAnswered(answered: Promise<boolean>, open: () => OvisWebSocke
   };
   void answered.then((yes) => {
     if (closed) return;
-    if (!yes) return shut("host_unverified");
+    if (!yes) {
+      const error = barred();
+      if (error !== null) socket.onerror?.({ error });
+      return shut("host_unverified");
+    }
     try {
       real = open();
     } catch {

@@ -56,6 +56,8 @@ export function submitNotTyped(code: string): boolean {
     "agent_refused",
     "not_transmitted",
     "capabilities_unknown",
+    // the message was changed in its box while it waited for the pane's terminal (wsSubmit)
+    "draft_changed",
     // a message for an agent alone was not sent to a bridge that cannot keep that rule (HerdrSocket)
     "agent_only_unsupported", "session_target_unsupported",
     // Send it or Take it back was not sent to a PC that would paste the message again (wsSubmit)

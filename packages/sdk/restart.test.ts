@@ -224,6 +224,36 @@ it("waits behind a proxy that says nothing listens there, and never on a refusal
   expect(waits.length).toBe(1);
 });
 
+it.each([
+  ["as Bun names it", () => Object.assign(new TypeError("EPERM: Was there a typo in the url or port?"), { code: "EPERM" })],
+  ["as Node names it", () => new TypeError("fetch failed", { cause: Object.assign(new Error("connect EPERM 127.0.0.1:7317"), { code: "EPERM" }) })],
+  ["as Landlock and a Windows firewall do", () => Object.assign(new TypeError("EACCES"), { code: "EACCES" })],
+])("tells at once that nothing was sent where the shell may not open connections (%s)", async (_name, error) => {
+  let asked = 0;
+  const fetchImpl = (() => { asked += 1; return Promise.reject(error()); }) as unknown as typeof fetch;
+  const { client, waits } = clientOf("http://127.0.0.1:7317", { fetchImpl });
+  const calls = [() => client.tasks.list(), () => client.tasks.start(START), () => client.sessions.delegate(SEND), () => client.workspaces.create()];
+  for (const call of calls) {
+    expect(toSafeErrorPayload(await caught(call()))).toEqual({
+      kind: "forbidden", code: "network_forbidden", retryable: false,
+      message: "Nothing was sent to Ovis at http://127.0.0.1:7317: this shell may not open network connections, as in an agent's sandbox.",
+      hint: "Ovis may be running all the same. Run this one command again with approval, outside the sandbox.",
+    });
+  }
+  expect([asked, waits]).toEqual([calls.length, []]);
+});
+
+it("never says of a write an Ovis may have taken that nothing was sent", async () => {
+  const errors = ["ECONNRESET", "EPERM"];
+  const fetchImpl = ((url: string) => String(url).includes("/api/health") ? Promise.resolve(health())
+    : Promise.reject(Object.assign(new TypeError("lost"), { code: errors.shift() }))) as unknown as typeof fetch;
+  const { client } = clientOf("http://127.0.0.1:7317", { fetchImpl });
+  const error = await caught(client.tasks.start(START));
+  expect(error).toMatchObject({ kind: "outcome_unknown", code: "network_error" });
+  expect(error.message).toStartWith("The outcome of tasks.start is not known: ");
+  expect(errors).toEqual([]);
+});
+
 it("knows of every tool that writes whether it may be sent again", () => {
   const writes = OVIS_SDK_SURFACE.filter((tool) => tool.access === "write").map((tool) => tool.name)
     // typed over the session socket, which is never opened a second time (submitOverWebSocket)

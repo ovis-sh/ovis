@@ -10,7 +10,8 @@ export interface OvisChannelHandlers {
   /** Traffic counts for idle detection even when a frame cannot be decoded. */
   activity?(): void;
   frame?: OvisFrameHandler;
-  error?(): void;
+  /** `cause`: what the socket names as the reason, where it names one (Bun does, a browser does not). */
+  error?(cause?: unknown): void;
   closed?(code: number, reason: string): void;
 }
 
@@ -115,8 +116,9 @@ export class OvisChannel {
         deliver([...this.subscribers], sub => sub.opened?.());
       },
       message: event => this.receive(event),
-      error: () => {
-        if (!this.retired) deliver([...this.subscribers], sub => sub.error?.());
+      error: event => {
+        const cause = (event as { error?: unknown } | undefined)?.error;
+        if (!this.retired) deliver([...this.subscribers], sub => sub.error?.(cause));
       },
       close: event => {
         if (this.ended) return;

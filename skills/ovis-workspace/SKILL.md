@@ -109,6 +109,8 @@ ovis sdk call tasks.report --input '{"id":"TASK_ID","by":"YOUR_PANE","outcome":"
      sign-in your environment holds.
    - `running <address>` with another port than `OVIS_URL`: the person set another address than this terminal's Ovis. They say
      which one they mean.
+   - `unknown <address>`, or a call that fails with `network_forbidden`: your sandbox opens no network connection, and nothing
+     was sent. Run that one command again with approval, outside the sandbox.
    - `down <address>`, or anything else: no Ovis answers here. Tell the person what it printed. Starting it is theirs.
 2. **Find your own pane**, from the folder you were started in:
 
