@@ -235,7 +235,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
      */
     freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
       const authorize = () => { if (!mayType()) throw new HerdrError("taken_over", "A person took this session over."); };
-      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind);
+      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind, undefined, kind === "codex" ? "queue" : undefined);
     },
     hookContextChanged(paneId: string, context: PaneContext | null): void {
       contextChanged(paneId, context);
