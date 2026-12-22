@@ -8,7 +8,7 @@ import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
 import { sameBoundSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
-import { agentInFront, agentOf, type AgentRun, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
+import { agentInFront, agentOf, type AgentRun, claudeDialogOpen, codexHostRefusal, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
 import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
@@ -154,7 +154,8 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
     const same = waiting && await sameRun(to, input.agent, waiting);
     if (same === false) return "changed" as const;
     const status = pane.agent_status;
-    const asking = status === "blocked" || delegations.asks(to);
+    const asking = status === "blocked" || delegations.asks(to)
+      || (!!target && input.agent === "claude" && isAgentAtRest(status) && await claudeDialogOpen(to));
     const untold = !!target && !asking && !isAgentAtRest(status) && !isAgentBusy(status);
     tellBy = untold ? tellBy ?? clock.now() + CONFIRM_MS : undefined;
     const overdue = tellBy !== undefined && clock.now() >= tellBy;
@@ -189,13 +190,13 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
       const refusal = late && !seen.asking ? await codexRefusal(seen.refusal) : undefined;
       const reason = seen.trust ? "task_folder_trust" : refusal ?? "task_target_unconfirmed";
       // a wait is for what a person can do in that tab: the host's own setting or the installed Codex is not
-      if (!held || (refusal && refusal !== CODEX_FIRST_PROMPT)) return unready(reason);
+      if (!held || refusal) return unready(reason);
       // known before the caller hears of it: from then on the person may quit that agent and start another
       const before = waiting?.reason;
       waiting ??= { reason, since: now, run: await agentInFront(to, input.agent) ?? undefined };
       waiting.reason = reason;
       if (reason !== before) held(reason);
-    } else if (waiting && seen?.confirmed && (!seen.same || seen.busy || waiting.reason === CODEX_FIRST_PROMPT)) {
+    } else if (waiting && seen?.confirmed && (!seen.same || seen.busy)) {
       // the person did their part, unless nothing tells whether this is still the agent they were asked for
       const reason = seen.same || (!waiting.reason && now + delay < confirmBy) ? undefined : "task_target_unconfirmed";
       if (reason !== waiting.reason) held?.(reason);
@@ -262,6 +263,12 @@ async function existingWorker(snapshot: SessionSnapshot, pane: HerdrPane | undef
 /** Both paths send through the guarded Chat handoff with the caller's own access. */
 async function handoff(route: RouteRequest, input: TaskStart | TaskAssignRequest, id: string): Promise<void> {
   const { nativeTasks: tasks, sessions, passiveSnapshot, delegations } = route.ctx.services.core;
+  // no tab is opened for a worker that could never get its task: the caller's own answer says why
+  const never = input.agent === "codex" ? codexHostRefusal() : null;
+  if (never) {
+    tasks.opening(id, { state: "needs_terminal", reason: never.code });
+    return;
+  }
   const leave = delegations.admit();
   // the wait for a person can outlast the caller's access: it ends with the grant, as an open stream does
   let granted = true;

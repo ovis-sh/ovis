@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
-import { codexVersionRefusal, targetRefusals } from "./session-targets.ts";
+import { codexHostRefusal, codexVersionRefusal, targetRefusals } from "./session-targets.ts";
 
 const pane = (pane_id: string, agent: string | null, agent_session: object | null = null) => ({ pane_id, terminal_id: `term-${pane_id}`, agent, agent_session });
 const snapshot = {
@@ -51,7 +51,16 @@ it("names what a Codex without a target needs on each runtime", () => {
   expect(off["codex"]).toEqual({ code: "codex_target_off", message: expect.stringContaining("OVIS_CODEX_SHELL=1") });
   const herdr = targetRefusals(snapshot, "linux", HERDR, "1");
   expect(Object.keys(herdr)).toEqual(["codex"]);
-  expect(herdr["codex"]).toEqual({ code: "codex_first_prompt", message: expect.stringContaining("herdr integration install codex") });
+  expect(herdr["codex"]).toEqual({ code: "codex_herdr_unsupported", message: expect.stringContaining("also not after a first message") });
+});
+
+it("knows before a tab opens whether a Codex here can ever get a task", () => {
+  const code = (...how: Parameters<typeof codexHostRefusal>) => codexHostRefusal(...how)?.code ?? null;
+  for (const platform of ["linux", "darwin"] as const) {
+    expect([code(platform, HERDR, "1"), code(platform, HERDR, undefined)]).toEqual(["codex_herdr_unsupported", "codex_herdr_unsupported"]);
+    expect([code(platform, HERDR_CORE, undefined), code(platform, HERDR_CORE, "0"), code(platform, HERDR_CORE, "1")]).toEqual(["codex_target_off", "codex_target_off", null]);
+  }
+  for (const runtime of [HERDR, HERDR_CORE]) expect(code("win32", runtime, "1")).toBe("platform_unsupported");
 });
 
 it("reads from the start screen whether this Codex is one Ovis can confirm", () => {

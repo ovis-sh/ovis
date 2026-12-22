@@ -180,12 +180,14 @@ export class NativeTasks {
     const time = this.now();
     const task: NativeTask = { id: crypto.randomUUID(), agent: input.agent, from: input.from, ...("to" in input && { to: input.to }),
       state: "opening", createdAt: time, updatedAt: time };
-    rows.push({ task, key, request });
+    const row: RecordEntry = { task, key, request };
+    rows.push(row);
     try { this.save(); } catch (error) { rows.pop(); throw error; }
     void run(task.id).catch(error => {
       this.opening(task.id, { state: "unknown", reason: error instanceof NativeTaskError ? error.code : "launch_unconfirmed" });
     });
-    return task;
+    // `run` can refuse before its first wait: the caller hears that at once
+    return row.task;
   }
 
   /** A reason belongs to the state it came with: each change names its own, or has none. */
