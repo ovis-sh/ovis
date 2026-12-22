@@ -47,6 +47,11 @@ class NoRosterError extends Error {
   constructor() { super("no roster within the deadline"); this.name = "NoRosterError"; }
 }
 
+/** Newer windows of this device took the session's place at the PC (pcPlace.ts): its row says so, and a press opens it again. */
+class TooManyWindowsError extends Error {
+  constructor() { super("other windows took this one's place at the PC"); this.name = "TooManyWindowsError"; }
+}
+
 const ID_PREFIX = "shell-pc-";
 
 /** The sidebar row of the paired PC `serverId`: an id no PC's own server gives a machine (theirs are its own words). */
@@ -391,11 +396,13 @@ export class OtherPcs {
 
   /** The PCs this device may list as trees: the front page's off ones stay its links, as do ones that failed to open. */
   setCandidates(candidates: readonly OtherPcCandidate[]): void {
-    const sameSaved = (a: OtherPcCandidate["saved"], b: OtherPcCandidate["saved"]): boolean => {
+    const sameSaved = (a: OtherPcCandidate["saved"], b: OtherPcCandidate["saved"], open: boolean): boolean => {
       if (a === undefined && b === undefined) return true;
       if (a === undefined || b === undefined) return false;
+      // an open under way or done here may write the relay it came through into its own pairing (relay-channel.ts): the
+      // same pairing still, whose open is not cut and made again. With nothing open, a new address is worth a new try
       return a.deviceId === b.deviceId && a.publicSpki === b.publicSpki
-        && a.serverPublicKey === b.serverPublicKey && a.relay === b.relay;
+        && a.serverPublicKey === b.serverPublicKey && (open || a.relay === b.relay);
     };
     // Never carry a browser's transport, retry or cached terminal roster across sign-ins, unlisting,
     // or removal/replacement of a saved pairing (including a saved fallback beneath an account candidate).
@@ -407,7 +414,7 @@ export class OtherPcs {
         : next?.browser?.signInId === prior.browser.signInId && next.browser.account === prior.browser.account
           && next.browser.serverPublicKey === prior.browser.serverPublicKey && next.relay === prior.relay;
       const id = otherPcId(prior.server_id);
-      const savedSame = sameSaved(prior.saved, next?.saved);
+      const savedSame = sameSaved(prior.saved, next?.saved, this.connections.has(id));
       const liveAccountWithoutSaved = prior.saved === undefined && this.connections.get(id)?.transport !== undefined;
       if (browserSame && (savedSame || liveAccountWithoutSaved)) continue;
       this.lastSelf.delete(id);
@@ -551,7 +558,7 @@ export class OtherPcs {
       // its link row comes back with the reason, which opens its own page; a check newer than the one current now offers the tree again
       this.failed.set(serverId, this.candidates.find((candidate) => candidate.server_id === serverId)?.check);
       this.failedAtRead.set(serverId, this.readsStarted);
-      const why: RelayFailure = error instanceof NoRosterError ? "pc-unresponsive" : failureOf(error, { code: false, paired: true });
+      const why: RelayFailure = error instanceof NoRosterError ? "pc-unresponsive" : error instanceof TooManyWindowsError ? "too-many-windows" : failureOf(error, { code: false, paired: true });
       this.failedWhy = new Map([...this.failedWhy, [serverId, why]]);
       // a PC that answered and did not open: another page, whose folded tree opens nothing, says so too (keptPcFacts)
       if (why === "pc-unresponsive") keepOpenFailure(serverId, why);
@@ -568,6 +575,7 @@ export class OtherPcs {
       };
       const stopRoute = transport.onRouteChange?.(() => {
         if (this.connections.get(machineId) !== connection) return;
+        if (transport.unreached === "places") { failed(new TooManyWindowsError(), true); return; }
         measured();
         this.publish();
       });
