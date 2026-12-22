@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { codexScreenParts } from "./codex-screen-match.ts";
-import { windowsThreadHolderStatus } from "./codex-held-threads.ts";
 import { matchCodexTranscript } from "./codex.ts";
 
 function makeRollout(userText: string, assistantText: string): string {
@@ -121,62 +117,5 @@ describe("Codex 0.179.0 bulletless reply parsing and Windows matching safety", (
 
     const shortCandidates = [{ path: "/store/short.jsonl", text: makeRollout("확인?", "네, 완료했습니다.") }];
     expect(matchCodexTranscript("› 확인?\n\n  네, 완료했습니다.\n\n› Ask Codex to do anything", shortCandidates)).toBeNull();
-  });
-
-  it("classifies Windows writer lock holders, dead locks, RM failures, and table ENOENT accurately", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ovis-codex-locks-"));
-    try {
-      const locksDir = join(root, "thread-writer-locks");
-      mkdirSync(locksDir, { recursive: true });
-      const id = "01a29dd0-eccd-7f33-ab38-82009dd59fba";
-      writeFileSync(join(locksDir, `${id}.lock`), "");
-
-      const unixMs = 1_700_000_000_000;
-      const filetime = BigInt(unixMs + 11_644_473_600_000) * 10_000n;
-      const daemonRow = {
-        pid: 25720,
-        parent: 31148,
-        path: "C:\\Users\\admin\\.codex\\bin\\codex.exe",
-        commandLine: "\"C:\\Users\\admin\\.codex\\bin\\codex.exe\" app-server --managed-daemon",
-        started: unixMs,
-      };
-
-      // Valid app-server holder
-      const ok = await windowsThreadHolderStatus(root, id, async () => [daemonRow], () => [{ pid: 25720, started: filetime }]);
-      expect(ok.kind).toBe("holder");
-
-      // Dead/stale lock file (no holders) -> unused
-      const dead = await windowsThreadHolderStatus(root, id, async () => [daemonRow], () => []);
-      expect(dead.kind).toBe("unused");
-
-      // Missing lock file -> unused
-      const missing = await windowsThreadHolderStatus(root, "00000000-0000-0000-0000-000000000000", async () => [daemonRow], () => []);
-      expect(missing.kind).toBe("unused");
-
-      // Restart Manager failure -> unverified
-      const rmFail = await windowsThreadHolderStatus(root, id, async () => [daemonRow], () => null);
-      expect(rmFail.kind).toBe("unverified");
-
-      // Multiple users -> unverified
-      const multi = await windowsThreadHolderStatus(root, id, async () => [daemonRow], () => [
-        { pid: 25720, started: filetime },
-        { pid: 99999, started: filetime },
-      ]);
-      expect(multi.kind).toBe("unverified");
-
-      // ENOENT thrown by process table lookup must NOT be treated as unused
-      const tableEnoent = await windowsThreadHolderStatus(
-        root,
-        id,
-        async () => {
-          const err = Object.assign(new Error("table missing"), { code: "ENOENT" });
-          throw err;
-        },
-        () => [{ pid: 25720, started: filetime }],
-      );
-      expect(tableEnoent.kind).toBe("unverified");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });

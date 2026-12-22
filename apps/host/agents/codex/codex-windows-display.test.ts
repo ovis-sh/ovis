@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import { statusConfigured } from "./codex-display-status.ts";
-import { heldThreadIds, windowsThreadHolder } from "./codex-held-threads.ts";
+import { heldThreadIds, leftBehind, showableThread, windowsThreadHolder } from "./codex-held-threads.ts";
 import { windowsCodexHome } from "./codex-home.ts";
 
 const id = "01a278c8-a4d8-7bb3-8f99-82628e04046f";
@@ -36,11 +36,10 @@ afterEach(() => {
 
 const row = (pid: number, commandLine: string): ProcessRow => ({ pid, parent: 1, path: commandLine.split(" ")[0]!, commandLine, started: 1 });
 
-it("lists a store's thread locks unverified for a display lookup only, and proves the one asked for", async () => {
+it("lists a store's thread locks unverified, and proves the one asked for", async () => {
   const lock = `thread-writer-locks/${id}.lock`;
   const table = async () => [row(7, "C:\\codex.exe app-server --listen unix://"), row(8, "C:\\codex.exe exec hi"), row(9, "C:\\backup.exe")];
-  expect(await heldThreadIds(home)).toBeNull();
-  expect([...(await heldThreadIds(home, 7))!]).toEqual([[id, expect.objectContaining({ unverified: true })]]);
+  for (const displayPid of [undefined, 7]) expect([...(await heldThreadIds(home, displayPid))!]).toEqual([[id, expect.objectContaining({ unverified: true })]]);
   // left behind by a crash: nothing holds it
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
   holders!.set(lock, [7]);
@@ -53,6 +52,23 @@ it("lists a store's thread locks unverified for a display lookup only, and prove
   }
   holders = null;
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
+});
+
+it("tells a crash's lock file from one in use, and never guesses when the Restart Manager does not answer", async () => {
+  const other = id.replace(/.$/, "0");
+  expect(await leftBehind(home, [id, other])).toBe(true);
+  holders!.set(`thread-writer-locks/${other}.lock`, [9]);
+  expect(await leftBehind(home, [id, other])).toBe(false);
+  expect(await leftBehind(home, [id])).toBe(true);
+  // this server looked at it
+  holders!.set(`thread-writer-locks/${id}.lock`, [process.pid]);
+  expect(await leftBehind(home, [id])).toBe(true);
+  holders = null;
+  expect(await leftBehind(home, [id])).toBe(false);
+  expect(await showableThread(home, id)).toBe(false);
+  Object.defineProperty(process, "platform", { value: "linux" });
+  expect(await leftBehind(home, [id]), "elsewhere only threads in use are listed").toBe(false);
+  expect(await showableThread(home, id)).toBe(true);
 });
 
 it.each([

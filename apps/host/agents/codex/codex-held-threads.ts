@@ -4,7 +4,7 @@ import { open, stat } from "node:fs/promises";
 import nodePath, { join } from "node:path";
 import { argvOf } from "../../platform/linux-process.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
-import { type FileUser, windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
+import { windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { codexAppServerSocket } from "../../herdr-core/codex-executable.ts";
 import { localCodexCommand } from "../../herdr-core/codex-startup.ts";
@@ -21,18 +21,24 @@ const DARWIN_LOCKED = 0x4000;
 export interface HeldThread { loadedAt: number; exec: boolean; pid: number; windowsStart?: bigint; controlSocket?: boolean; unverified?: true }
 
 /**
- * Restart Manager lists the processes using any file in a batch without saying which file each uses.
- * Count every lock file for marker and name collisions, then query only the selected file.
+ * Every thread with a lock file, on Windows. Restart Manager lists the processes using any file of a batch without saying
+ * which file each uses, and a crash leaves its files behind until another Codex starts. So a thread too many may be here,
+ * which can only keep a pane from being told: whoever chooses one asks for its holder (windowsThreadHolder, showableThread).
  */
 function windowsThreadLocks(folder: string): Map<string, HeldThread> {
   const held = new Map<string, HeldThread>();
   for (const name of readdirSync(folder)) {
     const id = WRITER_LOCK.exec(name)?.[1]?.toLowerCase();
     if (id === undefined) continue;
+    let loadedAt = 0;
     try {
       const file = lstatSync(join(folder, name));
-      if (file.isFile()) held.set(id, { loadedAt: file.ctimeMs, exec: false, pid: 0, unverified: true });
-    } catch {}
+      if (!file.isFile()) continue;
+      loadedAt = file.ctimeMs;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+    }
+    held.set(id, { loadedAt, exec: false, pid: 0, unverified: true });
   }
   return held;
 }
@@ -40,45 +46,35 @@ function windowsThreadLocks(folder: string): Map<string, HeldThread> {
 /** Restart Manager reports FILETIME in 100 ns ticks since 1601. The process table uses Unix milliseconds. */
 export const windowsHolderBirth = (started: bigint) => Number(started / 10_000n - 11_644_473_600_000n);
 
-export type WindowsHolderResult = { kind: "holder"; thread: HeldThread } | { kind: "unused" } | { kind: "unverified" };
-
-export async function windowsThreadHolderStatus(
-  home: string,
-  id: string,
-  table: () => Promise<ProcessRow[]> = recentProcessTable,
-  fileUsers: (paths: readonly string[]) => FileUser[] | null | Promise<FileUser[] | null> = windowsFileUsersAsync,
-): Promise<WindowsHolderResult> {
-  const path = join(home, "thread-writer-locks", `${id}.lock`);
-  let file: ReturnType<typeof lstatSync>;
-  try {
-    file = lstatSync(path);
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "ENOENT" ? { kind: "unused" } : { kind: "unverified" };
-  }
-  if (!file.isFile()) return { kind: "unverified" };
-  try {
-    const raw = await fileUsers([path]);
-    if (raw === null) return { kind: "unverified" };
-    const users = raw.filter((user) => user.pid !== process.pid);
-    if (users.length === 0) return { kind: "unused" };
-    if (users.length !== 1) return { kind: "unverified" };
-    const { pid, started } = users[0]!;
-    const row = (await table()).find((entry) => entry.pid === pid);
-    if (row?.started !== windowsHolderBirth(started)) return { kind: "unverified" };
-    const argv = windowsCodexArgv(row);
-    const command = argv && localCodexCommand(argv);
-    return command === null
-      ? { kind: "unverified" }
-      : { kind: "holder", thread: { loadedAt: file.ctimeMs, exec: command === "exec", pid, windowsStart: started, controlSocket: codexAppServerSocket(argv!) === "unix://" } };
-  } catch {
-    return { kind: "unverified" };
-  }
-}
-
 /** Return Codex only if it is the sole other process using the file. Restart Manager cannot prove lock ownership. */
 export async function windowsThreadHolder(home: string, id: string, table: () => Promise<ProcessRow[]> = recentProcessTable): Promise<HeldThread | null> {
-  const result = await windowsThreadHolderStatus(home, id, table);
-  return result.kind === "holder" ? result.thread : null;
+  const path = join(home, "thread-writer-locks", `${id}.lock`);
+  try {
+    const file = lstatSync(path);
+    const users = (await windowsFileUsersAsync([path]))?.filter((user) => user.pid !== process.pid);
+    if (!file.isFile() || users?.length !== 1) return null;
+    const { pid, started } = users[0]!;
+    const row = (await table()).find((entry) => entry.pid === pid);
+    if (row?.started !== windowsHolderBirth(started)) return null;
+    const argv = windowsCodexArgv(row);
+    const command = argv && localCodexCommand(argv);
+    return command === null ? null
+      : { loadedAt: file.ctimeMs, exec: command === "exec", pid, windowsStart: started, controlSocket: codexAppServerSocket(argv!) === "unix://" };
+  } catch { return null; }
+}
+
+/** Whether a TUI can show this thread of heldThreadIds: on Windows only when a Codex other than `codex exec` uses its lock file now. */
+export async function showableThread(home: string, id: string): Promise<boolean> {
+  if (process.platform !== "win32") return true;
+  const holder = await windowsThreadHolder(home, id);
+  return holder !== null && !holder.exec;
+}
+
+/** Whether these threads of heldThreadIds are none any more: on Windows, when nobody uses one of their lock files. A turn a killed Codex left never ends. */
+export async function leftBehind(home: string, ids: readonly string[]): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+  const users = await windowsFileUsersAsync(ids.map((id) => join(home, "thread-writer-locks", `${id}.lock`)));
+  return users !== null && users.every((user) => user.pid === process.pid);
 }
 
 /** Linux dev_t packs the low and high bits of each device number separately. */
@@ -99,29 +95,14 @@ export function linuxLockKey(file: { dev: bigint; ino: bigint }): string {
  * On Linux a lock counts when the kernel's lock table (/proc/locks) has a write flock on the
  * file's inode by a process that has that very file open; on macOS, a file a process has open
  * there (lsof), and for a display lookup (`displayPid`) only one it took the lock of. Windows can read
- * neither: null, except for a display lookup, which gets the lock files unverified (windowsThreadLocks).
+ * neither: every thread with a lock file, unverified (windowsThreadLocks).
  * `among`: on macOS, look at these processes only. All of them take lsof about 45 ms, one takes 3.
  */
 export async function heldThreadIds(home: string, displayPid?: number, among?: readonly number[]): Promise<Map<string, HeldThread> | null> {
   if (process.platform !== "linux" && process.platform !== "darwin" && process.platform !== "win32") return null;
   let folder: string;
   try { folder = realpathSync(join(home, "thread-writer-locks")); } catch { return new Map(); }
-  if (process.platform === "win32") {
-    if (displayPid !== undefined) return windowsThreadLocks(folder);
-    const ids: string[] = [];
-    for (const name of readdirSync(folder)) {
-      const id = WRITER_LOCK.exec(name)?.[1]?.toLowerCase();
-      if (id !== undefined) ids.push(id);
-    }
-    if (ids.length > HELD_THREAD_LIMIT * 2) return null;
-    const held = new Map<string, HeldThread>();
-    for (const id of ids) {
-      const status = await windowsThreadHolderStatus(home, id);
-      if (status.kind === "unverified") return null;
-      if (status.kind === "holder") held.set(id, status.thread);
-    }
-    return held;
-  }
+  if (process.platform === "win32") return windowsThreadLocks(folder);
   const held = new Map<string, HeldThread>();
   const hold = (id: string, loadedAt: number, exec: boolean, pid: string) => held.set(id, { loadedAt, exec: exec && (held.get(id)?.exec ?? true), pid: Number(pid) });
   if (process.platform === "darwin") {

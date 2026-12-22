@@ -16,7 +16,7 @@ import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.
 import { orWithoutTip, retriedWithoutTip, tipStripped, tipStrippedFor, tipView, withoutCodexTip } from "./tip/codex-tip.ts";
 export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
-import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
+import { HELD_THREAD_LIMIT, heldThreadIds, leftBehind, showableThread, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
 import { CodexStoreChanged, defaultCodexHome, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
 import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
@@ -490,7 +490,8 @@ interface LoadedThread {
  * shows is always one of them, from any folder, the one a resume through the picker opened included
  * (#896). null when that cannot be read, when one of them has no row or no rollout in the store, or
  * misses an earlier rollout it continues, or when more than 32 are loaded: one left out, or what it
- * said, could be the one a pane shows, and another would then win by elimination.
+ * said, could be the one a pane shows, and another would then win by elimination. On Windows a thread
+ * a crash left a lock file of is here too, so the one a pane is told to show is asked about again (stillLoaded).
  */
 export async function loadedRollouts(home: string, mode?: "display"): Promise<Map<string, LoadedThread> | null> {
   const ids = await heldThreadIds(home);
@@ -526,6 +527,18 @@ export async function loadedRollouts(home: string, mode?: "display"): Promise<Ma
     return loaded;
   } catch { return null; }
   finally { db?.close(); }
+}
+
+/** The rollout chosen from loadedRollouts is of a thread a TUI can show now (showableThread). */
+async function stillLoaded(path: string, home: string): Promise<boolean> {
+  const id = rolloutThread(path);
+  return id === null ? process.platform !== "win32" : showableThread(home, id);
+}
+
+/** No Codex has any of these rollouts of loadedRollouts loaded any more (leftBehind): what their turns still stream is on no screen. */
+async function unloaded(paths: readonly string[], home: string): Promise<boolean> {
+  const ids = paths.map(rolloutThread);
+  return ids.every((id) => id !== null) && leftBehind(home, ids);
 }
 
 async function everSaid(segments: readonly HistorySegment[]): Promise<{ said: string; ends: number[]; running: boolean; abortedAt: number }> {
@@ -582,7 +595,8 @@ async function loadedConversation(screen: string, weighed: readonly string[], ho
     }
     const found = matchCodexTranscript(shown, candidates, new Set(loaded.keys()), said, true);
     if (found === null) return null;
-    return [...unwritten].some((path) => path !== found) ? null : found;
+    unwritten.delete(found);
+    return unwritten.size === 0 || await unloaded([...unwritten], home) ? found : null;
   } catch { return null; }
 }
 
@@ -940,7 +954,7 @@ const lookupAnswers = new Map<string, { weighed: string; found: unknown }>();
  * the picker opened among them (#896). They only keep this folder's from winning by elimination. With the question
  * a lookup then asks (`weighed`: what it asks (`asked`), the screen, the processes, the owners and every read as
  * told above) and every rollout it weighs (`known`), for the pane's last read to be held to (stillAsWeighed). Null
- * where the loaded threads cannot be read (Windows, more than 32 loaded, one of them with no rollout or an earlier
+ * where the loaded threads cannot be read (more than 32 loaded, one of them with no rollout or an earlier
  * one missing): the conversation shown may then be none of the candidates.
  */
 async function conversationsBeside(asked: string, processes: string, screen: string, candidates: { path: string; text: string }[], resumed: string | null, owners: ReadonlySet<string>, home: string):
@@ -1315,7 +1329,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
         const weighed = requireLoaded ? [] : paths.filter(file => file !== path);
         if (await loadedConversation(withoutIdleFooter(shown.text), weighed, home, threads) !== path) return null;
       } else if (requireLoaded && threads.size > 1) {
-        let running = false, left = HISTORY_BYTES;
+        const running: string[] = [];
+        let left = HISTORY_BYTES;
         for (const [file, thread] of threads) {
           if (file === path || thread.exec) continue;
           // A peer may have finished writing its streamed answer since we read the candidates.
@@ -1325,10 +1340,11 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
           if (left < 0) return null;
           const state = await scanSaid(file).catch(() => null);
           if (!state || state.ino !== snapshot.ino || state.offset !== snapshot.size || state.abortedAt >= thread.loadedAt) return null;
-          if (state.running) running = true;
+          if (state.running) running.push(file);
         }
-        if (running && !distinguishesActivePeers(withoutIdleFooter(shown.text), path, candidates, threads)) return null;
+        if (running.length > 0 && !distinguishesActivePeers(withoutIdleFooter(shown.text), path, candidates, threads) && !await unloaded(running, home)) return null;
       }
+      if (threads.has(path) && !await stillLoaded(path, home)) return null;
       if (!await stillAsWeighed(paneId, processes, shown.text, home, new Set(threads.keys()), requireLoaded ? path : undefined, view)) return null;
       if (hidden && first) {
         const now = await paneProcessStore(first, defaultCodexHome());
@@ -1349,7 +1365,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       historyTail: (path) => codexHistoryTail(path, 1024 * 1024, home), shownScreen,
       readPane: async () => { const now = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }); return { text: view(now.text) }; },
     });
-    if (verified !== "unmatched") return verified;
+    if (verified !== "unmatched") return verified === null || open.size > 0 || await stillLoaded(verified.path, home) ? verified : null;
   }
   if (matched === null && screen !== null) {
     const retried = await withoutStartedThreads(paneId, processes, screen.text, candidates, scrutinized, resumedPath, folderRollouts, home);
