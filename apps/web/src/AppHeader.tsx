@@ -29,7 +29,7 @@ import type { useCommandPalette } from "./lib/useCommandPalette.ts";
 import type { useRenameRequest } from "./lib/useRenameRequest.ts";
 import type { addPcExit } from "./components/MachineSidebar.tsx";
 import type { PaneActions } from "./components/PaneCanvas.tsx";
-import type { HerdrIdentity } from "../../../packages/protocol/machines.ts";
+import { paneStorageId, type HerdrIdentity } from "../../../packages/protocol/machines.ts";
 import type { usePaneLens, usePaneViewPicks } from "./lib/usePaneLens.ts";
 import type { alertsBell } from "./lib/alertsBell.ts";
 import { SessionSummaryContext, type SessionSummary, type TabPosition } from "./lib/headerSessions.ts";
@@ -421,7 +421,7 @@ export function AppHeader({
           </div>
         )}
         {selectedPane && wideScreen && (
-          <button type="button" className={`${HEADER_UTIL_BTN_CLS} header-files-button is-icon [:root:not([data-fold-rail])_&]:w-auto [:root:not([data-fold-rail])_&]:px-[var(--space-2)] gap-[var(--space-1-5)] text-xs`} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesBeside} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
+          <button type="button" className={`${HEADER_UTIL_BTN_CLS} header-files-button is-icon [:root:not([data-fold-rail])_&]:w-auto [:root:not([data-fold-rail])_&]:px-[var(--space-2)] gap-[var(--space-1-5)] text-xs`} data-list-of={filesBeside ? paneStorageId(selectedMachineId, selectedPane.pane_id) : undefined} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesBeside} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
             <FolderOpen aria-hidden="true" />
             <span className={LENS_LABEL_CLS}>{t("Files")}</span>
           </button>

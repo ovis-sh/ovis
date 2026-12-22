@@ -398,9 +398,9 @@ describe("the files of a pane in its document panel", () => {
     const files = page.window.document.createElement("button");
     page.window.document.body.append(files);
     files.className = "header-files-button";
-    for (const [pressedIn, stays] of [["true", true], ["false", false]] as const) {
+    for (const [listOf, stays] of [[P1.pane_id, true], ["another", false], ["", false]] as const) {
       await again();
-      files.setAttribute("aria-pressed", pressedIn);
+      files.dataset["listOf"] = listOf;
       await pointer(files as unknown as EventTarget);
       expect(openNow()).toBe(stays);
     }

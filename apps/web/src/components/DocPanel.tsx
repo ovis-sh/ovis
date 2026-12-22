@@ -228,14 +228,21 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
     const shut = (): void => panelLists.show(machineId, pane, null);
     const onPress = (event: PointerEvent): void => {
       // React tells of a press in the list's own menu too, which is drawn elsewhere; the header's button shuts the list
-      // itself, and is pressed in for the selected pane's alone
+      // itself, for the selected pane's alone
       const at = event.target instanceof Element ? event.target : null;
-      const own = inList.current || at?.closest('.header-files-button[aria-pressed="true"]') != null;
+      const own = inList.current || at?.closest<HTMLElement>(".header-files-button")?.dataset["listOf"] === paneStorageId(machineId, pane.pane_id);
       inList.current = false;
       if (own) return;
-      if (at === null || head.current?.closest(".doc-panel")?.contains(at) !== true) return shut();
+      if (at === null || event.button !== 0 || head.current?.closest(".doc-panel")?.contains(at) !== true) return shut();
       // the document's text takes no keyboard: the pane has it back once the press ended, and what it selected stays
-      closing(shut, false, (settle) => document.addEventListener("pointerup", () => requestAnimationFrame(() => { if (window.getSelection()?.isCollapsed !== false) settle(); }), { once: true }));
+      closing(shut, false, (settle) => {
+        const ended = new AbortController();
+        document.addEventListener("pointerup", () => {
+          ended.abort();
+          requestAnimationFrame(() => { if (window.getSelection()?.isCollapsed !== false) settle(); });
+        }, { signal: ended.signal });
+        for (const lost of ["pointercancel", "pointerdown"]) document.addEventListener(lost, () => ended.abort(), { signal: ended.signal });
+      });
     };
     // a press in a page or a PDF is told to its frame alone
     const onLeave = (): void => { if (document.activeElement instanceof HTMLIFrameElement) shut(); };

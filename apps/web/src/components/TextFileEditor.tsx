@@ -66,7 +66,7 @@ export function TextFileEditor({ path, paneId, name, docked = false, takesKeyboa
   const opened = file !== null;
   useEffect(() => {
     const now = document.activeElement;
-    if (!opened || !takesKeyboard || window.matchMedia("(pointer: coarse)").matches || (now !== null && now !== document.body && now.closest("[role=menu]") === null)) return;
+    if (!opened || !takesKeyboard || window.matchMedia("(pointer: coarse)").matches || (now !== null && now !== document.body && now.closest(".file-viewer-more-menu") === null)) return;
     text.current?.focus({ preventScroll: true });
     text.current?.setSelectionRange(0, 0);
   }, [opened, takesKeyboard]);

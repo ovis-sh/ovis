@@ -288,6 +288,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     let cancelled = false;
     const abort = new AbortController();
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    editAsked.current = false;
     setInfo(null); setCandidates(null); setError(null); setLoaded(null); setDirectory(null); setSelectable(false);
     // what is read again may have changed: its scripts run only as a remembered file's do, and never as ones just asked for
     setScriptsFor(null); setAskedHere(null);
