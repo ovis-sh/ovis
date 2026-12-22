@@ -15,7 +15,8 @@ import { shownPromptText } from "../panes/prompt-read.ts";
 import { sidecarAvailable } from "../herdr/terminal-select.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
-import { claudeBoxReads, freeAgentInput, freeClaudeBox } from "./composer.ts";
+import { claudeBoxReads, freeClaudeBox } from "./claude-live-box.ts";
+import { freeAgentInput } from "./composer.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
@@ -39,7 +40,7 @@ import { AskBook } from "./asks.ts";
 import { DelegationBook, type DelegationPorts } from "./delegations.ts";
 import { NativeTasks } from "./native-tasks.ts";
 import { MachineJobs } from "./machine-jobs.ts";
-import { CollieBook, type Runtime as CollieRuntime } from "./collies.ts";
+import { CollieBook, namingCollies, type Runtime as CollieRuntime } from "./collies.ts";
 import { launchedAgent } from "./launched-agent.ts";
 import { collieFile } from "./collie-file.ts";
 import { sendDelegatedTask } from "./delegation-send.ts";
@@ -173,8 +174,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       return read();
     });
   }
-  const clientSnapshot = batchUntilReadStarts(status.clientSnapshot);
-  const passiveSnapshot = batchUntilReadStarts(status.passiveSnapshot);
+  const clientSnapshot = batchUntilReadStarts(namingCollies(collies, status.clientSnapshot));
+  const passiveSnapshot = batchUntilReadStarts(namingCollies(collies, status.passiveSnapshot));
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),

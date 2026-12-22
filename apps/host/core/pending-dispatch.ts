@@ -11,7 +11,9 @@ import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
-import { claudePasteDrawn, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { claudePasteDrawn, ClaudeDialogRefusal, freeClaudeBox, InputDraftError } from "./claude-live-box.ts";
+import { closeBackslash, freeAgentInput, freeHermesInput, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { maskedPrompt } from "./masked-prompt.ts";
 import { ClaudeRedraw } from "./claude-redraw.ts";
 import { keyedBox } from "./keyed-box.ts";
 import { KeyedPaste, takesKeys } from "./keyed-paste.ts";
@@ -101,7 +103,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
     let currentPane: HerdrPane | undefined;
-    const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, pane: () => currentPane });
+    const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, text, pane: () => currentPane });
     const writerRefusal = () => writer.kind === "ovis" ? writer.targetGuard?.refusal?.() : undefined;
     const queued = queue !== false;
     const waitForRest = automatic || queue === "next-turn";
@@ -264,7 +266,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         .catch((error: unknown) => { throw error instanceof InputDraftError ? new InputDraftError(error.draft, context.identity, error.box, error.message) : error; });
       else if (context.identity.agent === "hermes") context.screen = await freeHermesInput(paneId, context.identity);
       else if (takesKeys(agent, context.processes)) {
-        const box = await keyedBox(paneId, agent);
+        const box = await keyedBox(paneId, agent, closeMention(sent));
         if (box === "text") throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
         // as the writer refuses every write while the box is not there (target-guard.ts)
         if (box === "covered") throw withCheck(new HerdrError("agent_blocked", boxOnScreen(agent)!.refusal), "own-box-not-shown");

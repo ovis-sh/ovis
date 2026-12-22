@@ -28,7 +28,7 @@ import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
-import type { CollieBook } from "./collies.ts";
+import { type CollieBook, namingCollies } from "./collies.ts";
 import { Finishes } from "../panes/finishes.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
@@ -240,9 +240,23 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     (pane, panes) => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp }),
     (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
   ), next => { cards = next; });
+  /**
+   * Classic herdr already detects most prompts. Supplement just Claude and Codex using detection text from the running
+   * program, independent of a viewer's scroll position.
+   */
+  const cardsReadOn = (pane: HerdrPane): boolean => {
+    if (!checksPromptCards(capabilities(), pane.agent)) return false;
+    const status = knownStatus(pane.agent_status);
+    return status === "working" || status === "unknown";
+  };
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
-    push.onStatus(paneId, cards.status(paneId, reported), "local", reported).catch(logPushError);
+    push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
+  };
+  /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
+  const uncarry = (paneId: string): void => {
+    const status = cards.uncarry(paneId);
+    if (status !== undefined) alert(paneId, alertStatus(status, waitingOn(paneId)));
   };
   lifetime.onReplace(() => options.openCodeState?.clear());
   let settling: string | null = null;
@@ -256,12 +270,17 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // An unanswered card belongs to its previous selection. A finish told before
     // this read may be either conversation's, and a missed alert costs more than a spare one.
     // An absence alone may be a move whose new ID has yet to be announced.
+    let carried = false;
     if (change === "session" && pane) {
       codexTells.get(id)?.();
       codexTells.delete(id);
-      push.newConversation(pane);
-    } else if (change === "terminal" || (change === "agent" && cards.waiting(id))) push.closed(id);
-    cards.forget(id);
+      // A question found on the screen may be the new conversation's own. Alerted for already, it is not news to push
+      // until a read of the screen says otherwise (apps/host/panes/card-waits.ts).
+      carried = cardsReadOn(pane) && push.toldQuestion(id) && cards.carry(id, pane.agent_status);
+      push.newConversation(carried ? { ...pane, agent_status: "blocked" } : pane);
+    } else if (change === "terminal" || (change === "agent" && cards.asks(id))) push.closed(id);
+    else if (change === "absent") uncarry(id);
+    if (!carried) cards.forget(id);
     turns.forget(id);
     plans.forget(id, change === "absent" ? "retired" : "handoff");
     agy.forget(id);
@@ -421,7 +440,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }), next => { plans = next; if (!remoteHc) next.start(); }, old => old.stop());
   const failures = lifetime.register(new StatusFailures({
     roster, turns, completions,
-    waiting: id => waitingOn(id) || cards.waiting(id),
+    waiting: id => waitingOn(id) || cards.asks(id),
     promptAt: id => waits.promptAt(id),
     show: broadcastDisplayStatus,
     clearAlert: id => alert(id, "idle"),
@@ -528,7 +547,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     get stopped() { return stopped; }, get codex() { return codex; }, get opencodeAgents() { return opencodeAgents; }, get omo() { return omo; }, get gjc() { return gjc; }, get letta() { return letta; }, get ownStatus() { return ownStatus; }, get claudeEnds() { return claudeEnds; }, get claudeAgents() { return claudeAgents; }, get plans() { return plans; }, get taskAgents() { return taskAgents; },
   };
   const rawSnapshot = (current?: () => boolean): Promise<SessionSnapshot> => readRawSnapshot(snapshotHub, current);
-  const { deliverySnapshot, ...shown } = sessions.snapshots({
+  const { clientSnapshot, passiveSnapshot, deliverySnapshot } = sessions.snapshots({
     get stopped() { return stopped; },
     orderSequence: options.orderSequence,
     read: current => readRawSnapshot(snapshotHub, current, raw => ({
@@ -538,9 +557,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     passive: raw => views.passive(raw),
     display: raw => stopped ? raw : views.display(raw),
   });
-  const marked = collies?.marked ?? (async (snapshot: SessionSnapshot) => snapshot);
-  const clientSnapshot = () => shown.clientSnapshot().then(marked);
-  const passiveSnapshot = () => shown.passiveSnapshot().then(marked);
   let visitReadAt = -Infinity;
   function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: { surface?: TelemetrySurface | undefined; ingress?: TelemetryIngress | undefined } = {}): void {
     const telemetry = options.telemetry;
@@ -579,7 +595,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }
   const paneStatus = (id: string, status: AgentStatus, about?: StatusDetails) =>
     views.frame(id, status, finishes.status(id, status), about);
-  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
+  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, namingCollies(collies, clientSnapshot), { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 
@@ -819,14 +835,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     }
     // OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before
     // its tracker found the pane ends there
-    const runtime = capabilities();
-    // Classic herdr already detects most prompts. Supplement just Claude and Codex using
-    // detection text from the running program, independent of a viewer's scroll position.
-    const run = cards.tick(cardRoster, (pane) => {
-      if (!checksPromptCards(runtime, pane.agent)) return false;
-      const status = knownStatus(pane.agent_status);
-      return status === "working" || status === "unknown";
-    }, (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
+    const run = cards.tick(cardRoster, cardsReadOn, (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
       .catch(() => undefined).then(() => {
         if (!valid()) return;
         cardReading = null;
@@ -865,6 +874,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const valid = lifetime.capture();
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
+    cards.reported(paneId, raw);
     turns.get(paneId)?.report(agent, raw);
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.
@@ -1057,6 +1067,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 
   function moveStatus(from: string, to: string): void {
     if (from === to) return;
+    uncarry(from);
     roster.moved(from, to);
     launchedAgents.moved(from, to);
     const destination = completions.moved(from, to);

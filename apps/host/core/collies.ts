@@ -106,6 +106,10 @@ export class CollieBook {
   }
 }
 
+/** `read` with the panes of the Collies on its snapshots: what a page is sent. The status hub's own reads go without. */
+export const namingCollies = (collies: Pick<CollieBook, "marked"> | undefined, read: () => Promise<SessionSnapshot>): () => Promise<SessionSnapshot> =>
+  collies ? () => read().then(collies.marked) : read;
+
 function projectIn(roster: Roster, workspaceId: string): string {
   const workspace = roster.workspaces.find((candidate) => candidate.workspace_id === workspaceId);
   return workspace ? projectOf(workspace) : workspaceId;
