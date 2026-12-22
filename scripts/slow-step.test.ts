@@ -83,7 +83,7 @@ describe("a context's close that is slow", () => {
     expect(said).toContain("closing the context of https://pc.example/link/page: still");
     expect(said).toContain('"url":"https://pc.example/link/page"');
     expect(said).toContain('"url":"about:"');
-    expect(said).toContain(`${process.pid} ${child.pid} `);
+    expect(said).toMatch(new RegExp(`^${process.pid} +${child.pid} `, "m"));
     expect(detach).toHaveBeenCalledTimes(1);
   });
 
