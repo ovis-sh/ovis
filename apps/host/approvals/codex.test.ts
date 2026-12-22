@@ -524,18 +524,22 @@ describe("Ovis on the pane's Codex server", () => {
     expect(codex.received.filter((message) => message["method"] === "thread/resume").map((message) => (message["params"] as Message)["threadId"])).toEqual(["t1", "t1", "t2"]);
   });
 
-  it("ends its connection, and nothing else, when following the pane's thread fails (#6413)", async () => {
-    const { codex } = launched("0.171.0", ["t2"]);
+  it.each(["once", "each time"])("ends its connection, and nothing else, when a listener fails %s as it follows the pane's thread (#6413)", async (fails) => {
+    const { codex, servers } = launched("0.171.0", ["t2"]);
     codex.resumeWith("t2", { id: "t2", parentThreadId: null, ephemeral: false, status: { type: "idle" } }, { model: "m2", reasoningEffort: "high" });
     const told = Promise.withResolvers<void>();
     // the first subscription is over once its settings are told: a listener that fails before that would end that one
     cleanups.push(onServedStatus(() => { if (servedStatus("w1:p1")?.settings?.model === "m2") told.resolve(); }));
     await told.promise;
-    let failed = false;
-    cleanups.push(onServedStatus(() => { if (!failed) { failed = true; throw new Error("a listener that fails"); } }));
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    cleanups.push(() => logged.mockRestore());
+    let failed = 0;
+    cleanups.push(onServedStatus(() => { if (failed++ === 0 || fails === "each time") throw new Error("a listener that fails"); }));
     followServedThread("w1:p1", "t2");
     await codex.closed;
-    expect(failed).toBe(true);
+    expect(failed).toBe(2);
+    expect(servers.connection("w1:p1")).toBeNull();
+    expect(logged).toHaveBeenCalledTimes(fails === "each time" ? 1 : 0);
   });
 
   it("holds an approval as its card and answers Yes as accept", async () => {
