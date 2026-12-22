@@ -8,7 +8,7 @@ import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS, codexTerminalRefusal } from 
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE, WITHHELD_WORKING_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
-import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, claudeGenerationFed, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
 import { ovisWriter, type Writer, admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { PasteWatch } from "./paste-watch.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
@@ -707,9 +707,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       try { return await Promise.race([omoHoldsNow(pane, session, otherAgentProgram).catch(() => false), late]) && Date.now() <= cutoff; }
       finally { clearTimeout(timer); }
     };
+    /** the OmO this send was verified for still holds that session in the same terminal, whatever herdr labels the pane */
+    const verifiedOmo = async (pane: HerdrPane): Promise<boolean> => verified?.agent === "omo" && verified.omoSession != null
+      && pane.terminal_id === verified.terminalId && await omoNow(pane, verified.omoSession);
     const nowPi = async (pane: HerdrPane | undefined): Promise<boolean> => await paneIs(pane, "pi")
-      && !(verified?.agent === "omo" && verified.omoSession != null && pane?.terminal_id === verified.terminalId
-        && await omoNow(pane, verified.omoSession));
+      && !(pane !== undefined && await verifiedOmo(pane));
     const unsupported = (message = "This operation cannot address the selected conversation. Nothing was sent.") =>
       new HerdrError("session_target_unsupported", message);
     if (expectedTarget !== undefined && (!agentOnly || fromTerminal || sendAnyway || clearDraft !== undefined)) throw unsupported();
@@ -853,8 +855,15 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const claudeRoots = labelledClaude && resolveAgent(pane!, typingRoots(labelledClaude)).agent === "claude" ? labelledClaude : null;
         const claude = claudeRoots !== null;
         const target = claude && localClaude(identity?.agent) ? claudeWriteTarget(paneId, submittedClaude) : undefined;
-        if (submittedClaude !== identity?.claudeSelection || (submittedClaude && !target)) {
+        // herdr can label an OmO's pane by the Claude the OmO runs its turns with (#7020)
+        const omosClaude = pane !== undefined && !claude && claudeGenerationFed(paneId, identity?.claudeSelection) && await verifiedOmo(pane);
+        if (submittedClaude !== (omosClaude ? undefined : identity?.claudeSelection) || (submittedClaude && !target)) {
           throw withCheck(new HerdrError("pending_target_changed", "Claude's conversation changed. Continue in the terminal."), "claude-selection-changed");
+        }
+        if (omosClaude && pane) {
+          // from here on the pane is the OmO's: its commands and its box, never those of the Claude it runs
+          const { agent_session: _claudes, ...own } = pane;
+          pane = { ...own, agent: "omo" };
         }
         seen = claudeRoots?.processes;
         // the process lookup waited on herdr: the device may have lost its access meanwhile

@@ -36,6 +36,8 @@ import { agySteeringPending, interruptCodexSteering } from "../agents/codex/code
 import { connectionData, type Client } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery, type Frame } from "./pending.ts";
+import { claudeGeneration, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import { observeClaude } from "../agents/claude/claude-generation.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
@@ -1607,5 +1609,23 @@ describe("the check behind a refused arrival", () => {
     expect(checks.map((error) => error.check)).toEqual([
       "codex-arrival-selection-changed", "codex-arrival-unexpected-selection", "omo-arrival-session-changed", "omo-arrival-agent-changed", "agy-owned-agent-changed",
     ]);
+  });
+});
+
+describe("the Claude generation a message arrives with (#7020)", () => {
+  afterEach(() => forgetAbsentClaudePanes([]));
+  const arrive = (fed: boolean, omo: string | null) => {
+    observeClaude("p")(4242, crypto.randomUUID(), fed);
+    return captureSubmittedTarget("p", false, () => omo === null ? null : { sessionId: omo }, false).claudeGeneration;
+  };
+
+  it("is not that of the Claude which the OmO on show feeds", () => {
+    expect(arrive(true, "omo-1")).toBeUndefined();
+  });
+
+  it("stays pinned when that Claude reads the terminal itself, or no OmO is on show", () => {
+    expect(arrive(false, "omo-1")).toBe(claudeGeneration("p")!);
+    forgetAbsentClaudePanes([]);
+    expect(arrive(true, null)).toBe(claudeGeneration("p")!);
   });
 });

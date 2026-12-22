@@ -4,6 +4,8 @@ export interface ClaudeChoice {
   readonly pid: number;
   readonly value: string;
   readonly selection: string;
+  /** Another program feeds this Claude over its stdin (claude-argv.ts claudeFedByProgram): it reads none of the pane's keys. */
+  readonly fed?: true;
 }
 
 interface ObservationSlot {
@@ -33,7 +35,7 @@ export function observeClaude(paneId: string) {
     slot.latestStart = startedEpoch;
   }
   const started = slot.reads;
-  return (pid: number | undefined, value: string | null): ClaudeChoice | null => {
+  return (pid: number | undefined, value: string | null, fed = false): ClaudeChoice | null => {
     const current = slot.choice;
     const same = current === null ? pid === undefined || !value : current.pid === pid && current.value === value;
     const base = startedEpoch > slot.clearedAt ? Math.max(started, slot.clearedReads) : started;
@@ -45,7 +47,7 @@ export function observeClaude(paneId: string) {
     slot.choiceEpoch = Math.max(slot.choiceEpoch, startedEpoch);
     if (same) return current;
     slot.since = slot.reads;
-    slot.choice = pid !== undefined && value ? { pid, value, selection: crypto.randomUUID() } : null;
+    slot.choice = pid !== undefined && value ? { pid, value, selection: crypto.randomUUID(), ...(fed ? { fed: true as const } : {}) } : null;
     return slot.choice;
   };
 }
@@ -53,6 +55,12 @@ export function observeClaude(paneId: string) {
 export function claudeGeneration(paneId: string, value?: string): string | undefined {
   const current = observations.get(paneId)?.choice;
   return value === undefined || current?.value === value ? current?.selection : undefined;
+}
+
+/** Whether `selection` is the pane's Claude now and another program feeds that Claude (ClaudeChoice.fed). */
+export function claudeGenerationFed(paneId: string, selection: string | undefined): boolean {
+  const current = observations.get(paneId)?.choice;
+  return selection !== undefined && current?.selection === selection && current.fed === true;
 }
 
 export function forgetAbsentClaudePanes(panes: readonly { agent?: string | null; pane_id: string }[], beforeEpoch = Infinity): void {

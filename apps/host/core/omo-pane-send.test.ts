@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrError } from "../herdr/client.ts";
 import { omoSessionFolder } from "../agents/omo/omo.ts";
+import { claudeGeneration, foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { processStartedAt } from "../platform/process-start.ts";
 import { createSubmitText } from "./composer.ts";
 
@@ -96,6 +97,22 @@ async function heldOmo(): Promise<{ pid: number; argv: string[]; cwd: string }> 
   return { pid: child.pid, argv: ["omo"], cwd: root };
 }
 
+const FED = ["claude", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"];
+
+/** The Claude Code an OmO runs its turns with: alive between them, with a PID record that reads as any other Claude's. */
+async function claudeChild(argv: string[]): Promise<{ pid: number; name: string; argv: string[]; cwd: string }> {
+  const config = join(root, "claude");
+  const child = Bun.spawn(["sh", "-c", "echo ready; read -r stop"], { cwd: root, env: { CLAUDE_CONFIG_DIR: config, PATH: process.env["PATH"] ?? "" }, stdin: "pipe", stdout: "pipe" });
+  children.push(child);
+  expect(await firstLine(child.stdout)).toBe("ready\n");
+  const stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
+  mkdirSync(join(config, "sessions"), { recursive: true });
+  writeFileSync(join(config, "sessions", `${child.pid}.json`), JSON.stringify({
+    pid: child.pid, procStart: stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[19], kind: "interactive", sessionId: crypto.randomUUID(),
+  }));
+  return { pid: child.pid, name: "claude", argv, cwd: root };
+}
+
 const OMO_AI_SCRIPT = { pid: 2147483645, argv: ["bun", "/checkout/omo-ai/scripts/helper.ts"], cwd: "" };
 
 const DRAFT_SCREEN = ["", "\u2500".repeat(60), "\u276f an unsent draft", "\u2500".repeat(60), "  \u23f5\u23f5 auto mode on"].join("\r\n");
@@ -141,6 +158,51 @@ it("sends into a Claude-labelled omo pane without Claude's draft refusal, and st
   expect(refused).toBeInstanceOf(HerdrError);
   expect((refused as HerdrError).code).toBe("input_draft");
   expect(calls.some((call) => call.method === "agent.prompt")).toBeFalse();
+});
+
+describe("while the Claude Code the OmO runs its turns with is alive (#7020)", () => {
+  const verified = { agent: "omo", terminalId: "w:p1", omoSession: "sess-1" };
+  const send = (submission: object, text = "hello") =>
+    submitter()("w:p1", text, text, Date.now(), false, undefined, { nonPiOnly: true, submittedClaude: undefined, verified, ...submission });
+  const typed = () => calls.some((call) => ["agent.prompt", "pane.send_text", "pane.send_keys"].includes(call.method));
+  const pane = async (argv: string[]) => {
+    screens["w:p1"] = readFileSync(join(import.meta.dir, "../../web/src/lib/fixtures-input-rows/omo/draft-empty-119.ansi"), "utf8");
+    panes["w:p1"] = { agent: "claude", process: [await heldOmo(), await claudeChild(argv)] };
+  };
+  afterEach(() => forgetAbsentClaudePanes([]));
+
+  it("sends to the OmO the message was verified for", async () => {
+    await pane(FED);
+    await send({});
+    expect(claudeGeneration("w:p1")).toBeString();
+    expect(calls.filter((call) => call.method === "agent.prompt").map((call) => call.params.text)).toEqual(["hello"]);
+  });
+
+  it.each<[string, string[], object]>([
+    ["the Claude in front reads the terminal itself", ["claude"], {}],
+    ["the OmO holds another session than the one verified", FED, { verified: { ...verified, omoSession: "sess-2" } }],
+    ["the pane has another terminal than the one verified", FED, { verified: { ...verified, terminalId: "other" } }],
+    ["the send was verified for no OmO", FED, { verified: { ...verified, agent: "claude" } }],
+  ])("types nothing when %s", async (_what, argv, submission) => {
+    await pane(argv);
+    await expect(send(submission)).rejects.toMatchObject({ code: "pending_target_changed", check: "claude-selection-changed" });
+    expect(typed()).toBeFalse();
+  });
+
+  it("types nothing when the message was for a Claude", async () => {
+    await pane(FED);
+    const submittedClaude = (await foregroundChoice("w:p1"))?.selection;
+    expect(submittedClaude).toBeString();
+    await expect(send({ submittedClaude })).rejects.toMatchObject({ code: "pending_target_changed", check: "claude-selection-changed" });
+    expect(typed()).toBeFalse();
+  });
+
+  it("types nothing once the OmO has left its Claude behind", async () => {
+    await pane(FED);
+    panes["w:p1"]!.process.shift();
+    await expect(send({})).rejects.toMatchObject({ code: "pending_target_changed" });
+    expect(typed()).toBeFalse();
+  });
 });
 
 it("refuses a send to a Claude-labelled omo pane over text typed in OmO's box, typing nothing", async () => {

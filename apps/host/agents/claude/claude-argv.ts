@@ -189,3 +189,13 @@ export function claudeAttachArgs(argv: readonly string[] | null | undefined): Cl
   }
   return { ref, behindOptions: true, byName: false };
 }
+
+/**
+ * Whether another program feeds this Claude its messages over stdin (`--input-format stream-json`, how the Agent SDK and
+ * OmO run it): it draws nothing and reads none of the pane's keys. An argv that cannot be read says no.
+ */
+export function claudeFedByProgram(argv: readonly string[] | null | undefined): boolean {
+  const end = argv?.indexOf("--") ?? -1;
+  const options = end < 0 ? argv ?? [] : argv!.slice(0, end);
+  return options.some((word, at) => word === "--input-format=stream-json" || (word === "--input-format" && options[at + 1] === "stream-json"));
+}
