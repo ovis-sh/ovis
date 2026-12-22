@@ -27,11 +27,11 @@ describe("the type check on an older Bun", () => {
 
   it("ends an update on a Bun older than Ovis runs on with the sentence the app shows", () => {
     expect(typecheckAnswer({ root: release, manifest: manifest(">=1.4.4"), have: "1.4.2", bun, asked: false }))
-      .toEqual({ line: "Ovis 0.5.19 needs Bun 1.4.4 or newer; this PC has 1.4.2. Run `bun upgrade` on the PC, then press Update and restart.", code: 1 });
+      .toEqual({ line: "Ovis 0.5.19 needs Bun 1.4.4 or newer; this PC has 1.4.2. Run `bun upgrade` on the PC, then press Update and restart.", code: 2 });
   });
 
   it("is never left out of a checkout, nor where bun run check or CI asks for it", () => {
-    const refused = { line: "The type check needs Bun 1.5 or newer; this is Bun 1.4.5. Update it with: bun upgrade", code: 1 as const };
+    const refused = { line: "The type check needs Bun 1.5 or newer; this is Bun 1.4.5. Update it with: bun upgrade", code: 2 as const };
     expect(typecheckAnswer({ root: "/home/runner/work/ovis/ovis", manifest: manifest(">=1.4.0"), have: "1.4.5", bun, asked: false })).toEqual(refused);
     expect(typecheckAnswer({ root: release, manifest: manifest(">=1.4.0"), have: "1.4.5", bun, asked: true })).toEqual(refused);
   });

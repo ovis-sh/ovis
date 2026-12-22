@@ -22,13 +22,16 @@ export interface TypecheckRun {
   asked: boolean;
 }
 
+/** `bun run` adds no `error: script "typecheck" exited with code 1` line of its own after this one: the sentence stays the last. */
+const REFUSED = 2;
+
 /**
  * Null where the type check runs; else what it says instead, and its exit code. It is Bun's own `bun check`, which came
  * with the Bun in packageManager: 1.4.2 runs package.json's `check` script by that name, and 1.4.4 and 1.4.5 report errors
  * that are none. An update runs it by way of the updater of the version before, on whatever Bun the PC has, and has
  * no use for it (CI checked the release), so there it is left out; anywhere else it asks for that Bun.
  */
-export function typecheckAnswer({ root, manifest, have, bun, asked }: TypecheckRun): { line: string; code: 0 | 1 } | null {
+export function typecheckAnswer({ root, manifest, have, bun, asked }: TypecheckRun): { line: string; code: 0 | typeof REFUSED } | null {
   const { version, packageManager } = JSON.parse(manifest) as { version: string; packageManager: string };
   const minor = /^bun@(\d+\.\d+)\./.exec(packageManager)?.[1];
   if (minor === undefined) throw new Error(`package.json's packageManager names no Bun: ${packageManager}`);
@@ -37,9 +40,9 @@ export function typecheckAnswer({ root, manifest, have, bun, asked }: TypecheckR
     const refusal = bunRefusal(manifest, version, have, bun);
     return refusal === null
       ? { line: `Type check left out: it needs Bun ${minor}, this PC has ${have}, and CI checked this release.`, code: 0 }
-      : { line: bunRefusalText(refusal), code: 1 };
+      : { line: bunRefusalText(refusal), code: REFUSED };
   }
-  return { line: `The type check needs Bun ${minor} or newer; this is Bun ${have}. Update it with: ${bunUpdate(bun)}`, code: 1 };
+  return { line: `The type check needs Bun ${minor} or newer; this is Bun ${have}. Update it with: ${bunUpdate(bun)}`, code: REFUSED };
 }
 
 if (import.meta.main) {
