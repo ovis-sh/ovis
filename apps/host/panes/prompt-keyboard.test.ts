@@ -222,13 +222,30 @@ describe("an answer whose agent left the front after the card was read", () => {
     });
   });
 
-  test.skipIf(process.platform === "win32")("Hermes's typed answer: its text goes to no shell", async () => {
-    await withPane("hermes", "blocked", hermesText, async (pane) => {
-      inFront("hermes", "agent");
+  const hermesLine = (text: string) => hermesText.replace("    > \n\n", `    > ${text}\n`);
+  const agyAt = (at: number) => recorded("agy-1.5.6-ask").replace("> 1. (Rec", "  1. (Rec").replace(["  1. (Rec", "  2. bye", "  3. Write"][at]!, (row) => `>${row.slice(1)}`);
+  const agyLine = (text: string) => agyAt(2).replace(/  ↑\/↓ Navigate[\s\S]*$/, `  Your answer:\n  > ${text}\n\nenter Submit · esc Back\n`);
+  const ompLine = (text: string) => ["╭─ Custom answer: Which target? ──────────────────────────────╮", `│${" ".repeat(61)}│`, `│ > ${`${text}▏`.padEnd(57)} │`, `│${" ".repeat(61)}│`,
+    "│ ⏎ or Ctrl+Q submit  ⎋ cancel  Ctrl+G external editor         │", `│${" ".repeat(61)}│`, `╰${"─".repeat(61)}╯`].join("\n");
+  const typed: [name: string, agent: string, menuAt: ((at: number) => string) | null, line: (text: string) => string, keys: string[]][] = [
+    ["Hermes's text entry", "hermes", null, hermesLine, ["ctrl+k", "ctrl+u"]],
+    ["Hermes's question", "hermes", hermesQuestionAt, hermesLine, ["down", "down", "enter", "ctrl+k", "ctrl+u"]],
+    ["Antigravity's write-in", "agy", agyAt, agyLine, ["down", "down", "enter"]],
+    ["omp's question", "omp", (at) => OMP(TARGETS, at), ompLine, ["down", "down", "enter"]],
+  ];
+  test.skipIf(process.platform === "win32").each(typed)("%s: a typed answer's text goes to no shell, and no Enter follows it to one", async (_, agent, menuAt, line, keys) => {
+    const text = "text:teal";
+    for (const [leaves, sent] of [[keys[0]!, keys.slice(0, 1)], [text, [...keys, text]], [null, [...keys, text, "enter"]]] as const) await withPane(agent, "blocked", menuAt?.(0) ?? line(""), async (pane) => {
+      inFront(agent, "agent");
       const { id } = (await card())!;
-      pane.onSent = () => inFront("hermes", "shell");
-      expect((await answer(id, { custom_text: "teal" })).status).toBe(409);
-      expect(pane.sent).toEqual(["ctrl+k"]);
+      let at = 0;
+      pane.onSent = (key) => {
+        if (key === "down") pane.screen = menuAt!(++at);
+        else if (key !== "enter") pane.screen = line(key === text ? "teal" : "");
+        else if (!pane.sent.includes(text)) pane.screen = line("");
+        if (key === leaves) inFront(agent, "shell");
+      };
+      expect([leaves, await answer(id, { custom_text: "teal" }), pane.sent]).toEqual([leaves, leaves === null ? { status: 200, code: undefined } : { status: 409, code: "prompt_changed" }, [...sent]]);
     });
   });
 });
