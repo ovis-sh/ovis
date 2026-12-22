@@ -9,6 +9,7 @@ import { codexBoxShown, codexOwnScreenOpen } from "./codex.ts";
 // `herdr pane read --format ansi` gave them, and 0.167.0 as the text the bridge reads before a send.
 const RECORDED = join(import.meta.dir, "../../web/src/lib/fixtures-input-rows/codex");
 const RECORDED_167 = join(import.meta.dir, "../../web/src/lib/fixtures-input-rows/codex-0.167.0");
+const HOST_FIXTURES = join(import.meta.dir, "../fixtures");
 const COMPOSER = "› Ask Codex to do anything\n  GPT-6-Astra default fast · main · Context 100% left · 0 in · 0 out\n  ← for agents · ? for shortcuts";
 const under = (...rows: string[]): string => ["  >_ OpenAI Codex (v0.167.0)", "     /tmp/proj", "", ...rows].join("\n");
 
@@ -148,6 +149,33 @@ describe("codexBoxShown", () => {
       .map((file) => stripVTControlCharacters(readFileSync(file, "utf8")));
     expect(screens.length).toBeGreaterThan(30);
     for (const screen of screens) expect(codexBoxShown(screen)).toBe(!codexOwnScreenOpen(screen));
+  });
+
+  // a text that starts with a number is drawn like the row under a list's cursor
+  it("takes a row with a number for the box only while that is the text we wait for", () => {
+    const status = ["", "  model · ~/work", "                    ⚠ 2 warnings · f2 to view"];
+    for (const box of [["› 1. do this"], ["» 1. do this", "  2. and that"], ["› 2) do this"], ["› look at this", "  › 1. Yes"], ["› 41. step                  ↑", "  42. step"]]) {
+      expect([box, codexBoxShown(under(...box, ...status)), codexBoxShown(under(...box, ...status), () => true), codexBoxShown(under(...box), () => true)]).toEqual([box, false, true, true]);
+    }
+    // the rows of a real one, at rest and in a turn, with a title that reads like a footer
+    for (const last of ["", "  tab to queue message", "                    ⚠ 2 warnings · f2 to view"]) expect([last, codexBoxShown(under("› 1. do this", "", "  model default · C:\\work · press enter to start", last), () => true)]).toEqual([last, true]);
+    // what it says in the middle of a text is no matter
+    expect(codexBoxShown(under("› do 1. this", "  1. and that", ...status))).toBeTrue();
+  });
+
+  it("takes no recorded list or question for the box, even with our text in it and other words under it", () => {
+    const lists = [...readdirSync(RECORDED).map((file) => join(RECORDED, file)), ...readdirSync(RECORDED_167).map((file) => join(RECORDED_167, file)),
+      ...readdirSync(HOST_FIXTURES).filter((file) => file.includes("codex") && !file.includes("boxes")).map((file) => join(HOST_FIXTURES, file))]
+      .filter((file) => /\.(?:txt|ansi)$/.test(file)).map((file) => ({ file, rows: stripVTControlCharacters(readFileSync(file, "utf8")).trimEnd().split("\n") }))
+      .filter(({ rows }) => rows.some((row) => /^\s*[›»]\s+\d+\./.test(row)));
+    expect(lists.length).toBe(28);
+    for (const { file, rows } of lists) {
+      const foot = rows.findLastIndex((row) => row.trim() === "");
+      for (const below of ["", "\n\n \n"]) expect([file, codexBoxShown(rows.join("\n") + below, () => true)]).toEqual([file, false]);
+      for (const footer of ["  Enter to approve · N to deny", "  Press return to go on", "  ↵ take · ⎋ leave", "  Move with the arrows. Esc leaves"]) expect([file, codexBoxShown([...rows.slice(0, foot + 1), footer].join("\n"), () => true)]).toEqual([file, false]);
+      // with a mark of another kind, and nothing under it at all
+      for (const screen of [rows, rows.slice(0, foot)]) expect([file, codexBoxShown(screen.map((row) => row.replace(/^(\s*[›»]?\s+\d+)\./, "$1)")).join("\n"))]).toEqual([file, false]);
+    }
   });
 
   it("keeps the box while it holds a message of several lines, or a list of suggestions under it", () => {

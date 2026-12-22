@@ -560,20 +560,35 @@ export function codexOwnScreenOpen(screen: string): boolean {
   return false;
 }
 
+/** A list's row under the cursor, a question's too (indented). The box draws a text that starts with a number the same way. */
+const CODEX_NUMBERED_RE = /^\s*[›»]\s+\d+[.)]/;
+const CODEX_ANSWER_KEY_RE = /(?:^|[\s|·(])(?:enter|return|esc(?:ape)?|[⏎↵⎋])\s+\S/i;
 /**
- * Whether Codex's own input box is what the live screen ends with: the last row it marks `›` (`»` at Ultra effort), no
- * choice of a list, with nothing below it but rows Codex indents (the draft's next lines, its suggestions, its status line
+ * A footer that says what Enter or Esc does, however it words that: no row under the box does while it holds a text. The
+ * status line begins with its model and may end with such words, as the conversation's title stands there.
+ */
+const codexSaysAnswerKey = (row: string): boolean => CODEX_ANSWER_KEY_RE.test(row) && (CODEX_FOOTER_STARTS_RE.test(row.trim()) || !row.includes(" · "));
+
+/**
+ * Whether Codex's own input box is what the live screen ends with: the last row it marks `›` (`»` at Ultra effort), with
+ * nothing below it but rows Codex indents (the draft's next lines, its suggestions, its status line
  * and hints) and, on Herdr 1 for Windows, the rule it draws both over the box and under it. A program Codex opened in the
  * same terminal, as the editor of Ctrl+G, draws its own rows from the first column: vim's `~` and message line, nano's
  * keys. Many draw a `!` there: a box marked so, for a shell command, is Codex's only with its "Shell mode" below (0.179.0
  * leaves that out in a side conversation, and while its last row says something else for a moment).
+ * What looks like a list or a question is one, unless it holds the very text the caller waits for (`holds`).
  */
-export function codexBoxShown(screen: string): boolean {
+export function codexBoxShown(screen: string, holds: () => boolean = () => false): boolean {
   if (codexOwnScreenOpen(screen)) return false;
-  const rows = plainLines(screen, true);
+  const rows = plainLines(screen.trimEnd(), true);
   const marked = findLastIndex(rows, (row) => /^[›»!](?:\s|$)/.test(row));
-  if (marked < 0 || /^[›»]\s+\d+\./.test(rows[marked]!)) return false;
+  if (marked < 0) return false;
   const under = rows.slice(marked + 1);
+  if (rows.slice(marked).some((row) => CODEX_NUMBERED_RE.test(row))) {
+    const edge = findLastIndex(under, (row) => row === "" || /^─{10,}$/.test(row));
+    // the rows under it, or the last one where nothing sets them apart
+    if (under.slice(edge < 0 ? -1 : edge).some(codexSaysAnswerKey) || !holds()) return false;
+  }
   if (rows[marked]!.startsWith("!") && !under.some((row) => /^ {2,}(?:\S.* )?Shell mode(?: ·|$)/.test(row))) return false;
   const over = rows[marked - 1] ?? "", frame = /^─{10,}$/.test(over) ? over : null;
   return under.every((row) => row === "" || /^ {2}/.test(row) || row === frame);
