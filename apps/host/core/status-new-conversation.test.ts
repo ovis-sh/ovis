@@ -47,9 +47,9 @@ function pane(agent: "claude" | "codex", runtime: "herdr" | "herdr-core") {
   h.status.push.subscribe(phone.subscription, { input: true, done: "always" });
   /** as each runtime reads an agent whose turn is over, with nobody in front of it */
   const rest: AgentStatus = runtime === "herdr-core" ? "idle" : agent === "codex" ? "unknown" : "done";
-  const says = (conversation: "A" | "B", status: AgentStatus, terminal_id = "t") => {
+  const says = (conversation: "A" | "B", status: AgentStatus, terminal_id = "t", pane_id = "p") => {
     h.herdrSays({
-      pane_id: "p", terminal_id, workspace_id: "w", tab_id: "w:t1", cwd: "/work/shop", focused: false, revision: 0,
+      pane_id, terminal_id, workspace_id: "w", tab_id: "w:t1", cwd: "/work/shop", focused: false, revision: 0,
       agent, agent_status: status, terminal_title: `about ${conversation}`,
       agent_session: { agent, kind: "id", source: "hook", value: conversation },
     });
@@ -300,6 +300,37 @@ describe.each(["herdr", "herdr-core"] as const)("a question of Codex's found on 
     expect(await p.alerts()).toEqual([`about A${ASKS}`, `about B${ASKS}`]);
     await p.ticks(how === "in other words" ? other : ship);
     expect(await p.alerts(false)).toHaveLength(2);
+  });
+
+  const moves: Record<string, (p: Awaited<ReturnType<typeof alerted>>, status: AgentStatus) => unknown> = {
+    "moves": async (p, status) => { handlers.onPaneMoved("p", "q", status); await p.reads("B", status, "t", "q"); },
+    "moves, shown at its new place by a browser's snapshot first": async (p, status) => {
+      p.says("B", status, "t", "q");
+      await p.h.status.clientSnapshot();
+      handlers.onPaneMoved("p", "q", status);
+    },
+  };
+  const next: Record<string, (p: Awaited<ReturnType<typeof alerted>>) => unknown> = {
+    "question in other words": (p) => p.ticks(other),
+    "question after the former one's left the screen": (p) => p.ticks(null, null, other),
+    "question by its own report": async (p) => { await p.ticks(null, null); handlers.onStatus("q", "blocked", "codex"); },
+    "finish": (p) => { handlers.onStatus("q", "working", "codex"); handlers.onStatus("q", p.rest, "codex"); },
+  };
+  const moved = Object.keys(moves).flatMap((how) => (["working", "unknown"] as const).flatMap((status) => Object.keys(next).map((what) => [what, how, status] as const)));
+  it.each(moved)("leaves the new conversation's %s its alert when the pane %s, Codex reporting %s", async (what, how, status) => {
+    const p = await alerted();
+    await p.reads("B", status);
+    await moves[how]!(p, status);
+    await next[what]!(p);
+    expect(await p.alerts()).toEqual([`about A${ASKS}`, what === "finish" ? "about B: work finished" : `about B${ASKS}`]);
+  });
+
+  it.each(Object.keys(moves))("tells no finish when the pane %s and Codex stays at work", async (how) => {
+    const p = await alerted();
+    await p.reads("B", "working");
+    await moves[how]!(p, "working");
+    await p.ticks(null, null);
+    expect(await p.alerts(false)).toHaveLength(1);
   });
 
   it("leaves the new conversation's finish its alert", async () => {

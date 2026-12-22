@@ -251,6 +251,11 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const reported = failures.display(paneId, status);
     push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
   };
+  /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
+  const uncarry = (paneId: string): void => {
+    const status = cards.uncarry(paneId);
+    if (status !== undefined) alert(paneId, alertStatus(status, waitingOn(paneId)));
+  };
   lifetime.onReplace(() => options.openCodeState?.clear());
   let settling: string | null = null;
   let copilotActivity: CopilotActivity = lifetime.store(() => new CopilotActivity(), next => { copilotActivity = next; }, old => old.stop());
@@ -272,6 +277,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       carried = cardsReadOn(pane) && push.toldQuestion(id) && cards.carry(id, pane.agent_status);
       push.newConversation(carried ? { ...pane, agent_status: "blocked" } : pane);
     } else if (change === "terminal" || (change === "agent" && cards.asks(id))) push.closed(id);
+    else if (change === "absent") uncarry(id);
     if (!carried) cards.forget(id);
     turns.forget(id);
     plans.forget(id, change === "absent" ? "retired" : "handoff");
@@ -1059,6 +1065,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 
   function moveStatus(from: string, to: string): void {
     if (from === to) return;
+    uncarry(from);
     roster.moved(from, to);
     launchedAgents.moved(from, to);
     const destination = completions.moved(from, to);

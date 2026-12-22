@@ -164,7 +164,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       }
       options.paneVacated?.(from);
       // Capture the old card before retiring any reads under the old ID.
-      const ownsQuestion = hub.ownStatus.tracks(from) || hub.cards.asks(from);
+      const ownsQuestion = hub.ownStatus.tracks(from) || hub.cards.waiting(from);
       const renumber = finishes.moved(from, to);
       moveStatus(from, to);
       try { options.seenMoved?.(from, to, renumber); }

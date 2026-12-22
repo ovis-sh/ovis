@@ -191,6 +191,13 @@ export class CardWaits {
     return true;
   }
 
+  /** The pane's address goes: the status its agent reports, where a question was carried there, for push to hear in its place. */
+  uncarry(paneId: string): AgentStatus | undefined {
+    const status = this.carried.get(paneId)?.status;
+    this.carried.delete(paneId);
+    return status;
+  }
+
   /**
    * The agent reported `status`. Work after anything else is another turn, whose question is its own: a read begun
    * before it may have seen the last turn's, and is dropped. So is one that may still show a carried question that ended.
