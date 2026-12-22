@@ -36,6 +36,7 @@ export const FILES_JA: Record<string, string> = {
   "Documents beside {name}": "{name} の横のドキュメント",
   "Scripts in this page are off.": "このページのスクリプトはオフです。",
   "Run scripts": "スクリプトを実行",
+  "Stop scripts": "スクリプトを停止",
   "This page took the keyboard, so its scripts are off again.": "このページがキーボード入力を奪ったため、スクリプトを再びオフにしました。",
   "The file could not be opened.": "ファイルを開けませんでした。",
   "Download it or open the raw file.": "ダウンロードするか、元のファイルで開いてください。",

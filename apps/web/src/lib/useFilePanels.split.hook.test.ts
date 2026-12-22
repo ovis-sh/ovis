@@ -83,7 +83,7 @@ it("gives every file, from the pane or from Files, and every change a tab of its
 });
 
 it.each([
-  ["a picture", {}, {}, "shots/a.png"],
+  ["a name that does not say it is a file", {}, {}, "src/tools"],
   ["a window too narrow for a panel", { filePanelAvailable: false }, {}, "docs/guide.md"],
   ["a pane no roster holds", { findPane: () => undefined }, {}, "docs/guide.md"],
   ["a caller that names no roster", { findPane: undefined }, {}, "docs/guide.md"],
@@ -98,6 +98,29 @@ it.each([
   expect(fileEntries()).toBe(1);
 });
 
+it("puts a file of any kind beside the pane, from the pane or from Files, when its name says what it is", async () => {
+  await mount();
+  await act(async () => { panels.openPaneFile({ path: "shots/a.png", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.viewFile("/r/paper.PDF"); });
+  await act(async () => { panels.openPaneFile({ path: "demo.mp4", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openPaneFile({ path: "Makefile:12", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.openPaneFile({ path: "dist/app.zip", paneId: "p1", machineId: "local" }); });
+  expect(tabs()).toEqual(["file shots/a.png", "file /r/paper.PDF", "file demo.mp4", "file Makefile:12", "file dist/app.zip"]);
+  expect(panels.viewing).toBeNull();
+  expect(fileEntries()).toBe(0);
+});
+
+it("leaves the panel beside the pane column to text alone", async () => {
+  await mount({}, { fileOpen: "panel" });
+  await act(async () => { panels.openPaneFile({ path: "VERSION", paneId: "p1", machineId: "local" }); });
+  expect(panels.fileDocked).toBe(false);
+  await act(async () => { panels.reportFileKind("file", "VERSION"); });
+  expect(panels.fileDocked).toBe(false);
+  await act(async () => { panels.reportFileKind("text", "VERSION"); });
+  expect(panels.fileDocked).toBe(true);
+  expect(tabs()).toEqual([]);
+});
+
 it("keeps a change in its dialog where the split cannot take it", async () => {
   await mount({ filePanelAvailable: false });
   await act(async () => { panels.openDiff(DIFF); });
@@ -105,24 +128,31 @@ it("keeps a change in its dialog where the split cannot take it", async () => {
   expect(panels.diffViewing).toEqual(DIFF);
 });
 
-it("moves a popup into the split once its file says it is text, and gives its entry back", async () => {
+it.each(["text", "file"] as const)("moves a popup into the split once a file (%s) was found there, and gives its entry back", async (kind) => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "README", paneId: "p1", machineId: "local" }); });
-  expect(panels.viewing).toMatchObject({ path: "README" });
-  await act(async () => { panels.reportFileKind("panel"); });
-  expect(tabs()).toEqual(["file README"]);
+  await act(async () => { panels.openPaneFile({ path: "VERSION", paneId: "p1", machineId: "local" }); });
+  expect(panels.viewing).toMatchObject({ path: "VERSION" });
+  await act(async () => { panels.reportFileKind(kind, "VERSION"); });
+  expect(tabs()).toEqual(["file VERSION"]);
   expect(panels.viewing).toBeNull();
   expect(index).toBe(0);
 });
 
-it("opens a file the PC said is text beside the pane at once, whatever its name says", async () => {
+it("moves the file chosen among several of the same name, not the name", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "/r/LICENSE", paneId: "p1", machineId: "local", presentation: "split" }); });
-  expect(tabs()).toEqual(["file /r/LICENSE"]);
+  await act(async () => { panels.openPaneFile({ path: "VERSION:3", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.reportFileKind("text", "/r/lib/VERSION:3"); });
+  expect(tabs()).toEqual(["file /r/lib/VERSION:3"]);
+});
+
+it("opens a file the PC listed as one beside the pane at once, whatever its name says", async () => {
+  await mount();
+  await act(async () => { panels.openPaneFile({ path: "/r/VERSION", paneId: "p1", machineId: "local", presentation: "split" }); });
+  expect(tabs()).toEqual(["file /r/VERSION"]);
   expect(panels.viewing).toBeNull();
   await mount({}, { fileOpen: "popup" });
-  await act(async () => { panels.openPaneFile({ path: "/r/LICENSE", paneId: "p1", machineId: "local", presentation: "split" }); });
-  expect(panels.viewing).toEqual({ path: "/r/LICENSE", paneId: "p1", machineId: "local" });
+  await act(async () => { panels.openPaneFile({ path: "/r/VERSION", paneId: "p1", machineId: "local", presentation: "split" }); });
+  expect(panels.viewing).toEqual({ path: "/r/VERSION", paneId: "p1", machineId: "local" });
 });
 
 it("offers lists beside the pane only where files open beside it, and opens Files on the tab asked for", async () => {
@@ -141,23 +171,24 @@ it("offers lists beside the pane only where files open beside it, and opens File
   }
 });
 
-it("leaves a popup whose file is no text where it is", async () => {
+it("leaves a folder in its popup, and offers no header button for it", async () => {
   await mount();
-  await act(async () => { panels.openPaneFile({ path: "README", paneId: "p1", machineId: "local" }); });
-  await act(async () => { panels.reportFileKind("popup"); });
+  await act(async () => { panels.openPaneFile({ path: "src/tools", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.reportFileKind("folder", "src/tools"); });
   expect(tabs()).toEqual([]);
-  expect(panels.viewing).toMatchObject({ path: "README" });
+  expect(panels.viewing).toMatchObject({ path: "src/tools" });
+  expect(panels.toggleFilePresentation).toBeUndefined();
 });
 
-it("gives a file from Files that says it is text only once read a tab of its own, and closes a Files dialog that stood over the app", async () => {
+it("gives a file from Files that says it is one only once read a tab of its own, and closes a Files dialog that stood over the app", async () => {
   await mount({}, { filesPanel: false });
   await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.setFilesOpen(true); });
-  await act(async () => { panels.viewFile("README"); });
-  expect(panels.viewing).toMatchObject({ path: "README" });
+  await act(async () => { panels.viewFile("VERSION"); });
+  expect(panels.viewing).toMatchObject({ path: "VERSION" });
   expect(panels.filesOpen).toBe(true);
-  await act(async () => { panels.reportFileKind("panel"); });
-  expect(tabs()).toEqual(["file docs/guide.md", "file README"]);
+  await act(async () => { panels.reportFileKind("text", "VERSION"); });
+  expect(tabs()).toEqual(["file docs/guide.md", "file VERSION"]);
   expect(panels.viewing).toBeNull();
   expect(panels.filesOpen).toBe(false);
 });
@@ -165,41 +196,32 @@ it("gives a file from Files that says it is text only once read a tab of its own
 it("leaves Files open where it stands beside the panes", async () => {
   await mount({}, { filesPanel: true });
   await act(async () => { panels.setFilesOpen(true); });
-  await act(async () => { panels.viewFile("README"); });
-  await act(async () => { panels.reportFileKind("panel"); });
-  expect(tabs()).toEqual(["file README"]);
+  await act(async () => { panels.viewFile("VERSION"); });
+  await act(async () => { panels.reportFileKind("text", "VERSION"); });
+  expect(tabs()).toEqual(["file VERSION"]);
   expect(panels.filesOpen).toBe(true);
 });
 
-it("offers the popup's header button only for a file that said it is text, and moves that file into the split", async () => {
+it.each([["docs/guide.md", "text"], ["shots/a.png", "file"]] as const)("offers the popup's header button for a file found (%s), and moves that file into the split", async (path, kind) => {
   await mount({ filePanelAvailable: false });
-  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
-  await act(async () => { panels.reportFileKind("panel"); });
-  expect(panels.viewing).toMatchObject({ path: "docs/guide.md" });
+  await act(async () => { panels.openPaneFile({ path, paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.reportFileKind(kind, path); });
+  expect(panels.viewing).toMatchObject({ path });
   expect(panels.toggleFilePresentation).toBeUndefined();
 
   await mount();
-  expect(panels.viewing).toMatchObject({ path: "docs/guide.md" });
+  expect(panels.viewing).toMatchObject({ path });
   await act(async () => { panels.toggleFilePresentation!(); });
-  expect(tabs()).toEqual(["file docs/guide.md"]);
+  expect(tabs()).toEqual([`file ${path}`]);
   expect(panels.viewing).toBeNull();
 });
 
-it("offers no header button for a picture, which stays a popup", async () => {
-  await mount();
-  await act(async () => { panels.openPaneFile({ path: "shots/a.png", paneId: "p1", machineId: "local" }); });
-  await act(async () => { panels.reportFileKind("popup"); });
-  expect(panels.toggleFilePresentation).toBeUndefined();
-  expect(tabs()).toEqual([]);
-  expect(panels.viewing).toMatchObject({ path: "shots/a.png" });
-});
-
-it("shows a file its tab found to be no text as a popup, whatever its name says, and does not send it back", async () => {
+it("shows a folder its tab found under a file's name as a popup, and does not send it back", async () => {
   await mount();
   await act(async () => { panels.openPaneFile({ path: "notes.md", paneId: "p1", machineId: "local", presentation: "popup" }); });
   expect(tabs()).toEqual([]);
   expect(panels.viewing).toMatchObject({ path: "notes.md", presentation: "popup" });
-  await act(async () => { panels.reportFileKind("popup"); });
+  await act(async () => { panels.reportFileKind("folder", "notes.md"); });
   expect(tabs()).toEqual([]);
   expect(panels.toggleFilePresentation).toBeUndefined();
 });

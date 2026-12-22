@@ -36,6 +36,7 @@ export const FILES_KO: Record<string, string> = {
   "Documents beside {name}": "{name} 옆 문서",
   "Scripts in this page are off.": "이 페이지의 스크립트는 꺼져 있습니다.",
   "Run scripts": "스크립트 실행",
+  "Stop scripts": "스크립트 중지",
   "This page took the keyboard, so its scripts are off again.": "이 페이지가 키보드 입력을 가져가서 스크립트를 다시 껐습니다.",
   "The file could not be opened.": "파일을 열 수 없습니다.",
   "Download it or open the raw file.": "파일을 내려받거나 원본 파일로 열어 보세요.",

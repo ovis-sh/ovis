@@ -32,9 +32,9 @@ describe("the files of a pane in its document panel", () => {
   /** the PC of the pane, and every PC a request went to */
   let machine: string;
   let asked: Set<string>;
-  /** what the PC finds by name, and what its answers wait for: `POST` a folder being made, `stat` a file asked about */
+  /** what the PC finds by name, and what the answer to a folder being made waits for */
   let findable: string[];
-  let waits: { POST?: Promise<void>; stat?: Promise<void> };
+  let waits: { POST?: Promise<void> };
   /** the PC names what it made as Windows does */
   let windows: boolean;
 
@@ -85,7 +85,6 @@ describe("the files of a pane in its document panel", () => {
           repository: { root: "/w", branch: "topic", head: "a".repeat(40), detached: false, unborn: false }, scope: "workspace", base: null, head: null, comparison: null, truncated: false, total: 2, limits: {},
           files: [{ path: "README.md", old_path: null, status: "modified", additions: 1, deletions: 0, binary: false }, { path: "src/App.tsx", old_path: null, status: "untracked", additions: null, deletions: null, binary: null }],
         });
-        if (url.pathname === "/api/fs/stat") await waits.stat;
         if (url.pathname === "/api/fs/stat") return Response.json({ path, name: path.split("/").at(-1), size: 1, modified: "2026-12-01T00:00:00Z", mime: "", kind: path.endsWith(".png") ? "image" : "text" });
         return Response.json({ error: { code: "not_found", message: "no such thing" } }, { status: 404 });
       },
@@ -116,7 +115,7 @@ describe("the files of a pane in its document panel", () => {
     const panel = docPanels.of(machine, pane), list = panelLists.of(machine, pane);
     return createElement("section", { className: "doc-panel" }, createElement(DocPanel, {
       pane, panel, list, shown: true, editable: false, watching, reachable: true, machineName: "pc", onPopup: () => {},
-      onOpenFile: (path: string, text?: boolean) => { opened.push([path, text]); if (!path.endsWith(".png")) docPanels.open(machine, pane, { kind: "file", path }); },
+      onOpenFile: (path: string, listed?: boolean) => { opened.push([path, listed]); docPanels.open(machine, pane, { kind: "file", path }); },
     }));
   }
   const draw = () => page.render(createElement(SettingsProvider, null, createElement(MachineContext.Provider, { value: machine }, createElement(Probe))));
@@ -151,21 +150,22 @@ describe("the files of a pane in its document panel", () => {
     expect(drawn()).toEqual(["docs", "src", "LICENSE", "README.md", "logo.png"]);
   });
 
-  it("gives each file pressed a tab, marks the one in front, and asks what a name without a word for it is", async () => {
+  it("gives each file pressed a tab, marks the one in front, and says the PC listed it as a file", async () => {
     await show();
     await press("README.md");
     await press("LICENSE");
     await flush(() => opened.length === 2);
-    expect(opened).toEqual([["/w/README.md", false], ["/w/LICENSE", true]]);
+    expect(opened).toEqual([["/w/README.md", true], ["/w/LICENSE", true]]);
     expect(docPanels.of("local", P1)!.tabs.map((tab) => tab.doc.kind === "file" && tab.doc.path)).toEqual(["/w/README.md", "/w/LICENSE"]);
-    await press("logo.png");
-    await flush(() => opened.length === 3);
-    expect(opened[2]).toEqual(["/w/logo.png", false]);
     // the page of the test has no width, so the list lay over the document and went with the press that opened one
     expect(panelLists.of("local", P1)).toBeNull();
     await act(async () => { panelLists.show("local", P1, "files"); });
     expect(page.container.querySelector('[aria-selected="true"].file-tree-row')?.textContent).toBe("LICENSE");
     expect(row("README.md").classList.contains("is-held")).toBe(true);
+    await press("logo.png");
+    await flush(() => opened.length === 3);
+    expect(opened[2]).toEqual(["/w/logo.png", true]);
+    expect(docPanels.of("local", P1)!.tabs).toHaveLength(3);
   });
 
   it("marks the files git calls changed and new", async () => {
@@ -199,7 +199,7 @@ describe("the files of a pane in its document panel", () => {
     expect(find().value).toBe("readme");
     await key(find(), "Enter");
     await flush(() => opened.length === 1);
-    expect(opened).toEqual([["/w/README.md", false]]);
+    expect(opened).toEqual([["/w/README.md", true]]);
   });
 
   it("shows only the documents, as a tree, and filters those", async () => {
@@ -228,7 +228,7 @@ describe("the files of a pane in its document panel", () => {
     await key(tree(), "ArrowDown");
     await key(tree(), "Enter");
     await flush(() => opened.length === 1);
-    expect(opened).toEqual([["/w/src/App.tsx", false]]);
+    expect(opened).toEqual([["/w/src/App.tsx", true]]);
   });
 
   it("makes a folder in the folder the keys are on, and says why the PC refused one", async () => {
@@ -310,21 +310,6 @@ describe("the files of a pane in its document panel", () => {
     await press("src");
     await flush(() => listed.length === 2);
     expect(listed).toEqual(["/w/src +hidden", "/w/src/lib +hidden"]);
-  });
-
-  it("opens nothing for a file the PC was still asked about when the panel closed or another file was pressed", async () => {
-    await show();
-    const { promise, resolve } = Promise.withResolvers<void>();
-    waits.stat = promise;
-    await press("LICENSE");
-    await press("README.md");
-    await act(async () => { panelLists.show("local", P1, "files"); });
-    await press("LICENSE");
-    await act(async () => { button("Close documents").click(); });
-    await act(async () => { resolve(); await promise; });
-    await act(async () => { for (let turn = 0; turn < 8; turn++) await Promise.resolve(); });
-    expect(opened).toEqual([["/w/README.md", false]]);
-    expect(docPanels.of("local", P1)).toBeNull();
   });
 
   it("sends the keyboard to the file's tab after a press with the keys, also where the list stays beside it", async () => {

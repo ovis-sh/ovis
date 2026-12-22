@@ -247,7 +247,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                 renameRequest={active && pane && renameRequest?.machineId === machineId && renameRequest.paneId === pane.pane_id ? renameRequest : null}
                 closeTabRequest={active && pane && closeTabRequest?.machineId === machineId && closeTabRequest.paneId === pane.pane_id ? closeTabRequest : null}
                 docLists={docLists} renderDocPanel={docPanels ? (owner, panel, shown, list) => <DocPanel pane={owner} panel={panel} list={list} shown={shown} editable={fileEditable} watching={auth?.role === "watch"} reachable={machine?.state === "connected"} machineName={machine?.name ?? machineId}
-                  onOpenFile={(path, text = false) => openFile({ path, paneId: owner.pane_id, machineId, ...(text ? { presentation: "split" as const } : {}) })} onPopup={(path) => openFile({ path, paneId: owner.pane_id, machineId, presentation: "popup" })}
+                  onOpenFile={(path, listed = false) => openFile({ path, paneId: owner.pane_id, machineId, ...(listed ? { presentation: "split" as const } : {}) })} onPopup={(path) => openFile({ path, paneId: owner.pane_id, machineId, presentation: "popup" })}
                   renderPage={(doc, close, inView) => {
                     // the page as this window frames it; an address it cannot frame has no page to show, and its tab says so.
                     // Its connection is its own PC's, as the roster says: the header's chip speaks for the terminal in front alone

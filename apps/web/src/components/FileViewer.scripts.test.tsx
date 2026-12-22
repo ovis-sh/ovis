@@ -46,9 +46,9 @@ async function until(done: () => boolean): Promise<void> {
   await act(async () => {});
   expect(done()).toBe(true);
 }
-async function view(transport: Transport, path: string): Promise<void> {
+async function view(transport: Transport, path: string, place: { page?: boolean; docked?: boolean; pane?: boolean } = { page: true }): Promise<void> {
   setTransport(transport);
-  await page.render(createElement(SettingsProvider, { children: createElement(FileViewer, { path, paneId: null, onClose() {}, page: true }) }));
+  await page.render(createElement(SettingsProvider, { children: createElement(FileViewer, { path, paneId: null, onClose() {}, ...place }) }));
   await until(() => frames().length === 1);
 }
 
@@ -105,4 +105,63 @@ test("over a relay the render host is told whether the page's scripts were asked
   expect(frames()[0]).not.toBe(still);
   expect(await sent(frames()[0]!)).toEqual([{ type: "ovis-render", html: HTML, scripts: true }]);
   expect(button("Run scripts")).toHaveLength(0);
+});
+
+const PANE = { pane: true };
+const running = () => frames()[0]?.getAttribute("data-page-scripts");
+const stop = () => page.container.querySelector<HTMLButtonElement>('button[aria-label="Stop scripts"]');
+
+test("a tab of a pane's panel remembers the file whose scripts were asked for, until Stop scripts", async () => {
+  await view(pc("native"), "/w/report.html", PANE);
+  expect([running(), stop()]).toEqual(["off", null]);
+  await press("Run scripts");
+  await until(() => running() === "on");
+
+  await page.render(null);
+  await view(pc("native"), "/w/report.html", PANE);
+  expect([running(), button("Run scripts").length]).toEqual(["on", 0]);
+  // Then nobody pressed anything in this viewer: the page gets no press, and no focus, before the person gives it one
+  expect(page.container.querySelector("[data-page-shield]")).not.toBeNull();
+  await page.render(null);
+  await view(pc("native"), "/w/other.html", PANE);
+  expect(running()).toBe("off");
+
+  await page.render(null);
+  await view(pc("native"), "/w/report.html", PANE);
+  await act(async () => stop()!.click());
+  await until(() => running() === "off");
+  expect([button("Run scripts").length, stop()]).toEqual([1, null]);
+  await page.render(null);
+  await view(pc("native"), "/w/report.html", PANE);
+  expect(running()).toBe("off");
+});
+
+test.each([["the reader", { page: true }], ["the panel beside the pane column", { docked: true }]] as const)("%s neither reads what a tab of a pane remembers nor adds to it", async (_what, place) => {
+  await view(pc("native"), "/w/report.html", PANE);
+  await press("Run scripts");
+  await page.render(null);
+  await view(pc("native"), "/w/report.html", place);
+  expect([running(), stop()]).toEqual(["off", null]);
+  await page.render(null);
+  await view(pc("native"), "/w/other.html", place);
+  await press("Run scripts");
+  await page.render(null);
+  await view(pc("native"), "/w/other.html", PANE);
+  expect(running()).toBe("off");
+});
+
+test("a page that takes the keyboard by itself loses its scripts, and is no longer remembered", async () => {
+  await view(pc("native"), "/w/report.html", PANE);
+  await press("Run scripts");
+  await page.render(null);
+  await view(pc("native"), "/w/report.html", PANE);
+  await act(async () => {
+    frames()[0]!.focus();
+    page.window.dispatchEvent(new page.window.Event("blur"));
+  });
+  expect(running()).toBe("off");
+  expect(shown()).toContain("This page took the keyboard, so its scripts are off again.");
+  await page.render(null);
+  await view(pc("native"), "/w/report.html", PANE);
+  expect(running()).toBe("off");
 });

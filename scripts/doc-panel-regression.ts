@@ -3,9 +3,10 @@
  * beside the pane (apps/web/src/lib/docPanels.ts). Every file opened from the pane or from Files, and every change,
  * takes a tab of its own; the list the folder button opens there is scripts/doc-panel-files-regression.ts's. The panel comes back after a reload and stays through a
  * dropped connection, closing it leaves the pane's terminal and its agent running, a file that is gone or refused
- * says so, a note being written on a change outlives its pane, and a record this release does not read is neither drawn nor written over. A picture, and a folder named
- * like a text file, stay popups whichever way they are asked for, and a panel too narrow for its tabs and its file's
- * actions still reaches each of them.
+ * says so, a note being written on a change outlives its pane, and a record this release does not read is neither drawn
+ * nor written over. A picture takes a tab as text does
+ * (the other kinds are scripts/doc-panel-media-regression.ts's), a folder named like a text file stays a popup, and a
+ * panel too narrow for its tabs and its file's actions still reaches each of them.
  * Run under `bun run check run --build bun scripts/doc-panel-regression.ts`.
  */
 import { Database } from "bun:sqlite";
@@ -157,11 +158,12 @@ await withLiveBrowser({
     console.log("PASS a file opened from Files and a change each take a tab of their own in the same panel");
 
     await chatLink(page, "picture").click();
-    await popup(page).locator("img").waitFor();
-    assert.deepEqual(await tabs(page), ["guide.md", "other.md", "notes.txt", "app.ts"], "a picture is not put in the split");
-    await popup(page).getByRole("button", { name: "Close file", exact: true }).click();
-    await popup(page).waitFor({ state: "detached" });
-    console.log("PASS a picture still opens as a popup");
+    await panel(page).locator("img.file-viewer-media").waitFor();
+    assert.deepEqual(await tabs(page), ["guide.md", "other.md", "notes.txt", "app.ts", "shot.png"], "a picture takes a tab of its own");
+    assert.equal(await popup(page).count(), 0, "and no popup");
+    await panel(page).getByRole("button", { name: "Close shot.png", exact: true }).click();
+    await panel(page).getByRole("tab", { name: "app.ts", exact: true, selected: true }).waitFor();
+    console.log("PASS a picture joins as a tab");
 
     const kept = await stored(page, key);
     assert.ok(kept !== null, "the panel is kept under its pane's ID");
@@ -298,16 +300,14 @@ await withLiveBrowser({
     await reloaded(page);
     await chatLink(page, "guide").click();
     await panel(page).getByRole("button", { name: "diagram", exact: true }).click();
-    await popup(page).locator("img").waitFor();
-    assert.deepEqual(await tabs(page), ["guide.md"], "a picture linked from a document in the panel is not put in the split");
-    await popup(page).getByRole("button", { name: "Close file", exact: true }).click();
-    await popup(page).waitFor({ state: "detached" });
+    await panel(page).locator("img.file-viewer-media").waitFor();
+    assert.deepEqual(await tabs(page), ["guide.md", "shot.png"], "a picture linked from a document in the panel joins it as a tab");
     await chatLink(page, "archive").click();
     await popup(page).getByRole("button", { name: "inside.txt", exact: false }).waitFor();
-    assert.deepEqual(await tabs(page), ["guide.md"], "a folder named like a text file is shown as a popup, and its tab is gone");
+    assert.deepEqual(await tabs(page), ["guide.md", "shot.png"], "a folder named like a text file is shown as a popup, and its tab is gone");
     await popup(page).getByRole("button", { name: "Close file", exact: true }).click();
     await popup(page).waitFor({ state: "detached" });
-    console.log("PASS a picture linked from a document in the panel, and a folder named like a text file, open as popups");
+    console.log("PASS a picture linked from a document in the panel joins it as a tab, and a folder named like a text file opens as a popup");
 
     const crowd = [...Array.from({ length: 7 }, (_, at) => ({ id: `t${at + 1}`, kind: "file", path: join(work, "docs", `a-rather-long-name-${at + 1}.md`) })), { id: "t8", kind: "file", path: join(work, "docs", "guide.md") }];
     await page.evaluate(({ name, value }) => localStorage.setItem(name, value), { name: key, value: JSON.stringify({ v: 1, ratio: 0.8, active: "t8", tabs: crowd }) });

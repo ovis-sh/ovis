@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Braces, Check, Code, Copy, Download, Ellipsis, ExternalLink as ExternalLinkIcon, FileLock, FileX, Link2, Maximize2, PanelRight, Pencil, TableOfContents, TriangleAlert, X } from "lucide-react";
+import { Braces, Check, CircleStop, Code, Copy, Download, Ellipsis, ExternalLink as ExternalLinkIcon, FileLock, FileX, Link2, Maximize2, PanelRight, Pencil, TableOfContents, TriangleAlert, X } from "lucide-react";
 
 import "./FileViewer.css";
 import { segmentedClasses } from "./ui/segmented.ts";
@@ -47,7 +47,8 @@ import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { readFilePreviewText, SOURCE_PREVIEW_LINES, type FilePreviewText } from "../lib/filePreviewText.ts";
 import { readerHref } from "../lib/fileReader.ts";
-import type { FilePresentation } from "../lib/filePresentation.ts";
+import type { ViewedKind } from "../lib/filePresentation.ts";
+import { keepScripts, scriptsKept } from "../lib/pageScripts.ts";
 import { apiFetch } from "../lib/host.ts";
 import { getTransport, usesRelay } from "../lib/transport.ts";
 import { useResourceUrl, useResourceUrlState } from "../lib/useResourceUrl.ts";
@@ -105,7 +106,8 @@ export interface FileViewerProps {
   onFailure?: (failure: FileFailure) => void;
   /** a new value reads the file again */
   revision?: number;
-  onKind?: (presentation: FilePresentation) => void;
+  /** what was found, and the path it was asked for by: the one chosen where several files have the name */
+  onKind?: (kind: ViewedKind, path: string) => void;
   onTogglePresentation?: (() => void) | undefined;
   /** this browser drives the PC (not a watching device, a Portal visitor or an open LAN window): with Settings → Edit text files on, a text file can be edited */
   editable?: boolean;
@@ -215,9 +217,11 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const [candidates, setCandidates] = useState<string[] | null>(null);
   const [source, setSource] = useState(false);
   // A page is drawn without its scripts until the person asks for them: for the file named here, and for as long
-  // as this viewer stays open (another file, a close or a reload starts without them again). `stopped`: the file
-  // whose scripts were taken away again because its frame took the keyboard (lib/usePageFocusGuard.ts).
+  // as this viewer stays open (another file, a close or a reload starts without them again). A tab of a pane's panel
+  // remembers the file instead (lib/pageScripts.ts). `stopped`: the file whose scripts were taken away again because
+  // its frame took the keyboard (lib/usePageFocusGuard.ts). `askedHere`: they were asked for in this viewer.
   const [scriptsFor, setScriptsFor] = useState<string | null>(null);
+  const [askedHere, setAskedHere] = useState<string | null>(null);
   const [stopped, setStopped] = useState<string | null>(null);
   const pageFrame = useRef<HTMLIFrameElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -284,6 +288,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       if (cancelled) return;
       if ("candidates" in next) { setCandidates(next.candidates); return; }
       setInfo(next);
+      if (pane && next.mime === "text/html" && scriptsKept(machineId, next.path)) setScriptsFor(next.path);
       if (next.kind !== "text") return;
       const budget = readBudget(languageForPath(next.path), next.size);
       const started = Date.now();
@@ -328,12 +333,12 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       setError(fileFailure(reason));
     });
     return () => { cancelled = true; clearTimeout(deadline); abort.abort(); };
-  }, [reads, paneId, fetchFileInfo, fileUrl, fetchDirectories, remote, saves, saveRoute, revision]);
+  }, [reads, paneId, fetchFileInfo, fileUrl, fetchDirectories, remote, machineId, pane, saves, saveRoute, revision]);
 
   useEffect(() => {
     if ((info === null && directory === null) || reportedKind.current === path) return;
     reportedKind.current = path;
-    onKind?.(info?.kind === "text" ? "panel" : "popup");
+    onKind?.(info === null ? "folder" : info.kind === "text" ? "text" : "file", path);
   }, [info, directory, path, onKind]);
 
   const locatedPath = info?.path ?? null;
@@ -349,6 +354,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     if (page || beside || mediaKind === null) return;
     if (document.activeElement === bodyRef.current) mediaRef.current?.focus({ preventScroll: true });
   }, [mediaKind, page, beside]);
+
+  // a tab behind another, or behind another tab of the pane, plays nothing on: there would be a sound and no player to stop it
+  useEffect(() => { if (pane && !keyboardActive) mediaRef.current?.pause(); }, [pane, keyboardActive]);
 
   useLayoutEffect(() => {
     if (!page || surface.current?.contains(document.activeElement)) return;
@@ -401,10 +409,15 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const pageUrl = `${url}&render=1`;
   const pageScripts = htmlPage && !source && scriptsFor === info.path;
   // beside the pane the app stays in reach, so a page with scripts must not take its keys; the popup holds the focus itself
-  const guard = usePageFocusGuard(pageFrame, beside && pageScripts, () => {
-    // at once, not at the next render: only taking the frame away gives the keys back
-    flushSync(() => { setScriptsFor(null); setStopped(info?.path ?? null); });
-  });
+  const runScripts = (run: boolean, took = false): void => {
+    if (info === null) return;
+    setScriptsFor(run ? info.path : null);
+    setAskedHere(run ? info.path : null);
+    setStopped(took ? info.path : null);
+    if (pane) keepScripts(machineId, info.path, run);
+  };
+  // at once, not at the next render: only taking the frame away gives the keys back
+  const guard = usePageFocusGuard(pageFrame, beside && pageScripts, () => flushSync(() => runScripts(false, true)), askedHere === info?.path);
   const relay = usesRelay(url);
   const resource = useResourceUrlState(info !== null && info.kind !== "text" && info.kind !== "image" ? url : null);
   const urlSrc = relay ? resource.url : url;
@@ -621,7 +634,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
               ? "file-viewer-scripts flex items-center justify-between gap-[var(--space-3)] flex-none self-stretch m-0 py-[var(--space-2)] px-[var(--space-3)] border-b border-border-hairline bg-notice-tint text-notice text-sm"
               : "file-viewer-scripts flex items-center justify-between gap-[var(--space-3)] flex-none self-stretch mb-[var(--space-2)] py-[var(--space-2)] px-[var(--space-3)] rounded-md border border-border-hairline bg-notice-tint text-notice text-sm"}>
             <span role="status">{pageScripts ? null : stopped === info.path ? t("This page took the keyboard, so its scripts are off again.") : t("Scripts in this page are off.")}</span>
-            {!pageScripts && <button type="button" className="btn btn-ghost flex-none" onClick={() => { setStopped(null); setScriptsFor(info.path); }}>{t("Run scripts")}</button>}
+            {!pageScripts && <button type="button" className="btn btn-ghost flex-none" onClick={() => runScripts(true)}>{t("Run scripts")}</button>}
           </div>
           {/* The frame is a new one when the scripts come or go: a frame's sandbox is read as it loads. Without
               `allow-scripts` the page's HTML and CSS still draw, and nothing in it runs. */}
@@ -784,6 +797,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       <button type="button" aria-pressed={mode === "code"} onClick={() => setChosen({ path, mode: "code" })}>{t("Source")}</button>
     </div>}
     {outlineButton}
+    {pane && pageScripts && <button type="button" className={actionClass} aria-label={t("Stop scripts")} title={t("Stop scripts")} onClick={() => runScripts(false)}><CircleStop aria-hidden="true" /></button>}
     {htmlPage && modes}
     {pane && <div className="file-viewer-actions flex items-center flex-none gap-[var(--space-1)]">{fileActions}</div>}
   </div>;

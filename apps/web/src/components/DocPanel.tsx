@@ -21,7 +21,6 @@ import { noteBlock, noteBlockWord } from "../lib/diffLineNotes.ts";
 import { docPanels, type DiffDocument, type DocPanel as Panel, type DocTab, type FileDocument, type WebDocument } from "../lib/docPanels.ts";
 import { fileFailure } from "../lib/fileFailure.ts";
 import { fileLineTarget, pathParts } from "../lib/filePaths.ts";
-import { filePresentation } from "../lib/filePresentation.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { focusPaneInput } from "../lib/paneCanvas.ts";
@@ -57,10 +56,10 @@ export interface DocPanelProps {
   machineName: string;
   /**
    * a file asked for from inside the panel (its list, a link in a document, a diff's Open file): it goes where Open
-   * files sends one opened from the pane. `text`: the PC said it is text, whatever its name says
+   * files sends one opened from the pane. `listed`: the PC listed it as a file, whatever its name says
    */
-  onOpenFile: (path: string, text?: boolean) => void;
-  /** a tab's file is no text after all (a picture, a PDF, a folder named like one): it is shown in a popup, where such files go */
+  onOpenFile: (path: string, listed?: boolean) => void;
+  /** a tab found a folder named like a file: it is shown in a popup, where folders go */
   onPopup: (path: string) => void;
   /**
    * What stands in a tab that shows a page of the pane's PC: the browser panel of the pane's tab
@@ -127,7 +126,7 @@ function FileTab({ pane, tab, doc, shown, editable, reachable, revision, onReloa
   return <FileViewer pane path={doc.path} paneId={pane.pane_id} onClose={onClose} onOpen={onOpenFile} keyboardActive={shown} editable={editable} revision={revision}
     onLocated={(found) => { answer.current = "read"; docPanels.located(machineId, pane, tab.id, found); }}
     onFailure={(failure) => { answer.current = failure; }}
-    onKind={(kind) => { if (kind === "popup") { onClose(); onPopup(doc.path); } }} />;
+    onKind={(kind) => { if (kind === "folder") { onClose(); onPopup(doc.path); } }} />;
 }
 
 interface DiffTabProps { pane: HerdrPane; doc: DiffDocument; shown: boolean; watching: boolean; reachable: boolean; machineName: string; revision: number; onClose: () => void; onOpenFile: (path: string) => void }
@@ -157,7 +156,6 @@ const frontTab = (frame: Element | null | undefined): HTMLElement | null => fram
 export function DocPanel({ pane, panel, list: openList = null, shown, editable, watching, reachable, machineName, onOpenFile, onPopup, renderPage }: DocPanelProps) {
   const t = useT();
   const machineId = useMachineId();
-  const { fetchFileInfo } = useMachineApi();
   const tabs = panel?.tabs ?? NO_TABS;
   const front = panel?.active ?? "";
   const head = useRef<HTMLDivElement>(null);
@@ -217,17 +215,10 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
     const frame = head.current?.closest(".doc-panel");
     if (press.keyed && frame?.contains(document.activeElement)) frontTab(frame)?.focus({ preventScroll: true });
   }, [tabs]);
-  // the press the PC is asked about: one more press, or the list or the panel closed, and its answer opens nothing
-  const asking = useRef(0);
-  useEffect(() => () => { asking.current += 1; }, [openList]);
-  const openListed = async (path: string, keyed: boolean): Promise<void> => {
-    // a name that does not say the file is text says nothing: the PC is asked before anything opens
-    const turn = ++asking.current;
-    const text = filePresentation(path) === "popup" && await fetchFileInfo(path, pane.pane_id).then((info) => "kind" in info && info.kind === "text", () => false);
-    if (turn !== asking.current) return;
+  const openListed = (path: string, keyed: boolean): void => {
     const before = docPanels.snapshot();
     pressed.current = { keyed };
-    onOpenFile(path, text);
+    onOpenFile(path, true);
     if (docPanels.snapshot() === before) pressed.current = null;
   };
   const held = useMemo(() => new Set(tabs.flatMap(({ doc }) => doc.kind !== "file" ? [] : [doc.path, ...(doc.from === undefined ? [] : [doc.from])].map((path) => fileLineTarget(path).path))), [tabs]);
@@ -260,7 +251,7 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
       </div>
       <div ref={setBody} className="doc-panel-body">
         {listed && <div className={cn("doc-panel-list-column", tabs.length === 0 ? "is-alone" : !beside && "is-over")} hidden={openList === null}>
-          <PanelFiles pane={pane} shown={shown && openList === "files"} reachable={reachable} watching={watching} current={current} held={held} onOpenFile={(path, keyed) => void openListed(path, keyed)} onClose={() => closeList()} />
+          <PanelFiles pane={pane} shown={shown && openList === "files"} reachable={reachable} watching={watching} current={current} held={held} onOpenFile={openListed} onClose={() => closeList()} />
         </div>}
         <div className="doc-panel-content" hidden={tabs.length === 0}>
       {tabs.map((tab) => (

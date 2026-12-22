@@ -36,6 +36,7 @@ export const FILES_ZH: Record<string, string> = {
   "Documents beside {name}": "{name} 旁的文档",
   "Scripts in this page are off.": "此页面的脚本已关闭。",
   "Run scripts": "运行脚本",
+  "Stop scripts": "停止脚本",
   "This page took the keyboard, so its scripts are off again.": "此页面抢占了键盘输入，脚本已再次关闭。",
   "The file could not be opened.": "无法打开该文件。",
   "Download it or open the raw file.": "请尝试下载或打开原始文件。",

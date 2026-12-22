@@ -60,7 +60,7 @@ describe("a pane's document panel", () => {
         const name = path.split("/").at(-1) ?? "";
         if (url.pathname === "/api/fs/stat") {
           stats.push(path);
-          if (gone.has(name)) return Response.json({ error: { code: "not_found", message: "no readable file at that path" } }, { status: 404 });
+          if (gone.has(name) || name.startsWith("folder")) return Response.json({ error: { code: "not_found", message: "no readable file at that path" } }, { status: 404 });
           if (refused.has(name)) return Response.json({ error: { code: "open_refused", message: "Target could not be opened safely." } }, { status: 403 });
           const picture = name.startsWith("picture");
           return Response.json({ path: `/w/${path.replace(/^\/w\//, "")}`, name, size: 20, modified: "2026-12-01T00:00:00Z", mime: picture ? "image/png" : "text/markdown; charset=utf-8", kind: picture ? "image" : "text" });
@@ -74,6 +74,7 @@ describe("a pane's document panel", () => {
             patch: null, unavailable: "binary", truncated: false, limits: { max_patch_bytes: 1_048_576, context_lines: 3 },
           });
         }
+        if (url.pathname === "/api/workspace/directories" && name.startsWith("folder")) return Response.json({ path, parent: null, home: "/home/a", directories: [], files: [], truncated: false });
         if (url.pathname === "/api/fs/text") return Response.json({ path, text: `# ${name}\n`, revision: "1", line_endings: "lf", size: 20, modified: "2026-12-01T00:00:00Z" });
         if (url.pathname === "/api/fs/file") return new Response(`# ${name}\n\nBody of ${name}. See [the next page](./next.md).\n`, { headers: { "content-type": "text/markdown" } });
         return Response.json({ error: { code: "not_found", message: "no such thing" } }, { status: 404 });
@@ -244,22 +245,22 @@ describe("a pane's document panel", () => {
     await flush(() => state() === "forbidden");
   });
 
-  it("hands a file that is no text after all to a popup, and closes its tab", async () => {
+  it("keeps a picture in a tab of its own, drawn as a picture", async () => {
     await open("docs/a.md");
-    await open("docs/picture.md");
+    await open("docs/picture.png");
     await draw();
-    await flush(() => popups.length > 0);
-    expect(popups).toEqual(["docs/picture.md"]);
-    expect(tabs()).toEqual(["a.md"]);
+    await flush(() => page.container.querySelector("img.file-viewer-media") !== null);
+    expect(tabs()).toEqual(["a.md", "picture.png"]);
+    expect(popups).toEqual([]);
   });
 
-  it("hands a file that is no text to a popup and leaves the tab of the text file before it", async () => {
+  it("hands a folder named like a file to a popup and leaves the tab of the file before it", async () => {
     await act(async () => { docPanels.open("local", P1, { kind: "file", path: "docs/a.md" }); });
     await draw();
     await flush(() => shownBody().includes("Body of a.md."));
-    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "docs/picture.md" }); });
+    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/folder.md" }); });
     await flush(() => popups.length > 0);
-    expect(popups).toEqual(["docs/picture.md"]);
+    expect(popups).toEqual(["/w/docs/folder.md"]);
     expect(tabs()).toEqual(["a.md"]);
   });
 
