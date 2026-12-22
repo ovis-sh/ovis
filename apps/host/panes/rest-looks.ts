@@ -1,0 +1,94 @@
+/**
+ * The rests of an agent the runtime calls at rest while it asks its person something (`asksAtRest`, Pi on herdr). What such
+ * a rest means is on the screen: so each one is told only once a read of the screen begun after it said something, a card or
+ * none (card-waits.ts), or LOOK_MS later where none did. A rest looked at is not read again: one read for each, no matter
+ * how long the pane rests. One nobody told is looked at too, as a pane at rest when the server started, or one herdr moved.
+ *
+ * The rest told over a card can come after the card was answered: herdr takes half a second to tell it. So one told soon
+ * after an answer (`answered`) waits RESUME_MS from it, as a wait does (card-waits.ts), for the agent to be told at work, and
+ * only a look begun after that counts: the next question may have opened since an earlier one, with no work told between.
+ */
+import { RESUME_MS } from "./card-waits.ts";
+
+/** how long a rest waits for its look: past the next sweep of every pane, for a read that failed */
+export const LOOK_MS = 5_000;
+
+/** `looked`: when the last read that said something of it began */
+interface Rest { looked?: number; tell?: (() => void) | undefined; cancel?: () => void }
+
+export class RestLooks {
+  private readonly rests = new Map<string, Rest>();
+  /** when a card of the pane was last answered, until its agent is told at work */
+  private readonly answers = new Map<string, number>();
+
+  constructor(private readonly schedule: (ms: number, run: () => void) => () => void, private readonly now: () => number = () => performance.now()) {}
+
+  /** A card of the pane is being answered, or was just now. */
+  answered(paneId: string): void {
+    this.answers.set(paneId, this.now());
+  }
+
+  /** The runtime called the pane at rest: `tell` is run once, after its look. */
+  told(paneId: string, tell: () => void): void {
+    this.rests.get(paneId)?.cancel?.();
+    const rest: Rest = { tell };
+    rest.cancel = this.schedule(LOOK_MS, () => { this.tell(rest); });
+    this.rests.set(paneId, rest);
+  }
+
+  /** Whether the pane, at rest now, has still to be looked at. */
+  owes(paneId: string): boolean {
+    return this.rests.get(paneId)?.looked === undefined;
+  }
+
+  /** A read of the resting pane begins. What is returned takes whether it said anything, and counts for this rest only. */
+  begin(paneId: string): (said: boolean) => void {
+    const rest: Rest = this.rests.get(paneId) ?? {};
+    const began = this.now();
+    this.rests.set(paneId, rest);
+    return (said) => { if (said) rest.looked = began; };
+  }
+
+  /** Whether a rest told of the pane waits for its look. */
+  waits(paneId: string): boolean {
+    return this.rests.get(paneId)?.tell !== undefined;
+  }
+
+  /** Tells the pane's rest now, looked at or not. */
+  tellNow(paneId: string): void {
+    const rest = this.rests.get(paneId);
+    if (rest) this.tell(rest);
+  }
+
+  /** What the reads found is known everywhere: tells the rests they looked at. One looked at too soon after an answer is owed another look, once that time is over. */
+  settle(): void {
+    for (const [paneId, rest] of [...this.rests]) {
+      if (rest.looked === undefined || !rest.tell) continue;
+      const resumes = (this.answers.get(paneId) ?? -Infinity) + RESUME_MS;
+      if (rest.looked >= resumes) { this.tell(rest); continue; }
+      const again = (): void => { if (rest.tell) this.told(paneId, rest.tell); };
+      const left = resumes - this.now();
+      if (left <= 0) { again(); continue; }
+      rest.cancel?.();
+      rest.cancel = this.schedule(left, again);
+    }
+  }
+
+  private tell(rest: Rest): void {
+    const { tell } = rest;
+    rest.cancel?.();
+    rest.tell = undefined;
+    tell?.();
+  }
+
+  /** The pane is at rest no longer, or gone: what was not told of that rest is told to nobody. */
+  forget(paneId: string): void {
+    this.rests.get(paneId)?.cancel?.();
+    this.rests.delete(paneId);
+    this.answers.delete(paneId);
+  }
+
+  clear(): void {
+    for (const paneId of [...this.rests.keys(), ...this.answers.keys()]) this.forget(paneId);
+  }
+}

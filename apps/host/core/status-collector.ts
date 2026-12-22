@@ -70,7 +70,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
   const restoreCards = (panes: readonly HerdrPane[]): void => {
     for (const { pane: paneId, card, terminal } of push.cardsLeft()) {
       const pane = panes.find((listed) => terminal === undefined ? listed.pane_id === paneId : listed.terminal_id === terminal);
-      if (pane && readsPromptCards(capabilities(), pane) && !hub.ownStatus.tracks(pane.pane_id)) hub.cards.restore(pane.pane_id, card, pane.agent_status);
+      if (pane && readsPromptCards(capabilities(), pane, true) && !hub.ownStatus.tracks(pane.pane_id)) hub.cards.restore(pane.pane_id, card, pane.agent_status);
     }
   };
   return [{

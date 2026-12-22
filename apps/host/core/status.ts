@@ -13,6 +13,7 @@ import { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { resolveAgentTasks } from "../panes/agent-task-session.ts";
 import { BackgroundWait } from "../panes/background-wait.ts";
 import { CardWaits, type Roster } from "../panes/card-waits.ts";
+import { RestLooks } from "../panes/rest-looks.ts";
 import { DESKTOP_ACTIVITY_FILE, desktopActivityCounts, trackDesktopActivity } from "../services/desktop-activity.ts";
 import { codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
@@ -24,7 +25,7 @@ import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge.ts";
 import { coreConnection, coreIdentity, hcMachine } from "../herdr-core/runtime.ts";
-import { capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
+import { asksAtRest, capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
@@ -249,11 +250,21 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   /** Panes whose agent asks on screen what it did not report (apps/host/panes/card-waits.ts); read with state of their own, as a prompt watch is */
   let cardOpenCode: OpenCodePromptState = lifetime.store(() => new OpenCodePromptState(), next => { cardOpenCode = next; });
   let cardOmp: OmpLookups = lifetime.store(() => new Map(), next => { cardOmp = next; });
+  const rests = lifetime.register(new RestLooks((ms, run) => {
+    const timer = setTimeout(run, ms);
+    timer.unref?.();
+    return () => { clearTimeout(timer); };
+  }), looks => { looks.clear(); });
   let cards: CardWaits = lifetime.store(current => new CardWaits(
-    (pane, panes) => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp }),
-    (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
+    async (pane, panes) => {
+      const looked = asksAtRest(capabilities(), pane.agent) && isAgentAtRest(pane.agent_status) ? rests.begin(pane.pane_id) : undefined;
+      const found = await waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp });
+      looked?.(found !== undefined);
+      return found;
+    },
+    (paneId, waiting, next) => { if (current()) cardChanged(paneId, waiting, next); },
   ), next => { cards = next; });
-  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane);
+  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, rests.owes(pane.pane_id));
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
     push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
@@ -281,6 +292,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (change === "session" && pane) {
       codexTells.get(id)?.();
       codexTells.delete(id);
+      rests.tellNow(id);
       // A question found on the screen may be the new conversation's own. Alerted for already, it is not news to push
       // until a read of the screen says otherwise (apps/host/panes/card-waits.ts).
       carried = cardsReadOn(pane) && push.toldQuestion(id) && cards.carry(id, pane.agent_status);
@@ -288,6 +300,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     } else if (change === "terminal" || (change === "agent" && cards.asks(id))) push.closed(id);
     else if (change === "absent") uncarry(id);
     if (!carried) cards.forget(id);
+    rests.forget(id);
     turns.forget(id);
     plans.forget(id, change === "absent" ? "retired" : "handoff");
     agy.forget(id);
@@ -796,10 +809,14 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
    * alerts, not a first sighting. Another card in a waited one's place comes as that wait's end and a new beginning: push
    * hears the agent's own status between the two, so the new card alerts as any other.
    */
-  function cardChanged(paneId: string, waiting: boolean): void {
-    if (!waiting) drainPending(paneId);
+  function cardChanged(paneId: string, waiting: boolean, next?: true): void {
     const status = completions.current(paneId) ?? roster.pane(paneId)?.agent_status ?? "unknown";
+    // its agent went from one question to the next at work, whatever rest it was called at over the first
+    if (next && isAgentAtRest(status)) { alert(paneId, "working"); return; }
+    if (!waiting) drainPending(paneId);
     if (status === "blocked") return;
+    // called at rest since, maybe over its next question: that rest is told after a look of its own
+    if (!waiting && isAgentAtRest(status) && rests.waits(paneId)) { alert(paneId, "working"); return; }
     const told = alertStatus(status, waitingOn(paneId));
     if (waiting) push.assume(paneId, told);
     broadcastAll(paneStatus(paneId, status));
@@ -842,9 +859,12 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     pane: (paneId) => { const pane = cardsStopped ? undefined : roster.pane(paneId); return pane && cardPane(pane); },
     lifetime: (paneId) => roster.lifetime(paneId),
   };
+  /** OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before its tracker found the pane ends there */
+  const ownTracker = (paneId: string): boolean => omo.runs(paneId) || ownStatus.tracks(paneId);
   /**
    * Read: a pane whose agent works or has reported nothing (Codex's question, Claude Code's folder trust), and one that
-   * waits; never an agent at rest or one that reports blocked itself. The panes are the newest snapshot's, with each
+   * waits; never one that reports blocked itself, and one at rest only once where that may be a question (Pi's, rest-looks.ts).
+   * The panes are the newest snapshot's, with each
    * agent and status as its own reports made them since, so no snapshot is taken for a read.
    */
   function cardTick(only?: ReadonlySet<string>, followUp = false): Promise<void> {
@@ -854,14 +874,13 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       if (followUp && only !== undefined) for (const paneId of only) cardFollowUp.add(paneId);
       return cardReading;
     }
-    // OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before
-    // its tracker found the pane ends there
-    const run = cards.tick(cardRoster, cardsReadOn, (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
+    const run = cards.tick(cardRoster, cardsReadOn, ownTracker, only)
       .catch(() => undefined).then(() => {
         if (!valid()) return;
         cardReading = null;
+        rests.settle();
         if (cardFollowUp.size === 0 || cardsStopped) return;
-        const next = new Set([...cardFollowUp].filter((paneId) => cards.waiting(paneId)));
+        const next = new Set([...cardFollowUp].filter((paneId) => cards.waiting(paneId) || rests.waits(paneId)));
         cardFollowUp.clear();
         if (next.size === 0) return;
         return cardTick(next);
@@ -881,6 +900,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const wait = cards.generation(paneId);
     const beganAsking = cards.askingOf(paneId);
     const paneLifetime = cardRoster.lifetime(paneId);
+    if (asksAtRest(capabilities(), roster.agent(paneId))) rests.answered(paneId);
     return (delivered, asking) => {
       if (!delivered || !valid() || cardsStopped) return;
       const agent = cardRoster.pane(paneId)?.agent;
@@ -896,6 +916,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
     cards.reported(paneId, raw);
+    if (!isAgentAtRest(raw)) rests.forget(paneId);
     turns.get(paneId)?.report(agent, raw);
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.
@@ -918,6 +939,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const status = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
     if (askedAt === undefined) pending.status(paneId, queueStatus(paneId, status)); else pending.baseline(paneId, queueStatus(paneId, status), askedAt);
     drainPending(paneId);
+    cards.resumed(paneId);
     const tracker = omo.runs(paneId) ? null : agent === "claude" ? claudeAgents : agent === "opencode" ? opencodeAgents : holdsTaskTurn(agent) ? taskAgents : null;
     if (tracker !== null) {
       const resumed = claudeAgents.loopTold(paneId);
@@ -947,6 +969,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
           if (codexTells.get(paneId) === tellNow) codexTells.delete(paneId);
           if (current() && stands()) tell();
         });
+    } else if (!stopped && roster.known && asksAtRest(capabilities(), agent) && isAgentAtRest(status) && !ownTracker(paneId)) {
+      rests.told(paneId, () => { if (!stopped && valid() && completions.current(paneId) === status) tell(); });
+      void cardTick(new Set([paneId]), true);
     } else tell();
     if (claudeFailedNow && status === "idle") failures.announceRest(paneId);
     if (claudeEnd === "answered") claudeEnds.settled(paneId);
@@ -1073,6 +1098,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     copilotActivity.forget(id);
     cards.forget(id);
     plans.forget(id, "retired");
+    rests.forget(id);
     cardFollowUp.delete(id);
     failures.forget(id);
     codexChoices.delete(id);
@@ -1103,6 +1129,13 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       forgetTurn(from);
       if (isAgentBusy(destination)) finishes.status(to, destination);
     }
+    // read at the new address, by the next sweep that lists it
+    if (rests.waits(from)) rests.told(to, () => {
+      const status = completions.current(to);
+      if (stopped || !isAgentAtRest(status)) return;
+      broadcastAll(paneStatus(to, status));
+      alert(to, alertStatus(status, waitingOn(to)));
+    });
     retireAddress(from);
   }
 
@@ -1182,6 +1215,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     clearInterval(activityTimer);
     stopCardTimer();
     cardFollowUp.clear();
+    rests.clear();
     for (const timer of codexLookTimers) clearTimeout(timer);
     codexLookTimers.clear();
     for (const tracker of [agy, codex, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, copilotActivity, plans]) tracker.stop();

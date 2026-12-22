@@ -10,7 +10,7 @@ import * as served from "../runtime/capabilities.ts";
 import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { attachedQueue } from "./pending.fake.ts";
 import { useStatusFixtures, handlers } from "./status.fake.ts";
-import type { CardRead } from "../panes/card-waits.ts";
+import { RESUME_MS, type CardRead } from "../panes/card-waits.ts";
 import { shouldNotifyStatus } from "../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, InteractivePrompt, ServerMessage } from "../../../packages/protocol/protocol.ts";
 
@@ -221,6 +221,150 @@ describe("a herdr-core pane whose agent asks on screen what it did not report", 
     expect(shown.read).toEqual([]);
     expect(JSON.stringify(await h.snapshot())).toBe(plain);
     expect(h.alerts).toEqual(alerts);
+  });
+});
+
+describe("a Pi on classic herdr, called at rest while it asks", () => {
+  const permission = (id = "p1"): CardRead => ({ kind: "permission", id, asking: `asking:${id}`, rests: true });
+  /** a Pi told at work, whose screen shows `shows` from then on */
+  async function atWork(shows: CardRead) {
+    serving(false);
+    const h = await started(pane("pi", "working"));
+    h.alerts.length = 0;
+    return { h, shown: screen(shows) };
+  }
+
+  it("is told as asking and never as finished when herdr calls it done over its question", async () => {
+    const { h, shown } = await atWork(permission());
+    handlers.onStatus("t1", "done", "pi");
+    expect(h.last().status).toBe("working");
+    await h.status.cardTick();
+    expect(shown.read).toEqual(["t1"]);
+    expect([h.last().status, h.alerts.filter(status => status !== "blocked"), waitingAlerts(h.alerts)]).toEqual(["blocked", [], 1]);
+    expect((await h.snapshot()).panes[0]).toMatchObject({ agent_status: "blocked", agent_kind: "permission" });
+  });
+
+  it("is told as finished after one look at a screen without a question, and is not read again while it rests", async () => {
+    const { h, shown } = await atWork(null);
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    expect([h.last().status, h.alerts.at(-1)]).toEqual(["done", "done"]);
+    for (let tick = 0; tick < 10; tick++) await h.status.cardTick();
+    expect(shown.read).toEqual(["t1"]);
+  });
+
+  it("is told at work after its answer, not as finished by the rest herdr still says for a moment", async () => {
+    const { h, shown } = await atWork(permission());
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    answered(h);
+    shown.show(null);
+    await h.status.cardTick();
+    expect(h.last().status).toBe("blocked");
+    handlers.onStatus("t1", "working", "pi");
+    expect([h.last().status, h.alerts.at(-1), h.alerts.includes("done")]).toEqual(["working", "working", false]);
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    expect([h.last().status, h.alerts.at(-1)]).toEqual(["done", "done"]);
+  });
+
+  it("is not told as finished by the rest herdr says only once its question was answered", async () => {
+    const { h } = await atWork(null);
+    // the card is answered before herdr took its first rest from it, and before any read saw it
+    for (const listener of prompt.answeringListeners) listener("t1")(true, "asking:p1");
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    expect(h.last().status).toBe("working");
+    handlers.onStatus("t1", "working", "pi");
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    expect([h.last().status, h.alerts.filter(status => status === "done").length]).toEqual(["done", 1]);
+  });
+
+  it("is told as asking where its next question opened while the rest of the one before was held", async () => {
+    const { h, shown } = await atWork(null);
+    const later = setTimeout;
+    const held: (() => void)[] = [];
+    spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      if (ms === undefined || ms < RESUME_MS / 2 || ms > RESUME_MS) return later(run, ms);
+      held.push(run);
+      return later(() => {}, 0);
+    }) as typeof setTimeout));
+    for (const listener of prompt.answeringListeners) listener("t1")(true, "asking:p1");
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    expect([h.last().status, held.length]).toEqual(["working", 1]);
+    shown.show(permission("p2"));
+    const since = performance.now() + RESUME_MS;
+    spies.push(spyOn(performance, "now").mockImplementation(() => since));
+    held[0]!();
+    await h.status.cardTick();
+    expect([h.last().status, h.alerts.includes("done"), waitingAlerts(h.alerts)]).toEqual(["blocked", false, 1]);
+  });
+
+  it("alerts for each of two questions in a row, with no finish between them", async () => {
+    const { h, shown } = await atWork(permission());
+    const heard = pushHears(h);
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    answered(h);
+    shown.show(permission("p2"));
+    await h.status.cardTick();
+    expect([h.last().status, heard(), h.alerts.filter(status => status === "done")]).toEqual(["blocked", 2, []]);
+  });
+
+  it("is told as asking where its next question opened as a read from before it ended the wait on the last", async () => {
+    const { h } = await atWork(null);
+    const reads: ((found: CardRead) => void)[] = [];
+    spies.push(spyOn(prompt, "waitingCard").mockImplementation(() => new Promise((ends) => { reads.push(ends); })));
+    handlers.onStatus("t1", "done", "pi");
+    reads.shift()!(permission());
+    await h.status.cardTick();
+    answered(h);
+    handlers.onStatus("t1", "working", "pi");
+    void h.status.cardTick();
+    // herdr calls it at rest over its second question while a read that began before that is under way
+    handlers.onStatus("t1", "done", "pi");
+    reads.shift()!(null);
+    const deadline = Date.now() + 10_000;
+    while (reads.length === 0) {
+      if (Date.now() > deadline) throw new Error("the second question was never looked at");
+      await Bun.sleep(1);
+    }
+    expect(h.alerts.includes("done")).toBe(false);
+    reads.shift()!(permission("p2"));
+    await h.status.cardTick();
+    expect([h.last().status, h.alerts.includes("done"), waitingAlerts(h.alerts)]).toEqual(["blocked", false, 2]);
+  });
+
+  it("is looked at once where it rested before the server started, and asks where a question stands", async () => {
+    serving(false);
+    const h = await started(pane("pi", "done"), null);
+    const shown = screen(permission());
+    await h.status.cardTick();
+    expect(h.last().status).toBe("blocked");
+    answered(h);
+    shown.show(null);
+    handlers.onStatus("t1", "working", "pi");
+    await h.status.cardTick();
+    expect(h.last().status).toBe("working");
+  });
+
+  it("costs one read for each time it goes to rest, with thirty of them at rest", async () => {
+    serving(false);
+    const h = hub();
+    spies.push({ mockRestore: () => { h.status.collector.stop(); } });
+    const panes = Array.from({ length: 30 }, (_, at) => pane("pi", "idle", { pane_id: `p${at}` }));
+    h.herdrSays(...panes);
+    handlers.onBaseline(panes);
+    await h.snapshot();
+    const shown = screen(null);
+    for (let tick = 0; tick < 60; tick++) await h.tickCards();
+    expect(shown.read).toHaveLength(30);
+    handlers.onStatus("p3", "working", "pi");
+    handlers.onStatus("p3", "done", "pi");
+    for (let tick = 0; tick < 60; tick++) await h.tickCards();
+    expect(shown.read.slice(30)).toEqual(["p3"]);
   });
 });
 

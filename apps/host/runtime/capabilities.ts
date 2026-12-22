@@ -1,5 +1,5 @@
 import type { AgentStatus } from "../../../packages/protocol/protocol.ts";
-import { knownStatus } from "../../../packages/protocol/agent-status.ts";
+import { isAgentAtRest, knownStatus } from "../../../packages/protocol/agent-status.ts";
 import type { HerdrCoreLayout, HerdrIdentity } from "../../../packages/protocol/machines.ts";
 import { HC_UPDATE_REQUIRED, supportedHcVersion } from "../../../packages/protocol/hc-version.ts";
 import { MIN_HERDR_VERSION, supportedHerdrVersion } from "../herdr/version.ts";
@@ -63,16 +63,28 @@ export const HERDR_CORE: RuntimeCapabilities = {
 
 /** Ask the same set of screen readers on detection and on answer. No input authority is inferred. */
 export function checksPromptCards(runtime: RuntimeCapabilities, agent: string | null | undefined): boolean {
-  return !!agent && (runtime.agents === "reported" || agent === "claude" || agent === "codex");
+  return !!agent && (runtime.agents === "reported" || agent === "claude" || agent === "codex" || asksAtRest(runtime, agent));
+}
+
+/** The agents called at rest while they ask, by the runtime that does: one that detects them on their screen. */
+const RESTS_ASKING: ReadonlyMap<string, RuntimeCapabilities["agents"]> = new Map([["pi", "detected"]]);
+
+/**
+ * Whether the runtime calls this agent at rest while it asks its person something. Classic herdr knows a working Pi by
+ * the line Pi draws while it works, and a question stands in that line's place: `done`, half a second after it opened.
+ */
+export function asksAtRest(runtime: RuntimeCapabilities, agent: string | null | undefined): boolean {
+  return !!agent && RESTS_ASKING.get(agent) === runtime.agents;
 }
 
 /**
  * Whether a pane's screen is read for a card nothing else reports. Classic herdr already detects most prompts. Supplement
- * just Claude and Codex using detection text from the running program, independent of a viewer's scroll position.
+ * just Claude, Codex and Pi using detection text from the running program, independent of a viewer's scroll position.
+ * `unlooked`: nobody has looked yet what its rest is, where it may be a question (`asksAtRest`).
  */
-export function readsPromptCards(runtime: RuntimeCapabilities, pane: { readonly agent?: string | null; readonly agent_status: AgentStatus }): boolean {
+export function readsPromptCards(runtime: RuntimeCapabilities, pane: { readonly agent?: string | null; readonly agent_status: AgentStatus }, unlooked: boolean): boolean {
   const status = knownStatus(pane.agent_status);
-  return checksPromptCards(runtime, pane.agent) && (status === "working" || status === "unknown");
+  return checksPromptCards(runtime, pane.agent) && (status === "working" || status === "unknown" || (unlooked && isAgentAtRest(status) && asksAtRest(runtime, pane.agent)));
 }
 
 /** A core can be older than the operations Ovis knows. Require its actual method list. */
