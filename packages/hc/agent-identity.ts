@@ -221,6 +221,10 @@ function isHermesRelaunched([program, ...words]: readonly string[]): boolean {
     && /(?:^|\/)hermes$/u.test(unquoted(script)) && isAbsoluteOf(unquoted(script), argv[0]!);
 }
 
+/** Hermes's entry script under a Python of any version, as the check before a send and an approval's keys takes it (hermes-process.ts). */
+const isHermesScript = (argv: readonly string[], platform: CatalogPlatform): boolean =>
+  /^hermes$/u.test(fileName(pythonScript(argv) ?? "", platform, true));
+
 /** Hermes as its POSIX installer's launcher starts it, and as it goes on in that process after an update (#7040). */
 export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
   return isHermesLauncher(argv) || isHermesRelaunched(argv);
@@ -245,10 +249,8 @@ export function processAgent(argv: readonly string[], platform: ProgramPlatform)
 function agentOn(argv: readonly string[], platform: CatalogPlatform): string | null {
   if (platform !== "windows" && isCmdProcess(argv)) return "cmd";
   const first = fileName(argv[0] ?? "", platform, true);
-  const python = pythonScript(argv);
-  // under a Python of any version, as the check before a send and an approval's keys has it (hermes-process.ts)
-  if (python !== null && fileName(python, platform, true) === "hermes") return "hermes";
-  const script = first === "python" || first === "python3" ? python : INTERPRETERS.has(first) ? scriptOf(argv) : undefined;
+  if (isHermesScript(argv, platform)) return "hermes";
+  const script = first === "python" || first === "python3" ? pythonScript(argv) : INTERPRETERS.has(first) ? scriptOf(argv) : undefined;
   const program = script === undefined ? first : fileName(script ?? "", platform, false);
   if (!program) return null;
   if (program === "command-code") return "cmd";
