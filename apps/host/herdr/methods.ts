@@ -13,8 +13,6 @@ export interface HerdrMethods {
   /** `automatic`: herdr-core's alone (client.ts paneSendText); herdr ignores it. */
   "pane.send_text": { params: PaneSendTextParams & { automatic?: boolean }; result: { type?: "ok" } };
   "pane.send_keys": { params: PaneSendKeysParams & { automatic?: boolean }; result: { type?: "ok" } };
-  /** herdr-core's alone (client.ts paneQuiet): herdr has no such method. */
-  "pane.quiet": { params: { pane_id: string }; result: { type?: "ok" } };
 }
 
 export type HerdrMethod = keyof HerdrMethods;

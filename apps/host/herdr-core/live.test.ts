@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HC_METHODS } from "../../../scripts/hc-types.ts";
 import { corePids, stopTestCores } from "../../../scripts/test-hc.ts";
-import { herdrRpc, paneMoveBeside, paneMoveToNewTab, paneQuiet, paneRead, paneSendText, ping, sessionSnapshot, tabRename, workspaceClose, workspaceCreate, workspaceRename } from "../herdr/client.ts";
+import { herdrRpc, paneMoveBeside, paneMoveToNewTab, paneRead, paneSendText, ping, sessionSnapshot, tabRename, workspaceClose, workspaceCreate, workspaceRename } from "../herdr/client.ts";
 import { startCoreWire } from "./core-wire.ts";
-import { HC_QUIET_MS, PASTE_LANDS_MS } from "../core/paste-watch.ts";
 import { CoreAttachSession, PAINT_END } from "./attach-session.ts";
 import { HcConnection } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
@@ -374,42 +373,6 @@ describe.skipIf(!bin)("hc client against a real hc", () => {
       await hc.call("terminal.send", { terminal: record.address, text: "after-answer" }, WAIT_MS, AbortSignal.timeout(WAIT_MS));
       await hc.call("terminal.kill", { terminal: record.address });
     } finally {
-      await adapter.stop();
-    }
-  }, TEST_MS);
-
-  // PasteWatch.quiet() reads who typed out of how long this wait took: a core that waits another way must fail here
-  it("answers paneQuiet HC_QUIET_MS after the last typing of any client, at once when there was none, and types nothing", async () => {
-    const socket = join(dir, "herdr-quiet.sock");
-    const adapter = startCoreWire(hc, socket);
-    const other = new HcConnection(() => spawnHcConnect(bin!, env!));
-    try {
-      const record = await hc.call("terminal.run", { argv: ["bash", "-c", "stty -icanon -echo; echo ready; while IFS= read -rn1 key; do echo \"got:$key\"; done"] });
-      let screen = "";
-      const { channel } = await other.open("terminal.attach", { terminal: record.address, cols: 80, rows: 24 }, {
-        onData: (payload) => { screen += new TextDecoder().decode(payload); wake(); },
-        onClose: () => {},
-      });
-      await until("the program", () => screen.includes("ready"));
-      const waited = async (typedMeanwhile?: () => void) => {
-        const from = performance.now();
-        const timer = typedMeanwhile && setTimeout(typedMeanwhile, 1_000);
-        try { await paneQuiet(record.address, socket); } finally { clearTimeout(timer); }
-        return performance.now() - from;
-      };
-      const [alone, meanwhile] = [HC_QUIET_MS, HC_QUIET_MS + 1_000];
-      await paneSendText(record.address, "a", socket);
-      const own = await waited();
-      expect(own).toBeGreaterThan(alone - 100);
-      expect(own).toBeLessThan(alone + PASTE_LANDS_MS);
-      expect(await waited()).toBeLessThan(PASTE_LANDS_MS);
-      await paneSendText(record.address, "b", socket);
-      expect(await waited(() => { channel.write("c"); })).toBeGreaterThan(meanwhile - 100);
-      await until("the last key", () => screen.includes("got:c"));
-      expect([...screen.matchAll(/got:(.*?)\r/g)].map((match) => match[1])).toEqual(["a", "b", "c"]);
-      await hc.call("terminal.kill", { terminal: record.address });
-    } finally {
-      other.close();
       await adapter.stop();
     }
   }, TEST_MS);
