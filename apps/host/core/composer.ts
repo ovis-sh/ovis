@@ -401,8 +401,9 @@ function hcWrappedAboveClaudeBox(colors: string, live: string, boxRows: number |
  * box's place (`/model`'s list, `/add-dir`'s confirmation, an approval or a question no reader made out) is told by
  * Claude's own PID record, which says what it waits on: nothing is typed into it either, by the first read or the last.
  */
-export async function claudeBoxReads(paneId: string): Promise<[string, string | null]> {
+export async function claudeBoxReads(paneId: string, first?: (screen: string) => void): Promise<[string, string | null]> {
   const before = (await paneRead({ paneId, source: "detection", format: "text" })).text;
+  first?.(before);
   if (claudeRewindOpen(before)) throw new HerdrError("rewind_dialog_open", CLAUDE_REWIND_OPEN_MESSAGE);
   await refuseClaudeDialog(paneId, before);
   if (!claudeInputDraft(before, null)) return [before, null];
@@ -561,14 +562,19 @@ const claudeBoxWords = (screen: string): string | null =>
 
 /**
  * One look for claudeInputReady. `redraw` is the send's own when it looks again after a redraw: a later look asks for
- * the box itself, and for the message in it.
+ * the box itself, and for the message in it. What waits for a person in the box's place is asked for first: it is an
+ * answer, where a box that is missing or changes is none.
  */
 async function claudeInputLook(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false, redraw?: ClaudeRedraw): Promise<ClaudeInputLook> {
   const answer = (ready: boolean): ClaudeInputLook => ready ? "ready" : "refused";
-  const [before, colors] = await claudeBoxReads(paneId);
+  const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
+  const shows = pasted === undefined ? undefined : (seen: string, typed = false) => redraw?.shows(claudeBoxWords(seen), typed);
+  const [before, colors] = await claudeBoxReads(paneId, shows).catch((error: unknown): [null, null] => {
+    if (redraw && error instanceof ClaudeBoxMovedError) return [null, null];
+    throw error;
+  });
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return "refused";
-  const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const trimmedPasted = pasted !== undefined ? rowEndTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
   // Claude can leave its old invisible-character hint over our paste. Only our exact draft may take Enter.
@@ -578,12 +584,11 @@ async function claudeInputLook(paneId: string, cols: number | undefined, expecte
       || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return "refused";
   const draft = claudeInputDraft(screen, colors);
   const words = claudeBoxWords(screen);
-  if (pasted !== undefined) {
-    redraw?.shows(claudeBoxWords(before));
-    if (draft) redraw?.shows(words);
-  }
-  if (screen !== before && !samePlainBottom(before, screen, claudeBoxRows(screen))) return "redrawing";
-  if (requireBox && !await visibleClaudePrompt(paneId, screen)) return "redrawing";
+  if (before !== null) shows?.(before);
+  if (draft) shows?.(screen, colors !== null);
+  if (before === null || (screen !== before && !samePlainBottom(before, screen, claudeBoxRows(screen)))) return "redrawing";
+  // `! command`, or a draft taller than the pane, is somebody's: only a box that shows neither is still being drawn
+  if (requireBox && !await visibleClaudePrompt(paneId, screen)) return words && !words.startsWith("❯") ? "refused" : "redrawing";
   if (expected && "clear" in expected) return answer(claudeClearableDraft(screen, colors) === expected.clear);
   if (expected && "restored" in expected) return answer(draft && colors !== null && claudeDraftRows(screen) === expected.restored);
   if (expected && "box" in expected) return answer(draft && claudeDraftRows(screen) === expected.box);
@@ -1208,16 +1213,15 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
               const live = await paneGet(paneId);
               requireTarget(live);
               if (live.terminal_id !== selected.terminal_id || live.agent !== "claude") return false;
-              const noStatus = live.agent_status === "unknown";
+              // herdr-core with no status goes by the box on the screen alone: only the look tells a redraw that hides it
+              // from what waits for a person in its place
+              const noStatus = live.agent_status === "unknown" && capabilities().agents === "reported";
               const liveFault = await claudeInputFault(live);
-              // herdr-core with no status goes by the box on the screen alone, which a redraw can hide
-              if (liveFault) look = noStatus && capabilities().agents === "reported" ? "redrawing" : "refused";
-              else {
-                look = await claudeInputLook(paneId, attachments.get(paneId)?.cols, expected, noStatus, redraw).catch((error: unknown) => {
-                  if (error instanceof ClaudeBoxMovedError) look = "redrawing";
+              look = liveFault && !noStatus ? "refused"
+                : await claudeInputLook(paneId, attachments.get(paneId)?.cols, expected, noStatus, redraw).catch((error: unknown) => {
+                  refused = liveFault;
                   throw error;
                 });
-              }
               if (look !== "ready") refused = liveFault ?? new HerdrError("agent_blocked", "Check Claude's input in the terminal.");
               return look === "ready";
             }).catch(() => false);

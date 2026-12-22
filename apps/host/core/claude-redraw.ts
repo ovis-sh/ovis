@@ -31,10 +31,10 @@ export class ClaudeRedraw {
     if (box !== null) this.bare = compact(box);
   }
 
-  /** The box on one read after the paste. */
-  shows(box: string | null): void {
+  /** The box on one read after the paste. `typed`: its colours say these are no words of Claude's own. */
+  shows(box: string | null, typed = false): void {
     const words = compact(box ?? EMPTY_BOX);
-    if (words !== EMPTY_BOX && words !== this.bare) this.words.add(words);
+    if (words !== EMPTY_BOX && (typed || words !== this.bare)) this.words.add(words);
   }
 
   /**

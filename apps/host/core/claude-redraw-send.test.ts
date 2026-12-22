@@ -20,6 +20,7 @@ const PANE = "w:p1";
 const RULE = "─".repeat(60);
 const TIP = 'Try "fix lint errors"';
 const FOOTER = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+const COLOURED = `\u001b[33m${FOOTER}\u001b[0m`;
 const TEXT = "Read the file brief.md in this folder and tell me what it says";
 /** Claude wraps the message inside its box: the first row alone is a paste drawn halfway. */
 const FIRST_ROW = "Read the file brief.md in this folder and tell me what it";
@@ -33,11 +34,27 @@ const drawn = (box: string, coloured = box, footer = FOOTER): Screen => ({
 const EMPTY = drawn(`❯ ${TIP}`, `❯ \u001b[2m${TIP}\u001b[0m`);
 /** The coloured read still shows the frame before: nothing proves the tip in the box is Claude's own. */
 const REDRAW: Screen = { plain: EMPTY.plain, ansi: drawn("❯ ").ansi };
-const PASTED = drawn(`❯ ${FIRST_ROW}\n  says`);
+/** Claude's own suggestion once a person took it over with Tab: its words are the same, and only their colour is not. */
+const TAKEN: Screen = { plain: EMPTY.plain, ansi: drawn("", `❯ ${TIP}`, COLOURED).ansi };
+const PASTED: Screen = { plain: drawn(`❯ ${FIRST_ROW}\n  says`).plain, ansi: drawn("", `❯ ${FIRST_ROW}\n  says`, COLOURED).ansi };
 const HALF = drawn(`❯ ${FIRST_ROW}`);
 const FOLDED = drawn("❯ [Pasted text #1 +2 lines]");
 const dialog = "Add /work/other to this session's folders?\n\n   1. Yes, for this session\n   2. No";
 const DIALOG: Screen = { plain: dialog, ansi: dialog };
+const screenOf = (...rows: string[]): Screen => ({ plain: rows.join("\n"), ansi: rows.join("\n") });
+/** Claude between two frames: its box is not drawn at all. */
+const NO_BOX = screenOf("● Ready", "");
+const REWIND = readFileSync(join(import.meta.dir, "../fixtures/claude-rewind-2.1.304-confirm-apple-restore-120.txt"), "utf8");
+const CARD = screenOf(RULE, " Bash command", "   touch later", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel");
+/** What can stand in the place of Claude's input box and waits for a person. */
+const IN_PLACE: readonly (readonly [string, Screen, waitingFor?: string])[] = [
+  ["a dialog", DIALOG, "dialog open"],
+  ["a card", CARD],
+  ["the rewind list", { plain: REWIND, ansi: REWIND }],
+  ["a masked prompt", screenOf("● Running make install", "", "[sudo] password for dev:")],
+  ["somebody's command", drawn("! make install")],
+  ["somebody's draft taller than the pane", screenOf("  more of the draft", "  its last line", RULE, FOOTER)],
+];
 
 let root: string;
 let claude: ReturnType<typeof Bun.spawn>;
@@ -47,6 +64,9 @@ let shown: () => Screen;
 /** Runs as each call comes, before it is answered. */
 let onCall: (method: string) => void;
 let writes: string[];
+/** What the runtime says Claude does, and where its viewport is. */
+let status: string;
+let scroll: { offset_from_bottom: number; max_offset_from_bottom: number; viewport_rows: number } | undefined;
 let stop: () => void;
 
 function record(status: string, more: Record<string, string> = {}): void {
@@ -60,7 +80,7 @@ function record(status: string, more: Record<string, string> = {}): void {
 function answer(method: string, params: Record<string, unknown>): unknown {
   onCall(method);
   if (method === "pane.get") {
-    return { pane: { pane_id: PANE, workspace_id: "w", tab_id: "w:t1", terminal_id: PANE, cwd: root, focused: false, revision: 0, agent: "claude", agent_status: "idle" } };
+    return { pane: { pane_id: PANE, workspace_id: "w", tab_id: "w:t1", terminal_id: PANE, cwd: root, focused: false, revision: 0, agent: "claude", agent_status: status, ...(scroll && { scroll }) } };
   }
   if (method === "pane.process_info") {
     return { process_info: { pane_id: PANE, shell_pid: 1, foreground_processes: [{ pid: claude.pid, argv: ["/usr/bin/claude"], cwd: root }] } };
@@ -117,7 +137,7 @@ function herdrCore(address: string): () => void {
 const linux = process.platform === "linux";
 const runtimes = linux ? [["Herdr 1", herdr], ["herdr-core", herdrCore]] as const : [];
 
-describe.each(runtimes)("on %s", (_name, serve) => {
+describe.each(runtimes)("on %s", (name, serve) => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "ovis-redraw-"));
     mkdirSync(join(root, "claude", "sessions"), { recursive: true });
@@ -131,6 +151,8 @@ describe.each(runtimes)("on %s", (_name, serve) => {
     shown = () => EMPTY;
     onCall = () => {};
     writes = [];
+    status = "idle";
+    scroll = undefined;
     socketBefore = process.env["HERDR_SOCKET"];
     const address = join(root, "herdr.sock");
     process.env["HERDR_SOCKET"] = address;
@@ -248,9 +270,7 @@ describe.each(runtimes)("on %s", (_name, serve) => {
 
   it("pastes nothing after Claude's own suggestion once a person took it over with Tab, though its words are the same", async () => {
     // the first look falls between the two colours
-    const coloured = `\u001b[33m${FOOTER}\u001b[0m`;
-    const taken: Screen = { plain: EMPTY.plain, ansi: drawn(`❯ ${TIP}`, `❯ ${TIP}`, coloured).ansi };
-    during("paste", [REDRAW, taken, EMPTY]);
+    during("paste", [REDRAW, TAKEN, EMPTY]);
     expect(await send()).toBe("agent_blocked");
     expect(writes).toEqual([]);
   });
@@ -262,12 +282,14 @@ describe.each(runtimes)("on %s", (_name, serve) => {
   });
 
   it.each([
-    ["the paste", FOLDED, drawn("❯ ")],
-    ["other words", drawn("❯ my own"), drawn("❯ my own")],
-  ])("never presses Enter on a folded paste that took the place of %s, though its line count is the same", async (_what, before, after) => {
+    ["the paste", 2, FOLDED, drawn("❯ ")],
+    ["other words", 2, drawn("❯ my own"), drawn("❯ my own")],
+    ["other words, seen by the look's first read alone", 1, drawn("❯ my own"), drawn("❯ [Pasted text #2 +2 lines]")],
+    ["Claude's own suggestion, taken over with Tab", 2, TAKEN, TAKEN],
+  ])("never presses Enter on a folded paste that took the place of %s, though its line count is the same", async (_what, first, before, after) => {
     // the box changes between the plain reads of one look
     let reads = 0;
-    const torn: Screen = { get plain() { return (reads++ < 2 ? before : after).plain; }, ansi: before.ansi };
+    const torn: Screen = { get plain() { return (reads++ < first ? before : after).plain; }, ansi: before.ansi };
     during("Enter", [torn, drawn("❯ [Pasted text #2 +2 lines]")]);
     expect(await send(LONG)).toBe("submit_partial");
     expect(writes).toEqual(["paste"]);
@@ -307,5 +329,66 @@ describe.each(runtimes)("on %s", (_name, serve) => {
     // both of the check's looks and the writer's own once more, before the look that decides
     expect(asked.slice(0, 2)).toEqual([2, 5]);
     expect(writes).toEqual(["paste", "Enter"]);
+  });
+
+  /**
+   * `opened` from the write's first look until the send waits for another, and then the screen that would take the write:
+   * a send that polls what stands there goes through.
+   */
+  const sendUnder = (at: "paste" | "Enter", opened: Screen, waitingFor?: string): Promise<string> => {
+    let waited = false;
+    let named = false;
+    const looks = during(at, [() => {
+      if (waitingFor && named === waited) {
+        named = !waited;
+        record(named ? "waiting" : "idle", named ? { waitingFor } : {});
+      }
+      return waited ? at === "paste" ? EMPTY : PASTED : opened;
+    }]);
+    return send(TEXT, { authorize: () => { waited ||= looks.taken() > 0; } });
+  };
+
+  it.each(["paste", "Enter"] as const)("ends at once before the %s at a card over a view scrolled up, whose colours never match", async (at) => {
+    scroll = { offset_from_bottom: 5, max_offset_from_bottom: 90, viewport_rows: 30 };
+    expect(await sendUnder(at, { plain: CARD.plain, ansi: `● a row that wraps\n${CARD.plain}` })).toBe(at === "paste" ? "agent_blocked" : "submit_partial");
+    expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+  });
+
+  // herdr-core can leave a Claude at rest without a status: the box on the screen is then all a send goes by
+  describe.skipIf(name !== "herdr-core")("with no status", () => {
+    beforeEach(() => { status = "unknown"; });
+
+    describe.each(IN_PLACE)("and %s in the place of the box", (_what, opened, waitingFor) => {
+      it("pastes nothing, and does not wait for it to close", async () => {
+        expect(await sendUnder("paste", opened, waitingFor)).toBe("agent_not_ready");
+        expect(writes).toEqual([]);
+      });
+
+      it("leaves the paste without Enter, and does not wait for it to close", async () => {
+        expect(await sendUnder("Enter", opened, waitingFor)).toBe("submit_partial");
+        expect(writes).toEqual(["paste"]);
+      });
+    });
+
+    it.each([["no box", NO_BOX], ["an empty frame", drawn("")], ["the colours of the frame before", REDRAW]])("sends once a redraw that shows %s is over", async (_what, redraw) => {
+      during("paste", [lasting(75, redraw, EMPTY)]);
+      expect(await send()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it.each([["no box", NO_BOX], ["an empty frame", drawn("")], ["half of the paste", HALF]])("presses Enter once a redraw that shows %s is over", async (_what, redraw) => {
+      during("Enter", [lasting(75, redraw, PASTED)]);
+      expect(await send()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it.each(["paste", "Enter"] as const)("says Claude is not ready when no box comes back for a second before the %s", async (at) => {
+      const looks = during(at, [NO_BOX]);
+      const since = performance.now();
+      expect(await send()).toBe(at === "paste" ? "agent_not_ready" : "submit_partial");
+      expect(performance.now() - since).toBeGreaterThan(900);
+      expect(looks.taken()).toBeGreaterThan(2);
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
   });
 });

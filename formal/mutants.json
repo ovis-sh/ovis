@@ -179,6 +179,20 @@
       "breaks": "noForbiddenWrite"
     },
     {
+      "name": "takes-a-typed-suggestion-for-claudes-own",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "(typed || words !== this.bare)",
+      "after": "words !== this.bare",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "waits-for-a-dialog-to-close",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "while (look === \"redrawing\") {",
+      "after": "while (look !== \"ready\") {",
+      "breaks": "noForbiddenWrite"
+    },
+    {
       "name": "writes-after-it-was-called-off",
       "target": "apps/host/core/claude-redraw.ts",
       "before": "return look === \"ready\" && still();",
