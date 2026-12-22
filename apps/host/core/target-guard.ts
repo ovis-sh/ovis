@@ -14,8 +14,9 @@ import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/clau
 import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
+import { boxOnScreen } from "../dialogs/own-box.ts";
 import { withCheck } from "../herdr/channel.ts";
-import { HerdrError, type ProcessInfo } from "../herdr/client.ts";
+import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
@@ -194,6 +195,16 @@ export async function windowsShellIdle(
     .every((entry) => CONSOLE_HOSTS.has(windowsProgram(entry.argv[0] ?? "")));
 }
 
+/**
+ * herdr can go on naming an agent that has exited (one its hooks reported, for as long as nothing else reports), and what
+ * is in front then is the pane's shell, with nothing below it on Windows: a chat message typed there would run as a command.
+ * `recognized`: the agent's own program is in front. Any other program, such as a wrapper of the agent's, is no shell.
+ */
+export async function agentLeftItsShell(identity: Pick<PendingIdentity, "agent" | "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
+  return identity.agent !== null && !recognized && isKnownShellForeground(processes, identity.processPid)
+    && await windowsShellIdle(identity.processPid, processes);
+}
+
 export interface TargetWriterDeps {
   readonly currentLifetime?: (() => string | undefined) | undefined;
   readonly omoSessionOf: (paneId: string) => { sessionId: string } | null | undefined;
@@ -230,7 +241,8 @@ export function isStandaloneCodexCommand(pane: HerdrPane | undefined, command: u
  * - Synchronous `stillCurrent()` (checked before async confirm, AFTER async confirm, in sync guard, and in `liveRequest`):
  *   Pi conflict, Codex `servedSelection`, Claude generation, Agy visit.
  * - Asynchronous `confirm()` (checked on the connected transport after connect / `hc attach`):
- *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, and foreground PID+birth (`stillInFront`).
+ *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, foreground PID+birth (`stillInFront`), and
+ *   on Windows Codex's own input box on the live screen.
  *
  * Centralizing these on `Writer` eliminates per-path bypasses (#6646, #6651, #6659, #6671).
  */
@@ -319,6 +331,13 @@ export function createTargetWriter(
         }
         return fail(error);
       }
+    }
+    // Windows names no foreground process group: herdr-core keeps Codex in front while the editor its Ctrl+G opens in the
+    // same console takes every key, a message's Enter too. Only Codex's own box on the screen read now tells them apart
+    const ownBox = boxOnScreen(identity.agent);
+    if (ownBox && (deps.platform ?? process.platform) === "win32") {
+      const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
+      if (!ownBox.shown(screen)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
     }
     if (identity.agent === null
       && !await windowsShellIdle(identity.processPid, undefined, deps.platform, deps.processTable)) {
