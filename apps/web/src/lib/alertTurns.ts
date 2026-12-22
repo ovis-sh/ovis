@@ -88,6 +88,11 @@ export class AlertTurns {
     return plays;
   }
 
+  /** The alert was taken in at this tab without a chime (its pane is being read here): no other tab chimes it either. */
+  heard(key: string, kind: AlertSoundKind): AlertTurnMessage {
+    return { type: "chimed", tab: this.tab, key, kind };
+  }
+
   announce(key: string, kind: AlertSoundKind): AlertTurnMessage {
     return { type: "playing", tab: this.tab, key, kind };
   }
@@ -219,6 +224,9 @@ export function createAlertTurnPlayer(options: {
       if (!channel) { void options.play(kind, key); return; }
       send(turns.start(key, kind, performance.now()));
       schedule();
+    },
+    heard(key: string, kind: AlertSoundKind) {
+      if (active) send([turns.heard(key, kind)]);
     },
     dispose() {
       hide();

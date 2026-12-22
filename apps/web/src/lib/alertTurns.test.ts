@@ -34,6 +34,20 @@ describe("alert turns with a local clock", () => {
     expect(tab.tick(350)).toEqual([]);
   });
 
+  it("drops an alert whose pane is being read in another tab, whichever of the two hears of it first", () => {
+    const reader = new AlertTurns("a");
+    const early = new AlertTurns("b");
+    early.start(key, "blocked", 0);
+    early.receive(reader.heard(key, "blocked"), 20);
+    expect(early.tick(5_000)).toEqual([]);
+    const late = new AlertTurns("c");
+    late.receive(reader.heard(key, "blocked"), 0);
+    expect(late.start(key, "blocked", 20)).toEqual([]);
+    expect(late.tick(5_000)).toEqual([]);
+    // the pane's next question is its own
+    expect(late.start(key, "blocked", 6_000)).toHaveLength(1);
+  });
+
   it("rescues a question when the winning tab never chimes", () => {
     const tab = new AlertTurns("b");
     tab.start(key, "blocked", 0);

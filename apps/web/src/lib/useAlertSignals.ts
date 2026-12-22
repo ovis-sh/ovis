@@ -6,9 +6,11 @@ import { keyedAlertPcs, readAlertFilters, updateAlertFilters } from "./alertFilt
 import { alertPaneTitle } from "../components/SidebarParts.tsx";
 import type { Settings } from "./settings-model.ts";
 import type { SelectionMark } from "./selectionMark.ts";
-import { alertPcAllowed, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
+import { alertIsOver, alertPcAllowed, closeAlerts, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
 import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
+import { pageInUse } from "./presence.ts";
+import { machineOnline } from "./relay/pcSession.ts";
 import { dismissBlockedDroplet, dropletAllows, endedTurn, isNews, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
 import { canPlayAlertSound, playAlertSound, recheckAlertSounds, unlockAlertSound, type AlertSoundKind } from "./alertSound.ts";
 import { createAlertTurnPlayer } from "./alertTurns.ts";
@@ -95,11 +97,16 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     return () => { stopMutes(); player.dispose(); alertTurns.current = null; };
   }, []);
   const chime = useCallback((machine: Machine, pane: HerdrPane, kind: AlertSoundKind) => {
-    if (!alertsOnRef.current || !alertSoundRef.current || !canPlayAlertSound()) return;
+    if (!alertsOnRef.current || !alertSoundRef.current) return;
+    const key = JSON.stringify([machine.id, pane.pane_id, kind]);
     const open = selectionRef.current;
-    if (document.visibilityState === "visible" && open.machineId === machine.id && open.paneId === pane.pane_id && !drawerOpenRef.current) return;
-    if (document.visibilityState === "visible" && splitShownRef.current && splitShows(splitRef.current, { machineId: machine.id, paneId: pane.pane_id }) && !drawerOpenRef.current) return;
-    alertTurns.current?.chime(JSON.stringify([machine.id, pane.pane_id, kind]), kind);
+    const shown = (open.machineId === machine.id && open.paneId === pane.pane_id) || (splitShownRef.current && splitShows(splitRef.current, { machineId: machine.id, paneId: pane.pane_id }));
+    if (document.visibilityState === "visible" && shown && !drawerOpenRef.current) {
+      // read here, so another window of Ovis has nothing to say about it either
+      if (pageInUse()) alertTurns.current?.heard(key, kind);
+      return;
+    }
+    if (canPlayAlertSound()) alertTurns.current?.chime(key, kind);
   }, []);
 
   // a page plays audio only after a tap or key on it: each one lets the next chime play. A mouse
@@ -121,6 +128,39 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     if (told) waiting.tell(told.agentKind);
   }, []);
   useEffect(() => () => { for (const key of [...asked.current.keys()]) settleAsked(key, null); }, []);
+  /**
+   * The newest roster, by PC then pane, of the connected PCs only: no other can say that a pane is gone.
+   * `known`: what this page took each pane for right after it.
+   */
+  const latest = useRef({ panes: new Map<string, ReadonlyMap<string, AgentStatus>>(), known: new Map<string, AgentStatus>() });
+  /** the new ID of each pane herdr moved: its alert is up under the old one, and what it asks may still wait */
+  const moved = useRef(new Map<string, string>());
+  const onRosterOpened = useCallback(() => { latest.current = { panes: new Map(), known: new Map() }; }, []);
+  const onAlertPaneMoved = useCallback((machineId: string, from: string, to: string) => {
+    const before = paneStorageId(machineId, from);
+    settleAsked(before, {});
+    moved.current.set(before, paneStorageId(machineId, to));
+  }, []);
+  /** Closes what is over among the alerts already up: one shown while no page was open, or for a pane that closed. */
+  const tidyAlerts = useCallback((machines: readonly Machine[]) => {
+    const before = latest.current.panes;
+    const panes = new Map(alerting(machines.filter(machineOnline)).flatMap(({ id, snapshot }) => snapshot
+      ? [[id, new Map(snapshot.panes.map((pane) => [paneStorageId(id, pane.pane_id), pane.agent_status]))] as const] : []));
+    latest.current = { panes, known: new Map(statusRef.current) };
+    const gone = (id: string) => [...before.get(id) ?? []].some(([key]) => !panes.get(id)?.has(key));
+    // a PC that just came (back), or one that lost a pane: nothing else ends unseen
+    if (![...panes.keys()].some((id) => !before.has(id) || gone(id))) return;
+    void closeAlerts(({ machineId, paneId, kind }) => {
+      // by the newest roster, which may have come while the worker listed its alerts
+      const listed = latest.current.panes.get(machineId);
+      if (!listed) return false;
+      let key = paneStorageId(machineId, paneId);
+      for (let moves = moved.current.size; moves > 0 && !listed.has(key); moves -= 1) key = moved.current.get(key) ?? key;
+      // a status told since that roster is the newer word: a question asked meanwhile is not over
+      const told = statusRef.current.get(key);
+      return alertIsOver(kind, told !== latest.current.known.get(key) ? told : listed.get(key));
+    });
+  }, []);
   const onRoster = useCallback((machines: Machine[]) => {
     const { pcsOff } = readAlertFilters();
     const keyed = keyedAlertPcs(pcsOff, machines);
@@ -137,6 +177,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
       }
     }
     seedStatuses(statusRef.current, next, { started: turnStartRef.current, lasted: lastTurnRef.current });
+    tidyAlerts(machines);
   }, []);
   const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const key = paneStorageId(machine.id, message.pane_id);
@@ -188,5 +229,5 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     if (alertsOnRef.current && document.visibilityState === "visible") showDroplet({ machineId: machine.id, paneId: "", agent: null, title: machine.name, machine: null, kind: "lost" });
     if (alertsOnRef.current && !pushOnRef.current) void showTerminalsLostNotification(machine.name, machine.id);
   }, []);
-  return { dropIn, chime, onRoster, onPaneStatus, onPaneExited, onTerminalsLost };
+  return { dropIn, chime, onRoster, onRosterOpened, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
 }
