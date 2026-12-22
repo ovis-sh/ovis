@@ -11,6 +11,9 @@ afterEach(() => mock.restore());
 
 const recorded = (name: string): string => readFileSync(join(import.meta.dir, "../fixtures", name), "utf8");
 
+/** One of the screens with a Side Chat, by its name there. */
+const sideChat = (name: string): string => recorded("codex-side-chat-windows.txt").split(/^## /m).find((section) => section.startsWith(`${name}\n`))!.slice(name.length + 1).trimEnd();
+
 const SHORT = "hello codex", LONG = "one line of some length ".repeat(16).trim();
 const BOXES = recorded("codex-boxes-windows-80.txt"), TALL = BOXES.slice(BOXES.indexOf("## rows60\n"), BOXES.indexOf("\n## rows60, sent"));
 const CARD = "  Would you like to run the following command?\n\n  $ dir\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel";
@@ -75,6 +78,44 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
       // no way of the runtime's own, which presses its Enter after a fixed pause
       expect(rig.writes).toEqual(["text"]);
     });
+
+  // it goes where the keyboard goes: both boxes may hold a draft, and one of them takes the keys
+  it.each((["main", "side"] as const).flatMap((front) => [["herdr-core", false], ["Herdr 1", true]].flatMap(([runtime, framed]) => [SHORT, LONG, "1. do this"].map((line) => [front, runtime as string, line, framed as boolean] as const))))(
+    "gets its one Enter with a Side Chat open, in the box that takes the keys (%s, %s, %j)", async (front, _, line, framed) => {
+      for (const [mine, other] of [["", ""], ["a draft, ", "another one"]] as const) {
+        using rig = setup({ keyMs: 2, draft: front === "main" ? mine : other });
+        rig.codex.framed = framed;
+        const side = rig.codex.openSide(front === "side", front === "main" ? other : mine), [takes, stays] = front === "main" ? [rig.codex, side] : [side, rig.codex];
+        expect(await rig.type(line)).toBe("ok");
+        expect([takes.sent, takes.keys, stays.text, stays.keys]).toEqual([[mine + line], ["Enter"], other, []]);
+        mock.restore();
+      }
+    });
+
+  it("gets no Enter once the keys go to the other of two boxes", async () => {
+    for (const front of ["main", "side"] as const) {
+      using rig = setup({ speed: 8 });
+      const side = rig.codex.openSide(front === "side", "a side draft");
+      rig.hooks.pasted = () => { rig.codex.sideInFront = front === "main"; };
+      expect(await rig.type(SHORT)).toBe("pasted_not_sent");
+      expect([rig.codex.keys, side.keys]).toEqual([[], []]);
+      mock.restore();
+    }
+  });
+
+  it("is not called sent while the Side Chat's box still holds it, and is once the Enter closed that", async () => {
+    using rig = setup({ speed: 8 });
+    const side = rig.codex.openSide();
+    side.swallows = true;
+    expect(await rig.type(SHORT)).toBe("pasted_not_sent");
+    expect(side.keys).toEqual(["Enter"]);
+    mock.restore();
+    using closed = setup({ speed: 8 });
+    const press = closed.codex.key.bind(closed.codex);
+    closed.codex.openSide();
+    closed.codex.key = (name) => { press(name); closed.codex.side = null; };
+    expect(await closed.type("/quit")).toBe("ok");
+  });
 
   const steps = (from: number, to: number, mark: string) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}${mark} step`).join("\n");
   it.each([
@@ -199,8 +240,8 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
     ["an answer to Codex's own question", "1", recorded("question-steps-codex-0.166.0-q1.txt"), "codex", 1],
     ["an answer to the next one", "2", recorded("question-steps-codex-0.166.0-q2.txt"), "codex", 1],
     ["an answer to one with no text of the agent over it", "1", recorded("codex-question-0.171.0.txt").replace(/^•.*\n/gmu, ""), "codex", 1],
-    ["a line while a Side Chat is open, in front", SHORT, recorded("codex-btw-side-no-id-0.179.0.txt"), "codex", 1],
-    ["a line while a Side Chat is open, behind", SHORT, recorded("codex-btw-main-no-id-0.179.0.txt"), "codex", 1],
+    ["an answer to an approval beside a Side Chat", "1", sideChat("herdr-core, side with an approval"), "codex", 1],
+    ["an answer to one in the main conversation, with a Side Chat open", "1", sideChat("Herdr 1, main with an approval"), "codex", 1],
     ["a line to a shell", SHORT, "PS C:\\work> ", null, 0],
     ["an Enter alone", "", null, "codex", 0],
   ] as const)("goes as before when it is %s", async (_, line, over, agent, reads) => {
