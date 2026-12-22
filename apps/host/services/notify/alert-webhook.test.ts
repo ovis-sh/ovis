@@ -264,7 +264,7 @@ describe("alerts of several agents close together", () => {
     ].join("\n"));
   });
 
-  it("gives a joined ntfy message the app's own address and a question's priority", async () => {
+  it("gives a joined ntfy message each pane's link, the app's own address to open and a question's priority", async () => {
     const hook = webhook();
     hook.save({ preset: "ntfy", url: destination.url() }, "https://pc.example");
     const release = destination.hold();
@@ -275,7 +275,10 @@ describe("alerts of several agents close together", () => {
     release();
     await hook.settled();
     const joined = destination.received[1]!;
-    expect(joined.body).toBe("Work PC · agent 3: waiting for your input\nWork PC · agent 2: work finished");
+    expect(joined.body).toBe([
+      "Work PC · agent 3: waiting for your input", "https://pc.example/?pane=w1%3Ap3&view=chat",
+      "Work PC · agent 2: work finished", "https://pc.example/?pane=w1%3Ap2&view=chat",
+    ].join("\n"));
     expect(joined.headers.get("click")).toBe("https://pc.example/");
     expect(joined.headers.get("priority")).toBe("high");
   });
@@ -297,8 +300,8 @@ describe("alerts of several agents close together", () => {
     for (const name of names) expect(messages.filter((message) => message.includes(`${name}:`))).toHaveLength(1);
   });
 
-  it("waits as long as a busy service asks, then sends what came meanwhile along", async () => {
-    destination.answer([429, 200]);
+  it.each([429, 503])("waits as long as a service that answers %d asks, then sends what came meanwhile along", async (status) => {
+    destination.answer([status, 200]);
     destination.retryAfter("0.3");
     const hook = webhook([1, 1, 1]);
     hook.save({ preset: "slack", url: destination.url() }, undefined);
