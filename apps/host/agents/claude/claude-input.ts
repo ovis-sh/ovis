@@ -255,33 +255,46 @@ export function claudeDraftRows(live: string): string | null {
   return box && box !== "clipped" ? box.raw.map(boxRowText).join("\n") : null;
 }
 
+/** How `claude --ax-screen-reader` starts its prompt: `$` and two columns, or `$` alone. A message's own `$ ` keeps its one. */
+const READER_PROMPT_RE = /^\$(?:\s{2}|\s*$)/;
+
+/** The rows of a screen without Claude's box, and those of them that start as that prompt does. */
+function claudeReaderRows(live: string): { rows: string[]; prompts: number[] } {
+  const rows = claudeInputBox(live) === null ? screenLines(live).split("\n") : [];
+  return { rows, prompts: rows.flatMap((row, at) => READER_PROMPT_RE.test(row) ? [at] : []) };
+}
+
+/** The prompts above the last one: Claude leaves each that an Enter took on the screen, and prints on behind it (2.1.354). */
+export function claudeReaderPast(live: string): string[] {
+  const { rows, prompts } = claudeReaderRows(live);
+  return prompts.slice(0, -1).map((at) => rows[at]!);
+}
+
 /**
- * The rows of the `$` prompt of `claude --ax-screen-reader`, down to the screen's end, or null for a screen with a box or
- * without that prompt. Claude puts two columns behind its `$`, and a row of a message that starts with `$ ` keeps its one:
- * the first row with two is the prompt, whatever stands in it (2.1.330, 2.1.354).
+ * The live prompt, from its `$` down to the screen's end. `past`: the prompts above it when a paste went in. Some may have
+ * left at the top since; the first that is not one of them is live, whatever stands in it. Without `past` it is the last.
  */
-function claudeReaderRows(live: string): string[] | null {
-  if (claudeInputBox(live) !== null) return null;
-  const rows = screenLines(live).split("\n");
-  const typed = rows.findIndex((row) => /^\$\s{2}/.test(row));
-  const at = typed < 0 ? rows.map((row) => row.trimEnd()).lastIndexOf("$") : typed;
-  return at < 0 ? null : rows.slice(at);
+function claudeReaderBody(live: string, past?: readonly string[]): string[] | null {
+  const { rows, prompts } = claudeReaderRows(live);
+  let old = prompts.length - 1;
+  if (past) while (old > 0 && !(old <= past.length && prompts.slice(0, old).every((at, i) => rows[at] === past[past.length - old + i]))) old--;
+  return old < 0 ? null : rows.slice(prompts[old]);
 }
 
 /**
  * What stands behind that prompt, as Claude's box would hold it: `❯` alone, or `❯ ` and the words. A row that wraps goes on
  * without an indent.
  */
-export function claudeReaderPrompt(live: string): string | null {
-  const rows = claudeReaderRows(live);
-  return rows && `❯${rows.join("\n").slice(1).replace(/\u00a0/g, " ").trimEnd()}`;
+export function claudeReaderPrompt(live: string, past?: readonly string[]): string | null {
+  const body = claudeReaderBody(live, past);
+  return body && `❯${body.join("\n").slice(1).replace(/\u00a0/g, " ").trimEnd()}`;
 }
 
 /** Whether that prompt holds `pasted` and nothing else, blanks aside: where a row wraps, one is missing. */
-export function claudeReaderPasteMatches(live: string, pasted: string): boolean {
+export function claudeReaderPasteMatches(live: string, pasted: string, past: readonly string[] = []): boolean {
   const compact = (text: string): string => text.normalize("NFC").replace(/\s+/gu, "");
   const ours = compact(`$${pasted.replace(CLAUDE_UNDRAWN_RE, "").replace(CLAUDE_DIRECTION_RE, "\ufffd")}`);
-  return ours !== "$" && compact(claudeReaderRows(live)?.join("") ?? "") === ours;
+  return ours !== "$" && compact(claudeReaderBody(live, past)?.join("") ?? "") === ours;
 }
 
 /** Claude Code's placeholder for a paste or an image it folded, whole: `[Pasted text #1 +12 lines]`, `[Pasted text #1]`, `[Image #1]`, `[...Truncated text #1 +40 lines...]`. */
@@ -291,9 +304,9 @@ const FOLDED_PASTE_ONLY = /^\[(?:Pastedtext#\d+(?:\+(\d+)lines?)?|\.\.\.Truncate
 const FOLDED_SINGLE_LINE_MIN = 800;
 
 /** Whether the live box, or the prompt of a Claude without one, holds only a single folded text placeholder consistent with `pasted`. */
-export function claudeFoldedPasteMatches(live: string, pasted: string): boolean {
+export function claudeFoldedPasteMatches(live: string, pasted: string, past?: readonly string[]): boolean {
   const box = claudeInputBox(live);
-  const rows = box === null ? claudeReaderPrompt(live)?.split("\n") : box === "clipped" ? undefined : box.plain;
+  const rows = box === null ? claudeReaderPrompt(live, past)?.split("\n") : box === "clipped" ? undefined : box.plain;
   if (!rows?.[0]?.startsWith("❯")) return false;
   const compact = [withoutIdePill(rows[0].slice(1)), ...rows.slice(1)].join("").replace(/[\s\u00a0]+/g, "");
   const match = FOLDED_PASTE_ONLY.exec(compact);

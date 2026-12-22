@@ -32,7 +32,7 @@ import { omoHoldsNow } from "../agents/omo/omo.ts";
 import { isPiProcess } from "../agents/pi/pi.ts";
 import { processAgent } from "../../../packages/hc/agent-identity.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeReaderPrompt, claudeInputBoxContent, claudeInputDraft, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeReaderPast, claudeReaderPrompt, claudeInputBoxContent, claudeInputDraft, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -575,9 +575,8 @@ export function claudePasteDrawn(target: ReturnType<typeof claudeWriteTarget>, r
 
 /**
  * One look at Claude's box: reads the screen, tells what each read shows and leaves the answer to claudeLookSays. `redraw`
- * is the send's own, which looks again after a redraw. `needsBox`: only a `❯` box on the live screen, or the prompt of a
- * Claude without one, can take the write.
- * `box` is what the last read showed. Throws for a dialog or the rewind list (claudePlainRead).
+ * is the send's own, which looks again after a redraw. `needsBox`: only a `❯` box on the live screen, or the empty
+ * prompt of a Claude without one, can take the paste. `box` is what the last read showed. Throws for a dialog or the rewind list (claudePlainRead).
  */
 async function claudeInputLook(paneId: string, cols: number | undefined, expected?: ClaudeInput, needsBox = false, redraw?: ClaudeRedraw): Promise<{ says: ClaudeInputLook; box: ClaudeBox }> {
   const reads: string[] = [];
@@ -589,12 +588,12 @@ async function claudeInputLook(paneId: string, cols: number | undefined, expecte
   // the colours were read with `live`, and say nothing about a read that shows another box
   const asLive = (read: string): boolean => live !== null && samePlainBottom(live, read, claudeBoxRows(read));
   const settled = asLive(screen) && claudeBoxWords(screen) !== ""
-    && (!needsBox || ((claudeReaderPrompt(screen) !== null || await claudeBoxLive(paneId, screen)) && await claudePlainRead(paneId, reads) === screen));
+    && (!needsBox || ((claudeReaderPrompt(screen) === "❯" || (expected && claudeReaderPrompt(screen) !== null) || await claudeBoxLive(paneId, screen)) && await claudePlainRead(paneId, reads) === screen));
 
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const shown = reads.map((read) => {
     const its = asLive(read) ? colors : null;
-    const words = claudeBoxWords(read);
+    const words = claudeBoxWords(read, redraw?.past);
     // a prompt without a box is read without its colours
     const unknown = its === null && (claudeInputDraft(read, null) || (words !== "❯" && claudeReaderPrompt(read) !== null));
     return { words, typed: unknown ? null : claudeInputDraft(read, its), box: maskedPrompt(read, cols) ? "waits" as const : claudeBox(read, its, pasted) };
@@ -610,7 +609,10 @@ async function claudeInputLook(paneId: string, cols: number | undefined, expecte
     holds: expected !== undefined && claudeBoxHolds(screen, colors, expected, redraw),
     again: redraw?.waited === true,
   });
-  if (!expected && says === "ready") redraw?.untyped(last.words);
+  if (redraw && !expected && says === "ready") {
+    redraw.untyped(last.words);
+    redraw.past = claudeReaderPast(screen);
+  }
   return { says, box: last.box };
 }
 

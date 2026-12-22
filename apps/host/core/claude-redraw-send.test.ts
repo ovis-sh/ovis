@@ -335,6 +335,28 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual(["paste"]);
     });
 
+    // an Enter leaves its prompt on the screen, and Claude prints on behind it
+    const OLD = ["$  the first oneClaude Code v2.1.354", "you: the first one", "claude: ok", "auto mode on (shift+tab to cycle)"];
+    it.each([
+      ["below an old one", OLD, [...OLD, `$  ${TEXT}`], "sent"],
+      ["below an old one that left at the top", OLD, [...OLD.slice(1), `$  ${TEXT}`], "sent"],
+      ["below one with the same message", [`$  ${TEXT}`, "claude: ok"], [`$  ${TEXT}`, "claude: ok", `$  ${TEXT}`], "sent"],
+      ["below an old one and somebody's words", OLD, [...OLD, "$  their own words", `$  ${TEXT}`], "submit_partial"],
+      ["behind somebody's words, below an old one", OLD, [...OLD, `$  their own words${TEXT}`], "submit_partial"],
+    ])("reads the message in the live prompt, %s", async (_where, above, rows, result) => {
+      shown = () => writes.length === 0 ? screenOf(...above, "$") : screenOf(...rows);
+      expect(await send()).toBe(result);
+      expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
+    });
+
+    it("takes a folded message only from the live prompt", async () => {
+      shown = () => writes.length === 0 ? screenOf(...OLD, "$") : screenOf(...OLD, "$  their own words", "$  [Pasted text #1 +2 lines]");
+      expect(await send(LONG)).toBe("submit_partial");
+      shown = () => writes.length === 0 ? screenOf(...OLD, "$") : screenOf(...OLD, "$  [Pasted text #1 +2 lines]");
+      writes.length = 0;
+      expect(await send(LONG)).toBe("sent");
+    });
+
     it("takes no row that Claude printed above its prompt for the prompt", async () => {
       shown = () => reader("claude: run this:", "$ make install", "manual mode on", writes.length === 0 ? "$" : `$  ${TEXT}`);
       expect(await send()).toBe("sent");
@@ -613,6 +635,15 @@ describe.each(runtimes)("on %s", (name, serve) => {
       writes.length = 0;
       expect(await queue()).toBe("sent");
       expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it.each([
+      ["somebody's words are behind that prompt", ["$  my own"]],
+      ["only an old one is on the screen", ["$  the first one", "claude: still writing"]],
+    ])("types nothing while %s", async (_what, rows) => {
+      shown = () => reader(...rows);
+      expect(await send()).toBe("agent_not_ready");
+      expect(writes).toEqual([]);
     });
 
     it("names Claude's input, not its start, when a person's words are behind its prompt", async () => {
