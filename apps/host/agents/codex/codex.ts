@@ -252,32 +252,12 @@ export function codexHistoryTail(path: string, budget: number, home = defaultCod
  * answer counts only inside one of its blocks: Codex shows one answer as one block, so text that
  * runs across blocks is answers side by side, another conversation's. */
 export function matchCodexTranscript(screen: string, candidates: { path: string; text: string }[], scrutinized: ReadonlySet<string> = new Set(), said: ReadonlyMap<string, Said> = new Map(), blocks = false, footerOwners: ReadonlySet<string> | null = null): string | null {
-  const lastHeader = screen.lastIndexOf("OpenAI Codex (v");
-  const screenSlice = lastHeader >= 0 ? screen.slice(lastHeader) : screen;
-  const rawParts = blocks ? null : codexScreenParts(screenSlice);
-  const answerParts = blocks ? screen.split(/\n(?=\u2022)/)
-    : rawParts!.filter((part) => !part.prompt && !part.tool && !part.indentedReply && !part.clipped).map((part) => part.text);
-  // Codex 0.179+ bulletless 2-space indented replies are paired with their preceding prompt and
-  // verified against the candidate's own user+assistant turn pair so quoted replies in a prompt
-  // or clipped indented lines can never match another conversation.
-  const indentedPairs: { prompt: string; text: string; display: string; stripped: string }[] = [];
-  if (rawParts !== null) {
-    let lastPrompt: string | null = null;
-    for (let i = 0; i < rawParts.length; i++) {
-      const part = rawParts[i]!;
-      if (part.prompt) {
-        lastPrompt = part.text.startsWith("\u203a") ? promptKey(part.text) : null;
-      } else if (part.indentedReply && lastPrompt !== null && lastPrompt !== "") {
-        // Require a subsequent prompt/composer mark so an in-progress multi-paragraph draft
-        // in the composer can never be mistaken for a completed bulletless reply.
-        const hasNextPrompt = rawParts.slice(i + 1).some((next) => next.prompt && /^[\u203a\u00bb]/.test(next.text));
-        if (!hasNextPrompt) continue;
-        const body = part.text.split(/\n\u2500/)[0]!;
-        const stripped = body.split("\n").map((line) => line.replace(/^ {2}/, "")).join("\n").trim();
-        indentedPairs.push({ prompt: lastPrompt, text: body, display: normalizeDisplay(body), stripped });
-      }
-    }
-  }
+  const partsOf = (text: string) => {
+    const lastHeader = text.lastIndexOf("OpenAI Codex (v");
+    return blocks ? text.split(/\n(?=\u2022)/)
+      : codexScreenParts(lastHeader >= 0 ? text.slice(lastHeader) : text).filter((part) => !part.prompt && !part.tool).map((part) => part.text);
+  };
+  const answerParts = partsOf(screen);
   const texts = blocks ? answerParts : [answerParts.join("\n")];
   const displays = texts.map(normalizeDisplay);
   const screenBlocks = answerParts.flatMap(shownBlocks);
@@ -286,7 +266,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
   // tool's output whose first row the read cut. Each block's letters first: rendering an answer parses all its markdown
   const renderedBlocks = screenBlocks.flatMap((block) => block.bulleted ? [{ text: block.text, letters: normalizeDisplay(block.text) }] : []);
   const parsed = candidates.map(turnsOf);
-  const footed = blocks ? null : footedAnswer(screenSlice);
+  const footed = blocks ? null : footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
   const turn = footed === null ? null : footedTurnOwner(footed, candidates, displays, footerOwners);
   const footedOwner = turn !== null && footed!.prompts.includes(collapsed(turn.asked)) && !turn.askedElsewhere(false)
     && (collapsed(turn.answer) === collapsed(footed!.text) || !turn.askedElsewhere(true) && footedAnswerMatches(turn.answer, footed!.text)) ? turn.path : null;
@@ -301,8 +281,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
       const substantial = normalizeDisplay(text);
       return substantial.length >= 64 && new Set(substantial).size >= 12 && footedAnswerMatches(text, footed!.text);
     })) matching.add(candidate.path);
-    const recentTurns = parsed[index]!.slice(-100);
-    const anchors = answersOf(recentTurns).slice(-8).flatMap((text) => {
+    const anchors = answersOf(parsed[index]!.slice(-100)).slice(-8).flatMap((text) => {
       const found = answerAnchor(text);
       return found !== null && displays.some((display) => display.includes(found.anchor))
         && (wholeBlocks.some((block) => found.whole.test(block))
@@ -312,25 +291,6 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
           || renderedBlocks.some((block) => block.letters.includes(found.anchor) && completedAnswerMatches(text, block.text))
           || (candidate.path === footedOwner && footedAnswerMatches(text, footed!.text))) ? [found] : [];
     });
-    if (indentedPairs.length > 0) {
-      let asked: string | null = null;
-      for (const entry of recentTurns) {
-        if (entry.role === "user") {
-          const text = entry.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n");
-          asked = text ? promptKey(text) : null;
-        } else if (entry.role === "assistant" && asked !== null) {
-          for (const part of entry.parts) {
-            if (part.kind !== "text") continue;
-            const found = answerAnchor(part.text);
-            if (found === null) continue;
-            if (indentedPairs.some((pair) => pair.prompt === asked && pair.display.includes(found.anchor)
-              && (found.whole.test(markedDisplay(pair.stripped)) || completedAnswerMatches(part.text, pair.stripped)))) {
-              anchors.push(found);
-            }
-          }
-        }
-      }
-    }
     if (anchors.length === 0) continue;
     if (!scrutinized.has(candidate.path) || anchors.some((anchor) => !givenElsewhere(index, anchor))) matching.add(candidate.path);
     else open = true;
