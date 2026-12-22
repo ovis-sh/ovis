@@ -14,9 +14,9 @@ export type ClaudeBox =
   | "folded"
   /** other words behind the `❯`: a draft, our message, or Claude's own suggestion */
   | "words"
-  /** the `❯` alone */
+  /** the prompt alone */
   | "empty"
-  /** no box, or one with nothing in it yet */
+  /** no box, or one with nothing in it yet; also words behind the prompt of a Claude that draws no box */
   | "none";
 
 /** One look: what its plain reads showed, and what is known of the box on the last of them. */
@@ -32,7 +32,7 @@ export interface ClaudeLook {
   readonly typed: boolean | null;
   /** It holds exactly what this write is about: our message, or the box the person agreed to. */
   readonly holds: boolean;
-  /** A missing or empty box is no answer: an earlier look of this write met a redraw. */
+  /** A missing box is no answer: an earlier look of this write met a redraw. */
   readonly again: boolean;
 }
 
@@ -42,11 +42,11 @@ export function claudeLookSays({ at, over = false, reads, settled, typed, holds,
   if (reads.some((box) => box === "waits" || (!over && (box === "foreign" || (box === "folded" && at === "paste"))))) return "refused";
   if (!settled) return "redrawing";
   if (holds) return "ready";
-  const box = reads.at(-1);
-  // Claude may take the first Enter before it draws the paste; half of the paste is as good as other words
-  if (at === "Enter") return !over && !again && (box === "empty" || box === "none") ? "ready" : "redrawing";
+  // nothing but the message itself says that the paste is there: not an empty box, nor half of it
+  if (at === "Enter") return "redrawing";
   if (over || typed) return "refused";
-  return typed === null || (again && box === "none") ? "redrawing" : "ready";
+  // without a box there are no colours to check
+  return (reads.at(-1) === "none" ? again : typed === null) ? "redrawing" : "ready";
 }
 
 /** How long one send waits in all for Claude to finish drawing, its paste and its Enter together. */
@@ -63,7 +63,7 @@ const compact = (box: string): string => box.replace(/\s+/gu, "");
  * check up to three times, and all of a send's checks draw on the same second.
  */
 export class ClaudeRedraw {
-  /** An earlier look of this write met a redraw: to a later one, a missing or empty box is no answer. */
+  /** An earlier look of this write met a redraw: to a later one, a missing box is no answer. */
   waited = false;
   private left = REDRAW_WAIT_MS;
   private bare = EMPTY_BOX;

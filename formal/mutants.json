@@ -200,6 +200,27 @@
       "breaks": "noForbiddenWrite"
     },
     {
+      "name": "takes-an-empty-box-for-the-paste",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "if (at === \"Enter\") return \"redrawing\";",
+      "after": "if (at === \"Enter\") return reads.at(-1) === \"empty\" ? \"ready\" : \"redrawing\";",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "takes-a-missing-box-for-the-paste",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "if (at === \"Enter\") return \"redrawing\";",
+      "after": "if (at === \"Enter\") return reads.at(-1) === \"none\" ? \"ready\" : \"redrawing\";",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "waits-for-somebodys-command-to-go",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "(!over && (box === \"foreign\" || (box === \"folded\" && at === \"paste\")))",
+      "after": "(!over && box === \"folded\" && at === \"paste\")",
+      "breaks": "noForbiddenWrite"
+    },
+    {
       "name": "waits-for-a-dialog-to-close",
       "target": "apps/host/core/claude-redraw.ts",
       "before": "while (look === \"redrawing\") {",

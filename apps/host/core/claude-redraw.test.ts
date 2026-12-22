@@ -104,9 +104,11 @@ describe("one look", () => {
     ["an empty box in a picture that moves", { reads: ["words", "empty"], settled: false }, again, again],
     ["our message in a picture that moves", { reads: ["words"], settled: false, holds: true }, again, again],
     // a settled picture
-    ["an empty box", { reads: ["empty"] }, go, go],
+    ["an empty box", { reads: ["empty"] }, go, again],
     ["an empty box after a redraw", { reads: ["empty"], again: true }, go, again],
-    ["no box", { reads: ["none"] }, go, go],
+    ["our folded paste in one read, an empty box in the last", { reads: ["folded", "empty"] }, refuse, again],
+    ["an empty box in one read, our folded paste in the last", { reads: ["empty", "folded"], typed: null, holds: true }, refuse, go],
+    ["no box", { reads: ["none"] }, go, again],
     ["no box after a redraw", { reads: ["none"], again: true }, again, again],
     ["Claude's own suggestion", { reads: ["words"] }, go, again],
     ["words whose colours cannot be checked", { reads: ["words"], typed: null }, again, again],

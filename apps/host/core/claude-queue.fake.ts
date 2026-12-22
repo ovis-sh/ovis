@@ -5,6 +5,8 @@ import * as herdr from "../herdr/client.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
+const RULE = "─".repeat(80);
+
 /** One attached writer and a pane whose serialized lane the test can release. */
 export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (step: "paste" | "Enter") => void | string, busy = false) {
   const settled = Promise.withResolvers<void>();
@@ -15,11 +17,14 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
   spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
   spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, pane_id: paneId, tab_id: "t", workspace_id: "w",
     revision: 0, truncated: false, source: "visible", format: "text" }));
-  spyOn(herdr, "paneSendText").mockImplementation(async (_id, _text, _socket, guard, confirm) => {
+  spyOn(herdr, "paneSendText").mockImplementation(async (_id, text, _socket, guard, confirm) => {
     if (beforeWrite && ((confirm && !await confirm()) || (guard && !guard()))) throw new herdr.HerdrError("cancelled", "Admission refused");
-    screen = beforeWrite?.("paste") ?? screen;
+    const given = beforeWrite?.("paste");
+    screen = given ?? screen;
     if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "Paste refused");
     writes.push("paste");
+    // Claude draws the paste in its box
+    if (given === undefined) screen = [RULE, `❯ ${text.slice("\u001b[200~".length, -"\u001b[201~".length)}`, RULE].join("\n");
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _socket, guard, confirm) => {
     screen = beforeWrite?.("Enter") ?? screen;

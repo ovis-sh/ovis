@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HerdrPane, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { foregroundChoice, forgetAbsentClaudePanes, selectedPane } from "../agents/claude/claude-selection.ts";
 import type { HandOff } from "../herdr/channel.ts";
@@ -9,7 +10,9 @@ import { HerdrError } from "../herdr/client.ts";
 import { serveWire } from "../herdr/wire.ts";
 import * as served from "../runtime/capabilities.ts";
 import { inputLedger, ovisWriter, typingOf, type Writer } from "../terminal/input-ledger.ts";
+import { REDRAW_POLL_MS } from "./claude-redraw.ts";
 import { createSubmitText } from "./composer.ts";
+import { attachedQueue } from "./pending.fake.ts";
 
 /**
  * A Chat send whose screen reads fall into one of Claude Code's own redraws. The coloured read and the plain reads of one
@@ -38,6 +41,7 @@ const REDRAW: Screen = { plain: EMPTY.plain, ansi: drawn("❯ ").ansi };
 const TAKEN: Screen = { plain: EMPTY.plain, ansi: drawn("", `❯ ${TIP}`, COLOURED).ansi };
 const PASTED: Screen = { plain: drawn(`❯ ${FIRST_ROW}\n  says`).plain, ansi: drawn("", `❯ ${FIRST_ROW}\n  says`, COLOURED).ansi };
 const HALF = drawn(`❯ ${FIRST_ROW}`);
+const BARE = drawn("❯ ");
 const FOLDED = drawn("❯ [Pasted text #1 +2 lines]");
 const dialog = "Add /work/other to this session's folders?\n\n   1. Yes, for this session\n   2. No";
 const DIALOG: Screen = { plain: dialog, ansi: dialog };
@@ -244,6 +248,118 @@ describe.each(runtimes)("on %s", (name, serve) => {
     expect(writes).toEqual(["paste", "Enter"]);
   });
 
+  // herdr-core can leave a Claude at rest without a status
+  describe.each(name === "herdr-core" ? ["idle", "unknown"] : ["idle"])("with the status %s", (now) => {
+    beforeEach(() => { status = now; });
+
+    it.each<[string, () => Screen]>([
+      ["empty", () => BARE],
+      ["missing", () => NO_BOX],
+      ["our folded paste, and empty again in the same look", () => inTurn(FOLDED, BARE)],
+      ["our folded paste, and gone in the same look", () => inTurn(FOLDED, NO_BOX)],
+    ])("leaves the paste without Enter when its box stays %s", async (_what, box) => {
+      const looks = during("Enter", [box]);
+      const since = performance.now();
+      expect(await send(LONG)).toBe("submit_partial");
+      expect(performance.now() - since).toBeGreaterThan(900);
+      expect(looks.taken()).toBeGreaterThan(2);
+      expect(writes).toEqual(["paste"]);
+    });
+
+    it.each([["an empty box", BARE], ["no box", NO_BOX], ["an empty frame", drawn("")], ["half of the paste", HALF]])("presses Enter once %s became the message, and not before", async (_what, redraw) => {
+      during("Enter", [lasting(75, redraw, PASTED)]);
+      const since = performance.now();
+      expect(await send()).toBe("sent");
+      expect(performance.now() - since).toBeGreaterThan(75);
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+  });
+
+  // `claude --ax-screen-reader` draws no box: these are its screens in 2.1.354, on both runtimes
+  describe("with a Claude that draws for a screen reader", () => {
+    const reader = (...prompt: string[]): Screen => screenOf("[Screen Reader Mode: on via flag]", "Claude Code v2.1.354", "auto mode on (shift+tab to cycle)", ...prompt);
+    const REST = reader("$");
+    beforeEach(() => { shown = () => REST; });
+    /** The screens after the paste, from the first look on; the last stays. */
+    const after = (...looks: Screen[]): void => {
+      during("Enter", looks);
+      const enter = shown;
+      shown = () => writes.length === 0 ? REST : enter();
+    };
+
+    it.each([
+      ["in one row", TEXT, [`$  ${TEXT}`]],
+      ["wrapped", TEXT, [`$  ${FIRST_ROW}`, "says"]],
+      ["with a row that starts as its prompt does", "run this:\n$ make install", ["$  run this:", "$ make install"]],
+      ["folded", LONG, ["$  [Pasted text #1 +2 lines]"]],
+    ])("presses Enter once its prompt shows the message %s", async (_how, text, prompt) => {
+      after(REST, reader(...prompt));
+      expect(await send(text)).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it.each([
+      ["nothing", [REST]],
+      ["more than the message", [reader(`$  ${TEXT}, not yet`)]],
+      ["the message above a prompt with nothing in it", [reader(`$  ${TEXT}`, "$")]],
+      ["another folded paste that took the place of ours", [reader("$  [Pasted text #1 +2 lines]"), reader("$  [Pasted text #2 +2 lines]")]],
+    ])("leaves the paste without Enter while its prompt shows %s", async (what, looks) => {
+      after(...looks);
+      expect(await send(what.startsWith("another") ? LONG : TEXT)).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+    });
+
+    it("leaves its paste without Enter behind words that stood there, which nothing tells from Claude's own", async () => {
+      shown = () => reader(writes.length === 0 ? "$  my own" : `$  my own${TEXT}`);
+      expect(await send()).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+    });
+  });
+
+  describe("a queued message", () => {
+    const queue = async (): Promise<string> => {
+      const frames: ServerMessage[] = [];
+      const pane = () => ({ pane_id: PANE, terminal_id: PANE, workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: status, cwd: root, focused: false, revision: 0 }) as HerdrPane;
+      const { owner, delivery, settled } = attachedQueue(pane, (frame) => frames.push(frame), { paneId: PANE, deadline: 20_000 });
+      await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: PANE, text: TEXT, payload: TEXT, delivery: "queue" });
+      await settled();
+      const result = frames.find((frame) => frame.type === "submit-result");
+      return result?.ok ? "sent" : String(result?.code);
+    };
+
+    it.each([["an empty box", BARE], ["no box", NO_BOX], ["half of the paste", HALF]])("gets its Enter once %s became the message, and not before", async (_what, redraw) => {
+      during("Enter", [lasting(75, redraw, PASTED)]);
+      const since = performance.now();
+      expect(await queue()).toBe("sent");
+      expect(performance.now() - since).toBeGreaterThan(75);
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it("stays without Enter when its box stays empty for a second", async () => {
+      during("Enter", [BARE]);
+      const since = performance.now();
+      expect(await queue()).toBe("submit_changed");
+      expect(performance.now() - since).toBeGreaterThan(900);
+      expect(writes).toEqual(["paste"]);
+    });
+
+    it.each([
+      ["a person types in the browser's terminal", () => inputLedger.record(PANE, typingOf("browser"))],
+      ["Claude moves to another conversation", () => record("idle", { sessionId: crypto.randomUUID() })],
+    ])("stays without Enter once %s during the wait", async (_what, happens) => {
+      let box = BARE;
+      during("Enter", [() => box]);
+      const sleep = Bun.sleep;
+      using _pause = spyOn(Bun, "sleep").mockImplementation(async (ms) => {
+        if (box === BARE && ms === REDRAW_POLL_MS) { happens(); box = PASTED; }
+        await sleep(ms);
+      });
+      expect(await queue()).toBe("submit_changed");
+      expect(box).toBe(PASTED);
+      expect(writes).toEqual(["paste"]);
+    });
+  });
+
   it("refuses a redraw that never ends as before, about a second later, with nothing typed", async () => {
     const looks = during("paste", [REDRAW]);
     const since = performance.now();
@@ -434,19 +550,13 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual(["paste", "Enter"]);
     });
 
-    it.each([["no box", NO_BOX], ["an empty frame", drawn("")], ["half of the paste", HALF]])("presses Enter once a redraw that shows %s is over", async (_what, redraw) => {
-      during("Enter", [lasting(75, redraw, PASTED)]);
-      expect(await send()).toBe("sent");
-      expect(writes).toEqual(["paste", "Enter"]);
-    });
-
-    it.each(["paste", "Enter"] as const)("says Claude is not ready when no box comes back for a second before the %s", async (at) => {
-      const looks = during(at, [NO_BOX]);
+    it("says Claude is not ready when no box comes back for a second before the paste", async () => {
+      const looks = during("paste", [NO_BOX]);
       const since = performance.now();
-      expect(await send()).toBe(at === "paste" ? "agent_not_ready" : "submit_partial");
+      expect(await send()).toBe("agent_not_ready");
       expect(performance.now() - since).toBeGreaterThan(900);
       expect(looks.taken()).toBeGreaterThan(2);
-      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+      expect(writes).toEqual([]);
     });
   });
 });
