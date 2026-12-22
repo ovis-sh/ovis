@@ -189,7 +189,7 @@ describe("on Windows", () => {
     writeFileSync(socket, "");
     commandLines = new Map([[TUI, "codex.exe"], [DAEMON, String.raw`"\\?\C:\Users\me\.codex\packages\app-server-daemon\releases\0.179.0-x86_64-pc-windows-msvc\bin\codex.exe" app-server --listen unix:// --analytics-default-enabled --managed-daemon`], [OTHER, "codex.exe app-server"]]);
     const filetime = (pid: number) => BigInt(births.get(pid)! + 11_644_473_600_000) * 10_000n;
-    const users = spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => {
+    const users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async paths => {
       looks++;
       return locks.filter(({ id }) => paths.includes(lockFile(id))).map(({ pid }) => ({ pid, started: filetime(pid) }));
     });

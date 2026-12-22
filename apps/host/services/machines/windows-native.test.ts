@@ -34,7 +34,7 @@ import { startLine } from "../../herdr-core/core-wire-parts.ts";
 import { powershellNativeArgs, shellCommandLine } from "../../platform/shell-quote.ts";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { isAgyProcessName } from "../../agents/agy/agy-store.ts";
-import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
+import { windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
 import { ancestorsToRepoRoot } from "../../skills/walk.ts";
 import { startInteractiveWindowsHerdr } from "../../herdr-host/windows-herdr-start.ts";
 import * as ts from "typescript/ast";
@@ -293,16 +293,16 @@ it.skipIf(!onWindows)("stops skill discovery at the user's home whatever its let
   }
 }, 30_000);
 
-it.skipIf(!onWindows)("finds this process holding an open file through Restart Manager, then observes its release", () => {
+it.skipIf(!onWindows)("finds this process holding an open file through Restart Manager, then observes its release", async () => {
   const root = mkdtempSync(join(tmpdir(), "herdr-agy-native-"));
   const path = join(root, "conversation.lock");
   let fd: number | undefined;
   try {
     fd = openSync(path, "w+");
-    expect(windowsFileUsers([path])?.map(({ pid }) => pid)).toContain(process.pid);
+    expect((await windowsFileUsersAsync([path]))?.map(({ pid }) => pid)).toContain(process.pid);
     closeSync(fd);
     fd = undefined;
-    const after = windowsFileUsers([path]);
+    const after = await windowsFileUsersAsync([path]);
     expect(after).not.toBeNull();
     expect(after!.map(({ pid }) => pid)).not.toContain(process.pid);
   } finally {

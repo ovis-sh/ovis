@@ -51,7 +51,7 @@ async function displayLaunch(pane: HerdrPane, configuredHome?: string): Promise<
     if (birth === null) return null;
     let writers: DisplayLaunch["writers"] = null;
     let home = await certainProcessCodexHome(pid, front.argv);
-    if (process.platform === "win32") home = windowsCodexHome(pid, birth, configuredHome ?? defaultCodexHome());
+    if (process.platform === "win32") home = await windowsCodexHome(pid, birth, configuredHome ?? defaultCodexHome());
     if (home === null) {
       const fallback = configuredHome ?? defaultCodexHome();
       const store = await paneProcessStore(front, fallback);

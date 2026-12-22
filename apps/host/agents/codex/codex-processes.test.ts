@@ -687,7 +687,7 @@ it.each([
     spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text: "", format: "text", source: "recent", truncated: false }),
     spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows),
     spyOn(windows, "windowsProcessStarted").mockImplementation(pid => starts.get(pid)),
-    spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => paths.some(file => file.endsWith(held.slice(home.length)) || file.endsWith("state_5.sqlite"))
+    spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async paths => paths.some(file => file.endsWith(held.slice(home.length)) || file.endsWith("state_5.sqlite"))
       ? [{ pid: 1004, started: BigInt(holderStart + 11_644_473_600_000) * 10_000n }] : []),
   ];
   const platform = process.platform;
@@ -729,7 +729,7 @@ it.each([
   using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, foreground_processes: [launcher] });
   using _table = spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows);
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
-  using _users = spyOn(restartManager, "windowsFileUsers").mockReturnValue([{ pid: 1004, started: 11_644_473_600_130n * 10_000n }]);
+  using _users = spyOn(restartManager, "windowsFileUsersAsync").mockResolvedValue([{ pid: 1004, started: 11_644_473_600_130n * 10_000n }]);
   const platform = process.platform;
   Object.defineProperty(process, "platform", { value: "win32" });
   windows.forgetWindowsProcessTable();
@@ -759,7 +759,7 @@ it.each(["display", "history"])("withholds a Windows %s page when the writer PID
   using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text, format: "text", source: "detection", truncated: false });
   using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => [{ ...writer }]);
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => pid === writer.pid ? writer.started : 90);
-  using _users = spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => {
+  using _users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async paths => {
     const owner = paths.some(file => file.endsWith("state_5.sqlite")) ? { pid: tui.pid, started: 90 } : writer;
     return [{ pid: owner.pid, started: BigInt(owner.started + 11_644_473_600_000) * 10_000n }];
   });
@@ -861,7 +861,7 @@ it.each([
     spyOn(herdr, "agentGet").mockResolvedValue({ pane_id: root, agent: "codex", cwd: root } as Awaited<ReturnType<typeof herdr.agentGet>>),
     spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: root, foreground_processes: [replaced && reads++ > 0 ? next : codex] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>),
     spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof herdr.paneRead>>),
-    spyOn(restartManager, "windowsFileUsers").mockImplementation((paths) => paths.some((file) => file.endsWith(held.slice(home.length))) ? [{ pid: codex.pid, started: 1n }] : []),
+    spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async (paths) => paths.some((file) => file.endsWith(held.slice(home.length))) ? [{ pid: codex.pid, started: 1n }] : []),
   ];
   const platform = process.platform;
   Object.defineProperty(process, "platform", { value: "win32" });

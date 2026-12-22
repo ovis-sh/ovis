@@ -22,7 +22,7 @@ beforeEach(() => {
     writeFileSync(join(home, name), "");
   }
   holders = new Map();
-  users = spyOn(restartManager, "windowsFileUsers").mockImplementation((paths) =>
+  users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async (paths) =>
     holders && paths.flatMap((path) => holders!.get(path.slice(home.length + 1).replaceAll("\\", "/")) ?? [])
       .map((pid) => ({ pid, started: 11_644_473_600_001n * 10_000n + 9_999n })));
   Object.defineProperty(process, "platform", { value: "win32" });
@@ -143,20 +143,20 @@ it("rejects a writer whose cached Codex PID belongs to another process or has no
   expect(await windowsThreadHolder(home, id, async () => [writer])).toBeNull();
 });
 
-it("rejects a different process with the home holder's PID", () => {
+it("rejects a different process with the home holder's PID", async () => {
   holders!.set("state_5.sqlite", [21]);
-  expect(windowsCodexHome(21, 2, home)).toBeNull();
+  expect(await windowsCodexHome(21, 2, home)).toBeNull();
 });
 
-it("places a Codex in a home only when it holds that home's database or its own launch lock", () => {
-  expect(windowsCodexHome(21, 1, home)).toBeNull();
+it("places a Codex in a home only when it holds that home's database or its own launch lock", async () => {
+  expect(await windowsCodexHome(21, 1, home)).toBeNull();
   holders!.set("state_5.sqlite", [22]);
-  expect(windowsCodexHome(21, 1, home)).toBeNull();
-  expect(windowsCodexHome(22, 1, home)).toBe(home);
+  expect(await windowsCodexHome(21, 1, home)).toBeNull();
+  expect(await windowsCodexHome(22, 1, home)).toBe(home);
   holders!.set("tmp/arg0-windows/codex-arg0A/.lock", [21]);
-  expect(windowsCodexHome(21, 1, home)).toBe(home);
+  expect(await windowsCodexHome(21, 1, home)).toBe(home);
   // remembered for that process, not for another that took its number
   holders = null;
-  expect(windowsCodexHome(21, 1, home)).toBe(home);
-  expect(windowsCodexHome(21, 2, home)).toBeNull();
+  expect(await windowsCodexHome(21, 1, home)).toBe(home);
+  expect(await windowsCodexHome(21, 2, home)).toBeNull();
 });

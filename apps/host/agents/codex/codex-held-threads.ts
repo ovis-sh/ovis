@@ -4,7 +4,7 @@ import { open, stat } from "node:fs/promises";
 import nodePath, { join } from "node:path";
 import { argvOf } from "../../platform/linux-process.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
-import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
+import { type FileUser, windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { codexAppServerSocket } from "../../herdr-core/codex-executable.ts";
 import { localCodexCommand } from "../../herdr-core/codex-startup.ts";
@@ -46,7 +46,7 @@ export async function windowsThreadHolderStatus(
   home: string,
   id: string,
   table: () => Promise<ProcessRow[]> = recentProcessTable,
-  fileUsers: typeof windowsFileUsers = windowsFileUsers,
+  fileUsers: (paths: readonly string[]) => FileUser[] | null | Promise<FileUser[] | null> = windowsFileUsersAsync,
 ): Promise<WindowsHolderResult> {
   const path = join(home, "thread-writer-locks", `${id}.lock`);
   let file: ReturnType<typeof lstatSync>;
@@ -57,7 +57,7 @@ export async function windowsThreadHolderStatus(
   }
   if (!file.isFile()) return { kind: "unverified" };
   try {
-    const raw = fileUsers([path]);
+    const raw = await fileUsers([path]);
     if (raw === null) return { kind: "unverified" };
     const users = raw.filter((user) => user.pid !== process.pid);
     if (users.length === 0) return { kind: "unused" };

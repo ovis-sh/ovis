@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
-import { type RestartManagerApi, windowsFileUsers } from "./windows-restart-manager.ts";
+import { FileBusyError, setFilePoolOptions } from "./file-pool.ts";
+import { type RestartManagerApi, windowsFileUsers, windowsFileUsersAsync } from "./windows-restart-manager.ts";
 
 it("answers null when a holder query fails", () => {
   const failing: RestartManagerApi = {
@@ -50,4 +51,16 @@ it("retries and reallocates when RmGetList returns ERROR_MORE_DATA (234) with gr
   const users = windowsFileUsers(["C:\\path\\presence\\test.lock"], mockApi);
   expect(users?.map(({ pid }) => pid)).toEqual([4242, 4243]);
   expect(callIndex).toBe(3);
+});
+
+it("asks on a file thread, and takes a thread that does not answer for no answer", async () => {
+  const asked: unknown[] = [];
+  setFilePoolOptions({ inline: (task) => { asked.push(task); return [{ pid: 7, started: 9n }]; } });
+  try {
+    expect(await windowsFileUsersAsync(["a.lock"])).toEqual([{ pid: 7, started: 9n }]);
+    expect(await windowsFileUsersAsync([])).toEqual([]);
+    expect(asked).toEqual([{ op: "windows-file-users", paths: ["a.lock"] }]);
+    setFilePoolOptions({ inline: () => { throw new FileBusyError("every file thread is busy"); } });
+    expect(await windowsFileUsersAsync(["a.lock"])).toBeNull();
+  } finally { setFilePoolOptions(); }
 });
