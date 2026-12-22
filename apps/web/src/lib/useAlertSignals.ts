@@ -9,7 +9,7 @@ import type { SelectionMark } from "./selectionMark.ts";
 import { alertPcAllowed, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
 import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
-import { dismissBlockedDroplet, dropletAllows, endedTurn, isNews, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
+import { dismissDroplet, dropletAllows, endedTurn, isNews, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
 import { canPlayAlertSound, playAlertSound, recheckAlertSounds, unlockAlertSound, type AlertSoundKind } from "./alertSound.ts";
 import { createAlertTurnPlayer } from "./alertTurns.ts";
 import { splitShows, type SplitState } from "./split.ts";
@@ -39,7 +39,7 @@ function dismissResolvedAlert({ machineId, paneId }: { machineId: string; paneId
   const status = dismissedAlertStatus(previous, next);
   if (!status) return;
   void dismissPaneNotifications(paneId, machineId, status);
-  if (status === "blocked") dismissBlockedDroplet(machineId, paneId);
+  if (status !== "done") dismissDroplet(machineId, paneId, status);
 }
 
 /** A pane's name in an alert: its sidebar name, then its window's (tab's) own name as the PC's roster lists it. */
@@ -168,20 +168,22 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (!pane || !isNews(previous, status)) return;
     const heard = () => !paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) && alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name);
     // one rule for the card, the sound and the notification: what this device chose to hear
-    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string) => {
-      if (!heard() || !dropletAllows(alertsRef.current, status, worked, agentKind)) return;
+    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string): boolean => {
+      if (!heard() || !dropletAllows(alertsRef.current, status, worked, agentKind)) return false;
       if (surfaces.inApp) {
         const kind = status === "blocked" ? "blocked" : status === "failed" ? "failed" : "done";
         dropIn(machine, pane, kind);
         chime(machine, pane, kind === "done" ? "done" : "blocked");
       }
       if (surfaces.notification && alertsOnRef.current && !pushOnRef.current) void showPaneStatusNotification(message.pane_id, `${machine.name} · ${alertName(machine, pane)}`, status, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id, agentKind);
+      return true;
     };
     const agentKind = answered.current.has(pane) ? undefined : pane.agent_kind;
     if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }
     // the card and the sound do not name what is asked: they wait only where this device chose the two apart
     const alike = alertsAllow(alertsRef.current, "blocked", "permission") === alertsAllow(alertsRef.current, "blocked");
-    if (alike) tell({ inApp: true, notification: false });
+    // what is off as the question comes stays quiet, all of it
+    if (alike && !tell({ inApp: true, notification: false })) return;
     settleAsked(key, null);
     asked.current.set(key, {
       machineId: machine.id,

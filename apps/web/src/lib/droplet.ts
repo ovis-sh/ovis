@@ -105,7 +105,9 @@ export function flickVelocity(samples: readonly PressSample[], y: number, now: n
 }
 
 type Listener = (notice: QueuedDroplet) => void;
-type DismissListener = (machineId: string, paneId: string) => void;
+/** The cards that say what a pane rests on: over once it moves on, as its other alerts are. */
+type DismissibleKind = "blocked" | "failed";
+type DismissListener = (machineId: string, paneId: string, kind: DismissibleKind) => void;
 const listeners = new Set<Listener>();
 const dismissListeners = new Set<DismissListener>();
 let nextId = 1;
@@ -129,11 +131,11 @@ export function onDroplet(listener: Listener): () => void {
   };
 }
 
-export function dismissBlockedDroplet(machineId: string, paneId: string): void {
-  for (const listener of dismissListeners) listener(machineId, paneId);
+export function dismissDroplet(...of: Parameters<DismissListener>): void {
+  for (const listener of dismissListeners) listener(...of);
 }
 
-export function onDismissBlockedDroplet(listener: DismissListener): () => void {
+export function onDismissDroplet(listener: DismissListener): () => void {
   dismissListeners.add(listener);
   return () => {
     dismissListeners.delete(listener);

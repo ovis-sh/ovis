@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
-import { act, createElement, useRef, useState } from "react";
+import { act, createElement, Fragment, useRef, useState, type ReactNode } from "react";
 import type { HerdrPane, ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import { DEFAULT_ALERTS, paneNotificationTag, type AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import { DROPLET_REPEAT_MS, onDroplet, type QueuedDroplet } from "./droplet.ts";
+import { dismissDroplet, DROPLET_REPEAT_MS, onDroplet, type QueuedDroplet } from "./droplet.ts";
+import { Droplet } from "../components/Droplet.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { dismissPaneNotifications, showPaneStatusNotification, showTestNotification } from "./notifications.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { installOtherPcs, OtherPcs, otherPcId, withOtherPcs, type OtherPcEvents, type OtherPcTransport } from "./relay/otherPcs.ts";
 import type { Settings } from "./settings-model.ts";
+import { SettingsProvider } from "./settings.ts";
 import { useAlertSignals } from "./useAlertSignals.ts";
 import { useRosterEvents, useRosterLoader } from "./useMachineRoster.ts";
 
@@ -114,13 +116,13 @@ const alertParams = (prefs: AlertPrefs, turnStart = new Map<string, number>()) =
   machinesRef: ref<Machine[]>([]), alertsRef: ref(prefs), alertsOnRef: ref(true), pushOnRef: ref(false), statusRef: ref(new Map()), turnStartRef: ref(turnStart), lastTurnRef: ref(new Map()), alertSoundRef: ref(false),
 });
 
-async function signals(prefs: AlertPrefs = DEFAULT_ALERTS) {
+async function signals(prefs: AlertPrefs = DEFAULT_ALERTS, beside: ReactNode = null) {
   let api!: ReturnType<typeof useAlertSignals>;
   const opened: NotificationTarget[] = [];
   const turnStart = new Map<string, number>();
   const params = alertParams(prefs, turnStart);
   function Probe() { api = useAlertSignals({ ...params, locked: false }); return null; }
-  await page.render(createElement(Probe));
+  await page.render(createElement(Fragment, null, createElement(Probe), beside));
   const target = { current: (to: NotificationTarget) => { opened.push(to); } };
   return {
     opened,
@@ -305,6 +307,18 @@ describe("one rule for the card, the sound and the page's own notification", () 
     expect(cards.map(({ kind }) => kind)).toEqual(["blocked"]);
   });
 
+  it("tells nothing of a question that came while questions were off, also when they are turned on right after", async () => {
+    windowIs("covered");
+    desktopApp();
+    const prefs = { ...DEFAULT_ALERTS, input: false };
+    const api = await signals(prefs);
+    api.roster(machine("working"));
+    api.status(machine("working"), status("blocked"));
+    prefs.input = true;
+    await pass(1_600);
+    expect([cards, tray]).toEqual([[], []]);
+  });
+
   it("shows no card for a permission this device does not want, and none before it is known to be one", async () => {
     windowIs("front");
     const api = await signals({ ...DEFAULT_ALERTS, permission: false });
@@ -321,6 +335,21 @@ describe("one rule for the card, the sound and the page's own notification", () 
 });
 
 describe("an alert that is over", () => {
+  it("takes an error's card away once the pane works again, and leaves another pane's", async () => {
+    windowIs("front");
+    page.setGlobals({ ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+    const failed = { turn_failed: true } as const;
+    const api = await signals({ ...DEFAULT_ALERTS, error: true }, createElement(SettingsProvider, null, createElement(Droplet, { onOpen: () => {} })));
+    const card = () => page.window.document.querySelector(".droplet")?.getAttribute("data-phase");
+    api.roster(machine("working"));
+    await act(async () => { api.status(machine("idle", failed), status("idle", failed)); });
+    expect(card()).toBe("in");
+    await act(async () => { dismissDroplet("local", "w1:p2", "failed"); dismissDroplet("local", "w1:p1", "blocked"); });
+    expect(card()).toBe("in");
+    await act(async () => { api.status(machine("idle", failed), status("working")); });
+    expect(card()).toBe("out");
+  });
+
   const error = () => put("Desk · build", { tag: paneNotificationTag("w1:p1", "local"), body: "stopped on an error", data: { pane_id: "w1:p1", machine_id: "local", alert_id: "a", kind: "error" } });
 
   for (const next of ["working", "blocked", "idle"]) {
