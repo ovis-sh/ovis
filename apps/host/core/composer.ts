@@ -1023,6 +1023,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
               await inputController.sendKeys(clear.writer, paneId, CLAUDE_CLEAR_INPUT_KEYS,
                 // at once, as freeClaudeBox's Esc, but as typing: after an automatic Ctrl+U hc still believes in the draft
                 { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" });
+              clearedDraft = true;
             } catch (error) {
               if (!keyRefused(error)) throw error;
               // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again
@@ -1031,9 +1032,10 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
               const other = writerRefusal();
               if (other) throw other;
               await clearScreenReady();
-              throw claudeInputEmpty(...reads) ? draftGone() : new InputDraftError(claudeClearableDraft(...reads), identity ?? undefined, null, claudeRefusalMessage(reads[0]));
+              if (!claudeInputEmpty(...reads)) throw new InputDraftError(claudeClearableDraft(...reads), identity ?? undefined, null, claudeRefusalMessage(reads[0]));
+              // the draft left the box by itself: as over a box that was empty from the start, only another message goes on
+              if (text === clearDraft) throw draftGone();
             }
-            clearedDraft = true;
             const stillDraft = async (): Promise<boolean> => {
               try { await clearScreenReady(); } catch (error) { if (error instanceof ClaudeBoxMovedError) return true; throw error; }
               return claudeInputDraft(...reads);

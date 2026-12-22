@@ -466,7 +466,7 @@ const MEANWHILE = {
 const REFUSED = {
   "the copy of a cancelled message": { "cleared the box": null, "typed on": { code: "input_draft", draft: "previous, and more" }, "opened a dialog": { code: "agent_blocked" } },
   "a paste taken back": { "cleared the box": { code: "input_changed" }, "typed on": { code: "input_changed" }, "opened a dialog": { code: "agent_blocked" } },
-  "a draft for Clear it and send": { "cleared the box": { code: "agent_not_ready" }, "typed on": { code: "input_draft", draft: "a draft, and more" }, "opened a dialog": { code: "agent_blocked" } },
+  "a draft for Clear it and send": { "cleared the box": null, "typed on": { code: "input_draft", draft: "a draft, and more" }, "opened a dialog": { code: "agent_blocked" } },
 };
 
 for (const [what, { text, ask }] of Object.entries(CLEARS) as [keyof typeof CLEARS, typeof CLEARS[keyof typeof CLEARS]][]) {
@@ -517,7 +517,8 @@ for (const [what, { text, ask }] of Object.entries(CLEARS) as [keyof typeof CLEA
 
   it.skipIf(!linux).each(Object.keys(MEANWHILE) as (keyof typeof MEANWHILE)[])(
     `presses no key for ${what} on herdr-core once someone has %s right before it goes`, async meanwhile => {
-      const { failed, pressed } = await onCore({ painted: () => { screen = MEANWHILE[meanwhile](text); } });
+      let changed = false;
+      const { failed, pressed } = await onCore({ painted: () => { if (!changed) screen = MEANWHILE[meanwhile](text); changed = true; } });
       expect(pressed).toEqual([]);
       told(failed, meanwhile);
     });
@@ -534,10 +535,13 @@ for (const [what, { text, ask }] of Object.entries(CLEARS) as [keyof typeof CLEA
     `has herdr press no key for ${what} once someone has %s at the last look, and says so`, async meanwhile => {
       const { clear } = await asked();
       const send = client.paneSendKeys;
-      const sending = spyOn(client, "paneSendKeys").mockImplementation((...key) => { screen = MEANWHILE[meanwhile](text); return send(...key); });
+      let changed = false;
+      const sending = spyOn(client, "paneSendKeys").mockImplementation((...key) => { if (!changed) screen = MEANWHILE[meanwhile](text); changed = true; return send(...key); });
+      onCall = call => { if (call.method === "pane.send_text") screen = box("chat"); };
       try {
         const failed = await clear().then(() => null, (error: unknown) => error);
-        expect(typed()).toEqual([]);
+        // Clear it and send has a message of its own, which goes into the emptied box
+        expect(typed().map(call => call.params["keys"] ?? call.params["text"])).toEqual(chords && failed === null ? ["\u001b[200~chat\u001b[201~", ["Enter"]] : []);
         told(failed, meanwhile);
       } finally { sending.mockRestore(); }
     });
@@ -591,6 +595,43 @@ it.skipIf(!linux).each([
   await expect(submit()("w:p1", "chat", "chat", Date.now(), false, undefined, { clearDraft: "a draft", confirmation, writer, afterWriteFailure }))
     .rejects.toMatchObject(answer);
   expect(uncertain).toBe(gone);
+});
+
+/** Clear it and send (`text`) of "a draft", which leaves the box right before the clearing keys. `left` is told then. */
+async function clearedMeanwhile(text: string, left: () => void = () => {}): Promise<unknown> {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = box("a draft");
+  uncertain = false;
+  const refused = await submit()("w:p1", text, text, Date.now()).then(() => null, error => error);
+  const confirmation = { draft: refused.draft, identity: refused.identity, box: refused.box };
+  const send = client.paneSendKeys;
+  let gone = false;
+  const sending = spyOn(client, "paneSendKeys").mockImplementation((...key) => { if (!gone) { gone = true; screen = box(""); left(); } return send(...key); });
+  onCall = call => { if (call.method === "pane.send_text") screen = box(text); };
+  calls.length = 0;
+  try { return await submit()("w:p1", text, text, Date.now(), false, undefined, { clearDraft: "a draft", confirmation, afterWriteFailure }).then(() => null, (error: unknown) => error); }
+  finally { sending.mockRestore(); }
+}
+
+it.skipIf(!linux)("sends over a draft that its writer sent in the terminal right before it was cleared", async () => {
+  // Claude is at work on it, and has written its own record again
+  expect(await clearedMeanwhile("chat", () => { status = "working"; record("working"); })).toBeNull();
+  expect(typed().map(call => call.method)).toEqual(["pane.send_text", "pane.send_keys"]);
+});
+
+it.skipIf(!linux)("does not send the draft itself again once it left the box right before it was cleared", async () => {
+  expect(await clearedMeanwhile("a draft")).toMatchObject({ code: "agent_not_ready" });
+  expect(typed()).toEqual([]);
+  expect(uncertain).toBe(false);
+});
+
+it.skipIf(!linux)("does not say that a draft was cleared which left the box by itself, when the message is refused after that", async () => {
+  const paste = spyOn(client, "paneSendText").mockRejectedValue(new HerdrError("agent_not_found", "no such pane", true));
+  try {
+    expect(await clearedMeanwhile("chat")).toMatchObject({ code: "agent_not_found" });
+    expect(uncertain).toBe(false);
+  } finally { paste.mockRestore(); }
 });
 
 it.skipIf(!linux)("takes the same command key again after a Clear it and send whose last look refused", async () => {
