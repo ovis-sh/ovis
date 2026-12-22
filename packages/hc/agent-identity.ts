@@ -187,7 +187,7 @@ function isHermesRelaunched([program, ...words]: readonly string[]): boolean {
     return source !== undefined && isHermesLauncher([program, "-I", "-c", unquoted(source), ...argv.slice(1)]);
   }
   return script !== undefined && /^python(?:3(?:\.\d+)?)?$/u.test(nodePath.posix.basename(program))
-    && nodePath.posix.basename(unquoted(script)) === "hermes";
+    && /(?:^|\/)hermes$/u.test(unquoted(script));
 }
 
 /** Hermes as its POSIX installer's launcher starts it, and as it goes on in that process after an update (#7040). */

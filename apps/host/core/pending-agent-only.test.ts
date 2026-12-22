@@ -529,9 +529,11 @@ it.each([
   ["itself after an update from an older install", hermesRelaunchedArgv([], { script: "/home/u/.hermes/hermes-agent/venv/bin/hermes" }), true],
   ["its entry script under a Python named by its version", ["/home/u/v/bin/python3.14", "/home/u/v/bin/hermes"], true],
   ["its entry script behind Python's own options", ["python3", "-u", "/home/u/v/bin/hermes", "chat"], true],
+  ["its entry script on Windows", ["C:\\Users\\u\\venv\\Scripts\\python.exe", "C:\\Users\\u\\venv\\Scripts\\hermes"], true],
   ["other inline code", ["python3", "-I", "-c", "print('unrelated process')"], false],
   ["other code started as Hermes goes on after an update", ["python3", "-I", "-I", "-c", hermesRelaunchedArgv().at(-1)!.replace("hermes_cli.main", "unrelated.main")], false],
   ["another module given Hermes as a word", ["python3", "-m", "http.server", "hermes"], false],
+  ["a script on Windows whose name only ends in Hermes's", ["C:\\v\\python.exe", "C:\\v\\nothermes"], false],
   ["a shell in Hermes's own process", ["bash"], false],
 ] as const)("checks that Hermes is in front before an agent-only Chat send: %s", async (_what, argv, accepted) => {
   const d = delivery({ pid: 41001, name: "hermes", argv: [...argv] }, "idle", undefined, "hermes");

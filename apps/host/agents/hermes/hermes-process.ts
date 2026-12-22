@@ -6,10 +6,7 @@ import { isHermesInstalledLauncher } from "../../../../packages/hc/agent-identit
  * or a Chat message even when its arguments contain a path named Hermes.
  */
 export function isHermesForeground(entry: { name?: string | null; argv0?: string | null; argv?: readonly string[] | null }): boolean {
-  const named = (value: string) => {
-    const lower = value.toLowerCase();
-    return lower === "hermes" || lower === "hermes.exe" || lower.endsWith("/hermes") || lower.endsWith("\\hermes.exe");
-  };
+  const named = (value: string) => /(?:^|[\\/])hermes(?:\.exe)?$/u.test(value.toLowerCase());
   const argv = entry.argv ?? [];
   if (isHermesInstalledLauncher(argv)) return true;
   const first = argv[0] ?? entry.argv0 ?? entry.name ?? "";

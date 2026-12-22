@@ -93,12 +93,18 @@ const NPM_ENTRIES: Partial<Record<string, RegExp>> = {
   pi: PI_NPM_ENTRY,
 };
 
+/** The agents whose own check reads the whole command, where a script's name alone does not tell. */
+const OWN_CHECKS: Partial<Record<string, (entry: { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }) => boolean>> = {
+  omo: ({ argv }) => isOmoProcess(argv ?? []),
+  hermes: isHermesForeground,
+};
+
 export function agentProcesses<T extends { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }>(processes: readonly T[], agent: string): T[] {
   const native = processes.filter((entry) => programName(entry.argv?.[0] ?? entry.argv0 ?? entry.name ?? "") === agent);
+  const ownCheck = OWN_CHECKS[agent];
   const interpreted = processes.filter((entry) => {
+    if (ownCheck) return ownCheck(entry);
     const argv = entry.argv ?? [];
-    if (agent === "omo") return isOmoProcess(argv);
-    if (agent === "hermes") return isHermesForeground(entry);
     const runtime = programName(argv[0] ?? "");
     return ["node", "bun", "python", "python3"].includes(runtime) && programName(argv[1] ?? "") === agent
       || ["node", "bun"].includes(runtime) && NPM_ENTRIES[agent]?.test(argv[1] ?? "") === true;
