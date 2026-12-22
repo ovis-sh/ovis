@@ -197,11 +197,15 @@ function agyAwaitsDraw(paneId: string, screen: string): boolean {
 }
 
 /**
- * How long after its dialog Copilot may still add the rows of the calls it made to the screen above it (at most 165 ms,
- * recorded on 1.0.109, 1.0.121 and 1.0.130; "! Create the output file · awaiting approval"). The card's id covers those
- * rows, so a card read before them would be refused as another one a moment later, with the same dialog up (#5524).
+ * How long after its dialog Copilot may still add the rows of the calls it made to the screen above it (45 to 235 ms on
+ * 1.0.121; 1.0.109 and 1.0.130 do too). The card's id covers those rows, so a card read before them would be refused as
+ * another one a moment later, with the same dialog up (#5524). On a busy PC they were seen after over 400 ms, so the
+ * wait is longer while the row of the call that asks is not there; 1.0.109 and the folder trust have none.
  */
 const COPILOT_DRAW_MS = 250;
+const COPILOT_LATE_DRAW_MS = 500;
+/** "! Create the output file · awaiting approval" */
+const COPILOT_AWAITING_RE = /^ *! \S.* · awaiting approval\b/mu;
 const COPILOT_DRAW_STEP_MS = 50;
 
 /**
@@ -215,13 +219,14 @@ async function copilotDrawn(paneId: string, screen: string): Promise<string | nu
   let seen = copilotDialogSeen.get(paneId);
   // seen at a time still to come: the clock was set back since, and the wait would last as long
   if (seen?.dialog !== dialog || seen.at > Date.now()) copilotDialogSeen.set(paneId, seen = { dialog, at: Date.now() });
-  const drawnBy = seen.at + COPILOT_DRAW_MS;
+  const { at } = seen;
+  const drawnBy = (shown: string): number => at + (COPILOT_AWAITING_RE.test(shown) ? COPILOT_DRAW_MS : COPILOT_LATE_DRAW_MS);
   let latest = screen;
-  while (Date.now() < drawnBy) {
+  while (Date.now() < drawnBy(latest)) {
     await Bun.sleep(COPILOT_DRAW_STEP_MS);
     const reading = liveScreen(paneId);
     reading.catch(() => undefined);
-    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy - Date.now())).then(() => null)]);
+    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy(latest) - Date.now())).then(() => null)]);
     if (read === null || copilotDialogText(read) !== dialog || copilotDialogSeen.get(paneId) !== seen) return null;
     latest = read;
   }

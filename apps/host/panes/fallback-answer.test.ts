@@ -336,6 +336,22 @@ test.each(APPROVALS)("takes the answer to Copilot 1.0.121's approval of %s, read
   });
 });
 
+// on a busy PC the row of the call that asks was seen over 400 ms after its dialog (1.0.121): a card made without it was refused
+test("waits for the row of the call a Copilot approval is about, though it comes late", async () => {
+  const [before, after] = [recorded("copilot-1.0.121-approve-command-a"), recorded("copilot-1.0.121-approve-command-b")];
+  expect([before, after].map((screen) => screen.includes("· awaiting approval"))).toEqual([false, true]);
+  await withPane("copilot", "blocked", before, async (pane) => {
+    forgetPromptAsking("p_1");
+    let from: number | undefined;
+    pane.onRead = () => { from ??= performance.now(); if (performance.now() - from > 350) pane.screen = after; };
+    const prompt = (await card())!;
+    pane.onRead = undefined;
+    pane.screen = after;
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["text:1"]);
+  });
+});
+
 // a call made beside the one that asks has a mark that turns ten times a second as long as the dialog waits
 test("takes the answer to a Copilot approval while the mark of a tool beside it turns", async () => {
   const screen = recorded("copilot-1.0.121-approve-parallel");
