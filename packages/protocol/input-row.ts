@@ -98,12 +98,13 @@ export const claudeInputRow: InputRowRecognizer = (screen) => {
 const CODEX_HINT = /\besc (back|cancel|close|exit|dismiss)\b|\bq close\b|\benter (select|submit|save|continue|open|resume)\b/;
 
 /**
- * What Codex writes under its composer only while that is empty and nothing lies over it: `? for shortcuts` at rest
- * (`? for shortc` at 40 columns) and, from 0.175, `esc to interrupt` in its place while a turn runs, which it draws
- * before herdr reports the agent working. A narrow row drops `? for shortcuts` first and keeps `← for agents`. The
- * keys can be remapped. A question's own hints are parted by ` | `.
+ * What Codex writes under its composer only while that is empty and nothing lies over it: `? for shortcuts` (`? for
+ * shortc` at 40 columns), and `← for agents` at the start of the row. From 0.175 the first gives way to `esc to interrupt`
+ * while an answer streams, which Codex draws before herdr reports it working, and goes first in a narrow row.
+ * `esc to interrupt` alone proves nothing: it stands over a draft too. Nor does the row above, whose end is the talk's
+ * title in any words.
  */
-const CODEX_FREE_HINT = /\? for|(?:^ *| · )\S+(?: \S+)? (?:for agents|to interrupt)(?= ·| {2}|$)/;
+const CODEX_FREE_HINT = /\? for|^ {2}← for agents/;
 
 /**
  * Codex: the bottom-most `› ` row (`» ` at Ultra reasoning effort; not a numbered `› 1.` choice), its mark not

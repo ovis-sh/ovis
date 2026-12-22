@@ -138,6 +138,15 @@ it.each([
   expect(d.rows()).toEqual([]);
 });
 
+it.each(["skills for agents", "how to interrupt"])("keeps a follow-up out of a draft with a blank first row, whatever the talk is called (%s)", async title => {
+  const d = pane();
+  d.now.screen = `• Working (2s • esc to interrupt)\n›\n  second row of a draft\n\n  stub default · ~/work · ${title}\n  tab to queue message`;
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "codex" });
+  expect(d.typed).toEqual([]);
+  expect(d.rows()).toEqual(["later queued"]);
+});
+
 it.each(["working", "idle", "other-thread", "turn-wait"] as const)("uses the current Codex queue binding at commit (%s)", async mode => {
   const d = pane();
   d.now.session = selectedThread("first");

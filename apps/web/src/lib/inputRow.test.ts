@@ -252,13 +252,22 @@ describe("inputRowState on recorded screens", () => {
       expect(inputRowState("codex", screenFromAnsi(read(name))), name).toBe(expected);
       expect(typedDraft("codex", screenFromAnsi(read(name))), name).toBeFalse();
     }
-    const under = (row: string, ...hints: string[]): InputRowState | null =>
-      inputRowState("codex", screenFromAnsi([row, "", "  stub default · ~/work", ...hints].join("\n")));
+    const titled = (title: string, row: string, ...hints: string[]): InputRowState | null =>
+      inputRowState("codex", screenFromAnsi([row, "", `  stub default · ~/work · ${title}`, ...hints].join("\n")));
+    const under = (row: string, ...hints: string[]): InputRowState | null => titled("a talk", row, ...hints);
     const empty = "› \u001b[2mAsk Codex to do anything\u001b[0m";
-    expect(under(empty, "  esc to interrupt")).toBe("ready");
-    expect(under(empty, "  esc twice to interrupt        Vim: Insert")).toBe("ready");
+    // the narrowest rows leave one blank between the hint and the warnings, as recorded on Windows
+    expect(under(empty, "  ← for agents ⚠ 1 · f2")).toBe("ready");
     expect(under(empty, "  ← for agents", "  ctrl+x to interrupt")).toBe("ready");
     expect(under("› typed", "  tab to queue message · esc to interrupt")).toBe("draft");
+    // a draft whose first row is blank looks empty there: `esc to interrupt` stands over a draft too, and the talk's
+    // title, its first message, ends the row above in any words
+    expect(under("›", "  esc to interrupt")).toBe("covered");
+    for (const title of ["skills for agents", "UI for agents", "how to interrupt", "← for agents"]) {
+      expect(titled(title, "›\n  second row"), title).toBe("covered");
+      expect(titled(title, "›\n  second row", "  tab to queue message · esc to interrupt"), title).toBe("covered");
+      expect(titled(title, empty, "  reverse-i-search:"), title).toBe("covered");
+    }
     // the search through earlier prompts takes what is typed
     expect(under(empty, "  reverse-i-search:  enter accept · esc cancel")).toBe("gone");
     expect(under(empty, "  reverse-i-search:")).toBe("covered");
