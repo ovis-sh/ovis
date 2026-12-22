@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, mock, setSystemTime, spyOn } from "b
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import type { ConversationTurn, PendingMessage } from "../../../../packages/protocol/protocol.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { pendingMessages } from "./pendingMessages.ts";
+import { pendingMessages, PendingMessageStore } from "./pendingMessages.ts";
 import { clearMachineWaitingSends, forgetWaitingSends, rememberWaitingSend, settleWaitingSends, shownRow, stampedBaseline, waitingKey } from "./sentWaiting.ts";
 
 /** Each test has a pane of its own. */
@@ -106,4 +106,108 @@ it.each([["yes", undefined], [LONG, "lost"]])("after a lost connection forgot an
 it("keeps a message a PC took without a receipt: only this browser's clock dates it", () => {
   pendingMessages.keepUnconfirmed(owner, LONG);
   expect(shown(turn(LONG, Date.now() - PC + 60_000))).toBeUndefined();
+});
+
+/** One more tab of this browser: a memory of its own, the same storage. */
+const tab = (): PendingMessageStore => new PendingMessageStore(() => paneLifetimes.paneStorage);
+const heldAfterAll = (page: PendingMessageStore): void => { page.publish(owner, [], [{ id: "a", outcome: "held", resumed: true, until: Date.now() + 60_000 }], "B1"); };
+/** Tab `a` showed the PC begin to type; its connection ended, and the PC told tab `b` that it held the message. */
+const twoTabs = (): { a: PendingMessageStore; b: PendingMessageStore } => {
+  const a = tab(), b = tab();
+  a.publish(owner, [row("a", LONG)], [], "A1");
+  b.read(owner);
+  a.publish(owner, [sending("a", LONG)], [], "A1");
+  b.refresh(owner);
+  heldAfterAll(b);
+  return { a, b };
+};
+/** Tab `a` hears only now that its connection ended, and tells the storage what it knew. */
+const closes = (a: PendingMessageStore, b: PendingMessageStore): void => { a.suspend(owner, "A1"); b.refresh(owner); a.refresh(owner); };
+const resend = (page: PendingMessageStore, uncertain: boolean): void => {
+  expect(page.begin(owner, "a")).toBe(true);
+  expect(page.unconfirm(owner, "a")).toBe(true);
+  page.fail(owner, "a", { code: uncertain ? "disconnected" : "agent_blocked", message: "" }, uncertain, 0);
+  page.end(owner, "a");
+};
+/** What `a`, `b` and a page loaded now each find for these turns. */
+const found = (pages: { a: PendingMessageStore; b: PendingMessageStore }, ...turns: ConversationTurn[]): (string | undefined)[] => [pages.a, pages.b, tab()].map((page) => {
+  expect(page.read(owner).map(({ id }) => id)).toEqual(["a"]);
+  return shownRow(key, page.read(owner), turns);
+});
+const NOWHERE = [undefined, undefined, undefined], EVERYWHERE = ["a", "a", "a"];
+
+it("finds a row in each tab that keeps it", () => {
+  const a = tab(), b = tab();
+  a.publish(owner, [row("a", LONG)], [], "A1");
+  b.read(owner);
+  a.publish(owner, [sending("a", LONG)], [], "A1");
+  closes(a, b);
+  expect(found({ a, b }, turn(LONG, 5_000))).toEqual(EVERYWHERE);
+});
+
+it.each([
+  ["", () => {}],
+  [", once that tab's connection ends too", (b) => { b.suspend(owner, "B1"); }],
+  [", once the receipt runs out", () => { setSystemTime(Date.now() + 61_000); }],
+  [", once it was sent again and may not have arrived", (b) => { resend(b, true); }],
+  [", once it was sent again and refused", (b) => { resend(b, false); b.suspend(owner, "B1"); }],
+] as [string, (b: PendingMessageStore) => void][])("keeps a message the PC told another tab it held%s", (_, then) => {
+  const before = twoTabs();
+  closes(before.a, before.b);
+  then(before.b);
+  before.a.refresh(owner);
+  expect(found(before, turn(LONG, 5_000))).toEqual(NOWHERE);
+  data.clear();
+  const after = twoTabs();
+  then(after.b);
+  closes(after.a, after.b);
+  expect(found(after, turn(LONG, 5_000))).toEqual(NOWHERE);
+});
+
+it("keeps it also when the tab that lost its connection reads the PC's last frame only then", () => {
+  const a = tab(), b = tab();
+  a.publish(owner, [row("a", LONG)], [], "A1");
+  heldAfterAll(b);
+  a.publish(owner, [sending("a", LONG)], [], "A1");
+  b.refresh(owner);
+  closes(a, b);
+  expect(found({ a, b }, turn(LONG, 5_000))).toEqual(NOWHERE);
+});
+
+it("takes the old time from no frame of the PC that comes after it", () => {
+  const { a } = twoTabs();
+  a.publish(owner, [sending("a", LONG)], [], "A1");
+  a.suspend(owner, "A1");
+  expect(found({ a, b: a }, turn(LONG, 5_000))).toEqual(NOWHERE);
+});
+
+it("does not take the turn of a first try for one sent again", () => {
+  lose(sending("a", LONG));
+  resend(pendingMessages, true);
+  expect(shown(turn(LONG, 5_000))).toBeUndefined();
+  reload();
+  expect(left()).toEqual(["a:uncertain"]);
+  expect(shown(turn(LONG, 5_000))).toBeUndefined();
+});
+
+it("takes the old time from no tab that still runs an Ovis without this rule", () => {
+  const { a, b } = twoTabs();
+  b.suspend(owner, "B1");
+  data.set(`ovis:pending:${owner}`, JSON.stringify({ version: 1, messages: [{ ...sending("a", LONG), state: "uncertain" }] }));
+  b.refresh(owner);
+  a.refresh(owner);
+  expect(found({ a, b }, turn(LONG, 5_000))).toEqual(NOWHERE);
+});
+
+it.each(["a", "b"] as const)("goes by the time the PC names for a message sent again: from tab %s", (from) => {
+  const tabs = twoTabs();
+  closes(tabs.a, tabs.b);
+  resend(tabs[from], true);
+  tabs[from].publish(owner, [sending("a", LONG, 60_000)], [], "next");
+  // the other tab reads what was saved only now
+  closes(tabs.a, tabs.b);
+  tabs[from].suspend(owner, "next");
+  closes(tabs.a, tabs.b);
+  expect(found(tabs, turn(LONG, 5_000))).toEqual(NOWHERE);
+  expect(found(tabs, turn(LONG, 60_400))).toEqual(EVERYWHERE);
 });
