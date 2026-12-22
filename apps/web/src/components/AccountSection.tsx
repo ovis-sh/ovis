@@ -159,8 +159,8 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   const { pcs: pcList, methods: methodList } = accountLists();
   const shownAccount = view.kind === "signed-in" ? view.account : null;
   const listed = useAccountList(pcList, shownAccount ?? undefined);
-  // none where the first read failed, whose error says why
-  const pcs = useMemo(() => shownAccount === null || listed === null || listed === SIGNED_OUT ? null : myPcs(listed.value ?? [], [], { now: accountNow() }), [shownAccount, listed]);
+  // null until a read answered: after a first read that failed, which PCs the account has is not known
+  const pcs = useMemo(() => shownAccount === null || listed?.value === undefined ? null : myPcs(listed.value, [], { now: accountNow() }), [shownAccount, listed]);
   const methods = useAccountList(methodList, shownAccount ?? undefined)?.value ?? null;
   const fallback: AccountProvider[] = bridge ? desktopProviders(bridge) : ["github"];
   const [offer, setOffer] = useState<OfferedProviders | null>(null);
@@ -287,9 +287,9 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   useEffect(() => {
     const signedIn = view.kind === "signed-in" ? view : null;
     onAccount?.({ signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs, provider: signedIn?.provider ?? null,
-      noPcs: listed?.value !== undefined && pcs?.length === 0 && signedIn?.error === null, reachable: !unreachable,
+      noPcs: pcs?.length === 0 && signedIn?.error === null, reachable: !unreachable,
       loading: offered && view.kind === "loading" });
-  }, [onAccount, view, listed, pcs, unreachable, offered]);
+  }, [onAccount, view, pcs, unreachable, offered]);
   // closing Settings ends a device sign-in still waiting: its session is then never kept
   useEffect(() => () => { deviceSignIn.current?.abort(); loads.current++; }, []);
   // the link page's one button says what it leads to, only where the sign-in does add the PC: one in no account,
@@ -682,7 +682,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
       {asked !== null && <button type="button" className="btn btn-ghost" onClick={() => setDeleteAsked(null)}>{t("Cancel")}</button>}
     </>
   );
-  const plan = view.kind === "signed-in" && view.limits !== null ? formatAccountLimits(t, view.limits, pcs?.filter((pc) => pc.listed).length ?? 0) : null;
+  const plan = view.kind === "signed-in" && view.limits !== null && pcs !== null ? formatAccountLimits(t, view.limits, pcs.filter((pc) => pc.listed).length) : null;
   const deleteRefused = view.kind === "signed-in" && deleteFailed?.account === view.account ? deleteFailed.message : null;
   // a way in still settling may not delete the account: the ways in say from when
   const settling = view.kind === "signed-in" && methods !== null ? settlingUntil(methods.identities, view.provider, Date.now()) : null;

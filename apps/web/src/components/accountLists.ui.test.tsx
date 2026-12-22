@@ -266,3 +266,16 @@ it.each(["Add", "No"])("sends nothing for %s on a card whose sign-in another tab
   await until(() => document.querySelector("[data-unconfirmed-pc] .account-error") !== null || cards() === 0);
   expect(sent.mock.calls.map(([to]) => new Request(to).url).filter((to) => to.startsWith("https://account.test/"))).toEqual([]);
 });
+
+it("says the account's PCs are unknown, never none, until a read of them answered", async () => {
+  const seen: AccountState[] = [];
+  // the PCs' read fails while the ways in are still on their way
+  const methods = Promise.withResolvers<void>();
+  spyOn(AccountService.prototype, "identities").mockImplementation(async () => { await methods.promise; return { identities: [], history: [] }; });
+  fails = true;
+  await page.render(<SettingsProvider><AccountSection onAccount={(state) => { seen.push(state); }} signInElsewhere /></SettingsProvider>);
+  await failed("pcs");
+  await act(async () => { methods.resolve(); });
+  await until(() => document.querySelector('[role="alert"]') !== null);
+  expect(seen.filter(({ pcs }) => pcs !== null)).toEqual([]);
+});
