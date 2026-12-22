@@ -26,6 +26,7 @@ afterEach(async () => { await fake.stop(); rmSync(stateDir, { recursive: true, f
 /** One run of the server: the next one starts from the state folder this one leaves. */
 const start = (options: Partial<PushServiceOptions> = {}) => createPushService({ loopbackHttp: true, stateDir, timing: { short: 0, long: 0, longTurn: 0 }, ...options });
 const asked = () => fake.received.map(({ payload }) => payload).filter(({ kind }) => kind === "input").map(({ pane_id }) => pane_id);
+const kinds = (): unknown[] => fake.received.map(({ payload }) => payload.kind);
 const kept = () => JSON.parse(readFileSync(join(stateDir, "push-questions.json"), "utf8")) as { pane: string; owed: string[] }[];
 
 type Push = ReturnType<typeof createPushService>;
@@ -75,6 +76,32 @@ describe("a remote PC", () => {
     remoteRoster(push, [pane("w1:p1", "blocked")]);
     await push.settled();
     expect(asked()).toEqual(["w1:p1"]);
+  });
+
+  const raced = (push: Push, status: AgentStatus): void => push.seed([pane("w1:p1", status)], "srv", "Server", undefined, { newer: new Set(["w1:p1"]) });
+  it.each([
+    ["a roster that raced it showed the pane waiting", (push: Push) => { raced(push, "blocked"); }, ["done"]],
+    ["a roster that raced it showed the pane at rest", (push: Push) => { raced(push, "done"); }, []],
+    ["the pane closed, and another took its ID", (push: Push) => { raced(push, "blocked"); push.closed("w1:p1", "srv"); }, []],
+    ["the pane went, and another took its ID", (push: Push) => { raced(push, "blocked"); remoteRoster(push, []); }, []],
+  ])("tells a finish against what was last seen of the pane: %s", async (_name, before, told) => {
+    const push = start();
+    push.subscribe(fake.subscription);
+    before(push);
+    await push.onStatus("w1:p1", "done", "srv");
+    remoteRoster(push, [pane("w1:p1", "done")]);
+    await push.settled();
+    expect(kinds()).toEqual(told);
+  });
+
+  it("tells the finish of a pane that moved between a roster that raced it and the finish", async () => {
+    const push = start();
+    push.subscribe(fake.subscription);
+    raced(push, "blocked");
+    push.moved("w1:p1", "w2:p1", "unknown", "srv");
+    await push.onStatus("w2:p1", "done", "srv");
+    await push.settled();
+    expect(fake.received.map(({ payload }) => [payload.kind, payload.pane_id])).toEqual([["done", "w2:p1"]]);
   });
 
   it.each([[4, 2], [2, 1]])("tells the next question asked while its link was down (count 2, then %i: %i told)", async (at, told) => {
@@ -192,6 +219,43 @@ describe("a restart", () => {
     expect(asked()).toHaveLength(2);
   });
 
+  it.each([
+    ["a roster that raced it showed the pane working", async (push: Push) => { push.seed([pane("w1:p1", "working")], undefined, undefined, undefined, { newer: new Set(["w1:p1"]) }); }],
+    ["the pane was heard waiting, and no roster came yet", (push: Push) => push.onStatus("w1:p1", "blocked")],
+  ])("tells a finish of a pane it knew waiting: %s", async (_name, first) => {
+    const before = start();
+    before.subscribe(fake.subscription);
+    roster(before, [pane("w1:p1", "working")]);
+    await before.onStatus("w1:p1", "blocked");
+    await before.settled();
+    fake.received.length = 0;
+    const after = start();
+    await first(after);
+    await after.onStatus("w1:p1", "done");
+    await after.settled();
+    expect(kinds()).toEqual(["done"]);
+    expect(kept()).toEqual([]);
+  });
+
+  it.each([["local", "w1:p1"], ["srv", "remote:srv:w1%3Ap1"]])("does not tell a question that did not arrive, once its pane was muted and unmuted (%s)", async (machineId, key) => {
+    let muted = false;
+    const hear = (push: Push, status: AgentStatus): void => machineId === "local" ? roster(push, [pane("w1:p1", status)]) : remoteRoster(push, [pane("w1:p1", status)]);
+    const push = start({ muted: (machine, id) => muted && machine === machineId && id === "w1:p1" });
+    push.subscribe(fake.subscription);
+    fake.answerWith(500);
+    hear(push, "working");
+    await push.onStatus("w1:p1", "blocked", machineId);
+    await push.settled();
+    expect(kept()).toMatchObject([{ pane: key, owed: [expect.any(String)] }]);
+    for (muted of [true, false]) push.mutesChanged();
+    fake.answerWith(201);
+    const after = start();
+    hear(after, "blocked");
+    await after.settled();
+    expect(asked()).toEqual([]);
+    expect(kept()).toMatchObject([{ pane: key, owed: [] }]);
+  });
+
   it("starts from a state file it cannot read as from none", async () => {
     writeFileSync(join(stateDir, "push-questions.json"), "{");
     const push = start();
@@ -248,7 +312,8 @@ describe("a gap in herdr's events", () => {
 
 /**
  * Random but possible histories of three panes, told to the real service as a hub (local) or a link (srv) tells them:
- * statuses, moves, closes, mutes, a window in use, and times nobody listens, in some of which the server is another one.
+ * statuses, moves, closes, mutes, a window in use, alerts that do not arrive, and times nobody listens, in some of which
+ * the server is another one.
  */
 function random(seed: number): () => number {
   let s = seed >>> 0;
@@ -256,12 +321,12 @@ function random(seed: number): () => number {
 }
 const nextTurn = setImmediate;
 const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => { nextTurn(resolve); }); };
-interface Truth { status: AgentStatus; terminal: string; changes: number; told: number; mutedSince: boolean; finish: "none" | "heard" | "unheard" | "told" }
+interface Truth { status: AgentStatus; terminal: string; changes: number; told: number; mutedSince: boolean; failed: boolean; finish: "none" | "heard" | "unheard" | "told" }
 
 async function history(seed: number, machineId: "local" | "srv", dir: string): Promise<{ fault: string | null; askings: number }> {
   const r = random(seed);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
-  const panes = new Map<string, Truth>(["p1", "p2", "p3"].map((id) => [id, { status: "idle", terminal: id, changes: 0, told: 0, mutedSince: false, finish: "none" }]));
+  const panes = new Map<string, Truth>(["p1", "p2", "p3"].map((id) => [id, { status: "idle", terminal: id, changes: 0, told: 0, mutedSince: false, failed: false, finish: "none" }]));
   const muted = new Set<string>();
   const log: string[] = [];
   const faults = new Set<string>();
@@ -273,14 +338,16 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
       // a server that ended tells nothing more
       muted: (_machine, id) => mine !== run || muted.has(id),
       webhook: {
-        prefs: () => ({ input: true, done: "always" }), wants: (kind) => kind !== "error", generation: () => 0,
-        send: ({ pane_id: id, kind }) => {
+        prefs: () => ({ input: true, done: "always" }), wants: (kind) => kind !== "error", generation: () => 0, destination: () => "hook",
+        send: ({ pane_id: id, kind, delivered }) => {
           log.push(`${clock / 1000}s ALERT ${id} ${kind}`);
           const p = panes.get(id!);
           if (!p) { if (listening) faults.add(`${kind} for a pane that is gone`); return; }
           if (kind === "input") {
-            p.told++;
             if (p.status !== "blocked" && listening) faults.add("told after its answer");
+            if (r() < 0.2) { log.push("  which does not arrive"); p.failed = true; return; }
+            p.told++;
+            delivered?.();
             if (p.told > 1) faults.add("asked once, told twice");
           } else if (kind === "done") {
             if (p.finish !== "heard") faults.add(`a finish told that was ${p.finish}`);
@@ -297,6 +364,17 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
     else remoteRoster(push, rows(), { unheard: lost, marks: known() });
   };
   const advance = async (seconds: number): Promise<void> => { for (let i = 0; i < seconds; i += 5) { jest.advanceTimersByTime(5_000); clock += 5_000; await settle(); } };
+  const change = async (id: string, p: Truth): Promise<void> => {
+    const next = pick<AgentStatus>(p.status === "working" ? ["blocked", "blocked", "done", "idle"] : ["working"]);
+    log.push(`${clock / 1000}s ${id} ${p.status}->${next}${listening ? "" : " unheard"}`);
+    p.changes++;
+    if (next === "blocked") { askings++; p.told = 0; p.mutedSince = muted.has(id); p.failed = false; }
+    // a finish heard before may still be told while nobody listens; one that went unheard never is
+    if (listening) p.finish = next === "done" ? "heard" : "none";
+    else if (p.finish !== "heard") p.finish = next === "done" ? "unheard" : "none";
+    p.status = next;
+    if (listening) await push.onStatus(id, next, machineId);
+  };
   let push = serve();
   hear(push, true);
   jest.useFakeTimers();
@@ -304,15 +382,7 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
     for (let step = 0; step < 18; step++) {
       const id = pick([...panes.keys()]), p = panes.get(id)!, op = r();
       if (op < 0.55) {
-        const next = pick<AgentStatus>(p.status === "working" ? ["blocked", "blocked", "done", "idle"] : ["working"]);
-        log.push(`${clock / 1000}s ${id} ${p.status}->${next}${listening ? "" : " unheard"}`);
-        p.changes++;
-        if (next === "blocked") { askings++; p.told = 0; p.mutedSince = muted.has(id); }
-        // a finish heard before may still be told while nobody listens; one that went unheard never is
-        if (listening) p.finish = next === "done" ? "heard" : "none";
-        else if (p.finish !== "heard") p.finish = next === "done" ? "unheard" : "none";
-        p.status = next;
-        if (listening) await push.onStatus(id, next, machineId);
+        await change(id, p);
       } else if (op < 0.63) {
         const to = `q${++ids}`;
         log.push(`${clock / 1000}s ${id} moves to ${to}${listening ? "" : " unheard"}`);
@@ -329,9 +399,15 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
         if (listening) push.closed(id, machineId);
       } else if (op < 0.9 && listening) {
         listening = false; log.push(`${clock / 1000}s nobody listens`);
-        if (r() < 0.5) { run++; for (const each of panes.values()) if (each.finish === "heard") each.finish = "unheard"; log.push("  and the server ends"); push = serve(); }
+        if (r() < 0.5) { run++; for (const each of panes.values()) { if (each.finish === "heard") each.finish = "unheard"; each.failed = false; } log.push("  and the server ends"); push = serve(); }
       } else if (!listening) {
-        listening = true; log.push(`${clock / 1000}s heard again`); hear(push, true);
+        listening = true; log.push(`${clock / 1000}s heard again`);
+        if (machineId === "srv" && r() < 0.5) {
+          log.push("  by a roster that a frame races");
+          push.seed(rows(), "srv", "Server", undefined, { newer: new Set(panes.keys()) });
+          await change(id, p);
+        }
+        hear(push, true);
       }
       await settle();
       if (listening) hear(push, false);
@@ -340,7 +416,7 @@ async function history(seed: number, machineId: "local" | "srv", dir: string): P
     if (!listening) { listening = true; log.push(`${clock / 1000}s heard again`); hear(push, true); }
     log.push(`${clock / 1000}s end`);
     await advance(330);
-    for (const p of panes.values()) if (p.status === "blocked" && p.told === 0 && !p.mutedSince) faults.add("asks and was never told");
+    for (const p of panes.values()) if (p.status === "blocked" && p.told === 0 && !p.mutedSince && !p.failed) faults.add("asks and was never told");
   } finally { jest.useRealTimers(); }
   return { fault: faults.size ? `seed ${seed} (${machineId}): ${[...faults].join("; ")}\n  ${log.join("\n  ")}` : null, askings };
 }

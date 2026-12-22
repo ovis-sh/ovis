@@ -1889,7 +1889,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
       };
       const push = createPushService({ loopbackHttp: true, stateDir, timing: { short, long: short, longTurn: 0 },
         lookupPane: () => read({ title: "the old one" }, { title: "the new one" }), lookupPrompt: () => read(onScreen(former), onScreen(own)),
-        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, send: ({ title }) => { hooks.push(title); } } });
+        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook", send: ({ title }) => { hooks.push(title); } } });
       push.subscribe(fake.subscription);
       push.seed([pane("w1:p1", "working", "the old one")]);
       await push.onStatus("w1:p1", "blocked");

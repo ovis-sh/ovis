@@ -32,7 +32,8 @@ async function remotePc() {
   const root = mkdtempSync(join(tmpdir(), "ovis-machine-questions-"));
   const told: string[] = [];
   const push = createPushService({ stateDir: join(root, "push"), timing: { short: 30, long: 30, longTurn: 0 }, webhook: {
-    prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, send: ({ kind, pane_id }) => { told.push(`${kind} ${pane_id}`); },
+    prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook",
+    send: ({ kind, pane_id, delivered }) => { told.push(`${kind} ${pane_id}`); delivered?.(); },
   } });
   const manager = new MachineManager(join(root, "state"), push, new CompletionTracker(null), async () => ({ ...session(), panes: [], agents: [] }));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }), () => bridge.stop(true), () => manager.stop());
@@ -58,6 +59,12 @@ async function remotePc() {
   return {
     told, says, link, drop: () => { drive.disconnect(runtime); },
     moves: async (to: string, heard = true): Promise<void> => { const from = id; id = to; if (heard) await frame("pane-moved", { from, to }); },
+    /** a pane it had not named yet is in a roster on the socket as waiting, and its finish comes before any other roster */
+    finishesAfterRoster: async (next: string): Promise<void> => {
+      id = next; status = "blocked"; changes++;
+      socket!.send(JSON.stringify({ type: "snapshot", snapshot: session() }));
+      await says("done");
+    },
     closes: async (): Promise<void> => { open = false; await drive.refresh(runtime); },
     quiet: (): Promise<void> => push.settled(),
   };
@@ -100,4 +107,11 @@ it("tells a question under the ID its pane moved to inside the wait, and never o
   await pc.closes();
   await pc.quiet();
   expect(pc.told).toEqual(["input w2:p1"]);
+});
+
+it("tells the finish of a pane that only the socket's own roster had shown waiting", async () => {
+  const pc = await remotePc();
+  await pc.finishesAfterRoster("w3:p1");
+  await pc.quiet();
+  expect(pc.told).toEqual(["done w3:p1"]);
 });

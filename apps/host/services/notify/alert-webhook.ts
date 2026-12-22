@@ -14,6 +14,7 @@
  * on the network, a 429 or a 5xx is tried again after `retryDelays`; any other answer (a wrong URL,
  * a revoked token) is not, and is kept as the last error.
  */
+import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -56,6 +57,8 @@ export interface WebhookAlert {
   current?: () => boolean;
   /** the destination's `generation()` when the alert arose: a destination set since is not told it */
   generation?: number;
+  /** the destination took it */
+  delivered?: () => void;
 }
 
 export type WebhookResult = { ok: true } | { ok: false; error: string; retry: boolean };
@@ -64,6 +67,8 @@ export interface AlertWebhook {
   prefs(): AlertPrefs | null;
   wants(kind: AlertKind): boolean;
   generation(): number;
+  /** names the destination after a restart too, without telling it; null where none is set */
+  destination(): string | null;
   send(alert: WebhookAlert): void;
   test(): Promise<WebhookResult | null>;
   view(): AlertWebhookView;
@@ -228,6 +233,7 @@ export function createAlertWebhook(options: AlertWebhookOptions): AlertWebhook {
         const target = current();
         if (target === null || at !== generation || options.canDeliver?.(target.owner) === false || alert.current?.() === false || !alertKindAllowed(target.alerts, alert.kind)) break;
         const result = await post(target, alert);
+        if (result.ok) alert.delivered?.();
         if (at !== generation) break;
         record(result);
         if (result.ok || !result.retry || attempt >= retryDelays.length) {
@@ -274,6 +280,10 @@ export function createAlertWebhook(options: AlertWebhookOptions): AlertWebhook {
       return prefs !== undefined && alertKindAllowed(prefs, kind);
     },
     generation: () => generation,
+    destination() {
+      const target = current();
+      return target && createHash("sha256").update(JSON.stringify([target.preset, target.secret, target.chat_id ?? null])).digest("hex");
+    },
     send(alert) {
       if (current() === null || alert.generation !== undefined && alert.generation !== generation) return;
       next = alert;
