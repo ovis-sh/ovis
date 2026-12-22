@@ -26,10 +26,13 @@ export const SOURCE_LABEL: Record<SlashCommand["source"], string> = {
   plugin: "Plugins",
 };
 
+/** Whether a plugin skill's name begins with its plugin's (`plugin:skill`). `skill:` is no plugin: some agents write it before every skill's name. */
+const namesItsPlugin = (name: string): boolean => name.includes(":") && !name.startsWith("skill:");
+
 /** What a row says at its end about where it comes from; null where its name says it already, or nothing needs saying. */
 function sourceWords(command: SlashCommand): string | null {
   if (command.source !== "skill" || command.origin === undefined) return command.source === "builtin" ? null : SOURCE_LABEL[command.source];
-  if (command.origin === "plugin" && command.name.includes(":")) return null;
+  if (command.origin === "plugin" && namesItsPlugin(command.name)) return null;
   return SOURCE_LABEL[command.origin === "bundled" ? "builtin" : command.origin];
 }
 

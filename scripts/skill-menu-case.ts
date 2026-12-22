@@ -29,6 +29,8 @@ export interface SkillMenuCase {
   /** the demo pane it runs in (apps/web/site/demo/fixtures/panes.json), one of its own agent's; else the hermes pane, shown as its agent */
   pane?: keyof typeof import("../apps/web/site/demo/fixtures/panes.json");
   commands: SlashCommand[];
+  /** skills whose own name begins with their plugin's: a filtered row adds no word to these, and to every other skill it does */
+  pluginNamed?: readonly string[];
   turnText: string;
   chips: string[];
   widths?: readonly number[];
@@ -156,8 +158,9 @@ export function caseRun(page: Page, width: number, skillCase: SkillMenuCase, sce
         assert.deepEqual(row.book, command!.source === "skill" ? [true] : [], `${what}: a skill has the book, and nothing else has an icon: ${JSON.stringify(row)}`);
         if (command!.origin === undefined) continue;
         const words = SKILL_WORDS[command!.origin];
-        const named = command!.source === "skill" && command!.origin === "plugin" && command!.name.includes(":");
-        assert.ok(named || row.says.some((said) => said != null && words.seen.includes(said)), `${what}: words say where ${row.name} comes from: ${JSON.stringify(row)}`);
+        const [heading, atEnd] = row.says;
+        if (heading == null && skillCase.pluginNamed?.includes(command!.name)) assert.equal(atEnd, undefined, `${what}: ${row.name} names its plugin itself: ${JSON.stringify(row)}`);
+        else assert.ok(row.says.some((said) => said != null && words.seen.includes(said)), `${what}: words say where ${row.name} comes from: ${JSON.stringify(row)}`);
         if (command!.source === "skill") assert.ok(row.heard.includes(words.heard), `${what}: a screen reader hears where ${row.name} comes from: ${JSON.stringify(row)}`);
       }
     },

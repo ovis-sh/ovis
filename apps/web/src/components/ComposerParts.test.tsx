@@ -100,7 +100,7 @@ it("names a filtered row's source after its description, a built-in one's for a 
 it("says at a filtered skill's end where it comes from, unless a plugin skill's name does", async () => {
   await page.close();
   const skill = (name: string, origin: SlashCommand["origin"]): SlashCommand => ({ name, description: "", source: "skill", origin });
-  page = openComposerPage({ commands: [skill("sk-mine", "user"), skill("sk-repo", "project"), skill("sk-agent", "bundled"), skill("sk-kit", "plugin"), skill("sk:kit", "plugin")], settings: () => settings });
+  page = openComposerPage({ commands: [skill("sk-mine", "user"), skill("sk-repo", "project"), skill("sk-agent", "bundled"), skill("sk-kit", "plugin"), skill("sk:kit", "plugin"), skill("skill:sk", "plugin")], settings: () => settings });
   await page.render(<Composer {...props()} />);
   await page.type(box(), "/sk");
   const rows = all(".composer-menu .menu-item").map((row) => [row.querySelector(".menu-item-main")?.textContent, row.querySelector(".composer-menu-source")?.textContent, row.getAttribute("aria-label")]);
@@ -110,8 +110,10 @@ it("says at a filtered skill's end where it comes from, unless a plugin skill's 
     ["/sk-mine", "User", "/sk-mine, Your skill"],
     ["/sk-repo", "Project", "/sk-repo, Project skill"],
     ["/sk:kit", undefined, "/sk:kit, Plugin skill"],
+    // some agents write skill: before every skill's name, which names no plugin
+    ["/skill:sk", "Plugins", "/skill:sk, Plugin skill"],
   ]);
-  expect(all(".composer-menu .menu-item svg.lucide-book-open")).toHaveLength(5);
+  expect(all(".composer-menu .menu-item svg.lucide-book-open")).toHaveLength(6);
 });
 
 it("closes the menu with its close button and with Escape, and says when no command matches", async () => {
