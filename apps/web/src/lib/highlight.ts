@@ -81,30 +81,27 @@ export const MORE_LANGUAGES = {
   graphql: ["gql", "graphqls"],
   groovy: ["gradle"],
   haskell: ["hs"],
-  ini: ["cfg"],
   java: [],
   julia: ["jl"],
   kotlin: ["kt", "kts"],
-  less: [],
   lua: ["luau"],
   makefile: ["make", "mk", "mak"],
   objectivec: ["objc", "obj-c", "objective-c", "m", "mm"],
   perl: ["pl", "pm"],
-  powershell: ["pwsh", "ps1", "psm1", "psd1", "ps"],
+  powershell: ["pwsh", "ps1", "psm1", "psd1"],
   properties: [],
   protobuf: ["proto", "proto3"],
   r: [],
   ruby: ["rb", "rake", "gemspec", "podspec"],
   rust: ["rs"],
   scala: ["sc", "sbt"],
-  scss: [],
   swift: [],
 } as const satisfies Record<string, readonly string[]>;
 
 const MORE_WORDS = new Map(Object.entries(MORE_LANGUAGES).flatMap(([language, words]) => [language, ...words].map((word) => [word, language] as const)));
 
 // Those grammars look behind, which Safari before 16.4 cannot parse (packages/protocol/lookbehind.ts):
-// there these languages are not known, and SCSS, Less and INI keep the near grammar of LANGUAGE_ALIASES.
+// there these languages are not known.
 const LOOKS_BEHIND = ((): boolean => {
   try { return new RegExp(["(?", "<=a)b"].join("")).test("ab"); }
   catch { return false; }

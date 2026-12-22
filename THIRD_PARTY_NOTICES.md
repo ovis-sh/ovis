@@ -375,7 +375,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The word lists of some of its languages (Elixir, Groovy, Haskell, INI and others) are adapted from
+The word lists of some of its languages (Elixir, Groovy, Haskell and others) are adapted from
 [Highlight.js](https://github.com/highlightjs/highlight.js) 11.11.1.
 
 ```

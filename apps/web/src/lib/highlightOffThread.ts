@@ -53,6 +53,7 @@ const moreQueue = createOffThreadQueue<{ source: string; language: string }, Run
   () => new Worker(new URL("./highlightMore.worker.ts", import.meta.url), { type: "module" }) as WorkerLike,
   HIGHLIGHT_BUDGET_MS,
 );
+let moreAnswered = false;
 
 export interface Highlighted {
   lines: Lines;
@@ -70,7 +71,8 @@ export function highlightKnown(source: string, language: string): Highlighted | 
 }
 
 export function highlightOffThread(source: string, language: string): OffThreadJob<Lines> {
-  const job = (highlightsInMore(language) ? moreQueue : queue)({ source, language });
+  const more = highlightsInMore(language);
+  const job = (more ? moreQueue : queue)({ source, language });
   let dropped = false;
   return {
     cancel: () => {
@@ -78,6 +80,9 @@ export function highlightOffThread(source: string, language: string): OffThreadJ
       return dropped;
     },
     promise: job.promise.then((runs) => {
+      if (more && runs !== null) moreAnswered = true;
+      // no worker yet (offline, a slow line), or a short text: not too long, so it is plain and asked for again when next shown
+      if (more && runs === null && (!moreAnswered || source.length <= SYNC_HIGHLIGHT_LIMIT)) return plainLines(source);
       const lines = runs === null ? null : linesFromRuns(source, runs);
       if (!dropped) workerCache.set(workerKey(source, language), lines, source.length);
       return lines;
