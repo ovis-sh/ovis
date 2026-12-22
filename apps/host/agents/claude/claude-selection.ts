@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
 import { OVIS_CLAUDE_SOURCE } from "../../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo, PaneInfo } from "../../../../packages/protocol/runtime-api.ts";
 import { paneGet, snapshotProcessInfo, type ProcessInfo } from "../../herdr/client.ts";
 import { claudeGeneration, observeClaude } from "./claude-generation.ts";
 import { claudeForegroundSession } from "./claude-sessions.ts";
 import { claudeProcesses } from "./transcript-claude.ts";
-import { processStartIdentity } from "../../platform/process-start.ts";
+import { foregroundStamp, processAlive, processStartIdentity } from "../../platform/process-start.ts";
 import { freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsProcessStarted, windowsTableWatermark } from "../../platform/windows-processes.ts";
 
 export { claudeGeneration, claudeObservationEpoch, forgetAbsentClaudePanes } from "./claude-generation.ts";
@@ -42,17 +41,6 @@ export async function selectedClaudePane(pane: PaneInfo, known?: ProcessInfo | n
   return { ...pane, agent_session: session };
 }
 
-/** On Linux the terminal can change hands during the last screen read without changing either PID file. */
-function foregroundStamp(pid: number): string | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const fields = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
-    const group = fields[2], tty = fields[4], foreground = fields[5], birth = fields[19];
-    if (!birth || (tty !== "0" && group !== foreground)) return null;
-    return [birth, tty, group, foreground].join("/");
-  } catch { return null; }
-}
-
 /** The generation belongs to the caller, never to the later read that authorizes a write. */
 export function claudeWriteTarget(paneId: string, selection: string | undefined) {
   const selected = () => selection !== undefined && claudeGeneration(paneId) === selection;
@@ -62,6 +50,7 @@ export function claudeWriteTarget(paneId: string, selection: string | undefined)
     if (!selected()) return false;
     const live = await foregroundChoice(paneId, undefined, check => { unchanged = check; }).catch(() => null);
     if (!live || live.selection !== selection) return false;
+    // the terminal can change hands during the last screen read without changing either PID file
     if (process.platform === "linux" && unchanged) {
       const record = unchanged;
       const stamp = foregroundStamp(live.pid);
@@ -93,11 +82,19 @@ async function pendingClaude(paneId: string): Promise<{ readonly id: string; rea
   const row = process.platform === "win32" ? (await table()).find(entry => entry.pid === pid) : undefined;
   const started = process.platform === "win32" ? row?.started : processStartIdentity(pid);
   if (started === undefined || started === null) return null;
+  // taken before the wait below, so a Claude suspended or ended during it does not pass
+  const stamp = process.platform === "linux" ? foregroundStamp(pid) : undefined;
+  if (stamp === null) return null;
   // strict: a record that cannot be opened is no proof that Claude has named no session
   const session = await claudeForegroundSession(front, undefined, undefined, true).catch(() => "unknown");
   if (session !== null) return null;
-  // a table PowerShell read means Windows gave this server no handle to look through
-  const alive = () => process.platform === "win32" ? row?.startedFromCim === true || windowsProcessStarted(pid) === started : processStartIdentity(pid) === started;
+  const alive = () => {
+    if (stamp !== undefined) return foregroundStamp(pid) === stamp;
+    if (process.platform !== "win32") return processStartIdentity(pid) === started;
+    // processAlive too: Windows still tells the start of a process that ended while anything holds a handle to it. A table
+    // PowerShell read means Windows gave this server no handle to ask the start through, so there only that it runs.
+    return processAlive(pid) && (row?.startedFromCim === true || windowsProcessStarted(pid) === started);
+  };
   return { id: `${pid}@${started}`, alive };
 }
 

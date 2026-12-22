@@ -903,11 +903,11 @@ describe("pre-session Claude target", () => {
     expect(reads).toBe(2);
   });
 
-  it.each(["linux", "win32"])("refuses when its Claude ends while its session record is read, and right after the last look (%s)", async (os) => {
+  it.each([["linux", false], ["win32", false], ["win32", true]] as const)("refuses when its Claude ends while its session record is read, and right after the last look (%s, table by PowerShell: %p)", async (os, cim) => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { ...platform, value: os });
     try {
-      using claude = claudesWithNoSession(paneId);
+      using claude = claudesWithNoSession(paneId, cim);
       claude.runs([4501, 1]);
       const target = claudePendingTarget(paneId);
       expect(await target.confirm(async () => true)).toBe(true);
@@ -923,7 +923,45 @@ describe("pre-session Claude target", () => {
       expect(await next.confirm(async () => true)).toBe(true);
       claude.runs([4503, 3]);
       expect(next.current()).toBe(false);
+      // it ended or was suspended, and the system still tells its start
+      const last = claudePendingTarget(paneId);
+      expect(await last.confirm(async () => true)).toBe(true);
+      claude.leaves();
+      expect(last.current()).toBe(false);
     } finally { Object.defineProperty(process, "platform", platform); }
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses once the kernel gives the terminal to another foreground group, its Claude still running", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-pending-"));
+    mkdirSync(join(dir, "sessions"));
+    const ready = Promise.withResolvers<void>(), switched = Promise.withResolvers<void>();
+    let output = "";
+    const child = Bun.spawn(["bash", "-c", "set -m; echo ready; read -r line; bash -c 'echo switched; read -r line'; :"], {
+      env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: dir },
+      terminal: { cols: 80, rows: 24, data: (_terminal, bytes) => {
+        output += new TextDecoder().decode(bytes);
+        if (output.includes("ready")) ready.resolve();
+        if (output.includes("switched")) switched.resolve();
+      } },
+    });
+    using _front = spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: paneId, foreground_processes: [{ pid: child.pid, name: "claude", argv: ["claude"] }],
+    });
+    try {
+      await ready.promise;
+      const target = claudePendingTarget(paneId);
+      expect(await target.confirm(async () => true)).toBe(true);
+      expect(target.current()).toBe(true);
+      child.terminal!.write("\n");
+      await switched.promise;
+      expect(target.current()).toBe(false);
+      expect(await claudePendingTarget(paneId).confirm()).toBe(false);
+    } finally {
+      child.terminal?.close();
+      child.kill();
+      await child.exited;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("looks in a process table read now on Windows, not in the one the polls share for a few seconds", async () => {
