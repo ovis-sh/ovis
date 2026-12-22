@@ -607,7 +607,7 @@ export class ClientResumeAttempt {
   phase: "open" | "provisional" | "over" = "open";
   readonly lanes: ClientResumeLane[] = [];
   pcOnline = false;
-  /** What the relays' `assigned` said of the PC, a raced relay's too (relayHintOf). */
+  /** What the relay's `assigned` said of the PC (relayHintOf). */
   relayHint: RelayHint | undefined;
   /** A direct lane read its `assigned`, which the PC itself sends, whatever the deadline then decided. */
   directAssigned = false;
@@ -694,7 +694,7 @@ export class ClientResumeAttempt {
     else this.overHooks.push(hook);
   }
 
-  /** Runs each time a lane's `assigned` (a raced relay's too) or the PC's response, an answer taken or a refusal, says where the PC is (`relayHint`, `directAssigned`, `pcAnswered`). */
+  /** Runs each time a lane's `assigned` or the PC's response, an answer taken or a refusal, says where the PC is (`relayHint`, `directAssigned`, `pcAnswered`). */
   onFound(hook: () => void): void {
     if (this.phase !== "over") this.foundHooks.push(hook);
   }
