@@ -61,16 +61,17 @@ const COMMAND = drawn("! make install");
 const TALL = screenOf("  more of the draft", "  its last line", RULE, FOOTER);
 const OTHER_PASTE = drawn("❯ [Pasted text #2 +2 lines]", "❯ [Pasted text #2 +2 lines]", COLOURED);
 /** What can stand in the place of Claude's input box and waits for a person: it ends a send at once, also after the paste. */
-const WAITING: readonly (readonly [string, Screen, waitingFor?: string])[] = [
+const WAITING: readonly (readonly [string, Screen, waitingFor: string | undefined])[] = [
   ["a dialog", DIALOG, "dialog open"],
-  ["a card", CARD],
-  ["the rewind list", { plain: REWIND, ansi: REWIND }],
-  ["a masked prompt", screenOf("● Running make install", "", "[sudo] password for dev:")],
+  // named even when there is nothing: Bun hands a row shorter than its test's parameters a `done` to wait for
+  ["a card", CARD, undefined],
+  ["the rewind list", { plain: REWIND, ansi: REWIND }, undefined],
+  ["a masked prompt", screenOf("● Running make install", "", "[sudo] password for dev:"), undefined],
 ];
 /** A person's own words there: they end a send before its paste, and after it for as long as they stay. */
-const WORDS: readonly (readonly [string, Screen, waitingFor?: string])[] = [
-  ["somebody's command", COMMAND],
-  ["somebody's draft taller than the pane", TALL],
+const WORDS: typeof WAITING = [
+  ["somebody's command", COMMAND, undefined],
+  ["somebody's draft taller than the pane", TALL, undefined],
 ];
 /** `screens` in turn, one for each plain read; the last stays. */
 const inTurn = (...screens: readonly Screen[]): Screen => {
@@ -626,15 +627,19 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual(["paste", "Enter"]);
     });
 
-    it("goes by the prompt of a Claude that draws for a screen reader, as a queued message does", async () => {
+    it("goes by the prompt of a Claude that draws for a screen reader, as it does by a box", async () => {
       during("Enter", [reader(`$  ${TEXT}`)]);
       const enter = shown;
       shown = () => writes.length === 0 ? reader("$") : enter();
       expect(await send()).toBe("sent");
       expect(writes).toEqual(["paste", "Enter"]);
-      writes.length = 0;
-      expect(await queue()).toBe("sent");
-      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    // the queue goes by the runtime's status, whatever the screen shows
+    it.each([["a box", EMPTY], ["the prompt of a Claude that draws for a screen reader", reader("$")]])("types no queued message into %s", async (_what, rest) => {
+      shown = () => rest;
+      expect(await queue()).toBe("agent_not_ready");
+      expect(writes).toEqual([]);
     });
 
     it.each([

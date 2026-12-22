@@ -538,8 +538,9 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   if (claudeInputDraft(...await claudeBoxReads(paneId))) throw new HerdrError("input_draft", CLAUDE_INPUT_DRAFT_MESSAGE);
 }
 
+/** Whether the screen alone shows Claude's live prompt: its box, or the prompt of a Claude without one, with nothing behind it. */
 async function visibleClaudePrompt(paneId: string, screen: string): Promise<boolean> {
-  return claudeInputBoxContent(screen)?.startsWith("❯") === true && await claudeBoxLive(paneId, screen)
+  return (claudeReaderPrompt(screen) === "❯" || (claudeInputBoxContent(screen)?.startsWith("❯") === true && await claudeBoxLive(paneId, screen)))
     && (await paneRead({ paneId, source: "detection", format: "text" })).text === screen;
 }
 
