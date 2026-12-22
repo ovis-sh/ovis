@@ -27,7 +27,7 @@
  * per-asking identity (`asking`, from `apps/host/panes/prompt-askings.ts`), bound to the pane's `lifetime`. An answer delivered while a
  * wait is active ends that wait at its next post-delivery read without a card; an answer delivered before any periodic
  * read sighted the card is remembered for that exact asking and lifetime so a subsequent read catching it still tearing
- * down starts no spurious wait or alert, and so is each of several askings answered while one read is under way. A form
+ * down starts no spurious wait or alert, and so is each of several, in whatever order their answers are told. A form
  * answered field by field is one wait throughout, whatever its last field's card is; a later asking in the same words has
  * a distinct asking identity and is never suppressed or ended by an earlier answer.
  */
@@ -43,6 +43,8 @@ const EMPTY_READS_END = 2;
 /** reads in a row that say nothing before a wait ends */
 const FAILED_READS_END = 10;
 const READS_AT_ONCE = 4;
+/** answered askings kept for a pane until a read tells which are gone; the reads of some agents never do */
+const ANSWERS_KEPT = 8;
 
 /** the agent a read or a wait is for: its name, and its session where the pane says one */
 interface Asker { readonly agent: string; readonly session: string | undefined }
@@ -74,8 +76,8 @@ export class CardWaits {
   /** panes a card's answer went to since their last read that found no card, at the read count when delivered */
   private readonly answered = new Map<string, number>();
   /**
-   * per pane, the askings answered before any wait for them existed, so a later read of one starts no wait. More than one
-   * only while a read is under way: it may have caught any asking answered since it began
+   * per pane, the newest askings answered before any wait for them existed, so a later read of one starts no wait. They
+   * are told in any order: an answer whose form had yet to move on comes after the next card's
    */
   private readonly answeredAskings = new Map<string, Map<string, AnsweredAsking>>();
   /** panes picked for a read under way or still queued, that still count: forgetting a pane drops its read (ticks never overlap: the caller runs one at a time) */
@@ -137,9 +139,8 @@ export class CardWaits {
     else this.remember(paneId, asking, lifetime);
   }
 
-  /** With no read under way the asking answered last was the one on screen, so the ones before it are gone. */
   private remember(paneId: string, asking: string, lifetime: number): void {
-    const kept = this.reading.has(paneId) ? this.answeredAskings.get(paneId) : undefined;
+    const kept = [...this.answeredAskings.get(paneId) ?? []].slice(1 - ANSWERS_KEPT);
     this.answeredAskings.set(paneId, new Map(kept).set(asking, { lifetime, atRead: this.reads }));
   }
 
@@ -221,7 +222,8 @@ export class CardWaits {
       return;
     }
     if (read.asking !== undefined && this.answeredAskings.get(paneId)?.has(read.asking)) {
-      if (wait && wait.id === read.id) {
+      // in the same words as the wait's, it is still another card where the wait's asking is known
+      if (wait && wait.id === read.id && wait.asking === undefined) {
         wait.empty = 0;
         wait.failed = 0;
         return;
