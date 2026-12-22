@@ -24,7 +24,7 @@ import * as recordCards from "./record-cards.ts";
 
 import { labels, CLAUDE_EFFORT_HINT, CLAUDE_MODEL_CLOSED, claudeEffort, claudeModelList, CODEX_OPENS, codexLevels, codexModels } from "./prompt.fixture.ts";
 
-import { answer, card, dismiss, expectAnswer, withCard, withPane, heldScreen, menu, RESUME, gjcSelector, moving, gjcCustomScreen, QUESTION, DATASETS, editorCases, dialog, ALLOW, OMP, TARGETS, input, type Pane } from "./prompt.answers.fixture.ts";
+import { answer, card, codexQueueColors, dismiss, expectAnswer, withCard, withPane, heldScreen, menu, RESUME, gjcSelector, moving, gjcCustomScreen, QUESTION, DATASETS, editorCases, dialog, ALLOW, OMP, TARGETS, input, type Pane } from "./prompt.answers.fixture.ts";
 
 describe("an answer and the menu it was made for (1/4)", () => {
   test.each([false, true])("a late Claude screen read cannot replace the refreshed approval (live scope changed: %s)", async (changed) => {
@@ -533,12 +533,12 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
 
   test.each([
     ["alt+↑", "alt+up"],
-    ["alt+up", "alt+up"],
     ["shift+←", "shift+left"],
+    ["⇧←", "shift+left"],
     ["alt+q", "alt+q"],
-    ["Alt+Z", "alt+z"],
+    ["⌥q", "alt+q"],
     ["alt+7", "alt+7"],
-    ["Shift+Ctrl+→", "ctrl+shift+right"],
+    ["^shift+→", "ctrl+shift+right"],
   ] as const)("answers Codex's collapsed queue only while the request and shortcut are current (%s)", async (hint, openKey) => {
     // the conversation's earlier answer on screen ties the pane to its rollout (herdr's report alone does not)
     const said = "The training data is split by date, so the evaluation never sees a later example.";
@@ -551,9 +551,10 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       mkdirSync(join(home, "sessions"), { recursive: true });
       pane.rollout = join(home, "sessions", "rollout.jsonl");
       pane.cwd = pane.root;
+      pane.colors = codexQueueColors;
       writeFileSync(pane.rollout, `${JSON.stringify({ type: "session_meta", payload: { id: "t", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1", 2)}`);
       const original = (await card(home))!;
-      pane.screen = collapsed.replace(hint, hint === "alt+q" ? "alt+↑" : "alt+q");
+      pane.screen = collapsed.replace(hint, openKey === "alt+q" ? "alt+↑" : "alt+q");
       expect((await answer(original.id, { option_index: 1 }, { codexHome: home })).status).toBe(409);
       expect(pane.sent).toEqual([]);
       pane.screen = collapsed.replace(hint, "ctrl+c");

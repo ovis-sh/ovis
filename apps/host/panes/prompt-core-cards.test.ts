@@ -228,7 +228,9 @@ test.each([
 
 test.each([
   ["shift+→ main prompt", "shift+right"],
-  ["option 1/3\n  Alt + X main prompt   shift + ← next question", "alt+x"],
+  ["⇧→ main prompt", "shift+right"],
+  ["option 1/3\n  alt+x main prompt\n  shift+← next question", "alt+x"],
+  ["^x ↓ main prompt", null],
   ["ctrl+c main prompt", null],
   ["enter alt+q main prompt", null],
   ["alt+q main prompt   alt+x main prompt", null],

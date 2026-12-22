@@ -15,21 +15,23 @@ export const CODEX_CONTINUE_HINT_RE = /press\s+enter\s+to\s+continue|^\s*enter\s
 // prompt: collapsed ("? 2 questions · 8s" / "alt+↑ to answer") or open on one question
 export const CODEX_QUEUE_HEADER_RE = /^(?:•\s*)?Queued follow-up inputs$/;
 
-const arrows = new Map([["↑", "up"], ["↓", "down"], ["←", "left"], ["→", "right"]]);
-const modifiers = ["ctrl", "alt", "shift"];
+const ARROW_KEYS: Readonly<Record<string, string>> = { "↑": "up", "↓": "down", "←": "left", "→": "right" };
 
-// The hint is terminal output. Build one named chord, never a sequence, plain text or
-// a control character (e.g. Ctrl+C). Modified arrows and Alt+alphanumerics work in legacy mode too.
-export function codexQueueKey(chord: string): string | null {
-  if (!/^(?:[a-z]+ *\+ *){1,3}[a-z0-9↑↓←→]+$/i.test(chord)) return null;
-  const parts = chord.toLowerCase().split("+").map(part => part.trim());
-  const key = parts.pop()!;
-  if (parts.length === 1 && parts[0] === "alt" && /^[a-z0-9]$/.test(key)) return `alt+${key}`;
-  // Canonicalize modifier order and reject unknown or repeated modifiers.
-  const mods = modifiers.filter(mod => parts.includes(mod));
-  if (mods.length !== parts.length) return null;
-  const direction = arrows.get(key) ?? key;
-  return /^(up|down|left|right)$/.test(direction) ? [...mods, direction].join("+") : null;
+/**
+ * The key a hint of Codex's queue names, or null for one Ovis does not press: Codex can bind any key there, and what
+ * stands in the hint is the terminal's text. Taken: Alt with a letter or digit, and an arrow with Ctrl, Shift or Alt.
+ * Never a key alone, Ctrl with a letter, Enter, Esc, or the two keys of a sequence (`^x ↑`).
+ * Codex writes ctrl, shift, alt in that order (its key_hint.rs, 0.156 to 0.179): `ctrl+shift+→`, Linux `^shift+→` since
+ * 0.167, and on a Mac `⌃⇧→`, before that `ctrl+shift+→` and `⌥+↑`.
+ */
+export function codexQueueKey(hint: string): string | null {
+  const parts = /^(ctrl\+|⌃|\^)?(shift\+|⇧)?(alt\+|⌥\+?)?([a-z0-9↑↓←→])$/u.exec(hint);
+  if (!parts) return null;
+  const [, ctrl, shift, alt, key] = parts;
+  const arrow = ARROW_KEYS[key!];
+  if (arrow === undefined) return alt && !ctrl && !shift ? `alt+${key}` : null;
+  const held = [ctrl && "ctrl", alt && "alt", shift && "shift"].filter(Boolean);
+  return held.length > 0 ? [...held, arrow].join("+") : null;
 }
 
 const CODEX_QUEUE_POSITION_RE = /^(\d+) of (\d+)$/;
@@ -295,10 +297,11 @@ function parseCodexAsyncQuestion(screen: string, answer?: string): ParsedPrompt 
   }
   if (!question) return null;
   const at = position as RegExpMatchArray | null;
-  // Codex wraps whole footer tips. Read the entire chord after skip or the option counter,
-  // never the last key of a sequence or a shortcut for "prev question".
-  const footer = wrapped(lines, hintIndex, 4).replace(/ *\+ */g, "+");
-  const back = /\bskip\s+(?:option \d+\/\d+\s+)?(\S+) main prompt(?:\s+\S+ (?:next question|queued messages))?$/i.exec(footer);
+  // The key back to the main prompt, from the panel's own last rows: an open question stands where the main prompt was,
+  // so nothing is drawn below its hints, which a narrow pane wraps between two of them, up to one a row. A hint of two
+  // keys, one cut short, or text under them (a reply that shows such a panel has the main prompt there) gives none.
+  const footer = text(hintIndex, lines.length).join(" ");
+  const back = /\bskip\s+(?:option \d+\/\d+\s+)?(\S+) main prompt(?:\s+\S+(?: \S+)? (?:next question|queued messages))?$/.exec(footer);
   return finishPrompt("codex", {
     kind: "question", title: at ? own("Question {n} of {total}", { n: at[1]!, total: at[2]! }) : own("Question"), question, body: null,
     // Codex keeps working while it asks: the card answers it, never a message typed in the chat

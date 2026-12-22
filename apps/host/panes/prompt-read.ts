@@ -44,7 +44,7 @@ import { recordFor, recordRequest, withAgentRecord } from "./record-cards.ts";
 import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.ts";
 import type { AnswerClock } from "./answer-time.ts";
-import { codexQueueInfo, codexQueuedPrompt, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
+import { codexDrewQueue, codexQueueInfo, codexQueuedPrompt, queueKeyNeedsProof, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
 import { rolloutHeader } from "../agents/codex/codex-rollout-paths.ts";
 import { agySelection } from "./agy-selection.ts";
 import { selectionCurrent } from "./selection-current.ts";
@@ -318,6 +318,7 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
       const again = screen === null ? null : await ownedScreen();
       if (screen === null || again === null || withoutCodexClocks(again) !== withoutCodexClocks(screen)) return false;
     } else if (!matchesScreen(await liveScreen(paneId))) return false;
+    if (target === "collapsed" && queueKeyNeedsProof(source.openKey!) && !await queueDrawnByCodex(paneId, matchesScreen)) return false;
     // Only an append is let through: a shorter file, a same-length rewrite or a changed old end is refused
     const last = await steadyRollout(source.path, !answered, source.thread, { size: before.size, tail });
     if (last === null) return false;
@@ -331,6 +332,24 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
     // Another Ovis client's key can precede its repaint.
     return servedSelection(paneId)?.selection === beforeServed && inputLedger.mark(paneId) === beforeInput;
   } catch { return false; }
+}
+
+/**
+ * Whether the queue on the live screen is Codex's own drawing (codexDrewQueue). Only the viewport is read with its
+ * styles, and a client may have scrolled it: they count only while it shows the live screen. A clock that ticks between
+ * the reads takes another round.
+ */
+async function queueDrawnByCodex(paneId: string, matches: (screen: string) => boolean): Promise<boolean> {
+  for (let round = 0; round < 3; round += 1) {
+    const before = await liveScreen(paneId);
+    const scrollBefore = await paneScrollInfo(paneId).catch(() => null);
+    const colors = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
+    const scrollAfter = await paneScrollInfo(paneId).catch(() => null);
+    const live = await liveScreen(paneId);
+    if (!matches(live)) return false;
+    if (viewportShowsLive(scrollBefore, scrollAfter, colors, before, live)) return codexDrewQueue(colors);
+  }
+  return false;
 }
 
 export async function readKnownPrompt(
