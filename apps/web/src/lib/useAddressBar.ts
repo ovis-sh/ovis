@@ -6,7 +6,7 @@ import { isNavigation, linkSearch, NAV_KEY, readLink, resolveLink, slugOf, type 
 import { silentSheetLandings, withoutFile } from "./historyKeys.ts";
 import { pageAddress, pageSearch } from "./pageQuery.ts";
 import type { SelectionMark } from "./selectionMark.ts";
-import { onSettingsStepOverdue, settingsEntry, settingsStepPending, settingsSteppedOff } from "./settingsHistory.ts";
+import { onSettingsStepOver, settingsEntry, settingsStepPending, settingsSteppedOff } from "./settingsHistory.ts";
 import { onHistoryEntryMade, onSheetTraversalOver, sheetHistoryEntryKey, sheetSteppedOff, sheetTraversalPending } from "./sheetHistory.ts";
 import type { useFilePanels } from "./useFilePanels.ts";
 import type { useNewSessionState } from "./useNewSessionDialog.ts";
@@ -207,10 +207,9 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
       // Any other Back or Forward is followed, by Settings or by the app, and the place is on the entry it
       // landed on: all but Settings' step back onto an entry the history had strayed onto (strayOpener).
       const rewound = settingsEntry(event.state) === null && settingsSteppedOff();
-      if (rewound && entryNow() === strayOpener.current) { strayed(); heldWrite.current = true; return; }
+      if (rewound) { steppedBack(); return; }
       ownEntry.current = entryNow();
       if (settingsEntry(event.state) !== null) return;
-      if (rewound) { sayShown(); return; }
       strayOpener.current = null;
       const search = pageSearch();
       onPopSearchRef.current?.(search);
@@ -246,6 +245,13 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
       }
       sayShown();
     };
+    // Settings' step is over: the place shown is said on the entry it left the history on, unless that is another pane's (strayOpener).
+    const steppedBack = (): void => {
+      const { machineId, paneId } = selectionRef.current;
+      if (entryNow() === strayOpener.current && otherPane(readLink(pageSearch()), { machine: machineId, pane: paneId })) { strayed(); heldWrite.current = true; return; }
+      ownEntry.current = entryNow();
+      sayShown();
+    };
     const sayShown = (): void => {
       if (heldWrite.current) { poppedTo.current = true; return; }
       const shown = writtenLink.current;
@@ -254,7 +260,7 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
       if (search !== pageSearch()) window.history.replaceState(window.history.state, "", pageAddress(window.location.pathname, search, window.location.hash));
     };
     const release = (): void => {
-      if (heldWrite.current) { heldWrite.current = false; setReleased((count) => count + 1); }
+      if (heldWrite.current && !settingsStepPending()) { heldWrite.current = false; setReleased((count) => count + 1); }
     };
     const decidePop = (event: PopStateEvent): void => {
       popMoving.current = false;
@@ -267,10 +273,10 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
     window.addEventListener("popstate", decidePop);
     // the sheets say the history is on the entry of what is shown, with no landing to tell it
     const leaveTraversal = onSheetTraversalOver(() => { ownEntry.current = entryNow(); release(); });
-    // Settings' step back has not landed: the place held is said on the entry the history is on, with none made for it.
-    // A landing still to come then says it again on the entry under Settings, instead of leading back to the place before.
-    const leaveOverdue = onSettingsStepOverdue(() => {
-      if (heldWrite.current) { poppedTo.current = true; release(); }
+    // A landing still to come says the place again on the entry under Settings, instead of leading back to the place
+    // before; one being heard is read, and the write released, by decidePop.
+    const leaveStep = onSettingsStepOver(() => {
+      if (heldWrite.current && !popUnread(window.event, readPop.current)) { steppedBack(); release(); }
     });
     // An entry the page makes is made for what is shown. Settings' first one is made over the entry
     // Settings steps back onto: the place's own, or one that names the pane shown, unless the history had strayed.
@@ -285,6 +291,6 @@ export function useAddressBar({ newSessionOpen, selectedPane, selectedPaneId, se
     // a closed sheet's own Back that landed with no popstate
     const landedUnheard = (): void => { sheetLanded(); release(); };
     silentSheetLandings.add(landedUnheard);
-    return () => { window.removeEventListener("popstate", decidePop); leaveTraversal(); leaveOverdue(); leaveEntries(); silentSheetLandings.delete(landedUnheard); };
+    return () => { window.removeEventListener("popstate", decidePop); leaveTraversal(); leaveStep(); leaveEntries(); silentSheetLandings.delete(landedUnheard); };
   }, []);
 }

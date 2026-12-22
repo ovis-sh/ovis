@@ -73,26 +73,33 @@ const buried = new Set<unknown>();
 
 /**
  * Whether a step of Settings' own is on its way: until it lands the history is on an entry it leaves, and a place pushed
- * there would be followed back by that landing to the entry Settings was opened over. One that has not landed within
- * LANDING_MS is waited for no longer (`onSettingsStepOverdue`).
+ * there would be followed back by that landing to the entry Settings was opened over. The wait ends as the step lands,
+ * an entry is pushed, a write puts another Settings page on its entry, or LANDING_MS is over (`onSettingsStepOver`).
  */
 export function settingsStepPending(): boolean { return rewinding; }
 
-const overdue = new Set<() => void>();
+const stepOver = new Set<() => void>();
 
-/** Calls `listener` when a step of Settings' own is no longer waited for: it may still land, late, or never. */
-export function onSettingsStepOverdue(listener: () => void): () => void {
-  overdue.add(listener);
-  return () => { overdue.delete(listener); };
+/** Calls `listener` each time a step of Settings' own is no longer waited for, however that came: it may still land, late, or never. */
+export function onSettingsStepOver(listener: () => void): () => void {
+  stepOver.add(listener);
+  return () => { stepOver.delete(listener); };
+}
+
+function endWait(): void {
+  clearTimeout(landing);
+  if (!rewinding) return;
+  rewinding = false;
+  for (const listener of [...stepOver]) listener();
 }
 
 function sameEntry(a: unknown, b: unknown): boolean {
   const one = settingsEntry(a), other = settingsEntry(b);
-  return fieldOf(a, BASE_KEY) === fieldOf(b, BASE_KEY) && (one === null ? other === null
+  return fieldOf(a, BASE_KEY) === fieldOf(b, BASE_KEY) && fieldOf(a, ABOVE_KEY) === fieldOf(b, ABOVE_KEY) && (one === null ? other === null
     : other !== null && one.page === other.page && one.keyBar === other.keyBar && one.depth === other.depth);
 }
 
-function releasePending(): void { pending = null; rewinding = false; clearTimeout(landing); }
+function releasePending(): void { pending = null; endWait(); }
 
 function writeState(method: "pushState" | "replaceState", state: unknown, url?: string): void {
   writing = true;
@@ -109,10 +116,15 @@ function rewind(by: number): void {
   clearTimeout(landing);
   landing = setTimeout(() => {
     if (pending !== request) return;
-    rewinding = false;
     request.expired = true;
     if (request.reopened) request.claim = false;
-    for (const listener of [...overdue]) listener();
+    const state: unknown = window.history.state;
+    if (wanted.length === 0 && settingsEntry(state) !== null) {
+      // Closed and still on its entry: that is the place's now, and Back steps over the Settings entries left under it.
+      buried.add(fieldOf(state, BASE_KEY));
+      writeState("replaceState", outsideSettings(state));
+    }
+    endWait();
   }, LANDING_MS);
   window.history.go(-by - (sheetStep.goingBack(window.history.state) ? 1 : 0));
 }
@@ -146,6 +158,8 @@ function reconcile(): void {
   let base = state !== null && typeof state === "object" ? state : {};
   let linkedUrl: string | undefined;
   if (have === 0 && wanted.length > 0) {
+    // opened anew over the entry of a step that never landed: closing steps back again
+    pending = null;
     const { [LOST_KEY]: _lost, [ANCHOR_KEY]: _anchor, ...unanchored } = base as Record<string, unknown>;
     opening = Math.random().toString(36).slice(2);
     openedOver = undefined;
@@ -222,7 +236,8 @@ if (typeof window !== "undefined") {
       const before: unknown = history.state;
       write(...args);
       observed = history.state;
-      if (!writing && (method === "pushState" || !sameEntry(before, history.state))) releasePending();
+      // a step on its way still lands where the write only took Settings off the entry it leaves (a file opened there)
+      if (!writing && (method === "pushState" || (!sameEntry(before, history.state) && !(rewinding && settingsEntry(history.state) === null)))) releasePending();
     }) as History["pushState"];
   }
   window.addEventListener("popstate", (event) => {
@@ -254,7 +269,7 @@ if (typeof window !== "undefined") {
     const baseLost = fieldOf(previous, LOST_KEY) === true;
     const anchor = fieldOf(previous, ANCHOR_KEY);
     const ontoUnder = anchor === undefined || fieldOf(event.state, SHEET_UNDER_KEY) === anchor;
-    steppedOff = !skipped && entry === null && left !== null && !forwardAbove && (own || ontoBase || (baseLost && ontoUnder));
+    steppedOff = !skipped && entry === null && !forwardAbove && (own || (left !== null && (ontoBase || (baseLost && ontoUnder))));
     if (pending !== null && (matches || event.state !== pending.from)) releasePending();
     const rebuild = entry !== null && deferredHere(event.state);
     for (const listener of [...listeners]) listener(entry, own || rebuild);
