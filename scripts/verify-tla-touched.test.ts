@@ -29,7 +29,7 @@ describe("the models a pull request needs", () => {
     const mutants = loadTsMutants();
     for (const { file, target } of Object.values(TLA_TS_MODELS)) {
       const reads = modelReads(file);
-      expect(reads, `${file} imports a package or a missing file, so every pull request runs it`).not.toBeNull();
+      expect(reads, `${file} imports a workspace by name or a missing file, so every pull request runs it`).not.toBeNull();
       for (const read of [target, ...mutants[file]!.map((mutant) => mutant.target)]) expect([...reads!]).toContain(read);
     }
   });
@@ -60,8 +60,23 @@ describe("the models a pull request needs", () => {
     expect(touchedModels(MODELS, ["README.md"], root)).toEqual({ models: [], why: "no model reads a changed file, so none of the 2 ran" });
   }));
 
+  it("runs a slow model for a file it reads, but not beside every other model", () => withTempDir("tla-touched-", (root) => {
+    write(root, TREE);
+    const [one, two] = [MODELS[0], { ...MODELS[1], slow: true as const }];
+    const run = (changed: readonly string[] | null) => touchedModels([one, two], changed, root);
+    expect(run(["app/two.ts"]).models).toEqual([two]);
+    expect(run(["app/one.ts"]).models).toEqual([one]);
+    for (const changed of [null, [], ["bun.lock"], ["formal/mutants.json", "app/two.ts"]]) expect(run(changed).models).toEqual([one]);
+    expect(run(["bun.lock"]).why).toBe("bun.lock changed, so every model but the slow ones runs");
+  }));
+
+  it("needs no file for an installed package, which bun.lock decides", () => withTempDir("tla-touched-", (root) => {
+    write(root, { ...TREE, "app/two.ts": 'import { sha256 } from "@noble/hashes/sha2.js";\nexport const two = (): unknown => sha256;\n' });
+    expect(modelReads("formal/two.tla.ts", root)).toEqual(new Set(["formal/two.tla.ts", "app/two.ts"]));
+  }));
+
   it("always runs a model whose imports lead out of its sight", () => withTempDir("tla-touched-", (root) => {
-    for (const lost of ['import { z } from "zod";', 'import { z } from "./gone.ts";', 'import z from "./table.json";']) {
+    for (const lost of ['import { z } from "@ovis/protocol";', 'import { z } from "./gone.ts";', 'import z from "./table.json";']) {
       write(root, { ...TREE, "app/table.json": "{}", "app/two.ts": `${lost}\nexport const two = (): unknown => z;\n` });
       expect(modelReads("formal/two.tla.ts", root)).toBeNull();
       expect(touchedModels(MODELS, ["README.md"], root).models.map(({ name }) => name)).toEqual(["two"]);

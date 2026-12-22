@@ -455,6 +455,7 @@ export function parseCliArgs(
   let explicitSelection = false;
   let explicitTs = false;
   let full = false;
+  let fast = false;
   let since: string | undefined;
   let engine: TlaEngine = "tla-ts";
   let workers = defaultWorkers;
@@ -471,7 +472,7 @@ export function parseCliArgs(
       explicitSelection = true;
       explicitTs = true;
       suites.push("composer");
-      tsModels.push(...FAST_TLA_TS_MODEL_NAMES);
+      fast = true;
       continue;
     }
     if (arg === "--full") {
@@ -533,6 +534,9 @@ export function parseCliArgs(
     throw new Error(`Unknown argument "${arg}". Run with --help for usage.`);
   }
 
+  // a pull request's changes may need a slow model too; touchedModels leaves the others out
+  if (fast) tsModels.unshift(...(since === undefined ? FAST_TLA_TS_MODEL_NAMES : ALL_TLA_TS_MODEL_NAMES));
+
   const finalSuites = explicitSelection
     ? ([...new Set(suites)] as TlaSuiteName[])
     : (["composer", "pending"] as const);
@@ -559,7 +563,8 @@ const USAGE = [
   "            their mutants (default). With `ts` or a model named, the larger bounds of just those",
   "  ts        All formal/*.tla.ts models and their mutants across persistent Node workers",
   `  <model>   One or more of: ${ALL_TLA_TS_MODEL_NAMES.join(", ")}`,
-  "  --since   Of those models, only the ones that read a file changed since the commit; all of them where that is not known",
+  "  --since   Of those models, with --fast the slow ones too, only the ones that read a file changed since the commit; all",
+  "            but the slow ones where that is not known",
   "",
   "A mutant is one break of a model's target, listed in formal/mutants.json; the model must violate the rule it names.",
 ].join("\n");

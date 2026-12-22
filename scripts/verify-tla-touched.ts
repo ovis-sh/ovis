@@ -1,6 +1,7 @@
 /**
  * Which TypeScript models (`formal/*.tla.ts`) a pull request needs: those that read a file it changed. The merge queue
- * runs all of them, so a miss here is found before the merge, only later. What cannot be told counts as changed.
+ * runs all but the slow ones, so a miss of those is found before the merge, only later. A slow model runs here for the
+ * files it reads, and otherwise once a week (formal-full.yml). What cannot be told counts as changed.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -22,7 +23,8 @@ const transpilers = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Tra
 
 /**
  * The files `model` runs, and those it names types from: an action takes every value of its parameter's type. Types that
- * production files take from each other change no step. Null where an import leads to a package or to no file.
+ * production files take from each other change no step. An installed package changes with bun.lock, which is shared. Null
+ * where an import leads to a workspace by its package name, or to no file.
  */
 export function modelReads(model: string, root: string = repo): ReadonlySet<string> | null {
   const text = (file: string): string => readFileSync(join(root, file), "utf8");
@@ -30,6 +32,7 @@ export function modelReads(model: string, root: string = repo): ReadonlySet<stri
   for (const file of runs) {
     for (const { path } of transpilers[file.endsWith("x") ? "tsx" : "ts"].scanImports(text(file))) {
       if (path.startsWith("node:") || path === "bun" || path.startsWith("bun:")) continue;
+      if (!path.startsWith(".") && !path.startsWith("@ovis/")) continue;
       const target = posix.join(posix.dirname(file), path);
       if (!path.startsWith(".") || !/\.tsx?$/.test(target) || !existsSync(join(root, target))) return null;
       runs.add(target);
@@ -52,14 +55,19 @@ export function changedSince(base: string, root: string = repo): string[] | null
   return tracked && added && [...tracked, ...added];
 }
 
-/** The models of `models` to run for the files `changed`, and why in words. */
-export function touchedModels<Model extends { readonly name: string; readonly file: string }>(
+/**
+ * The models of `models` to run for the files `changed`, and why in words. A slow one runs for a file it reads, but not
+ * beside every other model: both together would come near the time limit of CI's Fast checks.
+ */
+export function touchedModels<Model extends { readonly name: string; readonly file: string; readonly slow?: true }>(
   models: readonly Model[], changed: readonly string[] | null, root: string = repo,
 ): { readonly models: readonly Model[]; readonly why: string } {
-  if (changed === null || changed.length === 0) return { models, why: "what changed is not known, so every model runs" };
   const files = new Set(models.map(({ file }) => file));
-  const shared = changed.find((file) => isShared(file, files));
-  if (shared !== undefined) return { models, why: `${shared} changed, so every model runs` };
+  const shared = changed?.find((file) => isShared(file, files));
+  if (!changed?.length || shared !== undefined) {
+    const fast = models.filter(({ slow }) => !slow);
+    return { models: fast, why: `${shared === undefined ? "what changed is not known" : `${shared} changed`}, so every ${fast.length < models.length ? "model but the slow ones" : "model"} runs` };
+  }
   const touched = models.filter(({ file }) => {
     const reads = modelReads(file, root);
     return reads === null || changed.some((path) => reads.has(path));
