@@ -1,5 +1,6 @@
 import { BROWSER_REFUSALS } from "../protocol/browser-panel.ts";
 import { DELEGATION_REFUSALS } from "../protocol/delegation.ts";
+import { TASK_REPORT_REFUSALS } from "../protocol/native-task.ts";
 import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS } from "../protocol/submit.ts";
 
 /** Structured error categories shared across HTTP host APIs and local hc connections. */
@@ -61,6 +62,7 @@ const HOST_ERROR_CODES: ReadonlySet<string> = new Set([
   "invalid_job", "job_target_changed", "job_busy", "job_missing", "job_unavailable", "job_limit", "job_starting", "job_key_reused",
   "artifact_missing", "worker_unconfirmed", "invalid_task", "task_access", "task_missing", "task_limit", "task_busy", "task_key_reused", "task_unavailable",
   "task_reported", "task_target_changed", "invalid_report", "invalid_exec", "exec_unsupported", "outcome_unknown",
+  "invalid_ask", "ask_access", "ask_target_required", "ask_limit", "ask_full", "ask_key_reused", "ask_missing", "ask_changed", "ask_person_only", "ask_collie_only", "ask_agent_unsupported", "ask_unavailable",
   ...Object.keys(BROWSER_REFUSALS),
   ...Object.keys(DELEGATION_REFUSALS).map((code) => `delegation_${code}`),
 ]);
@@ -78,7 +80,12 @@ function ownProperty(obj: Readonly<Record<string, unknown>>, key: string): unkno
   return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
-function safeHttpErrorMessage(status: number, kind: OvisErrorKind): string {
+/** The protocol's own sentence where `upstream` is exactly that: any other text of a host stays out. */
+const taskRefusal = (upstream: unknown): string | undefined => Object.values(TASK_REPORT_REFUSALS).find(text => text === upstream);
+
+function safeHttpErrorMessage(status: number, kind: OvisErrorKind, upstream?: unknown): string {
+  const known = taskRefusal(upstream);
+  if (known) return known;
   switch (kind) {
     case "unauthorized":
       return `Authentication required (HTTP ${status}).`;
@@ -195,7 +202,7 @@ export function toSafeErrorPayload(error: OvisError): SafeSerializedOvisError {
     ? rawStatus
     : undefined;
   const message = error.upstream
-    ? (status !== undefined ? safeHttpErrorMessage(status, error.kind) : safeKindMessage(error.kind, code, error.message))
+    ? (status !== undefined ? safeHttpErrorMessage(status, error.kind, error.message) : safeKindMessage(error.kind, code, error.message))
     : error.message;
   const hint = !error.upstream && error.hint !== undefined ? error.hint : undefined;
   return {
@@ -240,11 +247,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 /** Converts an HTTP error response status and parsed body into a normalized `OvisError` without forwarding raw upstream text or diagnostic fields. */
 export function fromHttpError(status: number, body: unknown, fallbackMessage?: string): OvisError {
   let code = `http_${status}`;
+  let upstream: unknown;
 
   if (isPlainRecord(body)) {
     const rawError = ownProperty(body, "error");
     const inner = isPlainRecord(rawError) ? rawError : body;
     code = knownUpstreamCode(ownProperty(inner, "code"), HOST_ERROR_CODES, code);
+    upstream = ownProperty(inner, "message");
   }
 
   let kind: OvisErrorKind;
@@ -280,7 +289,7 @@ export function fromHttpError(status: number, body: unknown, fallbackMessage?: s
   return new OvisError({
     kind,
     code,
-    message: fallbackMessage ?? safeHttpErrorMessage(status, kind),
+    message: fallbackMessage ?? safeHttpErrorMessage(status, kind, upstream),
     retryable: defaultRetryable(kind),
     details: { status },
     upstream: true,
