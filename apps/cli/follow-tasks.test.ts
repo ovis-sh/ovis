@@ -14,9 +14,16 @@ const away = () => new OvisError({ kind: "unreachable", code: "unreachable", mes
  */
 function world() {
   const tasks = new Map<string, NativeTask>();
-  const panes = new Map<string, { agent: string; status: string }>();
+  const changed = new Map<string, number>();
+  /** The host dates each change of a pane's status, also while no run of the command looks. */
+  const panes = new (class extends Map<string, { agent: string; status: string }> {
+    override set(id: string, pane: { agent: string; status: string }) {
+      if (this.has(id) && this.get(id)!.status !== pane.status) changed.set(id, state.clock);
+      return super.set(id, pane);
+    }
+  })();
   const cards = new Map<string, { id: string; question: string; options: string[] }>();
-  const state = { clock: 0, up: true, busy: false, roster: true, connects: 0, lists: 0 };
+  const state = { clock: 0, up: true, busy: false, roster: true, dated: true as boolean | Error, connects: 0, lists: 0 };
   let due: { at: number; run: () => void }[] = [];
   const at = (ms: number, run: () => void) => { due.push({ at: ms, run }); };
   const wakes = new Set<() => void>();
@@ -56,6 +63,11 @@ function world() {
         return { prompt: card ? { id: card.id, title: "", question: card.question, body: null, options: card.options.map((label) => ({ label })) } : null };
       } }),
     },
+    machines: { list: async () => {
+      reach();
+      if (state.dated instanceof Error) throw state.dated;
+      return { machines: [{ id: "other", snapshot: null }, { id: "local", snapshot: { panes: [...panes.keys()].map((pane_id) => ({ pane_id, ...(state.dated && changed.has(pane_id) ? { changed_at: changed.get(pane_id) } : {}) })) } }] };
+    } },
     close: async () => {},
   } as unknown as OvisClient;
   /** Runs the command until it returns, with what an agent reads of it. `cutAt`: the agent's shell ends it then. */
@@ -251,6 +263,43 @@ describe("ovis sdk follow", () => {
       expect(ended.next).toEqual([]);
     });
 
+    it("tells the next prompt that came between two runs, also one that looks like the last", async () => {
+      const card = { id: "c1", question: "Run bun test?", options: ["Yes"] };
+      for (const [first, second] of [[null, null], [card, null], [card, card], [null, card]] as const) {
+        const { follow, state, panes, cards, told } = await restart();
+        const show = (status: string, shown: typeof card | null) => {
+          state.clock += 10_000;
+          panes.set("w1:p2", { agent: "claude", status });
+          if (shown) cards.set("w1:p2", shown); else cards.clear();
+        };
+        show("blocked", first);
+        const asked = await follow(told.next);
+        expect(asked.out).toContain("asks its person something");
+        // the same prompt, still open: this run waits past it
+        const open = await follow(asked.next, { timeoutMs: 60_000 });
+        expect([open.out.includes("Nothing new"), open.next]).toEqual([true, asked.next]);
+        // answered, at work, and at the next one before anybody follows again
+        show("working", null);
+        show("blocked", second);
+        const next = await follow(open.next, { timeoutMs: 60_000 });
+        expect([first?.id, second?.id, next.out]).toEqual([first?.id, second?.id, expect.stringContaining("asks its person something")]);
+      }
+    });
+
+    it("tells a prompt once where the host names no time for it", async () => {
+      for (const dated of [false, new OvisError({ kind: "forbidden", code: "forbidden", message: "no" })]) {
+        const { follow, state, panes, cards, told } = await restart();
+        state.dated = dated;
+        panes.set("w1:p2", { agent: "claude", status: "blocked" });
+        cards.set("w1:p2", { id: "c1", question: "Push?", options: ["Yes"] });
+        const asked = await follow(told.next);
+        expect(asked.out).toContain("| Push?");
+        expect((await follow(asked.next, { timeoutMs: 60_000 })).out).toContain("Nothing new");
+        cards.set("w1:p2", { id: "c2", question: "Publish?", options: ["Yes"] });
+        expect((await follow(asked.next)).out).toContain("| Publish?");
+      }
+    });
+
     it("does not follow a task whose prompt it never sent", async () => {
       const { put, follow } = world();
       put(A, { state: "unknown", reason: "host_restarted", delegationId: undefined as never });
@@ -266,7 +315,7 @@ describe("ovis sdk follow", () => {
       const { failed, out, next } = await follow(A);
       expect(failed).toMatchObject({ kind: "unreachable" });
       expect(state.clock).toBeGreaterThanOrEqual(5_000 + FOLLOW_DOWN_MS);
-      expect(out).toContain("Ovis has given no answer for 2 minutes");
+      expect(out).toContain("Ovis gives no answer.");
       expect(next).toEqual([A]);
       // a host that answers for its tasks and not for its panes is no use to a worker followed by its pane
       const half = await restart();
@@ -301,6 +350,17 @@ describe("ovis sdk follow", () => {
     expect(next).toEqual([A]);
   });
 
+  it("ends in its time also while Ovis gives no answer, with the command to go on with", async () => {
+    const { put, follow, state } = world();
+    put(A, {});
+    state.up = false;
+    const { failed, out, next } = await follow(A, { timeoutMs: 10_000 });
+    expect(failed).toMatchObject({ kind: "unreachable" });
+    expect([state.clock >= 10_000, state.clock < 12_000]).toEqual([true, true]);
+    expect(out).toContain("Ovis gives no answer.");
+    expect(next).toEqual([A]);
+  });
+
   it("looks again by itself while the host has no place for one more reader", async () => {
     const { put, at, follow, state } = world();
     state.busy = true;
@@ -331,9 +391,11 @@ describe("ovis sdk follow on the command line", () => {
   it("takes task IDs with the marks it printed, and refuses anything else before it asks a host", async () => {
     expect(parseFollowed(A)).toEqual({ id: A, told: null });
     expect(parseFollowed(`${A}:p1z-0011aabb`)).toEqual({ id: A, told: { kind: "prompt", at: 71, card: "0011aabb" } });
-    expect(parseFollowed(`${A}:r`)).toEqual({ id: A, told: { kind: "restart", card: null } });
+    expect(parseFollowed(`${A}:r`)).toEqual({ id: A, told: { kind: "restart", at: null, card: null } });
+    expect(parseFollowed(`${A}:r0`)).toEqual({ id: A, told: { kind: "restart", at: 0, card: null } });
+    expect(parseFollowed(`${A}:r1z-0011aabb`)).toEqual({ id: A, told: { kind: "restart", at: 71, card: "0011aabb" } });
     expect(parseFollowed(`${A}:e`)).toEqual({ id: A, told: { kind: "end" } });
-    for (const args of [["nope"], [`${A}:x`], [A, "--timeout", "0"], [A, "--timeout", "soon"], [A, "--input", "{}"], ["--timeout", "5"], [A, "--url", " "], [A, "--token-env", "MISSING"]]) {
+    for (const args of [["nope"], [`${A}:x`], [`${A}:p`], [`${A}:r-0011aabb`], [A, "--timeout", "0"], [A, "--timeout", "soon"], [A, "--input", "{}"], ["--timeout", "5"], [A, "--url", " "], [A, "--token-env", "MISSING"]]) {
       const { code, out, err } = await run(args);
       expect([args, code, out]).toEqual([args, 2, ""]);
       expect(JSON.parse(err).error.kind).toBe("usage");

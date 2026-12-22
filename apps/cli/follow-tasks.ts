@@ -8,14 +8,19 @@
  * told again, never missed.
  */
 import { createHash } from "node:crypto";
+import { LOCAL_MACHINE } from "../../packages/protocol/machines.ts";
 import { taskNeedsAttention, type NativeTask } from "../../packages/protocol/native-task.ts";
 import type { InteractivePrompt } from "../../packages/protocol/pane-prompt.ts";
 import { OvisError, toOvisError, type OvisClient } from "../../packages/sdk/index.ts";
 
-/** What an earlier run told of a task: a prompt (by the task's change and the card), Ovis's restart, or an end without a report. */
+/**
+ * What an earlier run told of a task: a prompt (by the task's change and the card), Ovis's restart, or an end without a
+ * report. After a restart the task changes no more, so a prompt is named by its pane's change (`paneChange`) and the card;
+ * `at` is null while none was told.
+ */
 export type Told =
   | { readonly kind: "prompt"; readonly at: number; readonly card: string | null }
-  | { readonly kind: "restart"; readonly card: string | null }
+  | { readonly kind: "restart"; readonly at: number | null; readonly card: string | null }
   | { readonly kind: "end" };
 export interface Followed { readonly id: string; readonly told: Told | null }
 
@@ -49,7 +54,7 @@ const GONE_MS = 30_000;
 const SUMMARY_CHARS = 700;
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const FOLLOWED = new RegExp(`^(${UUID})(?::(?:p([0-9a-z]{1,12})(?:-([0-9a-f]{8}))?|(r)(?:-([0-9a-f]{8}))?|(e)))?$`, "i");
+const FOLLOWED = new RegExp(`^(${UUID})(?::([pr])([0-9a-z]{1,12})(?:-([0-9a-f]{8}))?|:([re]))?$`, "i");
 
 /** `TASK_ID` or `TASK_ID:mark`, as the last run printed it. */
 export function parseFollowed(text: string): Followed {
@@ -58,15 +63,15 @@ export function parseFollowed(text: string): Followed {
     throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `"${text}" is no task ID.`,
       hint: "Pass the id of each task (tasks.start and tasks.assign return it, tasks.list has them all), or the command the last run printed." });
   }
-  const [, id, at, prompt, restart, card, end] = match;
-  return { id: id!.toLowerCase(), told: at ? { kind: "prompt", at: parseInt(at, 36), card: prompt ?? null }
-    : restart ? { kind: "restart", card: card ?? null } : end ? { kind: "end" } : null };
+  const [, id, kind, at, card, bare] = match;
+  return { id: id!.toLowerCase(), told: kind ? { kind: kind.toLowerCase() === "p" ? "prompt" : "restart", at: parseInt(at!, 36), card: card ?? null }
+    : bare ? bare.toLowerCase() === "r" ? { kind: "restart", at: null, card: null } : { kind: "end" } : null };
 }
 
 function marked({ id, told }: Followed): string {
   if (!told) return id;
   if (told.kind === "end") return `${id}:e`;
-  return `${id}:${told.kind === "prompt" ? `p${told.at.toString(36)}` : "r"}${told.card ? `-${told.card}` : ""}`;
+  return `${id}:${told.kind === "prompt" ? "p" : "r"}${told.at?.toString(36) ?? ""}${told.card ? `-${told.card}` : ""}`;
 }
 
 /** What a round found of one task. `news` with no `told`: nothing more can come of it, and it leaves the next command. */
@@ -163,11 +168,11 @@ class Follow {
           // Ovis is restarting, or its app was opened again on another port: its host is looked up anew
           await this.leave();
           this.down ??= this.now();
-          if (this.now() - this.down >= FOLLOW_DOWN_MS) {
-            this.options.stdout(`Ovis has given no answer for ${FOLLOW_DOWN_MS / 60_000} minutes. Your workers may still run in its tabs.\nNext: \`ovis status\` says whether it runs. Once it does, ${this.again(this.followed)}\n`);
+          if (this.now() >= Math.min(this.down + FOLLOW_DOWN_MS, this.until)) {
+            this.options.stdout(`Ovis gives no answer. Your workers may still run in its tabs.\nNext: \`ovis status\` says whether it runs. Once it does, ${this.again(this.followed)}\n`);
             throw error;
           }
-          await this.pause(1_000, this.signal);
+          await this.pause(Math.min(1_000, this.until - this.now()), this.signal);
         }
       }
     } finally { await this.leave(); }
@@ -255,22 +260,24 @@ class Follow {
         text: `Ovis restarted before it sent ${nameOf(task)}.\nNext: ${task.to ? `look at that tab (${call("sessions.read", { paneId: task.to })})` : "look for a new tab of it (`ovis sdk call sessions.list`)"} before you start it again with a new key.` };
     }
     if (told?.kind !== "restart") {
-      return { kind: "news", told: { kind: "restart", card: null },
+      return { kind: "news", told: { kind: "restart", at: null, card: null },
         text: `Ovis restarted while ${nameOf(task)} was open. Its worker is not stopped by that, but its report can be refused now: its result is then in its reply.\nNext: do not send it again. The command below follows it by its pane.` };
     }
     const row = roster.find(({ paneId }) => paneId === task.to);
     const status = row?.agent !== task.agent ? "gone" : row.displayStatus ?? row.status;
-    if (status === "blocked") {
-      const card = task.to ? await prompt(client, task.to, this.signal) : null;
+    if (row && status === "blocked") {
+      // read before the card: a prompt that comes between the two is told again, never missed
+      const at = await paneChange(client, row.paneId, this.signal);
+      const card = await prompt(client, row.paneId, this.signal);
       const key = card && hashOf(card.id);
-      if (key === null ? told.card !== null || !this.stays(task.id, "card", CARD_MS) : key === told.card) return { kind: "runs", told, held: false, where: `${where}, asks` };
-      return { kind: "news", told: { kind: "restart", card: key ?? "00000000" },
+      if (at === told.at ? key === null || key === told.card : key === null && !this.stays(task.id, `card:${at}`, CARD_MS)) return { kind: "runs", told, held: false, where: `${where}, asks` };
+      return { kind: "news", told: { kind: "restart", at, card: key },
         text: `${nameOf(task)} asks its person something:\n${cardOf(card)}\nNext: \`ovis sdk guide orchestration\` says who answers it.` };
     }
     const rests = status === "idle" || status === "done" || status === "failed";
     if (status === "gone" ? !this.stays(task.id, "gone", GONE_MS) : !rests || !this.stays(task.id, "rest", REST_MS)) {
       if (status !== "gone" && !rests) this.since.delete(task.id);
-      return { kind: "runs", told: status === "working" ? { kind: "restart", card: null } : told, held: false, where };
+      return { kind: "runs", told: status === "working" ? { kind: "restart", at: null, card: null } : told, held: false, where };
     }
     return { kind: "news", told: { kind: "end" }, text: status === "gone"
       ? `${nameOf(task)} has no agent in its pane any more, and sent no report since Ovis restarted.\nNext: read what it left in its folder. If it moved, \`ovis sdk call sessions.list\` shows where it is (${RECOVERY}).`
@@ -314,6 +321,17 @@ const lostInRestart = (task: NativeTask | undefined): boolean => !!task && !task
 /** The card on the worker's screen, or null while none can be read. A host that went away is seen by the next round. */
 async function prompt(client: OvisClient, paneId: string, signal: AbortSignal): Promise<InteractivePrompt | null> {
   try { return (await client.sessions.get(paneId).prompt({ signal })).prompt; } catch { return null; }
+}
+
+/** When the host last saw the status of a pane of this PC change, which it keeps through its own restart. 0: it names no time. */
+async function paneChange(client: OvisClient, paneId: string, signal: AbortSignal): Promise<number> {
+  try {
+    const { machines } = await client.machines.list({ signal });
+    return machines.find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId)?.changed_at ?? 0;
+  } catch (error) {
+    if (away(error)) throw error;
+    return 0;
+  }
 }
 
 /** Refusals that waiting does not change. Any other failure is taken for a host that is on its way down or up. */

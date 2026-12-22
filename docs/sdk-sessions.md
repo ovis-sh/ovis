@@ -315,7 +315,7 @@ next step. It has no time limit unless you pass `--timeout <seconds>`. It keeps 
 again. The command it prints for the next wait has a mark on each ID that was told (`ID:mark`), so a prompt that is still
 open does not end the next wait at once. A plain ID is always told again, never missed.
 
-While Ovis restarts the command goes on trying for two minutes. Then it says that Ovis restarted, and the next run follows
+While Ovis restarts the command goes on trying for two minutes, or for its `--timeout`. Then it says that Ovis restarted, and the next run follows
 those workers by their panes: until a report, a prompt, a rest without a report, or an agent that is gone.
 
 Keep the key before starting. If the reply is lost, submit the identical request with the same
