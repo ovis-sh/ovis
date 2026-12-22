@@ -1,7 +1,7 @@
 /**
  * Which program starts Claude Code on Windows: its name `claude` wherever herdr-core's PATH finds it (an npm global or any
  * other install wins), else the native installer's own file, `<home>\\.local\\bin\\claude.exe`, whose folder that PATH often
- * lacks. Linux and macOS always start the name: a pane's shell there can have a `claude` (nvm, a function) that no look from
+ * lacks. A PowerShell pane looks for the name once more itself, as its profile can add to the PATH (`startLine`). Linux and macOS always start the name: a pane's shell there can have a `claude` (nvm, a function) that no look from
  * here finds. The one place the launch (agent-launch.ts), a move (runtime-move-service.ts) and Ovis's own `claude -p`
  * (pane-models/claude-model.ts) read it from.
  */
