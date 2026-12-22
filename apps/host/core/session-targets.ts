@@ -8,7 +8,7 @@
  */
 import { OVIS_CLAUDE_SOURCE, sessionBinding, type TargetRefusal } from "../../../packages/protocol/live-session.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { claudeSelectionCurrent, selectedClaudePane } from "../agents/claude/claude-selection.ts";
+import { claudeSelectionCurrent, currentClaudePane } from "../agents/claude/claude-selection.ts";
 import { piBinding, piTarget } from "./pi-target.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import { parseVersion } from "../../../packages/protocol/agent-catalog.ts";
@@ -26,7 +26,7 @@ export async function confirmedTargets(snapshot: SessionSnapshot): Promise<Recor
     if (pane.agent === "agy") return local ? { pane, agy: await agySelection(pane.pane_id).catch(() => null) } : null;
     if (pane.agent === "pi") return local ? { pane, pi: (await piTarget(pane.pane_id)).seen } : null;
     // the reported session is dropped first: only this host's own look at the process in front names one here
-    if (pane.agent === "claude") return { pane, claude: await selectedClaudePane({ ...pane, agent_session: null }).catch(() => null) };
+    if (pane.agent === "claude") return { pane, claude: await currentClaudePane({ ...pane, agent_session: null }).catch(() => null) };
     return null;
   }));
   const targets: [string, string][] = [];
@@ -74,8 +74,12 @@ export function targetRefusals(snapshot: SessionSnapshot, platform: NodeJS.Platf
     .map((pane) => [pane.pane_id, refusal]));
 }
 
-/** Why the Codex whose start screen this is can never get a target on herdr-core: its version, as its own header names it. */
-export function codexVersionRefusal(screen: string): TargetRefusal | null {
+/**
+ * Why the Codex whose start screen this is can never get a target on herdr-core: its version, as its own header names it.
+ * On herdr no version is refused: there Codex's own hook names the conversation, not the app server.
+ */
+export function codexVersionRefusal(screen: string, runtime: RuntimeCapabilities = capabilities()): TargetRefusal | null {
+  if (!runtime.launcher) return null;
   const version = parseVersion([...screen.matchAll(/OpenAI Codex \(v([^)\s]+)\)/g)].at(-1)?.[1] ?? "");
   if (version === null || supportsCodexServer(version)) return null;
   return { code: "codex_version_unsupported",
