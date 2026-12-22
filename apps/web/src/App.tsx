@@ -110,6 +110,7 @@ import { panelLists } from "./lib/panelLists.ts";
 import { OpenFileContext } from "./lib/filePaths.ts";
 import { useAccessState, useLockedRef, usePairFromAddress } from "./lib/useAccess.ts";
 import { useLocalHealth } from "./lib/useLocalHealth.ts";
+import { useWaitingAsks } from "./lib/useWaitingAsks.ts";
 import { useMachinesRef, useRecentFolderMemory, useRefetchTimer, useRosterError, useRosterEvents, useRosterLoader, useRosterState } from "./lib/useMachineRoster.ts";
 import { useMachineDialog } from "./lib/useMachineDialog.ts";
 import { useNewSessionMachine, useNewSessionState, useSessionHistoryList } from "./lib/useNewSessionDialog.ts";
@@ -221,7 +222,7 @@ export function App() {
   });
   useRecentFolderMemory({ machines });
   const { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot } = useSelectedMachine({ initialLink, machines });
-  const { machinesRef } = useMachinesRef({ machines, store });
+  const { machinesRef, toldMachinesRef } = useMachinesRef({ machines, store });
   const [updateRemote, setUpdateRemote] = useState(false);
   const { machineDialog, setMachineDialog, addPcPreset, setAddPcPreset, addPcFocusReturn, closeMachineDialog } = useMachineDialog();
   const { newSessionMachineId, setNewSessionMachineId } = useNewSessionMachine();
@@ -312,10 +313,10 @@ export function App() {
   usePairFromAddress({ locked, pairCode, auth, consumePairCode, onPaired, loadHealth });
   const { ledger, recovery, reorderCoordinator, load, afterTabCreate, scheduleRefetch, onRosterStream } = useRosterLoader({ locked, healthFailing: localFreshness === "unknown" || localFreshness === "unavailable", rosterIn, setMachines, setMachineRosterLoaded, setError, setCarrierLost, setLocked, loadHealth, lockedRef, refetchTimer });
 
-  const { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost } = useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef });
+  const { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onAsk, onPaneExited, onTerminalsLost } = useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef, askingOf: store.askingOf });
 
   // herdr moved a pane under a new ID, from anywhere (the server's pane-moved): followPaneMove below, called at the event
-  useRosterEvents({ onRosterOpened, onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from, to); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo: collieBeside.leave, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
+  useRosterEvents({ onRosterOpened, onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from, to); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef: toldMachinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo: collieBeside.leave, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped);
 
@@ -438,7 +439,8 @@ export function App() {
     collieBeside.onPaneMoved(machineId, from, to, view.selection !== null && beside?.inside === true);
   };
   const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLanding: closeSettingsForLanding });
-
+  const onWaitingAsk = useCallback((machine: Machine, paneId: string, news: boolean) => { onAsk(machine, paneId, news, takeNotificationTargetRef); }, [onAsk, takeNotificationTargetRef]);
+  useWaitingAsks({ on: settings.collie, locked, sessions: machineSessions, store, machinesRef, onAsk: onWaitingAsk });
 
   const { selectedPane } = useSelectedPane({ store, selectedMachineId, snapshot, selectedPaneId });
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null);

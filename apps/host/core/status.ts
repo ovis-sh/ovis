@@ -97,7 +97,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies, asking: asksIn }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -145,6 +145,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   usage: UsageService;
   usageLogin: UsageLoginService;
   collies?: Pick<CollieBook, "marked"> | undefined;
+  /** whether a question card of the agent in this terminal waits for the person (asks.ts) */
+  asking?: (terminal: string) => boolean;
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
@@ -253,9 +255,27 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
   ), next => { cards = next; });
   const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane);
+  /**
+   * A Collie whose question card waits is at rest, and no status says that it asks. Web push hears it as any agent that
+   * waits for an answer. The pages are told nothing here: only a device that shows Collies marks the pane, by the card
+   * itself (apps/web/src/lib/useWaitingAsks.ts).
+   */
+  const asking = (paneId: string): boolean => {
+    const occupant = roster.finishOwner(paneId);
+    return !!occupant?.agent && asksIn?.(occupant.terminal_id) === true;
+  };
+  /** What web push hears of a pane whose agent told `reported`. */
+  const alerted = (paneId: string, reported: AgentStatus): AgentStatus => asking(paneId) ? "blocked" : cards.alerted(paneId, reported);
+  /** panes whose agent stopped at a prompt of its own beside its waiting question card: one more question, told as such */
+  const prompted = lifetime.set<string>();
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
-    push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
+    if (!asking(paneId) || cards.alerted(paneId, reported) !== "blocked") prompted.delete(paneId);
+    else if (!prompted.has(paneId)) {
+      prompted.add(paneId);
+      push.onStatus(paneId, "working", "local", reported).catch(logPushError);
+    }
+    push.onStatus(paneId, alerted(paneId, reported), "local", reported).catch(logPushError);
   };
   /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
   const uncarry = (paneId: string): void => {
@@ -283,7 +303,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       // A question found on the screen may be the new conversation's own. Alerted for already, it is not news to push
       // until a read of the screen says otherwise (apps/host/panes/card-waits.ts).
       carried = cardsReadOn(pane) && push.toldQuestion(id) && cards.carry(id, pane.agent_status);
-      push.newConversation(carried ? { ...pane, agent_status: "blocked" } : pane);
+      push.newConversation(carried || asking(id) ? { ...pane, agent_status: "blocked" } : pane);
     } else if (change === "terminal" || (change === "agent" && cards.asks(id))) push.closed(id);
     else if (change === "absent") uncarry(id);
     if (!carried) cards.forget(id);
@@ -814,6 +834,19 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // the rows say what it waits on from the next snapshot
     broadcastAll({ type: "session-changed" });
   }
+  /**
+   * A question card began to wait in the pane, or stopped (asks.ts). Each is a question of its own, also beside another:
+   * push hears the agent's own status between the two. The end tells nothing: the person was there, or the agent works on.
+   */
+  function askChanged(paneId: string, waiting: boolean): void {
+    // a pane that ended took its question along, and its end is told
+    if (!roster.finishOwner(paneId)) return;
+    const told = alertStatus(completions.current(paneId) ?? roster.pane(paneId)?.agent_status ?? "unknown", waitingOn(paneId));
+    if (waiting) push.onStatus(paneId, told).catch(logPushError);
+    if (waiting || asking(paneId) || isAgentBusy(cards.alerted(paneId, told))) { alert(paneId, told); return; }
+    push.closed(paneId);
+    push.assume(paneId, told);
+  }
   /** never two reads at once: a slow read skips a tick rather than pile up */
   let cardReading: Promise<void> | null = null;
   const codexLookTimers = lifetime.set<ReturnType<typeof setTimeout>>(clearTimeout);
@@ -1090,6 +1123,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     uncarry(from);
     roster.moved(from, to);
     launchedAgents.moved(from, to);
+    if (prompted.delete(from)) prompted.add(to);
     const destination = completions.moved(from, to);
     if (destination === undefined) {
       turns.moved(from, to);
@@ -1135,7 +1169,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     drain: (paneId: string): void => { drainPending(paneId); },
   };
   const collector = startStatusCollector(...statusCollectorArgs({
-    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
+    onStatus, sessions, broadcastAll, completions, paneStatus, alert, alerted, asking, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get stopped() { return stopped; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
   }));
@@ -1218,7 +1252,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (local && shown && present.size > 0) workers?.seen(finish.pane);
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
-  return { push, alertWebhook, finishRead, atWork, finishAlertChanged,
+  return { push, alertWebhook, finishRead, atWork, finishAlertChanged, askChanged,
     get omo() { return omo; },
     get gjc() { return gjc; },
     get letta() { return letta; },

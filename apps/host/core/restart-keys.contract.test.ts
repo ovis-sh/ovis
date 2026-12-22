@@ -26,7 +26,7 @@ const task = (input: typeof start | typeof assign): Take => async (dir, did) =>
 
 function askBook(dir: string): AskBook {
   return new AskBook({
-    ...askJournal(dir), send: () => { throw new Error("nothing is answered here"); }, publish: () => {}, now: () => 1_000,
+    ...askJournal(dir), send: () => { throw new Error("nothing is answered here"); }, publish: () => {}, waits: () => {}, now: () => 1_000,
     roster: async () => ({ lifetime: "r1", panes: new Map([["term-A", "A"]]) }), gone: async () => false,
   });
 }

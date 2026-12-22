@@ -746,6 +746,8 @@ await pc.asks.withdraw(ask.id, { by: own.paneId })
 ```
 
 `choices` holds two or three, the recommended one first. Two questions of one conversation can wait at once, for seven days.
+While one waits, the Collie's row and tab show the question mark on every page of its PC that has Collies on, and the
+person's devices get the alert for questions.
 
 | Agent | Question cards |
 | --- | --- |

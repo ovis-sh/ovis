@@ -33,7 +33,7 @@ import { storedView, type usePaneLens, type usePaneLensState, type usePaneViewPi
 import { tally, usageCounters } from "./lib/usageCounters.ts";
 import { useT } from "./lib/i18n.ts";
 import { optimisticRoster } from "./lib/optimisticRoster.ts";
-import { RosterPane } from "./lib/rosterStore.ts";
+import { RosterPane, toldStatus } from "./lib/rosterStore.ts";
 import type { useSettings } from "./lib/settings.ts";
 import type { useAccessState } from "./lib/useAccess.ts";
 import type { useRosterState } from "./lib/useMachineRoster.ts";
@@ -287,7 +287,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     mirrored={herdr ? herdr.terminal_attach === false || herdr.terminal_mirror === true : null}
                     restoreError={item?.restore_error ?? null}
                     agent={item?.agent ?? null}
-                    agentStatus={item?.agent_status}
+                    agentStatus={item ? toldStatus(item).agent_status : undefined}
                     agentSession={item ? paneSessionKey(item) : null}
                     claudeTarget={item ? claudeTarget(item, slotSnapshot?.herdr_lifetime) : null}
                     codexTarget={item ? codexTarget(item, slotSnapshot?.herdr_lifetime) : null}
@@ -296,7 +296,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     backgroundTasks={item?.background_tasks ?? 0}
                     plan={machine?.state === "connected" ? (item as HerdrPane | undefined)?.plan ?? null : null}
                     backgroundWait={item?.background_wait === true}
-                    turnFailed={item?.turn_failed === true}
+                    turnFailed={item ? toldStatus(item).turn_failed === true : false}
                     cwd={item?.cwd ?? null}
                     workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
                     machineName={machine?.name ?? machineId}
