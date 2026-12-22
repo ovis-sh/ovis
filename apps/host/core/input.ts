@@ -306,6 +306,8 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         receipt(false, "input_not_ready");
         return;
       }
+      // no key to press: it must not wait in a batch, whose bound counts keys and not the frames that wait to be answered
+      if (message.keys.length === 0) { receipt(true); return; }
       const waiting = waitingKeys.get(message.pane_id);
       if (waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
         && waiting.roles === roles

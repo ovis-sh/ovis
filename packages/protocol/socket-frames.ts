@@ -118,7 +118,8 @@ export type ClientMessage =
    * text was written or refused. Without it no input-result comes, as on an older bridge. */
   | { type: "input"; pane_id: string; text: string; stop?: true; automatic?: true; id?: number }
   /** `id` (feature "keys-receipt"): numbered with `input`'s ids, and answered with an input-result the same way once
-   * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. */
+   * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. An
+   * empty list is answered at once, ahead of keys sent before it. */
   | { type: "keys"; pane_id: string; keys: string[]; id?: number }
   /** a composer message, sent to servers whose snapshot lists "submit": the server types it and
    * its own Enter after a short gap, and answers with a submit-result of the same id. `text` is
