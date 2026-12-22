@@ -124,6 +124,7 @@ rewrites whole) keeps these rules:
 - **Migrate passively**: derive the new shape into the reader's own state; never write the reading back.
 - **Never write over data too new to read**: keep the bytes and refuse to write that store.
 - **Devices fail closed**: a damaged, too-new or lost `devices.json` keeps the gate closed
+  (lost: once `account-pc.json` notes that the PC keeps one; before that it reads as a new PC)
   ([`apps/host/services/access/devices.ts`](../apps/host/services/access/devices.ts)).
 - **Rollback restores code, not data**: both releases share one state directory, so ship the reading side
   a release before the one that writes the new shape.

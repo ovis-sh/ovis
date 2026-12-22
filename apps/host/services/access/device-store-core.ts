@@ -228,10 +228,10 @@ export class DeviceStoreCore {
     this.keepOutTailnetNodes(tailnetNodesOf(rows).map((id) => ({ id })));
   }
 
-  save(devices = this.state.devices, gateClosedAt = this.state.gateClosedAt): void {
+  save(devices = this.state.devices, gateClosedAt = this.state.gateClosedAt, write: (path: string, value: unknown) => unknown = writePrivateState): void {
     const closes = !this.rawGated && (gateClosedAt !== null || devices.length > 0);
     writeKeptList(gateClosedAt !== null || devices.length > 0, {
-      writeList: () => writePrivateState(this.registryPath, { gate_closed_at: gateClosedAt, devices: devices.map(storedDevice) }),
+      writeList: () => write(this.registryPath, { gate_closed_at: gateClosedAt, devices: devices.map(storedDevice) }),
       note: () => this.noteRegistry(),
     });
     // while the account rows are on disk, every write may change who is listed: its listeners hear it (onListedChange)

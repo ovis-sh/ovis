@@ -3,7 +3,7 @@
  * of the test's own, with the client the app uses. A PC that never paired stays as open as it was.
  */
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBunRelay } from "../../relay/bun.ts";
@@ -55,8 +55,8 @@ function rig() {
     const base = `http://127.0.0.1:${app.port}`;
     const send = (method: string, path: string, headers: Record<string, string> = {}) =>
       fetch(`${base}${path}`, { method, headers: { origin: base, "x-herdr-update": "1", "x-herdr-machine": "1", ...headers } });
-    const offer = async () => {
-      const answer = await send("POST", "/api/relay/offer");
+    const offer = async (headers: Record<string, string> = {}) => {
+      const answer = await send("POST", "/api/relay/offer", headers);
       expect(answer.status).toBe(200);
       return decodeOffer(((await answer.json()) as { url: string }).url)!;
     };
@@ -134,7 +134,7 @@ it("without a copy of the list, pairing a device again at the PC itself starts a
   // a visitor starts none
   expect((await run.send("POST", "/api/devices/pair/start", visitor)).ok).toBe(false);
   expect(existsSync(pc.registry)).toBe(false);
-  (await phone.open(await run.offer())).close();
+  (await phone.open(await run.offer({ "x-ovis-pairing": "new" }))).close();
   expect(JSON.parse(readFileSync(pc.registry, "utf8"))).toMatchObject({ gate_closed_at: expect.any(String), devices: [{ label: "phone" }] });
   expect((await run.send("GET", "/api/devices")).status).toBe(200);
   expect((await run.send("GET", "/api/preferences", visitor)).status).toBe(401);
@@ -231,6 +231,10 @@ it.each([
   fault.mockRestore();
   const refused = await run.send("DELETE", `/api/devices/${lost}`, { ...credential, ...away });
   expect([refused.status, await refused.json()]).toMatchObject([403, { error: { code: "local_required" } }]);
+  // nor by another change that writes the list: a rename from there opens nothing
+  const other = devices.find((device) => device.label === "Kept")!.id;
+  expect((await fetch(`${run.base}/api/devices/${other}`, { method: "PATCH", headers: { origin: run.base, "x-herdr-machine": "1", "content-type": "application/json", ...credential, ...away }, body: JSON.stringify({ label: "Renamed" }) })).status).toBe(200);
+  expect((JSON.parse(readFileSync(pc.registry, "utf8")) as { devices: { label: string }[] }).devices.map((device) => device.label)).toEqual(["Renamed"]);
   expect((await run.send("GET", "/api/preferences", kept)).status).toBe(401);
   expect((await run.send("DELETE", `/api/devices/${lost}`, credential)).status).toBe(204);
   expect((await run.send("GET", "/api/preferences", kept)).status).toBe(200);
@@ -264,6 +268,27 @@ it.each([
   expect((await run.send("POST", path, { ...headers })).status).toBe(200);
   expect([devices.error, devices.account()]).toEqual([null, inAccount ? "acct_1" : null]);
   expect(JSON.parse(readFileSync(pc.registry, "utf8"))).toEqual({ gate_closed_at: expect.any(String), devices: [] });
+});
+
+it.each([
+  ["in an account", "the QR code a page asks for as it opens", {}],
+  ["in no account", "the QR code a page asks for as it opens", {}],
+  ["in no account", "the QR code that puts it in the account named for it", { "x-ovis-no-account-only": "1" }],
+] as const)("a PC %s that lost its list writes none for %s", async (where, _what, headers) => {
+  const pc = rig(), state = PcAccountState.open(pc.stateDir);
+  new DeviceStore(pc.stateDir, null, null, { pc: state }).closeGate();
+  if (where === "in an account") state.bindByService("acct_1", "1".repeat(32));
+  rmSync(pc.registry);
+  const said = [spyOn(console, "error").mockImplementation(() => {}), spyOn(console, "warn").mockImplementation(() => {})];
+  cleanup.push(() => { for (const spy of said) spy.mockRestore(); });
+  const named = "x-ovis-no-account-only" in headers;
+  if (named) { mkdirSync(join(pc.stateDir, "relay"), { recursive: true }); writeFileSync(join(pc.stateDir, "relay", "account.json"), JSON.stringify({ account: "acct_1" }), { mode: 0o600 }); }
+  const run = await pc.start(named ? { accountService: { url: "https://account.test", fetch: () => Promise.resolve(new Response(null, { status: 503 })) } } : {});
+  expect((await run.send("POST", "/api/relay/start")).status).toBe(200);
+  await bounded(run.synced);
+  const answer = await run.send("POST", "/api/relay/offer", { ...headers });
+  expect([answer.status, await answer.json()]).toEqual([503, { error: { code: "device_store_unavailable", message: expect.stringContaining("devices.json is gone") } }]);
+  expect(existsSync(pc.registry)).toBe(false);
 });
 
 it("a browser whose removal devices.json did not take is in the list again after a restart, to be removed then", async () => {

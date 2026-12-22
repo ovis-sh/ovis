@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { AccountRow, AccountRowSource } from "../../account/account-devices.ts";
 import { legacyOrigin, type RowOrigin } from "../../account/admission-order.ts";
 import { type AccountClear, PcAccountState } from "../../account/pc-binding.ts";
+import { privateStateFs } from "../../platform/private-state.ts";
 import type { StoredDevice } from "./device-registry.ts";
 import { DeviceStore } from "./devices.ts";
 import { useDeviceFiles, publicKey as key, registryFile } from "./device-store.fixture.ts";
@@ -397,6 +398,26 @@ describe("devices.json gone from a PC that kept one", () => {
     expect(store.error).toContain("Restart the server to read it");
     expect(() => store.startPairing()).toThrow("Restart the server to read it");
     expect(files(dir)).toEqual(put);
+    expect(open(dir).list(null).map(device => device.id)).toEqual(["b1"]);
+  });
+
+  it("nor is one put back while the new list is on its way to the disk", async () => {
+    const dir = folder();
+    await gone(dir);
+    const store = open(dir), flush = privateStateFs.fsyncSync;
+    let put: Record<string, string> | null = null;
+    const during = spyOn(privateStateFs, "fsyncSync").mockImplementation((fd) => {
+      flush(fd);
+      if (put !== null) return;
+      writeRegistry(dir, [row("b1")], day(1));
+      put = files(dir);
+    });
+    restores.push(() => during.mockRestore());
+    store.startOver();
+    expect(store.error).toContain("Restart the server to read it");
+    const left = files(dir);
+    expect(left["devices.json"]).toBe(put!["devices.json"]!);
+    expect(Object.keys(left).filter(name => name.endsWith(".tmp"))).toEqual([]);
     expect(open(dir).list(null).map(device => device.id)).toEqual(["b1"]);
   });
 

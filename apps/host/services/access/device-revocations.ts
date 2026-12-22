@@ -155,6 +155,8 @@ export class DeviceRevocations {
     if (gone.length === 0 && !joined?.ids.length) return;
     const next = this.state.devices.filter((d) => !gone.includes(d));
     const gate = this.state.gateClosedAt ?? this.state.devices[0]?.created_at ?? new Date().toISOString();
+    // read while the account's file still holds them
+    const shown = joined?.ids.length ? this.core.accountRows.shownJoined(joined.ids) : [];
     this.state.devices = next;
     this.state.gateClosedAt = gate;
     if (gone.some((d) => this.state.pending?.holders.has(d.id))) this.core.pairing.endPairing(undefined, "revoked");
@@ -170,7 +172,7 @@ export class DeviceRevocations {
     } catch (error) {
       const ids = [...gone.map((device) => device.id), ...joined?.ids ?? []];
       for (const id of ids) this.state.failedRows.add(id);
-      this.state.unsavedRemovals.push({ gone, ids, by });
+      this.state.unsavedRemovals.push({ gone, ids, by, joined: shown });
       this.state.denyProblem = `A removal could not be written (${error instanceof Error ? error.message : String(error)}): only this PC itself gets in until one is.`;
       throw error;
     }

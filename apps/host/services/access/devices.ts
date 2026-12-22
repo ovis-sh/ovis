@@ -14,6 +14,7 @@ import { existsSync } from "node:fs";
 import type { RowOrigin } from "../../account/admission-order.ts";
 import type { AccountBinding, AccountClear, PcAccountState } from "../../account/pc-binding.ts";
 import { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
+import { writeAbsentPrivateState } from "../../platform/private-state.ts";
 import type { AccessAnswer, AccountRowSource, ListCommit } from "../../account/account-devices.ts";
 import type { AddRecord, RemoveRecord } from "../../../../packages/crypto/account-records.ts";
 import type { ClearReason } from "../../platform/connection-diagnostics.ts";
@@ -150,11 +151,12 @@ export class DeviceStore {
   startOver(): void {
     const { core } = this;
     if (!core.lost) return;
-    if (existsSync(core.registryPath)) {
+    try { core.save([], this.state.gateClosedAt, writeAbsentPrivateState); }
+    catch (error) {
+      if (!existsSync(core.registryPath)) throw error;
       core.error = `${core.registryPath} is back. Restart the server to read it.`;
       return;
     }
-    core.save([]);
     core.foundList();
     console.warn(`${core.registryPath} was gone: this PC started a new device list. Devices paired before must be paired again.`);
     this.settle(core.readPendingTombstones() ?? []);

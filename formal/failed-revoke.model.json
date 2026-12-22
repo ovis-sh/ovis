@@ -3,7 +3,7 @@
   "mutants": [
     {
       "name": "a-failed-revoke-is-forgotten",
-      "before": "this.state.unsavedRemovals.push({ gone, ids, by });",
+      "before": "this.state.unsavedRemovals.push({ gone, ids, by, joined: shown });",
       "after": "",
       "breaks": "aFailedRevokeCanBeTriedAgain"
     },

@@ -4,6 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { AccountRow } from "../../account/account-devices.ts";
 import type { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
 import { isIsoTime } from "../../../../packages/crypto/account-records.ts";
 import type { DeviceKind } from "../../../../packages/protocol/access.ts";
@@ -44,6 +45,8 @@ export interface UnsavedRemoval {
   /** the rows of `gone`, and the account rows that went with them */
   readonly ids: readonly string[];
   readonly by: DeviceRemovedEvent["by"];
+  /** the account rows among `ids` that were in the list: gone from the account's own file, and shown until this lands */
+  readonly joined: readonly AccountRow[];
 }
 
 /** The DeviceStore's mutable state, one object the store owns and hands to its collaborators (device-revocations.ts). */

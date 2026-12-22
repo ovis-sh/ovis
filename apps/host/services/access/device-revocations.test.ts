@@ -209,16 +209,21 @@ describe("revoke on a PC with account state", () => {
     let held: AccountRow[] = [listed];
     const source: Partial<AccountRowSource> = {
       blocked: () => null, missing: () => false, account: () => "acct_1", rows: () => held, row: id => held.find(row => row.id === id) ?? null,
+      standing: id => held.some(row => row.id === id),
       rowsByKey: key => held.filter(row => row.key === key), removeRows: removed => { held = held.filter(row => !removed.includes(row.id)); },
     };
     const store = new DeviceStore(dir, null, null, { pc, joinedRows: source as AccountRowSource });
     const fail = new Set(["devices.json"]);
     recordWrites({ fail });
+    const [before] = store.listAccountJoined(null, true);
+    expect(before).toMatchObject({ id: listed.id, label: "Listed", through_account: true, account_device_key: k });
     expect(() => store.revoke(listed.id)).toThrow("planted write failure, devices.json");
-    expect(store.failsClosed).toBe(true);
+    // its row is gone from the account's list: it is still shown, or nobody could press Remove again
+    expect([store.failsClosed, store.has(listed.id), store.listAccountJoined(null, true)]).toEqual([true, false, [before!]]);
+    expect(store.listAccountJoined(null)[0]).not.toHaveProperty("account_device_key");
     fail.clear();
     expect(store.revoke(listed.id)).toBe(true);
-    expect(store.failsClosed).toBe(false);
+    expect([store.failsClosed, store.listAccountJoined(null, true)]).toEqual([false, []]);
     expect(store.revoke(listed.id)).toBe(false);
   });
 });

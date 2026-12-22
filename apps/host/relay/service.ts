@@ -756,7 +756,8 @@ export class RelayService {
    * stays as it was. The answer names the code it carries by its id (`pairing.id`).
    * The answer to an offer asked for with `noAccountOnly` also names, as `account`, the account named for this PC as its
    * code was made, the one a device that pairs with it is taken into (the relay tab lists the PC there, and only there,
-   * beside the QR code). `atPc`: asked for in this PC's own window or command line (DeviceStore.startOver).
+   * beside the QR code). `atPc`: asked for in this PC's own window or command line; with `account` or `pairing: new` a
+   * person asked for it, which starts a new device list on a PC whose list is gone (DeviceStore.startOver).
    */
   offer(by: string | null = null, options: { noAccountOnly?: boolean; account?: string; pairing?: string; atPc?: boolean } = {}): { url: string; expires_at: string; pairing: { id: string }; account?: string | null } & Partial<AccountPairing> {
     if (!this.enabled || !this.identity || !this.services || this.blocked) throw new Error("Start the relay before pairing.");
@@ -768,9 +769,11 @@ export class RelayService {
     if (options.noAccountOnly && devices.account() === null && saved === null) throw new NoAccountNamedError();
     // a PC in an account says so itself (pairingForAccount, pairingForNoAccount)
     if ((options.account !== undefined || options.noAccountOnly) && devices.account() === null && this.services.accountMailbox.serviceOff()) throw new AccountServiceOffError();
-    // its device list gone, this PC starts a new one for a code asked for at the PC itself, past every refusal: a PC in an
-    // account makes neither code that puts it in one (below)
-    if (options.atPc && (devices.account() === null || (options.account === undefined && !options.noAccountOnly))) devices.startOver();
+    // its device list gone, this PC starts a new one for a code a person asked for at the PC itself (`new`, or one for a
+    // named account), past every refusal: a PC in an account makes neither code that puts it in one (below). Any other
+    // offer may be a page's own as it opens, and starts none
+    const asked = options.pairing === "new" || options.account !== undefined;
+    if (options.atPc && asked && (devices.account() === null || (options.account === undefined && !options.noAccountOnly))) devices.startOver();
     const { code, expires_at, ...named } = options.account !== undefined ? devices.pairingForAccount(options.account, by, Date.now(), options.pairing)
       : options.noAccountOnly ? devices.pairingForNoAccount(by, Date.now(), saved ?? undefined) : devices.pairingForOffer(by, Date.now(), options.pairing);
     const id = devices.pairingId()!;

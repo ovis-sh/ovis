@@ -127,6 +127,9 @@ export async function handleRelayRequest(request: Request, pathname: string, con
     if (error instanceof AccountServiceOffError) return fail(error.code, error.message, 409);
     // a machine makes a code for an account only: its command line says how a device is added there
     if (error instanceof MachineCodeForAccountError) return fail(error.code, error.message, 409);
+    // the device list cannot be read or is gone: the page is told what to do, as GET /api/devices tells it
+    const { error: unread } = context.services.devices;
+    if (unread !== null && error instanceof Error && error.message === unread) return fail("device_store_unavailable", unread, 503);
     return errorResponse(error);
   }
 }
