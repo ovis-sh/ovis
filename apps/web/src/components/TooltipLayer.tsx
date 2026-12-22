@@ -8,15 +8,32 @@ const WARM_WINDOW_MS = 280;
 const GAP_PX = 6;
 const EDGE_PX = 8;
 
+// Main sidebar rows, PC headers, and labeled list tabs already render their labels inline;
+// keep tooltips for icon buttons and status/metric badges nested inside or beside them.
+const SUPPRESSED_TOOLTIP_SELECTOR = [
+  ".agent-select",
+  ".agent-helpers-toggle",
+  ".workspace-select",
+  ".workspace-agent-select",
+  ".machine-title",
+  ".machine-name",
+  ".sidebar-lists-option",
+].join(", ");
+
 interface TooltipState {
   anchor: HTMLElement;
   text: string;
+}
+
+interface TitleTarget extends TooltipState {
+  suppressed: boolean;
 }
 
 interface StashedTitle {
   element: HTMLElement;
   value: string;
   via: "hover" | "focus";
+  suppressed: boolean;
   observer: MutationObserver;
 }
 
@@ -26,12 +43,16 @@ function asElement(target: EventTarget | null): Element | null {
   return node.nodeType === 1 ? (node as Element) : node.parentElement;
 }
 
-function findTitleTarget(target: EventTarget | null, stashed: StashedTitle | null): TooltipState | null {
+function isSuppressedTarget(element: HTMLElement): boolean {
+  try { return element.matches(SUPPRESSED_TOOLTIP_SELECTOR); } catch { return false; }
+}
+
+function findTitleTarget(target: EventTarget | null, stashed: StashedTitle | null): TitleTarget | null {
   for (let el = asElement(target); el !== null; el = el.parentElement) {
     if (!(el instanceof window.HTMLElement) || el.tagName === "IFRAME") continue;
-    if (stashed !== null && el === stashed.element) return { anchor: el, text: stashed.value };
+    if (stashed !== null && el === stashed.element) return { anchor: el, text: stashed.value, suppressed: stashed.suppressed };
     const title = el.getAttribute("title");
-    if (title !== null && title.trim() !== "") return { anchor: el, text: title };
+    if (title !== null && title.trim() !== "") return { anchor: el, text: title, suppressed: isSuppressedTarget(el) };
   }
   return null;
 }
@@ -110,8 +131,8 @@ export function TooltipLayer() {
       setTooltip((prev) => prev && prev.anchor === anchor && prev.text === text ? prev : { anchor, text });
     };
 
-    const stash = (anchor: HTMLElement, value: string, via: "hover" | "focus"): void => {
-      if (stashed?.element === anchor) { stashed.via = via; return; }
+    const stash = (anchor: HTMLElement, value: string, via: "hover" | "focus", suppressed = false): void => {
+      if (stashed?.element === anchor) { stashed.via = via; stashed.suppressed = suppressed; return; }
       release(true);
       // Set title="" (not removeAttribute) so both the element's and any ancestor's native bubble
       // are suppressed (HTML §3.2.6.1), and React's removeAttribute("title") still queues a mutation.
@@ -126,7 +147,7 @@ export function TooltipLayer() {
         if (shownAnchor === anchor) setTooltip({ anchor, text: next });
       });
       observer.observe(anchor, { attributes: true, attributeFilter: ["title"] });
-      stashed = { element: anchor, value, via, observer };
+      stashed = { element: anchor, value, via, suppressed, observer };
     };
 
     const onPointerOver = (event: PointerEvent): void => {
@@ -134,6 +155,13 @@ export function TooltipLayer() {
       const target = findTitleTarget(event.target, stashed);
       if (target === null) { if (stashed !== null && (stashed.via === "hover" || !stashed.element.isConnected)) hide(true); return; }
       if (stashed?.element === target.anchor) return;
+      if (target.suppressed) {
+        if (shownAnchor !== null) { lastHiddenAt = Date.now(); shownAnchor = null; }
+        clearTimer();
+        stash(target.anchor, target.text, "hover", true);
+        setTooltip(null);
+        return;
+      }
       const warm = shownAnchor !== null || Date.now() - lastHiddenAt <= WARM_WINDOW_MS;
       if (shownAnchor !== null) { lastHiddenAt = Date.now(); shownAnchor = null; }
       clearTimer();
@@ -157,24 +185,28 @@ export function TooltipLayer() {
 
     const onPointerDown = (): void => {
       recentPointer = true;
-      if (stashed !== null || shownAnchor !== null) hide(false);
+      if (shownAnchor !== null || (stashed !== null && !stashed.suppressed)) hide(false);
     };
 
     const onKeyDown = (event: KeyboardEvent): void => {
       recentPointer = false;
-      if (event.key === "Escape" && (stashed !== null || shownAnchor !== null)) hide(false);
+      if (event.key === "Escape" && (shownAnchor !== null || (stashed !== null && !stashed.suppressed))) hide(false);
     };
 
     const onFocusIn = (event: FocusEvent): void => {
       if (recentPointer) return;
       const target = findTitleTarget(event.target, stashed);
       if (target === null || !matchesFocusVisible(asElement(event.target) ?? target.anchor)) return;
+      if (target.suppressed) {
+        if (stashed?.element !== target.anchor && (stashed !== null || shownAnchor !== null)) hide(false);
+        return;
+      }
       stash(target.anchor, target.text, "focus");
       showNow(target.anchor, stashed?.value ?? target.text);
     };
 
     const onFocusOut = (event: FocusEvent): void => {
-      if (stashed === null) return;
+      if (stashed === null || stashed.suppressed) return;
       const leaving = asElement(event.target);
       if (leaving === null || !stashed.element.contains(leaving)) return;
       const entering = asElement(event.relatedTarget);

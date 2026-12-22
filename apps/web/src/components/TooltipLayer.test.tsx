@@ -267,4 +267,118 @@ describe("TooltipLayer", () => {
     act(() => { btn.blur(); });
     expect(hidden).toEqual(["tooltip"]);
   });
+
+  it("suppresses tooltips on main sidebar rows, PC titles, and list tabs while keeping nested badges and icon buttons active", async () => {
+    await page.render(createElement("div", null,
+      createElement("button", { type: "button", id: "sort", className: "sidebar-row-action agent-sort-toggle", title: "Sort agents" }, "S"),
+      createElement("button", { type: "button", id: "tab", className: "sidebar-lists-option", title: "Agents" }, "Agents"),
+      createElement("button", { type: "button", id: "pc-header", className: "machine-title", title: "vps — Right-click for menu" },
+        createElement("span", { id: "pc-name", className: "machine-name", title: "vps" }, "vps"),
+        createElement("span", { id: "pc-host", className: "machine-kind", title: "The computer this app runs on" }, "Host"),
+        createElement("span", { id: "pc-dot", className: "machine-dot", title: "Connected" }),
+      ),
+      createElement("div", { id: "ws-row", className: "pane-select workspace-select", role: "button", tabIndex: 0, title: "p1 — ovis — /work/ovis" },
+        createElement("span", { id: "ws-label" }, "ovis"),
+        createElement("span", { id: "ws-status", className: "badge sidebar-status", title: "Agent working" }),
+      ),
+      createElement("button", { type: "button", id: "ws-agent", className: "workspace-agent-select", title: "Claude — /work/ovis" }, "Claude"),
+      createElement("button", { type: "button", id: "agent-row", className: "agent-select agent-row", title: "p1\nRefactor tooltips\n/work/ovis" },
+        createElement("span", { id: "agent-title" }, "Refactor tooltips"),
+        createElement("span", { id: "ctx-badge", className: "context-count", title: "Context 72% left" }, "72%"),
+      ),
+      createElement("button", { type: "button", id: "helpers-row", className: "agent-helpers-toggle", title: "Helpers of Refactor tooltips" },
+        createElement("span", { id: "helpers-label" }, "Helpers"),
+        createElement("span", { id: "helpers-dot", className: "agent-named-group-dot", title: "1 working" }),
+      ),
+      createElement(TooltipLayer),
+    ));
+
+    const sortBtn = page.one<HTMLButtonElement>("#sort");
+    const tabBtn = page.one<HTMLButtonElement>("#tab");
+    const pcHeader = page.one<HTMLButtonElement>("#pc-header");
+    const pcName = page.one<HTMLSpanElement>("#pc-name");
+    const pcHost = page.one<HTMLSpanElement>("#pc-host");
+    const pcDot = page.one<HTMLSpanElement>("#pc-dot");
+    const wsRow = page.one<HTMLDivElement>("#ws-row");
+    const wsLabel = page.one<HTMLSpanElement>("#ws-label");
+    const wsStatus = page.one<HTMLSpanElement>("#ws-status");
+    const wsAgent = page.one<HTMLButtonElement>("#ws-agent");
+    const agentRow = page.one<HTMLButtonElement>("#agent-row");
+    const agentTitle = page.one<HTMLSpanElement>("#agent-title");
+    const ctxBadge = page.one<HTMLSpanElement>("#ctx-badge");
+    const helpersRow = page.one<HTMLButtonElement>("#helpers-row");
+    const helpersLabel = page.one<HTMLSpanElement>("#helpers-label");
+    const helpersDot = page.one<HTMLSpanElement>("#helpers-dot");
+    for (const el of [sortBtn, tabBtn, pcHeader, pcName, pcHost, pcDot, wsRow, wsStatus, wsAgent, agentRow, ctxBadge, helpersRow, helpersDot]) {
+      setRect(el, 100, 40, 120, 28);
+    }
+
+    // Suppressed sidebar rows, PC titles, and labeled list tabs hide both styled and native tooltips.
+    for (const [hoverEl, ownerEl, original] of [
+      [tabBtn, tabBtn, "Agents"],
+      [pcHeader, pcHeader, "vps — Right-click for menu"],
+      [pcName, pcName, "vps"],
+      [wsLabel, wsRow, "p1 — ovis — /work/ovis"],
+      [wsAgent, wsAgent, "Claude — /work/ovis"],
+      [agentTitle, agentRow, "p1\nRefactor tooltips\n/work/ovis"],
+      [helpersLabel, helpersRow, "Helpers of Refactor tooltips"],
+    ] as const) {
+      pointer("pointerover", hoverEl);
+      expect(ownerEl.getAttribute("title")).toBe("");
+      advance(500);
+      expect(tip()).toBeNull();
+      // Clicking a suppressed row while hovered keeps native title suppressed until pointer leaves.
+      pointer("pointerdown", hoverEl);
+      expect(ownerEl.getAttribute("title")).toBe("");
+      pointer("pointerout", hoverEl, { relatedTarget: document.body });
+      expect(ownerEl.getAttribute("title")).toBe(original);
+    }
+
+    // Nested badges inside suppressed rows and PC headers still show styled tooltips.
+    for (const [badgeEl, text] of [
+      [pcHost, "The computer this app runs on"],
+      [pcDot, "Connected"],
+      [wsStatus, "Agent working"],
+      [ctxBadge, "Context 72% left"],
+      [helpersDot, "1 working"],
+    ] as const) {
+      pointer("pointerover", badgeEl);
+      advance(450);
+      expect(tip()?.textContent).toBe(text);
+      pointer("pointerout", badgeEl, { relatedTarget: document.body });
+      expect(tip()).toBeNull();
+      expect(badgeEl.getAttribute("title")).toBe(text);
+    }
+
+    // Moving from a suppressed agent row to its nested badge and back works cleanly.
+    pointer("pointerover", agentTitle);
+    expect(agentRow.getAttribute("title")).toBe("");
+    advance(450);
+    expect(tip()).toBeNull();
+
+    pointer("pointerout", agentTitle, { relatedTarget: ctxBadge });
+    pointer("pointerover", ctxBadge, { relatedTarget: agentTitle });
+    expect(agentRow.getAttribute("title")).toBe("p1\nRefactor tooltips\n/work/ovis");
+    expect(ctxBadge.getAttribute("title")).toBe("");
+    advance(450);
+    expect(tip()?.textContent).toBe("Context 72% left");
+
+    pointer("pointerout", ctxBadge, { relatedTarget: agentTitle });
+    pointer("pointerover", agentTitle, { relatedTarget: ctxBadge });
+    expect(tip()).toBeNull();
+    expect(ctxBadge.getAttribute("title")).toBe("Context 72% left");
+    expect(agentRow.getAttribute("title")).toBe("");
+    pointer("pointerout", agentTitle, { relatedTarget: document.body });
+    expect(agentRow.getAttribute("title")).toBe("p1\nRefactor tooltips\n/work/ovis");
+
+    // Keyboard focus shows tooltips on icon buttons, skips suppressed rows, and dismisses prior focus tooltips.
+    act(() => { document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }) as unknown as Event); });
+    act(() => { sortBtn.focus(); });
+    expect(tip()?.textContent).toBe("Sort agents");
+
+    act(() => { agentRow.focus(); });
+    expect(tip()).toBeNull();
+    expect(sortBtn.getAttribute("title")).toBe("Sort agents");
+    expect(agentRow.getAttribute("title")).toBe("p1\nRefactor tooltips\n/work/ovis");
+  });
 });
