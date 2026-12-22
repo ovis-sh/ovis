@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import * as herdr from "../herdr/client.ts";
 import { boxOnScreen } from "../dialogs/own-box.ts";
 import { noteCodexChat } from "../panes/codex-chat-shown.ts";
@@ -393,11 +394,33 @@ describe("a message to Codex on Windows", () => {
 
     const refusedBare = (rig: ReturnType<typeof setup>) => expect([rig.codex.text, rig.codex.sent, rig.codex.keys, rig.prompted]).toEqual(["", [], [], []]);
 
-    it.each(["linux", "darwin", "win32"] as const)("takes a follow-up while it works, a reply to a quoted line and an SDK message (from %s)", async (platform) => {
+    it.each(["linux", "darwin", "win32"] as const)("takes a follow-up while it works, a reply to a quoted line and an agent-only message without a target (from %s)", async (platform) => {
       for (const [status, delivery, key] of [["working", "queue", "Tab"], ["working", "immediate", "Enter"], ["idle", "queue", "Enter"], ["idle", "immediate", "Enter"]] as const) {
         using rig = setup({ platform, farFolder: "C:\\work", status, speed: 8 });
         expect([status, delivery, await rig.send("> a line\nmy reply", delivery, { agent_only: true })]).toMatchObject([status, delivery, { ok: true }]);
         expect([rig.codex.sent, rig.codex.keys, rig.prompted]).toEqual([["> a line\nmy reply"], [key], []]);
+        mock.restore();
+      }
+    });
+
+    // sessions.list has no target for such a Codex, as hc names none of its sessions, and one made by hand is refused:
+    // only a Codex server of Ovis's own can hold a message to its conversation
+    it.each(["linux", "win32"] as const)("for one conversation is refused, and nothing is typed (from %s)", async (platform) => {
+      for (const [status, code] of [["working", "agent_not_ready"], ["idle", "session_target_unsupported"]] as const) {
+        using rig = setup({ platform, farFolder: "C:\\work", status, speed: 8, submitText: createSubmitText({
+          currentLifetime: () => "life", options: {}, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+          SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 120,
+        }) });
+        expect(sessionBinding(rig.pane, "life")).toBeNull();
+        const named = { ...rig.pane, agent_session: { agent: "codex", source: "herdr:codex", kind: "id" as const, value: "thread" } };
+        const binding = sessionBinding(named, "life");
+        expect(binding).not.toBeNull();
+        for (const [shown, expected_target, refusal] of [[rig.pane, binding, "pending_target_changed"], [named, binding, code]] as const) {
+          spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...shown }) as Awaited<ReturnType<typeof herdr.paneGet>>);
+          const id = shown === named ? 2 : 1;
+          expect([status, refusal, await rig.send("my reply", "immediate", { id, agent_only: true, expected_target })]).toMatchObject([status, refusal, { ok: false, code: refusal }]);
+          refusedBare(rig);
+        }
         mock.restore();
       }
     });
