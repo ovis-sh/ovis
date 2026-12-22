@@ -157,6 +157,21 @@ describe("Letta conversation binding", () => {
     expect(await paneLettaProcess("w1:p1", { pane_id: "w1:p1", foreground_processes: [{ pid: process.pid, name: "letta", argv: ["letta"], cwd: root }] } as never)).toBeNull();
   });
 
+  test.skipIf(process.platform !== "linux")("an empty argument of the live command line counts, the last one too", async () => {
+    const argv = ["letta", "-c", "echo; read -r _", "sh", "", ""];
+    const child = Bun.spawn(["/bin/sh", ...argv.slice(1)], { argv0: "letta", stdin: "pipe", stdout: "pipe" });
+    try {
+      await child.stdout.getReader().read();
+      const reported = (words: string[]) => paneLettaProcess("w1:p1", { pane_id: "w1:p1", foreground_processes: [{ pid: child.pid, name: "letta", argv: words, cwd: root }] } as never);
+      expect(await reported(argv)).toMatchObject({ pid: child.pid, argv, verified: true });
+      expect(await reported(argv.slice(0, -1))).toBeNull();
+      expect(await reported(argv.filter(Boolean))).toBeNull();
+    } finally {
+      await child.stdin.end();
+      await child.exited;
+    }
+  });
+
   test("without a report, a letta that picked its conversation itself, or saves none, binds nothing", async () => {
     const silent = pane("w1:p1", null, root);
     const owner = setup(settingsAfterNew, now - 60_000, now);
@@ -890,6 +905,12 @@ describe("Letta conversation binding", () => {
     const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async () => ({}) as never);
     const resolve = (target: HerdrPane) => resolveLettaTranscript(target, [target]);
     try {
+      // for a moment after a spawn /proc gives an empty command line and environment of the child, and it is then bound to nothing
+      const until = Date.now() + 4_000;
+      while (fs.existsSync("/proc/self/environ") && [child, movedIn].some(({ pid }) => ["cmdline", "environ"].some((file) => fs.readFileSync(`/proc/${pid}/${file}`).length === 0))) {
+        if (Date.now() > until) throw new Error("the spawned letta never showed its command line and environment");
+        await Bun.sleep(1);
+      }
       const bound = pane("w1:p1", "local-conv-1", project);
       const path = lettaTranscriptPath(join(config, "transcripts"), AGENT, "local-conv-1");
       expect(await resolve(bound)).toBeNull();

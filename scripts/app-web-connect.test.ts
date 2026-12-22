@@ -255,9 +255,12 @@ describe("standing in for the hosted screen (a hosted-home build)", () => {
     expect(await asked(() => off.getByRole("button", { name: "Open Tailscale", exact: true }).click())).toBe("asked:openTailscale");
   });
 
-  test.skipIf(noBrowser)("says Tailscale is off at once where a PC on Tailscale is listed", async () => {
-    await chooser(["https://desk.tail1234.ts.net"], { state: { fallback: true }, platform: "android", answers: { tailscale: { on: false } } });
+  test.skipIf(noBrowser)("keeps a saved Tailscale PC accessible alongside the hint in the column", async () => {
+    const pc = "https://desk.tail1234.ts.net";
+    await chooser([pc], { state: { fallback: true }, platform: "android", answers: { tailscale: { on: false } } });
     await page.locator("#tailscale-off").waitFor({ state: "visible", timeout: 5_000 });
+    const row = page.getByRole("button", { name: "Open desk", exact: true });
+    expect(await called("HerdrShell.open ", () => row.click())).toContain(JSON.stringify({ url: `${pc}/`, check: true }));
   });
 
   test.skipIf(noBrowser)("a broken saved address does not prevent opening a later saved public HTTP PC", async () => {
@@ -282,6 +285,17 @@ describe("a build without the account that still opens the hosted screen first",
 });
 
 describe("a bundled-home build's first screen", () => {
+  test.skipIf(noBrowser)("keeps saved PCs, address entry and QR usable when Android sees no Tailscale interface", async () => {
+    const pc = "https://desk.tail1234.ts.net";
+    await chooser([pc], { home: "bundled", platform: "android", answers: { tailscale: { on: false } } });
+    await page.locator("#tab-tailscale").click();
+    await page.locator("#tailscale-off").waitFor({ state: "visible", timeout: 5_000 });
+    expect(await page.locator("#tailnet-address").isVisible()).toBe(true);
+    expect(await page.locator("#panel-tailscale [data-scan]").isVisible()).toBe(true);
+    const row = page.getByRole("button", { name: "Open desk", exact: true });
+    expect(await called("HerdrShell.open ", () => row.click())).toContain(JSON.stringify({ url: `${pc}/`, check: true }));
+  });
+
   test.skipIf(noBrowser)("names its sign-ins in the hosted screen's Korean", async () => {
     await chooser([], { home: "bundled", locale: "ko-KR" });
     await page.getByRole("button", { name: "Apple로 계속하기", exact: true }).waitFor({ state: "visible", timeout: 5_000 });
@@ -409,20 +423,21 @@ describe("the error page", () => {
     }
   });
 
-  test.skipIf(noBrowser)("tells a home address, a Tailscale one, this phone itself and a public server apart when none answers", async () => {
-    for (const [host, shown] of [
-      ["192.168.0.10", ["network"]], ["172.31.0.1", ["network"]], ["169.254.1.2", ["network"]], ["[fd00::1]", ["network"]], ["[fe80::1]", ["network"]], ["studio", ["network"]], ["pc.home.arpa", ["network"]],
-      ["100.64.0.1", ["tailscale", "network"]], ["[fd7a:115c:a1e0::1]", ["tailscale", "network"]], ["desk.tail1234.ts.net", ["tailscale", "network"]],
-      ["localhost", ["loopback", "network"]], ["127.1.2.3", ["loopback", "network"]], ["[::1]", ["loopback", "network"]],
-      ["172.32.0.1", ["public"]], ["100.128.0.1", ["public"]], ["[2001:db8::1]", ["public"]], ["local.example.com", ["public"]], ["127.example.com", ["public"]],
-    ] as const) {
+  // a test each, as each loads a page of its own: in one test, 18 loads on a busy machine outlast it, and bun then ends
+  // the browser under the tests after it
+  for (const [host, shown] of [
+    ["192.168.0.10", ["network"]], ["172.31.0.1", ["network"]], ["169.254.1.2", ["network"]], ["[fd00::1]", ["network"]], ["[fe80::1]", ["network"]], ["studio", ["network"]], ["pc.home.arpa", ["network"]],
+    ["100.64.0.1", ["tailscale", "network"]], ["[fd7a:115c:a1e0::1]", ["tailscale", "network"]], ["desk.tail1234.ts.net", ["tailscale", "network"]],
+    ["localhost", ["loopback", "network"]], ["127.1.2.3", ["loopback", "network"]], ["[::1]", ["loopback", "network"]],
+    ["172.32.0.1", ["public"]], ["100.128.0.1", ["public"]], ["[2001:db8::1]", ["public"]], ["local.example.com", ["public"]], ["127.example.com", ["public"]],
+  ] as const) {
+    test.skipIf(noBrowser)(`tells a home address, a Tailscale one, this phone itself and a public server apart when none answers: ${host}`, async () => {
       const pc = `http://${host}:7317`;
       await errorPage({ last: pc, current: pc, failure: "net::ERR_CONNECTION_TIMED_OUT", kind: "timeout", app: HOSTED });
       const visible = await page.evaluate(() => ["tailscale", "refused", "loopback", "network", "public", "relay", "check"].filter((id) => !document.getElementById(id)!.hidden));
-      expect([host, visible]).toEqual([host, [...shown]]);
-      await page.close();
-    }
-  });
+      expect(visible).toEqual([...shown]);
+    });
+  }
 
   test.skipIf(noBrowser)("does not call the hosted app a PC when it is what did not open", async () => {
     await errorPage({ last: HOSTED, current: HOSTED, failure: "HTTP 502 Bad Gateway", kind: "", app: HOSTED });

@@ -31,6 +31,19 @@ it("names why a Codex pane on Windows has no target, and names nothing where a t
   }
 });
 
+it("names an Antigravity pane on Windows as one that takes no target, whatever was reported for it, and nowhere else", () => {
+  delete process.env["OVIS_HC_MACHINE"];
+  const agy = { ...snapshot, panes: [pane("agy", "agy"), pane("told", "agy", { agent: "agy", kind: "id", value: "session", source: "herdr:antigravity_cli" }), pane("pi", "pi")] } as unknown as SessionSnapshot;
+  for (const runtime of [HERDR, HERDR_CORE]) {
+    const refusals = targetRefusals(agy, "win32", runtime, "1");
+    expect(Object.keys(refusals)).toEqual(["agy", "told"]);
+    expect(refusals["told"]).toEqual({ code: "platform_unsupported", message: expect.stringContaining("Antigravity") });
+    for (const platform of ["linux", "darwin"] as const) expect(targetRefusals(agy, platform, runtime, "1")).toEqual({});
+  }
+  process.env["OVIS_HC_MACHINE"] = "other";
+  expect(targetRefusals(agy, "win32")).toEqual({});
+});
+
 it("names what a Codex without a target needs on each runtime", () => {
   delete process.env["OVIS_HC_MACHINE"];
   const off = targetRefusals(snapshot, "linux", HERDR_CORE, "0");
@@ -43,12 +56,15 @@ it("names what a Codex without a target needs on each runtime", () => {
 
 it("reads from the start screen whether this Codex is one Ovis can confirm", () => {
   const start = (version: string) => `  >_ OpenAI Codex (v${version})\n     ~/work\n\n› Ask Codex to do anything\n`;
-  expect([codexVersionRefusal(start("0.169.0")), codexVersionRefusal(start("0.179.0")), codexVersionRefusal("› Ask Codex to do anything")]).toEqual([null, null, null]);
+  const refusal = (screen: string, runtime = HERDR_CORE) => codexVersionRefusal(screen, runtime);
+  expect([refusal(start("0.169.0")), refusal(start("0.179.0")), refusal("› Ask Codex to do anything")]).toEqual([null, null, null]);
   for (const version of ["0.163.0", "0.168.0", "0.180.0"]) {
-    expect(codexVersionRefusal(start(version))).toEqual({ code: "codex_version_unsupported", message: expect.stringContaining(version) });
+    expect(refusal(start(version))).toEqual({ code: "codex_version_unsupported", message: expect.stringContaining(version) });
+    // herdr is told the conversation by Codex's own hook, which every version has
+    expect(refusal(start(version), HERDR)).toBeNull();
   }
   // the program in front drew the last header
-  expect(codexVersionRefusal(start("0.163.0") + start("0.179.0"))).toBeNull();
+  expect(refusal(start("0.163.0") + start("0.179.0"))).toBeNull();
 });
 
 it("leaves a machine bridge's panes, which run on another PC, without this PC's reason", () => {

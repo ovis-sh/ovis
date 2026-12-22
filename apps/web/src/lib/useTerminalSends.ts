@@ -102,6 +102,10 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     // every send of a message passes here (the composer, Send now, a queued row): from a chat only kept up while herdr
     // reads no agent, the PC refuses it rather than typing it into the shell
     if (chatForAgentOnly(paneStorageId(machineId, pane))) agentOnly = true;
+    // Chat stays open after its agent exits, and only the pane's shell is there to take the words then: such a message asks
+    // the PC for an agent, which refuses it and types nothing. A message to a named agent asks only where its sender does:
+    // the PC finds no agent behind a wrapper, and types a message for an agent alone without its OpenCode skills
+    agentOnly ||= agent === null;
     const sent = socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey,
       delivery === "immediate" && !holdOnly ? () => {
         if (paneRef.current === pane && socketRef.current === socket && sessionRef.current?.epoch === epoch) onImmediateSubmit();
@@ -141,7 +145,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
       releaseSubmit?.();
       if (paneRef.current === pane && socketRef.current === socket && pendingEpochRef.current === epoch) releaseRef.current();
     });
-  }, [onChatSuggestion, onImmediateSubmit, machineId, submitRetention]);
+  }, [agent, onChatSuggestion, onImmediateSubmit, machineId, submitRetention]);
 
   const sendComposerText = useCallback((text: string, delivery: "queue" | "immediate" = "immediate"): false | Promise<true | string> => {
     const pane = paneRef.current;

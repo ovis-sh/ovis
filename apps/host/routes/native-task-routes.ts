@@ -2,23 +2,19 @@ import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-sta
 import { createHash } from "node:crypto";
 import {
   ARTIFACT_LIMIT, ARTIFACT_PATH, type WorkerArtifact, TASK_AGENTS, TASK_ARTIFACT_MAX, TASK_PATH, TASK_REPORT_MAX, TASK_WAIT_MS, WORKER_PATH, type WorkerLaunch, type WorkerOpened,
-  validTaskParent, type TaskAgent, type TaskAssignRequest, type TaskReport, type TaskStart,
+  TASK_REPORT_REFUSALS, validTaskParent, type TaskAgent, type TaskAssignRequest, type TaskReport, type TaskStart,
 } from "../../../packages/protocol/native-task.ts";
 import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
 import { sameBoundSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
-import { agentOf, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, targetRefusals } from "../core/index.ts";
+import { agentInFront, agentOf, type AgentRun, CODEX_FIRST_PROMPT, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
 import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
-import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
 import { parseAgyTrust } from "../dialogs/agy.ts";
-import { paneProcessInfo, paneRead } from "../herdr/client.ts";
-import { agentProcessInFront } from "../panes/agent-process.ts";
+import { paneGet, paneRead } from "../herdr/client.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
-import { processStartIdentity, processStartUpperBound } from "../platform/process-start.ts";
-import { descendantProcesses, windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
@@ -71,33 +67,17 @@ function reportInput(body: Record<string, unknown>): { report: TaskReport; uploa
 const CONFIRM_MS = 10_000;
 const PERSON_WAIT_MS = 30 * 60_000;
 
-/** One run of an agent: its pid, what tells it from a later process with that pid, and a time it had begun by. */
-interface AgentRun { readonly pid: number; readonly start: number | null; readonly begunBy: number | null }
+/** The time a new worker's tab is followed by. A test passes its own. */
+export interface WorkerClock { now(): number; sleep(ms: number): Promise<void> }
+/** The gap between two looks of openWorker's bounded loop. */
+const pause = (ms: number) => Bun.sleep(ms);
+const HOST_CLOCK: WorkerClock = { now: () => Date.now(), sleep: pause };
 
-/** The agent's process in front of the pane. `null`: only other programs are there. `undefined`: the read says nothing. */
-export async function agentInFront(paneId: string, agent: TaskAgent, pid?: number, platform = process.platform, table = windowsProcessTable): Promise<AgentRun | null | undefined> {
-  const info = await paneProcessInfo(paneId).catch(() => null);
-  if (!info) return undefined;
-  let listed: { pid: number; name: string; argv?: string[] | null }[] = info.foreground_processes ?? [];
-  if (platform === "win32" && info.shell_pid && !info.other_machine) {
-    // Windows has no foreground group: the runtime can name the pane's shell alone, and the agent runs below it
-    const rows = await table().catch(() => null);
-    if (!rows?.length) return undefined;
-    listed = [...listed, ...descendantProcesses(rows, info.shell_pid).map(row => ({ ...row, name: "" }))];
-  } else if (!listed.length && agent === "codex") {
-    // herdr-core on Linux names no process for a Codex that keeps other programs from reading it
-    const codex = await codexProcessesOf(paneId, info).catch(() => null);
-    listed = (codex?.list ?? []).map(row => ({ pid: row.pid, name: agent }));
-  }
-  if (!listed.length) return undefined;
-  const front = agentProcessInFront({ ...info, foreground_processes: listed }, agent, pid);
-  if (!front) return null;
-  const started = windowsProcessStarted(front.pid);
-  return { pid: front.pid, start: started ?? processStartIdentity(front.pid), begunBy: started ?? processStartUpperBound(front.pid) };
-}
-
-/** A task's wait for a person: what for, since when, and the agent that ran then. No `run`: it could not be read. */
-interface PersonWait { reason: string; readonly since: number; run: AgentRun | undefined }
+/**
+ * A task's wait for a person: what for, since when, and the agent that ran then. No `reason`: the person did their part,
+ * and the agent they helped is followed until it is at rest. No `run`: it could not be read.
+ */
+interface PersonWait { reason: string | undefined; readonly since: number; run: AgentRun | undefined }
 
 /**
  * Whether the agent in front is still the run `wait` began on. Its task is sent on `true` alone: `false` is another
@@ -118,7 +98,7 @@ async function sameRun(paneId: string, agent: TaskAgent, wait: PersonWait): Prom
 
 /**
  * Whether an agent whose status never came shows its own prompt and is sent to by it: a Codex through its own server, and
- * a Claude Code on herdr-core, which some versions leave at unknown (composer.ts claudeInputFault). Any other send of a
+ * a Claude Code on herdr-core, which some versions leave at unknown (claude-live-box.ts claudeInputFault). Any other send of a
  * task is refused until the runtime tells a status.
  */
 async function takesUntold(paneId: string, agent: TaskAgent): Promise<boolean> {
@@ -130,10 +110,11 @@ async function takesUntold(paneId: string, agent: TaskAgent): Promise<boolean> {
 /**
  * Opens the worker's tab, confirms its conversation and waits until it is ready for a message. A new agent can stop
  * first at a question only its person may answer (folder trust, a sign-in). With `held`, the caller is told so at once
- * and the same tab is followed until the person has answered there, within PERSON_WAIT_MS. Nothing here answers or types.
+ * and the same tab is followed until the person has answered there, within PERSON_WAIT_MS. `held` without a reason says
+ * that nobody is needed any more. Nothing here answers or types.
  */
-async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: string, allowed: () => boolean, opened: (id: string) => boolean,
-  held?: (reason: string) => void) {
+export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: string, allowed: () => boolean, opened: (id: string) => boolean,
+  held?: (reason?: string) => void, clock = HOST_CLOCK) {
   const { sessions, agents, broadcastAll, passiveSnapshot, delegations } = route.ctx.services.core;
   const created = await sessions.create({ workspaceId: input.workspaceId, ...(input.label && { label: input.label }) }, allowed);
   const to = created.pane_id;
@@ -146,7 +127,7 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
   }
   const terminal = created.terminal_id;
   const unready = (reason: string) => ({ to, terminal, target: undefined, failure: { state: "needs_terminal" as const, reason } });
-  let confirmBy = Date.now() + CONFIRM_MS;
+  let confirmBy = clock.now() + CONFIRM_MS;
   let waiting: PersonWait | undefined;
   /** The conversation first confirmed here. The task goes to that one alone, however long the wait after it. */
   let binding: string | undefined;
@@ -175,8 +156,8 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
     const status = pane.agent_status;
     const asking = status === "blocked" || delegations.asks(to);
     const untold = !!target && !asking && !isAgentAtRest(status) && !isAgentBusy(status);
-    tellBy = untold ? tellBy ?? Date.now() + CONFIRM_MS : undefined;
-    const overdue = tellBy !== undefined && Date.now() >= tellBy;
+    tellBy = untold ? tellBy ?? clock.now() + CONFIRM_MS : undefined;
+    const overdue = tellBy !== undefined && clock.now() >= tellBy;
     // with no caller to hold it for, the worker is answered as it is once its time is over
     const ready = !held ? !untold || overdue
       : !asking && (!waiting || (same && !isAgentBusy(status))) && (!untold || (overdue && await takesUntold(to, input.agent)));
@@ -185,7 +166,7 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
     const screen = drawn ? await paneRead({ paneId: to, source: "detection", format: "text" }).catch(() => null) : null;
     // a screen that cannot be read still shows what it showed last
     const trust = screen ? !!parseAgyTrust(screen.text) : drawn && waiting?.reason === "task_folder_trust";
-    return { confirmed: !!target && !overdue, asking, trust, refusal: target ? undefined : targetRefusals(roster)[to]?.code };
+    return { confirmed: !!target && !overdue, asking, trust, same, busy: isAgentBusy(status), refusal: target || drawn ? undefined : targetRefusals(roster)[to]?.code };
   };
   /** Why this host cannot confirm the new Codex, once its time to name its conversation is over. One confirmed before has no such reason. */
   const codexRefusal = async (known: string | undefined): Promise<string | undefined> => {
@@ -195,12 +176,12 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
     return screen ? codexVersionRefusal(screen.text)?.code : undefined;
   };
   for (let delay = 100; allowed(); delay = Math.min(delay * 2, waiting ? 2000 : 1000)) {
-    if (waiting && Date.now() >= waiting.since + PERSON_WAIT_MS) return unready(waiting.reason);
+    if (waiting && clock.now() >= waiting.since + PERSON_WAIT_MS) return unready(waiting.reason ?? "task_target_unconfirmed");
     // one failed read does not end a wait that lasts minutes, nor tell anything new of it
     const seen = await look().catch((error: unknown) => { if (!waiting) throw error; });
     if (seen === "changed" || !allowed()) break;
     if (seen && "target" in seen) return { to, terminal, target: seen.target };
-    const now = Date.now();
+    const now = clock.now();
     // the agent gets its time to start again once its question is gone
     if (held && (seen?.trust || seen?.asking)) confirmBy = now + CONFIRM_MS;
     const late = now + delay >= confirmBy && !seen?.confirmed;
@@ -214,8 +195,15 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
       waiting ??= { reason, since: now, run: await agentInFront(to, input.agent) ?? undefined };
       waiting.reason = reason;
       if (reason !== before) held(reason);
+    } else if (waiting && seen?.confirmed && (!seen.same || seen.busy || waiting.reason === CODEX_FIRST_PROMPT)) {
+      // the person did their part, unless nothing tells whether this is still the agent they were asked for
+      const reason = seen.same || (!waiting.reason && now + delay < confirmBy) ? undefined : "task_target_unconfirmed";
+      if (reason !== waiting.reason) held?.(reason);
+      waiting.reason = reason;
+      // one missed read of its conversation or its process from here on calls nobody
+      if (seen.same) confirmBy = now + CONFIRM_MS;
     }
-    await Bun.sleep(delay);
+    await clock.sleep(delay);
   }
   return unready("task_target_unconfirmed");
 }
@@ -298,13 +286,14 @@ async function handoff(route: RouteRequest, input: TaskStart | TaskAssignRequest
         allowed, to => tasks.opening(id, { to }), reason => {
           // a person takes minutes: the wait keeps no other request out
           leave();
-          tasks.opening(id, { waiting: true, reason });
+          tasks.opening(id, reason ? { waiting: true, reason } : {});
         });
     if (opened.failure) {
       tasks.opening(id, { state: opened.failure.state, reason: drives() ? opened.failure.reason : "task_access" });
       return;
     }
     const { target, to, terminal } = opened;
+    const seen = seenWorker(target, to, snapshot.herdr_lifetime);
     const current = await passiveSnapshot();
     const parent = current.panes.find(row => row.terminal_id === source.terminal_id);
     const worker = current.panes.find(row => row.pane_id === to && row.terminal_id === terminal);
@@ -319,7 +308,7 @@ async function handoff(route: RouteRequest, input: TaskStart | TaskAssignRequest
       const message = input.prompt + "\n\nOvis task " + id + ". Before finishing, use the ovis-workspace skill to report the result with tasks.report. Include relative paths to any artifacts.";
       const made = delegations.delegate({ pane: parent.pane_id, terminal: source.terminal_id, grant: route.permissions.terminalGrant(false) },
         to, message, id, ["native-task", id], { from: agentOf(current, parent.pane_id), to: target.agent, status: worker.agent_status, taskId: id }, target.pin);
-      tasks.attach(id, target.pin.binding, made.delegation, message);
+      tasks.attach(id, seen, made.delegation, message);
       return;
     }
     tasks.opening(id, { state: "needs_terminal", reason: "task_target_unconfirmed" });
@@ -359,6 +348,12 @@ export async function nativeTaskRoutes(route: RouteRequest): Promise<RouteAnswer
       const id = url.searchParams.get("id");
       const ms = Number(url.searchParams.get("wait_ms") ?? "0");
       if (!Number.isSafeInteger(ms) || ms < 0 || ms > TASK_WAIT_MS || (ms && !id)) return badRequest("invalid_query", "Pass a task ID and a wait of at most 60000 ms.");
+      const adrift = tasks.adrift(delegationId => !!delegations.get(delegationId), id ?? undefined);
+      if (adrift.length) {
+        const roster = await passiveSnapshot().catch(() => null);
+        if (!stillDrives(route)) return denied();
+        if (roster?.herdr_lifetime) tasks.locate(adrift, roster.herdr_lifetime, roster.panes);
+      }
       if (id === null) return answer({ tasks: tasks.list() });
       if (!ms) return answer(tasks.get(id));
       ctx.timeout(request, Math.ceil(ms / 1000) + 5);
@@ -389,15 +384,19 @@ export async function nativeTaskRoutes(route: RouteRequest): Promise<RouteAnswer
     }
     const report = reportInput(body);
     if (!report) return badRequest("invalid_report", "Pass an outcome, short summary and optional relative artifact paths.");
-    if (by !== task.to) return denied();
     const snapshot = await passiveSnapshot();
-    const target = await pinTarget(snapshot, by);
-    if (!target || !stillDrives(route)) return denied();
-    const pane = snapshot.panes.find(row => row.pane_id === by);
-    const first = pane?.agent === "agy" && snapshot.herdr_lifetime && tasks.needsFirstRequest(id, target.pin.binding)
-      ? await agyFirstTask(pane, snapshot.herdr_lifetime, target.pin.binding).catch(() => null) : null;
+    const { herdr_lifetime: lifetime, panes } = snapshot;
+    const shown = (paneId: string | undefined) => panes.find(row => row.pane_id === paneId);
+    // a worker names the ID its pane had as it started, and Herdr says which pane that is since a move
+    const pane = shown(by) ?? shown((await paneGet(by).catch(() => null))?.pane_id);
+    if (!pane) throw new NativeTaskError("task_access", TASK_REPORT_REFUSALS.pane, 403);
+    const target = await pinTarget(snapshot, pane.pane_id);
     if (!stillDrives(route)) return denied();
-    return answer(tasks.report(id, by, target.pin.binding, report.report, report.uploads, first));
+    if (!target || !lifetime) throw new NativeTaskError("task_access", TASK_REPORT_REFUSALS.unseen, 403);
+    const worker = seenWorker(target, pane.pane_id, lifetime);
+    const first = pane.agent === "agy" && tasks.needsFirstRequest(id, worker) ? await agyFirstTask(pane, lifetime, worker.binding).catch(() => null) : null;
+    if (!stillDrives(route)) return denied();
+    return answer(tasks.report(id, pane.pane_id, worker, report.report, report.uploads, first));
   } catch (error) {
     if (error instanceof NativeTaskError || error instanceof DelegationRefused) {
       return answer({ error: { code: error.code, message: error.message } }, error.status);

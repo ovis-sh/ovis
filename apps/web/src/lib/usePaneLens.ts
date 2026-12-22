@@ -32,8 +32,8 @@ export function lensOwner(machineId: string, paneId: string): string {
   return typeof lifetime === "string" ? `${lifetime}\u0000${pane}` : pane;
 }
 
-/** `hasAgent`: herdr leaves `agent` out for a shell, so callers compare with `!= null`; `keep` false only asks (a press, not a pick) */
-export function storedView(lenses: PaneLenses, picks: ReadonlyMap<string, PaneView>, paneId: string, machineId: string, hasAgent: boolean | null, terminalAttach: boolean, keep = true): PaneView {
+/** `hasAgent`: herdr leaves `agent` out for a shell, so callers compare with `!= null`; `keep` false only asks (a press, not a pick); `chat`: a Collie, which opens in Chat until a view is picked for it */
+export function storedView(lenses: PaneLenses, picks: ReadonlyMap<string, PaneView>, paneId: string, machineId: string, hasAgent: boolean | null, terminalAttach: boolean, chat = false, keep = true): PaneView {
   if (!terminalAttach) return "chat";
   const key = lensOwner(machineId, paneId);
   const picked = picks.get(key);
@@ -41,7 +41,7 @@ export function storedView(lenses: PaneLenses, picks: ReadonlyMap<string, PaneVi
   const stored = readStoredView(machineId, paneId);
   if (stored !== null) return stored;
   const coarse = window.matchMedia?.("(pointer: coarse)").matches === true;
-  return keep ? lenses.of(key, hasAgent, coarse) : lenses.peek(key, hasAgent, coarse);
+  return keep ? lenses.of(key, hasAgent, coarse, chat) : lenses.peek(key, hasAgent, coarse, chat);
 }
 
 /** How long a chat stays one while herdr reads no agent in its pane (a test sets it) */
@@ -63,7 +63,7 @@ export function usePaneLensState() {
   return { lens, setLens, viewPicks, setViewPicks };
 }
 
-export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selectedPane, selectedAgent, terminalAttach, attachOn, notificationViewTarget, setNotificationViewTarget, lens, setLens, viewPicks, terminalPeek, setTerminalPeek }: {
+export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selectedPane, selectedAgent, terminalAttach, attachOn, collieAt, notificationViewTarget, setNotificationViewTarget, lens, setLens, viewPicks, terminalPeek, setTerminalPeek }: {
   settings: Settings;
   selectedPaneId: string | null;
   selectedMachineId: string;
@@ -71,6 +71,7 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
   selectedAgent: HerdrPane["agent"] | null;
   terminalAttach: boolean;
   attachOn: (machineId: string) => boolean;
+  collieAt: (machineId: string, paneId: string) => boolean;
   notificationViewTarget: NotificationTarget | null;
   setNotificationViewTarget: Dispatch<SetStateAction<NotificationTarget | null>>;
   lens: { key: string; view: PaneView };
@@ -118,7 +119,7 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
   let view = lens.view;
   if (keyChanged) {
     if (selectedPaneId !== null) {
-      view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach);
+      view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach, collieAt(selectedMachineId, selectedPaneId));
       // A chat stays a chat while the same pane's agent or roster entry blips (herdr's detection while Codex starts a turn, a
       // refreshed snapshot, a herdr that named no lifetime for one read): only another pane, another herdr or the user's pick moves it
       if (view === "terminal" && lens.view === "chat" && !agentGone && chatPane.current !== null && sameLensPane(chatPane.current, lensKey)) view = "chat";
@@ -137,16 +138,16 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
   // reach the shell the agent left: it goes to an agent alone (useTerminalSends.ts). A chat the user picked, or the
   // pane's own default, sends as it always did
   const agentOnlyPane = agentless && selectedPaneId !== null && view === "chat"
-    && storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, false, terminalAttach, false) === "terminal"
+    && storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, false, terminalAttach, collieAt(selectedMachineId, selectedPaneId), false) === "terminal"
     ? paneStorageId(selectedMachineId, selectedPaneId) : null;
   useLayoutEffect(() => agentOnlyPane === null ? undefined : holdChatForAgentOnly(agentOnlyPane), [agentOnlyPane]);
   // the key of the last render that drew this pane as a chat with the pane in the roster
   if (selectedPane !== null && selectedPaneId !== null) chatPane.current = shown === "chat" ? lensKey : null;
-  const pressDepsRef = useRef({ lenses, viewPicks, attachOn });
-  pressDepsRef.current = { lenses, viewPicks, attachOn };
+  const pressDepsRef = useRef({ lenses, viewPicks, attachOn, collieAt });
+  pressDepsRef.current = { lenses, viewPicks, attachOn, collieAt };
   const pressPane = useCallback((machineId: string, paneId: string): void => {
-    const { lenses: currentLenses, viewPicks: currentPicks, attachOn: currentAttachOn } = pressDepsRef.current;
-    if (storedView(currentLenses, currentPicks, paneId, machineId, true, currentAttachOn(machineId), false) === "chat") {
+    const { lenses: currentLenses, viewPicks: currentPicks, attachOn: currentAttachOn, collieAt: currentCollieAt } = pressDepsRef.current;
+    if (storedView(currentLenses, currentPicks, paneId, machineId, true, currentAttachOn(machineId), currentCollieAt(machineId, paneId), false) === "chat") {
       prefetchPaneConversation(paneId, machineId, HISTORY_PROMPTS);
     }
   }, []);

@@ -2,7 +2,7 @@ import { isRemoteRosterPc } from "../lib/relay/pcSession.ts";
 import { rowOnline, rowSessionUp, type PcRow } from "../lib/relay/pcRow.ts";
 import { CheckOpenAgain, AddBack, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 
 import type { AddPcPreset } from "../lib/actions.ts";
@@ -32,7 +32,7 @@ import { RelayUsageGroup } from "./RelayUsage.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { AccountHead, HostedAccountGroup } from "./AccountHead.tsx";
 import { useAccountRowHint } from "../lib/account/accountRowHint.ts";
-import { useAccountDevices } from "../lib/account/removeDevice.ts";
+import { useAccountDevices } from "../lib/account/accountLists.ts";
 import { shellAccountActions, useHostedAccount } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
@@ -47,7 +47,7 @@ import { accountServiceHere } from "../lib/account/ownWindow.ts";
 import { sshAddListed } from "../lib/account/sshAdd.ts";
 import { apiFetch } from "../lib/host.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
-import { closedBySignIn, ConnectPhoneDialog, relayOffered, relayPending } from "./ConnectPhoneDialog.tsx";
+import { closedBySignIn, ConnectPhoneDialog, relayOffered, relayPending, startsCodes } from "./ConnectPhoneDialog.tsx";
 import { ACCOUNT_QR_WATCH_EVENT, accountQrNoticeWaiting } from "../lib/accountQrWatch.ts";
 import { ADD_CONNECTION_EVENT, takeAddConnection, type AddConnectionTab } from "../lib/addConnectionRequest.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -131,7 +131,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const hosted = useHostedAccount();
   const hostedSignIn = hosted.signIn;
   const { refreshOwnId, accountCheck } = usePagePcs();
-  const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, undefined, accountCheck?.account);
+  const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, accountCheck?.account);
   const tellsQrNotice = accountService !== null && account.reachable && relayOffered(relay) && !relayReadOnly;
   useEffect(() => {
     if (!tellsQrNotice) return;
@@ -157,8 +157,8 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const joinBySignIn = account.account !== null && pcAccount === account.account && relay.status?.phase === "online";
   // where Add PC over SSH adds the PC to the account (MachineDialog asks the same), the relay tab lists the PCs to add
   const addsOverSsh = sshAddListed({ pcAddFromAccount, auth, signedInAccount: account.signedIn ? account.account : null, pcAccount });
-  // the PCs in the account, which the relay tab's list says so of: one only listed or admitted is still offered Add
-  const accountPcs = useMemo(() => account.pcs?.filter((pc) => pc.listed && pc.joined === true).map((pc) => pc.server_id) ?? [], [account.pcs]);
+  // the PCs in the account, which the relay tab's list says so of: one only listed or admitted is still offered Add; null while they are not known
+  const accountPcs = useMemo(() => account.pcs?.filter((pc) => pc.listed && pc.joined === true).map((pc) => pc.server_id) ?? null, [account.pcs]);
   const openAccount = useCallback(() => {
     setConnecting(false);
     const group = document.querySelector<HTMLElement>('.settings-dialog [data-section="account"]');
@@ -168,9 +168,11 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const readAccountAgain = useCallback(() => setAccountChecks((count) => count + 1), []);
   const touchPhone = useMediaQuery("(pointer: coarse)");
   const selfRelay = touchPhone && relayOffered(relay) && relay.status?.phase === "online" && !relayReadOnly ? <UseRelayHere /> : null;
+  const [pairedDevices] = useState(createDeviceListStore);
+  const ownRow = useSyncExternalStore(pairedDevices.subscribe, pairedDevices.get)?.find((device) => device.current);
   const connectProps = {
     asked: connectAsked, plan, tailscale, platform: access?.platform, pairUrl,
-    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "portal",
+    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "portal" && (auth?.via !== "relay" || startsCodes(ownRow, pcAccount)),
     signedIn: account.signedIn, accountId: account.account, provider: account.provider, joinBySignIn,
     pcAddFromAccount, onAccountSetup: openAccount,
     account: accountService !== null && account.reachable ? { service: accountService, onOpen: openAccount, onSignedIn: (home: boolean) => {
@@ -184,7 +186,6 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     onPairingHeld: holdPairing, onRevokedAll,
   };
   const watching = auth?.role === "watch";
-  const [pairedDevices] = useState(createDeviceListStore);
   const [selectedOrbit, selectOrbit] = useOrbitSelection();
   const devicesGroup = useRef<HTMLElement>(null);
   const showDevices = useCallback(() => {

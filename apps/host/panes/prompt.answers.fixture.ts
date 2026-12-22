@@ -1,12 +1,16 @@
 import { expect, spyOn } from "bun:test";
 import * as agy from "./agy-selection.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import * as herdr from "../herdr/client.ts";
+import * as processStart from "../platform/process-start.ts";
+import * as windowsProcesses from "../platform/windows-processes.ts";
 import { forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
+import { TestClock } from "../../../packages/protocol/time.test-helpers.ts";
 
 import { formsAnswered, promptWaitEnded } from "./prompt-askings.ts";
 
@@ -123,9 +127,16 @@ export async function card(codexHome?: string, paneId = "p_1"): Promise<Interact
   return ((await (await handlePromptRequest(new Request(url), url, { codexHome }))!.json()) as { prompt: InteractivePrompt | null }).prompt;
 }
 
-export async function answer(promptId: string, choice: { option_index?: number; option_indices?: number[]; custom_text?: string; step_back?: boolean; step_index?: number }, more: { signal?: AbortSignal; codexHome?: string; beforeKey?: () => Promise<void> } = {}): Promise<{ status: number; code?: string | undefined; answerTyped?: boolean | undefined }> {
+/**
+ * Sends an answer whose deadlines never pass on their own. The server refuses an answer it could not check in 1.5 s,
+ * which a busy machine's few reads can take (CI job 157258379239): what the screen shows decides here, not how fast it
+ * was read. So its clock stands still; a move between questions polls on that clock, and gets a minute of the real one
+ * instead, or `answerDeadlineMs` where the test is about a move that never comes.
+ */
+export async function answer(promptId: string, choice: { option_index?: number; option_indices?: number[]; custom_text?: string; step_back?: boolean; step_index?: number }, more: { signal?: AbortSignal; codexHome?: string; beforeKey?: () => Promise<void>; answerDeadlineMs?: number } = {}): Promise<{ status: number; code?: string | undefined; answerTyped?: boolean | undefined }> {
   const url = new URL("http://127.0.0.1/api/pane/prompt/answer");
-  const response = (await handlePromptRequest(new Request(url, { method: "POST", signal: more.signal ?? null, body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...choice }) }), url, { codexHome: more.codexHome, ...(more.beforeKey ? { beforeKey: more.beforeKey } : {}) }))!;
+  const time = choice.step_back !== undefined || choice.step_index !== undefined ? { answerDeadlineMs: more.answerDeadlineMs ?? 60_000 } : { clock: new TestClock() };
+  const response = (await handlePromptRequest(new Request(url, { method: "POST", signal: more.signal ?? null, body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...choice }) }), url, { codexHome: more.codexHome, ...time, ...(more.beforeKey ? { beforeKey: more.beforeKey } : {}) }))!;
   const body = await response.json() as { error?: { code: string; answer_typed?: boolean } };
   return { status: response.status, code: body.error?.code, answerTyped: body.error?.answer_typed };
 }
@@ -139,7 +150,9 @@ export function withCard(agent: string, status: string, screen: string, run: (pa
 }
 
 export async function expectAnswer(pane: Pane, id: string, choice: Parameters<typeof answer>[1], status: 200 | 409, sent: string[]) {
-  expect(await answer(id, choice)).toEqual(status === 200 ? { status, code: undefined } : { status, code: "prompt_changed" });
+  // a refusal after the answer's own words were typed says that they may be left in the agent's input
+  const typed = choice.custom_text !== undefined && sent.some((key) => key.startsWith("text:") && key.includes(choice.custom_text!));
+  expect(await answer(id, choice)).toEqual(status === 200 ? { status, code: undefined } : { status, code: "prompt_changed", ...(typed && { answerTyped: true }) });
   expect(pane.sent).toEqual(sent);
 }
 
@@ -344,3 +357,35 @@ export const ompPicker = (at: number) => {
   };
 
 export const rows = (labels: string[], at: number, numbered: boolean, indent = " ") => labels.map((label, index) => `${indent}${index === at ? "❯" : " "} ${numbered ? `${index + 1}. ` : ""}${label}`).join("\n");
+
+/**
+ * The Claude processes in front of a pane, none of which has named a session (its folder-trust check comes before that):
+ * `runs` says which, each by its pid and its start. The Windows table holds them too, below the pane's shell; `cim`: one
+ * PowerShell read, as Windows gives no handle. `leaves`: each has ended or lost the terminal, and its start can still be
+ * read (a Linux zombie or suspended job, a Windows process something holds a handle to).
+ */
+export function claudesWithNoSession(paneId = "p_1", cim = false) {
+  let births = new Map<number, number>(), left = false;
+  const session = spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+  const spies = [
+    session,
+    spyOn(processStart, "processStartIdentity").mockImplementation((pid) => births.get(pid) ?? null),
+    spyOn(processStart, "foregroundStamp").mockImplementation((pid) => left ? null : births.get(pid)?.toString() ?? null),
+    spyOn(processStart, "processAlive").mockImplementation((pid) => !left && births.has(pid)),
+    spyOn(windowsProcesses, "windowsProcessStarted").mockImplementation((pid) => cim ? undefined : births.get(pid)),
+    spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => [...births].map(([pid, started]) => (
+      { pid, parent: 1, path: "C:\\claude.exe", commandLine: "claude.exe", started, ...(cim && { startedFromCim: true as const }) }))),
+  ];
+  const front = spyOn(herdr, "paneProcessInfo");
+  return {
+    session,
+    runs(...claudes: [pid: number, started: number][]) {
+      births = new Map(claudes);
+      left = false;
+      // as Windows names it: the shell alone, with Claude below it
+      front.mockResolvedValue({ pane_id: paneId, shell_pid: 1, foreground_processes: process.platform === "win32" ? [] : claudes.map(([pid]) => ({ pid, name: "claude", argv: ["claude"] })) });
+    },
+    leaves() { left = true; },
+    [Symbol.dispose]() { for (const spy of [...spies, front]) spy.mockRestore(); windowsProcesses.forgetWindowsProcessTable(); },
+  };
+}
