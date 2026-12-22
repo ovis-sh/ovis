@@ -35,6 +35,9 @@ const next = await client.tasks.wait(worker.id, { waitMs: 60000 })
 console.log(next.id, next.state, next.waiting, next.report?.outcome)
 ```
 
+In a program one `wait` lasts a minute at most: call it again while the task runs. In a shell, `ovis sdk follow ID...` does
+that for all your tasks.
+
 Read `ovis sdk guide orchestration` for parallel reviews. For two independent scopes,
 submit both before waiting and keep each task's ID, key and outcome separate.
 
