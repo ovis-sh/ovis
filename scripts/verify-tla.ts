@@ -73,7 +73,8 @@ export type TlaTsModelName =
   | "task-receipts"
   | "status-collector"
   | "hc-connection"
-  | "account-list";
+  | "account-list"
+  | "add-pc-wait";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -85,6 +86,12 @@ export interface TlaTsModel {
 
 /** Registered formal models, ordered heaviest-first so snake partitioning balances Node worker shards. */
 export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
+  "add-pc-wait": {
+    name: "add-pc-wait",
+    file: "formal/add-pc-wait.tla.ts",
+    target: "apps/web/src/lib/account/addPcWait.ts",
+    slow: true,
+  },
   "account-list": {
     name: "account-list",
     file: "formal/account-list.tla.ts",
