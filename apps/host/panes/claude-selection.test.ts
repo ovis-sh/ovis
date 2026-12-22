@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
@@ -137,6 +137,60 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(queue.list()).toMatchObject([{ state: "queued" }]);
     expect(await queue.drain()).toEqual(mode === "stable" ? ["paste", "Enter"] : []);
     expect(queue.list()).toMatchObject(mode === "stable" ? [] : [{ state: "held" }]);
+  });
+
+  // the first message after a start: nothing has asked for this Claude's conversation yet
+  describe("a message sent at once before anyone looked at this Claude", () => {
+    const record = () => join(root, "sessions", `${front.pid}.json`);
+    /** The message comes a minute after Claude started and made its record. */
+    const later = () => {
+      const now = Date.now.bind(Date);
+      spyOn(Date, "now").mockImplementation(() => now() + 60_000);
+    };
+    /** The record written by that clock: a file's own times go by the real one. */
+    const rewritten = (sessionId: string) => {
+      select(sessionId);
+      utimesSync(record(), Date.now() / 1000, Date.now() / 1000);
+    };
+
+    it("goes to the conversation Claude's record named before the message came", async () => {
+      later();
+      const bound = await claudeQueue(pane, Promise.resolve()).now();
+      expect(bound).toEqual([claudeGeneration(pane, original)]);
+      expect(bound[0]).toBeDefined();
+    });
+
+    it.each([
+      ["names another conversation", () => rewritten(next)],
+      ["was written again, so nothing says what it named then", () => rewritten(original)],
+      ["is gone", () => rmSync(record())],
+    ])("is refused once the record %s since the message came", async (_what, happens) => {
+      later();
+      const lane = Promise.withResolvers<void>();
+      const queue = claudeQueue(pane, lane.promise);
+      const sent = queue.now();
+      happens();
+      lane.resolve();
+      expect(await sent).toEqual([]);
+      expect(queue.refusal()).toBe("pending_target_changed");
+    });
+
+    it.each([
+      ["has only just made its record", () => select(original)],
+      ["has not made its record yet", () => rmSync(record())],
+    ])("is told to wait while a Claude that just started %s", async (_what, happens) => {
+      happens();
+      const queue = claudeQueue(pane, Promise.resolve());
+      expect(await queue.now()).toEqual([]);
+      expect(queue.refusal()).toBe("agent_not_ready");
+    });
+
+    it("is refused while something else has the pane's input", async () => {
+      later();
+      const queue = claudeQueue(pane, Promise.resolve(), undefined, true);
+      expect(await queue.now()).toEqual([]);
+      expect(queue.refusal()).toBe("pending_target_changed");
+    });
   });
 
   it.each(["paste", "Enter"])("rereads the foreground at the queued %s write", async step => {

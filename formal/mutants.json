@@ -94,6 +94,20 @@
       "before": "return look === \"ready\" && still();",
       "after": "return look === \"ready\";",
       "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "takes-a-record-written-again-for-the-same",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "  if (passed) return \"ready\";",
+      "after": "  if (passed || rewritten) return \"ready\";",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "gives-up-on-a-record-written-again",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "look === \"redrawing\" || rewritten ?",
+      "after": "look === \"redrawing\" ?",
+      "breaks": "noForbiddenWrite"
     }
   ],
   "formal/check-slots.tla.ts": [

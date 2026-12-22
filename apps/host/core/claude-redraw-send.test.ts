@@ -13,6 +13,7 @@ import { inputLedger, ovisWriter, typingOf, type Writer } from "../terminal/inpu
 import { REDRAW_POLL_MS } from "./claude-redraw.ts";
 import { createSubmitText } from "./composer.ts";
 import { attachedQueue } from "./pending.fake.ts";
+import type { PendingIdentity } from "../panes/pending-input.ts";
 import recordedPastes from "../fixtures/claude-paste-rows.json";
 
 /**
@@ -193,7 +194,7 @@ describe.each(runtimes)("on %s", (name, serve) => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const send = async (text = TEXT, { writer, authorize, runtime }: { writer?: Writer; authorize?: () => void; runtime?: () => string } = {}): Promise<string> => {
+  const send = async (text = TEXT, { writer, authorize, runtime, verified }: { writer?: Writer; authorize?: () => void; runtime?: () => string; verified?: PendingIdentity } = {}): Promise<string> => {
     const submit = createSubmitText({
       ...(runtime && { currentLifetime: runtime }),
       options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
@@ -201,7 +202,7 @@ describe.each(runtimes)("on %s", (name, serve) => {
     });
     const target = runtime && sessionBinding(await selectedPane(PANE), runtime());
     return submit(PANE, text, text.replaceAll("\n", "\r"), Date.now(), false, authorize, {
-      agentOnly: true, ...(writer && { writer }), ...(target && { expectedTarget: target }),
+      agentOnly: true, ...(verified && { verified }), ...(writer && { writer }), ...(target && { expectedTarget: target }),
     }).then(() => "sent", (error: unknown) => error instanceof HerdrError ? error.code : String(error));
   };
 
@@ -523,6 +524,71 @@ describe.each(runtimes)("on %s", (name, serve) => {
     during(at, [() => { record("idle", { sessionId: crypto.randomUUID() }); return at === "paste" ? REDRAW : HALF; }, at === "paste" ? EMPTY : PASTED]);
     expect(await send()).toBe(at === "paste" ? "pending_target_changed" : "submit_partial");
     expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+  });
+
+  /**
+   * Claude writes its record several times a turn: when the person sends, at the turn's edges, and the name it gives a
+   * conversation about half a second after the first reply. `happens` as the nth look after it read the record reads the screen.
+   */
+  const whileLooking = (at: "paste" | "Enter", nth: number, happens: () => void) => {
+    const settled = at === "paste" ? EMPTY : PASTED;
+    let taken = 0;
+    return during(at, [() => {
+      let due = taken++ === nth;
+      return { get plain() { if (due) { due = false; happens(); } return settled.plain; }, ansi: settled.ansi };
+    }]);
+  };
+  const named = () => record("idle", { name: `named-${crypto.randomUUID()}`, nameSource: "auto" });
+
+  describe.each(["paste", "Enter"] as const)("while Claude's record changes under the check before the %s", (at) => {
+    it.each([["sent at once", () => send()], ["queued", () => queue()]])("sends a message %s when Claude only names the conversation, in whichever look", async (_how, submit) => {
+      let looks = 0;
+      for (let met = true; met; looks++) {
+        met = false;
+        writes.length = 0;
+        whileLooking(at, looks, () => { met = true; named(); });
+        expect([looks, await submit(), ...writes]).toEqual([looks, "sent", "paste", "Enter"]);
+      }
+      expect(looks).toBeGreaterThan(2);
+    });
+
+    it("gives up after a second in which the record never rests", async () => {
+      const settled = at === "paste" ? EMPTY : PASTED;
+      const looks = during(at, [() => { let due = true; return { get plain() { if (due) { due = false; named(); } return settled.plain; }, ansi: settled.ansi }; }]);
+      const since = performance.now();
+      expect(await send()).toBe(at === "paste" ? "pending_target_changed" : "submit_partial");
+      expect(performance.now() - since).toBeGreaterThan(900);
+      expect(performance.now() - since).toBeLessThan(5_000);
+      expect(looks.taken()).toBeGreaterThan(2);
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
+
+    it.each([
+      ["names another conversation", () => record("idle", { sessionId: crypto.randomUUID() })],
+      ["is gone", () => rmSync(join(root, "claude", "sessions", `${claude.pid}.json`))],
+      ["cannot be read", () => writeFileSync(join(root, "claude", "sessions", `${claude.pid}.json`), "{")],
+      ["belongs to another process", () => record("idle", { procStart: "1" })],
+    ])("writes nothing more once it %s", async (_what, happens) => {
+      const looks = whileLooking(at, 0, happens);
+      expect(await send()).toBe(at === "paste" ? "pending_target_changed" : "submit_partial");
+      expect(looks.taken()).toBeLessThan(4);
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
+
+    it("writes nothing more once a dialog opens with it", async () => {
+      let open = false;
+      whileLooking(at, 0, () => { open = true; record("waiting", { waitingFor: "dialog open" }); });
+      const settled = shown;
+      shown = () => open ? DIALOG : settled();
+      expect(await send()).not.toBe("sent");
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
+  });
+
+  it("says Claude is still starting when the pane had none as the message was checked", async () => {
+    forgetAbsentClaudePanes([]);
+    expect(await send(TEXT, { verified: { agent: null, terminalId: PANE, session: null } })).toBe("agent_not_ready");
+    expect(writes).toEqual([]);
   });
 
   it("asks the writer's own target check again after the redraw, not only the screen", async () => {

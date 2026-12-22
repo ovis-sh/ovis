@@ -49,6 +49,15 @@ export function claudeLookSays({ at, over = false, reads, settled, typed, holds,
   return (reads.at(-1) === "none" ? again : typed === null) ? "redrawing" : "ready";
 }
 
+/**
+ * What one whole check says: its looks at the screen and its target. `rewritten`: only a record Claude wrote again stopped
+ * it (claudeWriteTarget), which the next check reads anew, as it does a screen that was redrawn.
+ */
+export function claudeCheckSays(passed: boolean, look: ClaudeInputLook, rewritten: boolean): ClaudeInputLook {
+  if (passed) return "ready";
+  return look === "redrawing" || rewritten ? "redrawing" : "refused";
+}
+
 /** How long one send waits in all for Claude to finish drawing, its paste and its Enter together. */
 export const REDRAW_WAIT_MS = 1_000;
 /** Between two looks. Real redraws were over 39 and 74 ms after the look that met them. */

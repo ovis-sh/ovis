@@ -47,7 +47,7 @@ import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundWaiting } from "../agents/claude/claude-store.ts";
 import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { claudeBox, claudeBoxHolds, claudeBoxWords, type ClaudeInput } from "./claude-box.ts";
-import { type ClaudeBox, type ClaudeInputLook, claudeLookSays, ClaudeRedraw } from "./claude-redraw.ts";
+import { type ClaudeBox, claudeCheckSays, type ClaudeInputLook, claudeLookSays, ClaudeRedraw } from "./claude-redraw.ts";
 import { withFinalConfirm } from "./target-guard.ts";
 import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
 import { openCodeEditor } from "../../../packages/protocol/opencode-input.ts";
@@ -544,7 +544,7 @@ async function visibleClaudePrompt(paneId: string, screen: string): Promise<bool
     && (await paneRead({ paneId, source: "detection", format: "text" })).text === screen;
 }
 
-const claudeNotReady = (): HerdrError => new HerdrError("agent_not_ready", "Wait for Claude to finish starting before sending.");
+export const claudeNotReady = (): HerdrError => new HerdrError("agent_not_ready", "Wait for Claude to finish starting before sending.");
 
 async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined> {
   if (pane.agent_status === "blocked") return new HerdrError("agent_blocked", "Claude is waiting for an answer in the terminal.");
@@ -570,7 +570,7 @@ export function claudePasteDrawn(target: ReturnType<typeof claudeWriteTarget>, r
       return target.confirm(async () => (look = (await claudeInputLook(paneId, cols(), { pasted, watch }, false, redraw)).says) === "ready").catch(() => false);
     },
     ask: (whole: () => Promise<boolean>): Promise<boolean> =>
-      redraw.passes(async () => await whole() ? "ready" : look === "redrawing" ? look : "refused", still),
+      redraw.passes(async () => claudeCheckSays(await whole(), look, target.rewritten()), still),
   };
 }
 
@@ -888,6 +888,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const claude = claudeRoots !== null;
         const target = claude && localClaude(identity?.agent) ? claudeWriteTarget(paneId, submittedClaude) : undefined;
         if (submittedClaude !== identity?.claudeSelection || (submittedClaude && !target)) {
+          // no Claude was known in the pane when the message was checked: it has only just started
+          if (submittedClaude === undefined && verified?.agent === null) throw claudeNotReady();
           throw withCheck(new HerdrError("pending_target_changed", "Claude's conversation changed. Continue in the terminal."), "claude-selection-changed");
         }
         seen = claudeRoots?.processes;
@@ -1245,8 +1247,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
            */
           const drawn = (own: 0 | 1, check = authorize) => (confirmed: () => Promise<boolean>): Promise<boolean> => redraw.passes(async () => {
             refused = undefined;
-            if (await confirmed()) return "ready";
-            return look === "redrawing" ? look : "refused";
+            return claudeCheckSays(await confirmed(), look, target.rewritten());
           }, () => {
             if (inputLedger.inputMark(paneId) !== typedBefore + own) return false;
             try {
