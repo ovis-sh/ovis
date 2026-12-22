@@ -992,6 +992,45 @@ it("keeps revision stable across index cache eviction on unchanged or appended l
   } finally { LEDGERS_KEPT.entries = kept; rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
 });
 
+it("keeps a retired replacement hidden after its index is let go, when the replacement is byte for byte the first line", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-retired-replacement-")));
+  const kept = LEDGERS_KEPT.entries;
+  LEDGERS_KEPT.entries = 0;
+  const step = (index: number, content: string) => `${JSON.stringify({ step_index: index, type: index ? "PLANNER_RESPONSE" : "USER_INPUT", status: "DONE", content })}\n`;
+  const session = (name: string, text: string, steps: string) => {
+    const transcript = join(dir, "brain", name, ".system_generated", "logs", "transcript_full.jsonl");
+    mkdirSync(dirname(transcript), { recursive: true });
+    mkdirSync(dirname(agyDatabasePath(transcript)), { recursive: true });
+    fs.writeFileSync(transcript, text);
+    const db = new Database(agyDatabasePath(transcript));
+    db.exec(`CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); INSERT INTO steps(idx) VALUES ${steps}`);
+    return { transcript, db };
+  };
+  const { transcript, db } = session("shown", step(0, "question") + step(1, "answer"), "(0), (1)");
+  const other = session("other", step(0, "hi"), "(0)");
+  const read = () => withAgyHistory(transcript, ({ indices, revision }) => ({ indices, revision }));
+  try {
+    expect((await read()).indices).toEqual([0, 1]);
+    db.exec("DELETE FROM steps WHERE idx = 1");
+    expect((await read()).indices).toEqual([0]);
+    fs.appendFileSync(transcript, step(1, "answer"));
+    db.exec("INSERT INTO steps(idx) VALUES (1)");
+    expect((await read()).indices).toEqual([0, 1]);
+    db.exec("DELETE FROM steps WHERE idx = 1");
+    const rewound = await read();
+    expect(rewound.indices).toEqual([0]);
+    await withAgyHistory(other.transcript, () => {});
+    expect(await read()).toEqual(rewound);
+    db.exec("INSERT INTO steps(idx) VALUES (1)");
+    expect(await read()).toEqual(rewound);
+  } finally {
+    LEDGERS_KEPT.entries = kept;
+    db.close(); other.db.close();
+    rmSync(dir, { recursive: true, force: true }); forgetAgyState();
+  }
+});
+
+const SEEDS = [1, 2, 1007, 1032];
 /** What a chat is told of one session while its ledger and database change, read for read: the steps, and whether the history is still the same one. */
 async function agyTrace(seed: number, evicts: boolean): Promise<string[]> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-trace-")));
@@ -1004,13 +1043,18 @@ async function agyTrace(seed: number, evicts: boolean): Promise<string[]> {
     mkdirSync(dirname(transcript), { recursive: true });
     mkdirSync(dirname(agyDatabasePath(transcript)), { recursive: true });
     const db = new Database(agyDatabasePath(transcript));
-    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3)");
+    db.exec("PRAGMA synchronous=OFF; CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3)");
     return { transcript, db };
   };
   const { transcript, db } = session("shown"), other = session("other");
   try {
     let written = 0;
-    const line = (index: number) => `${JSON.stringify({ step_index: index, type: index % 3 ? "PLANNER_RESPONSE" : "USER_INPUT", status: "DONE", content: `text ${written++}` })}\n`;
+    const lines = new Map<number, string>();
+    const line = (index: number) => {
+      const text = `${JSON.stringify({ step_index: index, type: index % 3 ? "PLANNER_RESPONSE" : "USER_INPUT", status: "DONE", content: `text ${written++}` })}\n`;
+      lines.set(index, text);
+      return text;
+    };
     fs.writeFileSync(other.transcript, line(0));
     other.db.exec("INSERT INTO steps(idx) VALUES (0)");
     fs.writeFileSync(transcript, line(0));
@@ -1022,10 +1066,13 @@ async function agyTrace(seed: number, evicts: boolean): Promise<string[]> {
       const op = random(10);
       if (op < 4) { fs.appendFileSync(transcript, line(next)); db.query("INSERT OR IGNORE INTO steps(idx) VALUES (?)").run(next++); }
       else if (op === 4) fs.appendFileSync(transcript, line(next++));
-      else if (op === 5) db.query("INSERT OR IGNORE INTO steps(idx) VALUES (?)").run(random(next));
+      else if (op === 5) db.query("INSERT OR IGNORE INTO steps(idx) VALUES (?)").run(random(next + 1));
       else if (op === 6) { next = Math.max(1, next - 1 - random(3)); db.query("DELETE FROM steps WHERE idx >= ?").run(next); }
       else if (op === 7) fs.appendFileSync(transcript, line(random(next)));
       else if (op === 8 && random(4) === 0) fs.writeFileSync(transcript, Array.from({ length: next }, (_, index) => line(index)).join(""));
+      // a scheduled task's record written again byte for byte: a repeat, or the replacement of a step a rewind retired
+      else if (op === 9 && (random(2) === 0 || !lines.has(next))) fs.appendFileSync(transcript, lines.get(random(next))!);
+      else if (op === 9) { fs.appendFileSync(transcript, lines.get(next)!); db.query("INSERT OR IGNORE INTO steps(idx) VALUES (?)").run(next++); }
       if (random(3) === 0) continue;
       const read = withAgyHistory(transcript, (projection) => ({ indices: projection.indices, segments: projection.segments, revision: projection.revision }));
       // the other's read lets the index go before this read, during it or after it
@@ -1042,6 +1089,6 @@ async function agyTrace(seed: number, evicts: boolean): Promise<string[]> {
   }
 }
 
-it.each([1, 2, 3, 4])("tells a chat the same when its index is let go between and during reads (seed %d)", async (seed) => {
+it.each(SEEDS)("tells a chat the same when its index is let go between and during reads (seed %d)", async (seed) => {
   expect(await agyTrace(seed, true)).toEqual(await agyTrace(seed, false));
 });
