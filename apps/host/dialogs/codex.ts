@@ -560,14 +560,15 @@ export function codexOwnScreenOpen(screen: string): boolean {
   return false;
 }
 
-/** A list's row under the cursor, a question's too (indented). The box draws a text that starts with a number the same way. */
-const CODEX_NUMBERED_RE = /^\s*[›»]\s+\d+[.)]/;
-const CODEX_ANSWER_KEY_RE = /(?:^|[\s|·(])(?:enter|return|esc(?:ape)?|[⏎↵⎋])\s+\S/i;
 /**
- * A footer that says what Enter or Esc does, however it words that: no row under the box does while it holds a text. The
- * status line begins with its model and may end with such words, as the conversation's title stands there.
+ * A list's row under the cursor: where the box has its mark, or (a question's) indented and apart from the last message.
+ * The box draws a text that starts with a number the same way; a row right under its first one is a text that quotes a list.
  */
-const codexSaysAnswerKey = (row: string): boolean => CODEX_ANSWER_KEY_RE.test(row) && (CODEX_FOOTER_STARTS_RE.test(row.trim()) || !row.includes(" · "));
+const codexListRow = (row: string, at: number, rows: string[]): boolean => /^\s*[›»]\s+\d+\./.test(row) && (at === 0 || rows.slice(0, at).includes(""));
+/** A footer that says what Enter or Esc does, however it words that: no row under the box does while it holds a text. */
+const CODEX_ANSWER_KEY_RE = /(?:^|[\s|·(])(?:enter|return|esc(?:ape)?|[⏎↵⎋])\s+\S/i;
+/** But for the status line: it begins with its model, and the conversation's title at its end, which goes on in the row below, may say anything. */
+const codexStatusLine = (row = ""): boolean => / ·(?: |$)/.test(row) && !CODEX_FOOTER_STARTS_RE.test(row.trim());
 
 /**
  * Whether Codex's own input box is what the live screen ends with: the last row it marks `›` (`»` at Ultra effort), with
@@ -584,10 +585,11 @@ export function codexBoxShown(screen: string, holds: () => boolean = () => false
   const marked = findLastIndex(rows, (row) => /^[›»!](?:\s|$)/.test(row));
   if (marked < 0) return false;
   const under = rows.slice(marked + 1);
-  if (rows.slice(marked).some((row) => CODEX_NUMBERED_RE.test(row))) {
+  if (rows.slice(marked).some(codexListRow)) {
     const edge = findLastIndex(under, (row) => row === "" || /^─{10,}$/.test(row));
     // the rows under it, or the last one where nothing sets them apart
-    if (under.slice(edge < 0 ? -1 : edge).some(codexSaysAnswerKey) || !holds()) return false;
+    const foot = under.slice(edge < 0 ? -1 : edge + 1);
+    if ((!codexStatusLine(foot[0]) && foot.some((row) => CODEX_ANSWER_KEY_RE.test(row))) || !holds()) return false;
   }
   if (rows[marked]!.startsWith("!") && !under.some((row) => /^ {2,}(?:\S.* )?Shell mode(?: ·|$)/.test(row))) return false;
   const over = rows[marked - 1] ?? "", frame = /^─{10,}$/.test(over) ? over : null;

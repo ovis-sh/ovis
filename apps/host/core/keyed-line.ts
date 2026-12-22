@@ -7,7 +7,7 @@ import { parseInteractivePrompt } from "../panes/prompt-read.ts";
 import { paneProcessRoots } from "../panes/transcript-paths.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
 import { hostTakesKeys, KeyedPaste, takesKeys } from "./keyed-paste.ts";
-import { queueBoxCut, queueBoxEnds, queueBoxHolds, queueBoxKeeps } from "./native-queue.ts";
+import { queueBoxAdds, queueBoxCut, queueBoxEnds, queueBoxKeeps } from "./native-queue.ts";
 
 /**
  * The longest line the terminal's input line types raw; a longer one goes to the pane's agent as its prompt.
@@ -37,7 +37,7 @@ export async function keyedLine(paneId: string, line: string, authorize: () => v
   const asks = (screen: string): boolean => parseInteractivePrompt(agent, screen) !== null;
   const before = await read();
   if (before === null || !boxShown(before) || asks(before) || codexSidebarVisible(before)) return undefined;
-  const ends = (screen: string): boolean => boxShown(screen, () => queueBoxHolds(agent, screen, line)) && queueBoxEnds(agent, before, screen, line);
+  const ends = (screen: string): boolean => boxShown(screen, () => queueBoxAdds(agent, before, screen, line)) && queueBoxEnds(agent, before, screen, line);
   /** The screen the Enter was pressed on: from there on the line is judged by all the box held, not by its own words. */
   let held: string | undefined;
   const keeps = (screen: string, had: string): boolean => {

@@ -214,6 +214,18 @@ describe("a message to Codex on Windows", () => {
       expect(rig.codex.keys).toEqual(["Enter"]);
     });
 
+  // recorded so: a long title goes on in a second row, and may have a footer's words there
+  it.each(["1. do this", "1) check build\n2) run tests", "Look at this:\n› 1. Yes"].flatMap((text) => runtimes.flatMap(([runtime, framed]) => ways.map((delivery) => [text, runtime, delivery, framed] as const))))(
+    "gets its Enter over a title that says what Enter does (%j, %s, %s)", async (text, _runtime, delivery, framed) => {
+      for (const title of ["fix the parser so that it can\n  return null on empty input", "a form that a second\n  enter submits twice"]) {
+        using rig = setup({ speed: 8 });
+        Object.assign(rig.codex, { framed, title });
+        expect(await rig.send(text, delivery)).toMatchObject({ ok: true });
+        expect(rig.codex.sent).toEqual([text]);
+        mock.restore();
+      }
+    });
+
   it.each(ways)("gets no Enter when a list of Codex's comes up in the place of the box that has it (%s)", async (delivery) => {
     for (const footer of ["  Press enter to confirm or esc to cancel", "  Enter to approve · N to deny", "  y/n"]) {
       using rig = setup({ speed: 8 });
@@ -390,7 +402,7 @@ describe("a message to Codex on Windows", () => {
   });
 
   describe("before it is typed", () => {
-    it.each([["a line", "a draft of the person's"], ["a shell command", "!dir"], ["a shell mark alone", "!"]])("is refused as over a draft when the box holds %s", async (_, draft) => {
+    it.each([["a line", "a draft of the person's"], ["a shell command", "!dir"], ["a shell mark alone", "!"], ["a list with another mark", "1) a draft"], ["a list of Codex's, quoted", "look at this\n› 1. Yes"]])("is refused as over a draft when the box holds %s", async (_, draft) => {
       for (const delivery of ["immediate", "queue"] as const) {
         using rig = setup({ speed: 8 });
         rig.codex.text = draft;

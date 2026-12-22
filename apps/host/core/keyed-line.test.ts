@@ -76,6 +76,19 @@ describe("a line of the terminal's own input line, to Codex on Windows", () => {
       expect(rig.writes).toEqual(["text"]);
     });
 
+  const steps = (from: number, to: number, mark: string) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}${mark} step`).join("\n");
+  it.each([
+    ["with which the box has a quoted list", "› 1. Yes", "look at this\n"], ["behind a quoted list", " what is this", "look at this\n› 1. Yes"], ["behind a numbered draft", " and that", "1) do this"],
+    ["with which a full box starts with a number", "\n14) step", `Please do:\n${steps(1, 13, ")")}`], ["with which it starts like a list", "\n14. step", `Please do:\n${steps(1, 13, ".")}`],
+    ["with a number behind a draft that fills the box", "\n31. step", `Please do:\n${steps(1, 30, ".").replaceAll(/^17\. /gmu, "")}`],
+  ])("gets its one Enter also %s", async (_, line, draft) => {
+    using rig = setup({ speed: 8, draft });
+    Object.assign(rig.codex, { room: 14, title: "a form that a second\n  enter submits twice" });
+    expect(await rig.type(line)).toBe("ok");
+    expect(rig.codex.sent).toEqual([draft + line]);
+    expect(rig.codex.keys).toEqual(["Enter"]);
+  });
+
   it("gets no Enter while the box ends with something else, and stays there with what stood before it", async () => {
     using rig = setup({ speed: 60, draft: "a draft, " });
     rig.codex.typed = " and a word somebody typed in Codex itself";

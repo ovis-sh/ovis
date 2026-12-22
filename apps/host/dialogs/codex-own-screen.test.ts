@@ -154,13 +154,23 @@ describe("codexBoxShown", () => {
   // a text that starts with a number is drawn like the row under a list's cursor
   it("takes a row with a number for the box only while that is the text we wait for", () => {
     const status = ["", "  model · ~/work", "                    ⚠ 2 warnings · f2 to view"];
-    for (const box of [["› 1. do this"], ["» 1. do this", "  2. and that"], ["› 2) do this"], ["› look at this", "  › 1. Yes"], ["› 41. step                  ↑", "  42. step"]]) {
+    for (const box of [["› 1. do this"], ["» 1. do this", "  2. and that"], ["› 41. step                  ↑", "  42. step"]]) {
       expect([box, codexBoxShown(under(...box, ...status)), codexBoxShown(under(...box, ...status), () => true), codexBoxShown(under(...box), () => true)]).toEqual([box, false, true, true]);
     }
     // the rows of a real one, at rest and in a turn, with a title that reads like a footer
     for (const last of ["", "  tab to queue message", "                    ⚠ 2 warnings · f2 to view"]) expect([last, codexBoxShown(under("› 1. do this", "", "  model default · C:\\work · press enter to start", last), () => true)]).toEqual([last, true]);
-    // what it says in the middle of a text is no matter
-    expect(codexBoxShown(under("› do 1. this", "  1. and that", ...status))).toBeTrue();
+    // none of these is the row of a list Codex draws, whoever wrote it
+    for (const box of [["› do 1. this", "  1. and that"], ["› 2) do this"], ["› look at this", "  › 1. Yes"]]) expect([box, codexBoxShown(under(...box, ...status))]).toEqual([box, true]);
+  });
+
+  it("knows the status line under the box in its second row too, whatever the conversation's title says there", () => {
+    const boxes = readFileSync(join(HOST_FIXTURES, "codex-boxes-windows-80.txt"), "utf8").split(/^## /m).slice(1).filter((section) => /^ {2}(?:tab|bravo charlie…)$/m.test(section));
+    expect(boxes).toHaveLength(2);
+    for (const section of boxes) for (const title of ["return null on empty input", "enter submits twice", "press enter, or esc to go"]) {
+      const screen = section.slice(section.indexOf("\n") + 1).trimEnd().replace(/^ {2}(?:tab|bravo charlie…)$/m, `  ${title}`), at = screen.lastIndexOf("\n› ");
+      const box = (text: string) => `${screen.slice(0, at)}\n${text}${screen.slice(screen.indexOf("\n\n  stub", at))}`;
+      expect([title, codexBoxShown(box("› 1. do this"), () => true), codexBoxShown(box("› 1. do this")), codexBoxShown(box("› look\n  › 1. Yes"))]).toEqual([title, true, false, true]);
+    }
   });
 
   it("takes no recorded list or question for the box, even with our text in it and other words under it", () => {
@@ -173,8 +183,8 @@ describe("codexBoxShown", () => {
       const foot = rows.findLastIndex((row) => row.trim() === "");
       for (const below of ["", "\n\n \n"]) expect([file, codexBoxShown(rows.join("\n") + below, () => true)]).toEqual([file, false]);
       for (const footer of ["  Enter to approve · N to deny", "  Press return to go on", "  ↵ take · ⎋ leave", "  Move with the arrows. Esc leaves"]) expect([file, codexBoxShown([...rows.slice(0, foot + 1), footer].join("\n"), () => true)]).toEqual([file, false]);
-      // with a mark of another kind, and nothing under it at all
-      for (const screen of [rows, rows.slice(0, foot)]) expect([file, codexBoxShown(screen.map((row) => row.replace(/^(\s*[›»]?\s+\d+)\./, "$1)")).join("\n"))]).toEqual([file, false]);
+      // and with nothing under it at all
+      expect([file, codexBoxShown(rows.slice(0, foot).join("\n"))]).toEqual([file, false]);
     }
   });
 
