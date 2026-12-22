@@ -144,14 +144,24 @@ describe("the mute of a pane (M7)", () => {
     expect([muted(), revision()]).toEqual([["w1:p1"], saved]);
   });
 
+  const pc = (state: Machine["state"], ...panes: ReturnType<typeof pane>[]): MachineEvent =>
+    ({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "ssh", enabled: true, state, error: null, snapshot: { panes } } as unknown as Machine] });
+
+  it("does not pass to a new terminal on a PC this server reaches, for the first mute there too", () => {
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences);
+    mutes.heard(pc("connected", pane("w1:p1", "t1")));
+    preferences.set({ settings: {}, muted_panes: ["remote:nas:w1%3Ap1"] });
+    mutes.heard(pc("connected", pane("w1:p1", "t9")));
+    expect(preferences.get().muted_panes).toEqual([]);
+    mutes.stop();
+  });
+
   it("follows a pane of a PC this server reaches, and waits for a PC that is away", () => {
     const preferences = new PreferenceStore(folder());
     const mutes = keepPaneMutes(folder(), preferences);
-    const pc = (state: Machine["state"], ...panes: ReturnType<typeof pane>[]): MachineEvent =>
-      ({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "ssh", enabled: true, state, error: null, snapshot: { panes } } as unknown as Machine] });
     mutes.heard(pc("connected", pane("w1:p1", "t1"), pane("w1:p2", "t2")));
     preferences.set({ settings: {}, muted_panes: ["remote:nas:w1%3Ap1", "remote:nas:w1%3Ap2", "remote:other:w1%3Ap1", "w1:p1"] });
-    mutes.heard(pc("connected", pane("w1:p1", "t1"), pane("w1:p2", "t2")));
     mutes.heard(pc("connected", pane("w3:p1", "t1"), pane("w1:p2", "t2")));
     expect(preferences.get().muted_panes).toEqual(["remote:nas:w3%3Ap1", "remote:nas:w1%3Ap2", "remote:other:w1%3Ap1", "w1:p1"]);
     mutes.heard(pc("disconnected"));

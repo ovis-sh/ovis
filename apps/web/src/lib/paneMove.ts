@@ -8,7 +8,6 @@
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { moveCardText } from "./cardText.ts";
 import { moveChatPosition } from "./chatScrollMemory.ts";
-import { currentPaneMutes, setPaneMutes } from "./paneMutes.ts";
 import { pendingMessages } from "./pendingMessages.ts";
 import { currentSidebarPins, movedSidebarPins, setSidebarPins } from "./sidebarPins.ts";
 import { composerDrafts, sendLease, underSendLock, type ComposerDraftStore } from "./composerDraft.ts";
@@ -62,8 +61,9 @@ export function carryPaneState(machineId: string, from: string, to: string, draf
 /**
  * Everything this browser keeps under a pane's ID, carried when herdr moved the pane under a new one, wherever
  * the move was made (the server's `pane-moved`, #1503): what carryPaneState carries, the pane's pending-message
- * rows (held as they were: nothing is sent), its place in the chat, its sidebar pin, its mute and the documents open beside it. Safe to run again for the same move (each
+ * rows (held as they were: nothing is sent), its place in the chat, its sidebar pin and the documents open beside it. Safe to run again for the same move (each
  * tab hears it, the moving one also from its own request): what was carried is not under the old ID any more.
+ * Its mute is not among them: the server moves that by terminal, and a change made here would be saved over its list.
  */
 export function carryMovedPane(machineId: string, from: string, to: string): void {
   if (from === to) return;
@@ -73,8 +73,6 @@ export function carryMovedPane(machineId: string, from: string, to: string): voi
   moveChatPosition(before, after);
   docPanels.moved(machineId, from, to);
   setSidebarPins(movedSidebarPins(currentSidebarPins(), machineId, from, to));
-  const muted = currentPaneMutes();
-  if (muted?.includes(before)) setPaneMutes(muted.map((key) => key === before ? after : key));
 }
 
 type PaneTarget = { machineId: string; paneId: string };

@@ -84,9 +84,9 @@ export class PaneMutes {
     this.save([...next], terminals);
   }
 
-  /** The PCs this server reaches: its list also holds the mutes of their panes. One that is away keeps its own. */
+  /** The PCs this server reaches: its list also holds the mutes of their panes, whose terminals are known before the first mute. One that is away keeps its own. */
   heard(event: MachineEvent): void {
-    if (event.type !== "machines" || !this.listed.some((key) => key.startsWith("remote:"))) return;
+    if (event.type !== "machines") return;
     for (const machine of event.machines) if (machine.id !== LOCAL_MACHINE && machine.state === "connected" && machine.snapshot !== null) this.roster(machine.id, machine.snapshot.panes);
   }
 
