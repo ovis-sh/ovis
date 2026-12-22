@@ -99,7 +99,10 @@ const rowDescriptions = (page: Page) => page.evaluate(() => [...document.querySe
   const name = main.getBoundingClientRect(), says = hint.getBoundingClientRect();
   return {
     name: main.textContent ?? "",
-    apart: Math.round(says.top >= name.bottom - 1 ? Math.abs(says.left + parseFloat(getComputedStyle(hint).paddingLeft) - name.left) : says.left - name.right),
+    under: says.top >= name.bottom - 1,
+    beside: Math.round(says.left - name.right),
+    below: Math.round(says.top - name.bottom),
+    indent: Math.round(says.left + parseFloat(getComputedStyle(hint).paddingLeft) - name.left),
     hint: hint.textContent ?? "",
     lines: Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight || "16")),
     title: row.getAttribute("title"),
@@ -148,7 +151,8 @@ export function caseRun(page: Page, width: number, skillCase: SkillMenuCase, sce
     },
     rowsBrief: async (what) => {
       for (const row of await rowDescriptions(page)) {
-        assert.ok(row.apart <= 12, `${what}: ${row.name}'s description stands beside its name, or under it: ${JSON.stringify(row)}`);
+        if (row.under) assert.ok(row.below <= 6 && Math.abs(row.indent) <= 12, `${what}: ${row.name}'s description stands right under its name: ${JSON.stringify(row)}`);
+        else assert.ok(row.beside >= 0 && row.beside <= 12, `${what}: ${row.name}'s description stands right beside its name, not over it: ${JSON.stringify(row)}`);
         assert.ok(row.lines <= 1, `${what}: ${row.name}'s description takes one line: ${JSON.stringify(row)}`);
         assert.ok(!/[.!?]\s+[A-Z]/u.test(row.hint), `${what}: ${row.name}'s description is one sentence: ${JSON.stringify(row)}`);
         const listed = skillCase.commands.filter((command) => command.name === row.name.replace(/^[/$]/u, ""));
