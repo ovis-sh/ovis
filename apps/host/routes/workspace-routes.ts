@@ -348,6 +348,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       return folder.error === "invalid_cwd" ? badRequest("invalid_cwd", "cwd must be an existing directory")
         : badRequest("permission_denied", `cwd cannot be opened (${folder.reason})`);
     }
+    const cwd = folder?.path;
     if (payload.label !== undefined && typeof payload.label !== "string") return badRequest("missing_label", "label must be a string");
     if (typeof payload.label === "string") {
       // a blank name is no name: herdr names the workspace after its folder, the tab by its number
@@ -379,7 +380,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       }
       const result = await agents.open({
         ...(inWorkspace ? { workspaceId: payload.workspace_id as string } : {}),
-        ...(folder === undefined ? {} : { cwd: folder.path }),
+        ...(cwd === undefined || cwd === null ? {} : { cwd }),
         ...(typeof payload.label === "string" ? { label: payload.label } : {}),
         ...(payload.env === undefined ? {} : { env: payload.env as Record<string, string> }),
       }, agent, typeof payload.first_message !== "string" ? undefined : {
