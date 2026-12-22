@@ -145,7 +145,7 @@ export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">
 
 /** The store the pane's Agy holds locked now, read without counting as a visit (agyVisit): for a reader outside Chat. */
 export async function readAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">, socket?: string): Promise<AgyStore | null> {
-  if (pane.agent !== "agy" || (process.platform !== "linux" && process.platform !== "darwin")) return null;
+  if (pane.agent !== "agy" || (process.platform !== "linux" && process.platform !== "darwin" && process.platform !== "win32")) return null;
   try {
     const readOwner = () => agyPaneProcess(pane.pane_id, undefined, undefined, socket);
     const owner = await readOwner();
@@ -220,7 +220,7 @@ export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">
  * process replaced during the read, or a platform whose locks are not read this way.
  */
 export async function agyShown(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<{ pid: number; started: string; session: string | null } | undefined> {
-  if (pane.agent !== "agy" || (process.platform !== "linux" && process.platform !== "darwin")) return undefined;
+  if (pane.agent !== "agy" || (process.platform !== "linux" && process.platform !== "darwin" && process.platform !== "win32")) return undefined;
   try {
     const owner = await agyPaneProcess(pane.pane_id);
     if (!owner) return undefined;
