@@ -12,9 +12,7 @@
  * other settings, an id names one. Claude's `default` is left out: it runs a model the list names again, and its answer
  * ("Default (recommended)") names no model to confirm.
  */
-import { findLastIndex } from "../dialogs/shared.ts";
 import { claudeModelName, claudeModelRequest, initializeModels, type ClaudeModelInfo } from "../agents/claude/claude-models.ts";
-import type { PaneModelSelection } from "../../../packages/protocol/pane-model.ts";
 import type { ModelControl } from "../agents/common/model-control.ts";
 import { claudeProgram } from "../agents/claude/claude-program.ts";
 import { askCli, keptList, typedModelControl, type TypedChoice, type TypedModelSources } from "./typed-model.ts";
@@ -33,43 +31,6 @@ export function claudeChoices(listed: readonly ClaudeModelInfo[]): Map<string, T
 async function askClaude(): Promise<ClaudeModelInfo[] | null> {
   const answer = await askCli([await claudeProgram() ?? "claude", ...claudeModelRequest.args.slice(1)], claudeModelRequest.input);
   return answer === null ? null : initializeModels(answer);
-}
-
-/** A row that draws Claude's logo, or a `Claude Code v…` title a narrow pane draws without it. */
-const HEADER_MARK = /^ *(?:▐▛███|Claude Code v\d)/u;
-/** The title beside the logo; only under it does the next row name the model. */
-const HEADER_TITLE = /^ ▐▛███[▛▜][█▌] +Claude Code v\d/u;
-/** `▝▜██████▀  Opus 5.5 with medium effort · Claude Pro`: the whole name, so a header wrapped short of its `·` is none. */
-const HEADER_MODEL = /^▝▜█+[▀▛]▘? +(.+?)(?: with (low|medium|high|xhigh|max) effort)? · /u;
-const EFFORT_COMMAND = /^❯\s\/effort(?:\s+[a-z]+)?\s*$/u;
-const EFFORT_RESULT = /^ +⎿\s+Set effort level to (low|medium|high|xhigh|max)\b/u;
-
-/** What Claude's screen shows: `results` counts the `/effort` results read under its header. */
-export interface ClaudeScreen extends PaneModelSelection { results: number }
-
-/**
- * The model and effort Claude's screen shows before its first turn, while no transcript exists to read them from: the
- * header of the Claude that runs now (the last one drawn; the model by the name the list gives it) and the results of the
- * `/effort`s run below it. Text anywhere else counts for nothing: an older Claude's header, a message or a launch
- * command may say the same words. An `/effort` whose result is no level (auto, ultracode, a slider left open) leaves the
- * effort unknown. Null where that header is not there whole (a narrow pane, or one scrolled off). A line
- * that stood before a change is no confirmation of it: only a higher count of results tells a new one (typed-model.ts).
- */
-export function claudeScreenSetting(screen: string, listed: readonly ClaudeModelInfo[]): ClaudeScreen | null {
-  const lines = screen.split(/\r?\n/u);
-  const at = findLastIndex(lines, (line) => HEADER_MARK.test(line));
-  if (at < 0 || !HEADER_TITLE.test(lines[at]!)) return null;
-  const header = HEADER_MODEL.exec(lines[at + 1] ?? "");
-  const named = header && [...claudeChoices(listed).values()].find(({ choice }) => choice.label === header[1]);
-  if (!header || !named) return null;
-  let effort: string | null = header[2] ?? null;
-  let results = 0;
-  for (let row = at + 2; row < lines.length; row += 1) {
-    if (!EFFORT_COMMAND.test(lines[row]!)) continue;
-    effort = EFFORT_RESULT.exec(lines[row + 1] ?? "")?.[1] ?? null;
-    if (effort !== null) results += 1;
-  }
-  return { model: named.choice.id, effort, results };
 }
 
 const kept = keptList(askClaude);

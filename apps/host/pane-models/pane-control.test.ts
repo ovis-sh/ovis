@@ -224,7 +224,7 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect((await json(await route(hermes))).body).toEqual({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } });
   });
 
-  function claudeTerminal(read: () => { model: string | null; history: string }, send: (text: string) => void) {
+  function claudeTerminal(read: () => { model: string | null; effort?: string | null; answered?: true; history: string }, send: (text: string) => void) {
     const foreground = { pid: 7 };
     // a screen with no header: a test of a fresh Claude draws its own
     spy(herdr, "paneRead", (async () => ({ text: "" })) as unknown as typeof herdr.paneRead);
@@ -244,8 +244,8 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     })) as unknown as typeof runtime.coreConnection);
     spy(claude, "claudeModelList", async () => STATE.models.map(({ id }) => ({ value: id, resolvedModel: id })));
     spy(conversation, "paneConversation", async () => {
-      const { model, history } = read();
-      return { metadata: { model, reasoning_effort: null }, history_id: history, source: "claude-transcript", turns: [], cursor: null, version: "1" };
+      const { model, effort = null, answered, history } = read();
+      return { metadata: { model, reasoning_effort: effort, ...(answered && { context: { used: 1, window: null } }) }, history_id: history, source: "claude-transcript", turns: [], cursor: null, version: "1" };
     });
     return foreground;
   }
@@ -330,66 +330,72 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
   });
 
-  /** Claude 2.1.353's screen before its first turn: its header, and the result of an `/effort` once one ran. */
-  const screenShows = (set: string | null) => {
-    spy(claude, "claudeModelList", async () => [{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportedEffortLevels: ["medium", "high"] }]);
+  /** The live screen of a Claude 2.1.354 nobody has prompted: its header names `runs`. Call it after claudeTerminal. */
+  const headerNames = (runs: () => string) => {
+    spy(claude, "claudeModelList", async () => [
+      { value: "opus", resolvedModel: "claude-opus-5-6", supportedEffortLevels: ["low", "medium", "high", "max"] },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-6", supportedEffortLevels: ["low", "medium", "high"] },
+    ]);
     spy(herdr, "paneRead", (async ({ source }: { source: string }) => ({
-      // the header and results are on the live screen (`detection`), whatever a scrolled view shows
-      text: source !== "detection" ? "" : [" ▐▛███▛█   Claude Code v2.1.353", "▝▜██████▀  Opus 5.5 with medium effort · Claude Team",
-        ...set === null ? [] : ["❯ /effort high", `  ⎿  Set effort level to ${set} (saved)`], "❯"].join("\n"),
+      text: source === "detection" ? ` ▐▛███▛█   Claude Code v2.1.354\n▝▜██████▀  ${runs()} · Claude Max\n ▝▝   ▝▝   ~/project\n\n❯` : "",
     })) as unknown as typeof herdr.paneRead);
   };
+  const efforts = (body: Record<string, unknown>) => (body as unknown as PaneModelState).efforts.map(({ id }) => id);
 
-  it("shows a fresh Claude's model and effort from its screen, and confirms an effort pick", async () => {
+  it("offers a fresh Claude's reasoning levels, shows what its header names, and types a pick of the very level it shows", async () => {
     const paneId = freshPane();
     panes({ [paneId]: showing("s1", "claude") });
     const sent: string[] = [];
-    claudeTerminal(() => UNUSED, text => { sent.push(text); screenShows("high"); });
-    screenShows(null);
-    const listed = await json(await route(paneId));
-    expect(listed.body["current"]).toEqual({ model: "claude-opus-5-5", effort: "medium" });
-    expect(await json(await route(paneId, { binding: listed.body["binding"], effort: "high" }))).toMatchObject({ status: 200, body: { applied: true, current: { effort: "high" } } });
+    let now: { model: string | null; effort?: string; history: string } = UNUSED;
+    claudeTerminal(() => now, text => { sent.push(text); now = { model: null, effort: text.slice("/effort ".length), history: "written" }; });
+    headerNames(() => "Opus 5.6 with high effort");
+    const listed = (await json(await route(paneId))).body;
+    expect([listed["current"], efforts(listed)]).toEqual([{ model: "claude-opus-5-6", effort: "high" }, ["low", "medium", "high", "max"]]);
+    // the transcript its first /effort writes names no model: the header still does
+    expect(await json(await route(paneId, { binding: listed["binding"], effort: "high" }))).toMatchObject({
+      status: 200, body: { applied: true, current: { model: "claude-opus-5-6", effort: "high" } },
+    });
+    expect(sent).toEqual(["/effort high"]);
+    // now the transcript itself says it
+    expect((await route(paneId, { effort: "high" }))!.status).toBe(200);
     expect(sent).toEqual(["/effort high"]);
   });
 
-  it("confirms no effort pick from a line that stood while the screen could not be read before it", async () => {
-    const paneId = freshPane();
-    panes({ [paneId]: showing("s1", "claude") });
-    const sent: string[] = [];
-    claudeTerminal(() => UNUSED, text => { sent.push(text); });
-    screenShows("high");
-    const binding = (await json(await route(paneId))).body["binding"];
-    const shown = herdr.paneRead;
-    let failures = 0;
-    spy(herdr, "paneRead", (async (...args: Parameters<typeof herdr.paneRead>) => {
-      // the read before the pick fails; the screen answers again afterwards
-      if (failures++ === 1) throw new herdr.HerdrError("timeout", "no answer");
-      return shown(...args);
-    }) as typeof herdr.paneRead);
-    const picked = await json(await route(paneId, { binding, effort: "high" }));
-    expect(picked.body["applied"]).not.toBe(true);
-    expect(sent).toEqual([]);
+  it("offers the levels every model takes where the header is not readable, and none is said to be in force", async () => {
+    for (const screen of [async () => ({ text: "      Claude Code v2.1.354\n ▐▛███▛█   Opus 5.6 with\n▝▜██████▀  high effort" }), async () => { throw new herdr.HerdrError("timeout", "no answer"); }]) {
+      const paneId = freshPane();
+      panes({ [paneId]: showing("s1", "claude") });
+      const sent: string[] = [];
+      let now: { model: string | null; effort?: string; history: string } = UNUSED;
+      claudeTerminal(() => now, text => { sent.push(text); now = { model: null, effort: "medium", history: "written" }; });
+      headerNames(() => "");
+      spy(herdr, "paneRead", screen as unknown as typeof herdr.paneRead);
+      const listed = (await json(await route(paneId))).body;
+      expect([listed["current"], efforts(listed)]).toEqual([{ model: null, effort: null }, ["low", "medium", "high"]]);
+      expect(await json(await route(paneId, { binding: listed["binding"], effort: "medium" }))).toMatchObject({ status: 200, body: { applied: true, current: { model: null, effort: "medium" } } });
+      expect(sent).toEqual(["/effort medium"]);
+    }
   });
 
-  it("types an effort pick the fresh Claude's header already names, and confirms it by its new result", async () => {
-    const paneId = freshPane();
-    panes({ [paneId]: showing("s1", "claude") });
-    const sent: string[] = [];
-    let set = "";
-    claudeTerminal(() => UNUSED, text => { sent.push(text); set = "\n❯ /effort medium\n  ⎿  Set effort level to medium (saved)"; });
-    spy(claude, "claudeModelList", async () => [{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportedEffortLevels: ["medium", "high"] }]);
-    spy(herdr, "paneRead", (async () => ({ text: ` ▐▛███▛█   Claude Code v2.1.353\n▝▜██████▀  Opus 5.5 with medium effort · Claude Team${set}\n❯` })) as unknown as typeof herdr.paneRead);
-    const binding = (await json(await route(paneId))).body["binding"];
-    expect(await json(await route(paneId, { binding, effort: "medium" }))).toMatchObject({ status: 200, body: { applied: true } });
-    expect(sent).toEqual(["/effort medium"]);
+  it("takes the effort in the header only for the model beside it, and none once Claude answered", async () => {
+    const shown = async (now: { model: string; answered?: true }) => {
+      const paneId = freshPane();
+      panes({ [paneId]: showing("s1", "claude") });
+      claudeTerminal(() => ({ ...now, history: "written" }), () => {});
+      headerNames(() => "Opus 5.6 with high effort");
+      return (await json(await route(paneId))).body["current"];
+    };
+    expect(await shown({ model: "claude-opus-5-6" })).toEqual({ model: "claude-opus-5-6", effort: "high" });
+    expect(await shown({ model: "claude-sonnet-5-6" })).toEqual({ model: "claude-sonnet-5-6", effort: null });
+    expect(await shown({ model: "claude-opus-5-6", answered: true })).toEqual({ model: "claude-opus-5-6", effort: null });
   });
 
-  it("types no effort into a fresh Claude whose session is not identified, whatever its screen shows", async () => {
+  it("types no effort into a fresh Claude whose session is not identified, whatever its header names", async () => {
     const paneId = freshPane();
     panes({ [paneId]: showing("s1", "claude") });
     const sent: string[] = [];
     claudeTerminal(() => ({ model: null, history: "unwritten:other" }), text => sent.push(text));
-    screenShows(null);
+    headerNames(() => "Opus 5.6 with medium effort");
     const binding = (await json(await route(paneId))).body["binding"];
     expect(await json(await route(paneId, { binding, effort: "high" }))).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
     expect(sent).toEqual([]);

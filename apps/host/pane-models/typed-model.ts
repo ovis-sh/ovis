@@ -52,12 +52,8 @@ export interface TypedChoice {
 
 /** What an agent reports now. */
 export interface ReportedSelection extends PaneModelSelection {
-  /**
-   * Which of the two were read off the screen, not from a record the agent keeps, and how many effort results the screen
-   * showed (`results`). Such a value may be stale: it never skips typing, a model of it confirms nothing, and an effort
-   * of it only once `results` has risen.
-   */
-  readonly screen?: { readonly model: boolean; readonly effort: boolean; readonly results: number };
+  /** Which of the two were only seen on the screen, not in a record the agent keeps: shown, but proof of nothing. */
+  readonly seen?: { readonly model: boolean; readonly effort: boolean };
 }
 
 export interface TypedModelSources {
@@ -87,10 +83,7 @@ export interface TypedModelSources {
   readonly reportsAtOnce?: true;
 }
 
-/**
- * The levels every offered model supports, in the agent's own order: any of them is valid whichever model is in force,
- * so they are what a pane whose model is not known yet (no transcript before the first turn) can be given.
- */
+/** The levels every offered model takes, in the agent's own order: right whichever of them runs, where that is not known. */
 function sharedLevels(offered: ReadonlyMap<string, TypedChoice>): string[] {
   const all = [...offered.values()];
   const first = all[0];
@@ -131,14 +124,11 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       if ("model" in change && choice === undefined) throw new ModelChangeFailed(`${agent} does not offer that model now`);
       const asked = "model" in change ? change.model : change.effort;
       const field = "model" in change ? "model" : "effort";
-      const says = (now: ReportedSelection | null) => now !== null && now[field] === asked;
+      const says = (now: ReportedSelection | null) => now !== null && now[field] === asked && !now.seen?.[field];
       // a value read after the command can confirm it only against one read before it
       const before = await reported(offered);
       if (before === null) throw new ModelChangeFailed(sources.unread);
-      if (says(before) && !before.screen?.[field]) return;
-      const count = before.screen?.results;
-      const confirms = (now: ReportedSelection | null) => says(now) && (!now?.screen?.[field]
-        || (field === "effort" && count !== undefined && now.screen.results > count));
+      if (says(before)) return;
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`, change);
       // the report `type` read last, right before the line went: a refusal the agent wrote until then is none of this change
       const refusedBefore = sources.refusal?.()?.id;
@@ -148,7 +138,7 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       };
       // the line may have gone: one look for the proof or the agent's refusal, and it is never typed again
       if (refused?.code === "unconfirmed") {
-        if (confirms(await reported(offered))) return;
+        if (says(await reported(offered))) return;
         throwRefusal();
         throw new ModelChangeUnconfirmed(`${agent} may have taken the change; check its terminal`);
       }
@@ -161,7 +151,7 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       // the last look found the dialog still open, unanswered: only then does the terminal still ask
       let asking = false;
       for (;;) {
-        if (confirms(await reported(offered))) return;
+        if (says(await reported(offered))) return;
         throwRefusal();
         if (!settled && choice && sources.confirm) {
           const seen = await sources.confirm(choice.choice.label, card);

@@ -40,17 +40,19 @@ const CLAUDE_MODEL_NAME = new RegExp(`^(${CLAUDE_FAMILY}) (${VERSION})(?:\\.(0|$
 // the efforts Claude Code records on its answers (`entry.effort`)
 const CLAUDE_EFFORT = "(low|medium|high|xhigh|max)";
 const CLAUDE_EFFORT_SET = new RegExp(`^Set effort level to ${CLAUDE_EFFORT}(?= |$)`, "u");
+/** `/effort auto`: Claude picks the level itself from here on, so the one set before is no longer in force */
+const CLAUDE_EFFORT_AUTO = "Effort level set to auto";
 const CLAUDE_MODEL_EFFORT = new RegExp(` with \`${CLAUDE_EFFORT}\` effort$`, "u");
 
 /**
  * What a Claude Code /model or /effort answer set, so the pill follows it before the next answer
  * names it. Only the command's own record counts: a `local_command` entry (for its own command
  * when it names one), or a user entry that is the whole output and was not typed (a prompt carries
- * `origin` or `permissionMode`). Any other answer (kept, refused, a name of another form, an
- * effort no answer records) sets nothing, and the value stays as it was.
+ * `origin` or `permissionMode`). `/effort auto` leaves no level in force (null). Any other answer (kept,
+ * refused, a name of another form, an effort no answer records) sets nothing, and the value stays as it was.
  */
-function claudeCommandSetting(entry: RecordValue): { model: string | null; effort: string | null } {
-  const none = { model: null, effort: null };
+function claudeCommandSetting(entry: RecordValue): { model?: string; effort?: string | null } {
+  const none = {};
   if (entry.isSidechain === true) return none;
   const local = entry.type === "system" && entry.subtype === "local_command";
   const answer = entry.type === "user" && entry.isMeta !== true && !("origin" in entry) && !("permissionMode" in entry);
@@ -62,10 +64,13 @@ function claudeCommandSetting(entry: RecordValue): { model: string | null; effor
   if (set && (command === null || command === "model")) {
     const name = CLAUDE_MODEL_NAME.exec(set[1] ?? set[2] ?? "");
     if (!name) return none;
-    return { model: `claude-${name[1]!.toLowerCase()}-${name[2]}${name[3] === undefined ? "" : `-${name[3]}`}`, effort: CLAUDE_MODEL_EFFORT.exec(said)?.[1] ?? null };
+    const effort = CLAUDE_MODEL_EFFORT.exec(said)?.[1];
+    return { model: `claude-${name[1]!.toLowerCase()}-${name[2]}${name[3] === undefined ? "" : `-${name[3]}`}`, ...(effort && { effort }) };
   }
-  const effort = CLAUDE_EFFORT_SET.exec(said);
-  return effort && (command === null || command === "effort") ? { model: null, effort: effort[1]! } : none;
+  if (command !== null && command !== "effort") return none;
+  if (said === CLAUDE_EFFORT_AUTO) return { effort: null };
+  const effort = CLAUDE_EFFORT_SET.exec(said)?.[1];
+  return effort ? { effort } : none;
 }
 
 /**
@@ -79,10 +84,7 @@ export function claudeSetting(value: unknown): { model?: string; effort?: string
   const model = entry.type === "assistant" ? label(record(entry.message).model) : null;
   if (model) set.model = model;
   if (entry.type === "assistant" && "effort" in entry) set.effort = label(entry.effort);
-  const command = claudeCommandSetting(entry);
-  if (command.model) set.model = command.model;
-  if (command.effort) set.effort = command.effort;
-  return set;
+  return { ...set, ...claudeCommandSetting(entry) };
 }
 
 /**

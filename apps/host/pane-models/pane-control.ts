@@ -24,10 +24,10 @@ import { paneConversation } from "../panes/conversation.ts";
 import { selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
 import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import { samePaneSession } from "../../../packages/protocol/live-session.ts";
-import type { ConversationTurn, HerdrPane } from "../../../packages/protocol/protocol.ts";
+import type { ConversationMetadata, ConversationTurn, HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { offersChange } from "../../../packages/protocol/pane-model.ts";
 import { agyModelControl, agyModelList } from "./agy-model.ts";
-import { claudeModelControl, claudeModelList, claudeScreenSetting, type ClaudeScreen } from "./claude-model.ts";
+import { claudeModelControl, claudeModelList } from "./claude-model.ts";
 import type { ReportedSelection, TypedModelSources } from "./typed-model.ts";
 import { CHOICE_LOST, ModelChangeFailed, type ModelControl } from "../agents/common/model-control.ts";
 import { omoModelControl } from "./omo-model.ts";
@@ -175,14 +175,17 @@ function claudeRefusal(turns: readonly ConversationTurn[]): { id: string; text: 
 }
 
 /**
- * The model and effort on Claude's live screen (claudeScreenSetting), or null where it shows none. A failed read rejects:
- * taken as "nothing known", it would let a line that already stood confirm the pick typed after it.
+ * What a Claude reports: what its transcript names. One that has answered nothing yet has none, or one of its own
+ * commands alone, which need not name both, and the header on its live screen may. The header's effort counts only with
+ * the model beside it, and what it gives is marked as seen: only the transcript proves a change.
  */
-async function claudeScreenShows(paneId: string): Promise<ClaudeScreen | null> {
-  const listed = await claudeModelList();
-  if (listed === null) return null;
-  const { text } = await paneRead({ paneId, source: "detection", format: "text" });
-  return claudeScreenSetting(text, listed);
+async function claudeReports(paneId: string, written: boolean, metadata: ConversationMetadata): Promise<ReportedSelection> {
+  const { model, reasoning_effort: effort } = written ? metadata : { model: null, reasoning_effort: null };
+  if (metadata.context || (model !== null && effort !== null)) return { model, effort };
+  const { text } = await paneRead({ paneId, source: "detection", format: "text" }).catch(() => ({ text: "" }));
+  const header = startScreenMetadata("claude-transcript", text);
+  if (header.model === null || (model !== null && model !== header.model)) return { model, effort };
+  return { model: header.model, effort: effort ?? header.reasoning_effort, seen: { model: model === null, effort: effort === null } };
 }
 
 const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | undefined): Promise<ModelControl | null> => typedTerminalControl(pane, {
@@ -191,19 +194,9 @@ const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | un
   notBegun: conversation => pane.agent_session?.kind === "id" && conversation === `unwritten:${pane.agent_session.value}`,
   look: async () => {
     const { metadata, history_id, turns } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
-    const identified = !history_id.startsWith("unwritten:") || (pane.agent_session?.kind === "id" && history_id === `unwritten:${pane.agent_session.value}`);
-    let { model, reasoning_effort: effort } = metadata;
-    let read: ReportedSelection["screen"];
-    // before Claude's first answer its transcript (none yet, or commands alone) may not name both: its screen does
-    if ((model === null || effort === null) && !turns.some((turn) => turn.role === "assistant")) {
-      const screen = await claudeScreenShows(pane.pane_id);
-      // the header's effort belongs to the header's model, not to another one `/model` has set since
-      if (screen && (model === null || model === screen.model)) {
-        read = { model: model === null, effort: effort === null, results: screen.results };
-        ({ model, effort } = { model: screen.model, effort: effort ?? screen.effort });
-      }
-    }
-    return { model, effort, ...(read && { screen: read }), process: null, conversation: history_id, identified, refusal: claudeRefusal(turns) };
+    const written = !history_id.startsWith("unwritten:");
+    const identified = written || (pane.agent_session?.kind === "id" && history_id === `unwritten:${pane.agent_session.value}`);
+    return { ...await claudeReports(pane.pane_id, written, metadata), process: null, conversation: history_id, identified, refusal: claudeRefusal(turns) };
   },
   control: ({ shows, ...sources }) => claudeModelControl({
     ...sources, offered: () => claudeModelList(),
