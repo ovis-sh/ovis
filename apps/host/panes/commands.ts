@@ -281,6 +281,13 @@ export function scanPaneCommands(agent: string | null | undefined, cwd: string |
   return runCommandScan(key, task, signal, began);
 }
 
+/** A scan nobody waits for any more, dropped while it still waits for a thread; one a thread runs goes on. */
+function dropWaiting(key: string, scan: Scan): void {
+  if (scan.running) return;
+  if (scans.get(key) === scan) scans.delete(key);
+  scan.abort.abort();
+}
+
 function runCommandScan(key: string, task: CommandsOperation["request"], signal: AbortSignal | undefined, began: number): Promise<SlashCommand[]> {
   let scan = scans.get(key);
   if (scan === undefined) {
@@ -288,7 +295,20 @@ function runCommandScan(key: string, task: CommandsOperation["request"], signal:
     const started: Scan = { result: Promise.resolve([]), waiters: 0, running: false, abort };
     const watchBase = cacheTtlMs > 0 ? baseWatchPaths(task.agent, task.cwd, task.home, task.roots, task.serverEnv) : null;
     const beforeStamp = watchBase !== null ? stampPaths(watchBase).catch(() => null) : null;
-    started.result = fileTask(task, abort.signal, () => { started.running = true; });
+    const scanned = () => fileTask(task, abort.signal, () => { started.running = true; });
+    if (beforeStamp === null) started.result = scanned();
+    else {
+      // The scan starts only once the folders are stamped: a skill added after the scan read its folder and before a stamp
+      // taken beside it would be in both stamps, and the list without it kept as current for the cache's whole time.
+      // Stamping holds no waiting place, so it goes on like a running scan when the last request leaves.
+      started.running = true;
+      started.result = beforeStamp.then(() => {
+        started.running = false;
+        const result = scanned();
+        if (started.waiters === 0) dropWaiting(key, started);
+        return result;
+      });
+    }
     started.result.then((commands) => {
       if (scans.get(key) === started) scans.delete(key);
       if (started.waiters === 0) {
@@ -315,10 +335,7 @@ function runCommandScan(key: string, task: CommandsOperation["request"], signal:
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       joined.waiters -= 1;
-      if (joined.waiters === 0 && !joined.running) {
-        if (scans.get(key) === joined) scans.delete(key);
-        joined.abort.abort();
-      }
+      if (joined.waiters === 0) dropWaiting(key, joined);
       return true;
     };
     const timer = setTimeout(() => { if (leave()) fail(new FileBusyError("the skill folders did not answer in time")); }, Math.max(0, began + waitMs - performance.now()));

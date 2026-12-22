@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -326,6 +327,44 @@ describe("scanPaneCommands cache", () => {
       expect(taskSpy.mock.calls.length).toBe(callsBeforeBeta + 1);
     } finally {
       taskSpy.mockRestore();
+      if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
+    }
+  });
+
+  it("keeps no list that misses a skill added right after the scan read its folder (#6861)", async () => {
+    const root = tempDir("ovis-cmd-stamp-");
+    const home = join(root, "home");
+    const project = join(root, "project");
+    const skill = (name: string) => {
+      mkdirSync(join(project, ".claude", "skills", name), { recursive: true });
+      writeFileSync(join(project, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: A skill\n---\n`);
+    };
+    skill("alpha");
+    const prevHome = process.env["HOME"];
+    process.env["HOME"] = home;
+    const scanTask = filePool.fileTask;
+    let scan: Promise<unknown> | undefined;
+    using _scan = spyOn(filePool, "fileTask").mockImplementation(((...args: Parameters<typeof scanTask>) => {
+      const read = scanTask(...args);
+      if (scan !== undefined) return read;
+      const added = read.then((commands) => { skill("beta"); return commands; });
+      scan = added;
+      return added;
+    }) as typeof scanTask);
+    // a disk slow to answer: a folder asked about while the scan reads answers only after it, as on a busy machine
+    const stat = fsp.stat;
+    let asking = 0;
+    using _stat = spyOn(fsp, "stat").mockImplementation((async (...args: Parameters<typeof stat>) => {
+      asking += 1;
+      try { await Promise.resolve(); await scan; return await stat(...args); }
+      finally { asking -= 1; }
+    }) as typeof stat);
+    try {
+      expect((await scanPaneCommands("claude", project)).map((command) => command.name)).not.toContain("beta");
+      // the first scan has decided whether its list is kept
+      do await Bun.sleep(0); while (asking > 0);
+      expect((await scanPaneCommands("claude", project)).map((command) => command.name)).toContain("beta");
+    } finally {
       if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
     }
   });
