@@ -80,6 +80,7 @@ import { SideQuestions } from "./lazySurfaces.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
+import { useWindowPaused } from "./TooManyWindowsNotice.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import { isImeComposingKey } from "../lib/ime.ts";
 import { useT } from "../lib/i18n.ts";
@@ -381,7 +382,8 @@ export function Composer({
   }, [previewAttachmentId, previewIndex]);
   const agentLabel = agentDisplayLabel(agent);
   const offered = connected && answerHint === null && suggestion !== null ? suggestion : null;
-  const offlineSentence = t(connectedBefore ? "Reconnecting…" : "Connecting…");
+  const paused = useWindowPaused();
+  const offlineSentence = t(paused ? "Open in too many windows" : connectedBefore ? "Reconnecting…" : "Connecting…");
   const placeholder = !connected
     ? offlineSentence
     : viewOnly
