@@ -13,6 +13,7 @@ import { inputLedger, ovisWriter, typingOf, type Writer } from "../terminal/inpu
 import { REDRAW_POLL_MS } from "./claude-redraw.ts";
 import { createSubmitText } from "./composer.ts";
 import { attachedQueue } from "./pending.fake.ts";
+import type { PendingIdentity } from "../panes/pending-input.ts";
 import recordedPastes from "../fixtures/claude-paste-rows.json";
 
 /**
@@ -50,6 +51,9 @@ const DIALOG: Screen = { plain: dialog, ansi: dialog };
 /** Somebody reads the terminal's history: the runtime then gives its last rows' colours, not the live screen's. */
 const SCROLLED = { offset_from_bottom: 5, max_offset_from_bottom: 90, viewport_rows: 30 };
 const screenOf = (...rows: string[]): Screen => ({ plain: rows.join("\n"), ansi: rows.join("\n") });
+/** `claude --ax-screen-reader`, which draws no box, in 2.1.354. */
+const STATUS = "auto mode on (shift+tab to cycle)";
+const reader = (...prompt: string[]): Screen => screenOf("[Screen Reader Mode: on via flag]", "Claude Code v2.1.354", STATUS, ...prompt);
 /** Claude between two frames: its box is not drawn at all. */
 const NO_BOX = screenOf("● Ready", "");
 const REWIND = readFileSync(join(import.meta.dir, "../fixtures/claude-rewind-2.1.304-confirm-apple-restore-120.txt"), "utf8");
@@ -58,15 +62,36 @@ const CARD = screenOf(RULE, " Bash command", "   touch later", " Do you want to 
 const COMMAND = drawn("! make install");
 const TALL = screenOf("  more of the draft", "  its last line", RULE, FOOTER);
 const OTHER_PASTE = drawn("❯ [Pasted text #2 +2 lines]", "❯ [Pasted text #2 +2 lines]", COLOURED);
-/** What can stand in the place of Claude's input box and waits for a person. */
-const IN_PLACE: readonly (readonly [string, Screen, waitingFor?: string])[] = [
+/** What can stand in the place of Claude's input box and waits for a person: it ends a send at once, also after the paste. */
+const WAITING: readonly (readonly [string, Screen, waitingFor: string | undefined])[] = [
   ["a dialog", DIALOG, "dialog open"],
-  ["a card", CARD],
-  ["the rewind list", { plain: REWIND, ansi: REWIND }],
-  ["a masked prompt", screenOf("● Running make install", "", "[sudo] password for dev:")],
-  ["somebody's command", COMMAND],
-  ["somebody's draft taller than the pane", TALL],
+  // named even when there is nothing: Bun hands a row shorter than its test's parameters a `done` to wait for
+  ["a card", CARD, undefined],
+  ["the rewind list", { plain: REWIND, ansi: REWIND }, undefined],
+  ["a masked prompt", screenOf("● Running make install", "", "[sudo] password for dev:"), undefined],
 ];
+/** A person's own words there: they end a send before its paste, and after it for as long as they stay. */
+const WORDS: typeof WAITING = [
+  ["somebody's command", COMMAND, undefined],
+  ["somebody's draft taller than the pane", TALL, undefined],
+];
+/**
+ * A Claude at work over its background tasks (2.1.354, #7442): what it draws under its box counts on, here at every single
+ * read. `under`: rows it draws there on that read too.
+ */
+const busy = (box: string, coloured = box, { above = [["● Ready"], ["● Ready"]], under = () => [] }: { above?: readonly [string[], string[]]; under?: (read: number) => string[] } = {}): Screen => {
+  let read = 0;
+  const rows = (): string[] => {
+    const at = read++;
+    return [`  ⏵⏵ auto mode on · ${98 + at} background tasks · esc to interrupt · ← ${2 + at} agents · ↓ to manage`, "",
+      "  ● main", `  ◯ general-purpose  waiting on ${9 + at} shells · some-task · since 1:${10 + at % 50} AM`, `  ↓ ${88 + at} more`, ...under(at)];
+  };
+  return {
+    get plain() { return [...above[0], "", RULE, box, RULE, ...rows()].join("\n"); },
+    get ansi() { return [...above[1], "", RULE, coloured, RULE, ...rows().map((row) => `\u001b[38;5;244m${row}\u001b[39m`)].join("\n"); },
+  };
+};
+const PASTED_ROWS = `❯ ${FIRST_ROW}\n  says`;
 /** `screens` in turn, one for each plain read; the last stays. */
 const inTurn = (...screens: readonly Screen[]): Screen => {
   let reads = 0;
@@ -79,7 +104,7 @@ let socketBefore: string | undefined;
 /** What the pane shows now; asked anew on each read. */
 let shown: () => Screen;
 /** Runs as each call comes, before it is answered. */
-let onCall: (method: string) => void;
+let onCall: (method: string, params: Record<string, unknown>) => void;
 let writes: string[];
 /** What the runtime says Claude does, and where its viewport is. */
 let status: string;
@@ -95,7 +120,7 @@ function record(status: string, more: Record<string, string> = {}): void {
 }
 
 function answer(method: string, params: Record<string, unknown>): unknown {
-  onCall(method);
+  onCall(method, params);
   if (method === "pane.get") {
     return { pane: { pane_id: PANE, workspace_id: "w", tab_id: "w:t1", terminal_id: PANE, cwd: root, focused: false, revision: 0, agent: "claude", agent_status: status, ...(scroll && { scroll }) } };
   }
@@ -187,7 +212,7 @@ describe.each(runtimes)("on %s", (name, serve) => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const send = async (text = TEXT, { writer, authorize, runtime }: { writer?: Writer; authorize?: () => void; runtime?: () => string } = {}): Promise<string> => {
+  const send = async (text = TEXT, { writer, authorize, runtime, verified }: { writer?: Writer; authorize?: () => void; runtime?: () => string; verified?: PendingIdentity } = {}): Promise<string> => {
     const submit = createSubmitText({
       ...(runtime && { currentLifetime: runtime }),
       options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
@@ -195,7 +220,7 @@ describe.each(runtimes)("on %s", (name, serve) => {
     });
     const target = runtime && sessionBinding(await selectedPane(PANE), runtime());
     return submit(PANE, text, text.replaceAll("\n", "\r"), Date.now(), false, authorize, {
-      agentOnly: true, ...(writer && { writer }), ...(target && { expectedTarget: target }),
+      agentOnly: true, ...(verified && { verified }), ...(writer && { writer }), ...(target && { expectedTarget: target }),
     }).then(() => "sent", (error: unknown) => error instanceof HerdrError ? error.code : String(error));
   };
 
@@ -216,6 +241,20 @@ describe.each(runtimes)("on %s", (name, serve) => {
       now = typeof look === "function" ? look() : look;
     };
     return { taken: () => taken };
+  };
+  /**
+   * The same for a queued message's paste, one for each coloured read of its check. The first coloured read is an earlier
+   * one, for a draft in the box, and shows the tip.
+   */
+  const duringQueued = (looks: readonly (Screen | (() => Screen))[]): void => {
+    let coloured = 0;
+    let now: Screen = EMPTY;
+    shown = () => writes.length > 0 ? PASTED : now;
+    onCall = (method, params) => {
+      if (method !== "pane.read" || params["format"] !== "ansi" || writes.length > 0 || coloured++ === 0) return;
+      const look = looks[Math.min(coloured - 2, looks.length - 1)]!;
+      now = typeof look === "function" ? look() : look;
+    };
   };
   /** The redraw's screen for `ms` from the first look that meets it, then the settled one. */
   const lasting = (ms: number, redraw: Screen, settled: Screen): (() => Screen) => {
@@ -277,13 +316,26 @@ describe.each(runtimes)("on %s", (name, serve) => {
     });
   });
 
+  /** The queue holds the pane for a turn Claude began by itself, and what the page was told. */
+  let held: boolean;
+  let told: ServerMessage[];
+  const queue = async (): Promise<string> => {
+    held = false;
+    const frames: ServerMessage[] = told = [];
+    const pane = () => ({ pane_id: PANE, terminal_id: PANE, workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: status, cwd: root, focused: false, revision: 0 }) as HerdrPane;
+    const { owner, delivery, settled } = attachedQueue(pane, (frame) => frames.push(frame), { paneId: PANE, deadline: 20_000, queueHeld: () => held });
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: PANE, text: TEXT, payload: TEXT, delivery: "queue" });
+    await settled();
+    const result = frames.find((frame) => frame.type === "submit-result");
+    return result?.ok ? "sent" : String(result?.code);
+  };
+
   // `claude --ax-screen-reader` draws no box: these are its screens in 2.1.354, on both runtimes
   describe("with a Claude that draws for a screen reader", () => {
-    const reader = (...prompt: string[]): Screen => screenOf("[Screen Reader Mode: on via flag]", "Claude Code v2.1.354", "auto mode on (shift+tab to cycle)", ...prompt);
     const REST = reader("$");
     beforeEach(() => { shown = () => REST; });
     /** The screens after the paste, from the first look on; the last stays. */
-    const after = (...looks: Screen[]): void => {
+    const after = (...looks: (Screen | (() => Screen))[]): void => {
       during("Enter", looks);
       const enter = shown;
       shown = () => writes.length === 0 ? REST : enter();
@@ -311,6 +363,100 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual(["paste"]);
     });
 
+    it.each([
+      ["above the message, with a `$` before it", ["$  their own words", `$ ${TEXT}`]],
+      ["above it, set as the prompt sets them", ["$  their own words", `$  ${TEXT}`]],
+      ["below it", [`$  ${TEXT}`, "$ make install"]],
+    ])("leaves the paste without Enter when another terminal put words %s", async (_where, prompt) => {
+      after(reader(...prompt));
+      expect(await send()).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+    });
+
+    // an Enter leaves its prompt on the screen, and Claude prints on behind it
+    const OLD = ["$  the first oneClaude Code v2.1.354", "you: the first one", "claude: ok", "auto mode on (shift+tab to cycle)"];
+    it.each([
+      ["below an old one", OLD, [...OLD, `$  ${TEXT}`], "sent"],
+      ["below an old one that left at the top", OLD, [...OLD.slice(1), `$  ${TEXT}`], "sent"],
+      ["below one with the same message", [`$  ${TEXT}`, "claude: ok"], [`$  ${TEXT}`, "claude: ok", `$  ${TEXT}`], "sent"],
+      ["below an old one and somebody's words", OLD, [...OLD, "$  their own words", `$  ${TEXT}`], "submit_partial"],
+      ["behind somebody's words, below an old one", OLD, [...OLD, `$  their own words${TEXT}`], "submit_partial"],
+    ])("reads the message in the live prompt, %s", async (_where, above, rows, result) => {
+      shown = () => writes.length === 0 ? screenOf(...above, "$") : screenOf(...rows);
+      expect(await send()).toBe(result);
+      expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
+    });
+
+    // a screen just cleared: the runtime fills its read up with rows that had left at the top, and an old prompt can end it
+    const ONE = ["$  one", "claude: ok"];
+    const SAME = [`$  ${TEXT}`, "claude: ok", STATUS];
+    it.each([
+      ["the only one left", [...SAME, "$"], [`$  ${TEXT}`]],
+      ["the only one left, under rows from further up", [...SAME, "$"], ["claude: before", STATUS, "claude: more", `$  ${TEXT}`]],
+      ["the last of two with the same message", [...SAME, ...SAME, "$"], [...SAME, `$  ${TEXT}`]],
+      ["between two others", [...ONE, ...SAME, ...ONE, "$"], [`$  ${TEXT}`]],
+    ])("takes no old prompt with the same message for the live one: %s", async (_which, above, left) => {
+      after(screenOf(...left));
+      const enter = shown;
+      shown = () => writes.length === 0 ? screenOf(...above) : enter();
+      expect(await send()).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+      writes = [];
+      expect(await queue()).toBe("submit_changed");
+      expect(writes).toEqual(["paste"]);
+    });
+
+    it("presses Enter once the live prompt is back below it", async () => {
+      during("Enter", [lasting(200, screenOf(`$  ${TEXT}`), screenOf(...SAME, `$  ${TEXT}`))]);
+      const enter = shown;
+      shown = () => writes.length === 0 ? screenOf(...SAME, "$") : enter();
+      const since = performance.now();
+      expect(await send()).toBe("sent");
+      expect(performance.now() - since).toBeGreaterThan(200);
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    // after /clear herdr-core still shows the old one, above a new conversation
+    const WRAPPED = [`$  ${FIRST_ROW}`, "says"];
+    it.each([
+      ["and it goes", ["says", "claude: ok", STATUS], "sent"],
+      ["but not under other rows", ["claude: before", "claude: ok", STATUS], "submit_partial"],
+      ["but not with fewer rows than before", ["claude: ok", STATUS], "submit_partial"],
+    ])("takes the same message for a new one when its rows pushed the old one out at the top, %s", async (_what, kept, result) => {
+      shown = () => writes.length === 0 ? screenOf(...WRAPPED, "claude: ok", STATUS, "$") : screenOf(...kept, ...WRAPPED);
+      expect(await send()).toBe(result);
+      expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
+    });
+
+    // no rule marks where that prompt is, so what the screen alone does not say comes from Claude's own record
+    it.each([["paste", []], ["Enter", ["paste"]]] as const)("writes nothing more while Claude's record names a dialog, before the %s", async (at, written) => {
+      after(() => { record("waiting", { waitingFor: "dialog open" }); return reader(`$  ${TEXT}`); });
+      if (at === "paste") record("waiting", { waitingFor: "dialog open" });
+      expect(await send()).not.toBe("sent");
+      expect(writes).toEqual([...written]);
+    });
+
+    it("goes by the live screen in a view scrolled up", async () => {
+      scroll = SCROLLED;
+      after(REST, reader(`$  ${TEXT}`));
+      expect(await send()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it("takes a folded message only from the live prompt", async () => {
+      shown = () => writes.length === 0 ? screenOf(...OLD, "$") : screenOf(...OLD, "$  their own words", "$  [Pasted text #1 +2 lines]");
+      expect(await send(LONG)).toBe("submit_partial");
+      shown = () => writes.length === 0 ? screenOf(...OLD, "$") : screenOf(...OLD, "$  [Pasted text #1 +2 lines]");
+      writes.length = 0;
+      expect(await send(LONG)).toBe("sent");
+    });
+
+    it("takes no row that Claude printed above its prompt for the prompt", async () => {
+      shown = () => reader("claude: run this:", "$ make install", "manual mode on", writes.length === 0 ? "$" : `$  ${TEXT}`);
+      expect(await send()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
     it("leaves its paste without Enter behind words that stood there, which nothing tells from Claude's own", async () => {
       shown = () => reader(writes.length === 0 ? "$  my own" : `$  my own${TEXT}`);
       expect(await send()).toBe("submit_partial");
@@ -319,22 +465,69 @@ describe.each(runtimes)("on %s", (name, serve) => {
   });
 
   describe("a queued message", () => {
-    const queue = async (): Promise<string> => {
-      const frames: ServerMessage[] = [];
-      const pane = () => ({ pane_id: PANE, terminal_id: PANE, workspace_id: "w", tab_id: "w:t1", agent: "claude", agent_status: status, cwd: root, focused: false, revision: 0 }) as HerdrPane;
-      const { owner, delivery, settled } = attachedQueue(pane, (frame) => frames.push(frame), { paneId: PANE, deadline: 20_000 });
-      await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: PANE, text: TEXT, payload: TEXT, delivery: "queue" });
-      await settled();
-      const result = frames.find((frame) => frame.type === "submit-result");
-      return result?.ok ? "sent" : String(result?.code);
-    };
-
     it.each([["an empty box", BARE], ["no box", NO_BOX], ["half of the paste", HALF]])("gets its Enter once %s became the message, and not before", async (_what, redraw) => {
       during("Enter", [lasting(75, redraw, PASTED)]);
       const since = performance.now();
       expect(await queue()).toBe("sent");
       expect(performance.now() - since).toBeGreaterThan(75);
       expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    const movesOn = () => record("idle", { sessionId: crypto.randomUUID() });
+
+    it.each<[string, () => Screen]>([
+      ["a redraw", lasting(75, REDRAW, EMPTY)],
+      // one background task more, and the word is another too
+      ["a second background task", () => drawn(`❯ ${TIP}`, `❯ \u001b[2m${TIP}\u001b[0m`, "  ⏵⏵ auto mode on · 2 background tasks")],
+    ])("is typed once its check met %s", async (_what, look) => {
+      duringQueued([look]);
+      expect(await queue()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it("is not typed into a redraw that never ends, about a second later", async () => {
+      duringQueued([REDRAW]);
+      const since = performance.now();
+      expect(await queue()).toBe("cancelled");
+      expect(performance.now() - since).toBeGreaterThan(900);
+      expect(writes).toEqual([]);
+    });
+
+    it.each<[string, string, () => void]>([
+      ["a person types in the browser's terminal", "cancelled", () => inputLedger.record(PANE, typingOf("browser"))],
+      ["Claude moves to another conversation", "pending_target_changed", movesOn],
+      ["Claude begins a turn by itself", "cancelled", () => { held = true; }],
+    ])("is not typed once %s during the wait before it", async (_what, code, happens) => {
+      let looks = 0;
+      duringQueued([() => { if (looks++ === 0) happens(); return looks === 1 ? REDRAW : EMPTY; }]);
+      expect(await queue()).toBe(code);
+      expect(writes).toEqual([]);
+    });
+
+    it.each<["paste" | "Enter", string, () => void]>([
+      ["paste", "claude-paste-redrawing", () => duringQueued([REDRAW])],
+      ["paste", "claude-paste-refused", () => duringQueued([drawn("❯ my own", "❯ my own", COLOURED)])],
+      ["Enter", "claude-enter-redrawing", () => { during("Enter", [HALF]); }],
+      ["Enter", "claude-enter-refused", () => {
+        during("Enter", [PASTED]);
+        const looked = onCall, then = shown;
+        let card = false;
+        // comes up during the look itself: earlier, the queue's own checks see it
+        onCall = (method, params) => { looked(method, params); card ||= writes.length === 1 && params["format"] === "ansi"; };
+        shown = () => card ? CARD : then();
+      }],
+      ["Enter", "claude-enter-target", () => {
+        during("Enter", [PASTED]);
+        const looked = onCall;
+        onCall = (method, params) => { looked(method, params); if (writes.length === 1 && params["format"] === "ansi") movesOn(); };
+      }],
+    ])("names its refused %s %s in the log, and not to the page", async (at, check, set) => {
+      set();
+      using info = spyOn(console, "info").mockImplementation(() => {});
+      expect(await queue()).toBe(at === "paste" ? "cancelled" : "submit_changed");
+      const refused = info.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>).filter((line) => line["event"] === "submit.refused");
+      expect(refused.map((line) => line["check"])).toEqual([check]);
+      expect(JSON.stringify(told)).not.toContain(check);
     });
 
     it("stays without Enter when its box stays empty for a second", async () => {
@@ -360,6 +553,70 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual(["paste"]);
     });
   });
+
+  describe("while the counts under its box change at every read", () => {
+    const GREY = `❯ \u001b[2m${TIP}\u001b[0m`;
+    const before = (box: Screen, after = busy(PASTED_ROWS)): void => { shown = () => writes.length === 0 ? box : after; };
+
+    describe.each([["a queued message", () => queue()], ["a message sent at once", () => send()]])("%s", (_way, go) => {
+      it.each<[string, () => Screen]>([
+        ["an empty box", () => busy("❯ ")],
+        ["Claude's own tip, told by its colours", () => busy(`❯ ${TIP}`, GREY)],
+        ["an empty box whose footer only counts from the paste on", () => BARE],
+      ])("goes in over %s, and is sent", async (_what, box) => {
+        before(box());
+        expect(await go()).toBe("sent");
+        expect(writes).toEqual(["paste", "Enter"]);
+      });
+
+      it.runIf(name === "herdr-core")("goes in also below a row that only herdr-core's coloured read shows wrapped", async () => {
+        const long = "x".repeat(RULE.length + 10);
+        const above = [[long], [long.slice(0, RULE.length), long.slice(RULE.length)]] as const;
+        const wrapped = (box: string, coloured = box): Screen => busy(box, coloured, { above: [[...above[0]], [...above[1]]] });
+        before(wrapped(`❯ ${TIP}`, GREY), wrapped(PASTED_ROWS));
+        expect(await go()).toBe("sent");
+        expect(writes).toEqual(["paste", "Enter"]);
+      });
+
+      it.each<[string, () => Screen]>([
+        ["a person's words", () => busy("❯ my own")],
+        ["a person's words that change by a number alone", () => { let at = 0; return { get plain() { return busy(`❯ take ${at++}`).plain; }, get ansi() { return busy(`❯ take ${at++}`).ansi; } }; }],
+        ["Claude's own tip once a person took it over with Tab", () => busy(`❯ ${TIP}`)],
+        ["Claude's own tip while a person takes it over with Tab", () => { let at = 0; return { get plain() { return busy(`❯ ${TIP}`).plain; }, get ansi() { return busy("", at++ < 3 ? GREY : `❯ ${TIP}`).ansi; } }; }],
+        ["somebody's command", () => busy("! make install 2")],
+        ["somebody's folded paste", () => busy("❯ [Pasted text #2 +2 lines]")],
+        ["a masked prompt below the box, on one read alone", () => busy("❯ ", "❯ ", { under: (read) => read % 2 ? ["[sudo] password for dev:"] : [] })],
+        ["a list below the box that comes and goes", () => busy("❯ ", "❯ ", { under: (read) => read % 2 ? ["  /review  Review a pull request"] : [] })],
+        ["a list below the box whose mark moves", () => busy("❯ ", "❯ ", { under: (read) => read % 2 ? ["  > 1", "    2"] : ["    1", "  > 2"] })],
+      ])("types nothing at %s", async (_what, box) => {
+        before(box());
+        expect(await go()).not.toBe("sent");
+        expect(writes).toEqual([]);
+      });
+
+      it.each<[string, () => Screen]>([
+        ["words were added to it", () => busy(`${PASTED_ROWS}, not yet`)],
+        ["a number was added to it", () => busy(`${PASTED_ROWS} 2`)],
+        ["somebody's folded paste is there", () => busy("❯ [Pasted text #2 +2 lines]")],
+        ["its box is empty", () => busy("❯ ")],
+        ["a masked prompt came up", () => busy(PASTED_ROWS, PASTED_ROWS, { under: () => ["[sudo] password for dev:"] })],
+        ["a card came up", () => ({ get plain() { return `${CARD.plain}\n  ${performance.now()} tokens`; }, ansi: CARD.ansi })],
+      ])("leaves its paste without Enter when %s", async (_what, box) => {
+        before(busy("❯ "), box());
+        expect(await go()).not.toBe("sent");
+        expect(writes).toEqual(["paste"]);
+      });
+
+      it.each([["paste", 0], ["Enter", 1]] as const)("writes nothing more once Claude moved to another conversation before the %s", async (_at, written) => {
+        before(busy("❯ "));
+        let reads = 0;
+        onCall = (method) => { if (method === "pane.read" && writes.length === written && ++reads === 5) record("idle", { sessionId: crypto.randomUUID() }); };
+        expect(await go()).not.toBe("sent");
+        expect(writes).toEqual(written === 0 ? [] : ["paste"]);
+      });
+    });
+  });
+
   // Claude scrolls a box taller than about half the pane: its last rows stay on screen, without the `❯`
   it.each([["", false, "sent"], [", also once its colours can be checked again", true, "sent"], [" only when it is that message", false, "submit_partial"]] as const)("presses Enter on a message Claude shows the end of%s", async (_what, redraw, result) => {
     const { width, sent, rows } = recordedPastes.find((paste) => paste.scrolled)!;
@@ -367,6 +624,16 @@ describe.each(runtimes)("on %s", (name, serve) => {
     const box = (last = "") => screenOf("● Ready", rule, ...rows.slice(0, -1), rows.at(-1)! + last, rule, FOOTER);
     during("Enter", [redraw ? { plain: box().plain, ansi: `● a row that wraps\n${box(" ").ansi}` } : box(result === "sent" ? "" : "x"), box(result === "sent" ? "" : "x")]);
     expect(await send(sent)).toBe(result);
+    expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
+  });
+
+  it.each([
+    ["a zero-width space, which Claude does not draw", "first\u200bmessage", "firstmessage", "sent"],
+    ["a joined emoji, drawn as one", "a \u{1f468}\u200d\u{1f467} family", "a \u{1f468}\u200d\u{1f467} family", "sent"],
+    ["a joined emoji, while the box shows its parts", "a \u{1f468}\u200d\u{1f467} family", "a \u{1f468}\u{1f467} family", "submit_partial"],
+  ])("handles a message with %s", async (_what, text, box, result) => {
+    during("Enter", [{ plain: drawn(`❯ ${box}`).plain, ansi: drawn("", `❯ ${box}`, COLOURED).ansi }]);
+    expect(await send(text)).toBe(result);
     expect(writes).toEqual(result === "sent" ? ["paste", "Enter"] : ["paste"]);
   });
 
@@ -472,6 +739,71 @@ describe.each(runtimes)("on %s", (name, serve) => {
     expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
   });
 
+  /**
+   * Claude writes its record several times a turn: when the person sends, at the turn's edges, and the name it gives a
+   * conversation about half a second after the first reply. `happens` as the nth look after it read the record reads the screen.
+   */
+  const whileLooking = (at: "paste" | "Enter", nth: number, happens: () => void) => {
+    const settled = at === "paste" ? EMPTY : PASTED;
+    let taken = 0;
+    return during(at, [() => {
+      let due = taken++ === nth;
+      return { get plain() { if (due) { due = false; happens(); } return settled.plain; }, ansi: settled.ansi };
+    }]);
+  };
+  const named = () => record("idle", { name: `named-${crypto.randomUUID()}`, nameSource: "auto" });
+
+  describe.each(["paste", "Enter"] as const)("while Claude's record changes under the check before the %s", (at) => {
+    it.each([["sent at once", () => send()], ["queued", () => queue()]])("sends a message %s when Claude only names the conversation, in whichever look", async (_how, submit) => {
+      let looks = 0;
+      for (let met = true; met; looks++) {
+        met = false;
+        writes.length = 0;
+        whileLooking(at, looks, () => { met = true; named(); });
+        expect([looks, await submit(), ...writes]).toEqual([looks, "sent", "paste", "Enter"]);
+      }
+      expect(looks).toBeGreaterThan(2);
+    });
+
+    it("gives up after a second in which the record never rests", async () => {
+      const settled = at === "paste" ? EMPTY : PASTED;
+      const looks = during(at, [() => { let due = true; return { get plain() { if (due) { due = false; named(); } return settled.plain; }, ansi: settled.ansi }; }]);
+      const since = performance.now();
+      expect(await send()).toBe(at === "paste" ? "pending_target_changed" : "submit_partial");
+      expect(performance.now() - since).toBeGreaterThan(900);
+      expect(performance.now() - since).toBeLessThan(5_000);
+      expect(looks.taken()).toBeGreaterThan(2);
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
+
+    it.each([
+      ["names another conversation", () => record("idle", { sessionId: crypto.randomUUID() })],
+      ["is gone", () => rmSync(join(root, "claude", "sessions", `${claude.pid}.json`))],
+      ["cannot be read", () => writeFileSync(join(root, "claude", "sessions", `${claude.pid}.json`), "{")],
+      ["belongs to another process", () => record("idle", { procStart: "1" })],
+    ])("writes nothing more once it %s", async (_what, happens) => {
+      const looks = whileLooking(at, 0, happens);
+      expect(await send()).toBe(at === "paste" ? "pending_target_changed" : "submit_partial");
+      expect(looks.taken()).toBeLessThan(4);
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
+
+    it("writes nothing more once a dialog opens with it", async () => {
+      let open = false;
+      whileLooking(at, 0, () => { open = true; record("waiting", { waitingFor: "dialog open" }); });
+      const settled = shown;
+      shown = () => open ? DIALOG : settled();
+      expect(await send()).not.toBe("sent");
+      expect(writes).toEqual(at === "paste" ? [] : ["paste"]);
+    });
+  });
+
+  it("says Claude is still starting when the pane had none as the message was checked", async () => {
+    forgetAbsentClaudePanes([]);
+    expect(await send(TEXT, { verified: { agent: null, terminalId: PANE, session: null } })).toBe("agent_not_ready");
+    expect(writes).toEqual([]);
+  });
+
   it("asks the writer's own target check again after the redraw, not only the screen", async () => {
     const asked: number[] = [];
     const targetGuard = { confirm: async () => { if (writes.length === 0) asked.push(looks.taken()); return true; } };
@@ -513,22 +845,42 @@ describe.each(runtimes)("on %s", (name, serve) => {
       expect(writes).toEqual([]);
     });
 
-    it.each([["a card", CARD], ["somebody's command", COMMAND], ["somebody's draft taller than the pane", TALL]])("leaves the paste without Enter at %s, and does not wait for it to go", async (_what, opened) => {
-      expect(await sendUnder("Enter", unmatched(opened))).toBe("submit_partial");
+    it("leaves the paste without Enter at a card, and does not wait for it to go", async () => {
+      expect(await sendUnder("Enter", unmatched(CARD))).toBe("submit_partial");
       expect(writes).toEqual(["paste"]);
+    });
+
+    it.each(WORDS)("presses Enter once %s is gone and the box shows the message", async (_what, opened) => {
+      expect(await sendUnder("Enter", unmatched(opened))).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
     });
   });
 
+  it.each(WORDS)("leaves the paste without Enter after a second when %s stays in its place", async (_what, opened) => {
+    during("Enter", [opened]);
+    const since = performance.now();
+    expect(await send()).toBe("submit_partial");
+    expect(performance.now() - since).toBeGreaterThan(900);
+    expect(writes).toEqual(["paste"]);
+  });
+
+  it("never presses Enter on a folded paste after somebody's command stood there, though its line count is the same", async () => {
+    during("Enter", [COMMAND, FOLDED]);
+    expect(await send(LONG)).toBe("submit_partial");
+    expect(writes).toEqual(["paste"]);
+  });
+
   // one look reads the screen three times or more: what a single read shows is seen
-  describe.each(IN_PLACE)("with %s in one read of a look", (_what, opened, waitingFor) => {
+  describe.each([...WAITING, ...WORDS])("with %s in one read of a look", (what, opened, waitingFor) => {
     it.each([["first", [opened, EMPTY]], ["last", [EMPTY, EMPTY, opened]]] as const)("pastes nothing when it is the %s read", async (_read, screens) => {
       expect(await sendUnder("paste", inTurn(...screens), waitingFor)).not.toBe("sent");
       expect(writes).toEqual([]);
     });
 
-    it.each([["first", [opened, PASTED]], ["last", [PASTED, PASTED, opened]]] as const)("leaves the paste without Enter when it is the %s read", async (_read, screens) => {
-      expect(await sendUnder("Enter", inTurn(...screens), waitingFor)).toBe("submit_partial");
-      expect(writes).toEqual(["paste"]);
+    it.each([["first", [opened, PASTED]], ["last", [PASTED, PASTED, opened]]] as const)("presses no Enter on a look whose %s read shows it", async (_read, screens) => {
+      const passes = WORDS.some(([words]) => words === what);
+      expect(await sendUnder("Enter", inTurn(...screens), waitingFor)).toBe(passes ? "sent" : "submit_partial");
+      expect(writes).toEqual(passes ? ["paste", "Enter"] : ["paste"]);
     });
   });
 
@@ -536,16 +888,46 @@ describe.each(runtimes)("on %s", (name, serve) => {
   describe.skipIf(name !== "herdr-core")("with no status", () => {
     beforeEach(() => { status = "unknown"; });
 
-    describe.each(IN_PLACE)("and %s in the place of the box", (_what, opened, waitingFor) => {
+    describe.each([...WAITING, ...WORDS])("and %s in the place of the box", (_what, opened, waitingFor) => {
       it("pastes nothing, and does not wait for it to close", async () => {
         expect(await sendUnder("paste", opened, waitingFor)).toBe("agent_not_ready");
         expect(writes).toEqual([]);
       });
 
-      it("leaves the paste without Enter, and does not wait for it to close", async () => {
-        expect(await sendUnder("Enter", opened, waitingFor)).toBe("submit_partial");
-        expect(writes).toEqual(["paste"]);
-      });
+    });
+
+    it.each(WAITING)("leaves the paste without Enter at %s, and does not wait for it to close", async (_what, opened, waitingFor) => {
+      expect(await sendUnder("Enter", opened, waitingFor)).toBe("submit_partial");
+      expect(writes).toEqual(["paste"]);
+    });
+
+    it.each(WORDS)("presses Enter once %s is gone and the box shows the message", async (_what, opened) => {
+      expect(await sendUnder("Enter", opened)).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    it("goes by the prompt of a Claude that draws for a screen reader, as it does by a box", async () => {
+      during("Enter", [reader(`$  ${TEXT}`)]);
+      const enter = shown;
+      shown = () => writes.length === 0 ? reader("$") : enter();
+      expect(await send()).toBe("sent");
+      expect(writes).toEqual(["paste", "Enter"]);
+    });
+
+    // the queue goes by the runtime's status, whatever the screen shows
+    it.each([["a box", EMPTY], ["the prompt of a Claude that draws for a screen reader", reader("$")]])("types no queued message into %s", async (_what, rest) => {
+      shown = () => rest;
+      expect(await queue()).toBe("agent_not_ready");
+      expect(writes).toEqual([]);
+    });
+
+    it.each([
+      ["somebody's words are behind that prompt", ["$  my own"]],
+      ["only an old one is on the screen", ["$  the first one", "claude: still writing"]],
+    ])("types nothing while %s", async (_what, rows) => {
+      shown = () => reader(...rows);
+      expect(await send()).toBe("agent_not_ready");
+      expect(writes).toEqual([]);
     });
 
     it("names Claude's input, not its start, when a person's words are behind its prompt", async () => {

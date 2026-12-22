@@ -99,7 +99,7 @@ export async function provenTunnel(ssh: SshConnection, descriptor: BridgeDescrip
     // a channel that did not open in time says so as the deadline it met (its cause)
     throw new Error(bridgeUnreachable(descriptor, (error as Error).cause ?? error), { cause: error });
   }
-  const adapter = bridgeAdapter(port, channel.bridge_key, descriptor.token, BRIDGE_ANSWER_MS);
+  const adapter = bridgeAdapter(port, channel.bridge_key, descriptor.token, BRIDGE_ANSWER_MS, { spares: true });
   ssh.whenClosed(() => adapter.stop());
   return { url: `http://127.0.0.1:${adapter.port}`, token: adapter.secret, transport: "channel" };
 }
@@ -281,7 +281,9 @@ export async function leftoverNow(ssh: SshConnection, bridge: LeftoverBridge): P
   // an entry with no birth left by the bridge that is gone, its pid now another process's
   if (!back.birth && back.pid === bridge.pid) return "gone";
   const is = toldOf(back.pid, back.birth, line(`is ${back.pid}`));
-  return is.state === "runs" ? back : is.state === "gone" ? "gone" : "runs";
+  if (is.state !== "runs") return is.state === "gone" ? "gone" : "runs";
+  back.birth ??= is.birth;
+  return back;
 }
 
 /**
