@@ -16,6 +16,7 @@ import { flushSync } from "react-dom";
 import "./Composer.css";
 
 import type { AgentStatus, ClientRole, ConversationMetadata, PlanSummary, SlashCommand } from "../../../../packages/protocol/protocol.ts";
+import { useBlockedNote } from "./useBlockedNote.ts";
 import { AttachmentTiles, type ComposerNote } from "./ComposerAttachments.tsx";
 import {
   COMPOSER_MEASURE_CLS,
@@ -360,6 +361,7 @@ export function Composer({
     cardNote.current = null;
     setNote((current) => current === kept.note ? null : current);
   }, [card?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a card is its id
+  const keepBlockedNote = useBlockedNote(agentStatus, card !== null, setNote);
   const quickOpen = settings.showQuickReplies;
   const quickReplies = quickReplyButtons(settings);
   textRef.current = text;
@@ -766,6 +768,7 @@ export function Composer({
         withheldDraft.current = { key: draftKey, replacements };
       }
       if (typeof result !== "boolean") setNote(result);
+      keepBlockedNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
       // a sent image's label typed again is text

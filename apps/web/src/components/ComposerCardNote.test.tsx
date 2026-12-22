@@ -3,6 +3,7 @@ import { act } from "react";
 import type { Page } from "../lib/page.fixture.ts";
 import { openComposerPage } from "./Composer.fixture.ts";
 import { Composer, type ComposerProps } from "./Composer.tsx";
+import { submitNote } from "../lib/compose.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
 
 const pane = "card-note-pane", draftKey = `ovis:composer-draft:${pane}`;
@@ -109,4 +110,46 @@ it("keeps a note that was there before the card opened when the card goes", asyn
   await page.render(<Composer {...props("card-1", "The agent is busy.")} />);
   await page.render(<Composer {...props(null, "The agent is busy.")} />);
   expect(shownNote()).toBe("The agent is busy.");
+});
+
+const BLOCKED = submitNote("agent_blocked", "");
+const status = (agentStatus: ComposerProps["agentStatus"], result: string = BLOCKED): ComposerProps => ({ ...props(null, result), agentStatus });
+
+it("drops the refusal of a message to a waiting agent once it waits no more, and keeps the message", async () => {
+  for (const after of ["working", "done", "idle"] as const) {
+    await page.render(<Composer {...status("blocked")} />);
+    await send("also run the tests");
+    expect(shownNote()).toBe(BLOCKED);
+    // answered in the terminal, or on another device
+    await page.render(<Composer {...status(after)} />);
+    expect(shownNote()).toBeNull();
+    expect(page.one<HTMLTextAreaElement>("textarea.composer-text").value).toBe("also run the tests");
+  }
+});
+
+it("drops it when the wait was over before the page heard of it: the agent works", async () => {
+  await page.render(<Composer {...status("done")} />);
+  await send("also run the tests");
+  expect(shownNote()).toBe(BLOCKED);
+  await page.render(<Composer {...status("working")} />);
+  expect(shownNote()).toBeNull();
+});
+
+it("keeps it while the agent waits, and while the status is not known", async () => {
+  await page.render(<Composer {...status("blocked")} />);
+  await send("also run the tests");
+  await page.render(<Composer {...status(undefined)} />);
+  expect(shownNote()).toBe(BLOCKED);
+  await page.render(<Composer {...status("blocked")} />);
+  expect(shownNote()).toBe(BLOCKED);
+  await page.render(<Composer {...status("done")} />);
+  expect(shownNote()).toBeNull();
+});
+
+it("keeps any other refusal when the agent waits no more", async () => {
+  const other = submitNote("submit_timeout", "");
+  await page.render(<Composer {...status("blocked", other)} />);
+  await send("also run the tests");
+  await page.render(<Composer {...status("done", other)} />);
+  expect(shownNote()).toBe(other);
 });
