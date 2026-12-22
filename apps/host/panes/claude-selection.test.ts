@@ -175,6 +175,16 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(queue.refusal()).toBe("pending_target_changed");
     });
 
+    it("has no conversation proven by a record written again after it was opened, and before it is read", async () => {
+      later();
+      const read = claudeSessions.claudeForegroundSession;
+      spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce((front, home, capture) =>
+        read(front, home, (unchanged, writtenAt) => { capture?.(unchanged, writtenAt); select(next); }));
+      expect(await claudeGenerationAt(pane, Date.now())).toBeUndefined();
+      // the read did name the new one, with the time of the old
+      expect(claudeGeneration(pane, next)).toBeString();
+    });
+
     it.each([
       ["has only just made its record", () => select(original)],
       ["has not made its record yet", () => rmSync(record())],
