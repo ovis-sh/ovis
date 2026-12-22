@@ -5,6 +5,7 @@ import type { SlashCommand } from "../../../../packages/protocol/protocol.ts";
 import { briefDescription, COMMAND_GROUPS, commandGroup } from "../lib/compose.ts";
 import type { ActiveTrigger } from "../lib/mentions.ts";
 import { useT } from "../lib/i18n.ts";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import {
   COMPOSER_MENU_CLOSE_CLS,
   COMPOSER_MENU_CLS,
@@ -58,6 +59,7 @@ export function ComposerMenus({
   orderedCommands, groupedBySource, skillTriggers, onPick, onClose,
 }: ComposerMenusProps) {
   const t = useT();
+  const phone = useMediaQuery("(max-width: 480px)");
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => markUnderClose(menuRef.current));
   const menuClose = (
@@ -94,6 +96,9 @@ export function ComposerMenus({
             const row = (command: SlashCommand, index: number, prefix: string, withSource: boolean) => {
               const description = briefDescription(command.description);
               const owner = command.origin === undefined ? null : ownerLabel(command.origin);
+              const source = withSource && owner === null ? t(SOURCE_LABEL[command.source]) : null;
+              // a screen reader hears what the eye reads, in its order: a phone draws the source beside the name, over the description
+              const heard = phone ? [owner ?? source, description] : [description, owner ?? source];
               const Owner = command.origin === undefined ? null : ORIGIN_ICON[command.origin];
               return (
                 <button
@@ -102,6 +107,7 @@ export function ComposerMenus({
                   type="button"
                   className={COMPOSER_MENU_ITEM_CLS}
                   role="option"
+                  aria-label={[`${prefix}${command.name}`, ...heard].filter(Boolean).join(", ")}
                   aria-selected={index === selectedIndex}
                   data-origin={command.origin}
                   title={command.description.trim() !== "" ? command.description : undefined}
@@ -110,9 +116,8 @@ export function ComposerMenus({
                 >
                   {Owner !== null && <Owner aria-hidden="true" />}
                   <span className={description === "" ? COMPOSER_MENU_MAIN_CLS : `${COMPOSER_MENU_MAIN_CLS} ${COMPOSER_MENU_NAMED_CLS}`}>{prefix}{command.name}</span>
-                  {owner !== null && <span className="visually-hidden">{owner}</span>}
                   {description !== "" && <span className={`${COMPOSER_MENU_HINT_CLS}${command.origin !== undefined ? " [@media(max-width:480px)]:ps-[calc(var(--icon-size-md)+var(--space-2))]" : ""}`}>{description}</span>}
-                  {withSource && owner === null && <span className={command.source === "builtin" ? "visually-hidden" : COMPOSER_MENU_SOURCE_CLS}>{t(SOURCE_LABEL[command.source])}</span>}
+                  {source !== null && command.source !== "builtin" && <span className={COMPOSER_MENU_SOURCE_CLS}>{source}</span>}
                 </button>
               );
             };

@@ -9,6 +9,7 @@ export const commands: SlashCommand[] = [
   { name: LONG, description: "Draft them from the merged changes", source: "user" },
   { name: LONG, description: "Read them out before they are published", source: "project" },
   { name: LONG, description: "Check every note against its change", source: "skill", origin: "plugin" },
+  { name: "tidy", description: "Put the folder in order.", source: "builtin" },
   ...Array.from({ length: 12 }, (_, index): SlashCommand => ({ name: `page-${index + 1}`, description: "Open this page", source: "project" })),
 ];
 export const turnText = "The notes are ready.";
@@ -98,6 +99,25 @@ export const expect = async (run: CaseRun): Promise<void> => {
       assert.ok(!before.equals(after), "choosing a row changes how it is drawn");
       assert.ok(mark.style === "solid" && mark.width >= 2, `the chosen row has an outline: ${JSON.stringify(mark)}`);
     } finally { await page.emulateMedia({ forcedColors: "none" }); }
+  });
+
+  await run.scenario(`a row is heard in the order it is read at ${width}px`, null, async () => {
+    const heard = async (text: string): Promise<string[]> => {
+      await list(text);
+      const session = await page.context().newCDPSession(page);
+      try {
+        const { nodes } = await session.send("Accessibility.getFullAXTree");
+        return nodes.filter((node) => node.role?.value === "option").map((node) => String(node.name?.value));
+      } finally { await session.detach(); }
+    };
+    // a phone draws the source on the name's line, over the description
+    const order = (name: string, says: string, source: string): string => (width <= 480 ? [name, source, says] : [name, says, source]).join(", ");
+    assert.deepEqual(new Set(await heard("/release-w")), new Set([
+      order(`/${LONG}`, "Draft them from the merged changes", "User"),
+      order(`/${LONG}`, "Read them out before they are published", "Project"),
+      order(`/${LONG}`, "Check every note against its change", "Plugin skill"),
+    ]));
+    assert.deepEqual(await heard("/tidy"), [order("/tidy", "Put the folder in order", "Built in")]);
   });
 
   await page.evaluate(() => { document.documentElement.dir = "rtl"; });

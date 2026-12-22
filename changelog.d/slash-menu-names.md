@@ -8,3 +8,4 @@
 - In the command list, a long name is cut short instead of pushing its description or source out of
   the row, the close button no longer covers a source while the list scrolls, and high contrast mode
   shows which row is chosen.
+- A screen reader now pauses between a command's name, description and source.
