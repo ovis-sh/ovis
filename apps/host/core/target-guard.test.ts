@@ -47,6 +47,9 @@ afterEach(() => {
   mock.restore();
 });
 
+/** What a run of a test on Windows asks for the processes below a pane's shell: none. */
+const nothingBelow = (program: string) => spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: 41000, parent: 1, path: null, commandLine: program }]);
+
 const FACTS = {
   attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true,
   claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80,
@@ -128,6 +131,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(submitted).toEqual([]);
 
     fg = { pid: 41000, name: "bash", argv: ["bash"] };
+    nothingBelow("bash");
     await submit(2, "echo no");
     expect(result(2)).toMatchObject({ ok: false, code: "agent_not_ready" });
     expect(submitted).toEqual([]);
@@ -803,6 +807,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       submitText: async (_pane: string, text: string) => { submitted.push(text); }, omo: { sessionOf: () => (exitedToShell ? null : { sessionId: "session-A", cwd: "/w" }) },
     });
 
+    nothingBelow("bash");
     const gate = Promise.withResolvers<void>();
     const blocker = serialize("p", () => gate.promise);
     // Ordinary immediate Chat message (agent_only omitted) arrives while OmO session-A is displayed.
@@ -895,6 +900,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     spyOn(herdr, "paneProcessInfo").mockResolvedValue({
       pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41000, name: "powershell.exe", argv: HC_SHELL }],
     } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    nothingBelow("powershell.exe");
     const submitted: string[] = [];
     const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: null, agent_status: "idle", focused: false, revision: 0 }] }),
@@ -1139,7 +1145,8 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
   });
 
   /** A pane herdr names `agent` in, whose writes go to `writes` once the send's own check let them. */
-  const checkedPane = (agent: string, front: () => { pid: number; name: string; argv?: string[] }) => {
+  type Front = { pid: number; name: string; argv?: string[] };
+  const checkedPane = (agent: string, front: () => Front | Front[]) => {
     const pane = { pane_id: "p", terminal_id: "t1", workspace_id: "w", tab_id: "t", agent, agent_status: "idle", focused: false, revision: 0 };
     const writes: string[] = [];
     const checked = async (guard?: () => boolean, confirm?: () => Promise<boolean>): Promise<void> => {
@@ -1150,7 +1157,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     spyOn(herdr, "agentGet").mockResolvedValue(pane as never);
     spyOn(herdr, "paneGet").mockResolvedValue(pane as never);
     spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never);
-    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [front()] }) as never);
+    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [front()].flat() }) as never);
     spyOn(herdr, "agentPrompt").mockImplementation(async (_id, text, _sock, guard, _hand, confirm) => { await checked(guard, confirm); writes.push(`prompt:${text}`); });
     spyOn(herdr, "paneSendText").mockImplementation(async (_id, text, _sock, guard, confirm) => { await checked(guard, confirm); writes.push(`text:${text}`); });
     spyOn(herdr, "paneSendKeys").mockImplementation(async (_id, keys, _sock, guard, confirm) => { await checked(guard, confirm); writes.push(`keys:${keys.join(",")}`); });
@@ -1167,6 +1174,18 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     await steer((result(3) as unknown as { pending: { id: string } }).pending.id);
     expect(steerResult()).toMatchObject({ ok: true });
     expect(writes).toEqual(["prompt:hello", "text:\u001b[200~later\u001b[201~", "keys:Enter"]);
+  });
+
+  // the shell a template's `command:` line starts lists the program it runs below it (herdr-core); a shell at its prompt lists
+  // a helper of its own beside it after `exec > >(tee log)`, and still runs what is typed there
+  it.skipIf(process.platform === "win32").each([
+    ["a wrapper that a template's shell runs", ["/bin/sh", "-c", "gemini-wrapper"], ["node", "/opt/gemini-wrapper.js"], true],
+    ["a shell at its prompt with a helper beside it", ["bash", "-i"], ["tee", "-a", "log"], false],
+  ] as const)("sends to %s, or not, by the shell and not by what else is listed", async (_what, shell, other, sends) => {
+    const { submit, result, writes } = checkedPane("gemini", () => [{ pid: 41000, name: shell[0], argv: [...shell] }, { pid: 41002, name: other[0], argv: [...other] }]);
+    await submit(1, "rm -r build");
+    expect(result(1)).toMatchObject(sends ? { ok: true } : { ok: false, code: "agent_not_ready" });
+    expect(writes).toEqual(sends ? ["prompt:rm -r build"] : []);
   });
 
   it("takes no agent of the catalog for a shell by its command, and cmd for one on Windows alone", async () => {

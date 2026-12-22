@@ -202,7 +202,8 @@ export async function windowsShellIdle(
  * pane's processes say so, not the page and not herdr, which can go on naming an agent that has exited (one its hooks
  * reported) and names none a moment before the page hears of it. `recognized`: the agent's own program is in front. Any
  * other program, such as a wrapper of the agent's, and processes that could not be read are no known shell. Nor is `cmd`
- * anywhere but on Windows: it is Command Code's own command there.
+ * anywhere but on Windows: it is Command Code's own command there. What else is listed beside a shell at its prompt is a
+ * helper of its own (`exec > >(tee log)`), and the shell still takes the line; a program it started has a job of its own.
  */
 export async function onlyShellInFront({ processPid }: Pick<PendingIdentity, "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
   const entry = processes?.foreground_processes?.find((candidate) => candidate.pid === processPid);

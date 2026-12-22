@@ -4,6 +4,7 @@ import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import * as herdr from "../herdr/client.ts";
 import * as pi from "../agents/pi/pi.ts";
 import * as processStart from "../platform/process-start.ts";
+import * as windowsProcesses from "../platform/windows-processes.ts";
 import { createSubmitText } from "./composer.ts";
 import { connectionData } from "./connections.ts";
 import { createPendingDelivery, FIRST_MESSAGE_OWNER } from "./pending.ts";
@@ -474,6 +475,8 @@ it("accepts no message for the shell an omp left while a first message still wai
   // the wait's next look is held back: the message comes before Ovis has noticed that omp ended
   const look = Promise.withResolvers<void>();
   spyOn(herdr, "paneGet").mockImplementation(async () => { await look.promise; return { ...d.pane } as never; });
+  // what a run of this test on Windows asks for the processes below the shell
+  spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([{ pid: SHELL, parent: 1, path: null, commandLine: "bash" }]);
   d.pane["agent"] = null;
   await d.delivery.pendingFrames.submit(d.owner as never, { type: "submit", id: 5, pane_id: "p", text: "rm -r build", payload: "rm -r build", delivery: "immediate" } as never);
   expect(d.result("submit-result", 5)).toMatchObject({ ok: false, code: "agent_not_ready" });
