@@ -7,7 +7,7 @@ import { alertPaneTitle } from "../components/SidebarParts.tsx";
 import type { Settings } from "./settings-model.ts";
 import type { SelectionMark } from "./selectionMark.ts";
 import { alertIsOver, alertPcAllowed, closeAlerts, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
-import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
+import { shownPaneMutes as currentPaneMutes, subscribeShownPaneMutes as subscribePaneMutes } from "./otherPcMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { pageInFront } from "./presence.ts";
 import { machineOnline } from "./relay/pcSession.ts";

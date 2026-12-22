@@ -63,6 +63,7 @@ import { onChatSubmitted } from "../panes/command-sends.ts";
 import { forgetPromptAsking, type OmpLookups, promptWaitEnded } from "../panes/prompt-askings.ts";
 import { currentPrompt, onPromptAnswering, waitingCard } from "../panes/prompt-read.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { keepPaneMutes } from "../services/notify/pane-mutes-file.ts";
 import { createPushService, defaultStateDir } from "../services/notify/push.ts";
 import type { AlertTiming } from "../services/notify/push-payload.ts";
 import { SessionPlans } from "../panes/session-plan.ts";
@@ -152,6 +153,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
   const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver });
+  const mutes = lifetime.register(keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences), kept => kept.resetLocal());
   const push = lifetime.register(createPushService({
     stateDir: options.stateDir ?? defaultStateDir(),
     webhook: alertWebhook,
@@ -168,6 +170,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // another PC says it with its rows, as it says it to the pages
     finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? finishAlert(paneId)
       : machines?.list().find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.finish_alert,
+    mutes,
     localLifetime: () => lifetime.capture(),
     cardOf: (paneId) => cards.cardOf(paneId),
     lookupPane: async (paneId) => {
@@ -602,6 +605,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     views.frame(id, status, finishes.status(id, status), about);
   const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, namingCollies(collies, clientSnapshot, () => lifetime.epoch), { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
+  machines?.subscribe((event) => { mutes.heard(event); }, { internal: true });
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 
   const desktopActivity = options.desktopActivity === true ? trackDesktopActivity({
@@ -1185,6 +1189,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     desktopActivity?.stop();
     untrackOpenCode();
     stopMutes();
+    mutes.stop();
     stopSubmitted();
     stopAnswered();
     stopServed();

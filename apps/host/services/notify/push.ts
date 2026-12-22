@@ -955,6 +955,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       gone(panes, newer, machineId);
     },
 
+    roster(panes, askedAt) { options.mutes?.roster("local", panes, askedAt); },
     resetLocal() {
       for (const entry of unsent) if (entry.machineId === "local") { entry.silenced = true; entry.cancel(); }
       for (const store of [lastStatus, glimpsed, lastReported, titles, windows, workspaces, terminals, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked]) {

@@ -11,6 +11,7 @@ import { SettingsProvider, useSettings } from "./settings.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { sanitizeSettings } from "./settings-sanitize.ts";
 import { currentSidebarPins, setSidebarPins } from "./sidebarPins.ts";
+import { carryMovedPane } from "./paneMove.ts";
 import { currentPaneMutes, setPaneMutes } from "./paneMutes.ts";
 import { usePreferencesSync } from "./preferencesSync.ts";
 import type { UserError } from "./userError.ts";
@@ -855,6 +856,26 @@ describe("preferences sync real send path", () => {
     expect([currentSidebarPins(), currentPaneMutes()]).toEqual([["local:w1:p1", "local:w1:p2"], ["w1:p1"]]);
     await send();
     expect(store.get()).toMatchObject({ pins: ["local:w1:p1", "local:w1:p2"], muted_panes: ["w1:p1"], settings: { showThinking: true } });
+  });
+
+  it("leaves the mutes to the server when a pane moves: the number can be another terminal's by then", async () => {
+    store.set({ settings: {}, muted_panes: ["w1:p1"] });
+    await open();
+    // the new terminal under the old number is the muted one: word of the move came after the roster
+    await act(async () => { carryMovedPane("local", "w1:p1", "w2:p1"); });
+    await windows(3);
+    expect([store.get().muted_panes, currentPaneMutes(), sent]).toEqual([["w1:p1"], ["w1:p1"], []]);
+  });
+
+  it("does not mute a moved pane again that another tab unmuted meanwhile", async () => {
+    store.set({ settings: {}, muted_panes: ["w1:p1"] });
+    await open();
+    await act(async () => {
+      carryMovedPane("local", "w1:p1", "w2:p1");
+      store.set({ settings: {}, muted_panes: [] });
+    });
+    await windows(3);
+    expect([store.get().muted_panes, currentPaneMutes(), sent]).toEqual([[], [], []]);
   });
 
   it("says in plain words that the server cannot save, and clears it once the retried change lands", async () => {
