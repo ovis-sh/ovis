@@ -39,7 +39,7 @@ export function setCommandsWait(ms = COMMANDS_WAIT_MS): void {
 
 const keptLists = new Map<string, { commands: SlashCommand[]; until: number }>();
 
-/** The agent said its skills changed: no list read before now is given to a request made from now on. */
+/** The agent said its skills changed, or Ovis changed them: no list read before now is given to a request made from now on. */
 export function clearCommandsCache(): void {
   keptLists.clear();
   scans.clear();
