@@ -47,3 +47,10 @@ test("UTF-8 output counts as many units as the same text, also when a write ends
   expect(textUnits(text)).toBe(text.length);
   for (let cut = 0; cut <= bytes.length; cut++) expect(textUnits(bytes.subarray(0, cut)) + textUnits(bytes.subarray(cut))).toBe(text.length);
 });
+
+test("a flood of bytes that are no UTF-8 is still a flood", () => {
+  const stray = new Uint8Array(FLOOD_CHARS + 100).fill(0x80);
+  expect(textUnits(stray)).toBeGreaterThan(FLOOD_CHARS);
+  const mixed = Uint8Array.from({ length: 3 * FLOOD_CHARS }, (_, i) => [0x41, 0x80, 0xbf][i % 3]!);
+  expect(textUnits(mixed)).toBeGreaterThan(2 * FLOOD_CHARS);
+});
