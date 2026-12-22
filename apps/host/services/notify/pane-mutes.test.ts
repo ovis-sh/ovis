@@ -116,6 +116,19 @@ describe("the mute of a pane (M7)", () => {
     expect(muted()).toEqual(["w1:p1"]);
   });
 
+  it("is the new terminal's when herdr was replaced and its first roster has not come yet", () => {
+    let herdr = "a";
+    const preferences = new PreferenceStore(folder());
+    const { status } = hub(undefined, undefined, undefined, () => herdr, undefined, { stateDir: folder() }, preferences);
+    handlers.onBaseline([pane("w1:p1", "t1")]);
+    herdr = "b";
+    handlers.herdrLive?.identity();
+    preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+    handlers.onBaseline([pane("w1:p1", "t2")], new Set(), Date.now() + 1_000);
+    expect(preferences.get().muted_panes).toEqual(["w1:p1"]);
+    status.collector.stop();
+  });
+
   it("keeps two mutes apart when a late roster has one pane under the number the other has now", () => {
     const { mute, muted } = ovis(folder());
     handlers.onBaseline([pane("w1:p1", "t1")]);

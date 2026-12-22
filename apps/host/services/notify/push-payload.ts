@@ -241,6 +241,8 @@ export interface PushService {
    */
   newConversation(pane: HerdrPane, machineId?: string): void;
   resetLocal(): void;
+  /** Every pane of this PC as just read, asked for at `askedAt`: said before any reading of it, so that each alert finds its mute. */
+  roster(panes: readonly HerdrPane[], askedAt: number): void;
   /** herdr gave a pane a new ID: carry its alert unless the move says it resumed work after a question */
   moved(from: string, to: string, status: AgentStatus, machineId?: string): void;
   /** A local roster shows the same terminal waiting under a new pane ID, not a lifecycle move for other alerts. */
@@ -277,6 +279,8 @@ export interface PushServiceOptions {
   canDeliver?: (deviceId: string | null | undefined) => boolean;
   inUse?: () => boolean;
   muted?: (machineId: string, paneId: string) => boolean;
+  /** what `muted` asks keeps each mute on its terminal (pane-mutes.ts) */
+  mutes?: { roster(machineId: string, panes: readonly HerdrPane[], askedAt: number): void };
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */
   loopbackHttp?: boolean;
   onAlertDelivered?: () => void;

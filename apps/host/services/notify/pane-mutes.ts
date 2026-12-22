@@ -90,6 +90,9 @@ export class PaneMutes {
     for (const machine of event.machines) if (machine.id !== LOCAL_MACHINE && machine.state === "connected" && machine.snapshot !== null) this.roster(machine.id, machine.snapshot.panes);
   }
 
+  /** Another herdr runs here now: the terminals told of were the former one's, and none is known until its first roster. */
+  resetLocal(): void { this.shown.delete(LOCAL_MACHINE); }
+
   private save(next: string[], terminals: ReadonlyMap<string, string>): void {
     const before = this.listed;
     if (!same(next, before)) {

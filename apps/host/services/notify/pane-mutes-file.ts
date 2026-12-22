@@ -29,6 +29,7 @@ export function keepPaneMutes(stateDir: string, preferences: PreferenceStore) {
   });
   return {
     roster: (machineId: string, panes: readonly MuteRow[], askedAt?: number) => { mutes.roster(machineId, panes, askedAt); },
+    resetLocal: () => { mutes.resetLocal(); },
     heard: (event: MachineEvent) => { mutes.heard(event); },
     stop: preferences.subscribe(() => { mutes.changed(Date.now()); }),
   };
