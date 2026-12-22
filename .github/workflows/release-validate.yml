@@ -231,7 +231,8 @@ jobs:
             '| Inconclusive | No comparison | — | — | — |' \
             '' 'Render benchmark could not run; see the job log.' | tee -a "$GITHUB_STEP_SUMMARY"
   # The oldest release whose compiled server updates itself, installed and upgraded to this commit through its own
-  # updater and launcher (scripts/upgrade-probe.ts): the verdict withholds validation unless the new server answers.
+  # updater and launcher (scripts/upgrade-probe.ts): the verdict withholds validation unless the new server answers. Before
+  # it, the newest release's source install does the same on the oldest Bun it runs on (scripts/source-upgrade-probe.ts).
   upgrade:
     name: Upgrade from the oldest supported release
     runs-on: ubuntu-24.04
@@ -243,10 +244,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/setup-ci
         with:
           cache: none
       - run: bun install --frozen-lockfile
+      - name: Upgrade the newest release's source install to this commit on its oldest Bun
+        run: bun scripts/source-upgrade-probe.ts
       - name: Upgrade the oldest supported release to this commit
         run: bun scripts/upgrade-probe.ts
   verdict:
