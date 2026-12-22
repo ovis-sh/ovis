@@ -383,14 +383,16 @@ export function createPushService(options: PushServiceOptions): PushService {
   }
 
   /** `pane` is the alert's own record: a move while the pane is read rekeys it, and its window is under the new key. */
-  async function lookUp(pane: { readonly key: string; readonly paneId: string }, machineId: string): Promise<{ title: string; agentKind: string | undefined }> {
+  async function lookUp(pane: Pick<Scheduled, "key" | "paneId" | "place">, machineId: string): Promise<{ title: string; agentKind: string | undefined }> {
     if (machineId === "local") {
       try {
         const fresh = await options.lookupPane?.(pane.paneId);
-        if (fresh?.title) return { title: withWindowName(fresh.title, windows.get(pane.key) ?? null), agentKind: fresh.agent_kind };
+        const title = pane.place ?? fresh?.title;
+        if (title) return { title: withWindowName(title, windows.get(pane.key) ?? null), agentKind: fresh?.agent_kind };
       } catch {
       }
     }
+    if (pane.place !== undefined) return { title: withWindowName(pane.place, windows.get(pane.key) ?? null), agentKind: undefined };
     return { title: titles.get(pane.key) ?? pane.paneId, agentKind: kinds.get(pane.key) };
   }
 
@@ -450,8 +452,8 @@ export function createPushService(options: PushServiceOptions): PushService {
   }
 
   /** an alert under way for it, its timer already fired, is silenced too; and with no status left a late one is not told */
-  function forget(key: string): void {
-    for (const entry of unsent) if (entry.key === key) entry.silenced = true;
+  function forget(key: string, questionsOnly = false): void {
+    for (const entry of unsent) if (entry.key === key && (!questionsOnly || entry.questionAt !== undefined)) entry.silenced = true;
     callOff(key);
     changes.delete(key);
     turnStart.delete(key);
@@ -811,6 +813,12 @@ export function createPushService(options: PushServiceOptions): PushService {
 
     closed(paneId, machineId = "local") {
       forget(paneStorageId(machineId, paneId));
+    },
+
+    newConversation({ terminal_title: _title, terminal_title_stripped: _stripped, ...pane }, machineId = "local") {
+      const key = paneStorageId(machineId, pane.pane_id);
+      if (lastStatus.get(key) === "blocked" && pane.agent_status !== "blocked") forget(key, true);
+      for (const entry of unsent) if (entry.key === key && entry.questionAt === undefined) entry.place = pushPaneTitle(pane);
     },
 
     movedQuestion(from, to, destinationNewer) {

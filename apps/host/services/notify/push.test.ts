@@ -1598,6 +1598,44 @@ describe("push resync after lost status events", () => {
   });
 });
 
+describe("another conversation in the pane", () => {
+  const next = (status: AgentStatus) => ({ ...pane("w1:p1", status, "the new one"), cwd: "/work/shop" });
+
+  it.each([["waiting", 50], ["under way", 0]] as const)("names a finish that is %s by its place and window", async (_name, short) => {
+    const asked = Promise.withResolvers<void>();
+    const looked = Promise.withResolvers<void>();
+    const push = createPushService({ loopbackHttp: true, stateDir, timing: { short, long: short, longTurn: 0 },
+      lookupPane: async () => { asked.resolve(); await looked.promise; return { title: "the new one" }; } });
+    push.subscribe(fake.subscription);
+    push.seed([pane("w1:p1", "working", "the old one")], "local", undefined, undefined, { tabs: [{ tab_id: "t1", workspace_id: "w1", label: "tests", number: 7 }] });
+    await push.onStatus("w1:p1", "done");
+    if (short === 0) await asked.promise;
+    push.newConversation(next("idle"));
+    looked.resolve();
+    await push.settled();
+    expect(fake.received.map(({ payload }) => [payload.title, payload.body])).toEqual([["shop · tests", "work finished"]]);
+  });
+
+  it("calls off a question unless the pane asks now, and leaves a finish already under way", async () => {
+    for (const [now, sent] of [["idle", ["done"]], ["blocked", ["done", "input"]]] as const) {
+      fake.received.length = 0;
+      const asked = Promise.withResolvers<void>();
+      const looked = Promise.withResolvers<void>();
+      const push = createPushService({ loopbackHttp: true, stateDir, timing: { short: 0, long: 0, longTurn: 0 },
+        lookupPane: async () => { asked.resolve(); await looked.promise; return { title: "claude" }; } });
+      push.subscribe(fake.subscription);
+      push.seed([pane("w1:p1", "working", "claude")]);
+      await push.onStatus("w1:p1", "done");
+      await asked.promise;
+      await push.onStatus("w1:p1", "blocked");
+      push.newConversation(next(now));
+      looked.resolve();
+      await push.settled();
+      expect(fake.received.map(({ payload }) => payload.kind as string).sort()).toEqual([...sent]);
+    }
+  });
+});
+
 it("rekeys a finish already under way even when the destination reported work before the move", async () => {
   const asked = Promise.withResolvers<void>();
   const looked = Promise.withResolvers<void>();
