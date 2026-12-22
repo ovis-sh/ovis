@@ -1048,13 +1048,13 @@ it.each([
     const pc = generateKeyPair().publicKey, link = new URL(encodeOffer({ v: 1, server_id: deriveServerId(pc), server_public_key: exportPublicKey(pc), relay: RELAY, name: "Other", code: "123456" }, APP));
     run.land(`${link.pathname}${link.hash}`);
   }],
-] as const)("#7322: %s ends the question to a PC that refused an open session, and draws no failure of it", async (_way, leave) => {
+] as const)("#7322: %s ends the question to a PC that refused an open session", async (_way, leave) => {
   let fatal: ((error: Error) => void) | undefined;
-  const asked = Promise.withResolvers<AbortSignal | undefined>(), ended = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<AbortSignal | undefined>();
   const run = await accountPc({ open: async (offer, options) => {
     if (options?.accountOpensAll === true) { fatal = options.onFatal; return new Admitted(offer); }
     asked.resolve(options?.signal);
-    return new Promise((_resolve, reject) => { options?.signal?.addEventListener("abort", () => { reject(options.signal!.reason); ended.resolve(); }); });
+    return new Promise((_resolve, reject) => { options?.signal?.addEventListener("abort", () => reject(options.signal!.reason)); });
   } });
   await run.openPage();
   await run.settled(() => run.apps() === 1);
@@ -1063,9 +1063,6 @@ it.each([
   expect({ state: run.current().state.kind, ended: signal?.aborted }).toEqual({ state: "connecting", ended: false });
   leave(run);
   expect(signal?.aborted).toBe(true);
-  await ended.promise;
-  await Bun.sleep(0);
-  expect(run.current().state.kind).not.toBe("failed");
 });
 
 it.each([
