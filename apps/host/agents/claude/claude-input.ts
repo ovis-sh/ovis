@@ -515,6 +515,27 @@ export function samePlainBottom(a: string, b: string, from: number | null): bool
   return la.length >= from && lb.length >= from && la.slice(-from).join("\n") === lb.slice(-from).join("\n");
 }
 
+/**
+ * Whether two reads show the same Claude input box from `from` rows above the bottom down (claudeBoxRows): the box itself
+ * word for word, and what Claude draws under its bottom rule alike but for its counts. A busy Claude's status line ticks
+ * ("⏵⏵ auto mode on · 263 background tasks", its background agents' "waiting on 4 shells") several times a second
+ * without anything in the box changing; a menu or suggestion list coming up under the box still changes the rows.
+ */
+export function sameClaudeBox(a: string, b: string, from: number | null): boolean {
+  if (a === b) return true;
+  if (from === null || from <= 0) return false;
+  const rows = (text: string): string[] | null => {
+    const lines = screenLines(text).split("\n");
+    if (lines.length < from) return null;
+    const box = lines.slice(-from);
+    let bottom = box.length - 1;
+    while (bottom > 0 && !(SOLID_RULE_RE.test(box[bottom]!.trim()) || BOX_LABELED_RULE_RE.test(box[bottom]!.trim()))) bottom--;
+    return box.map((line, index) => index > bottom ? line.replace(/\d+/g, "#") : line);
+  };
+  const ra = rows(a), rb = rows(b);
+  return ra !== null && rb !== null && ra.join("\n") === rb.join("\n");
+}
+
 /** Whether two ANSI screen reads have identical colors and text from `from` rows above the bottom down. */
 export function sameAnsiBottom(a: string, b: string, from: number | null): boolean {
   if (a === b) return true;

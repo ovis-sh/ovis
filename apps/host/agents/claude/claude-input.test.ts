@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
 import recorded from "../../fixtures/claude-paste-rows.json";
-import { claudePasteEndMatches, claudePasteMatches, claudeRestoredDraft, claudeSendAnywayMatches } from "./claude-input.ts";
+import { claudeBoxRows, claudePasteEndMatches, claudePasteMatches, claudeRestoredDraft, claudeSendAnywayMatches, sameClaudeBox } from "./claude-input.ts";
 
 // Claude Code 2.1.351 as herdr reads it: typed rows start `❯` and a no-break space, continuation rows two spaces, and
 // no row reaches past two columns inside the rule. herdr's text read drops the spaces that end a row.
@@ -293,5 +293,33 @@ describe("the pasted text read back from Claude's box", () => {
     }
     expect(claudeSendAnywayMatches(box(`! echo ${hangul}b`), `! echo ${hangul}`, "b")).toBe(true);
     expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  b"), `! echo ${"가".repeat(10)}`, "b")).toBe(false);
+  });
+});
+
+describe("sameClaudeBox", () => {
+  // a busy Claude Code (2.1.354): its box, its status line under it, and its background agents
+  const screen = (tasks: number, shells: number, box = "❯ ", menu = "") => [
+    "✢ Crunching… (28s · ↓ 2.8k tokens)",
+    "",
+    "────────────────────────────────────────────────── my-session ─",
+    box,
+    "────────────────────────────────────────────────────────────",
+    `  ⏵⏵ auto mode on · ${tasks} background tasks · esc to interrupt · ← 1 agent · ↓ to manage`,
+    ...(menu ? [menu] : []),
+    "",
+    "  ● main",
+    `  ◯ general-purpose  waiting on ${shells} shells · some-task · since 1:26 AM`,
+    "  ↓ 88 more",
+  ].join("\n");
+
+  test("holds while only the counts under the box tick", () => {
+    const before = screen(264, 4), after = screen(265, 3);
+    expect(sameClaudeBox(before, after, claudeBoxRows(after))).toBe(true);
+  });
+
+  test("tells a change in the box, or a row coming up under it", () => {
+    expect(sameClaudeBox(screen(264, 4), screen(264, 4, "❯ hello"), claudeBoxRows(screen(264, 4, "❯ hello")))).toBe(false);
+    const menu = screen(264, 4, "❯ /re", "  /review   Review a pull request");
+    expect(sameClaudeBox(screen(264, 4, "❯ /re"), menu, claudeBoxRows(menu))).toBe(false);
   });
 });
