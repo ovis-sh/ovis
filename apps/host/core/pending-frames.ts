@@ -33,6 +33,7 @@ import { AGENT_NOT_READY, type PendingContextRead, TARGET_CHANGED, targetChanged
 import { agentLeftItsShell, isKnownShellForeground, isStandaloneCodexCommand, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 import { omoRequiresLivePin, omoSwitchedFrom } from "./omo-target.ts";
 import { takesKeys } from "./keyed-paste.ts";
+import { paneSize } from "./paste-watch.ts";
 import type { MessageWriter, Asked, BrowserLease, FirstMessageOwner, Frame, PI_SESSION_UNKNOWN, PendingItem, PendingLease, PendingOwner, PiTypedReceipt, SubmitReply, createPendingDelivery } from "./pending.ts";
 
 /** What pendingFrames reads of the delivery that made it: the same values and functions, handed over once. */
@@ -569,7 +570,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               // an older app's bare /resume, as submitText and the queue above answer it: nothing is typed
               const command = prepareCommandSend(current.pane, framed.text);
               if (command?.withheld) { noteSubmitted(message.pane_id, framed.text, command); return; }
-              await typeGuarded({ sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols });
+              await typeGuarded({ sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols, size: () => paneSize(attachments.get(message.pane_id)) });
               return;
             }
           }
