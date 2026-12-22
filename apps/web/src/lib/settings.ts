@@ -57,7 +57,7 @@ type TelemetrySourceSettings = Omit<Settings,
   | "quickReplies" | "showPullRequests" | "agentLocks" | "lockedAgents" | "pinnedTabs" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "restoreLostScreen" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageSort" | "usageSource" | "usageOrder" | "usageHidden" | "fileOpen" | "webLinks" | "reuseExternalLinkTab" | "claudeLaunchMode" | "codexLaunchMode"
   | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort"
   | "piApprovals" | "agentPermissions" | "agentModels"
-  | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "terminalDisplayMode" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
+  | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "collie" | "terminalMirrorWrap" | "terminalDisplayMode" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
   | "expandThinking" | "foldWork" | "foldUpdates" | "showDelegatedTasks" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "agentSort" | "terminalImages" | "terminalScrollbackMb" | "predictiveEcho" | "predictiveEchoUnderline" | "terminalRenderer" | "terminalAttachButton"
   | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "terminalLineHeight" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "workingStyle">;
 
@@ -159,6 +159,8 @@ export const SETTING_SCOPE = {
   composerPasteSend: "device",
   composerAttachLongPaste: "device",
   composerBtw: "device",
+  // a trial of one device: a PC's shared settings of an older Ovis would drop it
+  collie: "device",
   sidebarFilter: "device",
   sidebarContext: "device",
   foldHelpers: "device",
@@ -311,6 +313,7 @@ export const FILE_OPEN_STORAGE_KEY = "ovis:file-open";
 export const COMPOSER_PASTE_SEND_STORAGE_KEY = "ovis:composer-paste-send";
 const COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY = "ovis:composer-attach-long-paste";
 export const COMPOSER_BTW_STORAGE_KEY = "ovis:composer-btw";
+const COLLIE_STORAGE_KEY = "ovis:collie";
 export const SIDEBAR_CONTEXT_STORAGE_KEY = "ovis:sidebar-context";
 export const FOLD_HELPERS_STORAGE_KEY = "ovis:fold-helpers";
 export const SIDEBAR_AGENT_TREE_STORAGE_KEY = "ovis:sidebar-agent-tree";
@@ -477,6 +480,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["composerPasteSend", COMPOSER_PASTE_SEND_STORAGE_KEY],
   ["composerAttachLongPaste", COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY],
   ["composerBtw", COMPOSER_BTW_STORAGE_KEY],
+  ["collie", COLLIE_STORAGE_KEY],
   ["sidebarContext", SIDEBAR_CONTEXT_STORAGE_KEY],
   ["foldHelpers", FOLD_HELPERS_STORAGE_KEY],
   ["sidebarAgentTree", SIDEBAR_AGENT_TREE_STORAGE_KEY],
@@ -605,6 +609,7 @@ export function loadSettings(): Settings {
     composerPasteSend: readBool(COMPOSER_PASTE_SEND_STORAGE_KEY, DEFAULT_SETTINGS.composerPasteSend),
     composerAttachLongPaste: readBool(COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY, DEFAULT_SETTINGS.composerAttachLongPaste),
     composerBtw: readBool(COMPOSER_BTW_STORAGE_KEY, DEFAULT_SETTINGS.composerBtw),
+    collie: readBool(COLLIE_STORAGE_KEY, DEFAULT_SETTINGS.collie),
     sidebarContext: readBool(SIDEBAR_CONTEXT_STORAGE_KEY, DEFAULT_SETTINGS.sidebarContext),
     foldHelpers: readBool(FOLD_HELPERS_STORAGE_KEY, DEFAULT_SETTINGS.foldHelpers),
     sidebarAgentTree: readBool(SIDEBAR_AGENT_TREE_STORAGE_KEY, DEFAULT_SETTINGS.sidebarAgentTree),
@@ -790,13 +795,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
       // password is typed, and what draws a terminal. The key bar is the device's as well: a tab still open draws the bar another tab
       // arranged, in the style it chose, and an edit made here is never made on a bar that tab has since changed; the
-      // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with
+      // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with; and alerts,
+      // which another PC's page may have turned off for this browser
       const loaded = loadSettings();
-      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, showDelegatedTasks, terminalSecretField, terminalDisplayMode, terminalFontSize: nextTerminalFontSize, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer } = loaded;
+      const { alertsOn, shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, showDelegatedTasks, terminalSecretField, terminalDisplayMode, terminalFontSize: nextTerminalFontSize, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer } = loaded;
       // the arrays this tab holds stay the same ones while their keys are the same: an unrelated save redraws no bar
       const bar = <K extends "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">(key: K): Settings[K] =>
         JSON.stringify(loaded[key]) === JSON.stringify(held.current[key]) ? held.current[key] : loaded[key];
-      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, showDelegatedTasks, terminalSecretField, terminalDisplayMode, terminalFontSize: nextTerminalFontSize, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
+      const taken = { alertsOn, shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, showDelegatedTasks, terminalSecretField, terminalDisplayMode, terminalFontSize: nextTerminalFontSize, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
       stored.current = { ...stored.current, ...taken };
       advance({ ...held.current, ...taken });
     };
