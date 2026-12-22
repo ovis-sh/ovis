@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, jest } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FakeAccountService, WEB_REDIRECT } from "../../../../../packages/mux/account-service-fake.ts";
@@ -22,7 +22,7 @@ import type { ShellDeviceStore } from "./device.ts";
 import { MemoryDeviceStore } from "./device.fixture.ts";
 import { noDevices as store, shellProps, until } from "./shellMount.fixture.ts";
 import { createShellTestPage } from "./shell.fixture.ts";
-import { AccountOpenUnsupportedError, RelayPcOfflineError, RelayUnreachableError, SecurityOfferChangedError } from "../../../../../packages/mux/relay-channel.ts";
+import { AccountOpenUnsupportedError, RelayPcOfflineError, RelayUnreachableError, SecurityOfferChangedError, withServer } from "../../../../../packages/mux/relay-channel.ts";
 import { readSeenPcs } from "../account/seenPcs.ts";
 import { ACCOUNT_READ_WAIT_MS, mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { markRemovedPc, removedPcs } from "./shellState.ts";
@@ -45,13 +45,14 @@ let browser: ReturnType<typeof createShellTestPage>;
 beforeEach(() => { browser = createShellTestPage(); browser.setVisibility("hidden"); });
 afterEach(() => { jest.useRealTimers(); setTransport(nativeTransport); browser.dispose(); });
 
-async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, off = false, completed = false, addedAt = new Date().toISOString(), label, admits = false, saved, peerKey, countOpen, open, checkPc }: {
+async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, off = false, completed = false, addedAt = new Date().toISOString(), label, admits = false, saved, peerKey, countOpen, open, checkPc, reload }: {
   release?: boolean; loseRegistrationReply?: boolean; seen?: boolean; completed?: boolean;
   /** a pairing with the PC saved on this device: one that finished (its device id), or one that never did */
   saved?: "finished" | "unfinished" | "mismatch" | "pending";
   off?: boolean;
   peerKey?: Uint8Array;
   checkPc?: RelayShellMount["checkPc"];
+  reload?: RelayShellMount["reload"];
   /** what else counts the way each open went (the test's own counter), beside `counted` */
   countOpen?: (way: TelemetryOpenWay) => void;
   /** the account service takes this device's join of the PC (POST /v1/admissions), so the join asks for the account */
@@ -125,6 +126,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
   }) as typeof window.addEventListener;
   const mountAt = (entryUrl: string) => { loads++; return mountRelayShell({
     container: Object.create(null), entryUrl, shellVersion: "1.0.0", store: pcStore, accountStore, countOpen: (way) => { counted.push(way); countOpen?.(way); }, ...(label === undefined ? {} : { label }),
+    ...(reload === undefined ? {} : { reload }),
     // these read the account's rows on the front page: a launch that leaves it for the PC (shell.test.tsx) does not run
     ...(new URL(entryUrl).pathname === "/" ? { navigatedSinceEntry: () => true } : {}),
     accountService: SERVICE, accountFetch: async (input, init) => {
@@ -182,7 +184,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
     const row = state.account.pcs[0];
     return row?.accountOpen === true ? "open" : "join";
   };
-  return { accountStore, serverId, forgotten, counted, endpoint: entry.public_key, requests, admissionPosts: () => admissionPosts, registrationKeys, registrationLabels, navigations, navigated: navigated.promise, appOpened: appOpened.promise, current, action, apps: () => apps, settled, land, leave, holdDirectory, failDirectoryRead: () => { directoryFails = true; }, reload: () => mountAt(`${APP}/`), openPage: () => mountAt(`${APP}/s/${serverId}/`), follow: (path: string) => mountAt(`${APP}${path}`) };
+  return { accountStore, serverId, forgotten, counted, endpoint: entry.public_key, requests, admissionPosts: () => admissionPosts, registrationKeys, registrationLabels, navigations, navigated: navigated.promise, appOpened: appOpened.promise, current, action, apps: () => apps, settled, land, leave, holdDirectory, failDirectoryRead: (fails = true) => { directoryFails = fails; }, reload: () => mountAt(`${APP}/`), openPage: () => mountAt(`${APP}/s/${serverId}/`), follow: (path: string) => mountAt(`${APP}${path}`) };
 }
 
 class Admitted extends RelayTransport {
@@ -386,7 +388,6 @@ it("records an admission for the account that opened the channel, not a later si
 const refusals = [
   ["not_listed, twice", () => refused("not_listed"), 2, "not-added-yet"],
   ["admission", () => refused("admission"), 1, "not-added-yet"],
-  ["a PC without the account's way in", () => new AccountOpenUnsupportedError(), 1, "needs-update"],
 ] as const;
 
 it.each(refusals)("an account-key refusal (%s) lands on its failure screen without pairing or removing the PC", async (_case, refusal, tries, failure) => {
@@ -441,7 +442,7 @@ async function unseenKeyPc(answers: readonly ("refuse" | "admit")[], newUntil: s
   const run = await accountPc({ newUntil, open: async (offer, options) => {
     if (options?.accountOpensAll !== true) { joins++; throw new MuxProtocolError("auth_failed", ""); }
     keys.push((await options.store?.get(offer.server_id))?.public_spki);
-    // what a PC answers a key it has not read from the account yet (server/relay/session.ts): a bare auth_failed
+    // what a PC answers a key it has not read from the account yet (apps/host/relay/session.ts): a bare auth_failed
     if ((answers[keys.length - 1] ?? answers.at(-1)) === "refuse") throw new MuxProtocolError("auth_failed", "");
     return new Admitted(offer);
   } });
@@ -518,7 +519,7 @@ it("Try again after a retry's account read did not answer reads the account agai
   await run.settled(() => run.current().state.kind === "connecting" && !waitingForTheRead(run));
   jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
   await run.settled(() => run.current().state.kind === "failed");
-  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-unreachable" });
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-silent" });
   // meanwhile this device signed in again: Try again reads the account and signs in with that sign-in's key
   const held = await run.accountStore.get("signin_key");
   if (held === undefined) throw new TypeError("Missing the sign-in's key");
@@ -880,11 +881,11 @@ const refused = (code: string, hold?: HoldState) =>
   Object.assign(new MuxProtocolError("protocol_error", "PC refused"), { code, ...(hold === undefined ? {} : { hold }) });
 
 it.each([
-  ["account_unreachable", undefined],
-  ["account_readd_required", undefined],
-  ["internal_error", undefined],
-  ["held", { reason: "frozen", block: "b".repeat(64) }],
-] as const)("legacy account refusal: %s waits and retries with the same key", async (code, hold) => {
+  ["account_unreachable", undefined, "The Ovis account service did not answer Desk. This page keeps trying."],
+  ["account_readd_required", undefined, "Add Desk to your account again: on Desk, open Settings → Account."],
+  ["internal_error", undefined, null],
+  ["held", { reason: "frozen", block: "b".repeat(64) }, null],
+] as const)("account refusal: %s waits, says why where the PC said it, and retries with the same key", async (code, hold, why) => {
   let attempts = 0;
   const run = await accountPc({ open: async (offer) => {
     if (++attempts === 1) throw refused(code, hold);
@@ -898,10 +899,15 @@ it.each([
   expect(run.current().state).toMatchObject({ kind: "connecting", waiting: true });
   const screen = renderToStaticMarkup(createElement(SettingsProvider, null, createElement(RelayShell, run.current())));
   expect(screen).toContain("Waiting for Desk…");
-  expect(screen).not.toMatch(/Not me|Approve|was removed|Add Desk to your account again/);
+  expect(screen).not.toMatch(/Not me|Approve|was removed/);
+  if (why === null) expect(screen).not.toMatch(/account service|to your account again/);
+  else expect(screen).toContain(why);
   jest.advanceTimersByTime(999);
   expect(attempts).toBe(1);
   jest.advanceTimersByTime(1);
+  // the reason stays on screen while the page tries again: it does not blink out with every try
+  const trying = renderToStaticMarkup(createElement(SettingsProvider, null, createElement(RelayShell, run.current())));
+  if (why !== null) expect([run.current().state.kind, trying.includes(why)]).toEqual(["connecting", true]);
   await run.appOpened;
   expect({ attempts, navigations: run.navigations, key: await run.accountStore.get("signin_key") }).toEqual({ attempts: 2, navigations: [], key });
 });
@@ -947,18 +953,121 @@ it("P18, T34: refreshing the same shell after a lost registration reply opens th
   expect(run.registrationKeys).toEqual([pending.key.public_spki, pending.key.public_spki]);
 });
 
-it("G5: an old PC gets no account AUTH and shows needs-update", async () => {
-  let auths = 0;
-  const run = await accountPc({ open: (offer, options, identity) => openRelayTransport(offer, {
-    ...options, socket: () => accountOpenPeer(identity, { features: [], auth: () => {
-      auths++;
-      return encodeFrame({ type: FrameType.SESSION_ERROR, stream_id: 0, flags: 0, payload: { code: "auth_failed", message: "" } });
-    } }),
+/** A PC that turns the account's sign-in down, over the real wire: each hello it got, and every credential sent to it. */
+async function refusingPc(peer: { readonly version: string; readonly provisional?: boolean }, second?: (signal: AbortSignal | undefined) => Promise<never>) {
+  const hellos: { readonly features: readonly string[]; readonly required: readonly string[] }[] = [];
+  const credentials: string[] = [];
+  const reply = (code: "auth_failed") => encodeFrame({ type: FrameType.SESSION_ERROR, stream_id: 0, flags: 0, payload: { code, message: "" } });
+  const run = await accountPc({ open: (offer, options, identity) => options?.accountOpensAll !== true && second ? second(options?.signal) : openRelayTransport(offer, {
+    ...options, socket: () => accountOpenPeer(identity, { features: [], ...peer,
+      hello: ({ payload }) => { hellos.push({ features: payload.features, required: payload.required_features }); },
+      auth: () => { credentials.push("AUTH"); return reply("auth_failed"); },
+      pair: () => { credentials.push("PAIR"); return reply("auth_failed"); },
+    }),
   }) });
+  return { run, hellos, credentials };
+}
+
+// #7322: such a PC is in no account, however new it is; only one from before 0.5.9 is too old for the account's sign-in
+it.each([
+  ["0.5.18 on, which refuses before it names its version", { version: "0.5.18" }, "not-in-account", 2],
+  ["0.5.17, which names its version first", { version: "0.5.17", provisional: true }, "not-in-account", 1],
+  ["0.5.9, the first to take the account's sign-in", { version: "0.5.9", provisional: true }, "not-in-account", 1],
+  ["0.5.8, from before it", { version: "0.5.8", provisional: true }, "pc-older", 1],
+  ["0.5.6 with its QR code open, which names no version either", { version: "0.5.6" }, "pc-older", 2],
+] as const)("#7322: a PC that refuses the account's sign-in is asked its version only when it named none (%s)", async (_case, peer, failure, asked) => {
+  const { run, hellos, credentials } = await refusingPc(peer);
   await run.openPage();
-  expect({ auths, navigation: run.navigations, state: run.current().state }).toEqual({
-    auths: 0, navigation: [], state: expect.objectContaining({ kind: "failed", failure: "needs-update", server_id: run.serverId }),
+  await run.settled(() => run.current().state.kind === "failed");
+  expect({ state: run.current().state, navigation: run.navigations, removed: removedMark(run.serverId), credentials }).toEqual({
+    state: expect.objectContaining({ kind: "failed", failure, name: "Desk", server_id: run.serverId }), navigation: [], removed: undefined, credentials: [],
   });
+  expect(hellos.map(({ required }) => required)).toEqual([[ACCOUNT_OPENS_ALL_FEATURE], []].slice(0, asked));
+  // the question names nothing of the account
+  if (asked === 2) expect(hellos[1]!.features).not.toContain(ACCOUNT_OPENS_ALL_FEATURE);
+});
+
+it("#7322: a PC whose version stays unknown is told no cause", async () => {
+  const { run } = await refusingPc({ version: "0.5.18" }, () => Promise.reject(new RelayUnreachableError(1006)));
+  await run.openPage();
+  await run.settled(() => run.current().state.kind === "failed");
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-refused", server_id: run.serverId });
+});
+
+it("#7322: leaving while the PC is asked its version ends the question, and draws no failure", async () => {
+  const asked = Promise.withResolvers<AbortSignal>();
+  const { run } = await refusingPc({ version: "0.5.18" }, (signal) => new Promise((_resolve, reject) => {
+    if (!signal) throw new TypeError("The question must end with the attempt");
+    signal.addEventListener("abort", () => reject(signal.reason));
+    asked.resolve(signal);
+  }));
+  const opened = run.openPage();
+  const signal = await asked.promise;
+  expect(run.current().state.kind).toBe("connecting");
+  run.current().onCancel();
+  expect(signal.aborted).toBe(true);
+  await opened;
+  expect(run.current().state.kind).not.toBe("failed");
+});
+
+// the page under test is 1.0.0 (shellVersion)
+it.each([
+  ["0.9.0", { kind: "failed", failure: "pc-older" }],
+  ["1.0.0", { kind: "failed", failure: "needs-update" }],
+  ["1.1.0", { kind: "app-outdated", platform: null }],
+  [undefined, { kind: "failed", failure: "needs-update" }],
+] as const)("#7322: a PC on %s that does not speak this app's protocol names the side that is old, or neither", async (version, shown) => {
+  let opens = 0, reloads = 0;
+  const run = await accountPc({ reload: async () => { reloads++; }, open: async () => {
+    opens++;
+    const error = new MuxProtocolError("unsupported_version", "");
+    throw version === undefined ? error : withServer(error, { version, relayProtocol: 2 });
+  } });
+  await run.openPage();
+  await run.settled(() => run.current().state.kind !== "connecting" && run.current().state.kind !== "list");
+  expect({ opens, reloads, state: run.current().state }).toEqual({ opens: 1, reloads: 0, state: expect.objectContaining({ ...shown, name: "Desk" }) });
+  if (shown.kind !== "app-outdated") return;
+  // its button loads the page anew; opening again from this copy would only fail again
+  run.current().onRetry();
+  expect({ opens, reloads }).toEqual({ opens: 1, reloads: 1 });
+});
+
+it("#7322: a session whose PC left the account shows that it is asked again, then why", async () => {
+  let fatal: ((error: Error) => void) | undefined, asks = 0;
+  const run = await accountPc({ open: async (offer, options) => {
+    if (options?.accountOpensAll === true) { fatal = options.onFatal; return new Admitted(offer); }
+    asks++;
+    throw new RelayUnreachableError(1006);
+  } });
+  await run.openPage();
+  await run.settled(() => run.apps() === 1);
+  fatal?.(new AccountOpenUnsupportedError());
+  await run.settled(() => run.current().state.kind === "failed");
+  expect({ asks, state: run.current().state }).toEqual({ asks: 1, state: expect.objectContaining({ failure: "account-refused", server_id: run.serverId }) });
+});
+
+// the open that got the session in is over by then: the question needs an end of its own, or it runs beside what comes next
+it.each([
+  ["Cancel", (run: Awaited<ReturnType<typeof accountPc>>) => run.current().onCancel()],
+  ["another link", (run: Awaited<ReturnType<typeof accountPc>>) => {
+    const pc = generateKeyPair().publicKey, link = new URL(encodeOffer({ v: 1, server_id: deriveServerId(pc), server_public_key: exportPublicKey(pc), relay: RELAY, name: "Other", code: "123456" }, APP));
+    run.land(`${link.pathname}${link.hash}`);
+  }],
+] as const)("#7322: %s ends the question to a PC that refused an open session", async (_way, leave) => {
+  let fatal: ((error: Error) => void) | undefined;
+  const asked = Promise.withResolvers<AbortSignal | undefined>();
+  const run = await accountPc({ open: async (offer, options) => {
+    if (options?.accountOpensAll === true) { fatal = options.onFatal; return new Admitted(offer); }
+    asked.resolve(options?.signal);
+    return new Promise((_resolve, reject) => { options?.signal?.addEventListener("abort", () => reject(options.signal!.reason)); });
+  } });
+  await run.openPage();
+  await run.settled(() => run.apps() === 1);
+  fatal?.(new AccountOpenUnsupportedError());
+  const signal = await asked.promise;
+  expect({ state: run.current().state.kind, ended: signal?.aborted }).toEqual({ state: "connecting", ended: false });
+  leave(run);
+  expect(signal?.aborted).toBe(true);
 });
 
 it.each([
@@ -1141,7 +1250,7 @@ it("says the account did not answer when the record of PCs this account opened c
   const get = run.accountStore.get.bind(run.accountStore);
   run.accountStore.get = async (name) => { if (name === "admitted_pcs") throw new DOMException("The store is gone", "UnknownError"); return get(name); };
   await run.openPage();
-  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-unreachable", server_id: run.serverId });
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-silent", server_id: run.serverId });
   expect({ attempts, apps: run.apps(), navigations: run.navigations }).toEqual({ attempts: [true], apps: 0, navigations: [] });
 });
 
@@ -1276,4 +1385,127 @@ it("fresh QR admission carries deviceKey so a stale revocation cannot delete a p
   await tab.revoked();
   expect(store.devices.get(serverId)).toMatchObject({ device_id: "fresh-row", public_spki: promoted.public_spki });
   expect(removedMark(serverId)).toBeUndefined();
+});
+
+/** Another tab signed out and in again: this browser's sign-in and its key are new ones, of the same account. */
+async function signInAgainElsewhere(accountStore: Awaited<ReturnType<typeof accountPc>>["accountStore"]): Promise<void> {
+  const session = await accountStore.get("session"), key = await accountStore.get("signin_key");
+  if (session === undefined || key === undefined) throw new TypeError("Missing the sign-in");
+  await accountStore.set("session", { ...session, sign_in_id: "signed-in-again" });
+  await accountStore.set("signin_key", { ...key, sign_in_id: "signed-in-again", no: 8, key: await newKey() });
+}
+
+it("Check again after another tab signed in again asks the PC with the new sign-in's key", async () => {
+  const keys: (string | undefined)[] = [];
+  const run = await accountPc({ open: async (offer, options) => {
+    keys.push((await options?.store?.get(offer.server_id))?.public_spki);
+    throw new RelayPcOfflineError();
+  } });
+  await run.openPage();
+  await signInAgainElsewhere(run.accountStore);
+  run.current().onRetry();
+  await run.settled(() => keys.length === 2 && run.current().state.kind === "failed");
+  expect(run.current().state).toMatchObject({ failure: "pc-offline" });
+  expect(keys[1]).toBe((await run.accountStore.get("signin_key"))?.key.public_spki);
+  expect(keys[1]).not.toBe(keys[0]);
+}, 5000);
+
+it("Check again after another tab signed out offers the sign-in, and says nothing of the network", async () => {
+  let asked = 0;
+  const run = await accountPc({ open: async () => { asked++; throw new RelayPcOfflineError(); } });
+  await run.openPage();
+  await run.accountStore.set("session", undefined);
+  run.current().onRetry();
+  await run.settled(() => run.current().scoped && run.current().state.kind === "empty");
+  expect(run.current().state).toMatchObject({ kind: "empty", account: { kind: "signed-out" } });
+  expect(asked).toBe(1);
+}, 5000);
+
+it("an account PC's page whose account does not answer says so after the wait, and opens the PC once it answers", async () => {
+  const opened: boolean[] = [];
+  const run = await accountPc({ open: async (offer, options) => { opened.push(options?.accountOpensAll === true); return new Admitted(offer); } });
+  const release = run.holdDirectory();
+  jest.useFakeTimers();
+  void run.openPage();
+  await run.settled(() => run.current().state.kind === "connecting");
+  jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+  await run.settled(() => run.current().state.kind !== "connecting");
+  expect(run.current().state).toMatchObject({ kind: "empty", account: { kind: "signed-in", pcs: null, error: expect.stringContaining("could not be reached") } });
+  jest.useRealTimers();
+  release();
+  await run.settled(() => run.apps() === 1);
+  expect(opened).toEqual([true]);
+}, 5000);
+
+it("an account PC's page whose account could not be read opens the PC once Try again reads it", async () => {
+  const opened: boolean[] = [];
+  const run = await accountPc({ open: async (offer, options) => { opened.push(options?.accountOpensAll === true); return new Admitted(offer); } });
+  run.failDirectoryRead();
+  await run.openPage();
+  expect({ scoped: run.current().scoped, state: run.current().state }).toMatchObject({ scoped: true, state: { kind: "empty", account: { kind: "signed-in", error: expect.stringContaining("could not be reached") } } });
+  run.failDirectoryRead(false);
+  void run.current().onRefreshAccount?.();
+  await run.settled(() => run.apps() === 1);
+  expect(opened).toEqual([true]);
+}, 5000);
+
+describe("a PC's page that failed for want of a network", () => {
+  const failing = async (error: () => Error) => {
+    let tries = 0;
+    const run = await accountPc({ open: async () => { tries++; throw error(); } });
+    await run.openPage();
+    await run.settled(() => run.current().state.kind === "failed");
+    return { run, tries: () => tries };
+  };
+  // a try draws Connecting before the event that made it returns
+  const shows = (run: { current: () => RelayShellProps }): string => run.current().state.kind;
+
+  it("opens it again once when the network comes back", async () => {
+    browser.setVisibility("visible");
+    const { run, tries } = await failing(() => new RelayUnreachableError(null));
+    expect(tries()).toBe(1);
+    window.dispatchEvent(new Event("online"));
+    expect(shows(run)).toBe("connecting");
+    await run.settled(() => tries() === 2 && shows(run) === "failed");
+    // that return of the network is used: the page tries no more by itself
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(shows(run)).toBe("failed");
+  }, 5000);
+
+  it("waits until the page is shown when the network came back behind a locked screen", async () => {
+    const { run, tries } = await failing(() => new RelayUnreachableError(null));
+    window.dispatchEvent(new Event("online"));
+    expect(shows(run)).toBe("failed");
+    browser.setVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await run.settled(() => tries() === 2);
+  }, 5000);
+
+  // the account read before the open is part of the attempt: a return of the network from before it is used up by it
+  it.each(["a press of Try again", "the wait's own next try"])("says after one wait that the account did not answer, when the network came back before %s", async (begun) => {
+    browser.setVisibility("visible");
+    const pressed = begun === "a press of Try again";
+    const run = await accountPc({ open: async () => { throw new MuxProtocolError(pressed ? "admission" : "auth_failed", ""); } });
+    jest.useFakeTimers();
+    await run.openPage();
+    await run.settled(() => pressed ? shows(run) === "failed" : waitingForTheRead(run));
+    window.dispatchEvent(new Event("online"));
+    run.holdDirectory();
+    if (pressed) run.current().onRetry(); else jest.advanceTimersByTime(65_000);
+    expect([shows(run), waitingForTheRead(run)]).toEqual(["connecting", false]);
+    jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+    await run.settled(() => shows(run) === "failed");
+    await Promise.resolve();
+    expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-silent" });
+    // a return after the attempt began still gets its one try
+    window.dispatchEvent(new Event("online"));
+    expect(shows(run)).toBe("connecting");
+  }, 5000);
+
+  it("leaves a PC that is off to Check again", async () => {
+    browser.setVisibility("visible");
+    const { run } = await failing(() => new RelayPcOfflineError());
+    window.dispatchEvent(new Event("online"));
+    expect(shows(run)).toBe("failed");
+  }, 5000);
 });

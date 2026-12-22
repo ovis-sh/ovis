@@ -57,6 +57,8 @@ export class CodexOwnScreenRefusal extends HerdrError {
   constructor(message = CODEX_OWN_SCREEN_MESSAGE) { super("agent_blocked", message); }
 }
 export const AGENT_NOT_READY = { code: "agent_not_ready", message: NO_AGENT_MESSAGE };
+/** The refusal of a chat message where no agent is in front to take it. */
+export const noAgent = (): HerdrError => new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
 export const TARGET_CHANGED = { code: "pending_target_changed", message: "The pane's terminal or agent session changed; review the message before sending it again" };
 /** The refusal for a changed target, naming the check that made it (see HerdrError.check). */
 export const targetChanged = (check: string): HerdrError => withCheck(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message), check);
@@ -103,7 +105,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
     let currentPane: HerdrPane | undefined;
-    const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, pane: () => currentPane });
+    const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, text, pane: () => currentPane });
     const writerRefusal = () => writer.kind === "ovis" ? writer.targetGuard?.refusal?.() : undefined;
     const queued = queue !== false;
     const waitForRest = automatic || queue === "next-turn";
@@ -194,7 +196,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       }
       // a message for an agent alone (#511) is typed only as the immediate path would: never into no agent, and never
       // past Codex's collapsed question queue, as Codex may exit before the write
-      if (agentOnly && !context.agentInFront) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
+      if (agentOnly && !context.agentInFront) throw noAgent();
       if (agentOnly && context.collapsed) throw new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal");
       const agent = context.identity.agent;
       const native = queue === "native" && isQueueAgent(agent);
@@ -266,7 +268,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         .catch((error: unknown) => { throw error instanceof InputDraftError ? new InputDraftError(error.draft, context.identity, error.box, error.message) : error; });
       else if (context.identity.agent === "hermes") context.screen = await freeHermesInput(paneId, context.identity);
       else if (takesKeys(agent, context.processes)) {
-        const box = await keyedBox(paneId, agent);
+        const box = await keyedBox(paneId, agent, closeMention(sent));
         if (box === "text") throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
         // as the writer refuses every write while the box is not there (target-guard.ts)
         if (box === "covered") throw withCheck(new HerdrError("agent_blocked", boxOnScreen(agent)!.refusal), "own-box-not-shown");
@@ -479,7 +481,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         await stillInFront(paneId, beforeCapturePid, identity, agentOnly, beforeEnter.pane).catch(enterRefused);
       }
       // its Enter only into the agent it was pasted for, never once the shell is in front or Codex's queue collapsed
-      if (agentOnly && !beforeEnter.agentInFront) enterRefused(new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message));
+      if (agentOnly && !beforeEnter.agentInFront) enterRefused(noAgent());
       if (agentOnly && beforeEnter.collapsed) enterRefused(new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal"));
       await noMaskedPrompt(paneId, lease.cols(), identity, beforeEnter.pane).catch(enterRefused);
       // a turn Claude resumed by itself since the paste (a /loop wakeup, a scheduled task, a background task's notice,

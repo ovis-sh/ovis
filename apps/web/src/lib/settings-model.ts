@@ -203,6 +203,8 @@ export interface Settings {
   /** the Side conversations chip in an OMP pane's composer, listing what was asked and answered with `/btw`; off until
    *  chosen, so the composer's row stays minimal */
   composerBtw: boolean;
+  /** a project's menu calls its Collie, whose tab stands first and whose row wears its face (lib/collie.ts) */
+  collie: boolean;
   /** on a touch screen, a chip above the message box offers the prompt the agent suggests next.
    * Not `showSuggestionChip`: that key was on by default until 0.4.9 and is still stored on phones */
   suggestionChip: boolean;
@@ -210,6 +212,8 @@ export interface Settings {
   expandThinking: boolean;
   foldWork: boolean;
   foldUpdates: boolean;
+  /** the tasks a pane handed to others, or was given, above its message box (DelegationCards.tsx); off until chosen */
+  showDelegatedTasks: boolean;
   keepScreenOn: boolean;
   language: LanguageSetting;
   alertsOn: boolean;
@@ -356,11 +360,13 @@ export const DEFAULT_SETTINGS: Settings = {
   composerPasteSend: false,
   composerAttachLongPaste: true,
   composerBtw: false,
+  collie: false,
   suggestionChip: false,
   showThinking: false,
   expandThinking: false,
   foldWork: true,
   foldUpdates: false,
+  showDelegatedTasks: false,
   keepScreenOn: false,
   language: "system",
   alertsOn: true,
