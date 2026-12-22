@@ -6,7 +6,7 @@ import { claudeGeneration, observeClaude } from "./claude-generation.ts";
 import { claudeForegroundSession } from "./claude-sessions.ts";
 import { claudeProcesses } from "./transcript-claude.ts";
 import { processStartIdentity } from "../../platform/process-start.ts";
-import { freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsTableWatermark } from "../../platform/windows-processes.ts";
+import { freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsProcessStarted, windowsTableWatermark } from "../../platform/windows-processes.ts";
 
 export { claudeGeneration, claudeObservationEpoch, forgetAbsentClaudePanes } from "./claude-generation.ts";
 
@@ -80,20 +80,25 @@ export function claudeWriteTarget(paneId: string, selection: string | undefined)
 const freshProcessTable = async () => await freshWindowsProcessTableEntry(() => tryWindowsProcessTable(), windowsTableWatermark()).rows ?? [];
 
 /**
- * The pane's one Claude process while it has named no session, as `pid@start`: a pid alone can name a later process. Read
- * from the system on every call. Null where there is not exactly one, its start is not known, or it has a session.
+ * The pane's one Claude process while it has named no session: `id` is `pid@start`, as a pid alone can name a later
+ * process. Read from the system on every call. `alive` looks at that process again without waiting, for the moment before
+ * a key goes. Null where there is not exactly one, its start is not known, or it has a session.
  */
-async function pendingClaude(paneId: string): Promise<string | null> {
+async function pendingClaude(paneId: string): Promise<{ readonly id: string; readonly alive: () => boolean } | null> {
   let rows: ReturnType<typeof freshProcessTable> | undefined;
   const table = () => rows ??= freshProcessTable();
   const front = await claudeProcesses(paneId, undefined, false, table).catch(() => []);
-  const only = front.length === 1 ? front[0]! : undefined;
-  if (only === undefined) return null;
-  const started = process.platform === "win32" ? (await table()).find(row => row.pid === only.pid)?.started : processStartIdentity(only.pid);
+  const pid = front.length === 1 ? front[0]!.pid : undefined;
+  if (pid === undefined) return null;
+  const row = process.platform === "win32" ? (await table()).find(entry => entry.pid === pid) : undefined;
+  const started = process.platform === "win32" ? row?.started : processStartIdentity(pid);
   if (started === undefined || started === null) return null;
   // strict: a record that cannot be opened is no proof that Claude has named no session
   const session = await claudeForegroundSession(front, undefined, undefined, true).catch(() => "unknown");
-  return session === null ? `${only.pid}@${started}` : null;
+  if (session !== null) return null;
+  // a table PowerShell read means Windows gave this server no handle to look through
+  const alive = () => process.platform === "win32" ? row?.startedFromCim === true || windowsProcessStarted(pid) === started : processStartIdentity(pid) === started;
+  return { id: `${pid}@${started}`, alive };
 }
 
 /**
@@ -105,12 +110,14 @@ async function pendingClaude(paneId: string): Promise<string | null> {
  * tap on one Claude's card never answers the next one's.
  */
 export function claudePendingTarget(paneId: string) {
-  let own: string | undefined, lost = false;
-  const current = (): boolean => own !== undefined && !lost;
+  let own: string | undefined, lost = false, alive = () => false;
+  // asked last before each key: the Claude can end during any wait, the read of its session record too
+  const current = (): boolean => !lost && alive();
   const same = async (): Promise<boolean> => {
     const seen = await pendingClaude(paneId);
-    if (seen === null || seen !== (own ??= seen)) lost = true;
-    return !lost;
+    if (seen === null || seen.id !== (own ??= seen.id)) lost = true;
+    else alive = seen.alive;
+    return current();
   };
   const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
     if (!await same()) return false;

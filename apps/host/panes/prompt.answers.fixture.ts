@@ -358,6 +358,7 @@ export function claudesWithNoSession(paneId = "p_1") {
   const spies = [
     session,
     spyOn(processStart, "processStartIdentity").mockImplementation((pid) => births.get(pid) ?? null),
+    spyOn(windowsProcesses, "windowsProcessStarted").mockImplementation((pid) => births.get(pid)),
     spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => [...births].map(([pid, started]) => (
       { pid, parent: 1, path: "C:\\claude.exe", commandLine: "claude.exe", started }))),
   ];

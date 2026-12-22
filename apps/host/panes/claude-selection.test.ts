@@ -903,6 +903,29 @@ describe("pre-session Claude target", () => {
     expect(reads).toBe(2);
   });
 
+  it.each(["linux", "win32"])("refuses when its Claude ends while its session record is read, and right after the last look (%s)", async (os) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: os });
+    try {
+      using claude = claudesWithNoSession(paneId);
+      claude.runs([4501, 1]);
+      const target = claudePendingTarget(paneId);
+      expect(await target.confirm(async () => true)).toBe(true);
+      let looks = 0;
+      claude.session.mockImplementation(async () => {
+        if (++looks === 3) claude.runs([4502, 2]);
+        return null;
+      });
+      expect(await target.confirm(async () => true)).toBe(false);
+      expect(looks).toBe(3);
+      // between a confirm that held and the key itself
+      const next = claudePendingTarget(paneId);
+      expect(await next.confirm(async () => true)).toBe(true);
+      claude.runs([4503, 3]);
+      expect(next.current()).toBe(false);
+    } finally { Object.defineProperty(process, "platform", platform); }
+  });
+
   it("looks in a process table read now on Windows, not in the one the polls share for a few seconds", async () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
