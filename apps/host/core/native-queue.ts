@@ -153,8 +153,35 @@ const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
 const queueBoxes = (agent: string | null, screen: string): DrawnBox[] =>
   (agent !== null && Object.hasOwn(QUEUE_BOXES, agent) ? QUEUE_BOXES[agent] : undefined)?.(screen.trimEnd().split(/\r?\n/u).map(line => line.trimEnd())) ?? [];
 
-/** A paste too long to show, as each agent names it: the box was empty before our paste, so it can only stand for ours. */
-const PASTE_NAMED = /^(?:\[paste#\d+(?:,?[+-]?\d+(?:lines|chars))?\]|\[Pasted~\d+lines\]|(?:📄|[\ue000-\uf8ff]|[\u{f0000}-\u{ffffd}])#\d+)$/iu;
+const rowCount = (text: string): number => text.split("\n").length;
+const lineFeeds = (text: string): string => text.replace(/\r\n?/gu, "\n");
+/** What an agent keeps of a pasted text; `tab` is what a tab becomes. */
+const typedPart = (text: string, tab: string): string => lineFeeds(text).replace(/\t/gu, tab).replace(/[^\n\P{Cc}\x7f-\x9f]/gu, "");
+/**
+ * The sign each agent draws for a paste too long to show, were the paste `sent`. The number in the sign has to be the
+ * agent's own count of our text: another client's paste of another length is not ours. omp alone has a sign without a count,
+ * its icon and `#1` (18.14.0 draws that one; the other is in its text): a paste put in the place of ours is not seen there,
+ * nor is one of our own length in the others. Read from the code of Pi 1.4.0, omp 18.14.0, OpenCode 2.2.2 and Copilot
+ * 1.0.109, and checked against what they draw.
+ */
+const PASTE_SIGNS: Readonly<Record<string, (sent: string) => RegExp>> = {
+  pi: (sent) => {
+    const kept = typedPart(sent, "    "), lines = rowCount(kept);
+    return new RegExp(`^\\[paste #\\d+ ${lines > 10 ? `\\+${lines} lines` : `${kept.length} chars`}\\]$`, "u");
+  },
+  omp: (sent) => {
+    const kept = typedPart(sent.normalize("NFC"), "   "), lines = rowCount(kept);
+    return new RegExp(`^(?:(?:📄|[\\ue000-\\uf8ff]|[\\u{f0000}-\\u{ffffd}]) ?#\\d+|\\[Paste #\\d+, ${lines > 10 ? `\\+${lines} lines` : `${kept.length} chars`}\\])$`, "u");
+  },
+  opencode: (sent) => new RegExp(`^\\[Pasted ~${rowCount(lineFeeds(sent).trim())} lines\\]$`, "u"),
+  copilot: (sent) => {
+    const kept = typedPart(sent.replace(/[\u0085\u2028\u2029]/gu, "\n"), "    ").replace(/[\x7f-\x9f]/gu, "");
+    // over 20 KB it goes to a file, and the sign has its size
+    return new RegExp(`^\\[(?:Paste #\\d+ - ${rowCount(kept.replace(/\n$/u, ""))} lines|Saved pasted content to workspace \\(${(Buffer.byteLength(kept) / 1024).toFixed(1).replace(".", "\\.")} KB\\) id=\\d+)\\]$`, "u");
+  },
+};
+/** A sign's rows as one line, without what only changes how a character looks. */
+const signOf = (rows: string[]): string => rows.join(" ").replace(/[\ufe0e\ufe0f]/gu, "").replace(/\s+/gu, " ").trim();
 /** Compared without blanks: where an agent breaks its rows and what it draws for a tab are its own. */
 const inkOf = (text: string): string => text.normalize("NFC").replace(/[\s\p{Cc}\p{Cf}\ufe0e\ufe0f]/gu, "");
 
@@ -169,6 +196,6 @@ export function queueBoxHolds(agent: string | null, screen: string, sent: string
   const ours = inkOf(sent);
   return queueBoxes(agent, screen).some(({ rows, cut }) => {
     const shown = inkOf(rows.join(""));
-    return shown === ours || PASTE_NAMED.test(shown) || (cut && shown !== "" && ours.endsWith(shown));
+    return shown === ours || PASTE_SIGNS[agent!]!(sent).test(signOf(rows)) || (cut && shown !== "" && ours.endsWith(shown));
   });
 }

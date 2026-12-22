@@ -8,6 +8,7 @@ import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../package
 import { answerPiAskUser, bindPiAsk, piAskUserPrompt } from "../agents/pi/pi-ask-bridge.ts";
 import { piFollowUpKey } from "../agents/pi/pi-keys.ts";
 import * as pi from "../agents/pi/pi.ts";
+import { claudeShowing } from "../agents/claude/claude-box.fake.ts";
 import * as claude from "../agents/claude/claude-sessions.ts";
 import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import * as agy from "../panes/agy-selection.ts";
@@ -218,6 +219,22 @@ unix.each([
     delivery: "queue", queue_agent: "pi", agent_only: true });
   expect(core.input).toEqual([]);
   expect(frames.find((frame) => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pasted_not_sent" });
+});
+
+unix.each([
+  ["our paste alone", "[paste #1 +20 lines]", true],
+  ["another long paste in its place", "[paste #2 +31 lines]", false],
+  ["another long paste behind it", "[paste #1 +20 lines] [paste #2 +31 lines]", false],
+])("reads Pi's sign for a long message before its queue key on herdr-core: %s", async (_, box, sent) => {
+  const f = await fixture();
+  const { delivery, owner, frames } = writer([], f.snapshot);
+  const text = Array.from({ length: 20 }, (_, row) => `row number ${row + 1}`).join("\n");
+  const read = spyOn(client, "paneRead").mockResolvedValue(piBox(""));
+  using core = holdingCore(f.path, { pasted: () => { read.mockResolvedValue(piBox("[paste #1 +20 lines]")); }, painted: () => { read.mockResolvedValue(piBox(box)); } });
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text, payload: text,
+    delivery: "queue", queue_agent: "pi", agent_only: true });
+  expect(core.input).toHaveLength(sent ? 1 : 0);
+  expect(frames.find((frame) => frame.type === "submit-result")).toMatchObject(sent ? { ok: true } : { ok: false, code: "pasted_not_sent" });
 });
 
 unix("sends Pi no queue key once something was typed through this server after the last look at its box", async () => {
@@ -465,7 +482,7 @@ for (const route of ["immediate", "queue"] as const) {
     block(lane.promise);
     spyOn(client, "paneRead").mockImplementation(async () => {
       if (attached === step) { reading.resolve(); await resume.promise; }
-      return { text: "" } as Awaited<ReturnType<typeof client.paneRead>>;
+      return { text: writes.length ? claudeShowing("\u001b[200~x\u001b[201~") : "" } as Awaited<ReturnType<typeof client.paneRead>>;
     });
     cleanup.push(piHandoff(f.path, {
       async attach() { attached = writes.length ? "Enter" : "paste"; },

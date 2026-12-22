@@ -11,7 +11,8 @@ import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
-import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { claudeInputReady, claudePasteDrawn, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { ClaudeRedraw } from "./claude-redraw.ts";
 import { PasteWatch } from "./paste-watch.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
@@ -87,8 +88,8 @@ export type PendingTextDispatch = {
   recordPiTyped: (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined, reservation?: PiReceiptReservation<Client> | null, template?: boolean, receiptKey?: string) => void;
 };
 
-/** 50 ms apart: about a second for a busy PC to draw the paste. */
-const QUEUE_BOX_LOOKS = 20;
+/** How long one send may look at the agent's box before its queue key, all looks together: the pane waits meanwhile. */
+const QUEUE_BOX_MS = 2_000;
 
 export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
@@ -345,11 +346,12 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           return ok;
         }
         : undefined;
+      const redraw = new ClaudeRedraw();
       const claudePaste = new PasteWatch(() => inputLedger.inputMark(paneId));
-      const confirm = (pasted: boolean, pane?: HerdrPane) => claude
+      const confirm = (pane?: HerdrPane) => claude
         ? () => {
-          if (!pasted) claudePaste.start();
-          return claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), watch: claudePaste } : undefined)).catch(() => false);
+          claudePaste.start();
+          return claude.confirm(() => claudeInputReady(paneId, lease.cols(), undefined, redraw)).catch(() => false);
         }
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
@@ -392,7 +394,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         prompt = result.prompt;
         command = skillsNotAttached(command, result.missed);
       } else {
-        const pasteTarget = claude || firstAgy ? withFinalConfirm(writer, confirm(false, context.pane)) : { writer, confirm: confirm(false, context.pane) };
+        const pasteTarget = claude || firstAgy ? withFinalConfirm(writer, confirm(context.pane)) : { writer, confirm: confirm(context.pane) };
         await inputController.sendText(pasteTarget.writer, paneId, `\u001b[200~${closeMention(sent)}\u001b[201~`, { confirm: pasteTarget.confirm, guard: () => allowed() && inTime() && (wrote = true) }).catch((error: unknown) => {
           if (refusedFirstWrite(error)) wrote = false;
           if (error instanceof HerdrError && error.code === "cancelled") {
@@ -408,6 +410,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         wrote = true;
         if (firstAgy) identity.agyPasted = closeMention(sent);
       }
+      const typedBefore = inputLedger.inputMark(paneId);
       // fixed wait: the TUI takes the paste before its Enter, which arriving with it could read as a newline
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
       const enterRefused = (error: unknown): never => {
@@ -490,19 +493,26 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const readsBox = queueKey && queueBoxEmpty(agent, context.screen);
       let boxMark: number | undefined;
       let boxChanged = false;
+      let boxLeft = QUEUE_BOX_MS;
       const boxHolds = async (): Promise<boolean> => {
-        for (let look = 0; look < QUEUE_BOX_LOOKS; look++) {
-          // the agent may not have drawn the paste yet
-          if (look > 0) await Bun.sleep(50);
+        const deadline = performance.now() + boxLeft;
+        while (performance.now() < deadline) {
           boxMark = inputLedger.inputMark(paneId);
-          if (queueBoxHolds(agent, (await paneRead({ paneId, source: "detection", format: "text" })).text, closeMention(sent))) return true;
+          // a read that fails, or that its limit ends, says nothing of the box
+          const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: Math.ceil(deadline - performance.now()) }).then((read) => read.text, () => null);
+          boxLeft = deadline - performance.now();
+          if (boxLeft <= 0) break;
+          if (screen !== null && queueBoxHolds(agent, screen, closeMention(sent))) return true;
+          // the agent may not have drawn the paste yet
+          await Bun.sleep(Math.min(50, boxLeft));
         }
         boxChanged = true;
         return false;
       };
-      const pasteConfirm = confirm(true, beforeEnter.pane);
+      const pasteConfirm = confirm(beforeEnter.pane);
       const enterConfirm = readsBox ? async () => (pasteConfirm === undefined || await pasteConfirm()) && await boxHolds() : pasteConfirm;
-      const enterTarget = claude ? withFinalConfirm(writer, enterConfirm) : { writer, confirm: enterConfirm };
+      const drawn = claude && claudePasteDrawn(claude, redraw, paneId, lease.cols, closeMention(sent), () => allowed() && inputLedger.inputMark(paneId) === typedBefore, claudePaste);
+      const enterTarget = drawn ? withFinalConfirm(writer, drawn.confirm, drawn.ask) : { writer, confirm: enterConfirm };
       await (steeringClaude && lease.windows === true
         ? inputController.sendText(enterTarget.writer, paneId, CLAUDE_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) && claudePaste.stillVouches() })
         : inputController.sendKeys(enterTarget.writer, paneId, keys, { direct, confirm: enterTarget.confirm, guard: () => {
