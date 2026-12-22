@@ -20,8 +20,7 @@
  */
 
 import type { deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../../packages/crypto/relay-server-proof.ts";
-import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, SERVER_PROOF_REQUIRED } from "../../packages/crypto/relay-server-proof-codes.ts";
-import { RELAY_CLIENTS_FULL, RELAY_CONTROL_REPLACED, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, RELAY_PENDING_FULL } from "../../packages/protocol/relay-pass.ts";
+import { RELAY_CLIENTS_FULL, RELAY_CONTROL_REPLACED, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, RELAY_PENDING_FULL, SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, SERVER_PROOF_REQUIRED } from "../../packages/protocol/relay-pass.ts";
 import { checkPass, passMayHold, passMode, passNotice, type PassPolicy, type PassResult, type PassState } from "./pass.ts";
 import { IDLE_MS, KEEPALIVE_PING, KEEPALIVE_PONG, WIRE_VERSION, passRefusal } from "./room-wire.ts";
 

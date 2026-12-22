@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startBunRelay, type BunRelay } from "./bun.ts";
 import { passPolicy } from "./pass.ts";
-import { RELAY_PASS_HEADER, signRelayPass } from "../../packages/protocol/relay-pass.ts";
+import { RELAY_PASS_HEADER, signRelayPass, SERVER_PROOF_CLOSE } from "../../packages/protocol/relay-pass.ts";
 import { relayPassFromArgs } from "./bun-limits.ts";
-import { SERVER_PROOF_CLOSE } from "../../packages/crypto/relay-server-proof.ts";
 import { BUFFER_FRAMES, CLOSE, MAX_CLIENTS, MAX_MESSAGE_BYTES, MAX_PENDING } from "./core.ts";
 import { KEEPALIVE_PING, KEEPALIVE_PONG } from "./room-wire.ts";
 import { Peer, answerChallenge, equalBytes, establish, newServer, openPair, openServer, randomServerId, relayUrls } from "./relay-test-client.ts";

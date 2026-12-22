@@ -5,8 +5,6 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 
-export * from "./relay-server-proof-codes.ts";
-
 export interface ProofRoute {
   readonly server_id: string;
   /**
