@@ -442,7 +442,7 @@ async function unseenKeyPc(answers: readonly ("refuse" | "admit")[], newUntil: s
   const run = await accountPc({ newUntil, open: async (offer, options) => {
     if (options?.accountOpensAll !== true) { joins++; throw new MuxProtocolError("auth_failed", ""); }
     keys.push((await options.store?.get(offer.server_id))?.public_spki);
-    // what a PC answers a key it has not read from the account yet (server/relay/session.ts): a bare auth_failed
+    // what a PC answers a key it has not read from the account yet (apps/host/relay/session.ts): a bare auth_failed
     if ((answers[keys.length - 1] ?? answers.at(-1)) === "refuse") throw new MuxProtocolError("auth_failed", "");
     return new Admitted(offer);
   } });
@@ -1479,6 +1479,27 @@ describe("a PC's page that failed for want of a network", () => {
     browser.setVisibility("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     await run.settled(() => tries() === 2);
+  }, 5000);
+
+  // the account read before the open is part of the attempt: a return of the network from before it is used up by it
+  it.each(["a press of Try again", "the wait's own next try"])("says after one wait that the account did not answer, when the network came back before %s", async (begun) => {
+    browser.setVisibility("visible");
+    const pressed = begun === "a press of Try again";
+    const run = await accountPc({ open: async () => { throw new MuxProtocolError(pressed ? "admission" : "auth_failed", ""); } });
+    jest.useFakeTimers();
+    await run.openPage();
+    await run.settled(() => pressed ? shows(run) === "failed" : waitingForTheRead(run));
+    window.dispatchEvent(new Event("online"));
+    run.holdDirectory();
+    if (pressed) run.current().onRetry(); else jest.advanceTimersByTime(65_000);
+    expect([shows(run), waitingForTheRead(run)]).toEqual(["connecting", false]);
+    jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+    await run.settled(() => shows(run) === "failed");
+    await Promise.resolve();
+    expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-silent" });
+    // a return after the attempt began still gets its one try
+    window.dispatchEvent(new Event("online"));
+    expect(shows(run)).toBe("connecting");
   }, 5000);
 
   it("leaves a PC that is off to Check again", async () => {

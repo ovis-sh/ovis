@@ -28,6 +28,8 @@ const HOLD_RETRY_MAX_MS = 30_000;
 export function createShellFailure(p: ShellPorts) {
   const { navigate } = p;
   const accountOpenAgain = async (attempt: Attempt, tries: number): Promise<void> => {
+    // the attempt begins with this read, not with the open after it (NetworkRetry)
+    p.began();
     const serverId = attempt.offer.server_id, name = attempt.offer.name ?? null;
     p.show({ kind: "connecting", name }, attempt);
     const read = await readAccountWithin();
