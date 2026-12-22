@@ -175,8 +175,9 @@ it.each([["long", 1], [undefined, 0]] as const)("a turn of a few seconds that en
 });
 
 /** An agent at work and those it gives tasks to, told to the real rule, the phone and the chat as the server tells them. */
-function crew(prefs: AlertPrefs = DEFAULT) {
-  const all = phone(prefs);
+function crew() {
+  // errors off, so that nothing but a finish can tell of the work
+  const all = phone({ ...DEFAULT, error: false });
   const status = new Map<string, AgentStatus>([[LEAD, "working"]]);
   const listed = new Map<string, Delegation>();
   const workers: WorkerFinishes = new WorkerFinishes({

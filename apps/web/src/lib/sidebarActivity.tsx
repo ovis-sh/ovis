@@ -1,9 +1,10 @@
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { continuedStatusSession, differentStatusOwner } from "../../../../packages/protocol/agent-status.ts";
-import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
-import { liveSeqs, newSeqMemory, shownStatus, type SeenRecord, type SeqMemory } from "./sidebarOrder.ts";
+import { changeTime, changeTimes } from "./agentStateSince.ts";
+import { liveSeqs, newSeqMemory, shownStatus, stateSeqs, type SeenRecord, type SeqMemory } from "./sidebarOrder.ts";
 import { cleanSeen, loadSeen, saveSeen, seenKey, SEEN_LIMIT, subscribeSeen } from "./seenFinishes.ts";
 import { conversationFinishEvidence } from "./panePresentation.ts";
 import { fetchBridgeHealth } from "./api.ts";
@@ -12,8 +13,9 @@ export interface SidebarActivity {
   seqs: (machineId: string) => ReadonlyMap<string, number>;
   status: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "agent_status" | "background_wait" | "finish_id" | "turn_failed">) => AgentStatus | undefined;
   /**
-   * The hub's change time the Activity order of several PCs' agents goes by (lib/agentRoster.ts), a held row's where
-   * its work began; absent, the pane's own.
+   * The time the Activity order of several PCs' agents goes by (lib/agentRoster.ts), a held row's where its work
+   * began: `changeTime` on the server's own PC, whose core reads the server's clock. Another PC's clock may be wrong,
+   * so its agents go by the pane's own `changed_at`, which the server dates.
    */
   changedAt?: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "changed_at">) => number | undefined;
 }
@@ -36,7 +38,7 @@ export const useSidebarActivity = (): SidebarActivity => useContext(SidebarActiv
 export const WORKING_HOLD_MS = 15_000;
 
 /**
- * A pane's run of work as the list draws it: the status seen last, the counter and the hub's change time it sorts by,
+ * A pane's run of work as the list draws it: the status seen last, the counter and the change time it sorts by,
  * the end of its pause's hold, and whether it came back to work within one.
  */
 interface WorkRun { raw: AgentStatus | undefined; seq: number | undefined; at: number | undefined; until?: number; resumed?: true }
@@ -48,6 +50,8 @@ interface PaneRun extends WorkRun {
 interface MachineRuns {
   epoch: string | undefined;
   lifetime: string | undefined;
+  /** whether the runs hold herdr's counters or, where it gives none, times: a run of one never stands among the other */
+  counted: boolean;
   panes: ReadonlyMap<string, PaneRun>;
 }
 interface WorkHold {
@@ -74,11 +78,11 @@ function nextRun(run: WorkRun | undefined, raw: AgentStatus | undefined, seq: nu
 }
 
 /** A pause can bridge a missing report, never a confirmed change of conversation. */
-function paneRun(previous: PaneRun | undefined, pane: HerdrPane, counter: number | undefined, now: number): PaneRun {
+function paneRun(previous: PaneRun | undefined, pane: HerdrPane, counter: number | undefined, at: number | undefined, now: number): PaneRun {
   const before = previous && !differentStatusOwner(previous, pane) ? previous : undefined;
   const session = pane.agent_session;
   return {
-    ...nextRun(before, shownStatus(pane, null), counter, pane.changed_at, now),
+    ...nextRun(before, shownStatus(pane, null), counter, at, now),
     terminal_id: pane.terminal_id || before?.terminal_id || "",
     agent: pane.agent ?? null,
     agent_session: continuedStatusSession(before?.agent_session, session) ?? null,
@@ -152,7 +156,8 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
         kept = { epoch, memory: newSeqMemory() };
         memories.current.set(machine.id, kept);
       }
-      const computed = liveSeqs(machine.snapshot, kept.memory);
+      const counted = liveSeqs(machine.snapshot, kept.memory);
+      const computed = counted.size > 0 ? counted : changeTimes(machine.snapshot?.panes);
       const existing = prev.get(machine.id);
       const stable = existing !== undefined && sameNumberMap(existing, computed) ? existing : computed;
       if (stable !== existing) changed = true;
@@ -180,7 +185,8 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       const prior = runs.current.get(machine.id);
       const epoch = machine.snapshot?.finish_epoch;
       const lifetime = machine.snapshot?.herdr_lifetime;
-      const before = prior && prior.epoch === epoch && prior.lifetime === lifetime ? prior.panes : undefined;
+      const counted = stateSeqs(machine.snapshot).size > 0;
+      const before = prior && prior.epoch === epoch && prior.lifetime === lifetime && prior.counted === counted ? prior.panes : undefined;
       const after = new Map<string, PaneRun>();
       const counters = seqsByMachine.get(machine.id) ?? NO_SEQS;
       const resting = new Set<string>();
@@ -188,7 +194,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       let drawn: Map<string, number> | undefined;
       for (const pane of machine.snapshot?.panes ?? []) {
         const counter = counters.get(pane.pane_id);
-        const run = paneRun(before?.get(pane.pane_id), pane, counter, now);
+        const run = paneRun(before?.get(pane.pane_id), pane, counter, machine.id === LOCAL_MACHINE ? changeTime(pane) : pane.changed_at, now);
         after.set(pane.pane_id, run);
         if (run.until !== undefined) { resting.add(pane.pane_id); end = Math.min(end, run.until); }
         if (run.seq !== counter) {
@@ -198,7 +204,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
         }
         if (run.at !== pane.changed_at) keptTimes.set(pane.pane_id, run.at);
       }
-      kept.set(machine.id, { epoch, lifetime, panes: after });
+      kept.set(machine.id, { epoch, lifetime, counted, panes: after });
       const heldBefore = prev.held.get(machine.id), seqsBefore = prev.seqs.get(machine.id), timesBefore = prev.times.get(machine.id);
       const heldNow = heldBefore !== undefined && sameSet(heldBefore, resting) ? heldBefore : resting;
       const seqsNow = seqsBefore !== undefined && sameNumberMap(seqsBefore, drawn ?? counters) ? seqsBefore : drawn ?? counters;

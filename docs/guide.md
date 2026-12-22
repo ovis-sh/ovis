@@ -295,7 +295,7 @@ Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such w
 | **See each PC's load** | The status bar shows the selected PC's CPU, memory and fullest disk; click it for details. Turn it off in **Settings → PCs & devices → More settings → PC load in the status bar**. |
 | **Answer prompts** | Approval, question and plan menus become cards. Tap an option, or type its number in the composer. The server checks that the menu is still current before answering. |
 | **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. [Send a follow-up](#send-a-follow-up) while the agent works. `/resume` opens **Earlier sessions…**. [Agent commands in Chat](agent-commands.md) explains where each agent's commands come from. |
-| **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes or its terminal ends. |
+| **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes, stops on an error or its terminal ends. A plain shell that ends alerts nobody. |
 | **Open what agents make** | A file path in an answer opens in a viewer (images, video, audio, PDF, text), or find it with **Browse files**, and download it to your phone. A link with `:line` or `#L12` opens at that line. |
 | **Edit a text file** | Off by default: turn on **Settings → Chat → File viewer → Edit text files** on this device. A UTF-8 text file under the pane's folder, up to 1 MB, then shows **Edit file**; **Save** asks once more, and writes nothing if the file changed on the PC since you opened it. Only a device that drives the PC can edit, never a file outside the pane's folder or in `.git`, and only on Linux and macOS PCs. |
 | **Keep a file per tab** | Off by default: turn on **Settings → Chat → Reopen files on return** on this device, and a file left open on a tab shows again when you come back to it. |
@@ -528,7 +528,8 @@ whether the test was sent or failed; a missing subscription offers **Turn alerts
 An Ovis window in use on any device holds back alerts: one in front, with a key, a pointer or a touch in the last two
 minutes. They go out about ten seconds after the last such window was left, hidden or no longer used. A question, a
 finish or an error goes out after five minutes in any case; that a terminal ended does not, as you were there all along.
-A finish is not sent once you opened its pane, or touched a key or the pointer in the window that shows it. Each pane
+A finish is not sent once you opened its pane, or touched a key or the pointer in the window that shows it. An open
+window itself says nothing of a terminal that ends after a short turn, unless **Any turn finished** is on. Each pane
 keeps one alert: a new one replaces its last.
 
 An agent that another agent gave a task (`ovis sdk`, **tasks**) alerts you of its questions and errors, not of its finish:

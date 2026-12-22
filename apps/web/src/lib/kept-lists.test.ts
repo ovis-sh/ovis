@@ -91,8 +91,8 @@ describe("alert filters", () => {
 
   it("sends the choice of a task for another agent only where one was made, and counts it as changed only while on", () => {
     const prefs = { input: true, done: "long" } as const;
-    expect(withAlertFilters(prefs, { pcsOff: [] })).toEqual(prefs);
-    expect(withAlertFilters(prefs, { workers: true, pcsOff: [] })).toEqual({ ...prefs, workers: true });
+    expect(withAlertFilters(prefs, { pcsOff: [] })).toEqual({ ...prefs, error: true });
+    expect(withAlertFilters(prefs, { workers: true, pcsOff: [] })).toEqual({ ...prefs, error: true, workers: true });
     expect([true, false, undefined].map((workers) => alertFiltersChanged({ workers, pcsOff: [] }, true))).toEqual([1, 0, 0]);
   });
 

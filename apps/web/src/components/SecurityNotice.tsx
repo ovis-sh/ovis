@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { copyText } from "../lib/clipboard.ts";
 import { useT } from "../lib/i18n.ts";
 
 import "./SecurityNotice.css";
@@ -12,12 +13,20 @@ const dismissedRows = new Set<string>();
 
 /**
  * Quiet SSH bridge security notices for the selected PC: an SSH PC reached without the protected
- * channel (`bridge_fallback`), or an older bridge left running beside the new one (`leftover_bridge`).
+ * channel (`bridge_fallback`), or an older bridge left running beside the new one (`leftover_bridge`),
+ * with a Copy for the command that stops it: the line cuts that command short.
  * One line in the page's flow, above the panes: it covers no terminal or composer.
  */
 export function SecurityNotice({ pc, row }: { readonly machineId?: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "bridge_fallback" | "leftover_bridge"> | undefined }) {
   const t = useT();
   const [, dismissedNow] = useState(0);
+  // the last copy: Copied speaks of its command only, and each copy starts its moment anew
+  const [copied, setCopied] = useState<{ command: string } | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = window.setTimeout(() => setCopied(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const fallbackKey = row?.bridge_fallback === true ? `${row.id} fallback` : undefined;
   const leftoverKey = row?.leftover_bridge !== undefined ? `${row.id} leftover` : undefined;
   const quiet = fallbackKey !== undefined && !dismissedRows.has(fallbackKey)
@@ -32,6 +41,7 @@ export function SecurityNotice({ pc, row }: { readonly machineId?: string; reado
         }
       : undefined;
   if (quiet === undefined) return null;
+  const command = quiet.kind === "leftover_bridge" ? row!.leftover_bridge!.command : null;
   return (
     <div className="update-notice" role="status" data-testid="security-notice" data-security-notice={quiet.kind}>
       <UiTooltipProvider>
@@ -41,6 +51,7 @@ export function SecurityNotice({ pc, row }: { readonly machineId?: string; reado
         </UiTooltip>
       </UiTooltipProvider>
       <div className="notice-actions">
+        {command !== null && <Button className="pointer-coarse:[&.btn]:min-h-[var(--touch-target)]" onClick={() => void copyText(command).then((ok) => { if (ok) setCopied({ command }); })}>{t(copied?.command === command ? "Copied" : "Copy")}</Button>}
         <Button className="pointer-coarse:[&.btn]:min-h-[var(--touch-target)]" onClick={() => { dismissedRows.add(quiet.key); dismissedNow((count) => count + 1); }}>{t("OK")}</Button>
       </div>
     </div>

@@ -1,6 +1,7 @@
 /** The Web Push service. What it is told and keeps (its files, the alert timing, the PushService contract) is in push-payload.ts, which describes it all. */
 
 import { remember } from "../../platform/remember.ts";
+import { AgentPanes } from "../../../../packages/protocol/agent-panes.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
@@ -30,16 +31,11 @@ import { writePrivateState } from "../../platform/private-state.ts";
 export { defaultStateDir } from "../../platform/update-state.ts";
 import { PushTopics } from "./push-topics.ts";
 import { ALERT_CLOCK, AlertRun, type AlertTry, type AlertTryNow } from "./alert-run.ts";
-import { alertTitle, classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, failedMessage, FOCUSED_ALERT_WAIT_MS, mayTakeLater, normalizeEndpoint, onPc, parseSubscription, placeOf, PUSH_TIMEOUT_MS, pushTtlSeconds, pushUrgency, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, readActions, readExtraKeys, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, retryAfterMs, type RetiredMark, samePhoneApp, type Scheduled, statusMessage, storedSubscription, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
-import { parseQuestions, QuestionBook, type QuestionFacts, type SavedQuestion } from "./question-book.ts";
+import { alertTitle, classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, expire, failedMessage, FOCUSED_ALERT_WAIT_MS, mayTakeLater, normalizeEndpoint, onPc, parseSubscription, placeOf, PUSH_TIMEOUT_MS, pushTtlSeconds, pushUrgency, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, readActions, readExtraKeys, readQuestions, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, retryAfterMs, type RetiredMark, samePhoneApp, type Scheduled, statusMessage, storedSubscription, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
+import { QuestionBook, type QuestionFacts } from "./question-book.ts";
 
 /** Begins the alert webhook's name among the devices a question is still to be told to; its destination is the rest. */
 const WEBHOOK = "webhook:";
-
-function readQuestions(path: string): SavedQuestion[] {
-  // an unreadable file only means that what waits now is told once more
-  try { return parseQuestions(readJson(path)); } catch { return []; }
-}
 
 export function createPushService(options: PushServiceOptions): PushService {
   const vapidPath = join(options.stateDir, "vapid.json");
@@ -128,17 +124,6 @@ export function createPushService(options: PushServiceOptions): PushService {
     return subscriptions;
   }
 
-  function expire<T>(entries: Map<string, T>, at: (entry: T) => number, ttl: number): boolean {
-    const cutoff = (options.now ?? Date.now)() - ttl;
-    let changed = false;
-    for (const [key, entry] of entries) {
-      if (at(entry) > cutoff) continue;
-      entries.delete(key);
-      changed = true;
-    }
-    return changed;
-  }
-
   /**
    * Writes the list back. Never throws: neither a read of the list (a subscribe's retired check) nor a
    * retirement may fail on it, as the list is telemetry (#2013). The list stays as it is in memory, and
@@ -203,7 +188,7 @@ export function createPushService(options: PushServiceOptions): PushService {
 
   function deliveryStore(): Map<string, DeliveryRecord> {
     if (deliveries) {
-      if (expire(deliveries, (record) => record.at, DELIVERY_TTL_MS)) persistDeliveries();
+      if (expire(deliveries, (record) => record.at, (options.now ?? Date.now)() - DELIVERY_TTL_MS)) persistDeliveries();
       return deliveries;
     }
     deliveries = new Map();
@@ -434,6 +419,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   const turnStart = new Map<string, number>();
   /** measured duration of the last reported turn, kept while a card wait still covers a finish */
   const turnWorked = new Map<string, number | null>();
+  const agentPanes = new AgentPanes();
   const waiting = new Map<string, Scheduled>();
   const unsent = new Set<Scheduled>();
   const inFlight = new Set<Promise<void>>();
@@ -672,6 +658,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   /** `timed`: a turn this change begins is timed from now; a first reading came after its turn began. `reported`: status without card-wait overlay, which long-turn duration is measured from. */
   async function statusChanged(paneId: string, status: AgentStatus, machineId: string, timed: boolean, reported: AgentStatus = status): Promise<void> {
     const key = paneStorageId(machineId, paneId);
+    agentPanes.heard(key, status);
     const previousReported = lastReported.get(key);
     lastReported.set(key, reported);
     let worked: number | null = null;
@@ -888,6 +875,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         titles.set(key, `${machineName ? machineName + " · " : ""}${withWindowName(pushPaneTitle(pane), window)}`);
         if (window !== null) windows.set(key, window); else windows.delete(key);
         workspaces.set(key, pane.workspace_id);
+        agentPanes.see(key, pane);
         if (pane.agent_kind) kinds.set(key, pane.agent_kind); else kinds.delete(key);
         if (pane.terminal_id) terminals.set(key, pane.terminal_id);
         if (!lastReported.has(key)) lastReported.set(key, seedOptions?.reported?.get(pane.pane_id) ?? pane.agent_status);
@@ -959,7 +947,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     roster(panes, askedAt) { options.mutes?.roster("local", panes, askedAt); },
     resetLocal() {
       for (const entry of unsent) if (entry.machineId === "local") { entry.silenced = true; entry.cancel(); }
-      for (const store of [lastStatus, glimpsed, lastReported, titles, windows, workspaces, terminals, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked]) {
+      for (const store of [lastStatus, glimpsed, lastReported, titles, windows, workspaces, terminals, kinds, turnStart, turnWorked, waiting, changes, epochs, hooked, agentPanes]) {
         for (const key of store.keys()) if (!key.startsWith("remote:")) store.delete(key);
       }
       // a terminal may outlive the herdr that ran it: its question is judged when the next one lists it
@@ -1007,6 +995,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     moved(from, to, status, machineId = "local") {
       const before = paneStorageId(machineId, from);
       const after = paneStorageId(machineId, to);
+      if (before !== after) agentPanes.moved(before, after);
       if (before === after || !(lastStatus.has(before) || glimpsed.has(before))) return;
       if (status === "working") {
         // Preserve ordinary finish delivery on a move, but the long presence fallback requires no follow-up.
@@ -1110,7 +1099,10 @@ export function createPushService(options: PushServiceOptions): PushService {
       changes.delete(key);
       turnStart.delete(key);
       turnWorked.delete(key);
-      if (muted(machineId, paneId)) return;
+      const agentRan = agentPanes.had(key);
+      // the ID may name a new terminal next, whose agent is told by its status first
+      agentPanes.delete(key);
+      if (!agentRan || muted(machineId, paneId)) return;
       // what the pane worked on was told to the agent that goes on with it. One that has not gone back to work never may
       const heard = (prefs: AlertPrefs | null | undefined): boolean => finishDue(prefs ?? DEFAULT_ALERTS, finish) === "never";
       const wanted = (subscription: PushSubscriptionRecord): boolean => wants(subscription, "ended", machineId) && !heard(subscription.alerts);

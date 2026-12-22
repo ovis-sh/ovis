@@ -99,7 +99,7 @@ import { cleanLine, isDivider, parsedByPublicPrompt } from "../../dialogs/shared
 import { isLoopbackHost } from "../access/access.ts";
 import type { AlertClock } from "./alert-run.ts";
 import type { AlertWebhook } from "./alert-webhook.ts";
-import type { QuestionMark } from "./question-book.ts";
+import { parseQuestions, type QuestionMark, type SavedQuestion } from "./question-book.ts";
 import { privateStateRefusal } from "../../platform/private-state.ts";
 
 /**
@@ -139,8 +139,8 @@ export const DEFAULT_SUBJECT = "https://github.com/ovis-sh/ovis";
 /**
  * The largest encrypted body the phone app's push relay passes on (apps/push-relay/worker.ts `push`): it
  * base64s the body into `{"aps":{"alert":{"body":FALLBACK_BODY},"mutable-content":1},"ovis":"…"}`,
- * 74 bytes besides the base64, and answers 413 when that is over MAX_APNS_BYTES, 4,096 (FCM's
- * limit too). floor((4096 - 74) / 4) * 3 = 3,015.
+ * 73 bytes besides the base64, and answers 413 when that is over MAX_APNS_BYTES, 4,096 (FCM's
+ * limit too). floor((4096 - 73) / 4) * 3 = 3,015.
  */
 export const RELAY_MAX_BODY_BYTES = 3015;
 export const RELAY_ENDPOINT_PATH = /^\/v1\/push\/[^/]+$/;
@@ -294,7 +294,10 @@ export interface PushService {
    * herdr-core is told that the finish is seen, and answers with a status.
    */
   finishRead(paneId: string, how: { shown: boolean; marked: boolean }, machineId?: string): void;
-  /** `finish`: how a finish of the pane was alerted when it ended (`finishAlert`), as nothing knows the pane any more */
+  /**
+   * The pane's terminal ended by itself: told of a pane an agent runs or ran in, not of a plain shell (agent-panes.ts).
+   * `finish`: how a finish of the pane was alerted when it ended (`finishAlert`), as nothing knows the pane any more.
+   */
   onEnded(paneId: string, machineId?: string, finish?: string): Promise<void>;
   /** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, as an ended one */
   onTerminalsLost(machineId?: string): Promise<void>;
@@ -357,6 +360,22 @@ export function readExtraKeys(stateDir: string): Map<string, VapidKeys> {
     console.error(`Cannot read ${path} (${(error as NodeJS.ErrnoException).code ?? "not JSON"}); subscriptions taken over from another state dir get no alerts until their devices subscribe again`);
   }
   return keys;
+}
+
+export function readQuestions(path: string): SavedQuestion[] {
+  // an unreadable file only means that what waits now is told once more
+  try { return parseQuestions(readJson(path)); } catch { return []; }
+}
+
+/** Drops the entries of `cutoff` or before; whether there were any. */
+export function expire<T>(entries: Map<string, T>, at: (entry: T) => number, cutoff: number): boolean {
+  let changed = false;
+  for (const [key, entry] of entries) {
+    if (at(entry) > cutoff) continue;
+    entries.delete(key);
+    changed = true;
+  }
+  return changed;
 }
 
 export function readJson(path: string): unknown {

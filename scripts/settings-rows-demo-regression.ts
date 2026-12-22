@@ -454,7 +454,7 @@ async function alertChipsReset(browser: import("playwright-core").Browser, url: 
   try {
     await context.addInitScript((settings) => {
       localStorage.setItem("ovis:settings", settings);
-      localStorage.setItem("ovis:alert-filters", JSON.stringify({ permission: false, error: true, workers: true, pcsOff: [] }));
+      localStorage.setItem("ovis:alert-filters", JSON.stringify({ permission: false, error: false, workers: true, pcsOff: [] }));
     }, JSON.stringify({ ...SETTINGS, alertDone: "always" }));
     const page = await context.newPage();
     const errors: string[] = [];
@@ -464,10 +464,10 @@ async function alertChipsReset(browser: import("playwright-core").Browser, url: 
     const pressed = async () => Object.fromEntries(await Promise.all(["Needs input", "Needs permission", "Long turn finished", "Any turn finished", "Task for another agent finished", "Stopped on an error"]
       .map(async (name) => [name, await chips.getByRole("button", { name, exact: true }).getAttribute("aria-pressed")])));
     await chips.waitFor();
-    assert.deepEqual(await pressed(), { "Needs input": "true", "Needs permission": "false", "Long turn finished": "true", "Any turn finished": "true", "Task for another agent finished": "true", "Stopped on an error": "true" }, "every turn lights the long turns too");
+    assert.deepEqual(await pressed(), { "Needs input": "true", "Needs permission": "false", "Long turn finished": "true", "Any turn finished": "true", "Task for another agent finished": "true", "Stopped on an error": "false" }, "every turn lights the long turns too");
     await dialogOf(page).getByRole("button", { name: "Restore defaults: Alert me when", exact: true }).click();
     await dialogOf(page).getByRole("button", { name: "Restore defaults: Alert me when", exact: true }).waitFor({ state: "detached" });
-    assert.deepEqual(await pressed(), { "Needs input": "true", "Needs permission": "true", "Long turn finished": "true", "Any turn finished": "false", "Task for another agent finished": "false", "Stopped on an error": "false" }, "↺ puts back all six");
+    assert.deepEqual(await pressed(), { "Needs input": "true", "Needs permission": "true", "Long turn finished": "true", "Any turn finished": "false", "Task for another agent finished": "false", "Stopped on an error": "true" }, "↺ puts back all six");
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

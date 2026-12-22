@@ -8,6 +8,7 @@ import type { Settings } from "./settings-model.ts";
 import { loadSeen } from "./seenFinishes.ts";
 import type { SelectionMark } from "./selectionMark.ts";
 import { alertIsOver, alertPcAllowed, closeAlerts, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
+import { AgentPanes } from "../../../../packages/protocol/agent-panes.ts";
 import { shownPaneMutes as currentPaneMutes, subscribeShownPaneMutes as subscribePaneMutes } from "./otherPcMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { pageInFront } from "./presence.ts";
@@ -123,6 +124,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     for (const event of events) window.addEventListener(event, unlock, true);
     return () => { for (const event of events) window.removeEventListener(event, unlock, true); };
   }, [settings.alertSound]);
+  const agentPanes = useRef(new AgentPanes());
   /** the questions told once what they ask for is known, by pane */
   const asked = useRef(new Map<string, { machineId: string; tell: (agentKind?: string) => void; timer: ReturnType<typeof setTimeout> }>());
   const settleAsked = useCallback((key: string, told: { agentKind?: string } | null) => {
@@ -155,10 +157,11 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
   useEffect(() => () => { dropAsked(); }, [locked]);
   /** Panes as last listed whose question was answered since: the page keeps such a row for a moment, and what it asked with it. */
   const answered = useRef(new WeakSet<HerdrPane>());
-  /** A PC's roster says what its panes ask, or that they ask nothing any more. */
+  /** A PC's roster says what its panes ask, or that they ask nothing any more, and which of them an agent runs in. */
   const settleByRoster = useCallback((machine: Machine) => {
     if (!machine.snapshot) return;
     const listed = new Map(machine.snapshot.panes.map((pane) => [paneStorageId(machine.id, pane.pane_id), pane]));
+    for (const [key, pane] of listed) agentPanes.current.see(key, pane);
     for (const [key, { machineId }] of asked.current) {
       if (machineId !== machine.id) continue;
       const pane = listed.get(key);
@@ -181,6 +184,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     settleAsked(before, {});
     const after = paneStorageId(machineId, to);
     moved.current.set(before, after);
+    agentPanes.current.moved(before, after);
     const waiting = held.current.get(before);
     if (!waiting) return;
     held.current.delete(before);
@@ -234,6 +238,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
   }, []);
   const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const key = paneStorageId(machine.id, message.pane_id);
+    agentPanes.current.heard(key, message.agent_status);
     const previous = statusRef.current.get(key);
     const status = statusToTell(message);
     statusRef.current.set(key, status);
@@ -287,7 +292,11 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const worked = endedTurn(turnStartRef.current, lastTurnRef.current, key, Date.now());
     settleAsked(key, null);
     held.current.delete(key);
-    if (!pane || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
+    if (pane) agentPanes.current.see(key, pane);
+    const agentRan = agentPanes.current.had(key);
+    // the ID may name a new terminal next, whose agent is told by its status first
+    agentPanes.current.delete(key);
+    if (!pane || !agentRan || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
     if (finishDue(alertsRef.current, pane.finish_alert) === "never") return;
     if (paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) || !dropletAllows(alertsRef.current, "done", worked)) return;
     dropIn(machine, pane, "ended");

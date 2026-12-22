@@ -6,7 +6,7 @@ import { activityOrder, isSeenDone, liveSeqs, newSeqMemory, shownStatus, stateSe
 import { DEFAULT_SETTINGS } from "./settings-model.ts";
 import { sanitizeSettings } from "./settings-sanitize.ts";
 import { oldestFirst } from "./agentRoster.ts";
-import { advanceStateStamps, reportedSince, stateLooks, stateSince, type SeenStamps } from "./agentStateSince.ts";
+import { advanceStateStamps, changeTimes, reportedSince, stateLooks, stateSince, type SeenStamps } from "./agentStateSince.ts";
 import { knownStatus } from "./status.ts";
 import { snapshotAfterStatus } from "../../../../packages/protocol/pane-status.ts";
 
@@ -147,6 +147,20 @@ describe("activity counters, independent of opened finishes", () => {
     const memory = newSeqMemory();
     liveSeqs(snap({ a: "idle", shell: "unknown" }, { a: 5 }), memory);
     expect([...liveSeqs(snap({ a: "idle", shell: "working", c: "done" }, { a: 5, c: 7 }), memory)]).toEqual([["a", 5], ["c", 7]]);
+  });
+
+  it("dates a row by the core's time for its state, else by the server's", () => {
+    const rows: HerdrPane[] = [
+      // finished long ago and opened just now: only the server saw a change
+      { ...pane("opened", "idle"), changed_at: 900, core_status_time: { state: "done", status_ms: 100 } },
+      { ...pane("recent", "idle"), changed_at: 200, core_status_time: { state: "idle", status_ms: 800 } },
+      { ...pane("undated", "idle") },
+      { ...pane("server", "idle"), changed_at: 500 },
+      // a report of another state than the row's dates nothing
+      { ...pane("stale", "working"), changed_at: 600, core_status_time: { state: "idle", status_ms: 950 } },
+      { ...pane("failed", "idle"), turn_failed: true, changed_at: 300, core_status_time: { state: "idle", status_ms: 990 } },
+    ];
+    expect([...changeTimes(rows)]).toEqual([["opened", 100], ["recent", 800], ["server", 500], ["stale", 600], ["failed", 300]]);
   });
 
   it("ranks blocked first, then raw recency, with stable ties", () => {

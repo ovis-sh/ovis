@@ -934,7 +934,7 @@ describe("native task lifecycle", () => {
     }
 
     // what the worker did before the restart was not seen, so its finish is alerted as anybody's (worker-finish.ts)
-    for (const [change, alert] of [["moved", "told"], ["restarted", undefined], ["restarted and moved", undefined]] as const) {
+    for (const [change, alert] of [["moved", "held"], ["restarted", undefined], ["restarted and moved", undefined]] as const) {
       it(`leaves the worker's finish ${alert ? "to the agent that gave the task" : "to anybody"}: ${change}`, () => withTempDir("task-report-", async dir => {
         const { client, state, id, finishes } = await after(dir, "claude", change);
         await client.tasks.report(id, { by: state.at, ...report });
@@ -1107,7 +1107,7 @@ describe("native task lifecycle", () => {
       if (worker === "codex") receipt("finished");
       is("done");
       expect((await client.tasks.read(task.id)).state).toBe(worker === "codex" ? "done" : "unknown");
-      expect([finishes.alertOf("B"), finishes.alertOf("A")]).toEqual(reports ? ["told", "long"] : [undefined, undefined]);
+      expect([finishes.alertOf("B"), finishes.alertOf("A")]).toEqual(reports ? ["held", "long"] : [undefined, undefined]);
       is("working");
       is("done");
       expect(finishes.alertOf("B")).toBeUndefined();
