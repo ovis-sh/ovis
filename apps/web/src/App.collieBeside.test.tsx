@@ -353,3 +353,112 @@ describe("the pane beside a Collie and the rest of the page", () => {
     }, { collie: false, view: "chat" });
   });
 });
+
+const chip = (pane = "c1"): HTMLElement | null => slotOf(pane)?.querySelector<HTMLElement>(".collie-look") ?? null;
+/** What the box of this Chat says its next message names. */
+const chipSays = (pane = "c1"): string | null => chip(pane)?.querySelector(".collie-look-name")?.textContent ?? null;
+const goesWith = (pane = "c1"): string | null => chip(pane)?.querySelector(".collie-look-chip")?.getAttribute("title") ?? null;
+const leaveOut = () => click(chip()!.querySelector<HTMLElement>(".collie-look-out")!);
+
+describe("the worktree the person looks at, in the box of its Collie's Chat", () => {
+  it("is the one beside, follows the next name, and is the last one looked at once it is closed", async () => {
+    await app(async ({ writes }) => {
+      await chatDrawn();
+      expect(chip()).toBeNull();
+      await press("fix-cart");
+      await chatDrawn("o1");
+      expect(chipSays()).toBe("Beside this chat: fix-cart");
+      expect(goesWith()).toBe('Goes with your message: [Worktree open beside this chat: "fix-cart" (/w2)]');
+      // only the Collie is told
+      expect(chip("o1")).toBeNull();
+      await press("fix-tax");
+      expect(chipSays()).toBe("Beside this chat: fix-tax");
+      await click(close("z1")[0]!);
+      await shows("c1*");
+      expect(chipSays()).toBe("Looked at last: fix-tax");
+      expect(writes).toEqual([]);
+    });
+  });
+
+  it("is the one the person went to in the sidebar, and still after a reload", async () => {
+    await app(async () => {
+      await sidebar("w3");
+      await shows("z1*");
+      await sidebar("w1");
+      await tab("c1");
+      await shows("c1*");
+      await chatDrawn();
+      expect(chipSays()).toBe("Looked at last: fix-tax");
+      expect(goesWith()).toBe('Goes with your message: [Worktree I looked at last: "fix-tax" (/w3)]');
+    });
+    await app(async () => { await chatDrawn(); expect(chipSays()).toBe("Looked at last: fix-tax"); });
+  });
+
+  it("stays left out in another tab and back, and is named again by its name", async () => {
+    await app(async () => {
+      await press("fix-cart");
+      await leaveOut();
+      expect(chip()).toBeNull();
+      await shows("c1* o1");
+      await tab("m1");
+      await tab("c1");
+      await shows("c1* o1");
+      await chatDrawn();
+      expect(chip()).toBeNull();
+      await press("fix-cart");
+      expect(chipSays()).toBe("Beside this chat: fix-cart");
+    });
+  });
+
+  it("is none once its worktree is gone, nor the worktree that has its place", async () => {
+    await app(async ({ push }) => {
+      await press("fix-cart");
+      expect(chipSays()).toBe("Beside this chat: fix-cart");
+      await push(roster({ w1: ["m1", "c1"], w3: ["z1"] }));
+      await shows("c1*");
+      expect(chip()).toBeNull();
+      const other = roster();
+      await push({ ...other, workspaces: other.workspaces.map((each) => each.workspace_id === "w2" ? { ...each, label: "fix-login", worktree: { ...each.worktree!, checkout_path: "/elsewhere" } } : each) });
+      expect(chip()).toBeNull();
+    });
+  });
+
+  it("is the one beside the Collie in the person's own split too", async () => {
+    storeSplit(ownSplit("a", here("z1")));
+    await app(async () => {
+      await shows("c1* z1");
+      await chatDrawn();
+      expect(chipSays()).toBe("Beside this chat: fix-tax");
+    });
+  });
+
+  it("is the last one looked at on a phone, where nothing stands beside", async () => {
+    wide = false;
+    await app(async () => {
+      await press("fix-cart");
+      await shows("o1*");
+      await chatDrawn("o1");
+      expect(chip("o1")).toBeNull();
+      await act(async () => { page.window.history.back(); });
+      await shows("c1*");
+      await chatDrawn();
+      expect(chipSays()).toBe("Looked at last: fix-cart");
+    });
+  });
+
+  it("does not exist for another agent of the project, nor with the switch off", async () => {
+    page.window.sessionStorage.setItem("ovis:looked", JSON.stringify([{ machineId: "local", collie: "c1", workspace: "w2", folder: "/w2", told: false, out: false }]));
+    await app(async () => {
+      await chatDrawn("m1");
+      expect(chip("m1")).toBeNull();
+      await tab("c1");
+      await chatDrawn();
+      expect(chipSays()).toBe("Looked at last: fix-cart");
+    }, { start: "m1", view: "chat" });
+    await app(async () => {
+      await chatDrawn();
+      expect(chip()).toBeNull();
+      expect(slotOf("c1").querySelector("textarea")!.hasAttribute("aria-describedby")).toBe(false);
+    }, { collie: false, view: "chat" });
+  });
+});

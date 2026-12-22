@@ -19,6 +19,7 @@ import { paneContextPress } from "./lib/paneCanvas.ts";
 import { PaneOpenFile } from "./components/PaneOpenFile.tsx";
 import { CollieNaming } from "./components/CollieNaming.tsx";
 import type { useCollieBeside } from "./lib/useCollieBeside.ts";
+import { useCollieLooks } from "./lib/useCollieLooks.ts";
 import { DocPanel } from "./components/DocPanel.tsx";
 import { BrowserPanelSlot } from "./components/BrowserPanelSlot.tsx";
 import { keptPage, webPage as pageFor } from "./lib/webPanel.ts";
@@ -162,6 +163,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
 }: AppPaneSlotsProps) {
   const t = useT();
   const machineIds = useMemo(() => machines.map((item) => item.id), [machines]);
+  const looks = useCollieLooks({ machineId: selectedMachineId, snapshot, paneId: selectedPaneId },
+    splitOn ? [...others.values()].map(({ target, machine }) => ({ machineId: target.machineId, snapshot: machine?.snapshot, paneId: target.paneId })) : []);
   return (
     <div ref={paneAreaRef} className={cn("pane-split relative flex flex-auto min-w-0 min-h-0 bg-surface-canvas", paneSplit && "is-split")} onDragEnterCapture={paneDragOver} onDragOverCapture={paneDragOver} onDragLeave={paneDragLeave} onDropCapture={paneDrop}>
       {shownSlots.map((slot) => {
@@ -269,7 +272,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                       machines={machines} machineId={machineId} pane={owner} close={close} inView={inView} />;
                   }} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <CollieNaming machineId={machineId} snapshot={slotSnapshot} paneId={item && collieAt(machineId, item.pane_id) ? item.pane_id : null} beside={wideScreen}
-                  shown={beside && beside.machineId === machineId && beside.collie === item?.pane_id ? beside.workspace : null} open={(...name) => { if (!active) activateSlot(slot, true); openWorktree(...name); }}><PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
+                  shown={beside && beside.machineId === machineId && beside.collie === item?.pane_id ? beside.workspace : null} open={(...name) => { if (!active) activateSlot(slot, true); openWorktree(...name); looks.lookAgain(...name); }}
+                  look={item ? looks.namedBy(machineId, item.pane_id, slotSnapshot) : null} onMark={looks.mark}><PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                   <PaneTerminal
                     presentationKey={paneContentKey(machine, item, item ? lensOf(item) : slotView)}
                     deviceWatching={viewOnly(machineId)}

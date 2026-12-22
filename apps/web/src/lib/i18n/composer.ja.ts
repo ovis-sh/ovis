@@ -337,4 +337,12 @@ export const COMPOSER_JA: Record<string, string> = {
   "Attached 1 line ({chars} chars) as {name}.": "1 行（{chars} 文字）を {name} として添付しました。",
   "Approve": "承認",
   "Reasoning": "推論",
+  "Worktree open beside this chat: {worktree}": "このチャットの横に開いているワークツリー: {worktree}",
+  "Worktree I looked at last: {worktree}": "私が最後に見たワークツリー: {worktree}",
+  "Beside this chat: {name}": "このチャットの横: {name}",
+  "Looked at last: {name}": "最後に見たワークツリー: {name}",
+  "Leave {name} out of your messages": "{name} をメッセージから外す",
+  "Worktree named in your message": "メッセージに記載されるワークツリー",
+  "Goes with your message: {line}": "メッセージと一緒に送信します: {line}",
+  "Not sent with a command or an answer": "コマンドや回答には付きません",
 };

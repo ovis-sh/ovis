@@ -41,8 +41,10 @@ import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
 import { UploadWait, type UploadWaitView } from "../lib/uploadWait.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
-import { commentsWait, holdsQuoteLine, messageWithComments, replyComments, replyCommentsKey, type ReplyComment } from "../lib/replyComments.ts";
-import { ReplyCommentsChip, useReplyComments } from "./ReplyComments.tsx";
+import { withLook } from "../lib/collieLook.ts";
+import { holdsQuoteLine, messageWithComments, replyComments, replyCommentsKey } from "../lib/replyComments.ts";
+import { CollieLookChip, useCollieLook } from "./CollieLook.tsx";
+import { ReplyCommentsChip, useCarriedComments } from "./ReplyComments.tsx";
 import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import {
   agentDisplayLabel,
@@ -277,12 +279,8 @@ export function Composer({
     return drafted(typeof value === "string" ? value : value(from), from, how);
   }, "box", thread ?? null), [boxed, draftKey, drafted, thread]);
   const commentsKey = replyCommentsKey(paneStorageId(machineId, paneId));
-  const storedComments = useReplyComments(commentsKey);
-  const comments = useMemo(() => storedComments.filter(item => item.codexThread === undefined || item.codexThread === thread), [storedComments, thread]);
-  const commentsHeld = comments.length > 0 && commentsWait(text, answerHint !== null);
-  const reservation = useSyncExternalStore(replyComments.subscribe, replyComments.reservation);
-  const free = useMemo(() => replyComments.unreserved(comments), [comments, reservation]);
-  const carried: readonly ReplyComment[] = commentsHeld ? [] : free;
+  const { comments, commentsHeld, carried } = useCarriedComments(commentsKey, thread, text, answerHint !== null);
+  const look = useCollieLook(text, answerHint !== null);
   const mounted = useRef(true);
   const openClaims = useRef(new Set<() => void>());
   const [caret, setCaret] = useState(text.length);
@@ -679,7 +677,7 @@ export function Composer({
   );
 
   /** what a Send pressed during an upload goes by */
-  const uploadView = (): UploadWaitView => ({ text, draftKey, replacements, drops: drops.current, agent, conversation, card: card?.id ?? null, comments: carried.map(({ id }) => id).join(" ") });
+  const uploadView = (): UploadWaitView => ({ text, draftKey, replacements, drops: drops.current, agent, conversation, card: card?.id ?? null, comments: [...carried.map(({ id }) => id), look.line].join(" ") });
   /** takes no upload's path until it is typed on, which ends the wait: nothing to wait for */
   const loneCommand = /^\/\S*$/u.test(text);
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
@@ -731,7 +729,7 @@ export function Composer({
     const picked = carried.length === 0 && text === barePick.current && /^\/\S+ $/u.test(text);
     // the draft as saved, each image's label as its path: what the agent and the transcript read
     const draft = drafted(text);
-    const message = carried.length > 0 ? messageWithComments(carried, draft) : picked ? draft.trimEnd() : draft;
+    const message = withLook(carried.length > 0 ? messageWithComments(carried, draft) : picked ? draft.trimEnd() : draft, look.line);
     if (message.length > MAX_COMPOSER_CHARS) {
       setNote(carried.length > 0 ? t("Too long with the comments: remove a comment or shorten the message.")
         : t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(message.length - MAX_COMPOSER_CHARS) }));
@@ -756,6 +754,7 @@ export function Composer({
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
       if (result === false) turnedAway?.();
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
+      if (result === true && look.line) look.told();
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
       if (typeof result === "object" && "withheld" in result) {
@@ -807,7 +806,7 @@ export function Composer({
       dictation.forget();
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
-        const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
+        const agentOnly = sentComments.length > 0 || look.line !== "" || composerDrafts.isAgentOnly(draftKey);
         const result = now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
           : hold ? onSend(message, clearDraft, sendAnyway, agentOnly, false, true)
           : agentOnly ? onSend(message, clearDraft, sendAnyway, true) : onSend(message, clearDraft, sendAnyway);
@@ -832,7 +831,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, dictation.forget, draftKey, drafted, forgetErased, kind, look, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -1054,6 +1053,7 @@ export function Composer({
         onReply={(reply) => { tally(() => usageCounters.paneUse("composer_quick_reply", machineId)); sendQuick(reply); }} />
 
       <ReplyCommentsChip comments={comments} storageKey={commentsKey} waiting={commentsHeld} />
+      <CollieLookChip look={look} box={textareaRef} />
 
       {/* why the message in the box did not go: on the box's top edge, read with it, its one way on beside it */}
       <ComposerNoteLine note={note} waitsForUpload={waitsForUpload} attachments={attachments} connected={connected} sending={sending}
@@ -1126,6 +1126,7 @@ export function Composer({
           value={composingPrefix.current + fieldText(text)}
           placeholder={placeholder}
           aria-label={t("Message")}
+          aria-describedby={look.chip?.id}
           aria-controls={menuOpen ? menuId : undefined}
           aria-expanded={menuOpen}
           aria-activedescendant={menuOpen ? `${menuId}-${selectedIndex}` : undefined}
