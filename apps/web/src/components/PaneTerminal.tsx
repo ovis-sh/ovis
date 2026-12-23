@@ -1110,6 +1110,7 @@ export function PaneTerminal({
           ? message : { ...message, serverOwned: false, state: "uncertain" as const })}
         connected={connected}
         agent={agent}
+        agentStatus={agentStatus}
         agyBackground={agyBackground}
         blocked={held || secretActive || ended || heldByOpenQueue || answering !== null}
         unsaved={pendingMessages.isUnsaved(queueOwner)}

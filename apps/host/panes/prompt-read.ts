@@ -28,7 +28,9 @@ import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRe
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
 import { type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, own, parsedByPublicPrompt, publicPrompt } from "../dialogs/shared.ts";
-import { liveScreen, parsePrompt } from "../dialogs/live.ts";
+import { liveScreen, parsePrompt, promptTailIsActive } from "../dialogs/live.ts";
+import { asksAtRest, capabilities } from "../runtime/capabilities.ts";
+import type { CardRead } from "./card-waits.ts";
 import { servedPagedQuestion } from "../agents/codex/codex-question.ts";
 import { codexAsyncAnswered, codexAsyncAnswerMatches, codexPagedQuestionOpen } from "../dialogs/codex.ts";
 import { agyCardPending } from "../dialogs/agy.ts";
@@ -38,6 +40,7 @@ import { openCodePermissionPrompt } from "../dialogs/opencode.ts";
 import { pendingPiQuestionnaires } from "../agents/pi/pi-questionnaire.ts";
 import { isPiQuestionnaireScreen, parsePiQuestionnaire, piQuestionnaireOf } from "../dialogs/pi-questionnaire.ts";
 import { parsePiAsk } from "../dialogs/pi-ask.ts";
+import { parsePiDialog } from "../dialogs/pi.ts";
 import { copilotDialogText, parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { titleStatus } from "../../../packages/hc/agent-identity.ts";
 import { recordFor, recordRequest, withAgentRecord } from "./record-cards.ts";
@@ -1064,10 +1067,11 @@ export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], optio
  * The readers whose card is the agent asking its user something it waits on: a permission, a question, a plan to
  * approve, a confirmation or a menu it opened by itself (Claude's folder trust, Codex's continue menu). Not a picker
  * the user opened (a `/model` or `/effort` list, Claude's goal dialog), not a held message, and never a fallback card,
- * which only stands for a status someone reported. pi is not read here (shownPromptText).
+ * which only stands for a status someone reported. Of pi's, only the permission dialog of its shell commands: any other
+ * may be a menu the user opened.
  */
 const WAITING_RESPONDERS: ReadonlySet<string> = new Set([
-  "claude-approval", "claude-confirm", "claude-plan", "claude-question", "claude-scrolled", "claude-submit", "cmd-question",
+  "claude-approval", "claude-auto-check", "claude-confirm", "claude-plan", "claude-question", "claude-scrolled", "claude-submit", "cmd-question",
   "codex-approval", "codex-question", "codex-async-question", "codex-queued-question", "codex-menu",
   "agy-question", "agy-approval", "agy-trust", "devin-trust", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
   "omp-approval", "omp-form", "omp-question", "omp-submit", "opencode-v1-question", "opencode-question", "opencode-permission",
@@ -1075,6 +1079,7 @@ const WAITING_RESPONDERS: ReadonlySet<string> = new Set([
 
 /** What the waiting a card stands for is about, in the words an agent's own report uses (`kind`); null: it does not say. */
 export function waitingKindOf(prompt: InteractivePrompt): "permission" | "question" | null | undefined {
+  if (parsedByPublicPrompt.get(prompt)?.responder === "pi-question" && approvalDialog(prompt)) return "permission";
   if (!WAITING_RESPONDERS.has(parsedByPublicPrompt.get(prompt)?.responder ?? "")) return undefined;
   return prompt.kind === "approval" || prompt.kind === "plan" ? "permission" : prompt.kind === "question" ? "question" : null;
 }
@@ -1085,17 +1090,23 @@ export function waitingKindOf(prompt: InteractivePrompt): "permission" | "questi
  * (it raced a change or an answer to another card, or failed). OpenCode's form kept from a lookup that no longer
  * answers is such a read: the card stays for its user, but whether it is still asked is not known. Read with the
  * caller's own OpenCode and omp state so it never overwrites the route's drafts, while sharing per-asking identity with
- * `askings` (never clearing an active page asking on a null or non-waiting read).
+ * `askings` (never clearing an active page asking on a null or non-waiting read). pi is read where the runtime takes its
+ * question for a rest (`asksAtRest`), and its screen alone: a pi-ask form is the route's (shownPromptText).
  */
-export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<{ kind: "permission" | "question" | null; id: string; asking?: string } | null | undefined> {
+export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<CardRead> {
   const cmd = cmdPending(approvalHub, pane.pane_id);
   if (cmd) return { kind: cmd.question ? "question" : "permission", id: cmd.id, asking: cmd.id };
-  const agent = pane.agent;
-  if (!agent || agent === "pi") return undefined;
+  const agent = pane.agent, rests = asksAtRest(capabilities(), agent);
+  if (!agent || (agent === "pi" && !rests)) return undefined;
   const epoch = promptEpoch, turns = answerTurns.get(pane.pane_id) ?? 0;
   const prior = askings.get(pane.pane_id);
   const before = prior === undefined ? undefined : { asking: prior, content: prior.content, call: prior.call, gjcCall: prior.gjcCall };
-  const known = await readKnownPrompt(pane.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, options.openCodeState, undefined, false, false, options.ompLookups).catch(() => undefined);
+  // moved: its user may have moved the cursor in the terminal, and it asks all the same. Nothing is answered from this read
+  const known = await (rests ? liveScreen(pane.pane_id).then((screen): Awaited<ReturnType<typeof readKnownPrompt>> => {
+    const dialog = parsePiDialog(screen, true);
+    return { prompt: dialog && promptTailIsActive(dialog, screen) ? publicPrompt(dialog) : null };
+  })
+    : readKnownPrompt(pane.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, options.openCodeState, undefined, false, false, options.ompLookups)).catch(() => undefined);
   if (epoch !== promptEpoch || known === undefined || known.stale || known.inputUnverified) return undefined;
   const clearAnswered = (): void => {
     const current = askings.get(pane.pane_id);
@@ -1117,7 +1128,7 @@ export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: 
   }
   const asking = waitingAskingId(pane.pane_id, known.prompt, parsed, turns, before);
   if (asking === undefined) return undefined;
-  return { kind, id, asking };
+  return { kind, id, asking, ...(rests && { rests: true as const }) };
 }
 
 type AnsweringListener = (paneId: string) => (delivered: boolean, asking?: string) => void;

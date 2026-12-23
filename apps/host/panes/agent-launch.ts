@@ -40,6 +40,9 @@ export function useApprovalHub(hub: ApprovalHub | null, probe: Probe = async () 
   approvals = hub === null ? null : { hub, probe, codex: process.env["OVIS_CODEX_APP_SERVER"] === "1" ? codex : null };
 }
 
+/** ApprovalHub.launchedAs; never without a hub, or for a launch that got no hook. */
+export const launchedAs = (paneId: string, argv: readonly string[]): boolean => approvals?.hub.launchedAs(paneId, argv) ?? false;
+
 let aliasOf: (kind: string) => Promise<string | null> = async () => null;
 
 /** Where a kind found only as an alias of the user's interactive shell is read, as the file it names (AgentDetector.aliasTarget). */

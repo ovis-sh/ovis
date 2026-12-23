@@ -13,6 +13,7 @@ import * as claude from "../agents/claude/claude-selection.ts";
 import * as codex from "../agents/codex/codex-processes.ts";
 import * as agy from "../panes/agy-selection.ts";
 import * as pi from "../core/pi-target.ts";
+import * as targets from "../core/session-targets.ts";
 import { agentInFront, pinTarget, type AgentLaunch } from "../core/index.ts";
 import * as starts from "../platform/process-start.ts";
 import { NativeTasks } from "../core/native-tasks.ts";
@@ -20,7 +21,7 @@ import { DelegationBook, WORKER_GONE_MS, type SendResult } from "../core/delegat
 import { successorOf, workerRuns } from "../core/delegation-target.ts";
 import { WorkerFinishes } from "../core/worker-finish.ts";
 import * as served from "../runtime/capabilities.ts";
-import { HERDR_CORE } from "../runtime/capabilities.ts";
+import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
 
 afterEach(() => mock.restore());
@@ -47,6 +48,8 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     /** the ID of the worker's pane now, whether another pane has "B" since it moved, the agent in it, and Agy's ledger */
     at: "B", given: false, front: worker, ledger: null as string | null, session: "first", selection: "", named: true, runtime: "r1", creates: 0, launches: 0, bridge: false,
     /** the process in front of B: its pid, its start, a bound on when it began, and whether the runtime lists it now */
+    /** a Pi whose first message is not written yet */
+    unused: false,
     pid: 456, start: 1 as number | null, begun: null as number | null, processes: "listed" as "listed" | "shell" | "empty" | "fails", roster: true, shown: true, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {},
     saved: {} as SharedPreferences["settings"] };
   const orders: string[] = [];
@@ -86,13 +89,19 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     now: () => Date.now(), newId: () => orders.length ? "delegation-" + (orders.length + 1) : "delegation", schedule: () => () => {},
     running: workerRuns, successor: async pin => successorOf(await passiveSnapshot() as never, pin),
   });
+  // its Codex is one on a server of its own, on whatever this test runs
+  const sendable = spyOn(targets, "codexHostRefusal").mockReturnValue(null);
   spyOn(claude, "selectedClaudePane").mockImplementation(async pane => ({ ...pane, agent_session: {
     agent: "claude", kind: "id", value: state.session, selection: state.selection || state.session, source: "ovis:claude",
   } }));
   spyOn(claude, "claudeSelectionCurrent").mockReturnValue(true);
   spyOn(agy, "agySelection").mockImplementation(async () => state.selection || state.session);
   spyOn(agy, "agyLedger").mockImplementation(() => state.ledger);
-  spyOn(pi, "piTarget").mockImplementation(async () => ({ seen: { path: state.session, named: state.session, fileIdentity: "1:1", selection: state.selection || "branch", terminalId: "terminal-B" }, found: null, reads: [] }));
+  spyOn(pi, "piTarget").mockImplementation(async () => {
+    const seen = { path: state.session, named: state.session, terminalId: "terminal-B" }, branch = state.selection || "branch";
+    return { found: null, reads: [], seen: state.unused ? { ...seen, fileIdentity: null, unwritten: { pid: state.pid, started: 1, generation: branch } }
+      : { ...seen, fileIdentity: "1:1", selection: branch } };
+  });
   // as Herdr does: a moved pane answers to its old ID until another one has it
   spyOn(herdr, "paneGet").mockImplementation(async id => {
     const pane = roster().panes.find(row => row.pane_id === (id === "B" && !state.given ? state.at : id));
@@ -133,7 +142,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       return response;
     },
   } });
-  return { client, state, orders, launched, created, delegations, nativeTasks, finishes, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
+  return { client, state, orders, launched, created, sendable, delegations, nativeTasks, finishes, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
 }
 
 describe("the saved launch mode", () => {
@@ -514,11 +523,11 @@ describe("native task lifecycle", () => {
   });
 
   // on Windows every Codex is refused for its platform before its runtime or setting is looked at
-  it.skipIf(process.platform === "win32")("ends a task at once where this host can never confirm its Codex, and says why", async () => {
+  it.skipIf(process.platform === "win32")("ends a task once the start screen shows a Codex version this host cannot confirm", async () => {
     const shell = process.env["OVIS_CODEX_SHELL"];
     try {
-      for (const [optedIn, version, reason] of [["0", "0.179.0", "codex_target_off"], ["1", "0.168.0", "codex_version_unsupported"], ["1", "0.180.0", "codex_version_unsupported"]] as const) {
-        process.env["OVIS_CODEX_SHELL"] = optedIn;
+      for (const version of ["0.168.0", "0.180.0"]) {
+        process.env["OVIS_CODEX_SHELL"] = "1";
         spyOn(served, "capabilities").mockReturnValue(HERDR_CORE);
         spyOn(herdr, "paneRead").mockResolvedValue({ text: `  >_ OpenAI Codex (v${version})\n\n› Ask Codex to do anything\n` } as never);
         const { client, state, orders, created, handedOff, nativeTasks } = host();
@@ -532,7 +541,7 @@ describe("native task lifecycle", () => {
         const clock = spyOn(Date, "now").mockReturnValue(now + 11_000);
         await look();
         await handedOff(task.id);
-        expect(await client.tasks.read(task.id)).toMatchObject({ state: "needs_terminal", waiting: false, reason });
+        expect(await client.tasks.read(task.id)).toMatchObject({ state: "needs_terminal", waiting: false, reason: "codex_version_unsupported" });
         expect(orders).toEqual([]);
         clock.mockRestore();
         nativeTasks.stop();
@@ -544,34 +553,28 @@ describe("native task lifecycle", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("tells that a new Codex on herdr needs its first prompt from the person, then sends the task itself", async () => {
-    const { client, state, orders, created, accepted, snapshot } = host();
-    state.named = false;
-    spyOn(herdr, "paneRead").mockResolvedValue({ text: "  >_ OpenAI Codex (v0.179.0)\n\n› Ask Codex to do anything\n" } as never);
-    const { look, paused } = stepLooks();
-    created.resolve();
-    const task = await client.tasks.start(input);
-    await paused();
-    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
-    await look();
-    await paused();
-    clock.mockRestore();
-    expect(await client.tasks.read(task.id)).toMatchObject({ state: "opening", waiting: true, reason: "codex_first_prompt" });
-    // that prompt's own turn runs: the task waits for no person, and still keeps every other task out of its tab
-    Object.assign(state, { named: true, status: "working" });
-    await look();
-    await paused();
-    const working = await client.tasks.read(task.id);
-    expect([working.state, working.waiting, working.reason]).toEqual(["opening", false, undefined]);
-    state.status = "idle";
-    const binding = (await pinTarget(await snapshot(), "B"))!.pin.binding;
-    const other = await client.tasks.assign({ ...assignment, agent: "codex", key: "other", target: { ...assignment.target, binding } });
-    expect(await client.tasks.wait(other.id, { waitMs: 1000 })).toMatchObject({ state: "needs_terminal", reason: "task_worker_busy" });
-    expect(orders).toEqual([]);
-    await look();
-    await accepted;
-    expect(await client.tasks.read(task.id)).toMatchObject({ state: "accepted", waiting: false });
-    expect(orders).toHaveLength(1);
+  it("refuses a task for a Codex that could never take it in the answer itself, and opens no tab", async () => {
+    const shell = process.env["OVIS_CODEX_SHELL"];
+    try {
+      delete process.env["OVIS_CODEX_SHELL"];
+      for (const [runtime, code] of [[HERDR, "codex_herdr_unsupported"], [HERDR_CORE, "codex_target_off"]] as const) {
+        const reason = process.platform === "win32" ? "platform_unsupported" : code;
+        spyOn(served, "capabilities").mockReturnValue(runtime);
+        const { client, state, orders, created, sendable } = host();
+        sendable.mockRestore();
+        created.resolve();
+        const task = await client.tasks.start(input);
+        expect(task).toMatchObject({ state: "needs_terminal", reason });
+        expect(task).not.toHaveProperty("to");
+        expect(await client.tasks.start(input)).toMatchObject({ id: task.id, state: "needs_terminal", reason });
+        // Herdr's integration named this one's conversation: its row has a target, and still nothing can be sent to it
+        expect(await client.tasks.assign({ ...assignment, agent: "codex", key: "named" })).toMatchObject({ state: "needs_terminal", reason });
+        expect([state.creates, state.launches, orders.length]).toEqual([0, 0, 0]);
+        mock.restore();
+      }
+    } finally {
+      if (shell !== undefined) process.env["OVIS_CODEX_SHELL"] = shell;
+    }
   });
 
   const screens = {
@@ -702,6 +705,38 @@ describe("native task lifecycle", () => {
     }
   });
 
+  it("sends a new Pi its task as the first message of the session it shows, and into no other", async () => {
+    for (const [then, sent] of [["still unused", true], ["written by a message of its person", true], ["/new", false], ["another branch", false]] as const) {
+      const { client, state, orders, created, handedOff } = host(undefined, "codex", "pi");
+      Object.assign(state, { unused: true, status: "unknown" });
+      const { look, paused } = stepLooks();
+      created.resolve();
+      const task = await client.tasks.start({ ...input, agent: "pi" });
+      await paused();
+      expect(orders).toEqual([]);
+      Object.assign(state, { status: "idle", unused: then === "still unused" || then === "/new", session: then === "/new" ? "second" : "first", selection: then === "another branch" ? "sibling" : "" });
+      await look();
+      await handedOff(task.id);
+      expect([then, await client.tasks.read(task.id)]).toMatchObject([then, sent ? { state: "accepted" } : { state: "needs_terminal", reason: "task_target_unconfirmed" }]);
+      expect(orders).toHaveLength(sent ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  it("assigns to a Pi by the target it had before its first message, for as long as it shows that session", async () => {
+    for (const [then, sent] of [["unused", true], ["written", true], ["another session", false]] as const) {
+      const { client, state, orders, snapshot, handedOff } = host(undefined, "codex", "pi");
+      state.unused = true;
+      const { binding } = (await pinTarget(await snapshot(), "B"))!.pin;
+      Object.assign(state, { unused: then === "unused", session: then === "another session" ? "second" : "first" });
+      const task = await client.tasks.assign({ ...assignment, agent: "pi", target: { ...assignment.target, binding } });
+      await handedOff(task.id);
+      expect([then, await client.tasks.read(task.id)]).toMatchObject([then, sent ? { state: "accepted" } : { state: "needs_terminal", reason: "task_target_changed" }]);
+      expect(orders).toHaveLength(sent ? 1 : 0);
+      mock.restore();
+    }
+  });
+
   it("returns an opened worker once it is ready, or as it is after a bounded time", async () => {
     for (const tells of [true, false]) {
       const { client, state, created } = host(undefined, "codex", "claude");
@@ -766,9 +801,10 @@ describe("native task lifecycle", () => {
   });
 
   describe("a worker whose process ended in its open pane", () => {
-    async function killed(worker: Harness) {
+    async function killed(worker: Harness, unused = false) {
       const made = host(undefined, "codex", worker);
       const { client, state, created, accepted, delegations } = made;
+      state.unused = unused;
       created.resolve();
       const task = await client.tasks.start({ ...input, agent: worker });
       await accepted;
@@ -785,8 +821,7 @@ describe("native task lifecycle", () => {
         for (let turn = 0; turn < 50; turn++) await Promise.resolve();
         return client.tasks.read(task.id);
       };
-      state.processes = "shell";
-      state.shown = false;
+      Object.assign(state, { processes: "shell", shown: false, unused: false });
       return { ...made, task, later, back: (pid: number) => Object.assign(state, { processes: "listed", shown: true, pid, start: pid }) };
     }
 
@@ -810,6 +845,20 @@ describe("native task lifecycle", () => {
       back(state.pid + 1);
       for (const ms of [6_000, WORKER_GONE_MS, 5 * 60_000]) expect(await later(ms, "idle")).toMatchObject({ state: "working" });
       expect((await later(6 * 60_000, "working")).reason).toBeUndefined();
+    });
+
+    // Pi names its branch anew in each process: nothing proves that a new one shows the branch that got the task
+    it.each([["a Pi in use, and keeps its task on its session file only", false], ["a new Pi, and ends its task", true]])("takes no report of another branch once its person started again %s", async (_which, unused) => {
+      // the new process shows that session, written, or is still unused itself and would write it to the same file
+      for (const [session, empty] of [["first", false], ["second", false], ["first", true]] as const) {
+        const { client, state, task, later, back } = await killed("pi", unused);
+        await later(0, "unknown");
+        back(state.pid + 1);
+        Object.assign(state, { session, selection: "sibling", unused: empty });
+        expect([session, empty, await later(WORKER_GONE_MS, "idle")]).toMatchObject([session, empty, session === "first" && !unused && !empty ? { state: "working" } : { state: "unknown", reason: "task_worker_gone" }]);
+        await expect(client.tasks.report(task.id, { by: "B", outcome: "completed", summary: "of another branch" })).rejects.toMatchObject({ code: "task_target_changed" });
+        mock.restore();
+      }
     });
 
     it("ends it when another conversation, or another agent, has the pane now", async () => {
@@ -987,6 +1036,27 @@ describe("native task lifecycle", () => {
       await expect(client.tasks.report(id, { by: "C", ...report })).rejects.toMatchObject({ code: "task_target_changed" });
       proof.mockResolvedValue(first.orders[0]!);
       expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ to: "C", report: { summary: "done" } });
+    }));
+
+    it("is taken from a Pi whose first message was the task, once Ovis restarted and its tab moved", () => withTempDir("task-report-", async dir => {
+      const first = host(dir, "codex", "pi");
+      first.state.unused = true;
+      first.created.resolve();
+      const { id } = await first.client.tasks.start({ ...input, agent: "pi" });
+      await first.accepted;
+      expect(first.orders).toHaveLength(1);
+      first.nativeTasks.stop();
+      mock.restore();
+      const { client, state } = host(dir, "codex", "pi");
+      state.at = "C";
+      for (const change of [{ session: "second" }, { selection: "sibling" }, { unused: true, session: "second" }]) {
+        Object.assign(state, change);
+        await expect(client.tasks.report(id, { by: "C", ...report })).rejects.toMatchObject({ code: "task_target_changed" });
+        Object.assign(state, { session: "first", selection: "", unused: false });
+      }
+      expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ to: "C", report: { summary: "done" } });
+      // the same report again, as after a lost answer
+      expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ report: { summary: "done" } });
     }));
 
     it("is taken again from an Agy whose ledger was not seen yet as it reported first", async () => {

@@ -60,7 +60,7 @@ export function followClaudeBranch(branch: ClaudeBranch, line: Buffer, start: nu
   // a compaction's boundary starts a chain of its own, and names the record it continues
   const parent = entry.parentUuid === null ? typeof entry.logicalParentUuid === "string" ? entry.logicalParentUuid : null
     : typeof entry.parentUuid === "string" ? entry.parentUuid : undefined;
-  const prompt = opensTurn("claude-transcript", text, null);
+  const prompt = entryOpensTurn("claude-transcript", entry, null);
   const echo = !prompt && claudeCommandEchoRecord(entry as Parameters<typeof claudeCommandEchoRecord>[0]);
   if (branch.echo && typeof parent === "string" && branch.echo.line.has(parent)) {
     if (prompt) { branch.forks.push(branch.echo.range); branch.echo = undefined; } else branch.echo.line.add(entry.uuid);
@@ -106,9 +106,14 @@ const TURN_MARK: Record<StreamSource, Buffer> = {
  * and the same for pi, whose prompts are `message` records with a user role.
  */
 export function opensTurn(source: StreamSource, line: string, blobs: string | null): boolean | "inline" {
-  let entry: { type?: unknown; uuid?: unknown; origin?: unknown; permissionMode?: unknown; data?: { content?: unknown }; isMeta?: unknown; isCompactSummary?: unknown; payload?: { type?: unknown }; message?: { role?: unknown; content?: unknown } };
+  let entry: unknown;
   try { entry = JSON.parse(line); } catch { return false; }
-  if (entry === null || typeof entry !== "object") return false;
+  return entryOpensTurn(source, entry, blobs);
+}
+
+function entryOpensTurn(source: StreamSource, parsed: unknown, blobs: string | null): boolean | "inline" {
+  if (parsed === null || typeof parsed !== "object") return false;
+  const entry = parsed as { type?: unknown; uuid?: unknown; origin?: unknown; permissionMode?: unknown; data?: { content?: unknown }; isMeta?: unknown; isCompactSummary?: unknown; payload?: { type?: unknown }; message?: { role?: unknown; content?: unknown } };
   if (source === "copilot-transcript") return entry.type === "user.message" && copilotRootRecord(entry) && copilotPromptOpens(entry.data);
   if (source === "codex-transcript") return entry.type === "event_msg" && entry.payload?.type === "task_started";
   if (source === "muse-transcript") return musePrompt(entry as Record<string, unknown>) !== null;

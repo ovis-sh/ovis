@@ -18,13 +18,14 @@ import { boxOnScreen } from "../dialogs/own-box.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
-import { agyBinding, agySelection } from "../panes/agy-selection.ts";
+import { agyBinding } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { codexChatShown, type ShownCodexChat } from "../panes/codex-chat-shown.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
-import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, piBoundTo, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
 import { queueBoxHolds } from "./native-queue.ts";
 import { omoRequiresLivePin, omoSwitchedFrom } from "./omo-target.ts";
 
@@ -214,8 +215,10 @@ export async function windowsShellIdle(
  * other program, such as a wrapper of the agent's, and processes that could not be read are no known shell. Nor is `cmd`
  * anywhere but on Windows: it is Command Code's own command there. What else is listed beside a shell at its prompt is a
  * helper of its own (`exec > >(tee log)`), and the shell still takes the line; a program it started has a job of its own.
+ * Of a pane on another PC only that PC can say it (`farPid`): a shell where it names one, and where it names nothing.
  */
-export async function onlyShellInFront({ processPid }: Pick<PendingIdentity, "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
+export async function onlyShellInFront({ processPid, farPid }: Pick<PendingIdentity, "processPid" | "farPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
+  if (farPid !== undefined) return farPid === null;
   const entry = processes?.foreground_processes?.find((candidate) => candidate.pid === processPid);
   const commandCode = process.platform !== "win32" && /(?:^|\/)cmd$/u.test(entry?.argv?.[0] ?? entry?.name?.trim() ?? "");
   return !recognized && !commandCode && isKnownShellForeground(processes, processPid) && await windowsShellIdle(processPid, processes);
@@ -292,7 +295,7 @@ export function createTargetWriter(
     if (identity.agent === "agy" && identity.pendingTarget !== undefined &&
         (!pane || agyBinding(pane, identity.agySelection, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged("agy-binding-changed"));
     if (identity.agent === "pi" && identity.pendingTarget !== undefined &&
-        (!pane || piBinding(pane, identity.piSession, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged("pi-binding-changed"));
+        (!pane || !piBoundTo(pane, identity.piSession, deps.currentLifetime?.(), identity.pendingTarget))) return fail(targetChanged("pi-binding-changed"));
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       const token = identity.codexSelection;
       if (token === undefined || (options.standaloneCodexCommand && token === null)) {
@@ -337,7 +340,7 @@ export function createTargetWriter(
       if (!proven) return fail(targetChanged("omo-owner-unproven"));
     }
     if (identity.agySelection !== undefined) {
-      const live = await agySelection(paneId, identity.agyPasted).catch(() => null);
+      const live = await agySelectionToSend(paneId, identity.agyPasted).catch(() => null);
       if (live !== identity.agySelection) return fail(targetChanged("agy-selection-changed"));
     }
     if (identity.requireProgram === true || identity.processPid != null || identity.farPid !== undefined) {

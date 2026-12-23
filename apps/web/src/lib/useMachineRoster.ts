@@ -122,7 +122,9 @@ export function useMachinesRef({ machines, store }: { machines: Machine[]; store
   const listed = useRef(machines);
   listed.current = machines;
   const machinesRef = useMemo(() => ({ get current() { return optimisticRoster.applyToMachines(store.machines(listed.current)); } }), [store]);
-  return { machinesRef };
+  /** the same as the PCs told them: what their next events are read against */
+  const toldMachinesRef = useMemo(() => ({ get current() { return optimisticRoster.applyToMachines(store.toldMachines(listed.current)); } }), [store]);
+  return { machinesRef, toldMachinesRef };
 }
 
 export function useRosterError() {

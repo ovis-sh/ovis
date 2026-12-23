@@ -105,6 +105,7 @@ type Responder =
   | "claude-approval"
   | "claude-plan"
   | "claude-confirm"
+  | "claude-auto-check"
   | "claude-held"
   | "claude-goal"
   | "claude-scrolled"
@@ -379,6 +380,11 @@ export type CardWords = string | CardText;
 
 export function own(key: CardTextKey, vars?: CardText["vars"]): CardText {
   return vars === undefined ? { key } : { key, vars };
+}
+
+/** The rows under a review of the answers. Its own two words are known, so the card says them in the person's language. */
+export function reviewOptions(rows: readonly NumberedRow[]): PromptDraft["options"] {
+  return rows.map(({ label }) => ({ label: label === "Submit answers" || label === "Cancel" ? own(label) : label, description: null }));
 }
 
 export function englishOf(words: CardWords): string {

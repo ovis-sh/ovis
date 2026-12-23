@@ -112,6 +112,8 @@ export function machineErrorText(words: string, translateIn: Translate): string 
   const t = translateIn;
   const known: ReadonlyArray<[string, string]> = [
     ["That PC removed this PC's access. Add it again with a new pairing link.", t("That PC removed this PC's access. Add it again with a new pairing link.")],
+    ["The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.", t("The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.")],
+    ["The Ovis helper for this PC could not be downloaded. Try again in a few minutes.", t("The Ovis helper for this PC could not be downloaded. Try again in a few minutes.")],
     ["The other PC's answer was larger than this app accepts", t("The other PC's answer was larger than this app accepts")],
     ["The other PC's answer could not be read", t("The other PC's answer could not be read")],
     ["Start Ovis on that PC, or start a new herdr here", t("Start Ovis on that PC, or start a new herdr here")],

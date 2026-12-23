@@ -124,10 +124,14 @@ describe("ovis sdk follow", () => {
     for (const [patch, says] of [
       [{ state: "unknown", reason: "task_worker_gone" }, /died: its process ended.*\nNext: read what it left in its folder.*sdk guide recovery/],
       [{ state: "done", reason: "task_report_missing" }, /without a report, which is no result\.\nNext: read .*sessions\.read --input '\{"paneId":"w1:p2"\}'/],
-      [{ state: "unknown", reason: "task_turn_unknown" }, /lost sight of.*\nNext: do not send it again/],
+      [{ state: "unknown", reason: "task_turn_unknown" }, /lost sight of: its agent ended, its tab closed, or its time ran out.*\nNext: do not send it again/],
       [{ state: "unknown", reason: "task_delivery_unknown" }, /cannot tell\.\nNext: do not send it again/],
       [{ state: "needs_terminal", reason: "task_worker_busy" }, /not sent \(task_worker_busy\).*\nNext: .*sessions\.prompt.*tasks\.assign with a new key/],
-      [{ state: "failed", reason: "agent_start_failed" }, /failed \(agent_start_failed\)\.\nNext: look at its tab/],
+      [{ state: "failed", reason: "agent_start_failed", delegationId: undefined as never }, /failed \(agent_start_failed\)\.\nNext: look at its tab/],
+      // its send was refused and its tab is there: a second tab is never the next step
+      [{ state: "failed", reason: "pending_target_changed" }, /not sent \(pending_target_changed\): nothing was typed\..*\nNext: read the row of w1:p2 .*tasks\.assign to that same tab with a new key, not tasks\.start/],
+      [{ state: "failed", reason: "agent_blocked" }, /not sent \(agent_blocked\): nothing was typed\. Its tab shows a question\.\nNext: .*sdk guide orchestration.*tasks\.assign to that same tab/],
+      [{ state: "failed", reason: "input_draft" }, /not sent \(input_draft\): nothing was typed\.\nNext: .*sessions\.prompt.*tasks\.assign to that same tab/],
       [{ state: "cancelled" }, /cancelled before anything was sent/],
       [{ state: "released" }, /cancelled after it was sent\.\nNext: its worker can still run/],
       [{ state: "unknown", reason: "a_later_reason" }, /ended unknown \(a_later_reason\), without a report\.\nNext: read its conversation/],
@@ -187,13 +191,28 @@ describe("ovis sdk follow", () => {
   });
 
   it("says what a tab asks before its task is sent, and that nobody starts it again", async () => {
-    for (const [reason, next] of [["task_folder_trust", "`ovis sdk guide orchestration`"], ["codex_first_prompt", "the person sends Codex a first message"]]) {
+    for (const reason of ["task_folder_trust", "task_target_unconfirmed"]) {
       const { put, follow } = world();
-      put(A, { state: "opening", waiting: true, reason: reason! });
+      put(A, { state: "opening", waiting: true, reason });
       const { out } = await follow(A);
       expect(out).toContain(`is not sent yet: its new tab asks its person something first (${reason})`);
-      expect(out).toContain(`Next: ${next}`);
+      expect(out).toContain("Next: `ovis sdk guide orchestration`");
       expect(out).toContain("do not start it again");
+    }
+  });
+
+  it("says that this Ovis hands no task to Codex, names another agent, and never sends anyone back to a tab", async () => {
+    for (const [reason, says] of [["codex_target_off", "OVIS_CODEX_SHELL=1"], ["codex_herdr_unsupported", "on Herdr, also not after a first message"],
+      ["codex_version_unsupported", "the version of Codex"], ["platform_unsupported", "on Windows"]] as const) {
+      for (const to of [undefined, "w1:p3"]) {
+        const { tasks, follow } = world();
+        tasks.set(B, { id: B, from: "w1:p1", agent: "codex", state: "needs_terminal", reason, createdAt: 0, updatedAt: 0, ...(to && { to }) });
+        const { out } = await follow(B);
+        expect(out).toContain(`was not sent (${reason}): ${to ? "nothing was typed" : "no tab was opened"}. `);
+        expect(out).toContain(says);
+        expect(out).toContain("Next: give the work to another agent, such as claude, with a new key, and tell the person why.");
+        expect(out).not.toContain("tasks.assign");
+      }
     }
   });
 

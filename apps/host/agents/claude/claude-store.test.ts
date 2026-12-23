@@ -12,6 +12,8 @@ import { claudeAttachArgs } from "./claude-argv.ts";
 import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeStoreKey, configDirInPsLine, isClaudeProcess, processClaudeConfigDir, runningProcess } from "./claude-sessions.ts";
 import { WallClock } from "./claude-shown-job.ts";
 import * as claudeSessions from "./claude-sessions.ts";
+import { claudeCommandLines } from "./transcript-claude.ts";
+import * as userHomes from "../../../../packages/protocol/user-home.ts";
 import { ConversationReadPending } from "../common/conversation-shared.ts";
 import { procStartTime } from "../../platform/darwin-process.ts";
 import { ODD_NAME, procFiles, statLine } from "../../platform/linux-process.fake.ts";
@@ -1895,6 +1897,22 @@ describe("the Claude under a Windows pane's shell", () => {
     const other = home();
     record(join(other, ".claude-work"), INNER);
     expect(await pids(other)).toEqual([INNER]);
+  });
+
+  it("tells the launch's own arguments of a child claude.exe by the launcher above it, never by a Claude beside it", async () => {
+    const dir = home();
+    using _home = spyOn(userHomes, "userHome").mockReturnValue(dir);
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    using _platform = { [Symbol.dispose]: () => Object.defineProperty(process, "platform", platform) };
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    const settings = "C:\\Users\\u\\hooks\\1f.json";
+    const launched = chain.map((entry) => entry.pid === LAUNCHER ? { ...entry, commandLine: `"${CLAUDE_EXE}" --settings ${settings}` } : entry);
+    const lines = (rows: ProcessRow[]) => claudeCommandLines("p", { pane_id: "p", shell_pid: SHELL, foreground_processes: [] }, async () => rows);
+    expect(await lines(launched)).toEqual([[CLAUDE_EXE, "--settings", settings]]);
+    record(join(dir, ".claude"), INNER);
+    expect(await lines(launched)).toEqual([[CLAUDE_EXE, "--permission-mode", "auto"], [CLAUDE_EXE, "--settings", settings]]);
+    // two Claudes in front: neither is told
+    expect(await lines([...launched, beside])).toEqual([]);
   });
 
   it("keeps a Claude beside the record's holder that has written none: a `claude attach` client in front writes no record either", async () => {

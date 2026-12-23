@@ -1008,6 +1008,11 @@ export class ApprovalHub {
     if (dropped) this.saveLaunches();
   }
 
+  /** Whether `argv` names a file written for the last launch in `paneId` alone (launchArgs), so that no other agent there runs with it. */
+  launchedAs(paneId: string, argv: readonly string[]): boolean {
+    return [...this.launches.values()].some((launch) => launch.paneId === paneId && (launch.files ?? []).some((file) => argv.some((word) => word.endsWith(file))));
+  }
+
   /** Capture the registration now. A failed launch may finish after another agent acquired this pane. */
   launchCleanup(paneId: string): () => void {
     for (const [digest, launch] of this.launches) {

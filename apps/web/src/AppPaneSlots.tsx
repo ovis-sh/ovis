@@ -19,6 +19,7 @@ import { paneContextPress } from "./lib/paneCanvas.ts";
 import { PaneOpenFile } from "./components/PaneOpenFile.tsx";
 import { CollieNaming } from "./components/CollieNaming.tsx";
 import type { useCollieBeside } from "./lib/useCollieBeside.ts";
+import { useCollieLooks } from "./lib/useCollieLooks.ts";
 import { DocPanel } from "./components/DocPanel.tsx";
 import { BrowserPanelSlot } from "./components/BrowserPanelSlot.tsx";
 import { keptPage, webPage as pageFor } from "./lib/webPanel.ts";
@@ -32,7 +33,7 @@ import { storedView, type usePaneLens, type usePaneLensState, type usePaneViewPi
 import { tally, usageCounters } from "./lib/usageCounters.ts";
 import { useT } from "./lib/i18n.ts";
 import { optimisticRoster } from "./lib/optimisticRoster.ts";
-import { RosterPane } from "./lib/rosterStore.ts";
+import { RosterPane, toldStatus } from "./lib/rosterStore.ts";
 import type { useSettings } from "./lib/settings.ts";
 import type { useAccessState } from "./lib/useAccess.ts";
 import type { useRosterState } from "./lib/useMachineRoster.ts";
@@ -121,7 +122,7 @@ export interface AppPaneSlotsProps {
   beside: ReturnType<typeof useCollieBeside>["beside"];
   besideAt: ReturnType<typeof useCollieBeside>["besideAt"];
   namedChat: (machineId: string, paneId: string | null) => boolean;
-  openWorktree: (machineId: string, colliePane: string, workspaceId: string) => void;
+  openWorktree: (machineId: string, colliePane: string, workspaceId: string) => boolean;
   view: ReturnType<typeof usePaneLens>["view"];
   pickView: ReturnType<typeof usePaneViewPicks>["pickView"];
   setView: ReturnType<typeof usePaneViewPicks>["setView"];
@@ -162,6 +163,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
 }: AppPaneSlotsProps) {
   const t = useT();
   const machineIds = useMemo(() => machines.map((item) => item.id), [machines]);
+  const looks = useCollieLooks({ machineId: selectedMachineId, snapshot, paneId: selectedPaneId },
+    splitOn ? [...others.values()].map(({ target, machine }) => ({ machineId: target.machineId, snapshot: machine?.snapshot, paneId: target.paneId })) : []);
   return (
     <div ref={paneAreaRef} className={cn("pane-split relative flex flex-auto min-w-0 min-h-0 bg-surface-canvas", paneSplit && "is-split")} onDragEnterCapture={paneDragOver} onDragOverCapture={paneDragOver} onDragLeave={paneDragLeave} onDropCapture={paneDrop}>
       {shownSlots.map((slot) => {
@@ -269,7 +272,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                       machines={machines} machineId={machineId} pane={owner} close={close} inView={inView} />;
                   }} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <CollieNaming machineId={machineId} snapshot={slotSnapshot} paneId={item && collieAt(machineId, item.pane_id) ? item.pane_id : null} beside={wideScreen}
-                  shown={beside && beside.machineId === machineId && beside.collie === item?.pane_id ? beside.workspace : null} open={(...name) => { if (!active) activateSlot(slot, true); openWorktree(...name); }}><PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
+                  shown={beside && beside.machineId === machineId && beside.collie === item?.pane_id ? beside.workspace : null} open={(...name) => { if (!active) activateSlot(slot, true); if (openWorktree(...name)) looks.lookAgain(...name); }}
+                  look={item ? looks.namedBy(machineId, item.pane_id, slotSnapshot) : null} onMark={looks.mark}><PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                   <PaneTerminal
                     presentationKey={paneContentKey(machine, item, item ? lensOf(item) : slotView)}
                     deviceWatching={viewOnly(machineId)}
@@ -283,7 +287,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     mirrored={herdr ? herdr.terminal_attach === false || herdr.terminal_mirror === true : null}
                     restoreError={item?.restore_error ?? null}
                     agent={item?.agent ?? null}
-                    agentStatus={item?.agent_status}
+                    agentStatus={item ? toldStatus(item).agent_status : undefined}
                     agentSession={item ? paneSessionKey(item) : null}
                     claudeTarget={item ? claudeTarget(item, slotSnapshot?.herdr_lifetime) : null}
                     codexTarget={item ? codexTarget(item, slotSnapshot?.herdr_lifetime) : null}
@@ -292,7 +296,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     backgroundTasks={item?.background_tasks ?? 0}
                     plan={machine?.state === "connected" ? (item as HerdrPane | undefined)?.plan ?? null : null}
                     backgroundWait={item?.background_wait === true}
-                    turnFailed={item?.turn_failed === true}
+                    turnFailed={item ? toldStatus(item).turn_failed === true : false}
                     cwd={item?.cwd ?? null}
                     workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
                     machineName={machine?.name ?? machineId}

@@ -152,7 +152,7 @@ without a more specific rule keeps the runtime's status, including `unknown`.
 | [Command Code](../apps/host/approvals/cmd.ts) | Its extension can announce the beginning and end of a run. The queue still waits for terminal readiness. |
 | [OmO, GJC and Letta](../apps/host/agents/common/line-status.ts) | Each supplies its own reducer and discovery rules. A changed roster invalidates unfinished discovery. The hub tracks provider aliases and background work separately. Letta can also signal a pending approval in its title. |
 | [Antigravity](../apps/host/agents/agy/agy-status.ts) | While the runtime reports work, the live footer can prove that the prompt has returned. A submission invalidates earlier samples. Failed or ambiguous samples fall back to the runtime. |
-| [Prompt cards](../apps/host/panes/card-waits.ts) | A verified on-screen question can show as blocked during work or an unknown status. On herdr, the extra check covers Codex and Claude only. An answer belongs to one asking and one occupant. |
+| [Prompt cards](../apps/host/panes/card-waits.ts) | A verified on-screen question can show as blocked during work or an unknown status. On herdr, the extra check covers Codex, Claude and Pi only. herdr calls a Pi that asks done, so [each rest of a Pi](../apps/host/panes/rest-looks.ts) is told after one read of its screen, and a rest told over a question is not the end of its turn. An answer belongs to one asking and one occupant. |
 | [OpenCode input](../packages/protocol/opencode-input.ts) | A resting agent can have a draft in its terminal. The live frame identifies a draft even when the viewport is scrolled or a different part of the screen is repainting. |
 | [Background tasks](../apps/host/panes/background-wait.ts) | A running count and a wait on the current turn are separate facts. In the [task registry](../packages/protocol/task-agents.ts), Antigravity, Grok and Pi can hold a finish. Kimi and Muse supply a count only. |
 | [Plans and context](../apps/host/panes/session-plan.ts) | Both the terminal and selection must match. A lookup that returns after a switch or close cannot replace a newer plan. |
@@ -177,7 +177,7 @@ new agent, test startup, resume and a real prompt without changing its native ba
 | Only during a refresh, handoff or move | [Overlapping reads and occupant changes](../apps/host/core/status-consistency.test.ts) |
 | In the alert of a pane that changed its conversation | [First alert of a new conversation](../apps/host/core/status-new-conversation.test.ts) |
 | When a question is told after an outage, a restart or a lost link | [Questions nobody heard](../apps/host/services/notify/push-questions.test.ts) and the [question-book model](../formal/question-book.tla.ts) |
-| In a question or an error alert | [Prompt cards and held failures](../apps/host/core/card-waiting-hub.test.ts) |
+| In a question or an error alert | [Prompt cards and held failures](../apps/host/core/card-waiting-hub.test.ts), and for an agent called at rest while it asks the [card-rest model](../formal/card-rest.tla.ts) |
 | Only on a remote PC | [Machine messages and roster refreshes](../apps/host/services/machines/machines-refresh.test.ts) |
 | Only after a browser refresh or a pause | [Roster replay](../apps/web/src/lib/rosterLedger.test.ts) and [sidebar holds](../apps/web/src/lib/sidebarActivity.hook.test.ts) |
 | In an SDK event stream | [Replay and resynchronization](../packages/sdk/machine-events.test.ts) |

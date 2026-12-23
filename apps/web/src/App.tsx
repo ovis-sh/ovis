@@ -110,6 +110,7 @@ import { panelLists } from "./lib/panelLists.ts";
 import { OpenFileContext } from "./lib/filePaths.ts";
 import { useAccessState, useLockedRef, usePairFromAddress } from "./lib/useAccess.ts";
 import { useLocalHealth } from "./lib/useLocalHealth.ts";
+import { useWaitingAsks } from "./lib/useWaitingAsks.ts";
 import { useMachinesRef, useRecentFolderMemory, useRefetchTimer, useRosterError, useRosterEvents, useRosterLoader, useRosterState } from "./lib/useMachineRoster.ts";
 import { useMachineDialog } from "./lib/useMachineDialog.ts";
 import { useNewSessionMachine, useNewSessionState, useSessionHistoryList } from "./lib/useNewSessionDialog.ts";
@@ -221,7 +222,7 @@ export function App() {
   });
   useRecentFolderMemory({ machines });
   const { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot } = useSelectedMachine({ initialLink, machines });
-  const { machinesRef } = useMachinesRef({ machines, store });
+  const { machinesRef, toldMachinesRef } = useMachinesRef({ machines, store });
   const [updateRemote, setUpdateRemote] = useState(false);
   const { machineDialog, setMachineDialog, addPcPreset, setAddPcPreset, addPcFocusReturn, closeMachineDialog } = useMachineDialog();
   const { newSessionMachineId, setNewSessionMachineId } = useNewSessionMachine();
@@ -255,7 +256,7 @@ export function App() {
   const ownSplit = useSplitState();
   const { soloSlot, splitShownRef, lastKeyAtRef, paneDragging, setPaneDragging, gridDrop, gridDropRef, showGridDrop, hideDropTarget, clearDropPreview, paneAreaRef, tabDrag, draggedPaneRef, markSwap, markMove } = ownSplit;
   const collieBeside = useCollieBeside({ own: ownSplit, on: settings.collie, machines, selectedMachineId, selectedPaneId });
-  const { split, splitRef, setSplit, endSplit, placeSplit, beside } = collieBeside;
+  const { split, splitRef, setSplit, endSplit, placeSplit, beside, open: openBeside } = collieBeside;
   const { paletteOpen, paletteQuery, openPalette, setPaletteOpen } = useCommandPalette();
   const paneControls = useRef<PaneControls | null>(null);
   const [findRequest, setFindRequest] = useState<{ paneId: string | null; serial: number }>({ paneId: null, serial: 0 });
@@ -312,10 +313,10 @@ export function App() {
   usePairFromAddress({ locked, pairCode, auth, consumePairCode, onPaired, loadHealth });
   const { ledger, recovery, reorderCoordinator, load, afterTabCreate, scheduleRefetch, onRosterStream } = useRosterLoader({ locked, healthFailing: localFreshness === "unknown" || localFreshness === "unavailable", rosterIn, setMachines, setMachineRosterLoaded, setError, setCarrierLost, setLocked, loadHealth, lockedRef, refetchTimer });
 
-  const { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost } = useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef });
+  const { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onAsk, onPaneExited, onTerminalsLost } = useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef, askingOf: store.askingOf });
 
   // herdr moved a pane under a new ID, from anywhere (the server's pane-moved): followPaneMove below, called at the event
-  useRosterEvents({ onRosterOpened, onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from, to); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo: collieBeside.leave, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
+  useRosterEvents({ onRosterOpened, onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from, to); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef: toldMachinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo: collieBeside.leave, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped);
 
@@ -438,7 +439,8 @@ export function App() {
     collieBeside.onPaneMoved(machineId, from, to, view.selection !== null && beside?.inside === true);
   };
   const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLanding: closeSettingsForLanding });
-
+  const onWaitingAsk = useCallback((machineId: string, paneId: string, news: boolean) => { onAsk(machineId, paneId, news, takeNotificationTargetRef); }, [onAsk, takeNotificationTargetRef]);
+  useWaitingAsks({ on: settings.collie, locked, sessions: machineSessions, store, onAsk: onWaitingAsk });
 
   const { selectedPane } = useSelectedPane({ store, selectedMachineId, snapshot, selectedPaneId });
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null);
@@ -459,11 +461,11 @@ export function App() {
   // health read keeps this PC's last answer (lib/healthPresentation.ts)
   const terminalAttach = targetHerdr?.terminal_attach !== false || targetHerdr?.terminal_mirror === true;
   const attachOn = (machineId: string): boolean => { const herdr = herdrOn(machineId); return herdr?.terminal_attach !== false || herdr?.terminal_mirror === true; };
-  const collieAt = (machineId: string, paneId: string): boolean => shownCollies(settings, machines.find((machine) => machine.id === machineId)?.snapshot).includes(paneId);
+  const collieAt = useCallback((machineId: string, paneId: string): boolean => shownCollies({ collie: settings.collie }, machines.find((machine) => machine.id === machineId)?.snapshot).includes(paneId), [settings.collie, machines]);
 
   const { lenses, view: lensView, pressPane: basePressPane } = usePaneLens({ settings, selectedPaneId, selectedMachineId, selectedPane, selectedAgent, terminalAttach, attachOn, collieAt, notificationViewTarget, setNotificationViewTarget, lens, setLens, viewPicks, terminalPeek, setTerminalPeek });
   // a worktree opened beside its Collie by its name is in its Chat, until another view is picked for it
-  const namedChat = (machineId: string, paneId: string | null): boolean => beside?.chat === true && beside.machineId === machineId && beside.pane === paneId;
+  const namedChat = useCallback((machineId: string, paneId: string | null): boolean => beside?.chat === true && beside.machineId === machineId && beside.pane === paneId, [beside]);
   const view = namedChat(selectedMachineId, selectedPaneId) ? "chat" : lensView;
   const pressPane = useCallback((machineId: string, paneId: string): void => {
     warmPaneSwitch(basePressPane, machineId, paneId);
@@ -755,23 +757,21 @@ export function App() {
     setNewSessionOpen(true);
     setDrawerOpen(false);
   }, [selectedMachineId]);
-  // a worktree's name pressed in its Collie's words, in the half in use
-  const openWorktree = (machineId: string, colliePane: string, workspaceId: string): void => {
+  // a worktree's name pressed in its Collie's words, in the half in use: whether there is a pane of it to open
+  const openWorktree = useCallback((machineId: string, colliePane: string, workspaceId: string): boolean => {
     const roster = machines.find((machine) => machine.id === machineId)?.snapshot;
-    if (!roster) return;
-    if (!wideScreen) {
-      const pane = worktreePane(roster, workspaceId, lastViewedPane("workspace", machineId, workspaceId));
-      if (pane) selectTarget(machineId, pane.pane_id, pane.agent == null ? undefined : "chat");
-      return;
-    }
-    collieBeside.open(machineId, colliePane, roster, workspaceId);
-  };
-  const closePaneSlot = (slot: SplitSlot): void => {
+    const pane = roster && worktreePane(roster, workspaceId, lastViewedPane("workspace", machineId, workspaceId));
+    if (!roster || !pane) return false;
+    if (wideScreen) openBeside(machineId, colliePane, roster, workspaceId);
+    else selectTarget(machineId, pane.pane_id, pane.agent == null ? undefined : "chat");
+    return true;
+  }, [machines, wideScreen, selectTarget, openBeside]);
+  const closePaneSlot = useCallback((slot: SplitSlot): void => {
     const collie = beside?.collie;
     closeSlot(slot);
     // the keys go back to the Collie, also where its pane beside had them
     if (collie !== undefined) requestAnimationFrame(() => focusPaneInput(document, collie));
-  };
+  }, [beside, closeSlot]);
   const openWorkspacePr = useCallback((selection: WorkspacePrSelection): void => {
     selectTarget(selection.machineId, selection.paneId, undefined, false, false);
     setWorkspacePrDialog(selection);

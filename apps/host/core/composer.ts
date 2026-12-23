@@ -1,6 +1,6 @@
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { agentSessionKey, OVIS_CLAUDE_SOURCE, OVIS_CODEX_SOURCE, sessionBinding } from "../../../packages/protocol/live-session.ts";
-import { agySelection } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS, codexTerminalRefusal } from "../../../packages/protocol/submit.ts";
@@ -358,6 +358,11 @@ interface Submission {
   agyBound?: boolean | undefined;
   submittedClaude?: string | undefined;
   withheld?: WithheldAction | undefined;
+  /**
+   * The agent takes typed text as keys (keyed-paste.ts), and the caller has the way to type it: what the agent's own server
+   * does not take is answered `untyped`, with nothing written.
+   */
+  keyed?: boolean | undefined;
 }
 
 export function createSubmitText({ currentLifetime, options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS }: {
@@ -407,11 +412,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
    * the Claude terminal and session that refusal was for (`confirmation` with no draft), and only while
    * the box still shows what they saw or reads empty. Never typed instead of agent.prompt.
    * Answers with the end of the turn the message became, and that turn (`task`), where a Codex's own server took it as
-   * one (ServedTurn).
+   * one (ServedTurn), or `untyped` (Submission.keyed).
    */
   async function submitText(paneId: string, text: string, payload: string, arrivedAt: number,
     fromTerminal = false, authorize: () => void = () => {}, submission: Submission = {},
-  ): Promise<{ readonly over: Promise<boolean>; readonly task?: HarnessTask } | void> {
+  ): Promise<{ readonly over: Promise<boolean>; readonly task?: HarnessTask } | "untyped" | void> {
     const { clearDraft, confirmation, sendAnyway = false, agentOnly = false, sendNow = false,
       afterWriteFailure, writer = ovisWriter("composer"), expectedTarget, withheld } = submission;
     let activeWriter: Writer = writer;
@@ -560,7 +565,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         if (identity && !identity.codexSelection) identity.codexChat = verified ? verified.codexChat : codexChatOn(chatAtStart, identity.terminalId);
         const agyTarget = submission.agySelection
           ?? (submission.agyBound ? (identity?.agent === "agy" ? null : undefined)
-            : identity?.agent === "agy" ? await agySelection(paneId) : undefined);
+            : identity?.agent === "agy" ? await agySelectionToSend(paneId) : undefined);
         if (agyTarget === null || (agyTarget !== undefined && identity?.agent !== "agy")) {
           throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed");
         }
@@ -684,9 +689,9 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
                 { guard: allowed, confirm: clear.confirm, direct: capabilities().attach === "hc" });
               clearedDraft = true;
             } catch (error) {
-              if (!keyRefused(error)) throw error;
               // no key went, though `allowed` had let it: nothing was cleared, and the same send may be tried again
-              clearedDraft = false;
+              if (keyRefused(error) || refusedFirstWrite(error)) clearedDraft = false;
+              if (!keyRefused(error)) throw error;
               inTime(reserve);
               const other = writerRefusal();
               if (other) throw other;
@@ -898,6 +903,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             throw unsupported(CODEX_TARGET_REFUSALS.server);
           }
         }
+        if (submission.keyed) return "untyped";
         // the last read before herdr is written to: one of Codex's own screens gets no paste and no Enter
         // and what a person typed into the agent's own box, which the paste would join (Claude's and Hermes' were read
         // above): for Codex both on the same last read
@@ -1000,13 +1006,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             // agent.prompt only takes a pane. It cannot reject a new occupant at the point of acceptance.
             throw unsupported(agent === "codex" ? codexTerminalRefusal(text) ?? CODEX_TARGET_REFUSALS.server : undefined);
           }
-          if (agyTarget !== undefined && agyTarget !== await agySelection(paneId)) {
+          if (agyTarget !== undefined && agyTarget !== await agySelectionToSend(paneId)) {
             throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed-prompt");
           }
           inTime();
           const sentAt = Date.now();
           const confirm = codexTarget ? confirmTarget : agyTarget === undefined ? undefined : async () => {
-            if (agyTarget === await agySelection(paneId).catch(() => null)) return true;
+            if (agyTarget === await agySelectionToSend(paneId).catch(() => null)) return true;
             refused = withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed-confirm");
             return false;
           };

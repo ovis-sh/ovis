@@ -532,6 +532,12 @@ ol.markdown-list {
   white-space: pre-line;
 }
 
+/* "120 ms" is one word: another column gives the room, and a table with none to give scrolls (lib/tableMeasure.ts) */
+.markdown td.is-measure,
+.markdown[data-cell-breaks] td.is-measure {
+  white-space: nowrap;
+}
+
 .markdown th {
   background: var(--bg-elevated);
   color: var(--text-strong);

@@ -31,6 +31,7 @@ import { SERVER_ID_PATTERN } from "../../../../packages/mux/relay-offer.ts";
 import { sshCandidates, type SshCandidatesOptions } from "./ssh-candidates.ts";
 import { PcInstaller, type InstallConnect } from "./pc-install.ts";
 import { MachineActionRequired, setupStepWords } from "./machine-setup.ts";
+import { helperSettled, updatesUnasked } from "./helper-retry.ts";
 import { prepareRun } from "./prepare-run.ts";
 import { ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions } from "./machines-setup.ts";
@@ -563,6 +564,7 @@ export class MachineManager {
   updateAll(): PcUpdateAll { return this.updates.updateAll(); }
   cancelUpdate(id: string): boolean { return this.updates.cancelUpdate(id); }
   private dropUpdate(runtime: Runtime): void {
+    helperSettled(runtime);
     runtime.ownJob?.abort.abort();
     const install = this.installer.runningFor(runtime.machine.id);
     if (install) this.installer.cancel(install.id);
@@ -761,7 +763,7 @@ export class MachineManager {
     const generation = runtime.generation;
     await this.refresh(runtime);
     if (generation !== runtime.generation || this.stopped) throw new Error("Connection cancelled");
-    runtime.machine.state = "connected"; runtime.machine.action_required = null; runtime.machine.found_herdr_sessions = undefined; runtime.machine.found_ovis = undefined; runtime.machine.remote_ovis = null; runtime.remoteRevision = undefined; runtime.installFix = undefined; runtime.attempts = 0; runtime.failingSince = undefined; runtime.updateCancelled = false;
+    runtime.machine.state = "connected"; runtime.machine.action_required = null; runtime.machine.found_herdr_sessions = undefined; runtime.machine.found_ovis = undefined; runtime.machine.remote_ovis = null; runtime.remoteRevision = undefined; runtime.installFix = undefined; runtime.attempts = 0; runtime.failingSince = undefined; runtime.updateCancelled = false; helperSettled(runtime);
     this.openObserver(runtime, generation);
     this.watchOwnOffer(runtime, generation);
     if (runtime.ssh) runtime.ssh.onExit = () => this.lost(runtime, generation, new Error("SSH connection ended"));
@@ -876,7 +878,8 @@ export class MachineManager {
       runtime.machine.found_ovis = error.foundOvis;
       this.emit();
       // SSH itself just worked without a password, so the update can run unattended
-      if (error.action === "update_bridge" && this.preferences.auto_update_bridges && this.mayManageBridge(runtime) && !runtime.updateCancelled) this.queueAutoUpdate(runtime.machine.id);
+      if (error.action === "update_bridge" && this.mayManageBridge(runtime) && updatesUnasked(runtime, this.preferences.auto_update_bridges)) this.queueAutoUpdate(runtime.machine.id);
+      else helperSettled(runtime);
       return;
     }
     runtime.machine.action_required = error instanceof MachineActionRequired ? error.action : null;
