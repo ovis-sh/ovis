@@ -172,7 +172,7 @@ export class TerminalInput {
     const viewStyle = { display: "none", position: "absolute", whiteSpace: "nowrap", zIndex: "1", justifyContent: "flex-end" };
     const view = doc.createElement("div");
     view.className = "composition-view";
-    // its colours are the rows' (PaneTerminal.css): an inline white on black outranked them, and each syllable changed look as it committed
+    // its colours are the rows' (terminal.css): an inline white on black outranked them, and each syllable changed look as it committed
     Object.assign(view.style, viewStyle);
     // a commit waiting for the pty's echo where the rows' renderer is hidden (folded rows): CompositionHelper draws it
     // in the renderer's own rows otherwise

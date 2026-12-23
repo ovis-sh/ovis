@@ -3,7 +3,7 @@ import { SettledCursor } from "../../../../packages/terminal/ghostty/settledCurs
 import { HerdrSocket } from "./ws.ts";
 import { PaneWaitList, RESUME_HOLD_HINT_MS } from "./paneWaitList.ts";
 import { MachineSession, type MachineMessage, type MachineSessionRegistry } from "./machineSession.ts";
-import { terminalChord, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
+import { terminalChord, NO_STICKY_MODIFIERS, type StickyModifiers } from "../../../../packages/terminal/keys.ts";
 import type { InputDraft } from "./draft.ts";
 import { FrameGate } from "./inputRow.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
@@ -17,7 +17,7 @@ import { isMacPlatform } from "./shortcuts.ts";
 import { keyboardHoldsGrid, keyboardUp, onKeyboardChange } from "../../../../packages/terminal/keyboard.ts";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
 import { isWebLink, openExternal } from "./externalLink.ts";
-import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./terminalFileLinks.ts";
+import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "../../../../packages/terminal/terminalSelection/fileLinks.ts";
 import { shouldOpenWebPage } from "./webPanel.ts";
 import { fitLineHeight } from "../../../../packages/terminal/terminalLineHeight.ts";
 import { layoutScroll } from "../../../../packages/terminal/layoutScroll.ts";

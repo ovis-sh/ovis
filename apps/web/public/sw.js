@@ -84,7 +84,8 @@ async function keepShell(response, spare) {
   }
   await cache.put("/", response);
   const files = await caches.open(FILES);
-  const names = (await caches.keys()).filter((name) => name !== CACHE && name !== FILES && name !== spare);
+  // "ovis-next" is the cache of the new client's own worker (next/client/public/sw.js)
+  const names = (await caches.keys()).filter((name) => name !== CACHE && name !== FILES && name !== spare && name !== "ovis-next");
   for (const name of names) {
     const old = await caches.open(name);
     const oldShell = await old.match("/");

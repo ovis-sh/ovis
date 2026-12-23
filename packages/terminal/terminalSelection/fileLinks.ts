@@ -1,9 +1,7 @@
-import type { ILink, ILinkDecorations, ILinkProvider } from "../../../../packages/terminal/terminalSelection/types.ts";
-import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
-import { terminalPathMatches } from "../../../../packages/protocol/terminal-links.ts";
-import { isWebLink } from "./externalLink.ts";
-import { isCodeName } from "./filePaths.ts";
-import type { ScreenRows } from "../../../../packages/terminal/terminalScreen.ts";
+import { fileUriPath } from "../../protocol/fileUri.ts";
+import { isCodeName, isWebLink, terminalPathMatches } from "../../protocol/terminal-links.ts";
+import type { ScreenRows } from "../terminalScreen.ts";
+import type { ILink, ILinkDecorations, ILinkProvider } from "./types.ts";
 
 const FILE_URI = /file:\/\/\/[^\s<>"`]+/gi;
 const MAX_LINE_CHARS = 8192;
