@@ -144,7 +144,7 @@ export class Terminals {
       const terminal = await room.terminal;
       if (viewer.place !== place) return;
       place.look = terminal.look({
-        screen: ({ columns, rows, yours: room.sizing.at(-1) === place }) => tellWord({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place }),
+        screen: ({ columns, rows }) => tellWord({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place }),
         print: (bytes) => { if (parts.push(bytes) === 1) queueMicrotask(flush); },
         shown: () => tellWord({ type: "shown" }),
         end: (why) => void over(why),
