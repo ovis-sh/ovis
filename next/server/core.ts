@@ -121,7 +121,7 @@ export function core(socket: string): Runtime {
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status } = paneOf(terminal, first);
-      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status_ms ?? null } : null;
+      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status ? terminal.status_ms ?? null : null } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
     async history(terminal, lines) {

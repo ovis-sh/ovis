@@ -7,7 +7,7 @@ import { Receipts } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 
-/** Ends a stream when the right to read it ends: takes the stream's own end, answers how to stop waiting for it. */
+/** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
 
 export interface Next {
@@ -36,11 +36,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
       if (!pane) return failure(404, "not_found", `There is no ${pathname}`);
       const refused = use("POST");
       if (refused) return refused;
-      const given = Answer.safeParse(await request.json().catch(() => null));
-      if (!given.success) return failure(400, "invalid", "This is no answer");
-      const receipt = await talk.answer(decodeURIComponent(pane), given.data);
-      void list.refresh();
-      return Response.json(receipt);
+      const access = new AbortController(), done = until?.(() => access.abort());
+      try {
+        const given = Answer.safeParse(await request.json().catch(() => null));
+        if (!given.success) return failure(400, "invalid", "This is no answer");
+        const receipt = await talk.answer(decodeURIComponent(pane), given.data, access.signal);
+        void list.refresh();
+        return Response.json(receipt);
+      } finally { done?.(); }
     },
   };
 }

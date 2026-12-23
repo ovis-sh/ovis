@@ -17,8 +17,9 @@ export class Talk {
 
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly receipts: Receipts) {}
 
-  answer(pane: string, given: Answer): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#answer(pane, given));
+  /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
+  answer(pane: string, given: Answer, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, given.request, () => this.#answer(pane, given, access));
   }
 
   #once(pane: string, request: string, act: () => Promise<Result>): Promise<Receipt> {
@@ -34,20 +35,21 @@ export class Talk {
     });
   }
 
-  async #answer(pane: string, { question: id, options, text }: Answer): Promise<Result> {
+  async #answer(pane: string, { question: id, options, text }: Answer, access?: AbortSignal): Promise<Result> {
     let last: { press: Press; at: number } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         let look = await this.questions.look(pane);
-        if (!last && look?.question?.id !== id) look = await this.questions.settled(pane);
+        if (look?.question?.id !== id) look = await this.questions.settled(pane);
         const question = look?.question ?? null;
-        // words of ours may have gone to what stands there now
-        if (!look || question?.id !== id) return last && "text" in last.press ? { result: "unclear" } : { result: "gone", now: question };
+        // a key of ours may have gone to what stands there now
+        if (!look || question?.id !== id) return last ? { result: "unclear" } : { result: "gone", now: question };
         const press = look.agent?.press?.(look.screen, { options, text });
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
         if (this.questions.shownFor(id) < FRESH_MS) continue;
+        access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });

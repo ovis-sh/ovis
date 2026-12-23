@@ -25,9 +25,10 @@ it("acts once for a request, also after a restart, and not at all for one a cras
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
-it("types nothing that it cannot write down", async () => {
+it("types nothing while it cannot read what was kept, or write it down", async () => {
   let acts = 0;
-  const receipts = new Receipts("/dev/null/requests.jsonl");
-  expect(await receipts.once("a", async () => { acts++; return { result: "delivered" }; })).toEqual({ request: "a", result: "refused", why: "failed" });
+  for (const file of ["/dev/null/requests.jsonl", "/nowhere/requests.jsonl"]) {
+    expect(await new Receipts(file).once("a", async () => { acts++; return { result: "delivered" }; })).toEqual({ request: "a", result: "refused", why: "failed" });
+  }
   expect(acts).toBe(0);
 });

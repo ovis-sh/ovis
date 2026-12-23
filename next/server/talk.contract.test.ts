@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import type { Entity, Question, Receipt } from "../protocol/v1.ts";
-import { createNext } from "./index.ts";
+import { createNext, type Until } from "./index.ts";
 import { LIVE, until } from "./live.fixture.ts";
 import { scripted } from "./scripted.fixture.ts";
 
@@ -25,9 +25,9 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
       await reader.cancel();
       return (JSON.parse(new TextDecoder().decode(value).slice("data: ".length)) as { entities: Entity[] }).entities;
     };
-    const post = async (what: string, body: object): Promise<Receipt> => {
+    const post = async (what: string, body: object, access?: Until): Promise<Receipt> => {
       const request = new Request(`http://pc/v1/panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) });
-      return await (await next.fetch(request))!.json() as Receipt;
+      return await (await next.fetch(request, access))!.json() as Receipt;
     };
     return {
       agent, post,
@@ -63,6 +63,15 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const { id } = await ovis.asked();
     expect((await Promise.all([ovis.answer(id, 1), ovis.answer(id, 1)])).map(({ result }) => result)).toEqual(["delivered", "gone"]);
     expect((await ovis.agent()).answers).toEqual(["ls: Yes", "ls: Yes"]);
+  }, 60_000);
+
+  it("types nothing for a device whose access ended while its answer waited", async () => {
+    await using ovis = await open();
+    await ovis.agent({ ask: ["ls"] });
+    const { id } = await ovis.asked();
+    const ended: Until = (end) => { queueMicrotask(end); return () => {}; };
+    expect(await ovis.post("answer", { question: id, options: ["1"], text: null }, ended)).toMatchObject({ result: "refused" });
+    expect(await ovis.agent()).toMatchObject({ typed: "", answers: [] });
   }, 60_000);
 
   it("never says delivered for an answer that was not taken", async () => {

@@ -16,13 +16,22 @@ const KEPT = 10_000;
 export class Receipts {
   #known = new Map<string, Promise<Receipt>>();
   #lines = 0;
-  /** What ends a line that a crash cut, before the next is written. */
+  /** What ends a line that a crash or a full disk cut, before the next is written. */
   #end = "";
+  #read = false;
 
   /** `file` null keeps them only while this runs. */
-  constructor(private readonly file: string | null) {
+  constructor(private readonly file: string | null) {}
+
+  /** Reads what was kept, once. */
+  #open(): void {
+    if (this.#read) return;
     let text = "";
-    if (file) try { text = readFileSync(file, "utf8"); } catch { /* the first start */ }
+    if (this.file) try { text = readFileSync(this.file, "utf8"); } catch (error) {
+      // only one that is not there yet knows of no request
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    this.#read = true;
     if (text && !text.endsWith("\n")) this.#end = "\n";
     const lines = text.split("\n").filter(Boolean);
     for (const line of lines) {
@@ -35,7 +44,8 @@ export class Receipts {
   }
 
   /** What became of `request` when it came first, or what `act` makes of it now. */
-  once(request: string, act: () => Promise<Result>): Promise<Receipt> {
+  async once(request: string, act: () => Promise<Result>): Promise<Receipt> {
+    try { this.#open(); } catch { return { request, result: "refused", why: "failed" }; }
     const known = this.#known.get(request);
     if (known) return known;
     const receipt = this.#act(request, act);
@@ -59,12 +69,16 @@ export class Receipts {
 
   #write(line: Receipt | { request: string }): void {
     if (!this.file) return;
-    appendFileSync(this.file, `${this.#end}${JSON.stringify(line)}\n`, { mode: 0o600 });
+    const end = this.#end;
+    this.#end = "\n";
+    appendFileSync(this.file, `${end}${JSON.stringify(line)}\n`, { mode: 0o600 });
     this.#end = "";
     if (++this.#lines <= 4 * KEPT) return;
-    const kept = readFileSync(this.file, "utf8").split("\n").slice(-2 * KEPT);
-    writeFileSync(`${this.file}.new`, kept.join("\n"), { mode: 0o600 });
-    renameSync(`${this.file}.new`, this.file);
-    this.#lines = kept.length;
+    try {
+      const kept = readFileSync(this.file, "utf8").split("\n").slice(-2 * KEPT);
+      writeFileSync(`${this.file}.new`, kept.join("\n"), { mode: 0o600 });
+      renameSync(`${this.file}.new`, this.file);
+      this.#lines = kept.length;
+    } catch { /* it stays long until the next line */ }
   }
 }
