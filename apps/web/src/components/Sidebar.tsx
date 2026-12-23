@@ -82,7 +82,7 @@ interface InlineError {
   detail: string | null;
 }
 
-/** `workspaces`: Move to workspace… turned the menu into its second level, the workspaces the tab can go to */
+/** `workspaces`: Move to workspace… turned the menu into its second level, the workspaces that the tab can go to */
 interface AgentMenuState { anchor: HTMLElement; point?: { x: number; y: number } | undefined; previousFocus?: HTMLElement | null | undefined; paneId: string; title: string; place: string | null; workspaces?: boolean }
 interface MenuState { anchor: HTMLElement; point?: { x: number; y: number } | undefined; previousFocus?: HTMLElement | null | undefined; workspace: WorkspaceInfo; title: string; place: string }
 /**
