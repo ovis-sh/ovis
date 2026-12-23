@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
 
@@ -12,7 +12,9 @@ const inFolder = (name: string, folder: string): boolean =>
 const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
   // a store somebody chose has no folders in it
   const files = await Promise.all(["*.jsonl", "*/*.jsonl"].map((names) => Array.fromAsync(new Bun.Glob(names).scan({ cwd: sessions, absolute: true })).catch(() => [])));
-  const found = await Promise.all(files.flat().map(async (path) => {
+  // one that is kept elsewhere is found by its path alone
+  if (session && isAbsolute(session)) files.push([session]);
+  const found = await Promise.all([...new Set(files.flat())].map(async (path) => {
     const rank = session && path.includes(session) ? 2 : inFolder(basename(dirname(path)), folder) ? 1 : 0;
     return await stat(path).then(({ mtimeMs }) => [{ path, rank, at: mtimeMs }], () => []);
   }));
