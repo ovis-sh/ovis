@@ -1,4 +1,5 @@
 import type { Pane, Pc, Status, Workspace } from "../protocol/v1.ts";
+import type { Grid, Terminal } from "./terminal.ts";
 
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
@@ -43,6 +44,10 @@ export interface Runtime {
   /** Types at once. When it fails, nobody knows whether the input arrived. */
   type(pane: string, input: Input): Promise<void>;
   running(pane: string): Promise<Running>;
+  /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
+  open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
+  /** Whether somebody looks at it who is not here, as far as the runtime tells. */
+  watched(pane: string): Promise<boolean>;
 }
 
 /** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */

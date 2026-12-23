@@ -2,6 +2,7 @@ import * as z from "zod/mini";
 import { agentNamed } from "../agents/index.ts";
 import { Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
+import { herdrTerminal } from "./herdr-terminal.ts";
 import { pasted, type Runtime, titleOf } from "./runtime.ts";
 
 const text = z.nullish(z.string());
@@ -20,7 +21,7 @@ const Snapshot = z.object({
 
 const Info = z.object({
   pane: z.object({
-    foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
+    terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
     scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
@@ -28,12 +29,16 @@ const Agents = z.object({
   agents: z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) })),
 });
 const Processes = z.object({
-  process_info: z.object({ foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
+  process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
+const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
 const Read = z.object({ read: z.object({ text: z.string() }) });
 
-/** herdr 1, over its socket. */
-export function herdr(socket: string): Runtime {
+/** What herdr lays its panes out in while no window of its own is open. */
+const NO_WINDOW = { width: 120, height: 40 };
+
+/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal. */
+export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"]): Runtime {
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
   const ask = (method: string, params?: object): Promise<unknown> => {
@@ -43,6 +48,7 @@ export function herdr(socket: string): Runtime {
   };
   const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
   const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text.replaceAll("\r\n", "\n");
+  const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
   return {
     kind: "herdr",
     async read() {
@@ -84,6 +90,18 @@ export function herdr(socket: string): Runtime {
         folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null,
         processes: processes.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)),
       };
+    },
+    async open(pane_id, wanted, take) {
+      const [{ terminal_id: terminal }, { process_info }] = await Promise.all([info(pane_id), ask("pane.process_info", { pane_id }).then((answer) => Processes.parse(answer))]);
+      const place = async (): Promise<string> => {
+        const { zoomed, panes } = await layout(pane_id);
+        return JSON.stringify([zoomed, panes.length, panes.find((pane) => pane.pane_id === pane_id)?.rect]);
+      };
+      return await herdrTerminal(command, socket, { terminal, pid: process_info.shell_pid ?? null, place }, wanted, take);
+    },
+    async watched(pane) {
+      const { width, height } = (await layout(pane)).area;
+      return width !== NO_WINDOW.width || height !== NO_WINDOW.height;
     },
   };
 }

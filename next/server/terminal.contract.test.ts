@@ -1,11 +1,28 @@
 import { expect, it } from "bun:test";
 import { ask } from "./ask.ts";
 import { LIVE, until } from "./live.fixture.ts";
+import type { Terminal } from "./terminal.ts";
 
 /** Prints 90 lines and, in these modes, `ready`; then shows every byte it is typed. */
 const program = (modes: string): string[] =>
   ["sh", "-c", `stty raw -echo; i=0; while [ $i -lt 90 ]; do printf 'old %s\\r\\n' $i; i=$((i+1)); done; printf '${modes}\\033[?2004h\\033[2J\\033[Hready \\033[2mgrey\\033[0m\\r\\n'; exec cat -v`];
 const ready = (screen: string): boolean => screen.startsWith("ready ") && screen.includes("grey");
+
+/** What somebody who looks at it sees: the size and the text of the last whole screen, with what was printed since. */
+function look(terminal: Terminal) {
+  const seen = { size: "", text: "", whole: false, end: undefined as string | undefined };
+  const mine = terminal.look({
+    screen: ({ columns, rows }) => Object.assign(seen, { size: `${rows} ${columns}`, text: "", whole: false }),
+    print: (bytes) => {
+      seen.text += Buffer.from(bytes).toString("latin1");
+      mine.read(bytes.length);
+    },
+    shown: () => { seen.whole = true; },
+    end: (why) => { seen.end = why ?? "lost"; },
+  }, 0);
+  /** herdr goes over blank cells instead of printing them. */
+  return { seen, shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => seen.whole && shown.includes(text.replace(/\s/g, ""))) };
+}
 
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) {
@@ -45,4 +62,32 @@ for (const { name, here, start } of LIVE) {
       await until(() => runtime.screen(pane), (screen) => Bun.stripANSI(screen).trim() === `ready grey\n${typed}`);
     }
   }, 60_000);
+
+  it.skipIf(!here)(`${name}: opens a terminal in the size it has, gives it another one, and leaves it as it was`, async () => {
+    await using live = await start();
+    const pane = await live.open(live.root, ["sh"]);
+    const terminal = await live.runtime.open(pane, null, false);
+    const one = look(terminal);
+    const own = await until(() => one.seen.whole && one.seen.size);
+    const type = (text: string) => terminal.type(Buffer.from(text));
+    const measure = async (size: string) => { await type("stty size\r"); await one.shows(size); };
+    await measure(own as string);
+
+    terminal.size({ columns: 57, rows: 13 });
+    await until(() => one.seen.whole && one.seen.size === "13 57");
+    await type("clear\r");
+    await measure("13 57");
+    // who comes now sees the same
+    await look(terminal).shows("13 57");
+
+    // what was typed goes through, also when it is let go of at once
+    await Promise.all([type("echo la''st\r"), terminal.leave()]);
+    const again = await live.runtime.open(pane, null, false);
+    const two = look(again);
+    await two.shows("last");
+    if (live.runtime.kind === "herdr") expect(await until(() => two.seen.whole && two.seen.size)).toBe(own as string);
+    await again.type(Buffer.from("exit\r"));
+    await until(() => two.seen.end);
+    await again.leave();
+  }, 30_000);
 }
