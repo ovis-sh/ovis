@@ -1,22 +1,9 @@
-# Ovis
+# Machines
 
-Browser UI for the herdr terminal multiplexer: a React 19 + libghostty client (`apps/web/src/`), a Bun
-backend (`apps/host/`) that bridges herdr's unix-socket API, and the wire contract both import
-(`packages/protocol/`). herdr owns every pty, scrollback and agent state; this app is only a bridge.
-
-## Terminal first
-
-Keep the agent's native launch, daemon, permissions and recovery behavior by default. Chat must
-work with the running terminal. A change of backend requires explicit opt-in. Keep Chat discovery
-off the terminal input and output paths. If the conversation is ambiguous, offer Terminal and
-hold actions bound to an unverified target. Test new launches, resumes and runtime moves.
-See [the launch decision](docs/decisions/0011-terminal-first.md) and [session controls](docs/native-sessions.md).
-
-## Machines
-
-- This PC is `home-server` on Tailscale. Its "herdr main" test app is
+- **Threadripper**: the PC the agents work on, normally this one. `home-server` on Tailscale.
+  Ubuntu, 64 cores, 184 GiB of memory. Runs CI jobs and the "herdr main" test app,
   `https://home-server.tail1e211e.ts.net:17421` (user unit `herdr-web-main.service`).
-- Windows: `ssh winvm`, one run at a time. `winvm reset`, `winvm start` and `winvm release` manage
-  it. It is for tests by hand: CI's Windows jobs run on GitHub's machines.
-- The MacBook Pro (`ssh macbook`, `ssh mymac`) and `home-window` are the owner's own machines and
-  are not automated.
+- **old-desktop**: `ssh myserver`. Ubuntu, 16 cores, 92 GiB. Runs CI jobs.
+- **HostHatch**: `ssh hosthatch`, a rented server. AlmaLinux, 14 threads, 94 GiB. Runs CI jobs.
+- **Mac mini**: `ssh macmini`. macOS, Apple M4, 16 GiB. Runs its own Ovis on port 7317. For checks in
+  Safari by hand: many of the tests fail on macOS.
