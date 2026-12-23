@@ -32,7 +32,7 @@ export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", 
 export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
   const range = (): IDBKeyRange => IDBKeyRange.bound(prefix, `${prefix}\uffff`);
   const [keys, values] = await Promise.all([run("readonly", (all) => all.getAllKeys(range())), run("readonly", (all) => all.getAll(range()))]);
-  return new Map((keys ?? []).map((key, i) => [String(key).slice(prefix.length), values?.[i] as T]));
+  return new Map((keys ?? []).map((key, i) => [(key as string).slice(prefix.length), values?.[i] as T]));
 }
 
 /** Keeps `value`, or forgets the key where there is none, and tells the other tabs. */
