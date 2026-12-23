@@ -1,4 +1,5 @@
-import { DRAWER_EASE, gpuTranslateX, prefersReducedMotion, settleDurationMs, smoothVelocity } from "./drawerMotion.ts";
+import { prefersReducedMotion } from "../../../../packages/terminal/platform.ts";
+import { DRAWER_EASE, gpuTranslateX, settleDurationMs, smoothVelocity } from "./drawerMotion.ts";
 import { LAYOUT_SCROLL_START, LAYOUT_SCROLL_END } from "./layoutScroll.ts";
 import { claimTouchStroke, terminalTouchSelections } from "./touchClaim.ts";
 

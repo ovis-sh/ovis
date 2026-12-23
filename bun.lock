@@ -115,6 +115,7 @@
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
         "@ovis/sdk": "workspace:*",
+        "@ovis/terminal": "workspace:*",
       },
     },
     "packages/account": {
@@ -170,6 +171,14 @@
         "@ovis/hc": "workspace:*",
         "@ovis/protocol": "workspace:*",
         "zod": "4.6.7",
+      },
+    },
+    "packages/terminal": {
+      "name": "@ovis/terminal",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ovis/ghostty-wasm": "workspace:*",
+        "@ovis/protocol": "workspace:*",
       },
     },
   },
@@ -316,6 +325,8 @@
     "@ovis/sdk": ["@ovis/sdk@workspace:packages/sdk"],
 
     "@ovis/telemetry": ["@ovis/telemetry@workspace:apps/telemetry"],
+
+    "@ovis/terminal": ["@ovis/terminal@workspace:packages/terminal"],
 
     "@ovis/web": ["@ovis/web@workspace:apps/web"],
 

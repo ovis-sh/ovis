@@ -33,6 +33,9 @@
       "path": "../../packages/ghostty-wasm/tsconfig.web.json"
     },
     {
+      "path": "../../packages/terminal/tsconfig.web.json"
+    },
+    {
       "path": "../../packages/sdk/tsconfig.web.json"
     },
     {

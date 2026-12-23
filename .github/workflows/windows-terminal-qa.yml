@@ -9,6 +9,7 @@ on:
       - 'scripts/test-herdr.ts'
       - 'scripts/test-shell.ts'
       - 'scripts/chrome-path.ts'
+      - 'packages/terminal/**'
       - 'apps/web/src/lib/ghostty/**'
       - 'apps/web/src/lib/terminalInput/**'
       - 'apps/web/src/lib/terminalSelection/**'
