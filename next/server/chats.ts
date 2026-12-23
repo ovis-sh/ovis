@@ -1,6 +1,6 @@
 import type { Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import type { Chat } from "../protocol/v1.ts";
+import type { Chat, Entry } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -59,6 +59,12 @@ export class Chats {
     const more = from && await chat.records.read(chat.record, from);
     const { entries, ...ends } = more ?? (await chat.records.read(chat.record))!;
     return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after };
+  }
+
+  /** The newest entries of its record; none where no record agrees with its terminal. */
+  async last(pane: string): Promise<Entry[]> {
+    const { chat } = await this.find(pane);
+    return chat ? (await chat.records.read(chat.record))!.entries : [];
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */

@@ -67,7 +67,7 @@ function tell(line: Json): Told[] {
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
-      if (line["isApiErrorMessage"]) return note(text);
+      if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }];
     });
     case "system": return line["subtype"] === "local_command" ? note(printed(line["content"])) : note(line["content"]);
