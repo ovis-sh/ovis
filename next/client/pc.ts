@@ -51,8 +51,11 @@ export class PcConnection {
       // also a wake that ends the stream spares the wait after it
       const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
       const connection = await this.#listen().catch((error: unknown) => { console.warn(error); return "lost" as const; });
+      if (this.#closed) return;
       if (connection !== this.#view.connection) this.#show({ connection });
-      await Promise.race([woken, new Promise((resolve) => { setTimeout(resolve, this.retryMs); })]);
+      const retry = setTimeout(this.#goOn, this.retryMs);
+      await woken;
+      clearTimeout(retry);
     }
   }
 

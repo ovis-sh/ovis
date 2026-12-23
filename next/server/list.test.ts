@@ -88,5 +88,5 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
 
 it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {
   const titled = (said: string) => titleOf(null, { id: "claude", name: "Claude Code" }, said, "/home/sam/shop");
-  expect(["✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", ""].map(titled)).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop"]);
+  expect(["✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old", ""].map(titled)).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop", "shop"]);
 });
