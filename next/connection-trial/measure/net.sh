@@ -42,8 +42,8 @@ mark() { echo "{\"At\":\"$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)\",\"Mark\":\"$1\"}" 
 wifi
 case $name in cell*) cell ;; esac
 [ "$name" = noudp ] && nft add rule ip lab forward meta l4proto udp drop
-[ "$name" = bad ] && slow wifi "delay 150ms 40ms loss 5%"
-[ "$name" = awful ] && slow wifi "delay 300ms 80ms loss 15%"
+case $name in bad*) slow wifi "delay 150ms 40ms loss 5%" ;; esac
+case $name in awful*) slow wifi "delay 300ms 80ms loss 15%" ;; esac
 
 mkfifo "$dir/in"
 P /trial/phone -dir "$dir" < "$dir/in" > "$dir/out.txt" 2>&1 &
@@ -51,7 +51,7 @@ exec 3> "$dir/in"
 say() { echo "$1" >&3; }
 say "network wifi"; say "scan $code"; say resume; sleep 4
 mark start
-if [ "$name" = wifiresumes ] || [ "$name" = cellresumes ]; then say "trial 20"; else say "send 40"; fi
+case $name in *resumes*) say "trial ${TIMES:-20}" ;; *) say "send 40" ;; esac
 # The system tells an app about a new network; the "silent" scenarios are the same without that.
 case $name in
   switch) sleep 10; cell; say "network cell"; mark back; sleep 15; wifi; say "network wifi"; mark back; sleep 15 ;;
@@ -59,6 +59,7 @@ case $name in
   gap) sleep 10; off wifi; say "network none"; mark gone; sleep 10; on wifi 1; say "network wifi"; mark back; sleep 20 ;;
   silentgap) sleep 10; off wifi; mark gone; sleep 10; on wifi 1; mark back; sleep 20 ;;
   norelay) sleep 10; nft add rule ip lab forward ip daddr 172.238.7.124 drop; mark "relay gone"; sleep 30 ;;
+  *resumes*) say state; until grep -q goroutines "$dir/out.txt"; do sleep 1; done ;;
   *) sleep 40 ;;
 esac
 sleep 12
