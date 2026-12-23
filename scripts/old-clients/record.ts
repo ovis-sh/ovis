@@ -211,12 +211,13 @@ if (unknown.length > 0) throw new Error(`calls.ts says nothing of ${unknown.join
 const ofPc: string[] = [];
 const call = async (name: string, run = functions[name]!, machine = "local"): Promise<void> => {
   const before = answers;
-  // a refusal is an answer too: it is written down like any other
-  await Promise.race([(async () => {
+  const calling = async (): Promise<void> => {
     const args = await (CALLS[name] as Args)(making);
     if (args.includes("local") && machine === "local") ofPc.push(name);
     await run(...args.map((arg) => arg === "local" ? machine : arg));
-  })().catch(() => undefined), Bun.sleep(8_000)]);
+  };
+  // a refusal is an answer too: it is written down like any other
+  await Promise.race([calling().catch(() => undefined), Bun.sleep(8_000)]);
   if (answers === before) silent.push(name);
 };
 
