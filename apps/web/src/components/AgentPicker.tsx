@@ -172,11 +172,11 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
     const last = addIndex ?? options.length - 1;
     const word = event.timeStamp - typed.current.at < TYPED_PAUSE_MS ? typed.current.word : "";
     const letter = typedLetter(event);
-    // a space takes the row, unless it is one in the name being typed
-    if (letter !== null && (letter !== " " || (open && word !== ""))) {
+    const row = letter === null ? -1 : typedRow(options.map((option) => option.label), word + letter, open ? active : selectedIndex);
+    // a space takes the row, unless a name goes on with it after the letters typed
+    if (letter !== null && (letter !== " " || (open && word !== "" && row !== -1))) {
       event.preventDefault();
       typed.current = { word: word + letter, at: event.timeStamp };
-      const row = typedRow(options.map((option) => option.label), word + letter, open ? active : selectedIndex);
       if (!open) show();
       if (row !== -1) setActive(row);
       return;

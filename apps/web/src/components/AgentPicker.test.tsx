@@ -150,6 +150,18 @@ describe("AgentPicker's list and the letters typed", () => {
     expect(chosen).toEqual(["claude"]);
   });
 
+  it("takes the row on a space that no name has after the letters typed", async () => {
+    const { trigger, chosen, key, type } = await opened();
+    await act(async () => { trigger.click(); });
+    await type("s");
+    await key(" ");
+    expect(chosen).toEqual([""]);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await type("pi");
+    await key(" ");
+    expect(chosen).toEqual(["", "pi"]);
+  });
+
   it("starts another word after a pause, and stays where it is on a word no agent has", async () => {
     const { key, type, at } = await opened();
     await type("cl");
