@@ -34,7 +34,7 @@ export interface Runtime {
 
 /** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */
 export const pasted = (text: string): string =>
-  `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "")}\x1b[201~`;
+  `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
 
 /** A path's last part, a Windows path's too. */
 export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;

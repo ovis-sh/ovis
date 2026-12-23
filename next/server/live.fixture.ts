@@ -46,17 +46,17 @@ async function startHerdr(): Promise<Live> {
   const { root, env } = place();
   const server = Bun.spawn([HERDR!, "--session", "next", "server"], { env, stdout: "ignore", stderr: "ignore" });
   const socket = join(root, "config/herdr/sessions/next/herdr.sock");
+  const kill = (): Promise<unknown> => { server.kill(); return server.exited; };
   await until(() => ask(socket, "ping"));
   return {
-    runtime: herdr(socket), root, env, socket,
+    runtime: herdr(socket), root, env, socket, kill,
     async open(folder, argv) {
       const { root_pane: { pane_id } } = await ask(socket, "workspace.create", { cwd: folder }) as { root_pane: { pane_id: string } };
       const line = argv.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
       await ask(socket, "pane.send_text", { pane_id, text: `exec ${line}\r` });
       return pane_id;
     },
-    kill() { server.kill(); return server.exited; },
-    async [Symbol.asyncDispose]() { await this.kill(); rmSync(root, { recursive: true, force: true }); },
+    async [Symbol.asyncDispose]() { await kill(); rmSync(root, { recursive: true, force: true }); },
   };
 }
 
