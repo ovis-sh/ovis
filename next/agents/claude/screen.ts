@@ -198,9 +198,10 @@ function greyIn(screen: Screen): string | null | undefined {
   if (text.startsWith("!")) return null;
   // what an editor beside Claude has selected is told in the box, and is nothing typed
   const from = /^❯\s?(?:\[⧉ [^\]]+\])?/.exec(text)![0].length;
-  const words = [...text].slice([...text.slice(0, from)].length).join("").trim();
+  const words = text.slice(from).trim();
   if (!words) return "";
-  const typed = found.slice([...text.slice(0, from)].length).filter(({ char }) => char.trim());
+  let length = 0;
+  const typed = found.filter(({ char }) => (length += char.length) > from && char.trim());
   // the cursor is drawn over the first grey letter
   if (typed.slice(1).every(({ dim }) => dim) && typed.length > 1 && (typed[0]!.dim || typed[0]!.inverse)) return words;
   return screen.includes("\x1b[") ? null : undefined;

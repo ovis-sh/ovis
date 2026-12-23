@@ -4,14 +4,16 @@ import type { Screen } from "./agent.ts";
 /** The screen's lines without colours and without the spaces at their ends. */
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
 
+const characters = (text: string): string[] => Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
+
 /** `line` as far as column `columns`: a Hangul syllable takes two. */
 export function upTo(line: string, columns: number): string {
   if (Bun.stringWidth(line) <= columns) return line;
   let width = 0, kept = "";
-  for (const { segment } of new Intl.Segmenter().segment(line)) {
-    width += Bun.stringWidth(segment);
+  for (const char of characters(line)) {
+    width += Bun.stringWidth(char);
     if (width > columns) break;
-    kept += segment;
+    kept += char;
   }
   return kept.trimEnd();
 }
@@ -71,9 +73,9 @@ export interface Cell { char: string; dim: boolean; inverse: boolean }
 /** A line's characters with the two styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {
   let dim = false, inverse = false;
-  return line.split(/(\x1b\[[\d;:]*m)/).flatMap((part) => {
-    if (!part.startsWith("\x1b[")) return [...part].map((char) => ({ char, dim, inverse }));
-    const codes = part.slice(2, -1).split(/[;:]/).map(Number);
+  return line.split("\x1b[").flatMap((part, index) => {
+    const end = index === 0 ? 0 : part.indexOf("m") + 1;
+    const codes = end === 0 ? [] : part.slice(0, end - 1).split(/[;:]/).map(Number);
     for (let at = 0; at < codes.length; at++) {
       const code = codes[at]!;
       if (code === 0) dim = inverse = false;
@@ -83,6 +85,6 @@ export function cells(line: string): Cell[] {
       // the numbers of a colour are no styles
       else if (code === 38 || code === 48 || code === 58) at += codes[at + 1] === 5 ? 2 : 4;
     }
-    return [];
+    return characters(part.slice(end)).map((char) => ({ char, dim, inverse }));
   });
 }
