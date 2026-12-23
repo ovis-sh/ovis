@@ -32,6 +32,11 @@ export class List {
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity) };
   }
 
+  /** Something was typed into `pane` that may open a dialog, which the runtime need not call blocked: `/model` say. */
+  expect(pane: string): void {
+    if (!this.#asking.has(pane)) this.#asking.set(pane, null);
+  }
+
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */
   refresh(): Promise<void> {
     return this.#reading ??= this.#read().finally(() => { this.#reading = undefined; });

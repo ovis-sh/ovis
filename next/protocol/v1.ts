@@ -120,17 +120,22 @@ export type Answer = z.infer<typeof Answer>;
 export const Message = z.object({ request, text: z.string(), files: z.array(z.string()) });
 export type Message = z.infer<typeof Message>;
 
+/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: it is at rest. */
+export const Stop = z.object({ request });
+export type Stop = z.infer<typeof Stop>;
+
 /**
  * What became of an answer or a message, only as far as the PC could see it on the screen:
  *   delivered  the program took it
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
- *   refused    nothing was typed, and why
+ *   refused    nothing was typed, and why: a question waits; somebody's own words stand in the line for messages; that
+ *              line is not on the screen, as another view is open in the terminal; no agent runs there
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
   z.object({ request, result: z.literal("delivered") }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
-  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_agent", "failed"]) }),
+  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "failed"]) }),
   z.object({ request, result: z.literal("unclear") }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;

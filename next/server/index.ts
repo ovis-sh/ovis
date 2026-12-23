@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Event, type Failure } from "../protocol/v1.ts";
+import { Answer, type Event, type Failure, Message, type Receipt, Stop } from "../protocol/v1.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -18,7 +18,7 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(answer)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(answer|message|stop)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -26,6 +26,12 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(answer)$/;
  */
 export function createNext(runtime: Runtime, folder: string | null = null, questions = new Questions(runtime), list = new List(runtime, hostname(), 1_000, questions)): Next {
   const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")));
+  /** What types: each checks its body, and answers with a receipt. */
+  const acts: Record<string, (pane: string, body: unknown) => Promise<Receipt> | null> = {
+    answer: (pane, body) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data) : null; },
+    message: (pane, body) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data) : null; },
+    stop: (pane, body) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data) : null; },
+  };
   return {
     async fetch(request, until) {
       const { pathname } = new URL(request.url);
@@ -36,9 +42,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
       if (!pane || !what) return failure(404, "not_found", `There is no ${pathname}`);
       const refused = use("POST");
       if (refused) return refused;
-      const given = Answer.safeParse(await request.json().catch(() => null));
-      if (!given.success) return failure(400, "invalid", `This is no ${what}`);
-      const receipt = await talk.answer(decodeURIComponent(pane), given.data);
+      const receipt = await acts[what]!(decodeURIComponent(pane), await request.json().catch(() => null));
+      if (!receipt) return failure(400, "invalid", `This is no ${what}`);
+      if (what === "message") list.expect(decodeURIComponent(pane));
       void list.refresh();
       return Response.json(receipt);
     },

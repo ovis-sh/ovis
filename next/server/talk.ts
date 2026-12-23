@@ -1,13 +1,24 @@
 import type { Press } from "../agents/agent.ts";
-import type { Answer, Receipt } from "../protocol/v1.ts";
+import type { Answer, Message, Receipt, Stop } from "../protocol/v1.ts";
 import type { Look, Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
+/** For an agent whose line for messages cannot be read: how long it gets to take a paste in before Enter. */
+const PASTE_MS = 300;
 /** On a PC so busy that a look takes seconds, time alone says nothing: so many looks it gets in any case. */
 const LOOKS = 12;
+/** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
+const STAYS_EMPTY = 10;
+
+/** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
+const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
+
+const squeezed = (text: string): string => Bun.stripANSI(text).replace(/\s+/g, "");
+/** Whether the screen shows how a message begins, wrapped or not. */
+const shows = (screen: string, words: string): boolean => squeezed(screen).includes(squeezed(words).slice(0, 40));
 
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
@@ -17,6 +28,15 @@ export class Talk {
 
   answer(pane: string, given: Answer): Promise<Receipt> {
     return this.#once(pane, given.request, () => this.#answer(pane, given));
+  }
+
+  /** Into the terminal at once: what works on something else puts it into its own queue. */
+  message(pane: string, given: Message): Promise<Receipt> {
+    return this.#once(pane, given.request, () => this.#message(pane, given));
+  }
+
+  stop(pane: string, { request }: Stop): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#stop(pane));
   }
 
   #once(pane: string, request: string, act: () => Promise<Result>): Promise<Receipt> {
@@ -36,7 +56,8 @@ export class Talk {
     let last: { press: Press; at: number } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
-        const look = await (last ? this.questions.look(pane) : this.questions.settled(pane));
+        let look = await this.questions.look(pane);
+        if (!last && look?.question?.id !== id) look = await this.questions.settled(pane);
         // words of ours may have gone to what stands there now
         if (look?.question?.id !== id) return last && "text" in last.press ? { result: "unclear" } : { result: "gone", now: look?.question ?? null };
         const press = look.agent?.press?.(look.screen, { options, text });
@@ -46,7 +67,7 @@ export class Talk {
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
-        if (still) return await this.#see(pane, (now) => now?.question?.id !== still) ? { result: "delivered" } : { result: "unclear" };
+        if (still) return (await this.#see(pane, (now) => now?.question?.id !== still)).seen ? { result: "delivered" } : { result: "unclear" };
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
@@ -54,14 +75,70 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  /** Whether the pane comes to look so: twice in a row, as a program that draws itself anew shows anything for a moment. */
-  async #see(pane: string, wanted: (look: Look | null) => boolean): Promise<boolean> {
-    let times = 0;
-    for (let looks = 1, end = Date.now() + TAKEN_MS; Date.now() < end || looks <= LOOKS; looks++) {
-      times = wanted(await this.questions.look(pane)) ? times + 1 : 0;
-      if (times === 2) return true;
+  async #message(pane: string, { text, files }: Message): Promise<Result> {
+    const said = [text.trimEnd(), ...files.map((path) => `@${path}`)].filter(Boolean).join(" ");
+    // a file named last leaves the agent's list of files open, and Enter would take one of those
+    const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
+    let typed = false;
+    try {
+      let before = await this.questions.look(pane);
+      // blocked without a dialog: one that was answered just now
+      if (before?.question && !before.question.options.length) before = await this.questions.settled(pane);
+      // an agent that draws itself anew has no line for a moment
+      if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
+      if (!before) return { result: "refused", why: "no_agent" };
+      if (before.question) return { result: "refused", why: "question" };
+      const { state, agent } = before, held = line(before);
+      if (held === "draft") return { result: "refused", why: "draft" };
+      if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
+
+      typed = true;
+      await this.runtime.type(pane, { text: words });
+      // Enter only where the words stand in the line: in a dialog that came up meanwhile it would be an answer
+      if (held === undefined) await Bun.sleep(PASTE_MS);
+      if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
+      await this.runtime.type(pane, { key: state.status === "working" && agent?.queueKey || "enter" });
+
+      const command = words.startsWith("/");
+      let empty = 0;
+      const { seen } = await this.#see(pane, (now) => {
+        if (!now) return command;
+        const left = line(now);
+        empty = left === "empty" ? empty + 1 : 0;
+        // out of the line is not enough: a program that draws itself anew shows an empty one too
+        return left !== "draft" && ((now.state.status === "working" && now.state.mark !== state.mark) || (held !== undefined && (shows(now.screen, words) || (command && (left === null || empty >= STAYS_EMPTY)))));
+      });
+      return seen ? { result: "delivered" } : { result: "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
+  async #stop(pane: string): Promise<Result> {
+    let typed = false;
+    try {
+      const look = await this.questions.settled(pane);
+      if (!look) return { result: "refused", why: "no_agent" };
+      // there the same key says no
+      if (look.question) return { result: "refused", why: "question" };
+      if (look.state.status !== "working") return { result: "delivered" };
+      typed = true;
+      await this.runtime.type(pane, { key: "esc" });
+      // one that has messages in its own queue goes on with the next at once
+      return (await this.#see(pane, (now) => now?.state.status !== "working" || now.state.mark !== look.state.mark)).seen ? { result: "delivered" } : { result: "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
+  /** Looks until the pane shows what is wanted, twice in a row, as a program that draws itself anew shows anything for a moment. */
+  async #see(pane: string, wanted: (look: Look | null) => boolean, wantedTimes = 2): Promise<{ seen: boolean; look: Look | null }> {
+    for (let looks = 1, times = 0, end = Date.now() + TAKEN_MS; ; looks++) {
+      const look = await this.questions.look(pane);
+      times = wanted(look) ? times + 1 : 0;
+      if (times === wantedTimes) return { seen: true, look };
+      if (Date.now() >= end && looks >= LOOKS) return { seen: false, look };
       await Bun.sleep(LOOK_MS);
     }
-    return false;
   }
 }
