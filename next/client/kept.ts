@@ -30,18 +30,22 @@ export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", 
 
 /** Everything whose key begins with `prefix`, by the rest of its key. */
 export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
-  const range = (): IDBKeyRange => IDBKeyRange.bound(prefix, `${prefix}\uffff`);
-  const [keys, values] = await Promise.all([run("readonly", (all) => all.getAllKeys(range())), run("readonly", (all) => all.getAll(range()))]);
-  return new Map((keys ?? []).map((key, i) => [(key as string).slice(prefix.length), values?.[i] as T]));
+  const found = await run("readonly", (all) => {
+    // in one transaction, or another tab could write between the keys and their values
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`), keys = all.getAllKeys(range), values = all.getAll(range);
+    return { get result() { return keys.result.map((key, i) => [(key as string).slice(prefix.length), values.result[i] as T] as const); } };
+  });
+  return new Map(found);
 }
 
 /** Keeps `value`, or forgets the key where there is none, and tells the other tabs. */
 export async function keep(key: string, value: unknown): Promise<void> {
+  if (!await store) return;
   await run<unknown>("readwrite", (all) => value === undefined ? all.delete(key) : all.put(value, key));
   tabs?.postMessage(key);
 }
 
-/** Calls `changed` with the key when another tab kept something. */
+/** Calls `changed` with the key when another tab kept something, where this one can read it. */
 export function onKept(changed: (key: string) => void): void {
-  tabs?.addEventListener("message", ({ data }) => changed(String(data)));
+  tabs?.addEventListener("message", ({ data }) => void store.then((open) => { if (open) changed(String(data)); }));
 }
