@@ -1,4 +1,4 @@
-import { isMacPlatform } from "../../shortcutBindings.ts";
+import { isMacPlatform } from "../../../../../../packages/terminal/platform.ts";
 import { ShelfPacker, type Slot } from "./packer.ts";
 
 export const ATLAS_SIZE = 2048;
