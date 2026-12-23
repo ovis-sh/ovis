@@ -140,7 +140,8 @@ function lack(recorded: Answer, came: Found): string | null {
   return Object.entries(recorded.events).map(([type, shape]) => misfit(shape, came.events[type], type)).find((fault) => fault !== null) ?? null;
 }
 
-const ANSWERS: Record<string, string> = {
+/** The messages that are answered, and with what. */
+export const ANSWERS: Record<string, string> = {
   ping: "pong", attach: "input-ready", watch: "watch-data", submit: "submit-result", insert: "insert-result", secret: "secret-result", "pending-action": "pending-result", "task-lookup": "task-receipt",
 };
 /** Sends a message, and waits for its answer where it has one, as the next message may build on it. A refusal has another name. */
