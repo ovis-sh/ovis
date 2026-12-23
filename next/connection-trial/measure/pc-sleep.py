@@ -1,7 +1,7 @@
 """Puts a PC to sleep and wakes it, while a phone keeps sending answers.
 
 The PC is a Debian "nocloud" image in a virtual machine here (KVM), and the sleep is a real one (ACPI S3).
-Usage: pc-sleep.py PC_PROGRAM IMAGE HOST SECONDS_ASLEEP [SECONDS_TO_WAIT [dump] [forgotten]].
+Usage: pc-sleep.py PC_PROGRAM IMAGE HOST SECONDS_ASLEEP [SECONDS_TO_WAIT [dump] [forgotten] [iroh]].
 HOST "-" runs the phone here, from the folder of the PC program. "forgotten": the network has forgotten the PC's TCP
 connections by the time it wakes, as after a long sleep (needs iptables, so run it in a container of its own).
 """
@@ -74,8 +74,8 @@ try:
     shell('root', 'Password: ')
     shell('trial', 'root@.*# ')
     # Copied, not run from the share: the share is dead after a sleep, and a program run from it hangs with it.
-    shell('mkdir /s && mount -t 9p -o trans=virtio share /s && cp /s/pc /usr/local/bin/ && umount /s && (GOTRACEBACK=all pc -dir /root/t -v -text < /dev/null > /root/out 2>&1 &)')
-    code = shell('until grep ^ovis1 /root/out; do sleep 0.2; done', r'ovis1\.tc\S+\n', 40).group(0).strip()
+    shell(f'mkdir /s && mount -t 9p -o trans=virtio share /s && cp /s/pc /usr/local/bin/ && umount /s && (GOTRACEBACK=all pc -dir /root/t -v -text {"-iroh" if "iroh" in sys.argv else ""} < /dev/null > /root/out 2>&1 &)')
+    code = shell('until grep ^ovis /root/out; do sleep 0.2; done', r'ovis\d\.\S+\n', 40).group(0).strip()
 
     where = 'run/sleep-' + os.path.basename(dir)
     run = f'mkdir -p {where}; exec ./phone -dir {where}'

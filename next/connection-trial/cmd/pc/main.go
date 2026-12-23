@@ -20,11 +20,16 @@ func main() {
 	dir := flag.String("dir", filepath.Join(home, ".ovis-connection-trial"), "where the key, the phones and the answers are kept")
 	to := flag.String("to", "", "the one local address to offer, like 127.0.0.1:7317; without it only the trial's own page answers")
 	relay := flag.String("relay", "", "file with a relay of our own (a DERPRegion as JSON); without it the nearest of Tailscale's")
+	useIroh := flag.Bool("iroh", false, "use iroh instead of Tailcat (chosen when DIR is new)")
+	irohRelay := flag.String("iroh-relay", "", "URL of an iroh relay; without it the nearest of n0's")
 	text := flag.Bool("text", false, "print codes as text instead of a picture, for the measuring scripts")
 	verbose := flag.Bool("v", false, "print the tunnel's own log")
 	flag.Parse()
 
 	opt := pc.Options{Dir: *dir, Target: *to, Verbose: *verbose}
+	if *useIroh {
+		opt.Iroh = &pc.Iroh{Relay: *irohRelay}
+	}
 	if *relay != "" {
 		b, err := os.ReadFile(*relay)
 		if err == nil {

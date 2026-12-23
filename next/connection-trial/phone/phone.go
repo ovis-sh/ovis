@@ -16,17 +16,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/tailscale/tailcat"
-	"tailscale.com/net/tsaddr"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 )
 
 const (
@@ -50,7 +46,8 @@ type outgoing struct {
 // saved outlives the app. Key is what the PC knows this phone by.
 type saved struct {
 	Key     key.NodePrivate
-	Address tailcat.Addr
+	Way     string // the first part of the code
+	Address string // the second
 	Secret  string `json:",omitempty"` // of a scanned code, until the PC took it
 	Name    string
 	PC      string
@@ -116,14 +113,15 @@ func New(dir string, screen Screen) *Phone {
 // Scan takes a scanned code. It replaces the PC this phone knew.
 func (p *Phone) Scan(code, name string) string {
 	parts := strings.Split(strings.TrimSpace(code), ".")
-	if len(parts) != 3 || parts[0] != "ovis1" {
+	if len(parts) != 3 {
 		return "not a code of this trial"
 	}
-	if _, err := tailcat.ParseAddr(tailcat.Addr(parts[1])); err != nil {
-		return "damaged code"
+	mine := key.NewNode()
+	if _, err := newTunnel(parts[0], parts[1], mine); err != nil {
+		return err.Error()
 	}
 	p.mu.Lock()
-	p.saved = saved{Key: key.NewNode(), Address: tailcat.Addr(parts[1]), Secret: parts[2], Name: name}
+	p.saved = saved{Key: mine, Way: parts[0], Address: parts[1], Secret: parts[2], Name: name}
 	p.save()
 	p.needLocked("scan")
 	p.mu.Unlock()
@@ -322,19 +320,22 @@ func (p *Phone) run() {
 // connection makes one tunnel, uses it until it fails or ctx ends, and says why it ended.
 func (p *Phone) connection(ctx context.Context, limit time.Duration, attempt int, reason string, needed time.Time) error {
 	p.mu.Lock()
-	client := &tailcat.Client{Server: p.saved.Address, Key: p.saved.Key, Logf: logger.Discard}
+	t, err := newTunnel(p.saved.Way, p.saved.Address, p.saved.Key)
 	secret, name := p.saved.Secret, p.saved.Name
 	p.mu.Unlock()
-	defer client.Close()
+	if err != nil {
+		return err
+	}
+	defer t.Close()
 	web := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return client.DialTCPPort(ctx, 80) },
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return t.Dial(ctx) },
 	}}
 	defer web.CloseIdleConnections()
 
 	first, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	begin := time.Now()
-	if _, err := client.Ping(first); err != nil {
+	if err := t.Reach(first); err != nil {
 		return fmt.Errorf("the PC does not answer through the relay: %w", err)
 	}
 	p.step("relay", begin)
@@ -359,7 +360,7 @@ func (p *Phone) connection(ctx context.Context, limit time.Duration, attempt int
 	p.step("answer", begin)
 	took := time.Since(needed).Milliseconds()
 	p.mu.Lock()
-	p.state.Phase, p.state.Path, p.state.PC, p.state.Relay = "connected", "relay", hello.PC, client.DERPRegion().Nodes[0].HostName
+	p.state.Phase, p.state.Path, p.state.PC, p.state.Relay = "connected", "relay", hello.PC, t.Relay()
 	if p.saved.PC != hello.PC {
 		p.saved.PC = hello.PC
 		p.save()
@@ -372,7 +373,7 @@ func (p *Phone) connection(ctx context.Context, limit time.Duration, attempt int
 	p.show()
 	p.log(map[string]any{"Kind": "connected", "Reason": reason, "Ms": took, "Attempt": attempt, "Steps": steps})
 
-	go p.watchPath(ctx, client, begin)
+	go p.watchPath(ctx, t, begin)
 	check := time.NewTicker(checkEvery)
 	defer check.Stop()
 	for {
@@ -425,21 +426,17 @@ func (p *Phone) flush(ctx context.Context, web *http.Client) error {
 	}
 }
 
-// watchPath keeps asking which way the packets go. The asking itself also looks for a direct way.
-func (p *Phone) watchPath(ctx context.Context, client *tailcat.Client, begin time.Time) {
+// watchPath keeps asking which way the packets go.
+func (p *Phone) watchPath(ctx context.Context, t tunnel, begin time.Time) {
 	last := "relay"
 	for ctx.Err() == nil {
 		ping, cancel := context.WithTimeout(ctx, 2*time.Second)
-		r, err := client.DiscoPing(ping)
+		path, rtt, err := t.Path(ping)
 		cancel()
 		if err == nil {
-			path := "relay"
-			if at, err := netip.ParseAddrPort(r.Endpoint); err == nil {
-				path = kind(at.Addr())
-			}
 			p.mu.Lock()
 			if ctx.Err() == nil {
-				p.state.Path, p.state.Rtt = path, int64(r.LatencySeconds*1000)
+				p.state.Path, p.state.Rtt = path, rtt.Milliseconds()
 			}
 			p.mu.Unlock()
 			if path != last {
@@ -458,16 +455,6 @@ func (p *Phone) watchPath(ctx context.Context, client *tailcat.Client, begin tim
 		case <-time.After(pause):
 		}
 	}
-}
-
-func kind(a netip.Addr) string {
-	switch a = a.Unmap(); {
-	case tsaddr.IsTailscaleIP(a):
-		return "tailscale"
-	case a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsLoopback():
-		return "lan"
-	}
-	return "internet"
 }
 
 func (p *Phone) step(name string, begin time.Time) {

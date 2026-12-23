@@ -1,5 +1,5 @@
 // Package pc is the PC's half of the connection trial. It offers one local address (or a built-in test page's
-// answers) through a Tailcat tunnel, to phones that scanned this PC's code and to nobody else.
+// answers) through a tunnel (Tailcat or iroh), to phones that scanned this PC's code and to nobody else.
 package pc
 
 import (
@@ -26,7 +26,6 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 )
 
 const (
@@ -45,14 +44,19 @@ type device struct {
 type saved struct {
 	Key     key.NodePrivate
 	PSK     tailcat.PresharedKey
-	Region  *tailcfg.DERPRegion
+	Region  *tailcfg.DERPRegion `json:",omitempty"`
+	Iroh    *Iroh               `json:",omitempty"` // instead of PSK and Region
 	Devices []device
 }
+
+// Iroh says which relay to use, "" for the nearest of n0's.
+type Iroh struct{ Relay string }
 
 type Options struct {
 	Dir     string              // where the key, the paired phones and the answers are kept
 	Target  string              // "127.0.0.1:7317": the one local address offered; "" offers only the trial's own answers
 	Region  *tailcfg.DERPRegion // relay to use; nil picks the nearest of Tailscale's
+	Iroh    *Iroh               // use iroh, not Tailcat; a PC keeps what it began with
 	Verbose bool
 }
 
@@ -62,7 +66,7 @@ type PC struct {
 	stop  context.CancelFunc
 
 	mu          sync.Mutex
-	server      *tailcat.Server
+	tunnel      tunnel
 	saved       saved
 	secret      string // of the code on the screen, "" when there is none
 	secretUntil time.Time
@@ -99,32 +103,22 @@ func Start(ctx context.Context, opt Options) (*PC, error) {
 	return p, nil
 }
 
-// open puts the PC on its relay. The address stays the same, because key and relay do.
 func (p *PC) open(ctx context.Context) error {
-	logf := logger.Discard
-	if p.opt.Verbose {
-		logf = func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
-	}
-	server := &tailcat.Server{
-		Key: p.saved.Key, PresharedKey: p.saved.PSK, Region: p.saved.Region,
-		AllowClient: p.allow, Logf: logf,
-	}
-	ln, err := server.Listen(ctx, "tcp", ":80")
+	t, err := p.openTunnel(ctx)
 	if err != nil {
 		return err
 	}
 	web := &http.Server{
 		Handler: http.HandlerFunc(p.serve),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			k, _ := server.PeerKey(c.RemoteAddr()) // WireGuard proved this key; nothing a phone sends can change it
-			return context.WithValue(ctx, deviceKey{}, k)
+			return context.WithValue(ctx, deviceKey{}, t.Device(c))
 		},
 	}
-	go web.Serve(ln)
+	go web.Serve(t)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.server = server
-	return nil
+	p.tunnel = t
+	return p.save()
 }
 
 // reopenAfterSleep makes a new tunnel when the PC was asleep. Its connection to the relay is dead by then, and Tailcat
@@ -143,7 +137,7 @@ func (p *PC) reopenAfterSleep(ctx context.Context) {
 		if !slept {
 			continue
 		}
-		p.tunnel().Close()
+		p.standing().Close()
 		if err := p.open(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "opening the tunnel again:", err)
 			last = time.Time{} // once more in a second
@@ -151,24 +145,24 @@ func (p *PC) reopenAfterSleep(ctx context.Context) {
 	}
 }
 
-func (p *PC) tunnel() *tailcat.Server {
+func (p *PC) standing() tunnel {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.server
+	return p.tunnel
 }
 
 type deviceKey struct{}
 
 func (p *PC) Close() {
 	p.stop()
-	p.tunnel().Close()
+	p.standing().Close()
 }
 
 func (p *PC) load(ctx context.Context) error {
 	b, err := os.ReadFile(filepath.Join(p.opt.Dir, "pc.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		p.saved = saved{Key: key.NewNode(), PSK: tailcat.NewPresharedKey()}
+		p.saved = saved{Key: key.NewNode(), PSK: tailcat.NewPresharedKey(), Iroh: p.opt.Iroh}
 	case err != nil:
 		return err
 	default:
@@ -179,7 +173,7 @@ func (p *PC) load(ctx context.Context) error {
 	if p.opt.Region != nil {
 		p.saved.Region = p.opt.Region
 	}
-	if p.saved.Region == nil {
+	if p.saved.Region == nil && p.saved.Iroh == nil {
 		info := tailcat.ConnInfo{RegionID: -1}
 		if err := info.Expand(ctx, tailcat.ExpandForServer); err != nil {
 			return fmt.Errorf("choosing a relay: %w", err)
@@ -224,7 +218,7 @@ func (p *PC) Code() string {
 	p.secret = base64.RawURLEncoding.EncodeToString(b)
 	p.secretUntil = time.Now().Add(pairingTime)
 	p.triesLeft = pairingTries
-	return "ovis1." + string(p.server.TailcatAddr()) + "." + p.secret
+	return p.tunnel.Address() + "." + p.secret
 }
 
 func (p *PC) pairingOpenLocked() bool {
@@ -268,7 +262,7 @@ func (p *PC) Remove(keyOrName string) bool {
 	p.saved.Devices = slices.Delete(p.saved.Devices, i, i+1)
 	p.save()
 	p.mu.Unlock()
-	p.tunnel().DisconnectClient(k)
+	p.standing().Disconnect(k)
 	return true
 }
 

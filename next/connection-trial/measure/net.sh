@@ -63,9 +63,9 @@ case $name in *resumes*) say "trial ${TIMES:-20}" ;; *) say "send 40" ;; esac
 case $name in
   switch) sleep 10; cell; say "network cell"; mark back; sleep 15; wifi; say "network wifi"; mark back; sleep 15 ;;
   silentswitch) sleep 10; cell; mark back; sleep 15; wifi; mark back; sleep 15 ;;
-  gap) sleep 10; off wifi; say "network none"; mark gone; sleep 10; on wifi 1; say "network wifi"; mark back; sleep 20 ;;
-  silentgap) sleep 10; off wifi; mark gone; sleep 10; on wifi 1; mark back; sleep 20 ;;
-  norelay) sleep 10; nft add rule ip lab forward ip daddr 172.238.7.124 drop; mark "relay gone"; sleep 30 ;;
+  gap*) sleep 10; off wifi; say "network none"; mark gone; sleep 10; on wifi 1; say "network wifi"; mark back; sleep 20 ;;
+  silentgap*) sleep 10; off wifi; mark gone; sleep 10; on wifi 1; mark back; sleep 20 ;;
+  norelay) sleep 10; nft add rule ip lab forward ip daddr "${RELAY_IP:-172.238.7.124}" drop; mark "relay gone"; sleep 30 ;;
   *resumes*) say state; until grep -q goroutines "$dir/out.txt"; do sleep 1; done ;;
   *) sleep 40 ;;
 esac
