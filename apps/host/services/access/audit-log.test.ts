@@ -15,7 +15,7 @@ const phone = { id: "0123456789abcdef", label: "Phone", role: "drive" as const }
 const relay: Access = { level: "full", via: "relay", role: "drive", device: phone };
 const local: Access = { level: "full", via: "local", role: "drive" };
 const facts = (access: Access, extra: Partial<Parameters<typeof auditActor>[0]> = {}) => ({
-  access, ownWindow: access.level === "full" && access.via === "local", bridge: false, address: null, node: null, headers: new Headers(), ...extra,
+  access, ownWindow: access.level === "full" && access.via === "local", address: null, node: null, headers: new Headers(), ...extra,
 });
 const phoneActor: AuditActor = { who: { via: "relay", device: phone.id, label: "Phone" } };
 
@@ -25,7 +25,6 @@ describe("who a request is", () => {
     expect(auditActor(facts({ level: "full", via: "tailscale", role: "drive", login: "me@example.com" }, { node: "laptop" })))
       .toEqual({ who: { via: "tailscale", login: "me@example.com", node: "laptop" } });
     expect(auditActor(facts({ level: "full", via: "token", role: "drive" }, { address: "192.168.1.7" }))).toEqual({ who: { via: "token", address: "192.168.1.7" } });
-    expect(auditActor(facts(local, { bridge: true }))).toEqual({ who: { via: "bridge" } });
     // the owner at this PC's own screen is not logged
     expect(auditActor(facts(local))).toBeNull();
     expect(auditActor(facts({ level: "none", reason: "token_required" }))).toBeNull();

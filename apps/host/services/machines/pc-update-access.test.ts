@@ -66,6 +66,6 @@ describe("the update routes", () => {
     expect((await post({})).status).toBe(202);
     const as = (path: string, method: string, body: unknown) => fetch(`http://127.0.0.1:${open.port}/api/machines/${path}`, { method, headers: { "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json", "x-forwarded-for": "192.168.0.20" }, body: JSON.stringify(body) });
     expect((await as("00000000-0000-4000-8000-000000000001", "PATCH", { enabled: true })).status).toBe(403);
-    expect((await as("setup/no-such-job", "POST", { action: "approve" })).status).toBe(403);
+    expect((await as("address", "POST", { address: "https://pc.invalid", code: "123456" })).status).toBe(403);
   });
 });

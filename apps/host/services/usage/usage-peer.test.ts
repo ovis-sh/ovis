@@ -962,44 +962,6 @@ describe("PeerUsageSync", () => {
     expect((await send("x".repeat(70 * 1024))).status).toBe(413);
   });
 
-  it("passes over a provider or recorder only the other PC's Ovis version knows and exchanges the rest", async () => {
-    const keyHash = usageAccountHash("claude:acct-1");
-    const reading = (used: number, recorded?: { by: string; stale: boolean }) => ({
-      obs_id: `obs-known-${used}`, origin_pc: "Desk", age_ms: MINUTE, plan: "max", windows: [win(used)], ...(recorded ? { recorded } : {}),
-    });
-    const unknownAccount = { id: "someday", key_hash: usageAccountHash("someday:acct-9") };
-    const local: UsageReport = { server_time: new Date(START).toISOString(), providers: [account({ windows: [win(20)] })] };
-
-    // Inbound: the request's other accounts still match and their readings are still accepted.
-    const receiver = new PeerUsageSync({ peers: () => [], localName: () => "Host", bootId: "host-boot-1", now: () => START });
-    const send = async (accounts: readonly unknown[]) => {
-      const response = await receiver.handleSync(
-        new Request("http://127.0.0.1/api/usage/peer", {
-          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pc: "Desk", boot_id: "desk-boot-1", accounts }),
-        }),
-        { senderId: "peer-desk", isEnabled: () => true, report: async () => local, cachedReport: () => local },
-      );
-      expect(response.status).toBe(200);
-      return await response.json() as PeerUsageSyncResponse;
-    };
-    const unknownRecorder = await send([unknownAccount, { id: "claude", key_hash: keyHash, reading: reading(90, { by: "someday", stale: false }) }]);
-    expect(unknownRecorder).toMatchObject({ matched: [keyHash], accepted: [] });
-    expect(unknownRecorder.readings[0]?.reading.windows[0]?.used_percent).toBe(20);
-    expect(await send([unknownAccount, { id: "claude", key_hash: keyHash, reading: reading(66) }])).toMatchObject({ matched: [keyHash], accepted: [keyHash] });
-
-    // Outbound: the answer's other readings are still taken.
-    const pull = async (readings: readonly unknown[]) => {
-      const peer: UsagePeer = { id: "peer-desk", name: "Desk", endpoint: { url: "http://127.0.0.1:41021", token: "tok" } };
-      const client = clientFor(peer, "Host", "host-boot-2", () => START, async () => Response.json({
-        boot_id: "desk-boot-1", enabled: true, matched: [keyHash], accepted: [], readings,
-      }));
-      return (await client.merge(local)).providers[0]?.windows[0]?.used_percent;
-    };
-    const unknownReading = { ...unknownAccount, reading: reading(5) };
-    expect(await pull([unknownReading, { id: "claude", key_hash: keyHash, reading: reading(66) }])).toBe(66);
-    expect(await pull([{ id: "claude", key_hash: keyHash, reading: reading(90, { by: "someday", stale: false }) }])).toBe(20);
-  });
-
   it("evicts a peer's pushed readings when that peer removes the account or reboots before opting out", async () => {
     let now = START;
     const hash = usageAccountHash("claude:acct-1");
@@ -1576,61 +1538,52 @@ describe("HTTP routes /api/usage and /api/usage/peer authorization and isolation
     return new UsageService(ctx, [provider]);
   }
 
-  it("enforces bilateral showUsage opt-in, synchronizes two live HTTP servers over bridge auth, and refuses bridge GET /api/usage", async () => {
+  it("enforces bilateral showUsage opt-in, and synchronizes two live HTTP servers over a managed bridge's token", async () => {
     const dirA = mkdtempSync(join(tmpdir(), "ovis-peer-usage-a-"));
     const dirB = mkdtempSync(join(tmpdir(), "ovis-peer-usage-b-"));
     dirs.push(dirA, dirB);
     const now = Date.now();
-    const bridgeTokenB = "bridge-token-peer-b";
+    const tokenB = "server-token-b";
     let peerFetchCount = 0;
 
     const serverB = createServer({
-      port: 0, hostname: "127.0.0.1", stateDir: dirB, token: "server-token-b", bridgeToken: bridgeTokenB,
-      machines: false, sidecar: false, usage: fakeUsage(10, now - 30 * MINUTE, "expired"),
+      port: 0, hostname: "127.0.0.1", stateDir: dirB, token: tokenB,
+      machines: false, bridgeOnly: true, sidecar: false, usage: fakeUsage(10, now - 30 * MINUTE, "expired"),
     });
     servers.push(serverB);
     serverB.context.services.preferences.set({ settings: { showUsage: true } });
 
     const peerSyncA = new PeerUsageSync({
-      peers: () => [{ id: "peer-b", name: "Server B", endpoint: { url: `http://127.0.0.1:${serverB.port}`, token: bridgeTokenB } }],
+      peers: () => [{ id: "peer-b", name: "Server B", endpoint: { url: `http://127.0.0.1:${serverB.port}`, token: tokenB } }],
       knownPeerIds: () => new Set(["peer-b"]),
       localName: () => "Server A",
       fetch: (url, init) => { peerFetchCount++; return fetch(url, init); },
     });
     const serverA = createServer({
-      port: 0, hostname: "127.0.0.1", stateDir: dirA, token: "server-token-a", bridgeToken: "bridge-token-peer-a",
+      port: 0, hostname: "127.0.0.1", stateDir: dirA, token: "server-token-a",
       machines: false, sidecar: false, usage: fakeUsage(73, now - MINUTE), peerUsageSync: peerSyncA,
     });
     servers.push(serverA);
 
-    // Bridge token must NOT reach GET /api/usage
-    const bridgeGetUsage = await fetch(`http://127.0.0.1:${serverB.port}/api/usage?providers=claude`, {
-      headers: { authorization: `Bearer ${bridgeTokenB}` },
+    // The token reads consent-gated GET /api/usage/shared when showUsage is ON, and gets 403 when OFF
+    const sharedOn = await fetch(`http://127.0.0.1:${serverB.port}/api/usage/shared?providers=claude`, {
+      headers: { authorization: `Bearer ${tokenB}` },
     });
-    expect(bridgeGetUsage.status).toBe(401);
-
-    // Bridge token CAN read consent-gated GET /api/usage/shared when showUsage is ON, and gets 403 when OFF
-    const bridgeSharedOn = await fetch(`http://127.0.0.1:${serverB.port}/api/usage/shared?providers=claude`, {
-      headers: { authorization: `Bearer ${bridgeTokenB}` },
-    });
-    expect(bridgeSharedOn.status).toBe(200);
-    expect(((await bridgeSharedOn.json()) as UsageReport).providers[0]).toMatchObject({ key: "claude:acct-1", problem: "expired" });
-    expect((await fetch(`http://127.0.0.1:${serverB.port}/api/usage/shared`, {
-      method: "POST", headers: { authorization: `Bearer ${bridgeTokenB}` },
-    })).status).toBe(401);
+    expect(sharedOn.status).toBe(200);
+    expect(((await sharedOn.json()) as UsageReport).providers[0]).toMatchObject({ key: "claude:acct-1", problem: "expired" });
     serverB.context.services.preferences.set({ settings: { showUsage: false } });
-    const bridgeSharedOff = await fetch(`http://127.0.0.1:${serverB.port}/api/usage/shared?providers=claude`, {
-      headers: { authorization: `Bearer ${bridgeTokenB}` },
+    const sharedOff = await fetch(`http://127.0.0.1:${serverB.port}/api/usage/shared?providers=claude`, {
+      headers: { authorization: `Bearer ${tokenB}` },
     });
-    expect(bridgeSharedOff.status).toBe(403);
-    expect(await bridgeSharedOff.json()).toMatchObject({ error: { code: "usage_disabled" } });
+    expect(sharedOff.status).toBe(403);
+    expect(await sharedOff.json()).toMatchObject({ error: { code: "usage_disabled" } });
     serverB.context.services.preferences.set({ settings: { showUsage: true } });
 
     // Unauthenticated /api/usage/peer -> 401; missing x-herdr-machine -> 403
     expect((await fetch(`http://127.0.0.1:${serverB.port}/api/usage/peer`, { method: "POST", body: "{}" })).status).toBe(401);
     expect((await fetch(`http://127.0.0.1:${serverB.port}/api/usage/peer`, {
       method: "POST",
-      headers: { authorization: `Bearer ${bridgeTokenB}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${tokenB}`, "content-type": "application/json" },
       body: JSON.stringify({ pc: "Server A", accounts: [] }),
     })).status).toBe(403);
 
@@ -1651,7 +1604,7 @@ describe("HTTP routes /api/usage and /api/usage/peer authorization and isolation
     expect(peerFetchCount).toBe(2); // Phase 1 discovery + Phase 2 confirmed push
 
     const resB = await fetch(`http://127.0.0.1:${serverB.port}/api/usage?providers=claude`, {
-      headers: { authorization: "Bearer server-token-b" },
+      headers: { authorization: `Bearer ${tokenB}` },
     });
     expect(resB.status).toBe(200);
     expect(((await resB.json()) as UsageReport).providers[0]).toMatchObject({
@@ -1680,21 +1633,22 @@ describe("HTTP routes /api/usage and /api/usage/peer authorization and isolation
       fetch: async () => { peerFetchCount++; return new Response(null, { status: 200 }); },
     });
     const server = createServer({
-      port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", bridgeToken: "bridge-unreadable",
-      machines: false, sidecar: false, usage: fakeUsage(50, now - MINUTE), peerUsageSync: peerSync,
+      port: 0, hostname: "127.0.0.1", stateDir: dir, token: "bridge-unreadable",
+      machines: false, bridgeOnly: true, sidecar: false, usage: fakeUsage(50, now - MINUTE), peerUsageSync: peerSync,
     });
     const damagedServer = createServer({
-      port: 0, hostname: "127.0.0.1", stateDir: dirDamaged, token: "", bridgeToken: "bridge-damaged",
-      machines: false, sidecar: false, usage: fakeUsage(50, now - MINUTE), peerUsageSync: peerSync,
+      port: 0, hostname: "127.0.0.1", stateDir: dirDamaged, token: "bridge-damaged",
+      machines: false, bridgeOnly: true, sidecar: false, usage: fakeUsage(50, now - MINUTE), peerUsageSync: peerSync,
     });
     servers.push(server, damagedServer);
     server.context.services.preferences.set({ settings: { showUsage: true } });
     damagedServer.context.services.preferences.set({ settings: { showUsage: true } });
 
-    expect((await fetch(`http://127.0.0.1:${server.port}/api/usage?providers=claude`)).status).toBe(200);
+    const report = async (port: number, token: string) => (await fetch(`http://127.0.0.1:${port}/api/usage?providers=claude`, { headers: { authorization: `Bearer ${token}` } })).status;
+    expect(await report(server.port, "bridge-unreadable")).toBe(200);
     // Damaged file: first request sets it aside; second request sees missing file + .corrupt-* backup -> STILL 0 peer fetches!
-    expect((await fetch(`http://127.0.0.1:${damagedServer.port}/api/usage?providers=claude`)).status).toBe(200);
-    expect((await fetch(`http://127.0.0.1:${damagedServer.port}/api/usage?providers=claude`)).status).toBe(200);
+    expect(await report(damagedServer.port, "bridge-damaged")).toBe(200);
+    expect(await report(damagedServer.port, "bridge-damaged")).toBe(200);
     expect(peerFetchCount).toBe(0);
 
     for (const [port, token] of [[server.port, "bridge-unreadable"], [damagedServer.port, "bridge-damaged"]] as const) {
@@ -1766,7 +1720,7 @@ describe("HTTP routes /api/usage and /api/usage/peer authorization and isolation
     expect(posts).toBe(1);
   });
 
-  it("authorizes managed SSH bridges for publish, while limiting paired browsers/devices/account rows to read-only opaque pulls", async () => {
+  it("authorizes a managed hc bridge's token for publish, while limiting paired browsers/devices/account rows to read-only opaque pulls", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ovis-peer-usage-auth-"));
     const dirManaged = mkdtempSync(join(tmpdir(), "ovis-peer-usage-managed-"));
     dirs.push(dir, dirManaged);
@@ -1860,8 +1814,8 @@ describe("HTTP routes /api/usage and /api/usage/peer authorization and isolation
     expect(listedPush?.status).toBe(403);
     expect(await listedPush?.json()).toMatchObject({ error: { code: "forbidden" } });
 
-    // 6. Managed SSH / hc bridge (`bridgeOnly: true`) requires explicit `showUsage: true` opt-in before collecting or accepting pushes
-    const managedToken = "managed-ssh-descriptor-token";
+    // 6. Managed hc bridge (`bridgeOnly: true`) requires explicit `showUsage: true` opt-in before collecting or accepting pushes
+    const managedToken = "managed-descriptor-token";
     let managedReads = 0;
     const managedUsage = new UsageService({
       home: "/unused", env: {}, platform: "linux", now: () => now - 10 * MINUTE,

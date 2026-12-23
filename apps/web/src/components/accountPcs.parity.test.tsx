@@ -27,7 +27,7 @@ import { DirectoryPcRow } from "./AccountManage.tsx";
 import { HeaderPcSwitch } from "./HeaderPcSwitch.tsx";
 
 const machines: Machine[] = [{ id: "local", kind: "local", name: "Home", server_id: "a".repeat(32), enabled: true, state: "connected", error: null, snapshot: null }];
-// the home machine without its server id: what a relay tree or a keyless SSH registration starts from
+// the home machine without its server id: what a relay tree starts from
 const { server_id: _home, ...keyless } = machines[0]!;
 const pcs: MyPc[] = ["Desk", "Lab"].map((name) => {
   const { publicKey } = generateKeyPair();
@@ -106,17 +106,17 @@ function words(page: Page) {
   };
 }
 
-it("lists a directory PC by its account row, and by its registered SSH route alone where there is one, without offering Add", async () => {
+it("lists a directory PC by its account row, and by its registered address alone where there is one, without offering Add", async () => {
   await using page = accountPage();
   const peer: MyPc = { ...pcs[0]!, last_seen_at: "2026-12-08T00:00:00Z" };
   const source = directorySource([peer]);
   const results = [];
   for (const registered of [false, true]) {
     const host = { ...machines[0]!, server_id: (registered ? "a" : "c").repeat(32) };
-    const roster: Machine[] = registered ? [host, { ...host, id: "alias", kind: "ssh", name: "Alias", server_id: peer.server_id }] : [host];
+    const roster: Machine[] = registered ? [host, { ...host, id: "alias", kind: "address", address: "https://desk.example:7317", name: "Alias", server_id: peer.server_id }] : [host];
     await page.render(<SettingsProvider><PagePcs key={host.server_id} shown machines={roster} accountSource={source}>
       <SidebarAccountPcs />
-      <MyPcRows machines={roster} accountPcs={[peer]} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={roster} accountPcs={[peer]} onAccountChanged={noop} watching={false} relayKey="" />
     </PagePcs></SettingsProvider>);
     results.push([words(page).settings, page.container.querySelector('[data-machine="alias"] .settings-description')?.textContent ?? null, page.container.querySelector(".account-pc-add") !== null]);
   }
@@ -130,13 +130,14 @@ it("uses a live registration over an offline directory entry, but a retry contri
   for (const state of ["connected", "reconnecting"] as const) {
     const roster: Machine[] = [
       ...machines,
-      { ...machines[0]!, kind: "ssh" as const, id: "ssh-Desk", server_id: pcs[0]!.server_id, state: "connected" },
-      { ...machines[0]!, kind: "ssh" as const, id: "ssh-Lab", server_id: pcs[1]!.server_id, state },
+      { ...machines[0]!, kind: "address" as const, address: "https://desk.example:7317", id: "address-Desk", server_id: pcs[0]!.server_id, state: "connected" },
+      { ...machines[0]!, kind: "address" as const, address: "https://lab.example:7317", id: "address-Lab", server_id: pcs[1]!.server_id, state },
     ];
     await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
-      <MyPcRows machines={roster} accountPcs={directory} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={roster} accountPcs={directory} onAccountChanged={noop} watching={false} relayKey="" />
     </PagePcs></SettingsProvider>);
-    expect(["ssh-Desk", "ssh-Lab"].map(id => page.container.querySelector(`[data-machine="${id}"] .settings-description`)?.textContent)).toEqual(["On", state === "connected" ? "On" : "Off"]);
+    expect(["address-Desk", "address-Lab"].map(id => [...page.container.querySelectorAll(`[data-machine="${id}"] .settings-description`)].map(el => el.textContent)))
+      .toEqual([["On"], state === "connected" ? ["On"] : ["Off", "Address: Reconnecting…"]]);
   }
 });
 
@@ -146,16 +147,16 @@ it("reads each On PC's links over its own session: a PC another reaches live is 
   const directory = [pcs[0]!, { ...pcs[1]!, offline: true }];
   const source = directorySource(directory);
   const stopOthers = bareOtherPcs();
-  // Desk is open in this window; the directory says Lab is off, but Desk holds an SSH session to Lab
+  // Desk is open in this window; the directory says Lab is off, but Desk holds a session to Lab
   const roster: Machine[] = [...machines, { ...keyless, id: otherPcId(desk), kind: "relay", name: "Desk", relay: { server_id: desk, relay: "wss://relay.example" } }];
   const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [],
     devices: [],
-    links: [{ id: "to-lab", name: "Lab link", kind: "ssh", state: "connected", server_id: lab }] };
+    links: [{ id: "to-lab", name: "Lab link", kind: "address", state: "connected", server_id: lab }] };
   const paths: string[] = [];
   setTransport({ ...getTransport(), fetch: async path => { paths.push(String(path)); return Response.json(answer); } });
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
-      <MyPcRows machines={roster} accountPcs={directory} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={roster} accountPcs={directory} onAccountChanged={noop} watching={false} relayKey="" />
     </PagePcs></SettingsProvider>);
     await actUntil(() => words(page).settings[0]?.[1] === "On");
     // the window's own session to Desk, never this PC's own read or a new one for Lab
@@ -167,12 +168,12 @@ it("reads each On PC's links over its own session: a PC another reaches live is 
 async function reachedLab(page: Page) {
   const [desk, lab] = [pcs[0]!.server_id, pcs[1]!.server_id];
   const source = directorySource(pcs);
-  // Desk has a live SSH link to Lab, even though the page's own check finds Lab offline.
+  // Desk has a live link to Lab, even though the page's own check finds Lab offline.
   const roster: Machine[] = [...machines, { ...keyless, id: otherPcId(desk), kind: "relay", name: "Desk", relay: { server_id: desk, relay: "wss://relay.example" } }];
   const labLink: AccountOtherPc = { server_id: lab, server_public_key: pcs[1]!.join!.server_public_key, name: "Lab", relay: "wss://relay.example", open: false, off: false };
   const cleanup = await hostedAccountPage(page, machines[0]!.server_id!, [labLink], async () => ({ kind: "offline", reason: "pc", at: 1 }));
   const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [], devices: [],
-    links: [{ id: "to-lab", name: "Lab link", kind: "ssh", state: "connected", server_id: lab }] };
+    links: [{ id: "to-lab", name: "Lab link", kind: "address", state: "connected", server_id: lab }] };
   const paths: string[] = [];
   setTransport({ ...getTransport(), fetch: async path => { paths.push(String(path)); return Response.json(answer); } });
   return { desk, lab, source, roster, paths, [Symbol.asyncDispose]: cleanup };
@@ -188,7 +189,7 @@ it("says On of the linked PC in the sidebar and Settings", async () => {
   }
   await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
     <Sidebar />
-    <MyPcRows machines={roster} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+    <MyPcRows machines={roster} accountPcs={pcs} onAccountChanged={noop} watching={false} relayKey="" />
   </PagePcs></SettingsProvider>);
   const sidebar = ".sidebar-links li.shell-pc .shell-pc-off";
   const setting = `.my-pcs [data-pc-link="${lab}"] .settings-description`;
@@ -220,24 +221,24 @@ it("reads Desk's link to Lab only while the header switch is open on a phone wit
   expect(reads()).toEqual([`/api/machines/${otherPcId(desk)}/pc-links`]);
 });
 
-it("says On for an SSH PC of this host's that no account row lists while another PC reaches it live, this host's failing SSH a detail of its route", async () => {
+it("says On for a PC this host added by its address that no account row lists while another PC reaches it live, this host's failure a detail of its route", async () => {
   await using page = accountPage();
   const [desk, nas] = [pcs[0]!.server_id, "e".repeat(32)];
   const source = directorySource(pcs);
   const stopOthers = bareOtherPcs();
-  // this host's SSH session to the NAS, an Ovis PC of no account here, keeps failing; Desk holds a live SSH link to it
+  // this host's session to the NAS, an Ovis PC of no account here, keeps failing; Desk holds a live link to it
   const roster: Machine[] = [...machines, { ...keyless, id: otherPcId(desk), kind: "relay", name: "Desk", relay: { server_id: desk, relay: "wss://relay.example" } },
-    { ...machines[0]!, id: "nas", kind: "ssh", name: "Nas", server_id: nas, target: { destination: "me@nas.lan" }, state: "reconnecting",
-      error: "ssh: connect to host nas.lan port 22: Connection refused" }];
+    { ...machines[0]!, id: "nas", kind: "address", address: "https://nas.example:7317", name: "Nas", server_id: nas, state: "error",
+      error: "The PC did not answer at its address" }];
   const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [], devices: [],
-    links: [{ id: "to-nas", name: "Nas", kind: "ssh", state: "connected", server_id: nas }] };
+    links: [{ id: "to-nas", name: "Nas", kind: "address", state: "connected", server_id: nas }] };
   setTransport({ ...getTransport(), fetch: async () => Response.json(answer) });
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
-      <MyPcRows machines={roster} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={roster} accountPcs={pcs} onAccountChanged={noop} watching={false} relayKey="" />
     </PagePcs></SettingsProvider>);
     await actUntil(() => page.container.querySelector(`[data-machine="nas"] .settings-description`)?.textContent === "On");
-    expect([...page.container.querySelectorAll(`[data-machine="nas"] .settings-description`)].map(el => el.textContent)).toEqual(["On", "SSH: could not connect"]);
+    expect([...page.container.querySelectorAll(`[data-machine="nas"] .settings-description`)].map(el => el.textContent)).toEqual(["On", "Address: could not connect"]);
   } finally { await page.render(null); stopOthers(); }
 });
 
@@ -264,7 +265,7 @@ it("gives each PC one word on the sidebar and the list before the first check an
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={machines} accountSource={source}>
       <Sidebar />
-      <MyPcRows machines={machines} accountPcs={directory} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={machines} accountPcs={directory} onAccountChanged={noop} watching={false} relayKey="" />
     </PagePcs></SettingsProvider>);
     await actUntil(() => asked > 0);
     const before = said();
@@ -302,7 +303,7 @@ it("says Off on the sidebar and the list once a PC that answered On is found off
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
       <Sidebar />
-      <MyPcRows machines={roster} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={roster} accountPcs={pcs} onAccountChanged={noop} watching={false} relayKey="" />
     </PagePcs></SettingsProvider>);
     await actUntil(() => lab3().list === "On");
     expect(lab3()).toEqual({ sidebar: ["On", "ready"], list: "On" });
@@ -325,7 +326,7 @@ it("words each PC in Manage account with the word the list says of it", async ()
   const directory = pcs.map(pc => ({ server_id: pc.server_id, label: pc.name, added_at: recent, last_seen_at: recent, public_key: null, relay: null, admitted_at: null }));
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={machines} accountSource={source}>
-      <MyPcRows machines={machines} accountPcs={listedPcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <MyPcRows machines={machines} accountPcs={listedPcs} onAccountChanged={noop} watching={false} relayKey="" />
       <ul className="manage">{directory.map(pc => <DirectoryPcRow key={pc.server_id} pc={pc} now={Date.now()} prompt={null} />)}</ul>
     </PagePcs></SettingsProvider>);
     await actUntil(() => page.container.querySelector(`.my-pcs [data-pc-link="${pcs[0]!.server_id}"] .settings-description`)?.textContent === "On"
@@ -348,7 +349,7 @@ it("reads the page's account rows when Settings finds a sign-in after page load"
   const source: AccountPcsSource = { account: async () => account, list };
   const panelRows = pcs.map(pc => ({ ...pc, name: "Account panel copy" }));
   const draw = (settingsOpen: boolean) => page.render(<SettingsProvider><PagePcs shown watching machines={machines} accountSource={source}>
-    {settingsOpen && <MyPcRows machines={machines} accountPcs={panelRows} accountReachable onAccountChanged={noop} watching relayKey="" onSetup={noop} />}
+    {settingsOpen && <MyPcRows machines={machines} accountPcs={panelRows} onAccountChanged={noop} watching relayKey="" />}
   </PagePcs></SettingsProvider>);
   try {
     await draw(false);
@@ -378,7 +379,7 @@ it("lists the same account-only PCs with their directory words in the sidebar an
   }
   const draw = (roster: Machine[]) => page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
     <Sidebar />
-    <MyPcRows machines={roster} accountPcs={directory} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+    <MyPcRows machines={roster} accountPcs={directory} onAccountChanged={noop} watching={false} relayKey="" />
   </PagePcs></SettingsProvider>);
   await draw(machines);
   const expected = [["Desk", "Seen recently"], ["Lab", "Off"]];
@@ -414,7 +415,7 @@ it("lists account PCs even before this PC's own identity is known, and excludes 
     const draw = (roster: Machine[]) => page.render(<SettingsProvider><PagePcs shown={false} watching machines={roster} accountSource={source}>
       <ResetCompleted />
       <SidebarAccountPcs />
-      <MyPcRows machines={roster} accountPcs={null} accountReachable onAccountChanged={noop} watching relayKey="off" onSetup={noop} />
+      <MyPcRows machines={roster} accountPcs={null} onAccountChanged={noop} watching relayKey="off" />
     </PagePcs></SettingsProvider>);
     const expectRows = (names: readonly string[]) => {
       const rows = names.map(name => [name, "Checking…"]);
@@ -453,7 +454,7 @@ for (const watching of [false, true]) {
     try {
       const draw = (sidebar: boolean) => page.render(<SettingsProvider><PagePcs shown machines={machines} watching={watching} accountSource={source}>
         {sidebar && <SidebarAccountPcs />}
-        <MyPcRows machines={machines} accountPcs={null} accountReachable onAccountChanged={noop} watching={watching} relayKey="" onSetup={noop} />
+        <MyPcRows machines={machines} accountPcs={null} onAccountChanged={noop} watching={watching} relayKey="" />
       </PagePcs></SettingsProvider>);
       const expected = [["Desk", "Seen recently"], ["Lab", "Unknown"]];
       await draw(false);

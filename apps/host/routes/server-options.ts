@@ -1,5 +1,4 @@
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
-import type { HerdrMachineProfile } from "../services/machines/herdr-profiles.ts";
 import type { LanHttpsConfig } from "../services/access/lan-https.ts";
 import type { TailnetIdentitySource } from "../services/access/tailscale.ts";
 import type { UpdateService } from "../services/updates/update-api.ts";
@@ -19,7 +18,6 @@ import type { AlertTiming } from "../services/notify/push-payload.ts";
 import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
-import type { KeyPair } from "../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import type { StateFolderHold } from "../platform/state-folder.ts";
 
 export type ServerOptions = {
@@ -79,25 +77,15 @@ export type ServerOptions = {
   usageLogin?: UsageLoginService;
   machines?: boolean;
   pcUpdateTimings?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number };
-  /** how long this PC, added to an account over SSH, waits for its relay to come online before it answers (30 s) */
-  accountAddRelayMs?: number;
   sshCandidates?: SshCandidatesOptions;
-  /** a bridge this app starts on a PC (apps/host/remote-entry.ts): its token is the credential its connection server holds, and no browser reaches it, so its snapshots go whole (#2160) */
+  /** the server of a machine of herdr-core's (apps/host/machine-entry.ts): its token is the credential its connection server holds, and no browser reaches it, so its snapshots go whole (#2160) */
   bridgeOnly?: boolean;
   /** false: the panes' files are on another machine (apps/host/machine-entry.ts), so no route reads or makes files on this disk for them */
   localFiles?: boolean;
   /** with `localFiles: false`, the core that reads that machine's files there (herdr-core/machine-files.ts); without it they are all refused */
   machineFiles?: () => MachineHc;
-  herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
   herdrConfigPath?: string;
   registerBridge?: boolean;
-  /**
-   * The key of the protected channel a bridge this app starts answers on (apps/host/remote-entry.ts, bridge-channel.ts);
-   * with `registerBridge` the channel uses this PC's relay identity instead
-   */
-  bridgeChannel?: KeyPair;
-  /** the token a connection server presents as this PC's bridge; random unless a test names it */
-  bridgeToken?: string;
   pluginActionWaitMs?: number;
   submitDeadlineMs?: number;
   submitDelayMs?: number;

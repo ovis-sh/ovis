@@ -30,8 +30,7 @@ export interface SocketData extends Partial<SocketGrant> {
    * pane back for another client, and a stop resets its stream instead of closing it.
    */
   away?: boolean;
-  bridge?: boolean;
-  /** A managed machine's own bearer can correlate submissions; it grants no bridge-only API access. */
+  /** A managed machine's own bearer can correlate submissions. */
   managedReceipts?: boolean;
   commandBrowser?: string;
   surface?: TelemetrySurface | undefined;
@@ -76,7 +75,7 @@ function stateOf(client: Client): ConnectionState {
 }
 
 /** The data for a connection's upgrade: it starts to interact unless its access is read-only. */
-export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; untilLock?: (close: () => void) => () => void }): SocketData {
+export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; untilLock?: (close: () => void) => () => void }): SocketData {
   const data: SocketData = { connectionId: crypto.randomUUID(), attached: new Map<string, { keepSize: boolean }>(), conversationInterests: new Set<string>(), conversationWatches: new Set<string>(), promptWatches: new Set<string>(), output: new Map(), ...fields };
   states.set(data, { closing: false, revoked: false, mode: fields.readOnly ? "observe" : "interact", roles: 0, watches: new Map<string, PaneView>(), waiting: new Map() });
   return data;

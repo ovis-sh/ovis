@@ -254,4 +254,5 @@ export const FILES_KO: Record<string, string> = {
   "No matching files": "맞는 파일이 없습니다",
   "Only the first {n} are shown; type a name to find the rest.": "처음 {n}개만 보입니다. 나머지는 이름을 입력해 찾으세요.",
   "Only the best {n} matches are shown.": "가장 잘 맞는 {n}개만 보입니다.",
+  "{done} of {total}": "{total} 중 {done}",
 };

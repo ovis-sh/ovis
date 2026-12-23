@@ -110,11 +110,6 @@ button.devices-kind:focus-visible {
   }
 }
 
-.devices-kind.is-outside {
-  background: var(--status-blocked-tint);
-  color: var(--status-blocked);
-}
-
 .devices-kind.is-self {
   background: var(--accent-tint);
   color: var(--accent);

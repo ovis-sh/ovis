@@ -39,9 +39,7 @@ export const {
 } = host.access;
 
 export const {
-  fetchBridgeHealth, fetchMachines, verifySourceBoot, machineRequest, askMachineRetry,
-  findSshCandidates, addAddressPc, startMachineSetup, fetchMachineSetup,
-  answerMachineSetup, startPcInstall, fetchPcInstall,
+  fetchBridgeHealth, fetchMachines, verifySourceBoot, machineRequest, addAddressPc,
 } = host.machines;
 
 export const {

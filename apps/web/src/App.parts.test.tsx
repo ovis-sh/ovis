@@ -266,7 +266,7 @@ it("keeps actionable PC and pairing requests outside NoticeSlot while folding pa
           type: "machines",
           machines: [
             { id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot },
-            { id: "remote-1", name: "Build box", kind: "ssh", enabled: true, state: "error", error: "needs setup", action_required: "update_bridge", snapshot: null },
+            { id: "remote-1", name: "Build box", kind: "address", enabled: true, state: "connected", error: null, updating: { job_id: "job-1", step: "Asking this PC's own Ovis to update itself…", ovis: true }, snapshot: null },
           ],
         },
       });
@@ -304,7 +304,7 @@ it("steps to a background workspace that just became blocked, while its PC is fo
     own.tabs.push({ ...snapshot.tabs[1]!, tab_id: `w${n}t`, workspace_id: `w${n}`, label: `${label} tab`, number: 1 });
     own.panes.push({ ...snapshot.panes[2]!, pane_id: `w${n}p`, tab_id: `w${n}t`, workspace_id: `w${n}`, terminal_id: `w${n}term`, agent: "codex" });
   }
-  const other: Machine = { id: "box", name: "Build box", kind: "ssh", enabled: true, state: "connected", error: null, snapshot: { ...NOTICE_SNAPSHOT } };
+  const other: Machine = { id: "box", name: "Build box", kind: "address", enabled: true, state: "connected", error: null, snapshot: { ...NOTICE_SNAPSHOT } };
   await renderApp(async (_, wire) => {
     await act(async () => { wire.open(); wire.snapshot(["machine-events"]); });
     await act(async () => wire.read(rosterOf(own, other)));

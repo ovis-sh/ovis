@@ -9,7 +9,6 @@ import { UsageService } from "../services/usage/usage.ts";
 import type { UsageContext, UsageProvider } from "../services/usage/usage-read.ts";
 
 const OWNER = "the-owner-token-of-this-test";
-const BRIDGE = "the-bridge-token-of-this-test";
 const PANE = "claude:uuid-pane";
 const OTHER = "claude:uuid-other";
 
@@ -31,17 +30,20 @@ const context: UsageContext = {
 beforeEach(() => {
   forgetAuthAttempts();
   stateDir = mkdtempSync(join(tmpdir(), "ovis-account-"));
-  server = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: OWNER, bridgeToken: BRIDGE, machines: false, sidecar: false, usage: new UsageService(context, [plan()]) });
+  server = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: OWNER, machines: false, sidecar: false, usage: new UsageService(context, [plan()]) });
   base = `http://127.0.0.1:${server.port}`;
   spyOn(server.context.services.core.agents, "conversation").mockImplementation(async () => ({
     source: "claude-transcript", turns: [], metadata: { model: "m", reasoning_effort: null }, cursor: null, history_id: "h", version: "v1", usage_key: PANE,
   }));
   const { devices } = server.context.services;
   const watch = devices.pair(devices.startPairing().code, "Watch", "watch")!.token;
+  // its first request makes the first device a paired one; a code redeemed before that would go with the open gate
+  devices.match(watch);
+  const pc = devices.pair(devices.startPairing().code, "Another PC", "drive")!.token;
   callers = {
     owner: { authorization: `Bearer ${OWNER}` },
     "watching device": { cookie: `ovis_device=${encodeURIComponent(watch)}` },
-    "another PC": { authorization: `Bearer ${BRIDGE}` },
+    "another PC": { authorization: `Device ${pc}` },
   };
 });
 
@@ -67,7 +69,7 @@ async function told(): Promise<Record<string, string | undefined>> {
   return found;
 }
 const everyone = (key: string | undefined) => ({ owner: key, "watching device": key, "another PC": key });
-/** The account keys each caller reads from the usage list open to it: another PC has `usage/shared` alone */
+/** The account keys each caller reads from the usage list it reads: another PC passes on `usage/shared` alone */
 async function listed(): Promise<Record<string, string[]>> {
   const found: Record<string, string[]> = {};
   for (const [name, headers] of Object.entries(callers)) {

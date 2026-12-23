@@ -154,19 +154,11 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
-export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Machine, MachineEvent, MachineRoster, PaneTarget, SetupJob, SetupRequest, SetupAction, BridgeIdentity, BridgeHealth } from "./machines.ts";
+export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Machine, MachineEvent, MachineRoster, PaneTarget, BridgeHealth } from "./machines.ts";
 
 /** Machine API (same token gate; mutations require X-Herdr-Machine: 1 + same origin)
  * GET /api/health?scope=bridge -> BridgeHealth, never waits for herdr (a driving owner is told herdr_runtime too)
- * GET /api/bridge -> authenticated BridgeIdentity (socket + runtime compatibility)
- * GET /api/bridge?discover=herdr -> owner/bridge-token only; also found_herdr_sessions on this account.
- * SetupRequest.own_ovis chooses a registered Ovis by socket identity, reverified over SSH each time;
- * mutually exclusive with herdr_socket/start_new_herdr. choose_herdr offers found_ovis beside sessions.
- * Machine/SetupJob.runtime names the verified runtime (herdr or herdr-core); absent until known.
  * GET /api/machines -> MachineRoster { machines: Machine[] }; GET /api/machines/events -> MachineEvent SSE
- *   `actions=` (MACHINE_ACTIONS_QUERY) names the actions the client words; an action it did not name, or every one past
- *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone. A POST
- *   answering with one address PC row takes the list as its body's `actions`.
  * GET /api/machines/legacy-relay -> { pcs, complete } for migration to this PC's own browser.
  * DELETE /api/machines/legacy-relay[/:id] removes migrated files. Both routes require the local owner window.
  * GET /api/machines?verify_source_boot=:id -> MachineRoster with verified_source_boot { machine_id, boot_id }:
@@ -179,10 +171,6 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *   client's coalescing or the 15 s deadline, is what bounds the load on a remote PC. The browser asks
  *   only after a workspace move's receipt when a roster names another epoch (apps/web/src/lib/workspaceOrder.ts).
  *   An older server ignores the query and sends no verified_source_boot, which proves nothing.
- * Machine action_required=connect: a saved herdr PC awaits explicit POST /api/machines/setup before SSH.
- * Connection permission survives successful setup; installation/startup approval remains separate.
- * SetupJob/Machine action_required=bridge_conflict: align app versions, then retry setup without update_remote.
- * POST /api/machines/setup -> SetupJob; GET/POST/DELETE /api/machines/setup/:job_id
  * PATCH /api/machines/:id { name?, enabled? }; DELETE /api/machines/:id
  * /api/machines/:id/{session,agents,pane/*,workspace/*} -> existing target-local API
  * /ws?machine_id=:id -> immutable target, unchanged role + output ACK protocol
@@ -192,7 +180,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
 /** HTTP API
  *  GET    /api/health                    -> { ok: true, herdr: HerdrIdentity (packages/protocol/machines.ts; terminal_attach false on a
  *                                          Windows herdr and on a bridge that cannot run the PTY sidecar; terminal_mirror: its
- *                                          terminal lens is the pane's screen, repainted; /api/bridge tells the same herdr), auth: HealthAuth,
+ *                                          terminal lens is the pane's screen, repainted), auth: HealthAuth,
  *                                          web_ui: { boot_id: string, revision: string | null, server_id?: string (its relay ID,
  *                                          authenticated only, where it has one: Machine.server_id) },
  *                                          version?: string (this server's own version, package.json's, which the compiled
@@ -227,8 +215,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  GET    /api/relay                     -> RelayStatus, no-store; also included in authenticated
  *         /api/health and /api/access answers.
  *  GET    /api/relay/usage               -> RelayUsage, no-store: what this PC sent and received through the relay,
- *         as the PC itself counted it. To the bridge token too, by GET alone, so another PC's app reads it as
- *         /api/machines/:machine_id/relay/usage.
+ *         as the PC itself counted it. Another PC's app reads it as /api/machines/:machine_id/relay/usage.
  *  POST   /api/relay/start               -> RelayStatus; closes an ungated tokenless device gate first
  *  POST   /api/relay/stop                -> RelayStatus; closes sessions with shutdown and WS 1001
  *  POST   /api/relay/offer               -> { url, expires_at, pairing: { id } } carrying the active one-time pairing code
@@ -253,16 +240,13 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         Relay mutations require drive role, same origin and X-Herdr-Update: 1, and a direct connection
  *         (403 local_required over the relay).
  *         Serve-only installs refuse relay start.
- *  GET    /api/updates                   -> UpdateStatus (packages/protocol/update.ts), no-store; to the bridge
- *         token (which cannot read /api/access) also `port` and `serving_url`, where it answers
+ *  GET    /api/updates                   -> UpdateStatus (packages/protocol/update.ts), no-store
  *  POST   /api/updates/check             -> 202 { accepted: true }
  *  POST   /api/updates/install           -> 202 { accepted: true, install_id }; UpdateInstallRequest JSON body
  *  POST   /api/updates/cancel            -> 202 { accepted: true }; { install_id } JSON body, as the install's 202 gave it: stops that
  *                                            install only, while it checks or builds (install_cancellable); 400 invalid_update_cancel,
  *                                            409 update_restart_required, or 409 update_not_cancellable alike for a wrong or expired
  *                                            install_id and for no update running (supervisor IPC: update-cancel-v2)
- *                                            (the bridge token may cancel only an install it asked for, by the install_id its
- *                                            202 gave: never another device's, nor one the PC's own Settings started)
  *         (at most 1 KiB): 400 invalid_update_install for a missing or malformed revision,
  *         409 update_restart_required where the supervisor does not advertise
  *         revision_bound_install, 409 update_offer_changed when the offer is no longer that

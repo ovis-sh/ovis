@@ -51,7 +51,7 @@ Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in ma
 
 - **Add a computer.** On it, open **Settings → PCs & devices → Add a connection → Ovis relay**, sign in and choose **Add this PC to my account** (it turns the relay on too).
 - **Add a phone or another device.** Sign in to the same account on it and open the computer. Nothing to approve: the sign-in lets it in. **Settings → PCs & devices → Manage account → Devices → Disconnect** takes a lost device out of every computer.
-- **Without an account.** Tailscale, your Wi-Fi or SSH work too: the **Tailscale** or **SSH** tab of **Connect a PC** on the phone, or **Add a connection → Tailscale** or **SSH** on the desktop. The Android app reaches a computer over SSH by itself, and can install Ovis there. [Remote PCs →](docs/remote-pcs.md)
+- **Without an account.** Tailscale, your Wi-Fi or SSH work too: the **Tailscale** or **SSH** tab of **Connect a PC** on the phone, or **Add a connection → Address** on the desktop. The Android app reaches a computer over SSH by itself, and can install Ovis there. [Remote PCs →](docs/guide.md#remote-pcs)
 
 ## Features
 
@@ -60,7 +60,7 @@ Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in ma
 - **Push alerts.** Even with the app closed.
 - **The real terminal, one click away.** With a key bar on phones.
 - **New agents from anywhere.** In a folder you pick, from the desktop or the phone.
-- **Every workspace in one list.** Your other PCs too, over the relay or SSH.
+- **Every workspace in one list.** Your other PCs too, over the relay or by address.
 
 [All features →](docs/guide.md#features)
 
@@ -79,7 +79,7 @@ Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in ma
 
 ## Documentation
 
-- **[User guide](docs/guide.md):** [quick start](docs/guide.md#quick-start) · [supported agents](docs/guide.md#supported-agents) · [phone](docs/guide.md#on-your-phone) · [remote PCs](docs/remote-pcs.md) · [configuration](docs/guide.md#configuration) · [FAQ](docs/guide.md#faq)
+- **[User guide](docs/guide.md):** [quick start](docs/guide.md#quick-start) · [supported agents](docs/guide.md#supported-agents) · [phone](docs/guide.md#on-your-phone) · [remote PCs](docs/guide.md#remote-pcs) · [configuration](docs/guide.md#configuration) · [FAQ](docs/guide.md#faq)
 - **[INSTALL.md](INSTALL.md):** the one-line install, step by step.
 - **[Set up a PC with a coding agent](docs/agent-setup.md):** one sentence to paste, and the [skill](skills/ovis-setup/SKILL.md) the agent follows to install Ovis and add the PC to your account.
 - **[Ovis workspace skill](skills/ovis-workspace/SKILL.md):** an agent in an Ovis terminal finds its own pane, lists what is open, opens a tab and splits a pane with `ovis sdk call`, and leaves the tabs you opened alone.

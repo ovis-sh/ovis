@@ -462,7 +462,7 @@ describe("AgentSidebar fold memory", () => {
     stored.set("ovis:agents-helpers-open", JSON.stringify(["pc2:w1:p1", "local:gone:p1"]));
     const parents: Record<string, string> = { "w1E:p1": "w1C:p1", "w1F:p1": "w1D:p1" };
     const machines = roster().map((machine) => machine.snapshot === null ? machine : { ...machine, snapshot: { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => parents[pane.pane_id] ? { ...pane, parent_pane_id: parents[pane.pane_id] } : pane) } });
-    machines.push({ id: "pc2", name: "laptop", kind: "ssh", enabled: true, state: "connecting", error: null, snapshot: null } as Machine);
+    machines.push({ id: "pc2", name: "laptop", kind: "address", enabled: true, state: "connecting", error: null, snapshot: null } as Machine);
     await renderRoster(machines);
     const line = (agent: string) => one(`li[data-helpers-of="local:${agent}"] button`);
     expect(expanded(line("w1C:p1"))).toBe(false);

@@ -53,7 +53,7 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 - **添加电脑。** 在这台电脑上打开 **设置 → 电脑和设备 → 添加连接 → Ovis 中继**，登录并选择 **将此电脑添加到我的账号**（同时会开启中继）。
 - **添加手机或其他设备。** 在该设备上登录同一账户并打开电脑。无需批准，登录就是钥匙。丢失的设备可在 **设置 → 电脑和设备 → 管理账号 → 设备 → 断开连接** 中从所有电脑移除。
-- **不用账户。** 也可以用 Tailscale、同一 Wi-Fi 或 SSH：在手机上选 **连接电脑** 中的 **Tailscale** 或 **SSH** 标签，在桌面上选 **添加连接 → Tailscale** 或 **SSH**。Android 应用可以自己通过 SSH 连接电脑，还能在那里安装 Ovis。[远程电脑 →](docs/remote-pcs.md)
+- **不用账户。** 也可以用 Tailscale、同一 Wi-Fi 或 SSH：在手机上选 **连接电脑** 中的 **Tailscale** 或 **SSH** 标签，在桌面上选 **添加连接 → 地址**。Android 应用可以自己通过 SSH 连接电脑，还能在那里安装 Ovis。[远程电脑 →](docs/guide.md#remote-pcs)
 
 ## 功能
 
@@ -62,7 +62,7 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 - **推送通知。** 应用关闭时也能收到。
 - **真正的终端，一键即达。** 手机上还有按键栏。
 - **随时随地启动新智能体。** 在桌面或手机上选好文件夹即可。
-- **所有工作区，一个列表。** 也包括通过中继或 SSH 连接的你的其他电脑。
+- **所有工作区，一个列表。** 也包括通过中继或地址连接的你的其他电脑。
 
 [全部功能 →](docs/guide.md#features)
 
@@ -81,7 +81,7 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 ## 文档
 
-- **[用户指南](docs/guide.md)：** [快速入门](docs/guide.md#quick-start) · [支持的智能体](docs/guide.md#supported-agents) · [手机](docs/guide.md#on-your-phone) · [远程电脑](docs/remote-pcs.md) · [配置](docs/guide.md#configuration) · [常见问题](docs/guide.md#faq)
+- **[用户指南](docs/guide.md)：** [快速入门](docs/guide.md#quick-start) · [支持的智能体](docs/guide.md#supported-agents) · [手机](docs/guide.md#on-your-phone) · [远程电脑](docs/guide.md#remote-pcs) · [配置](docs/guide.md#configuration) · [常见问题](docs/guide.md#faq)
 - **[INSTALL.md](INSTALL.md)：** 一行安装命令的分步说明。
 - **[用编程智能体设置电脑](docs/agent-setup.md)：** 一句可直接粘贴的话，以及智能体安装 Ovis 并把电脑加入你账户时遵循的 [Skill](skills/ovis-setup/SKILL.md)。
 - **[Ovis 工作区 Skill](skills/ovis-workspace/SKILL.md)：** 在 Ovis 终端里运行的智能体用 `ovis sdk call` 找到自己的窗格、列出已打开的内容、打开标签页并拆分窗格，不会动你打开的标签页。

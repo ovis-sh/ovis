@@ -10,7 +10,7 @@ import { Droplet } from "./components/Droplet.tsx";
 import "./components/CommandPalette.css";
 import { MarkdownLinkMenu } from "./components/MarkdownLinkMenu.tsx";
 import { LazySurface } from "./components/LazySurface.tsx";
-import { MachineDialog, NewSessionDialog, PullRequestsOverviewDialog, SessionHistory, SettingsDialog, WorkspacePullRequestsDialog, WorktreeRequestDialog } from "./components/lazySurfaces.ts";
+import { NewSessionDialog, PullRequestsOverviewDialog, SessionHistory, SettingsDialog, WorkspacePullRequestsDialog, WorktreeRequestDialog } from "./components/lazySurfaces.ts";
 import { lazyComponent } from "./lib/lazyChunk.ts";
 
 const CommandPalette = lazyComponent(() => import("./components/CommandPalette.tsx").then((m) => m.CommandPalette));
@@ -24,7 +24,6 @@ import type { useHiddenMachines } from "./lib/hiddenMachines.ts";
 import type { useAccessState } from "./lib/useAccess.ts";
 import type { useMachinesRef, useRosterLoader, useRosterState } from "./lib/useMachineRoster.ts";
 import type { useSelectTarget, useSelectedMachine, useSelectedPane, useSelectionState } from "./lib/useSelection.ts";
-import type { useMachineDialog } from "./lib/useMachineDialog.ts";
 import type { useNewSessionMachine, useNewSessionState, useSessionHistoryList } from "./lib/useNewSessionDialog.ts";
 import type { useLocalHealth } from "./lib/useLocalHealth.ts";
 import type { useUpdates } from "./lib/updates.ts";
@@ -49,10 +48,6 @@ export interface AppDialogsProps {
   selectedMachine: ReturnType<typeof useSelectedMachine>["selectedMachine"];
   snapshot: ReturnType<typeof useSelectedMachine>["snapshot"];
   machinesRef: ReturnType<typeof useMachinesRef>["machinesRef"];
-  updateRemote: boolean;
-  machineDialog: ReturnType<typeof useMachineDialog>["machineDialog"];
-  addPcPreset: ReturnType<typeof useMachineDialog>["addPcPreset"];
-  closeMachineDialog: ReturnType<typeof useMachineDialog>["closeMachineDialog"];
   newSessionMachineId: ReturnType<typeof useNewSessionMachine>["newSessionMachineId"];
   viewOnly: (machineId: string) => boolean;
   health: ReturnType<typeof useLocalHealth>["health"];
@@ -124,8 +119,8 @@ export interface AppDialogsProps {
 
 /** The dialogs over the app (new workspace, history, PCs, settings, files, diffs, the palette): App opens and closes them. */
 export function AppDialogs({
-  hiddenMachines, auth, security, readBridgeHealth, machineSessions, machines, selectedMachineId, selectedMachine, snapshot, machinesRef, updateRemote,
-  machineDialog, addPcPreset, closeMachineDialog, newSessionMachineId, viewOnly, health, shownHealth, readLocalHealth, updates, selectedPaneId, terminalPeek,
+  hiddenMachines, auth, security, readBridgeHealth, machineSessions, machines, selectedMachineId, selectedMachine, snapshot, machinesRef,
+  newSessionMachineId, viewOnly, health, shownHealth, readLocalHealth, updates, selectedPaneId, terminalPeek,
   paletteOpen, paletteQuery, setPaletteOpen, setFilesOpen, viewing, openFromPopup, openFilePopup, closeFile, diffViewing, closeDiff,
   webPage, reportFileKind, showFileBeside, diffPaneObserving, settingsOpen, settingsLinkPage, settingsLinkSection,
   settingsSection, closeSettings, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
@@ -207,7 +202,6 @@ export function AppDialogs({
           void load();
         }}
       /></LazySurface></MachineContext.Provider>}
-      {machineDialog && <LazySurface mode="sheet" label={machineDialog === "new" ? t("Add PC") : machineDialog.name} onClose={closeMachineDialog} resetKey={machineDialog}><MachineDialog updateRemote={updateRemote} machine={machineDialog === "new" ? undefined : machineDialog} preset={machineDialog === "new" ? addPcPreset ?? undefined : undefined} onClose={closeMachineDialog} onConnected={(id) => { closeMachineDialog(); selectTarget(id, null); void load(); }} /></LazySurface>}
       <Droplet onOpen={(machineId, paneId) => {
         if (!machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === paneId)) return;
         // Files lists the pane it was opened on, and would open its paths on the new one

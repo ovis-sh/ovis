@@ -393,7 +393,7 @@ it("sends no client a PC's own agent_refs, so none restores a row or a value thi
   const agents = [{ pane_id: "pA", agent: "codex", agent_status: "working", tokens: { quota: "SECRET" } }] as unknown as AgentInfo[];
   const snapshot = { version: "test", protocol: 22, workspaces: [], tabs: [], layouts: [], panes, agents,
     agent_refs: [{ pane_id: "pA", agent: "codex", agent_status: "done", tokens: { quota: "SECRET" } }] } as SessionSnapshot;
-  const event: MachineEvent = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot }] };
+  const event: MachineEvent = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "address", enabled: true, state: "connected", error: null, snapshot }] };
   const machineEvents: MachineEventDocument = {
     manager: { subscribe: (listener) => { listener(event); return () => {}; }, list: () => [] },
     herdrSidebar: { get: () => ({ rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} }), subscribe: () => () => {} },
@@ -432,7 +432,7 @@ it("tells a client of a change of the browser panels only when it said it reads 
 
 it("sends a PC's snapshot without agents to a compact client as it came, rather than nothing", () => {
   const { agents: _agents, ...partial }: SessionSnapshot = { version: "test", protocol: 22, workspaces: [], tabs: [], layouts: [], panes: [], agents: [] };
-  const event = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot: partial }] } as unknown as MachineEvent;
+  const event = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "address", enabled: true, state: "connected", error: null, snapshot: partial }] } as unknown as MachineEvent;
   const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { listener(event); return () => {}; }, list: () => [] } };
   const { client } = harness({ machineEvents });
   const sent: string[] = [];

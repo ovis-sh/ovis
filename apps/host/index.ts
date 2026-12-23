@@ -11,9 +11,8 @@ import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
-import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
 import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
@@ -63,7 +62,6 @@ import { LOCAL_MACHINE, type RuntimeFallback } from "../../packages/protocol/mac
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
 import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes.ts";
-import { sweepSshDirs } from "./services/machines/ssh.ts";
 import { OpenCodePromptState } from "./agents/opencode/opencode-prompt.ts";
 import { noteHookCommand, readHeldApprovals } from "./panes/command-sends.ts";
 import { readToldModes } from "./panes/conversation.ts";
@@ -93,8 +91,6 @@ import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { homedir, hostname as hostName } from "node:os";
 import { installAgentSkills } from "./services/agent-skills.ts";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
-import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
-import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -107,9 +103,6 @@ import { handleRequest, type RequestServices, type ServerContext } from "./route
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
-import { jsonResponse } from "./platform/http.ts";
-
-
 
 export const SUBMIT_DELAY_MS = 120;
 /**
@@ -173,10 +166,6 @@ export const herdrCoreAgents: RuntimeAgents = {
 };
 
 export interface ServerInstance {
-  /** the protected channel's port on 127.0.0.1, which a bridge's registration names (bridge-channel.ts); none without one */
-  bridgeChannelPort?: number;
-  /** the 127.0.0.1 port the channel carries its requests to (channelListener); none without a channel */
-  bridgeChannelTarget?: number;
   readonly context: ServerContext;
   port: number;
   hostname: string;
@@ -292,7 +281,7 @@ export function createServer(
   // The local pairing registry and owner socket both need the private folder even on a first, accountless run: made 0700
   // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
   // serving herdr-core holds, its lease let go of at once) before anything here writes to it, unless serve() claimed
-  // it already. A bridge starts here (remote-entry.ts, machine-entry.ts)
+  // it already. A machine's server starts here (machine-entry.ts)
   if (options.stateFolderHold) heldStateFolderPath(stateDir, options.stateFolderHold);
   else if (options.stateFolderClaimed !== true) checkStateFolder(stateDir);
   const candidate = options.siblingStateDir;
@@ -567,8 +556,8 @@ export function createServer(
   const draftTimer = setInterval(() => openCodeState.prune(), 60_000);
   draftTimer.unref();
   // a snapshot as a browser is told it, wherever it goes: without the token values herdr's sidebar rows hide (#2160).
-  // A bridge this app starts on a PC (`bridgeOnly`, apps/host/remote-entry.ts) serves only its connection server, with
-  // the credential it registered as its token: that server applies its own rows, so it gets every snapshot whole.
+  // The server of one of the core's other machines (`bridgeOnly`, apps/host/machine-entry.ts) serves only the server that
+  // started it, with the token it gave that server: that one applies its own rows, so it gets every snapshot whole.
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
   const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
@@ -603,14 +592,8 @@ export function createServer(
   // started after createCore's PTY host check (apps/host/pty/host.ts probeRustHost), which can hold the thread up to 6 s: that wait
   // would count against the read's own 2.5 s limit, and a read cut short leaves the owner unknown for 5 minutes
   void identityOf(false, null);
-  const bridgeToken = options.bridgeToken ?? randomBytes(32).toString("hex");
   const piReader = new PiSessionReader({ deadlineMs: options.piSessionDeadlineMs });
 
-  // the key of the protected channel this server answers its connection server on (bridge-channel.ts): a bridge this
-  // app starts names one of its own (remote-entry.ts), and this PC's own Ovis makes one for this process alone, as its
-  // registration names it at each start. Never the relay identity: a start makes none, and a reset of it leaves no
-  // channel on its old key. None, no channel
-  const channelKey: KeyPair | undefined = options.bridgeChannel ?? (options.registerBridge ? newBridgeKey().keyPair : undefined);
   const envPort = process.env["PORT"];
   const clientConnectionLog = new ClientConnectionLog();
   const socketContext = (bunServer: Bun.Server<SocketData>): ServerContext => ({
@@ -695,7 +678,7 @@ export function createServer(
   const requestLog = new RequestLog(stateDir);
   const auditLog = new AuditLog(stateDir);
   const stopRelayAccountWatch = pcAccount?.onBindingChange(() => ovisRelay.accountChanged());
-  const recoverySocket = openPcAccountSocket({ stateDir, devices, relay: ovisRelay, accountMailbox, addedRelayOnlineMs: options.accountAddRelayMs });
+  const recoverySocket = openPcAccountSocket({ stateDir, devices, relay: ovisRelay, accountMailbox });
   const readPorts = () => snapshotPorts({ devices, pc: pcAccount, serverId: serverIdNow,
     lastVersion: () => accountRows?.store()?.lastVersion(pcAccount.account()) ?? null,
     commitList: snapshot => {
@@ -706,8 +689,6 @@ export function createServer(
   // a panel goes with its tab: each roster this server reads says which tabs are left (BrowserPanels.observe)
   const browserPanels = machines ? new BrowserPanels({
     stateDir, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
-    forward: (id, remotePort, bind, signal) => machines.forwardWebPort(id, remotePort, bind, server.port ?? DEFAULT_PORT, signal, "panel"),
-    release: (id, remotePort, bind) => machines.releaseWebPort(id, remotePort, bind),
   }) : null;
   // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
@@ -742,11 +723,10 @@ export function createServer(
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
-    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
+    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
     accountMove,
     browserPanels,
     browserControls,
-    bridgeChannel: channelKey !== undefined,
     tailscaleBinary: options.tailscaleBinary,
   };
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
@@ -782,26 +762,11 @@ export function createServer(
     }
   }
 
-  // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
+  // the phone apps' SSH tunnel reaches this server on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  // the channel ends at a listener this server binds for it alone, so the address its requests go to can be no other
-  // program's, whatever HOST this server listens on; they are a `channel` peer there, which only a bearer token admits
-  // A request there is the channel's only if it carries the secret the channel's own end puts on what it carries out
-  // (bridge-channel.ts CHANNEL_HEADER): another program here that reaches this listener directly is refused before any route
-  const channelSecret = randomBytes(32).toString("hex");
-  const channelListener = channelKey ? Bun.serve<SocketData>({
-    hostname: "127.0.0.1", port: 0, maxRequestBodySize: BUN_BODY_CEILING,
-    fetch: (request, bunServer) => cameThroughChannel(request, channelSecret)
-      ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } })
-      : jsonResponse({ error: { code: "unauthorized", message: "Not through this server's channel" } }, 401),
-    websocket: core.websocket,
-  }) : null;
-  const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
-  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, {
     ...(options.stateFolderHold ? { stateHold: options.stateFolderHold } : {}),
-    ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
-    ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
@@ -826,8 +791,6 @@ export function createServer(
   return {
     context: socketContext(server),
     port: server.port ?? 0,
-    ...(bridgeChannel ? { bridgeChannelPort: bridgeChannel.port } : {}),
-    ...(channelListener?.port ? { bridgeChannelTarget: channelListener.port } : {}),
     hostname,
     lanHttps,
     statusReady: Promise.all([collector.ready, collector.structureReady]).then(() => undefined),
@@ -847,8 +810,6 @@ export function createServer(
       browserControls?.stop();
       const stopped = stopHost(() => {
         registration?.close();
-        bridgeChannel?.stop();
-        void channelListener?.stop(true);
         relay?.stop();
         closeCodexDaemonSources();
         releaseOpenCodeNative();
@@ -911,8 +872,6 @@ async function startServing(): Promise<void> {
     const refusal = profileFolderRefusal(defaultStateDir());
     if (refusal !== null) return refuseStart(refusal);
   }
-  // SSH connection folders an earlier server left in /tmp; here, not in createServer, so tests never touch them
-  if (!profile) void sweepSshDirs();
   // resolved once, for the same reason as in createServer, and spelled once (stateFolderEntry) as every check and writer
   // below names it: the runtime's start, the folder's claim, telemetry, recover/ and the account state
   let stateDir: string;
@@ -1006,7 +965,7 @@ async function startServing(): Promise<void> {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
+      relay: createRelay, tailnet, telemetry, registerBridge: true, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       ...(startEnv["OVIS_CODEX_THREAD_ID"] === "0" ? {} : {
         codexStatuslineHome: () => defaultCodexHome(capabilities().spawner === "core" ? answeredTerminalEnv(startEnv) : null),
       }),

@@ -68,7 +68,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   preferences: PreferenceStore;
   usage: UsageService;
   usageLogin: UsageLoginService;
-  /** a snapshot as a browser's /ws is told it (apps/host/herdr-host/herdr-sidebar.ts snapshotWithoutHiddenTokens); a bridge connection gets it whole */
+  /** a snapshot as a browser's /ws is told it (apps/host/herdr-host/herdr-sidebar.ts snapshotWithoutHiddenTokens); a `bridgeOnly` server's gets it whole */
   browserSnapshot: (snapshot: SessionSnapshot) => SessionSnapshot;
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;

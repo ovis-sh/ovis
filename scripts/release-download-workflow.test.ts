@@ -4,14 +4,9 @@ import { join } from "node:path";
 import { root, workflowAndActionFiles, type Job, type Step, type Workflow } from "./shell-workflow-rules.ts";
 
 const actionlint = "bun ./scripts/actionlint-asset.ts";
-const bundle = "bun ./scripts/remote-bundle-assets.ts";
 const allowed: Record<string, string> = {
   "ci.yml/fast/Pinned actionlint": actionlint,
   "release-validate.yml/fast/Pinned actionlint": actionlint,
-  "remote-bundles.yml/bundle/Pinned bundle herdr": bundle,
-  "remote-bundles.yml/bundle-linux/Pinned bundle herdr": bundle,
-  "remote-bundles.yml/ssh/Pinned bundle herdr": bundle,
-  "remote-bundles-platforms.yml/bundle/Pinned bundle herdr": bundle,
   "setup-ci/action.yml/composite/Fetch released Rust PTY host": "bash ./scripts/ci-pty-host.sh",
   "setup-ci/action.yml/composite/Install checksum-pinned herdr 0.9.3": [
     "release_token=${GITHUB_TOKEN-}",
@@ -118,7 +113,6 @@ const otherUses = [
   "release.yml/publish/Publish the validated commit",
   "release.yml/shell-attach/Attach the shell tarball and its SHA-256 to the release",
   "release.yml/shell-deploy/Fetch the previous release's shell",
-  "remote-bundles.yml/release/Publish versioned bundles",
   "shell-preview.yml/shell-deploy/Fetch the previous release's shell",
 ];
 

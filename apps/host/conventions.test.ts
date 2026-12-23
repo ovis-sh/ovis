@@ -7,7 +7,7 @@ import { parseSourceFile } from "../../scripts/ts-api.ts";
 
 // The top-level folders, by role (scripts/ratchets/roots.json), each named by its home: a move of a folder changes
 // roots.json and nothing here. A file of a role with several folders is found with within().
-const { host, hc, web, shared, scripts, site, telemetry, integrations, native, relay, crates } = HOME;
+const { host, hc, web, shared, scripts, site, telemetry, integrations, native, crates } = HOME;
 /** herdr-core's socket transport, in whichever folder of hc holds it. */
 const SOCKET_TRANSPORT = within(hc, "socket-transport.ts");
 /** `path` in each folder of `role` that has it: the plugin's launcher stays in scripts/ for the installs that start it there. */
@@ -283,7 +283,6 @@ describe("herdr socket", () => {
     [SOCKET_TRANSPORT]: "herdr-core's socket, not herdr's: a line that never starts a core, for a client that must not",
   };
   const NET_CONNECT_ALLOWED: Record<string, string> = {
-    [`${host}/ssh-askpass.ts`]: "the SSH askpass helper's own private socket, not herdr's",
     [`${host}/approvals/relay.ts`]: "an agent's approval hook reaching the approval hub's own socket or pipe, not herdr's",
     [`${host}/approvals/extension.ts`]: "the generated pi, omp and omo extension reaching the approval hub's own socket or pipe for live stream deltas, not herdr's",
     [`${host}/platform/presence.ts`]: "a liveness probe of herdr-core's presence (or a previous version's adapter) before startup: sends no request",
@@ -417,7 +416,6 @@ describe("runtime gates", () => {
     [`${host}/services/machines/runtime-move.ts`]: "the move goes from herdr to herdr-core",
     [`${host}/services/machines/runtime-move-journal.ts`]: "the move goes from herdr to herdr-core: its journal settles by the runtime it came back to",
     [`${host}/services/machines/runtime-move-service.ts`]: "the move goes from herdr to herdr-core",
-    [`${host}/services/machines/prepare-run.ts`]: "a remote PC's own Ovis is taken by the runtime its identity names",
     [`${host}/agents/claude/transcript-claude.ts`]: "the name of hc's program in an attach client's argv",
     [`${host}/core/agent-controller.ts`]: "herdr itself starts two agent kinds without a manifest",
     [`${host}/services/updates/herdr-update.ts`]: "`herdr update` updates herdr, no other runtime",
@@ -488,35 +486,6 @@ describe("conversations told by their text", () => {
   });
 });
 
-describe("remote PC bundle boundary", () => {
-  // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not apps/web/src/ or relay/: code
-  // there that imports either loads from a checkout, where every check runs, and not on a remote PC (#2220)
-  // every import that climbs out of its folder; leavesBundle then decides by role whether it leaves the bundle
-  const SRC_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.\.\/)+[^"']+)["']/;
-  const outsideBundle = [...folders(web), ...folders(relay)];
-  const leavesBundle = (file: string, spec: string) => {
-    const path = posix.normalize(posix.join(posix.dirname(file), spec));
-    return outsideBundle.some((folder) => path === folder || path.startsWith(`${folder}/`));
-  };
-
-  it(`never imports ${web}/ or ${relay}/ from code the remote bundle carries`, () => {
-    const shipped = [...serverCode(), ...under([shared, integrations], "**/*.{ts,mjs,js}").filter((file) => !file.endsWith(".test.ts"))];
-    fail(matches(shipped, SRC_IMPORT).filter((found) => leavesBundle(found.file, SRC_IMPORT.exec(found.code.slice(found.index))![1]!)).map((found) => found.at),
-      `The remote PC bundle (${scripts}/build-remote-bundle.ts) carries ${host}/, ${shared}/ and ${integrations}/, not ${web}/ or ${relay}/: move what this code needs into ${shared}/, as ${within(shared, "markdown.ts")} was.`);
-  });
-
-  it(`knows an import of ${web}/ from a mention`, () => {
-    expect(SRC_IMPORT.test(`import { parseInline } from "../${web}/lib/markdown.ts";`)).toBe(true);
-    expect(SRC_IMPORT.test("import { a } from \"./markdown.ts\";")).toBe(false);
-    // from the integrations' folder, wherever it sits, to the browser code is out of the bundle; to the shared code is not
-    expect(leavesBundle(`${integrations}/pi-ask.ts`, posix.relative(integrations, `${web}/lib/markdown.ts`))).toBe(true);
-    expect(leavesBundle(`${integrations}/pi-ask.ts`, posix.relative(integrations, `${shared}/markdown.ts`))).toBe(false);
-    // the specifier from the host's relay/ folder to the top-level relay/, however deep the host sits
-    expect(leavesBundle(`${host}/relay/routes.ts`, posix.relative(`${host}/relay`, `${relay}/pair-room.ts`))).toBe(true);
-    expect(leavesBundle(`${host}/account/mailbox.ts`, posix.relative(`${host}/account`, `${host}/relay/identity.ts`))).toBe(false);
-  });
-});
-
 describe("server entries", () => {
   // The compiled binary (scripts/build-server.ts) has no .ts files: a child started by a source file's
   // path works only from a checkout.
@@ -576,7 +545,6 @@ describe("process.env writes", () => {
   // A write changes what every later read in the process sees: only these starts and the modules they run first make one.
   const WRITERS: Record<string, string> = {
     [`${host}/index.ts`]: "the server's start: points HERDR_SOCKET at no socket for a machine without herdr, and keeps the window's secret from what it starts",
-    [`${host}/remote-entry.ts`]: "a remote PC's start: sets OVIS_REMOTE, HOME on Windows, PATH to the bundle's bin, and HERDR_SOCKET to the chosen session",
     [`${host}/supervisor.ts`]: "the supervisor's start: keeps OVIS_TS_LAUNCHER from the update chain it starts",
     [`${host}/platform/launcher-channel.ts`]: "imported first by the server: keeps the Rust launcher's channel and token from what it starts",
     [`${host}/services/machines/machine-profile.ts`]: "picks the herdr socket a machine serves (HERDR_SOCKET) while the server starts",

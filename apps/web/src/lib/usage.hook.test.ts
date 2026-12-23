@@ -416,7 +416,7 @@ describe("useUsage remote source PC", () => {
     setUsageMachines([
       { id: "local", name: "MacBook", kind: "local", server_id: localSid, state: "connected" },
       { id: `account-${serverSid}`, name: "Home Server", kind: "relay", relay: { server_id: serverSid }, state: "connected" },
-      { id: "winvm", name: "WinVM", kind: "ssh", state: "disconnected" },
+      { id: "winvm", name: "WinVM", kind: "address", state: "disconnected" },
       { id: "hc-child", name: "HC Child", kind: "hc", state: "connected" },
     ]);
 
@@ -431,8 +431,8 @@ describe("useUsage remote source PC", () => {
     expect(matchesUsageSource("", `account-${serverSid}`)).toBe(false);
 
     // Offline duplicate roster alias resolves via its server_id to the connected alias
-    const resolvedAlias = resolveUsageSource("ssh-home-offline", { id: localSid, name: "MacBook" }, [
-      { id: "ssh-home-offline", name: "Home Server", kind: "ssh", server_id: serverSid, state: "disconnected" },
+    const resolvedAlias = resolveUsageSource("home-offline", { id: localSid, name: "MacBook" }, [
+      { id: "home-offline", name: "Home Server", kind: "address", server_id: serverSid, state: "disconnected" },
       { id: `account-${serverSid}`, name: "Home Server", kind: "relay", relay: { server_id: serverSid }, state: "connected" },
     ]);
     expect(resolvedAlias).toMatchObject({ mode: "remote", machineId: `account-${serverSid}`, canonicalId: serverSid, offline: false });
@@ -498,7 +498,7 @@ describe("useUsage remote source PC", () => {
   it("isolates shared local fetch cancellation, preserves newer local reports over slow All PCs remotes, and reports failed local reads in All PCs skipped", async () => {
     const now = Date.now();
     setUsagePc({ id: "mac-local", name: "MacBook" });
-    setUsageMachines([{ id: "home-server", name: "Home Server", kind: "ssh", state: "connected" }]);
+    setUsageMachines([{ id: "home-server", name: "Home Server", kind: "address", state: "connected" }]);
 
     const localFirst = Promise.withResolvers<Response>();
     const remoteReady = Promise.withResolvers<void>();

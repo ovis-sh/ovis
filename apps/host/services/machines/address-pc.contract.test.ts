@@ -79,7 +79,7 @@ it("adds another PC's Ovis by its address with the code it shows, shows its pane
   expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
   const deviceToken = (JSON.parse(readFileSync(tokenPath, "utf8")) as { token: string }).token;
   expect(readFileSync(join(a.dir, "address-pcs.json"), "utf8")).toContain(machine.id);
-  for (const file of ["machines.json", "address-pcs.json"]) if (existsSync(join(a.dir, file))) expect(readFileSync(join(a.dir, file), "utf8")).not.toContain(deviceToken);
+  expect(readFileSync(join(a.dir, "address-pcs.json"), "utf8")).not.toContain(deviceToken);
   expect(JSON.stringify(await (await fetch(`${a.base}/api/machines`, { headers: { origin: a.base } })).json())).not.toContain(deviceToken);
 
   const connected = await machineWhen(a.base, (pc) => pc.id === machine.id && pc.state === "connected" && pc.snapshot !== null);
@@ -102,7 +102,7 @@ it("adds another PC's Ovis by its address with the code it shows, shows its pane
   expect(readFileSync(join(a.dir, "address-pcs.json"), "utf8")).not.toContain(machine.id);
 });
 
-it("starts again with a saved address PC and reaches it with its saved token, and refuses one listed in machines.json", async () => {
+it("starts again with a saved address PC and reaches it with its saved token", async () => {
   const b = server("fictional-b-token");
   const dir = stateDir();
   const start = () => { const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false }); return { app, base: `http://127.0.0.1:${app.port}` }; };
@@ -115,13 +115,6 @@ it("starts again with a saved address PC and reaches it with its saved token, an
   cleanup.push(() => again.app.stop());
   const back = await machineWhen(again.base, (pc) => pc.id === machine.id && pc.state === "connected" && pc.snapshot !== null);
   expect(back).toMatchObject({ kind: "address", address: b.base });
-  // it runs its own Ovis: no bridge update or SSH setup is started for it from here
-  const manager = again.app.context.services.core.machines!;
-  expect(() => manager.updateBridge(machine.id)).toThrow("A PC added by its address runs its own Ovis");
-  expect(() => manager.setup({ machine_id: machine.id, destination: "desk" })).toThrow("A PC added by its address runs its own Ovis");
-  await again.app.stop();
-  writeFileSync(join(dir, "machines.json"), JSON.stringify([{ id: machine.id, name: "Desk", kind: "address", address: b.base, enabled: true }]));
-  expect(() => createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false })).toThrow("Invalid machine registration");
 });
 
 it("pairs with only the code and a label, and forwards only allowlisted headers both ways behind its own bearer", async () => {

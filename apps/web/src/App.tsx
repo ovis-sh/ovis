@@ -39,7 +39,7 @@ import { linksSomewhere, readLink } from "./lib/deepLink.ts";
 import { pageSearch } from "./lib/pageQuery.ts";
 import { copyText } from "./lib/clipboard.ts";
 import { AppLayoutContext, appLayoutOf, MachineContext } from "./lib/machineContext.tsx";
-import { addPcExit, addPcMoreItem, MachineActionBanner, MachineSidebar } from "./components/MachineSidebar.tsx";
+import { addPcExit, addPcMoreItem, MachineSidebar, PcUpdateBanner } from "./components/MachineSidebar.tsx";
 import { HeaderPcSwitch } from "./components/HeaderPcSwitch.tsx";
 import { machineTitle } from "./lib/relay/otherPcs.ts";
 import { machineLogoutWarning } from "./components/MachineLogoutMark.tsx";
@@ -83,7 +83,6 @@ import { LanExposureNotice } from "./components/LanExposureNotice.tsx";
 import { PushHealthNotice } from "./components/PushHealthNotice.tsx";
 import { RelayNotice } from "./components/RelayNotice.tsx";
 import { MoveSuggestion } from "./components/MoveSuggestion.tsx";
-import { SecurityNotice } from "./components/SecurityNotice.tsx";
 import { TooManyWindowsNotice } from "./components/TooManyWindowsNotice.tsx";
 import { InstallHint } from "./components/InstallHint.tsx";
 import { DevicePairedNotice, DeviceRemovedNotice } from "./components/DevicePairedNotice.tsx";
@@ -109,7 +108,6 @@ import { useAccessState, useLockedRef, usePairFromAddress } from "./lib/useAcces
 import { useLocalHealth } from "./lib/useLocalHealth.ts";
 import { useWaitingAsks } from "./lib/useWaitingAsks.ts";
 import { useMachinesRef, useRecentFolderMemory, useRefetchTimer, useRosterError, useRosterEvents, useRosterLoader, useRosterState } from "./lib/useMachineRoster.ts";
-import { useMachineDialog } from "./lib/useMachineDialog.ts";
 import { useNewSessionMachine, useNewSessionState, useSessionHistoryList } from "./lib/useNewSessionDialog.ts";
 import { useCommandPalette } from "./lib/useCommandPalette.ts";
 import { useRenameRequest } from "./lib/useRenameRequest.ts";
@@ -220,8 +218,6 @@ export function App() {
   useRecentFolderMemory({ machines });
   const { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot } = useSelectedMachine({ initialLink, machines });
   const { machinesRef, toldMachinesRef } = useMachinesRef({ machines, store });
-  const [updateRemote, setUpdateRemote] = useState(false);
-  const { machineDialog, setMachineDialog, addPcPreset, setAddPcPreset, addPcFocusReturn, closeMachineDialog } = useMachineDialog();
   const { newSessionMachineId, setNewSessionMachineId } = useNewSessionMachine();
   // a PC this one only watches there (Machine.view_only) is drawn as a watching device draws every PC
   const viewOnly = useCallback((machineId: string): boolean => auth?.role === "watch" || machines.find((machine) => machine.id === machineId)?.view_only === true, [auth?.role, machines]);
@@ -482,10 +478,10 @@ export function App() {
   const [untoldFinishes] = useState(() => new Map<string, SeenFinish>());
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
     && !drawerOpen && !settingsOpen && !newSessionOpen
-    && !filesOpen && !machineDialog && !paletteOpen && !diffViewing && !viewing
+    && !filesOpen && !paletteOpen && !diffViewing && !viewing
     && !dialogCover && !paneCovered()) ? "covered"
     : contentReady && paneContentPresented(contentKey) ? "front" : "loading",
-  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, filesOpen, machineDialog, paletteOpen, diffViewing, viewing, dialogCover, contentReady, contentKey]);
+  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, filesOpen, paletteOpen, diffViewing, viewing, dialogCover, contentReady, contentKey]);
   const agentOf = (machineId: string, paneId: string) => machines.find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.agent;
   const { pickView, setView } = usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setTerminalPeek, setLens, setAutoSelected, selectedPaneId, selectedMachineId, view, agentOf, onPicked: collieBeside.onViewPicked });
   const { unsentFor, openUnsent, closeUnsent, recover } = useUnsentRecovery({ selectedMachineId, selectedPaneId, setView, pickView });
@@ -521,8 +517,7 @@ export function App() {
     selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
     terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
     setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-    machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
-    setAddPcPreset, setMachineDialog, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
+    machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
     requestSearch, split, soloSlot, guideShown, paneLocked
   });
   // an agent a restart stopped that starts fresh: its last conversation is resumed through Earlier sessions, for its pane
@@ -775,7 +770,6 @@ export function App() {
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { selectTarget(machineId, paneId, undefined, false, focusInput); }, [selectTarget]);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
   const onSidebarUsageLogin = useCallback((paneId: string): void => { selectTarget("local", paneId, "terminal"); void load(); }, [selectTarget, load]);
-  const onSidebarSetup = useCallback((machine: Machine, update = false): void => { setUpdateRemote(update); setMachineDialog(machine); }, []);
   const carrierLostProp = useMemo(() => carrierLost === null ? null : { at: carrierLost, retry: () => void load() }, [carrierLost, load]);
   const onRailExpand = useCallback((): void => setSidebarCollapsed(false), []);
   const onRailPalette = useCallback((): void => openPalette(), [openPalette]);
@@ -850,7 +844,7 @@ export function App() {
           {listError && <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onNew={openNewOn}
               onOpenWorkspacePr={settings.showPullRequests ? openWorkspacePr : undefined}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>
@@ -865,7 +859,7 @@ export function App() {
         <WebPanelContext.Provider value={openWebPage}>
         <div ref={paneColumnRef} className={cn("pane-column flex flex-auto flex-col min-w-0 min-h-0", chatShown && "is-chat", hasTabMenu && "has-tab-menu")} inert={drawerModal || undefined}>
         {/* Actionable PC and pairing requests always render directly, never folded into NoticeSlot. */}
-        <MachineActionBanner machines={machines} onSetup={(machine, update = false) => { setDrawerOpen(false); setUpdateRemote(update); setMachineDialog(machine); }} />
+        <PcUpdateBanner machines={machines} />
         <StoppedSessionsNotice api={stoppedApi} pcName={(machineId) => machines.find((machine) => machine.id === machineId)?.name ?? machineId} />
         {prompts.length > 0 && <RelayPairingPrompt pairings={prompts} />}
         {/* the hosted app's sign-in again comes back to this page, which goes on with the add */}
@@ -898,7 +892,6 @@ export function App() {
         </Activity>}
         <NoticeSlot>
           <TooManyWindowsNotice pc={machines.find((machine) => machine.id === LOCAL_MACHINE)?.name} />
-          <SecurityNotice machineId={selectedMachineId} pc={selectedMachine?.name} row={selectedMachine} />
           <RestoreNotice />
           {layoutNotice && <p className="pane-notice flex-none m-0 py-[var(--space-1)] px-[var(--space-3)] border-b [border-bottom-width:var(--hairline)] border-border text-status-blocked text-xs" role="alert">{layoutNotice}</p>}
           {/* the last answer that got through: a listener does not stop because herdr's ping failed */}
@@ -936,7 +929,6 @@ export function App() {
       <AppDialogs
         hiddenMachines={hiddenMachines} auth={auth} security={security} readBridgeHealth={readBridgeHealth} machineSessions={machineSessions}
         machines={machines} selectedMachineId={selectedMachineId} selectedMachine={selectedMachine} snapshot={snapshot} machinesRef={machinesRef}
-        updateRemote={updateRemote} machineDialog={machineDialog} addPcPreset={addPcPreset} closeMachineDialog={closeMachineDialog}
         newSessionMachineId={newSessionMachineId} viewOnly={viewOnly} health={health} shownHealth={shownHealth} readLocalHealth={readLocalHealth} updates={updates}
         selectedPaneId={selectedPaneId} terminalPeek={terminalPeek} paletteOpen={paletteOpen} paletteQuery={paletteQuery}
         setPaletteOpen={setPaletteOpen} setFilesOpen={setFilesOpen} viewing={viewing} openFromPopup={openFromPopup}

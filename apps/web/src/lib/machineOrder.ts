@@ -25,7 +25,7 @@ export function machineOrderKey(page: { relayShell: boolean; pathname: string } 
   return server === null ? MACHINE_ORDER_KEY : `${MACHINE_ORDER_KEY}:${server}`;
 }
 /**
- * Room for every PC a roster can hold (the account directory takes 100, plus PCs added over SSH):
+ * Room for every PC a roster can hold (the account directory takes 100, plus PCs added by their address):
  * a cut-off order would lose a move past its end. The cap only bounds a damaged stored value.
  */
 export const MACHINE_ORDER_MAX = 256;

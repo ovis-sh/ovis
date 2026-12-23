@@ -161,7 +161,7 @@ export function PreviewAppUpdate() {
   </section>;
 }
 
-export function UpdateControls({ updates, bridgesFollow = false }: { updates: UpdatesModel; bridgesFollow?: boolean }) {
+export function UpdateControls({ updates }: { updates: UpdatesModel }) {
   const t = useT();
   const { status, error, busy, needsReload, reload, notes, installed, request, failure, offered } = updates;
   const locale = useLocale();
@@ -202,7 +202,7 @@ export function UpdateControls({ updates, bridgesFollow = false }: { updates: Up
     {notes && <ReleaseNotes notes={notes} label={t("What's new")} />}
     {installed && installed.releases.length > 0 && <ReleaseNotes notes={installed} label={t("What the last update brought")} />}
     {status?.managed && <>
-      <p className="settings-hint">{t("Checks for new releases every 5 minutes.")} {t(status.auto_update ? "Automatic installation is enabled." : "Install when you are ready; the bridge briefly reconnects and herdr sessions keep running.")}{bridgesFollow ? ` ${t("Remote PCs' bridges are updated afterwards when the new version needs it.")}` : ""}</p>
+      <p className="settings-hint">{t("Checks for new releases every 5 minutes.")} {t(status.auto_update ? "Automatic installation is enabled." : "Install when you are ready; the bridge briefly reconnects and herdr sessions keep running.")}</p>
       <div className={UPDATE_ACTIONS_CLASS}>
         <button type="button" className="btn" disabled={busy} onClick={() => void request({ command: "check" })}>{t("Check for updates")}</button>
         <button type="button" className="btn btn-primary" disabled={busy || offered === null || failure !== null} onClick={() => { if (offered) void request({ command: "install", expected_revision: offered }); }}>{t("Update and restart")}</button>

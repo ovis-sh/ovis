@@ -7,7 +7,7 @@ import { parseWorkflow, root, topLevelTerms, type Job, type Workflow } from "./s
  * A workflow that publishes a build of a commit the release check never saw (release.yml's `--release`) runs the strict
  * gate check on that exact commit first, pending gates included: `bun scripts/release-guards.ts --gates-at "$SHA"` in a
  * read-only job that each of its privileged jobs waits for. Main's tree check lets a pending gate's first half stand
- * alone, so without it a nightly, a site or a bundle could ship that half without its rest.
+ * alone, so without it a nightly or a site could ship that half without its rest.
  */
 const dir = join(root, ".github/workflows");
 const GATE_RUN = 'bun scripts/release-guards.ts --gates-at "$SHA"';
@@ -24,9 +24,6 @@ const GATED: Record<string, { job: string; published: (workflow: Workflow) => st
   // the site and its demo, built from apps/web like the hosted client
   "pages.yml": { job: "build", published: (workflow) => checkoutRef(workflow.jobs["build"]!), kinds: "site" },
   "shell-preview.yml": { job: "shell-build", published: (workflow) => checkoutRef(workflow.jobs["shell-build"]!), kinds: "site" },
-  // the tag's commit, which every bundle job checks out; ssh, not a job of its own, so no Bun pin is added (bunPins).
-  // A remote bundle carries the host server (BUNDLE_PATHSPECS) besides the bridge.
-  "remote-bundles.yml": { job: "ssh", published: () => "${{ github.sha }}", kinds: "host,bridge" },
   "relay-deploy.yml": { job: "gates", published: (workflow) => checkoutRef(workflow.jobs["deploy"]!), kinds: "relay" },
 };
 // a release or Pages write token, or a deploy by command (a Cloudflare token, an App Store Connect API key or a Play service account comes from a secret, not a permission)
@@ -104,7 +101,7 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
 /** Every other workflow: it holds no publishing permission and runs no publishing command. */
 const PUBLISHES_NOTHING = [
   "ci-flakes.yml", "ci.yml", "codeql.yml", "deps.yml", "first-run.yml", "formal-full.yml", "from-zero.yml", "growth-snapshot.yml", "image-text.yml",
-  "metrics.yml", "pr-title.yml", "pty-sidecar.yml", "queue-flakes.yml", "release-validate.yml", "remote-bundles-platforms.yml", "render-bench.yml",
+  "metrics.yml", "pr-title.yml", "pty-sidecar.yml", "queue-flakes.yml", "release-validate.yml", "render-bench.yml",
   "size-budgets.yml", "skill.yml", "soak.yml", "upgrade-probe.yml", "windows-install.yml", "windows-terminal-qa.yml",
 ];
 

@@ -152,7 +152,7 @@ const noticeRecorded = { current: false };
 const noticeOff = { current: false, listeners: new Set<() => void>() };
 
 function coveredByModal(node: HTMLElement): boolean {
-  // a native showModal() dialog (Add PC) covers it too, though it carries no aria-modal (#3882)
+  // a native showModal() dialog covers it too, though it carries no aria-modal (#3882)
   return nativeModalOver(node) || [...document.querySelectorAll<HTMLElement>("[aria-modal='true']")].some((modal) => !modal.contains(node) && modal.getClientRects().length > 0);
 }
 

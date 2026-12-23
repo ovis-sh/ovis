@@ -159,7 +159,7 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
     const retryAfter = response.status === 503 ? response.headers.get("retry-after") : null;
     // held whole before it is passed on (and parsed, for a watcher's prompt), so only up to a size
     let body: Uint8Array<ArrayBuffer> | null = response.status === 304 ? null : await readCapped(response, watchedPrompt ? REMOTE_LIMITS.watchedPrompt : REMOTE_LIMITS.proxy);
-    if (movePath && tooOldToMove(manager.list().find((machine) => machine.id === id)?.kind, response.status, answerCode(body))) return fail("pc_update_required", PC_UPDATE_REQUIRED, 409);
+    if (movePath && tooOldToMove(response.status, answerCode(body))) return fail("pc_update_required", PC_UPDATE_REQUIRED, 409);
     if (watchedPrompt && response.ok && body) {
       const answer = parseJson<PanePromptResponse>(body);
       if (answer.prompt?.plan_file !== undefined) {

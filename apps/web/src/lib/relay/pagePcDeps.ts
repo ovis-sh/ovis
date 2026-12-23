@@ -23,7 +23,7 @@ export function pagePcDeps(): Omit<OtherPcsDeps, "open" | "account"> {
       // that PC's own full read, over the rows shown
       const read = (): void => {
         const ticket = ledger.begin();
-        void transport.fetch(rosterPath({ actions: true })).then(async (response) => {
+        void transport.fetch(rosterPath()).then(async (response) => {
           const rows = response.ok ? ((await response.json()) as { machines: Machine[] }).machines : null;
           const answer = rows === null ? null : ledger.answer(rows, ticket);
           if (rows === null) ledger.end(ticket);

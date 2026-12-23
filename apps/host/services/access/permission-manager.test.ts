@@ -11,7 +11,7 @@ function refusal(access: Access, pathname: string, method = "GET", extras: { pro
   const permissions = new PermissionManager(access, source);
   const target = hostTarget(new URL(pathname, "http://localhost"));
   return permissions.refusal(pathname, method, target, {
-    bridgeAuthorized: false, funnel: false, provisional: false, ...extras,
+    funnel: false, provisional: false, ...extras,
   })?.code;
 }
 
@@ -51,7 +51,7 @@ it("uses the same device, gate and tailnet lifetimes for terminal and stream adm
   };
   const untilRefused = (close: () => void) => listen("node", close);
   const paired = new PermissionManager(watch, { ...source, untilRefused });
-  expect(paired.terminalGrant(false)).toEqual({ deviceId: "d1", readOnly: true, untilLock: untilRefused });
+  expect(paired.terminalGrant()).toEqual({ deviceId: "d1", readOnly: true, untilLock: untilRefused });
   expect(paired.alertOwner).toBe("d1");
   expect(paired.receiptPrincipal()).toBe(JSON.stringify(["device", "d1"]));
   let closed = 0;
@@ -62,8 +62,7 @@ it("uses the same device, gate and tailnet lifetimes for terminal and stream adm
   stop();
   expect(stops).toEqual(["node", "d1"]);
   const open = new PermissionManager({ level: "full", via: "open", role: "drive" }, source);
-  expect(open.terminalGrant(false).open).toBe(true);
-  expect(open.terminalGrant(true).open).toBeUndefined();
+  expect(open.terminalGrant().open).toBe(true);
   expect(open.alertOwner).toBeUndefined();
   const unsubscribe = open.streamLifetime(devices)!(() => { closed++; });
   ends.get("gate")!();
@@ -77,4 +76,10 @@ it("separates a remote owner from this PC's own window", () => {
   const remote = new PermissionManager(token, { ...source, forwarded: true });
   expect([remote.owner, remote.ownWindow]).toEqual([true, false]);
   expect(new PermissionManager(token, source).ownWindow).toBe(true);
+});
+
+it("adds a PC by its address only for this PC itself or a device paired with it directly", () => {
+  const as = (via: "local" | "device" | "token" | "open" | "relay") => refusal({ level: "full", via, role: "drive" }, "/api/machines/address", "POST");
+  expect([as("local"), as("device"), as("token")]).toEqual([undefined, undefined, undefined]);
+  expect([as("open"), as("relay")]).toEqual(["owner_only", "owner_only"]);
 });

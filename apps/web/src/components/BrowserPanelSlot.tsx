@@ -1,7 +1,7 @@
 /**
  * A page as the app shows it, the popup's (lib/useWebPanel.ts) or one beside a pane: drawn by WebPanel, as the browser
  * panel lib/useBrowserPanel.ts makes of it. It names the PC beside a page that is not this one's, says in the page's
- * place why another PC's page is not shown yet, and holds the page's details in the header. While an agent drives the
+ * place why another PC's page is not shown, and holds the page's details in the header. While an agent drives the
  * page, the agent browser's frames take the page's place; a site is drawn by nothing else, and says so meanwhile. A
  * paired PC's own panel (lib/browserPanels.ts) is drawn by the agent's browser on that PC alone, a page of its
  * localhost too: its frames, the control row and the person's input all go through that PC's own Ovis.
@@ -54,7 +54,7 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
   const machine = machines.find((candidate) => candidate.id === servedBy);
   const tab = held === null ? undefined : machine?.snapshot?.tabs.find((candidate) => candidate.tab_id === held.tabId);
   const facts: PanelFacts = {
-    address: pageLabel(remote === null && !site && !pcPage ? page : panel.address), pc: machine?.name ?? servedBy, forwarded: remote !== null, site,
+    address: pageLabel(remote === null && !site && !pcPage ? page : panel.address), pc: machine?.name ?? servedBy, site,
     tab: held === null ? null : {
       name: tab === undefined ? held.tabId : tabLabel(tab, t),
       workspace: tab === undefined ? null : machine?.snapshot?.workspaces.find((workspace) => workspace.workspace_id === tab.workspace_id)?.label ?? null,
@@ -65,22 +65,22 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
   const named = pcPage ? { source: facts.pc } : {};
   if (remote === null && driven.state?.control) {
     const agentDetails = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={{ ...facts, agent: true }} className={className} modal={modal} />;
-    return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} details={agentDetails} covered={covered} onClose={() => close()} frame={null}
+    return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} details={agentDetails} covered={covered} onClose={() => close()}
       notice={<BrowserControlView state={driven.state} onInput={driven.input} onHandBack={driven.handBack} />} />;
   }
   if (site) {
-    return <WebPanel key={page} url={panel.address} {...named} details={details} covered={covered} onClose={() => close()} frame={null}
+    return <WebPanel key={page} url={panel.address} {...named} details={details} covered={covered} onClose={() => close()}
       notice={<BrowserSiteNotice url={panel.address} pc={facts.pc} />} />;
   }
   // a page a paired PC serves on its own localhost: no window here reaches it, the agent's browser there draws it
   if (pcPage) {
-    return <WebPanel key={page} url={panel.address} {...named} details={details} covered={covered} onClose={() => close()} frame={null}
+    return <WebPanel key={page} url={panel.address} {...named} details={details} covered={covered} onClose={() => close()}
       notice={<BrowserPanelNotice address={facts.address} pc={facts.pc} failure="pc_page" onRetry={reload} />} />;
   }
   if (remote === null) {
     return <WebPanel key={page} url={page} details={details} covered={covered} onClose={() => close()} onLoad={() => setLoaded(page)} />;
   }
-  return <WebPanel key={page} url={panel.address} frame={remote.frame} source={facts.pc} details={details} onReload={reload}
+  return <WebPanel key={page} url={panel.address} source={facts.pc} details={details} onReload={reload}
     notice={<BrowserPanelNotice address={facts.address} pc={facts.pc} failure={remote.failure} onRetry={reload} />}
     covered={covered} onClose={() => close()} />;
 }

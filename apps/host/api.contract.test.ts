@@ -29,10 +29,7 @@ import { DEFAULT_SETTINGS } from "../web/src/lib/settings-model.ts";
 import { HerdrSocket } from "../web/src/lib/ws.ts";
 import { HerdrError, herdrRpc, paneRead, paneSplit, ping, sessionSnapshot, subscribeEvents, tabCreate, workspaceCreate, workspaceClose } from "./herdr/client.ts";
 import { startFakePushService, type FakePushService } from "./services/notify/push.fake.ts";
-import { descriptorPath, type BridgeDescriptor } from "./services/machines/bridge.ts";
-import { provenTunnel } from "./services/machines/bridge-proof.ts";
-import { tcpForward } from "./services/machines/machine-tunnel.fixture.ts";
-import type { SshConnection } from "./services/machines/ssh.ts";
+import { openAddressPcForward, type AddressPcForward } from "./services/machines/address-pc.ts";
 import { ownProcesses } from "../../scripts/own-processes.ts";
 import { handleMachineRequest } from "./routes/machine-api.ts";
 import type { MachineManager } from "./services/machines/machines.ts";
@@ -56,21 +53,21 @@ import { ClaudeSubagentStatus } from "./agents/claude/claude-subagent-status.ts"
 import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
 import { committedRepo } from "../../scripts/test-git.ts";
 
-/** forwards and adapters of the tunnels a test opened (tunnelTo), ended after it */
-const tunnels: (() => void)[] = [];
-afterEach(() => { for (const stop of tunnels.splice(0)) stop(); });
+/** the token of a device that drives `pc`, as another PC paired with it holds one */
+function drivingDevice(pc: ReturnType<typeof createServer>): string {
+  const { devices } = pc.context.services;
+  return devices.pair(devices.startPairing().code, "Ovis on another PC", "drive")!.token;
+}
 
-/** the app's tunnel to a bridge that registered itself here: through its protected channel, as MachineManager reaches it */
-async function tunnelTo(registered: BridgeDescriptor): Promise<{ endpoint: { url: string; token: string }; close(): void }> {
-  const stops: (() => void)[] = [];
-  const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (remote: number) => {
-    const forward = tcpForward(remote);
-    stops.push(() => forward.stop());
-    return { port: forward.port, listening: () => true, close: async () => { forward.stop(); } };
-  } } as unknown as SshConnection;
-  const close = () => { for (const stop of stops.splice(0)) stop(); };
-  tunnels.push(close);
-  return { endpoint: await provenTunnel(ssh, registered), close };
+/** the forwards a test opened (forwardTo), ended after it */
+const forwards: AddressPcForward[] = [];
+afterEach(() => { for (const forward of forwards.splice(0)) forward.close(); });
+
+/** the app's forward to a PC added by its address, as MachineManager reaches it: it holds a device token of that PC alone */
+function forwardTo(pc: ReturnType<typeof createServer>): AddressPcForward {
+  const forward = openAddressPcForward(`http://127.0.0.1:${pc.port}`, drivingDevice(pc), () => {});
+  forwards.push(forward);
+  return forward;
 }
 
 /**
@@ -631,11 +628,10 @@ describe("system API", () => {
   const report: SystemReport = { sampled_at: 1, platform: "linux", uptime_s: 5, cpu_count: 2, cpu_percent: 10, memory: null, load: null, disks: [] };
   const sampler = { read: async () => report };
 
-  it("answers GET without caching, keeps it behind the token gate, and takes the bridge token too", async () => {
+  it("answers GET without caching and keeps it behind the token gate", async () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-system-contract-"));
     const open = createServer({ port: 0, stateDir: dir, system: sampler });
-    const bridge = "b".repeat(64);
-    const gated = createServer({ port: 0, stateDir: dir, system: sampler, token: "system-test-token", bridgeToken: bridge });
+    const gated = createServer({ port: 0, stateDir: dir, system: sampler, token: "system-test-token" });
     const machineServer = createServer({ port: 0, stateDir: dir, system: null });
     try {
       const answered = await fetch(`http://localhost:${open.port}/api/system`);
@@ -645,9 +641,6 @@ describe("system API", () => {
       expect((await fetch(`http://localhost:${gated.port}/api/system`)).status).toBe(401);
       const withToken = await fetch(`http://localhost:${gated.port}/api/system`, { headers: { authorization: "Bearer system-test-token" } });
       expect(withToken.status).toBe(200);
-      // another PC's app reads it through its bridge token, by GET only
-      expect((await fetch(`http://localhost:${gated.port}/api/system`, { headers: { authorization: `Bearer ${bridge}` } })).status).toBe(200);
-      expect((await fetch(`http://localhost:${gated.port}/api/system`, { method: "POST", headers: { authorization: `Bearer ${bridge}` } })).status).toBe(401);
       expect((await fetch(`http://localhost:${open.port}/api/system`, { method: "POST", headers: { origin: `http://localhost:${open.port}` } })).status).toBe(405);
       expect((await fetch(`http://localhost:${machineServer.port}/api/system`)).status).toBe(404);
     } finally { await open.stop(); await gated.stop(); await machineServer.stop(); rmSync(dir, { recursive: true, force: true }); }
@@ -655,19 +648,15 @@ describe("system API", () => {
 });
 
 describe("relay usage API", () => {
-  it("stays behind the token gate, and of the relay's routes takes the bridge token for this read alone", async () => {
-    const bridge = "b".repeat(64);
-    await withTestServer({ prefix: "ovis-relay-usage-contract-", token: "relay-usage-test-token", bridgeToken: bridge }, async (gated) => {
-      const relay = `http://localhost:${gated.port}/api/relay`;
-      const asBridge = { authorization: `Bearer ${bridge}` };
-      expect((await fetch(`${relay}/usage`)).status).toBe(401);
-      // another PC's app reads it through its bridge token, by GET only
-      const answered = await fetch(`${relay}/usage`, { headers: asBridge });
+  it("stays behind the token gate and counts what the relay carried", async () => {
+    const token = "relay-usage-test-token";
+    await withTestServer({ prefix: "ovis-relay-usage-contract-", token }, async (gated) => {
+      const usage = `http://localhost:${gated.port}/api/relay/usage`;
+      expect((await fetch(usage)).status).toBe(401);
+      const answered = await fetch(usage, { headers: { authorization: `Bearer ${token}` } });
       expect([answered.status, answered.headers.get("cache-control")]).toEqual([200, "no-store"]);
       const none = { sent: 0, received: 0 };
       expect(await answered.json()).toEqual({ session: { seconds: expect.any(Number) as unknown as number, ...none }, today: none, last_7_days: none });
-      expect((await fetch(`${relay}/usage`, { method: "POST", headers: asBridge })).status).toBe(401);
-      expect((await fetch(relay, { headers: asBridge })).status).toBe(401);
     });
   });
 });
@@ -816,56 +805,35 @@ describe("update API", () => {
     }
   }));
 
-  it("lets the connection server's bridge token read the update status and install the offer, and nothing else of it", async () => {
+  it("lets another PC's device that drives this one read the update status, install the offer and stop that install", async () => {
     const offered = "a".repeat(40);
-    const bridge = "b".repeat(64);
     const requests: unknown[] = [];
     const status: UpdateStatus = { ...unmanagedUpdateStatus(), managed: true, blocked_reason: null, available: true, latest_revision: offered, latest_version: "9.9.9", revision_bound_install: true };
     await withTestServer({
-      prefix: "herdr-update-bridge-", token: "own-token", bridgeToken: bridge,
+      prefix: "herdr-update-device-", token: "own-token",
       updates: { status: () => status, notes: noUpdateNotes, installed: noInstalledNotes, request: (request) => { requests.push(request); } },
     }, async (own) => {
+      const device = `Device ${drivingDevice(own)}`;
       const call = (path: string, authorization: string, body?: string) => fetch(`http://127.0.0.1:${own.port}${path}`, {
-        method: body === undefined && path !== "/api/updates/check" ? "GET" : "POST", ...(body === undefined ? {} : { body }),
+        method: body === undefined ? "GET" : "POST", ...(body === undefined ? {} : { body }),
         headers: { authorization, "x-herdr-update": "1", "content-type": "application/json" },
       });
-      expect(await (await call("/api/updates", `Bearer ${bridge}`)).json()).toMatchObject({ managed: true, available: true, latest_revision: offered });
-      // where it answers comes with the status, to the bridge token only: /api/access stays its own token's (#2191)
-      const told = await (await call("/api/updates", `Bearer ${bridge}`)).json() as UpdateStatus;
-      expect(told.port).toBe(own.port);
-      expect(told.serving_url === null || typeof told.serving_url === "string").toBe(true);
-      expect((await call("/api/access", `Bearer ${bridge}`)).status).toBe(401);
-      const owner = await (await call("/api/updates", "Bearer own-token")).json() as UpdateStatus;
-      expect(owner).toMatchObject({ managed: true, latest_revision: offered });
-      expect("port" in owner || "serving_url" in owner).toBe(false);
-      expect((await call("/api/updates/install", `Bearer ${bridge}`, "{}")).status).toBe(400);
+      for (const authorization of [device, "Bearer own-token"]) {
+        expect(await (await call("/api/updates", authorization)).json()).toMatchObject({ managed: true, available: true, latest_revision: offered });
+      }
+      expect((await call("/api/updates/install", device, "{}")).status).toBe(400);
       expect(requests).toEqual([]);
-      const granted = await call("/api/updates/install", `Bearer ${bridge}`, JSON.stringify({ expected_revision: offered }));
+      const granted = await call("/api/updates/install", device, JSON.stringify({ expected_revision: offered }));
       expect(granted.status).toBe(202);
       const { install_id } = await granted.json() as { install_id: string };
       expect(requests).toEqual([{ command: "install", expected_revision: offered, install_id }]);
       status.phase = "building";
-      expect((await call("/api/updates/cancel", `Bearer ${bridge}`, JSON.stringify({ install_id }))).status).toBe(409);
+      expect((await call("/api/updates/cancel", device, JSON.stringify({ install_id }))).status).toBe(409);
       status.install_cancellable = true;
-      expect((await call("/api/updates/cancel", `Bearer ${bridge}`, "{}")).status).toBe(400);
-      expect((await call("/api/updates/cancel", `Bearer ${bridge}`, JSON.stringify({ install_id }))).status).toBe(202);
+      expect((await call("/api/updates/cancel", device, "{}")).status).toBe(400);
+      expect((await call("/api/updates/cancel", device, JSON.stringify({ install_id }))).status).toBe(202);
       expect(requests.at(-1)).toEqual({ command: "cancel", install_id });
-      status.phase = "idle";
-      requests.splice(1);
-      // a wrong bridge token is refused like any other, and the token opens no other update route
-      expect((await call("/api/updates", `Bearer ${"c".repeat(64)}`)).status).toBe(401);
-      for (const path of ["/api/updates/notes", "/api/updates/installed", "/api/updates/check", "/api/herdr/update"]) expect((await call(path, `Bearer ${bridge}`)).status).toBe(401);
-      // only the read and the install it grants, each by its own method and with no query (#2054)
-      const send = (method: string, path: string, body?: string) => fetch(`http://127.0.0.1:${own.port}${path}`, {
-        method, ...(body === undefined ? {} : { body }), headers: { authorization: `Bearer ${bridge}`, "x-herdr-update": "1", "content-type": "application/json" },
-      });
-      const install = JSON.stringify({ expected_revision: offered });
-      for (const [method, path, body] of [["GET", "/api/updates?anything=1"], ["HEAD", "/api/updates"], ["POST", "/api/updates", install], ["DELETE", "/api/updates"],
-        ["GET", "/api/updates/install"], ["PUT", "/api/updates/install", install], ["POST", "/api/updates/install?anything=1", install],
-        ["GET", "/api/updates/cancel"], ["POST", "/api/updates/cancel?anything=1", ""]] as const) {
-        expect({ method, path, status: (await send(method, path, body)).status }).toEqual({ method, path, status: 401 });
-      }
-      expect(requests).toHaveLength(1);
+      expect((await call("/api/updates", "Device not-a-device-of-this-pc")).status).toBe(401);
     });
   });
 
@@ -1483,20 +1451,18 @@ describe("agent rename", () => {
     } finally { await workspaceClose(id); }
   });
 
-  it("forwards a remote rename with the registered bridge token, not the browser's", async () => {
+  it("forwards a remote rename with the device token that PC gave, not the browser's", async () => {
     const owned = await workspaceCreate({ cwd: tmpdir(), label: "ovis-test-agent-rename-bridge" });
     const paneId = owned.root_pane.pane_id;
     const state = mkdtempSync(join(tmpdir(), "ovis-agent-rename-bridge-"));
-    // the other PC's bridge asks its browsers for a token of its own; the proxy holds only the bridge token it registered
-    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: state, tailscaleOwner: null });
-    const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-    const tunnel = await tunnelTo(registered);
-    const endpoint = tunnel.endpoint.url;
-    const manager = { endpoint: (id: string) => id === "rename-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    // the other PC asks its browsers for a token of its own; the proxy holds only the token of a device paired there
+    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, stateDir: state, tailscaleOwner: null });
+    const forward = forwardTo(bridge);
+    const endpoint = forward.endpoint.url;
+    const manager = { endpoint: (id: string) => id === "rename-remote" ? forward.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
-      expect(registered.token).not.toBe("test-browser-token");
       await herdrRpc("pane.report_agent", { pane_id: paneId, source: "ovis-test", agent: "claude", state: "idle" });
-      // the browser token is deliberately absent: the proxy must authenticate with the bridge token
+      // the browser token is deliberately absent: the proxy must authenticate with the forward's own token
       expect((await fetch(`${endpoint}/api/agent/rename`, { method: "POST", body: "{}" })).status).toBe(401);
       const res = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/rename-remote/agent/rename", {
         method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
@@ -1506,27 +1472,26 @@ describe("agent rename", () => {
       expect(await res.json()).toEqual({ ok: true });
       expect(await nameOf(paneId)).toBe("webui-rename-b");
     } finally {
-      tunnel.close();
+      forward.close();
       await bridge.stop();
       await workspaceClose(owned.workspace.workspace_id);
       rmSync(state, { recursive: true, force: true });
     }
   });
 
-  it("answers the new-tab dialog's agent commands to another PC's registered bridge token", async () => {
+  it("answers the new-tab dialog's agent commands to another PC's device", async () => {
     const state = mkdtempSync(join(tmpdir(), "ovis-agent-commands-bridge-"));
-    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: state, tailscaleOwner: null });
-    const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-    const tunnel = await tunnelTo(registered);
-    const endpoint = tunnel.endpoint.url;
-    const manager = { endpoint: (id: string) => id === "commands-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, stateDir: state, tailscaleOwner: null });
+    const forward = forwardTo(bridge);
+    const endpoint = forward.endpoint.url;
+    const manager = { endpoint: (id: string) => id === "commands-remote" ? forward.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
       expect((await fetch(`${endpoint}/api/agent/commands?agent=claude`)).status).toBe(401);
       const res = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/commands-remote/agent/commands?agent=claude", { headers: { origin: "http://127.0.0.1" } }), manager);
       expect(res.status).toBe(200);
       expect(Array.isArray(((await res.json()) as { commands: unknown[] }).commands)).toBeTrue();
     } finally {
-      tunnel.close();
+      forward.close();
       await bridge.stop();
       rmSync(state, { recursive: true, force: true });
     }
@@ -1534,18 +1499,18 @@ describe("agent rename", () => {
 
   it("starts on saved PCs that are not JSON and names the file it set aside in the PC settings, read only", async () => {
     const state = mkdtempSync(join(tmpdir(), "ovis-machines-set-aside-"));
-    writeFileSync(join(state, "machines.json"), Buffer.alloc(353));
+    writeFileSync(join(state, "address-pcs.json"), Buffer.alloc(353));
     const error = spyOn(console, "error").mockImplementation(() => {});
     let app: ReturnType<typeof createServer> | undefined;
     try {
       app = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: state, tailscaleOwner: null });
       const url = `http://127.0.0.1:${app.port}/api/machines/settings`;
       const settings = await (await fetch(url)).json() as MachineSettings;
-      expect(settings).toEqual({ auto_update_bridges: true, set_aside: [expect.stringMatching(/^machines\.json\.corrupt-\S+$/)] });
+      expect(settings).toEqual({ set_aside: [expect.stringMatching(/^address-pcs\.json\.corrupt-\S+$/)] });
       expect(readdirSync(state)).toContain(settings.set_aside![0]!);
-      const patched = await fetch(url, { method: "PATCH", headers: { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify({ auto_update_bridges: false, set_aside: [] }) });
-      expect(patched.status).toBe(200);
-      expect(await patched.json()).toEqual({ auto_update_bridges: false, set_aside: settings.set_aside });
+      const patched = await fetch(url, { method: "PATCH", headers: { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify({ set_aside: [] }) });
+      expect(patched.status).toBe(405);
+      expect(await (await fetch(url)).json()).toEqual(settings);
     } finally {
       await app?.stop(); error.mockRestore();
       rmSync(state, { recursive: true, force: true });
@@ -1647,20 +1612,19 @@ describe("tab creation", () => {
     } finally { await workspaceClose(owned.workspace.workspace_id); }
   });
 
-  it("forwards remote tab creation using the registered bridge token", async () => {
+  it("forwards remote tab creation using the device token that PC gave", async () => {
     const owned = await workspaceCreate({ cwd: tmpdir(), label: "ovis-test-tab-bridge" });
     const state = mkdtempSync(join(tmpdir(), "ovis-tab-bridge-"));
-    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: state, tailscaleOwner: null });
-    const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-    const tunnel = await tunnelTo(registered);
-    const endpoint = tunnel.endpoint.url;
-    const manager = { endpoint: (id: string) => id === "tab-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, stateDir: state, tailscaleOwner: null });
+    const forward = forwardTo(bridge);
+    const endpoint = forward.endpoint.url;
+    const manager = { endpoint: (id: string) => id === "tab-remote" ? forward.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
       const request = () => new Request("http://127.0.0.1/api/machines/tab-remote/tab/create", {
         method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
         body: JSON.stringify({ workspace_id: owned.workspace.workspace_id, cwd: tmpdir(), agent: null }),
       });
-      // The browser token is deliberately absent: the proxy must authenticate with the bridge token.
+      // The browser token is deliberately absent: the proxy must authenticate with the forward's own token.
       expect((await fetch(`${endpoint}/api/tab/create`, { method: "POST", body: "{}" })).status).toBe(401);
       const res = await handleMachineRequest(request(), manager);
       expect(res.status).toBe(200);
@@ -1675,11 +1639,8 @@ describe("tab creation", () => {
       }), manager);
       expect(moved?.status).toBe(200);
       expect(((await moved!.json()) as TabMoved).tabs[0]?.tab_id).toBe(createdTab);
-      // the bridge token, which the adapter puts in, opens none of that PC's management
-      const management = await fetch(`${endpoint}/api/machines`, { headers: { authorization: `Bearer ${tunnel.endpoint.token}` } });
-      expect(management.status).toBe(401);
     } finally {
-      tunnel.close();
+      forward.close();
       await bridge.stop();
       await workspaceClose(owned.workspace.workspace_id);
       rmSync(state, { recursive: true, force: true });
@@ -4681,12 +4642,12 @@ describe("PC management API", () => {
     const direct = await fetch(`${base()}/api/integrations`);
     expect(await viaAlias.json()).toEqual(await direct.json());
   });
-  it("rejects CSRF, malformed targets and remote forwarding outside the allowlist", async () => {
+  it("rejects CSRF, malformed addresses and remote forwarding outside the allowlist", async () => {
     for (const headers of [{}, { "x-herdr-machine": "1", origin: "https://evil.invalid" }, { "x-herdr-machine": "1", "sec-fetch-site": "cross-site" }] as Record<string, string>[]) {
-      const response = await fetch(`${base()}/api/machines/setup`, { method: "POST", headers, body: JSON.stringify({ destination: "host" }) });
+      const response = await fetch(`${base()}/api/machines/address`, { method: "POST", headers, body: JSON.stringify({ address: "https://pc.invalid", code: "123456" }) });
       expect(response.status).toBe(403);
     }
-    const bad = await fetch(`${base()}/api/machines/setup`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify({ destination: "-oProxyCommand=bad" }) });
+    const bad = await fetch(`${base()}/api/machines/address`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify({ address: "-oProxyCommand=bad", code: "123456" }) });
     expect(bad.status).toBe(400);
     expect((await fetch(`${base()}/api/machines/missing/pane/read?pane_id=p1`)).status).toBe(503);
     expect((await fetch(`${base()}/api/machines/missing/auth`)).status).toBe(404);
@@ -4724,35 +4685,31 @@ describe("PC management API", () => {
       expect(retried).toEqual(["missing"]);
     } finally { error.mockRestore(); await peer.stop(true); }
   });
-  it("gates PC metadata, setup and SSE behind the existing token", () => withTestServer({ prefix: "herdr-machine-auth-", token: "machine-test-secret" }, async (gated) => {
-    for (const path of ["/api/machines", "/api/machines/events", "/api/machines/setup", "/api/bridge"]) expect((await fetch(`http://localhost:${gated.port}${path}`)).status).toBe(401);
+  it("gates PC metadata and SSE behind the existing token", () => withTestServer({ prefix: "herdr-machine-auth-", token: "machine-test-secret" }, async (gated) => {
+    for (const path of ["/api/machines", "/api/machines/events", "/api/machines/settings"]) expect((await fetch(`http://localhost:${gated.port}${path}`)).status).toBe(401);
     const health = await fetch(`http://localhost:${gated.port}/api/health?scope=bridge`).then((r) => r.json()) as { auth: HealthAuth };
     expect(health.auth).toEqual({ required: true, authenticated: false, reason: "token_required" });
   }));
 });
 
-describe("terminal lens of a bridge without the PTY sidecar", () => {
+describe("terminal lens of a server without the PTY sidecar", () => {
   const TOKEN = "sidecar-test-secret";
-  const told = (sidecar: boolean) => withTestServer({ prefix: "ovis-sidecar-", token: TOKEN, machines: false, sidecar }, async (bridge) => {
-    const get = async (path: string) => {
-      const response = await fetch(`http://localhost:${bridge.port}${path}`, { headers: { authorization: `Bearer ${TOKEN}` } });
-      expect(response.status).toBe(200);
-      return (await response.json()) as { herdr: unknown };
-    };
-    return { health: (await get("/api/health")).herdr, bridge: (await get("/api/bridge")).herdr };
+  const told = (sidecar: boolean) => withTestServer({ prefix: "ovis-sidecar-", token: TOKEN, machines: false, sidecar }, async (pc) => {
+    const response = await fetch(`http://localhost:${pc.port}/api/health`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { herdr: unknown }).herdr;
   });
 
-  it("reports a mirror from /api/health and /api/bridge though herdr itself can attach", async () => {
+  it("reports a mirror from /api/health though herdr itself can attach", async () => {
     const herdr = await ping();
     expect(herdr.terminal_attach).toBe(true);
-    const mirrored = { ...herdr, terminal_attach: false, terminal_mirror: true };
-    expect(await told(false)).toEqual({ health: mirrored, bridge: mirrored });
+    expect(await told(false)).toEqual({ ...herdr, terminal_attach: false, terminal_mirror: true });
   });
 
   it("passes herdr's own answer through where the sidecar runs", async () => {
     const herdr = await ping();
     expect(herdr).not.toHaveProperty("terminal_mirror");
-    expect(await told(true)).toEqual({ health: herdr, bridge: herdr });
+    expect(await told(true)).toEqual(herdr);
   });
 });
 
@@ -5111,13 +5068,12 @@ describe("GET /api/sessions/history", () => {
       ]);
       const unknown = await fetch(`http://localhost:${app.port}/api/sessions/history?workspace_id=${encodeURIComponent(created.workspace.workspace_id)}&agent=bash`);
       expect(unknown.status).toBe(400);
-      // another PC asks with the bridge token this server registered, not a browser's: the proxy's way in
+      // another PC asks as a device paired with this one, not with a browser's token: the proxy's way in
       const bridgeState = mkdtempSync(join(tmpdir(), "ovis-session-history-bridge-"));
-      const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: bridgeState, codexHome, tailscaleOwner: null });
+      const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, stateDir: bridgeState, codexHome, tailscaleOwner: null });
       try {
-        const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-        const tunnel = await tunnelTo(registered);
-        const manager = { endpoint: (id: string) => id === "history-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+        const forward = forwardTo(bridge);
+        const manager = { endpoint: (id: string) => id === "history-remote" ? forward.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
         const remote = await handleMachineRequest(new Request(`http://127.0.0.1/api/machines/history-remote/sessions/history?workspace_id=${encodeURIComponent(created.workspace.workspace_id)}&agent=codex`), manager);
         expect(remote.status).toBe(200);
         expect(((await remote.json()) as SessionHistoryResponse).sessions.map((row) => row.id)).toEqual([newer, older]);
@@ -5550,11 +5506,10 @@ setInterval(() => {}, 1 << 30);
     writeSession(alternate, REMOTE, "remote store prompt");
     const source = await sourcePane(alternate);
     const bridgeState = mkdtempSync(join(tmpdir(), "ovis-claude-resume-bridge-"));
-    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, registerBridge: true, stateDir: bridgeState, tailscaleOwner: null });
+    const bridge = createServer({ port: 0, hostname: "127.0.0.1", token: "test-browser-token", machines: false, stateDir: bridgeState, tailscaleOwner: null });
     try {
-      const registered = JSON.parse(readFileSync(descriptorPath(), "utf8")) as BridgeDescriptor;
-      const tunnel = await tunnelTo(registered);
-      const manager = { endpoint: (id: string) => id === "resume-remote" ? tunnel.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+      const forward = forwardTo(bridge);
+      const manager = { endpoint: (id: string) => id === "resume-remote" ? forward.endpoint : null, trackTerminal: () => () => {} } as unknown as MachineManager;
       const listing = await handleMachineRequest(new Request(`http://127.0.0.1/api/machines/resume-remote/sessions/history?workspace_id=${encodeURIComponent(workspaceId)}&agent=claude&pane_id=${encodeURIComponent(source.pane)}`), manager);
       expect(listing.status).toBe(200);
       const key = ((await listing.json()) as SessionHistoryResponse).sessions.find((row) => row.id === REMOTE)!.resume!.source!.store_key;
@@ -5712,10 +5667,10 @@ describe("access facts on /api/health", () => {
   const SECRET = "fictional-t0k3n-value";
   const guard = { "content-type": "application/json", "x-herdr-machine": "1" };
   const CORE_FACTS: HerdrCoreFacts = { version: "0.1.17", session: "default", running: false };
-  const serve = (options: { hostname?: string; token?: string; serveOnly?: boolean; owner?: string | null; seed?: (stateDir: string) => void; runtime?: RuntimeService; accepted?: () => boolean; bridgeToken?: string } = {}) => {
+  const serve = (options: { hostname?: string; token?: string; serveOnly?: boolean; owner?: string | null; seed?: (stateDir: string) => void; runtime?: RuntimeService; accepted?: () => boolean } = {}) => {
     const stateDir = mkdtempSync(join(tmpdir(), "herdr-security-summary-"));
     options.seed?.(stateDir);
-    const instance = createServer({ port: 0, hostname: options.hostname ?? "127.0.0.1", token: options.token ?? "", stateDir, ...(options.bridgeToken ? { bridgeToken: options.bridgeToken } : {}), tailscaleOwner: options.owner ?? null, tailscaleServeOnly: options.serveOnly ?? false, herdrCoreFacts: () => CORE_FACTS, ...(options.runtime ? { runtimeService: options.runtime } : {}), ...(options.accepted ? { launchAccepted: options.accepted } : {}) });
+    const instance = createServer({ port: 0, hostname: options.hostname ?? "127.0.0.1", token: options.token ?? "", stateDir, tailscaleOwner: options.owner ?? null, tailscaleServeOnly: options.serveOnly ?? false, herdrCoreFacts: () => CORE_FACTS, ...(options.runtime ? { runtimeService: options.runtime } : {}), ...(options.accepted ? { launchAccepted: options.accepted } : {}) });
     const read = async (headers: Record<string, string> = {}, scope = "") => {
       const response = await fetch(`http://127.0.0.1:${instance.port}/api/health${scope}`, { headers });
       const text = await response.text();
@@ -5820,7 +5775,7 @@ describe("access facts on /api/health", () => {
     let answer: SwitchAnswer = { ok: true };
     const runtime: RuntimeService = { facts: () => facts, request: (target) => { asked.push(target); return answer; } };
     let token = "";
-    const secured = serve({ token: SECRET, runtime, bridgeToken: "fictional-bridge-token", seed: (stateDir) => {
+    const secured = serve({ token: SECRET, runtime, seed: (stateDir) => {
       const store = new DeviceStore(stateDir);
       token = store.pair(store.startPairing().code, "Watch", "watch")!.token;
       store.match(token);
@@ -5835,8 +5790,6 @@ describe("access facts on /api/health", () => {
       expect((await secured.read(bearer, "?scope=bridge")).body.herdr_runtime).toEqual(facts);
       expect((await secured.read({ cookie: `ovis_device=${token}`, "x-forwarded-for": "192.168.0.20" }, "?scope=bridge")).body.herdr_runtime).toBeUndefined();
       expect((await secured.read({}, "?scope=bridge")).body.herdr_runtime).toBeUndefined();
-      // the connection server reaching this PC with its bridge token shows its move badge from them
-      for (const scope of ["", "?scope=bridge"]) expect((await secured.read({ authorization: "Bearer fictional-bridge-token" }, scope)).body.herdr_runtime).toEqual(facts);
       // nobody but a driving owner, and only through the app's own request header
       expect((await post({})).status).toBe(401);
       expect((await post({ cookie: `ovis_device=${token}`, "x-forwarded-for": "192.168.0.20", "x-herdr-update": "1" })).status).toBe(403);

@@ -157,12 +157,12 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   );
 }
 
-export function AboutPage({ updates, herdrVersion, herdrRuntime, herdrRuntimeFacts, bridgesFollow }: { updates: UpdatesModel; herdrVersion: string | null; herdrRuntime: "herdr" | "herdr-core" | null; herdrRuntimeFacts: HerdrRuntimeFacts | null; bridgesFollow: boolean }) {
+export function AboutPage({ updates, herdrVersion, herdrRuntime, herdrRuntimeFacts }: { updates: UpdatesModel; herdrVersion: string | null; herdrRuntime: "herdr" | "herdr-core" | null; herdrRuntimeFacts: HerdrRuntimeFacts | null }) {
   const t = useT();
   const searching = useContext(SettingsQuery).length > 0;
   const joined = <>
     <PreviewAppUpdate />
-    <UpdateControls updates={updates} bridgesFollow={bridgesFollow} />
+    <UpdateControls updates={updates} />
     {/* herdr's own version and update: on herdr-core there is no herdr TUI here, and Terminals names the core */}
     {herdrRuntime !== "herdr-core" && <HerdrUpdateControls enabled herdrVersion={herdrVersion} showVersion={(herdrRuntimeFacts?.serving ?? herdrRuntime) === null} />}
     <PluginsGroup />

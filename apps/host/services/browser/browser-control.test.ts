@@ -10,7 +10,7 @@ import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import type { ControlledPage, OpenPage } from "./headless-page.ts";
 import { fakeWire } from "./page-wire.test-helpers.ts";
-import { pane, roster } from "./ssh-pc.test-helpers.ts";
+import { pane, roster } from "./roster.test-helpers.ts";
 
 /** A page that records, in one list for every page, each input it was sent; `hold` keeps its next call of a kind pending. */
 function pages() {
@@ -76,7 +76,7 @@ async function setup(dir: string, open: OpenPage, localSnapshot?: () => Promise<
   let machines = [pc(TWO_TABS)];
   let clock = 1_000;
   let keys = 0;
-  const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, forward: async () => 0, release: async () => undefined, now: () => clock });
+  const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, now: () => clock });
   const controls = new BrowserControls({ panels, machines: () => machines, openPage: open, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot, cdp });
   const page = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
   await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/" });
@@ -196,7 +196,7 @@ describe("a stale address", () => {
     await refused(controls.act(panelId, key, { kind: "click", x: 1, y: 1 }), "browser_control_ended");
 
     const again = await controls.start(panelId, "w1:p2");
-    await panels.close(panelId);
+    panels.close(panelId);
     controls.observe();
     await refused(controls.act(panelId, again.key, { kind: "click", x: 1, y: 1 }), "browser_control_ended");
     await refused(controls.state(panelId), "browser_panel_closed");
@@ -308,11 +308,11 @@ describe("the control ends", () => {
 
     const second = await controls.start(panelId, "w1:p2");
     await panels.open({ machineId: "local", paneId: "w1:p3", url: "http://localhost:5173/" });
-    await panels.close(panelId, "w1:t2");
+    panels.close(panelId, "w1:t2");
     controls.observe();
     expect(fake.opened[1]!.closed).toBe(false);
     expect(await controls.act(panelId, second.key, { kind: "read" })).toMatchObject({ kind: "read" });
-    await panels.close(panelId);
+    panels.close(panelId);
     controls.observe();
     expect(fake.opened[1]!.closed).toBe(true);
     await refused(controls.act(panelId, second.key, { kind: "read" }), "browser_control_ended");
@@ -415,7 +415,7 @@ describe("review round 1", () => {
     const rosterRead = Promise.withResolvers<SessionSnapshot>();
     const { controls, panels, panelId } = await setup(dir, fake.open, () => rosterRead.promise);
     const starting = controls.start(panelId, "w1:p9").then(() => null, (error: unknown) => error);
-    await panels.close(panelId);
+    panels.close(panelId);
     rosterRead.resolve(roster([...TWO_TABS, pane("w1:p9", "w1:t1", "term-new")]));
     expect(await starting).toMatchObject({ code: "browser_panel_closed" });
     expect(fake.opened).toHaveLength(0);

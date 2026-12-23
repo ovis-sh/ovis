@@ -7,10 +7,8 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
   managed: () => import("../host/managed.ts").then((entry) => entry.runManaged()),
   supervisor: () => import("../host/supervisor.ts").then((entry) => entry.runSupervisor(process.env["OVIS_SOURCE_ROOT"] || ROOT)),
   "launch-plan": () => import("../host/launch-plan.ts").then((entry) => entry.runLaunchPlan()),
-  remote: () => import("../host/remote-entry.ts"),
   machine: () => import("../host/machine-entry.ts"),
   plugin: () => import("./plugin-entry.ts").then((entry) => entry.runPluginEntry()),
-  askpass: () => import("../host/ssh-askpass.ts"),
   "windows-launch": () => import("../host/windows-launch.ts"),
   "approval-hook": () => import("../host/approvals/relay.ts").then((entry) => entry.runApprovalRelay()),
   "codex-shell": () => import("../host/approvals/codex-shell.ts").then((entry) => entry.runCodexShell()),
@@ -28,8 +26,8 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
 };
 
 const USAGE = `usage: ovis-server <${Object.keys(ENTRIES).join("|")}> [arguments]`;
-// these answer -h and --help themselves, each with its own usage; askpass's argument is the prompt ssh asks, never a flag
-const OWN_HELP: ReadonlySet<string> = new Set<CliEntryName>(["askpass", "plugin", "remote", "sdk", "mcp"]);
+// these answer -h and --help themselves, each with its own usage
+const OWN_HELP: ReadonlySet<string> = new Set<CliEntryName>(["plugin", "sdk", "mcp"]);
 const isHelp = (argument: string | undefined) => argument === "-h" || argument === "--help";
 
 const name = process.argv[2];

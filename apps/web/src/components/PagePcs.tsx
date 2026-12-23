@@ -5,7 +5,7 @@ import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from
 import { useBrowserTrees } from "../lib/account/browserPcs.ts";
 import { currentOtherPcs, otherPcId, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { accountRowFacts, pcRow, sameMachine, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
-import { connectedPcSessions, machineOnline, pcSession, sshRouteUp } from "../lib/relay/pcSession.ts";
+import { connectedPcSessions, machineOnline, pcSession, addressRouteUp } from "../lib/relay/pcSession.ts";
 import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
@@ -46,7 +46,7 @@ interface PageFacts extends Pick<ShellPcsView, "status" | "accountOff" | "rechec
   readonly addBack: (serverId: string) => (() => void) | undefined;
   /** the PCs another PC of the account reaches live now (pcLinksReach): every row of one reads it (pcRow `reached`) */
   readonly reached: ReadonlySet<string>;
-  /** this page's carrier to its host is lost: the host's roster is what it last said, no live route (sshRouteUp) */
+  /** this page's carrier to its host is lost: the host's roster is what it last said, no live route (addressRouteUp) */
   readonly carrierLost: boolean;
 }
 export interface PageAccountRow {
@@ -157,7 +157,7 @@ export function PagePcs({ browserDrive = false, machines = NO_ROWS, shown, watch
   // Include a saved watch connection when it is still up after the browser's own open failed.
   const hostRoutes = new Set(machines.flatMap(machine => {
     const id = pcServerId(machine);
-    return id && (sshRouteUp(machine, carrierLost) || liveWatchRoute(machine, carrierLost)) ? [id] : [];
+    return id && (addressRouteUp(machine, carrierLost) || liveWatchRoute(machine, carrierLost)) ? [id] : [];
   }));
   const directory = accountCheck?.pcs.directory.filter(pc => !self.has(pc.server_id)).map(pc => {
     const session = live.get(pc.server_id);
@@ -296,7 +296,7 @@ function pagePcRow(page: PageFacts, id: string | undefined, given: PcRowFacts): 
 /**
  * The row of a PC of the roster, as every place that shows one says it (Settings' list, the tree, the header's switch):
  * its session, and this page's check and failed open of it (usePagePcRow). `facts`: what one place adds, such as
- * whether its Check again may ask. A registration of a PC of the account (SSH, address, a relay tree, one an older PC
+ * whether its Check again may ask. A registration of a PC of the account (address, a relay tree, one an older PC
  * forwards) is that PC: its word and dot are the account row's, its own session a detail of its route (sameMachine).
  */
 export function useMachineRow() {
@@ -313,8 +313,8 @@ export function useMachineRow() {
       ...(id !== undefined && (session.resting || listed !== undefined) ? { pc: accountRowFacts(page.accountOff, listed ?? { server_id: id }) } : {}),
       // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
       ...(otherPcServer(machine.id) === null ? { removed: false } : {}),
-      // its own session up over SSH or an address is another route than a relay open the page kept a failure of
-      ...(sshRouteUp(machine, page.carrierLost) || liveWatchRoute(machine, page.carrierLost) ? { otherRouteUp: true } : {}),
+      // its own session up by its address is another route than a relay open the page kept a failure of
+      ...(addressRouteUp(machine, page.carrierLost) || liveWatchRoute(machine, page.carrierLost) ? { otherRouteUp: true } : {}),
       ...facts,
     });
     // this PC itself is the one machine no account row speaks for here; a PC no account row lists that another PC reaches

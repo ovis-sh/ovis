@@ -26,7 +26,6 @@ export const UPDATES_KO: Record<string, string> = {
   "Checks for new releases every 5 minutes.": "5분마다 새 릴리스를 확인합니다.",
   "Automatic installation is enabled.": "자동 설치가 켜져 있습니다.",
   "Install when you are ready; the bridge briefly reconnects and herdr sessions keep running.": "준비되면 설치하세요. 브리지가 잠시 다시 연결되고 herdr 세션은 계속 돕니다.",
-  "Remote PCs' bridges are updated afterwards when the new version needs it.": "새 버전이 필요로 하면 원격 PC의 브리지도 이어서 업데이트됩니다.",
   "Check for updates": "업데이트 확인",
   "Update and restart": "업데이트하고 다시 시작",
   "Running herdr {version}": "herdr {version} 실행 중",

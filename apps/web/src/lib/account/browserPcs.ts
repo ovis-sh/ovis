@@ -238,7 +238,7 @@ export function browserOtherPcs(): OtherPcs {
   return new OtherPcs({ ...pagePcDeps(), open: browserPcOpen() });
 }
 
-/** Keep a working server route (SSH or address PC). Skip this PC itself when its server_id is known. */
+/** Keep a working server route (an address PC). Skip this PC itself when its server_id is known. */
 export function browserCandidates(
   directory: readonly ListedAccountPc[],
   machines: readonly Machine[],

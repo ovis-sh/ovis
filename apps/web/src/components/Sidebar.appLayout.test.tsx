@@ -542,7 +542,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
         { pane_id: "ops:shell", workspace_id: "ops", tab_id: "ops:t1", terminal_id: "t3", revision: 1, focused: true, agent_status: "idle", label: "Deploy scripts" },
       ],
     };
-    const machine = { id: "local", kind: "local", name: "Desk", enabled: true, state: "connected", snapshot, error: null, action_required: null, remote_ovis: null } as unknown as Machine;
+    const machine = { id: "local", kind: "local", name: "Desk", enabled: true, state: "connected", snapshot, error: null, remote_ovis: null } as unknown as Machine;
     const frames: FrameRequestCallback[] = [];
     Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; } });
     const mountSidebar = async (stored: Record<string, string>) => {
@@ -554,7 +554,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       await page.render(createElement(SettingsProvider, null, createElement(ReorderContext.Provider, { value: new ReorderCoordinator() },
         createElement(MachineSidebar, {
           machines: [machine], selectedMachineId: "local", selectedPaneId: "ops:shell", activity, actions,
-          appLayout: () => TUI, onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
+          appLayout: () => TUI, onSelect: () => {}, onNew: () => {}, onUsageLogin: () => {},
         }))));
       await act(async () => { for (const frame of frames.splice(0)) frame(0); });
     };
@@ -788,13 +788,13 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
     const sorted: string[] = [];
     const pcMenu = async (offer: LayoutOffer, given: { watching?: boolean; sort?: AppActions["sortWorkspacesByName"]; workspaces?: number } = {}): Promise<(string | null)[]> => {
       const shown = roster([workspace("a"), workspace("b")].slice(0, given.workspaces ?? 2));
-      const pc = (id: string, name: string) => ({ id, kind: id === "local" ? "local" : "ssh", name, enabled: true, state: "connected", snapshot: shown, error: null, action_required: null, remote_ovis: null }) as unknown as Machine;
+      const pc = (id: string, name: string) => ({ id, kind: id === "local" ? "local" : "address", name, enabled: true, state: "connected", snapshot: shown, error: null, remote_ovis: null }) as unknown as Machine;
       const sorting = new Proxy({ sortWorkspacesByName: given.sort === undefined ? (machineId: string) => { sorted.push(machineId); } : given.sort }, { get: (own, key) => key in own ? own[key as keyof typeof own] : () => {} }) as unknown as AppActions;
       await page.render(null);
       await page.render(createElement(SettingsProvider, null, createElement(ReorderContext.Provider, { value: new ReorderCoordinator() },
         createElement(MachineSidebar, {
           machines: [pc("local", "Desk"), pc("far", "Far")], selectedMachineId: "local", selectedPaneId: null, activity, actions: sorting, watching: given.watching,
-          appLayout: () => offer, onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
+          appLayout: () => offer, onSelect: () => {}, onNew: () => {}, onUsageLogin: () => {},
         }))));
       await act(async () => { page.one<HTMLButtonElement>('[aria-label="PC Far"] .machine-menu-reader').click(); });
       return menuButtons().map((item) => item.getAttribute("data-item"));

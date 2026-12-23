@@ -48,8 +48,6 @@ import * as telemetry from "../services/telemetry.ts";
 import * as usageModule from "../services/usage/usage.ts";
 import * as systemStats from "../services/system-stats.ts";
 import * as userFonts from "../services/user-fonts.ts";
-import * as bridge from "../services/machines/bridge.ts";
-import * as herdrDiscovery from "../herdr-host/herdr-discovery.ts";
 import * as machineApi from "./machine-api.ts";
 import * as joinNotices from "../services/access/join-notices.ts";
 import * as sessionHistory from "./session-history-routes.ts";
@@ -126,8 +124,6 @@ beforeAll(() => {
     [sessionHistory, "handleSessionHistoryRequest"], [sessionHistory, "handleSessionResumeRequest"], [staticRoutes, "serveStatic"],
     [machineFiles, "handleMachineFileRequest"],
   ] as const) answering(module, name);
-  answering(bridge, "bridgeIdentity", async () => ({ pinned: true }));
-  answering(herdrDiscovery, "discoverHerdrSessions", async () => []);
   answering(tailscale, "remoteAccess", async () => ({ pinned: true }));
   answering(herdrUi, "readHerdrUi", () => ({ pinned: true }));
   answering(ghosttyConfig, "readGhosttyConfig", () => ({ pinned: true }));
@@ -160,12 +156,11 @@ afterAll(async () => {
 });
 
 /**
- * owner: this PC's own loopback with the access token. anon: a LAN address with no credential. bridge: another Ovis
- * server with its bridge token. foreign: the owner, from a page of another origin. upgraded: the owner, whose socket
- * upgrade is taken. remote-files: the owner of a server whose panes' files are on another machine. machine: the machine
- * profile's owner socket.
+ * owner: this PC's own loopback with the access token. anon: a LAN address with no credential. foreign: the
+ * owner, from a page of another origin. upgraded: the owner, whose socket upgrade is taken. remote-files: the owner of a
+ * server whose panes' files are on another machine. machine: the machine profile's owner socket.
  */
-type Caller = "owner" | "anon" | "bridge" | "foreign" | "upgraded" | "remote-files" | "machine";
+type Caller = "owner" | "anon" | "foreign" | "upgraded" | "remote-files" | "machine";
 async function row(caller: Caller, method: string, path: string): Promise<string> {
   trace = [];
   asked = new URL(path, origin).pathname;
@@ -184,7 +179,7 @@ async function row(caller: Caller, method: string, path: string): Promise<string
   };
   // the owner's socket of the machine profile lets in only a request whose Host is exactly localhost
   const host = caller === "machine" ? "localhost" : new URL(origin).host;
-  const credential: Record<string, string> = caller === "anon" || caller === "machine" ? {} : { authorization: `Bearer ${caller === "bridge" ? services.bridgeToken : TOKEN}` };
+  const credential: Record<string, string> = caller === "anon" || caller === "machine" ? {} : { authorization: `Bearer ${TOKEN}` };
   // the machine profile's owner reads as a browser's same-origin GET does, with no Origin
   const pageOrigin: Record<string, string> = caller === "machine" ? {} : { origin: caller === "foreign" ? "https://elsewhere.example" : origin };
   const headers: Record<string, string> = { host, ...pageOrigin, "x-herdr-machine": "1", "content-type": "application/json", ...credential };
@@ -207,8 +202,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "POST", "/api/access/tailscale/open"],
   ["owner", "GET", "/api//session"],
   // this PC and the PCs it reaches
-  ["owner", "GET", "/api/bridge"],
-  ["owner", "GET", "/api/bridge?discover=herdr"],
   ["owner", "GET", "/api/pc-links"],
   ["owner", "POST", "/api/pc-links"],
   ["owner", "GET", "/api/machines"],
@@ -234,7 +227,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "POST", "/api/updates/install"],
   ["owner", "POST", "/api/herdr/update"],
   ["owner", "GET", "/api/account/status"],
-  ["owner", "POST", "/api/account/ssh-add"],
   ["owner", "GET", "/api/relay"],
   ["owner", "GET", "/api/relay/pairings"],
   // the PC's own services
@@ -313,14 +305,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["foreign", "POST", "/api/preferences"],
   ["foreign", "GET", "/api/preferences"],
   ["owner", "POST", "/api/runtime/move/install"],
-  ["bridge", "GET", "/api/bridge"],
-  ["bridge", "GET", "/api/session"],
-  ["bridge", "GET", "/api/health?scope=bridge"],
-  ["bridge", "GET", "/api/updates"],
-  ["bridge", "POST", "/api/updates/install"],
-  ["bridge", "POST", "/api/runtime/move/install"],
-  ["bridge", "GET", "/api/preferences"],
-  ["bridge", "GET", "/ws"],
   ["upgraded", "GET", "/ws"],
   ["remote-files", "GET", "/api/fs/file"],
   ["remote-files", "GET", "/api/workspace/diff/x"],
@@ -353,8 +337,6 @@ const EXPECTED: readonly string[] = [
   "owner GET /api/access/tailscale/serve => 405 /api/access/tailscale/serve timeout(60)",
   "owner POST /api/access/tailscale/open => 409 /api/access/tailscale/open timeout(60) openTailscaleApp",
   "owner GET /api//session => 404 unmatched",
-  "owner GET /api/bridge => 200 /api/bridge timeout(60) bridgeIdentity",
-  "owner GET /api/bridge?discover=herdr => 200 /api/bridge timeout(60) bridgeIdentity discoverHerdrSessions",
   "owner GET /api/pc-links => 200 /api/pc-links timeout(60)",
   "owner POST /api/pc-links => 400 /api/pc-links timeout(60)",
   "owner GET /api/machines => 299 unmatched timeout(60) timeout(80) handleMachineRequest",
@@ -379,7 +361,6 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/updates/install => 299 unmatched timeout(60) handleUpdateRequest",
   "owner POST /api/herdr/update => 299 /api/herdr/update timeout(60) handleHerdrUpdateRequest",
   "owner GET /api/account/status => 299 unmatched timeout(60) handleAccountRequest",
-  "owner POST /api/account/ssh-add => 299 unmatched timeout(60) handleAccountRequest",
   "owner GET /api/relay => 299 unmatched timeout(60) handleRelayRequest",
   "owner GET /api/relay/pairings => 299 unmatched timeout(60) handleRelayRequest",
   "owner POST /api/connection-diagnostics => 299 /api/connection-diagnostics timeout(60) clientConnectionLog.handle",
@@ -453,14 +434,6 @@ const EXPECTED: readonly string[] = [
   "foreign POST /api/preferences => 403 origin-refusal",
   "foreign GET /api/preferences => 299 /api/preferences timeout(60) handlePreferencesRequest",
   "owner POST /api/runtime/move/install => 403 /api/runtime/move/install timeout(60) timeout(180)",
-  "bridge GET /api/bridge => 200 /api/bridge timeout(60) bridgeIdentity",
-  "bridge GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
-  "bridge GET /api/health?scope=bridge => 200 /api/health",
-  "bridge GET /api/updates => 299 unmatched timeout(60) handleUpdateRequest",
-  "bridge POST /api/updates/install => 299 unmatched timeout(60) handleUpdateRequest",
-  "bridge POST /api/runtime/move/install => 403 /api/runtime/move/install timeout(60) timeout(180)",
-  "bridge GET /api/preferences => 401 auth-refusal",
-  "bridge GET /ws => 426 /ws upgrade",
   "upgraded GET /ws => upgrade /ws upgrade",
   "remote-files GET /api/fs/file => 299 /api/fs/file timeout(60) handleMachineFileRequest",
   "remote-files GET /api/workspace/diff/x => 299 /api/workspace/diff/x timeout(60) handleMachineFileRequest",

@@ -86,7 +86,6 @@ export interface Settings {
   opencodeParentEnds: boolean;
   /** Settings -> Experimental -> OMP on macOS herdr-core: the server reads an omp pane's chat from the session its omp holds open, through lsof (apps/host/agents/omp/omp.ts ompHeldOpen); off, the chat there falls back to the terminal */
   ompHeldFiles: boolean;
-  restoreReplacedServer: boolean;
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
   lockedAgents: string[];
@@ -283,7 +282,6 @@ export const DEFAULT_SETTINGS: Settings = {
   agentLocks: false,
   opencodeParentEnds: false,
   ompHeldFiles: false,
-  restoreReplacedServer: false,
   restoreLostScreen: false,
   lockedAgents: [],
   pinnedTabs: [],

@@ -619,7 +619,7 @@ describe("My PCs", () => {
     expect(row(generateKeyPair().publicKey, true)?.accountRoute).toBeUndefined();
   });
 
-  // docs/account.md, "Adding a PC over SSH": a listing or an admission alone never shows as added
+  // a listing or an admission alone never shows as added
   it("counts a listed PC as in the account only once it completed its add or came by as the account's PC", () => {
     const row = (fields: { last_seen_at: string | null; completed_at?: string | null; admitted_at?: string | null }) =>
       myPcs([{ server_id: PC_B, label: "nuc", added_at: recent, admitted_at: null, public_key: null, relay: null, ...fields }], [], { now })[0]?.joined === true;

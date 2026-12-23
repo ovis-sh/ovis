@@ -1278,7 +1278,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     return { ...message };
   }
   function canMonitorAccess({ data }: Client): boolean {
-    if (data.bridge || data.managedReceipts) return false;
+    if (data.managedReceipts) return false;
     return devices !== undefined || (!data.deviceId && !data.open);
   }
   function watchGrant(client: Client, revoke: () => void): () => void {

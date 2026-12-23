@@ -144,7 +144,6 @@ describe("scripts/ci-drop-microsoft-apt.sh", () => {
   it("is wired before every hosted apt invocation in CI scripts and workflows", () => {
     const files = [
       "scripts/ci-chromium.sh",
-      "scripts/ci-ssh-checks.sh",
       ".github/workflows/ci.yml",
       ".github/workflows/image-text.yml",
     ];

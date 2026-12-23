@@ -41,8 +41,6 @@ function makeSessionRoute(
     target: { kind: "host" },
     permissions,
     access,
-    bridgeAuthorized: false,
-    bridgeUpdatePath: false,
     loopback: true,
     forwarded: false,
     funnel: false,

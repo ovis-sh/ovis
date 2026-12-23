@@ -28,8 +28,6 @@ export type AuditWho =
   | { readonly via: "relay" | "device"; readonly device: string; readonly label: string }
   | { readonly via: "tailscale"; readonly login: string; readonly node?: string }
   | { readonly via: "token" | "open"; readonly address?: string }
-  /** the connection server of another PC that manages this one (its bridge token or channel) */
-  | { readonly via: "bridge" }
   /** a program on this PC that named itself */
   | { readonly via: "local" };
 
@@ -56,8 +54,6 @@ const named = (value: string | null): string | undefined => value !== null && NA
 export function auditActor(facts: {
   readonly access: Access;
   readonly ownWindow: boolean;
-  /** the request carries another PC's bridge token, or came through its protected channel */
-  readonly bridge: boolean;
   readonly address: string | null;
   readonly node: string | null;
   readonly headers: Headers;
@@ -65,7 +61,6 @@ export function auditActor(facts: {
   const client = named(facts.headers.get("x-ovis-client"));
   const tool = named(facts.headers.get("x-ovis-tool"));
   const labels = { ...(client === undefined ? {} : { client }), ...(tool === undefined ? {} : { tool }) };
-  if (facts.bridge) return { who: { via: "bridge" }, ...labels };
   const { access } = facts;
   if (access.level !== "full") return null;
   if (facts.ownWindow) return client === undefined ? null : { who: { via: "local" }, ...labels };

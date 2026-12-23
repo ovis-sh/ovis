@@ -4,7 +4,7 @@
  * so a key lives in only one of them; its header lists the settings files and the register.
  */
 export const SETTINGS_ACCESS_JA: Record<string, string> = {
-"phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH add PC remote PCs": "スマートフォン ブラウザー PC ペアリング コード QR リレー Tailscale Wi-Fi SSH PC を追加 リモート PC",
+"phone browser PC pair pairing code QR relay Tailscale Wi-Fi address add PC remote PCs": "スマートフォン ブラウザー PC ペアリング コード QR リレー Tailscale Wi-Fi アドレス PC を追加 リモート PC",
   "Devices and access": "デバイスとアクセス",
   "Named agent groups": "名前付きエージェントグループ",
   "Agents under workspaces": "ワークスペースの下にエージェント",
@@ -21,7 +21,7 @@ export const SETTINGS_ACCESS_JA: Record<string, string> = {
   "Today|relay data": "今日",
   "Last 7 days|relay data": "過去 7 日間",
   "Tablet": "タブレット",
-  "machines computers ssh bridge plugins phone pair relay QR code Remote PCs": "マシン コンピューター ssh ブリッジ プラグイン スマートフォン ペアリング リレー QR コード リモート PC",
+  "machines computers plugins phone pair relay QR code Remote PCs": "マシン コンピューター プラグイン スマートフォン ペアリング リレー QR コード リモート PC",
   "Connected to this PC": "このPCに接続されたデバイス",
   "Remote action log": "リモート操作の記録",
   "What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.": "ほかのデバイス、PC、MCP・SDK クライアントがこの PC で行った操作を、この PC 上のあなただけが読めるファイルに書き込み、どこにも送りません。入力した文字、メッセージ、ファイルの内容は含めず、この PC の画面で自分で行った操作も含めません。",

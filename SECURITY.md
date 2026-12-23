@@ -25,8 +25,7 @@ the details private until that release is out.
 ## Supported versions
 
 Only the latest `vX.Y.Z` release gets fixes. Installs update to it from **Settings → About** (or
-by themselves with `OVIS_AUTO_UPDATE=1`). A fix in the remote-PC runtime ships as a new
-`remote-vN` bundle together with the release that uses it. A fix in the relay service reaches
+by themselves with `OVIS_AUTO_UPDATE=1`). A fix in the relay service reaches
 `relay.ovis.sh` with its next deploy from CI, and one in the hosted app reaches `app.ovis.sh` with
 the next release.
 
@@ -41,8 +40,8 @@ In scope, for example:
   device that can still type, send keys or resize;
 - reading files, transcripts or screens outside what the app shows a signed-in client;
 - script injection in the web client (chat Markdown, file viewer, prompt cards, push payloads);
-- the remote-PC path: SSH, the bridge bundle's checksums and the relay (`apps/host/services/machines/ssh.ts`,
-  `apps/host/services/machines/remote-bundle.ts`, `apps/host/routes/machine-api.ts`, `apps/host/services/machines/machine-relay.ts`);
+- the remote-PC path: a PC added by its address, its saved token and its terminals
+  (`apps/host/services/machines/address-pc.ts`, `apps/host/routes/machine-api.ts`, `apps/host/services/machines/machine-relay.ts`);
 - updates installing anything other than a published release (`apps/host/services/updates/updater.ts`,
   `apps/host/supervisor.ts`, `install.sh`);
 - sign-ins the subscription usage strip reads (`apps/host/services/usage/usage*.ts`) leaving the server's PC other than

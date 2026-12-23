@@ -26,7 +26,6 @@ export const UPDATES_JA: Record<string, string> = {
   "Checks for new releases every 5 minutes.": "5 分ごとに新しいリリースを確認します。",
   "Automatic installation is enabled.": "自動インストールが有効です。",
   "Install when you are ready; the bridge briefly reconnects and herdr sessions keep running.": "準備ができたらインストールしてください。ブリッジは一時的に再接続しますが、herdr のセッションは実行されたままです。",
-  "Remote PCs' bridges are updated afterwards when the new version needs it.": "新しいバージョンで必要な場合は、続けてリモート PC のブリッジも更新されます。",
   "Check for updates": "更新を確認",
   "Update and restart": "更新して再起動",
   "Running herdr {version}": "herdr {version} を実行中",

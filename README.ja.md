@@ -53,7 +53,7 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 
 - **コンピューターを追加。** そのコンピューターで **設定 → PCとデバイス → 接続を追加 → Ovis リレー** を開き、サインインして **このPCをアカウントに追加** を選びます（リレーも一緒にオンになります）。
 - **スマートフォンやほかのデバイスを追加。** そのデバイスで同じアカウントにサインインし、コンピューターを開きます。承認は不要で、サインインがそのまま鍵になります。なくしたデバイスは **設定 → PCとデバイス → アカウント管理 → デバイス → 切断** で、すべてのコンピューターから外せます。
-- **アカウントなしで。** Tailscale、同じ Wi-Fi、SSH でも使えます。スマートフォンでは **PC を接続** の **Tailscale** または **SSH** タブ、デスクトップでは **接続を追加 → Tailscale** または **SSH** を選びます。Android アプリは SSH でコンピューターに直接つなぎ、そこに Ovis をインストールすることもできます。[リモート PC →](docs/remote-pcs.md)
+- **アカウントなしで。** Tailscale、同じ Wi-Fi、SSH でも使えます。スマートフォンでは **PC を接続** の **Tailscale** または **SSH** タブ、デスクトップでは **接続を追加 → アドレス** を選びます。Android アプリは SSH でコンピューターに直接つなぎ、そこに Ovis をインストールすることもできます。[リモート PC →](docs/guide.md#remote-pcs)
 
 ## 機能
 
@@ -62,7 +62,7 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 - **プッシュ通知。** アプリを閉じていても届きます。
 - **本物のターミナルをワンクリックで。** スマートフォンにはキーバー付き。
 - **どこからでも新しいエージェントを開始。** 選んだフォルダーで、デスクトップからでもスマートフォンからでも。
-- **すべてのワークスペースをひとつのリストに。** リレーや SSH でつないだ自分の別の PC も。
+- **すべてのワークスペースをひとつのリストに。** リレーやアドレスでつないだ自分の別の PC も。
 
 [すべての機能 →](docs/guide.md#features)
 
@@ -81,7 +81,7 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 
 ## ドキュメント
 
-- **[ユーザーガイド](docs/guide.md)：** [クイックスタート](docs/guide.md#quick-start) · [対応エージェント](docs/guide.md#supported-agents) · [スマートフォン](docs/guide.md#on-your-phone) · [リモート PC](docs/remote-pcs.md) · [設定](docs/guide.md#configuration) · [よくある質問](docs/guide.md#faq)
+- **[ユーザーガイド](docs/guide.md)：** [クイックスタート](docs/guide.md#quick-start) · [対応エージェント](docs/guide.md#supported-agents) · [スマートフォン](docs/guide.md#on-your-phone) · [リモート PC](docs/guide.md#remote-pcs) · [設定](docs/guide.md#configuration) · [よくある質問](docs/guide.md#faq)
 - **[INSTALL.md](INSTALL.md)：** 1 行のインストールを手順を追って説明しています。
 - **[コーディングエージェントで PC をセットアップ](docs/agent-setup.md)：** 貼り付ける 1 文と、エージェントが Ovis をインストールして PC をアカウントに追加するときに従う[スキル](skills/ovis-setup/SKILL.md)。
 - **[Ovis ワークスペーススキル](skills/ovis-workspace/SKILL.md)：** Ovis のターミナル内のエージェントが `ovis sdk call` で自分のペインを見つけ、開いているものを一覧し、タブを開いてペインを分割します。あなたが開いたタブには触れません。

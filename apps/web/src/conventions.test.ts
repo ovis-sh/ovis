@@ -329,7 +329,7 @@ describe("surfaces over the app", () => {
     .flatMap((file) => declarations(read(file)).filter(({ code }) => SURFACE.test(code)).map(({ name, code }) => ({ id: `${file}#${name}`, takesPart: takesPartInBack(code) })));
 
   it("take part in Back", () => {
-    const kinds = [`${web}/App.tsx#App`, `${web}/components/ConfirmDialog.tsx#ConfirmDialog`, `${web}/components/MachineDialog.tsx#MachineDialog`, `${web}/components/RowMenu.tsx#RowMenu`, `${web}/components/AgentPicker.tsx#AgentPicker`];
+    const kinds = [`${web}/App.tsx#App`, `${web}/components/ConfirmDialog.tsx#ConfirmDialog`, `${web}/components/RowMenu.tsx#RowMenu`, `${web}/components/AgentPicker.tsx#AgentPicker`];
     expect(kinds.filter((id) => !surfaces.some((surface) => surface.id === id))).toEqual([]);
     const offenders = surfaces.filter(({ id, takesPart }) => !takesPart && !(id in OWN_ENTRY) && !(id in LEFT_ALONE)).map(({ id }) => id);
     fail(offenders, `A component that draws a surface over the app (aria-modal, <dialog>, or role dialog, alertdialog, menu or listbox) calls usePhoneSheetBack(onClose, open) from ${web}/lib/sheetHistory.ts: on a phone, Back then closes it, where it would leave the app with it still open (an onClose that returns false keeps a busy one). A surface whose history entry a hook of its own pushes goes in OWN_ENTRY with that module, and one Back must leave alone in LEFT_ALONE with the reason.`);
@@ -374,7 +374,6 @@ describe("modals", () => {
     [`${web}/components/RowMenu.tsx`]: "a menu on a wide window, a sheet on a phone",
     [`${web}/components/ModelPicker.tsx`]: "a popover on a wide window, a sheet on a phone",
     [`${web}/components/TerminalSelectOverlay.tsx`]: "covers one pane, not the page",
-    [`${web}/components/MachineDialog.tsx`]: "UiDialog drawn as a <dialog> element",
   };
   const handMade = under([web], "**/*.{ts,tsx}").filter((name) => name !== DIALOG && name !== TRAP && !/\.test\./.test(name) && HAND_MADE_MODAL.test(stripComments(read(name))));
 

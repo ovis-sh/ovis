@@ -1,14 +1,12 @@
-import { afterEach, expect, it, spyOn } from "bun:test";
+import { afterEach, expect, it } from "bun:test";
 import { tempFolders } from "../../../../packages/protocol/fs-test-helpers.ts";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as ts from "typescript/ast";
 import { parseSourceFile } from "../../../../scripts/ts-api.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { paneWindowName } from "../../../../packages/protocol/notify-policy.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
-import { HerdrProfileState } from "./herdr-profile-state.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { MachineManager } from "./machines.ts";
 import { type FieldKind, ROW_FIELDS, remoteFrame, remoteSnapshot } from "./remote-frames.ts";
@@ -95,42 +93,13 @@ it("preserves a remote Codex selection and refuses malformed selections on eithe
 const newDir = tempFolders("ovis-remote-frames-");
 afterEach(newDir.removeAll);
 
-it("sets a damaged profile aside byte for byte and requires fresh approvals (#2045)", () => {
-  const dir = newDir();
-  const path = join(dir, "herdr-profile-state.json");
-  const damage = Buffer.from([0, 255, 254, 0, 128]);
-  writeFileSync(path, damage);
-  const logged = spyOn(console, "error").mockImplementation(() => {});
-  try {
-    const state = new HerdrProfileState(dir);
-    expect(existsSync(path)).toBe(false);
-    expect(readFileSync(state.setAside!)).toEqual(damage);
-    expect(state.approved("profile", { destination: "Fixture" })).toBe(false);
-    expect(state.connectionApproved("profile", { destination: "Fixture" })).toBe(false);
-  } finally { logged.mockRestore(); }
-});
-
-it("restores a herdr profile's approvals without a cached snapshot it cannot read, and keeps one it can", () => {
-  const dir = newDir();
-  // the binding herdr-profile-state.ts keeps for a profile of destination "pc" on the default session
-  const bound = createHash("sha256").update(JSON.stringify(["pc", null, "default"])).digest("hex");
-  writeFileSync(join(dir, "herdr-profile-state.json"), JSON.stringify([
-    { profile_id: "kept", binding: bound, approved: true, connectionApproved: true, snapshot: snapshot([pane]) },
-    { profile_id: "unreadable", binding: bound, approved: true, connectionApproved: true, snapshot: snapshot([null]) },
-  ]));
-  const state = new HerdrProfileState(dir);
-  expect(state.snapshot("kept")?.panes.map((row) => row.pane_id)).toEqual(["p1"]);
-  expect(state.snapshot("unreadable")).toBeNull();
-  expect([state.approved("unreadable", { destination: "pc" }), state.connectionApproved("unreadable", { destination: "pc" })]).toEqual([true, true]);
-});
-
 it("restores a saved PC without a saved snapshot it cannot read, and keeps one it can", async () => {
   const dir = newDir();
   const good = snapshot([pane]) as unknown as SessionSnapshot;
   const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
-  writeFileSync(join(dir, "machines.json"), JSON.stringify([
-    { id: id(1), name: "kept", enabled: false, target: { destination: "kept-pc" }, snapshot: good },
-    { id: id(2), name: "unreadable", enabled: false, target: { destination: "other-pc" }, snapshot: snapshot([{ ...pane, label: 7 }]) },
+  writeFileSync(join(dir, "address-pcs.json"), JSON.stringify([
+    { id: id(1), name: "kept", kind: "address", address: "https://kept-pc.example", enabled: false, snapshot: good },
+    { id: id(2), name: "unreadable", kind: "address", address: "https://other-pc.example", enabled: false, snapshot: snapshot([{ ...pane, label: 7 }]) },
   ]));
   const push = { seed() {}, async onStatus() {}, async onEnded() {}, async onTerminalsLost() {} } as unknown as PushService;
   const manager = new MachineManager(dir, push, new CompletionTracker(null), async () => good);

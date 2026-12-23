@@ -31,12 +31,9 @@ isolateGit();
 // herdr socket, in this process and the children tests spawn, whatever XDG_CONFIG_HOME a test sets later
 process.env["OVIS_TEST_USER_XDG_CONFIG_HOME"] ??= process.env["XDG_CONFIG_HOME"] ?? "";
 
-// under bun test, no test runs the account's ssh -G or reads its SSH config: addresses resolve as written, and a test that
-// needs another answer replaces the resolver itself (apps/host/services/machines/ssh-address.ts)
+// under bun test, no test runs the real `tailscale whois`: a source with no WhoIs reader of its own names no node
+// (apps/host/services/access/tailscale.ts)
 if (process.env["NODE_ENV"] === "test") {
-  const { literalAddress, sshAddresses } = await import("../apps/host/services/machines/ssh-address.ts");
-  sshAddresses.resolve = async (target) => literalAddress(target);
-  // nor the real `tailscale whois`: a source with no WhoIs reader of its own names no node (apps/host/services/access/tailscale.ts)
   const { tailscaleWhois } = await import("../apps/host/services/access/tailscale.ts");
   tailscaleWhois.read = async () => null;
 }

@@ -11,7 +11,6 @@ import { displayFinding, keepFinding } from "./keptPcFacts.ts";
 import { pcRow } from "./pcRow.ts";
 import { pcSession } from "./pcSession.ts";
 import { within } from "../../../../../packages/mux/relay-carrier.test-helpers.ts";
-import { MACHINE_ACTIONS_QUERY } from "../../../../../packages/protocol/machines.ts";
 
 class FakeSocket extends EventTarget implements WebSocketLike {
   readonly CONNECTING = 0;
@@ -53,7 +52,7 @@ async function withTree(run: (tree: { socket: FakeSocket; pcs: ReturnType<typeof
   class Transport extends RelayTransport {
     override get route() { return route; }
     override fetch(input: RequestInfo | URL) {
-      if (String(input) === `/api/machines?${MACHINE_ACTIONS_QUERY}`) { requested.resolve(); return full.promise; }
+      if (String(input) === "/api/machines") { requested.resolve(); return full.promise; }
       return Promise.resolve(Response.json({}));
     }
   }

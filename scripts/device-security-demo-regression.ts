@@ -239,9 +239,9 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       const press = async (target: Locator): Promise<void> => { if (phone) await target.tap(); else await target.click(); };
       const startCode = async (page: Page): Promise<void> => {
         await press(page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: label("Add a connection"), exact: true }));
-        // Pair with a code is under the relay tab, or under SSH where the PC has no relay tab
+        // Pair with a code is under the relay tab, or under Address where the PC has no relay tab
         const relayTab = page.locator('.connect-phone-dialog .connect-tabs [data-tab="relay"]');
-        await press((await relayTab.count()) > 0 ? relayTab : page.locator('.connect-phone-dialog .connect-tabs [data-tab="ssh"]'));
+        await press((await relayTab.count()) > 0 ? relayTab : page.locator('.connect-phone-dialog .connect-tabs [data-tab="address"]'));
         const pairByCode = page.locator('.connect-phone-dialog .connect-tab:not([hidden]) [data-testid="pair-with-code"]');
         const getCode = pairByCode.getByRole("button", { name: label("Get a pairing code"), exact: true });
         await pairByCode.locator(".compact-pair-code").or(getCode).first().waitFor();

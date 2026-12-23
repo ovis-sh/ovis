@@ -50,7 +50,7 @@ it.each([
     if (state === "failed") keepOpenFailure(id, "pc-unresponsive");
     if (state === "removed") page.window.localStorage.setItem(REMOVED_PCS_KEY, JSON.stringify([{ server_id: id, account, why: "here", at: 1 }]));
     await page.render(<SettingsProvider><PagePcs browserDrive machines={machines} accountSource={source} shown>
-      <MyPcRows machines={machines} accountPcs={[pc]} accountReachable onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
+      <MyPcRows machines={machines} accountPcs={[pc]} onAccountChanged={noop} relayKey="" watching={false} />
     </PagePcs></SettingsProvider>);
 
     const rows = [...page.container.querySelectorAll(".my-pcs li.devices-row")];

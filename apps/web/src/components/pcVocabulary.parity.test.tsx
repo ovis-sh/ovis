@@ -140,19 +140,22 @@ async function hostedPage(options: HostedPage = {}) {
 const machine: Machine = { id, server_id: id, kind: "relay", name: "Desk", state: "connected", enabled: true, error: null, snapshot: null };
 // the same machine without its server id: what a relay tree starts from
 const { server_id: _desk, ...keyless } = machine;
+/** the same machine, added by its address */
+const byAddress: Machine = { ...machine, kind: "address", address: "https://desk.example:7317" };
+const notAnswering = "The PC did not answer at its address";
 /** the PC whose page it is */
 const here: Machine = { ...machine, id: "here", kind: "local", name: "Local", server_id: own };
 /** the tree of a PC this page opens itself, folded: no session */
 const folded: Machine = { ...machine, id: `shell-pc-${id}`, relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
 const actions = new Proxy({}, { get: () => noop }) as AppActions;
 const tree = (machines: Machine[], watching = false) => <MachineSidebar watching={watching} machines={machines} actions={actions} selectedMachineId={id} selectedPaneId={null}
-  activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop} />;
+  activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onUsageLogin={noop} />;
 const accountOf = (pcs: MyPc[]): AccountPcsSource => ({ account: async () => "acct", list: async () => ({ account: "acct", pcs }) });
 /** `trees` on the two surfaces of one page, the sidebar and Settings' list; with a `directory`, the account lists its PCs too. */
 const surfaces = (trees: Machine[], { roster = [here, ...trees], directory, carrierLost = false }: { roster?: Machine[]; directory?: MyPc[]; carrierLost?: boolean } = {}) =>
   <PagePcs shown carrierLost={carrierLost} {...(directory ? { machines: roster, accountSource: accountOf(directory) } : {})}>
     {tree(trees)}
-    <ul className="my-pcs">{trees.map((pc) => <MyPcRow key={pc.id} machine={pc} outside={false} items={[]} />)}</ul>
+    <ul className="my-pcs">{trees.map((pc) => <MyPcRow key={pc.id} machine={pc} items={[]} />)}</ul>
   </PagePcs>;
 const view = (node: ReactNode) => page.render(<SettingsProvider>{node}</SettingsProvider>);
 function markup(node: ReactNode) {
@@ -328,9 +331,9 @@ it("keeps the quiet relay failure reason beside the word in the tooltip and acce
   expect([page.one(".machine-group .machine-dot").title, page.one(".machine-group .machine-state").textContent]).toEqual([wordAndReason, wordAndReason]);
 });
 
-it("does not claim a resting session or a manually disconnected SSH PC is off", async () => {
+it("does not claim a resting session or a manually disconnected PC is off", async () => {
   const resting: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected" };
-  const manual: Machine = { ...machine, kind: "ssh", state: "disconnected", enabled: false };
+  const manual: Machine = { ...byAddress, state: "disconnected", enabled: false };
   Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: (run: FrameRequestCallback) => { run(0); return 1; } });
   await view(tree([resting, manual]));
   // a folded tree the page has no fact of yet reads what a link row with no check reads; a session ended by hand reads Disconnected
@@ -352,15 +355,6 @@ it.each<{ name: string; page: HostedPage; link: PcStatus | undefined; word: stri
   expect(page.container.querySelector(".machine-group .machine-off, .machine-offline-toggle, .machine-recheck")).toBeNull();
 });
 
-it("puts the update word in the tree dot without repeating the notice below it", async () => {
-  const pc: Machine = { ...machine, state: "reconnecting", action_required: "update_bridge" };
-  Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: (run: FrameRequestCallback) => { run(0); return 1; } });
-  await view(tree([pc]));
-  expect(page.one(".machine-group .machine-dot").title).toBe("Update needed");
-  expect(page.one(".machine-group .machine-state").classList.contains("visually-hidden")).toBe(true);
-  expect(page.one(".machine-group .machine-state-word").textContent).toBe("");
-});
-
 it("keeps the directory heartbeat dot in both account lists", () => {
   const pc = { server_id: id, label: "Desk", added_at: seen, last_seen_at: seen, public_key: null, relay: null, admitted_at: null, new_until: null };
   for (const node of [<Manage.DirectoryPcRow pc={pc} now={Date.parse(seen)} prompt={null} />, <AccountPcList pcs={[{ ...desk, paired: true }]} />]) {
@@ -372,9 +366,9 @@ it("keeps the directory heartbeat dot in both account lists", () => {
 
 it("gives Settings and the header switch the same non-reach word for manual disconnect", async () => {
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
-  const remote: Machine = { ...machine, kind: "ssh", state: "disconnected", enabled: false };
+  const remote: Machine = { ...byAddress, state: "disconnected", enabled: false };
   const machines = [{ ...machine, id: "here", name: "Local" }, remote];
-  await view(<><MyPcRow machine={remote} outside={false} items={[]} /><HeaderPcSwitch machines={machines} name="Local" className="test" selectedMachineId="here" onPick={noop} /></>);
+  await view(<><MyPcRow machine={remote} items={[]} /><HeaderPcSwitch machines={machines} name="Local" className="test" selectedMachineId="here" onPick={noop} /></>);
   const anchor = page.one<HTMLButtonElement>(".pc-switch");
   anchor.getBoundingClientRect = () => new page.window.DOMRect(10, 10, 120, 40);
   await act(async () => anchor.click());
@@ -405,7 +399,7 @@ async function listAndTree(pc: Machine, options: { status?: PcFinding; failure?:
 }
 
 const pairingRecovery = "That PC removed this PC's access. Add it again with a new pairing link.";
-const wordCases: { name: string; patch: Partial<Machine>; status?: PcFinding; failure?: RelayFailure; word: string; tree?: string; detail?: string }[] = [
+const wordCases: { name: string; patch: Partial<Machine>; status?: PcFinding; failure?: RelayFailure; word: string; detail?: string }[] = [
   { name: "on", patch: { runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } }, status: answered, word: "On" },
   { name: "off with its reason, over a session still trying", patch: { state: "reconnecting", snapshot: { workspaces: [{ workspace_id: "w1", label: "main", number: 1, focused: false, pane_count: 1, tab_count: 1, active_tab_id: "t1" }], tabs: [], layouts: [], agents: [], protocol: 1, version: "test", panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", terminal_id: "term-1", focused: false, revision: 1, agent: "claude", display_agent: "Claude", agent_status: "working" }] } as unknown as Machine["snapshot"] }, status: off, word: "Off" },
   // another PC this page opens itself, folded: no session, and the page's check found it on
@@ -415,17 +409,13 @@ const wordCases: { name: string; patch: Partial<Machine>; status?: PcFinding; fa
   { name: "not checked yet, its session ended by hand", patch: { state: "disconnected" }, word: "Disconnected" },
   { name: "its session failing", patch: { state: "error", error: "The relay could not be reached" }, word: "Could not reach this machine", detail: "The relay could not be reached" },
   { name: "the PC refused its saved pairing", patch: { state: "error", pairing_refused: true, error: pairingRecovery }, word: "Pairing refused", detail: pairingRecovery },
-  // the tree says it in its update notice, not as the state word
-  { name: "an update needed", patch: { action_required: "update_bridge" }, status: answered, word: "Update needed", tree: "" },
-  // an SSH login Tailscale holds for the person's approval: no failure, no Reconnecting…; the tree says it in its notice
-  { name: "an SSH login waiting on its Tailscale approval", patch: { kind: "ssh", state: "reconnecting", action_required: "tailscale_check", failing_ms: 60_000, error: "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/check1" }, word: "Waiting for your approval", tree: "" },
 ];
-it.each(wordCases)("the list and the tree word a PC alike: $name", async ({ patch, status, failure, word, tree = word, detail }) => {
+it.each(wordCases)("the list and the tree word a PC alike: $name", async ({ patch, status, failure, word, detail }) => {
   const pc: Machine = { ...machine, relay: { server_id: id, relay: "wss://relay.example" }, ...patch };
   const drawn = await listAndTree(pc, { ...(status !== undefined ? { status } : {}), ...(failure !== undefined ? { failure } : {}) });
   const [listWord, listDot] = drawn.list;
-  expect([listWord, drawn.tree]).toEqual([word, tree]);
-  if (detail !== undefined) expect(drawn.treeFull).toBe(`${tree} · ${detail}`);
+  expect([listWord, drawn.tree]).toEqual([word, word]);
+  if (detail !== undefined) expect(drawn.treeFull).toBe(`${word} · ${detail}`);
   // the list recedes exactly the rows whose dot is not green
   expect(drawn.away).toBe(listDot !== "ready");
   // a session's runtime is said only while it is up and its row says nothing against it
@@ -436,61 +426,51 @@ it.each(wordCases)("the list and the tree word a PC alike: $name", async ({ patc
 const matchedRoster = (pc: Machine, directory: MyPc, others: readonly Machine[] = []) =>
   view(surfaces([pc], { roster: [here, pc, ...others], directory: [directory] }));
 
-it.each(["ssh", "phone tree"])("keeps the live matched roster session out of the offline fold: %s", async kind => {
-  const pc: Machine = { ...machine, ...(kind === "ssh" ? { kind: "ssh" as const } : { id: `shell-pc-${id}` }), runtime: "herdr-core" };
+it.each(["address", "phone tree"])("keeps the live matched roster session out of the offline fold: %s", async kind => {
+  const pc: Machine = { ...(kind === "address" ? byAddress : { ...machine, id: `shell-pc-${id}` }), runtime: "herdr-core" };
   await matchedRoster(pc, { ...desk, offline: true });
   expect(page.one(".machine-group").hidden).toBe(false);
   expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["On", "herdr-core"]);
 });
 
-it("keeps a connected bridge update visible in the roster row", async () => {
-  const ssh: Machine = { ...machine, kind: "ssh", id: "ssh-desk", action_required: "update_bridge" };
-  for (const other of [[], [machine]]) {
-    await matchedRoster(ssh, desk, other);
-    expect(page.one("[data-machine] .settings-description").textContent).toBe("Update needed");
-  }
-});
-
-it("keeps the matched roster retry and does not apply a viewer removal to the host's SSH registration", async () => {
+it("does not apply a viewer removal to the host's own registration by address", async () => {
   window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: id, account: null, why: "revoked", at: 1 }]));
-  await matchedRoster({ ...machine, kind: "ssh", state: "reconnecting", error: "ssh: connect to host desk port 22: Connection refused" }, desk);
+  await matchedRoster({ ...byAddress, state: "error", error: notAnswering }, desk);
   expect(page.one("[data-machine] .settings-description").textContent).toBe("Could not reach this machine");
-  expect(page.one(".machine-group .machine-recheck").textContent).toBe("Check again");
 });
 
-it("draws no offline dot for an unchecked matched PC when its SSH session is disconnected", async () => {
-  await matchedRoster({ ...machine, kind: "ssh", enabled: false, state: "disconnected" }, desk);
+it("draws no offline dot for an unchecked matched PC when its session by address is disconnected", async () => {
+  await matchedRoster({ ...byAddress, enabled: false, state: "disconnected" }, desk);
   expect([page.one(".machine-header").querySelectorAll(".machine-dot").length, page.one("[data-machine]").querySelectorAll(".status-dot").length]).toEqual([0, 0]);
-  // one machine, one word (lead, close-qa 2026-12-09): the account's word, the closed SSH session a detail of that route
-  expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["Seen recently", "SSH: Disconnected"]);
+  // one machine, one word (lead, close-qa 2026-12-09): the account's word, the closed session a detail of that route
+  expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["Seen recently", "Address: Disconnected"]);
 });
 
-const sshUp: Machine = { ...machine, id: "ssh-p3", kind: "ssh", name: "cqa-p3@127.0.0.1", target: { destination: "cqa-p3@127.0.0.1", port: 1 } };
-const sshDown: Machine = { ...sshUp, state: "reconnecting", error: "ssh: connect to host 127.0.0.1 port 1: Connection refused" };
-const sshRefused = "127.0.0.1:1 refused the SSH connection: the PC may be off, or nothing answers on that port.";
-const openTimedOut = "cqa-p3@127.0.0.1 answered but did not finish connecting in time. It may be busy or restarting. Check again in a moment; if it keeps happening, restart Ovis on cqa-p3@127.0.0.1.";
+const addressUp: Machine = { ...byAddress, id: "address-p3", name: "p3.example" };
+const addressDown: Machine = { ...addressUp, state: "error", error: notAnswering };
+const openTimedOut = "p3.example answered but did not finish connecting in time. It may be busy or restarting. Check again in a moment; if it keeps happening, restart Ovis on p3.example.";
 const relayUp: Machine = { ...keyless, id: "relay-p3", name: "P3 relay", route: "relay", relay: { server_id: id, relay: "wss://relay.example" } };
 const relayRefused: Machine = { ...keyless, id: "relay-p3", name: "P3", relay: { server_id: id, relay: "wss://relay.example" }, state: "error", pairing_refused: true, error: pairingRecovery };
 const checkedOn: HostedPage = { probe: answered };
 const failedOpen: HostedPage = { probe: answered, failures: new Map([[id, "pc-unresponsive"]]) };
 /** One of this host's routes to the account PC P3 (`shown`; `others` are the rest), on a page whose own check found `page`, or that is no PC's page. `sidebar` and `list`: the word, then its details. */
 const routeCases: { name: string; shown: Machine; others?: Machine[]; page?: HostedPage; accountOff?: true; carrierLost?: true; sidebar: string[]; list: string[]; recheck: number }[] = [
-  { name: "words an account PC its SSH route cannot reach by the account's fact everywhere, the SSH failure a detail of that route",
-    shown: sshDown, page: checkedOn, sidebar: ["On", "SSH: could not connect", sshRefused], list: ["On", "SSH: could not connect"], recheck: 1 },
-  { name: "words an account PC On while this host's live SSH session to it is up",
-    shown: sshUp, page: checkedOn, sidebar: ["On"], list: ["On"], recheck: 0 },
-  { name: "words an account PC On while this host's live SSH session to it is up, though the window's relay open of it failed, that failure a detail of the relay route",
-    shown: sshUp, page: failedOpen, sidebar: ["On", "Relay: could not connect"], list: ["On", "Relay: could not connect"], recheck: 0 },
-  { name: "keeps the window's failed relay open of an account PC once this host's carrier is lost, its last roster's SSH session no live route",
-    shown: sshUp, page: failedOpen, carrierLost: true, sidebar: ["Could not reach this machine", openTimedOut], list: ["Could not reach this machine"], recheck: 1 },
-  { name: "words an account PC On through its live relay route while its SSH route is down",
-    shown: sshDown, others: [relayUp], page: checkedOn, sidebar: ["On", "SSH: could not connect", sshRefused], list: ["On", "SSH: could not connect"], recheck: 1 },
-  { name: "words an account PC the account finds off Off everywhere while its SSH route fails too",
-    shown: sshDown, page: { holdSaved: true }, accountOff: true, sidebar: ["Off", "SSH: could not connect", sshRefused], list: ["Off", "SSH: could not connect"], recheck: 1 },
-  { name: "words an SSH PC that is no account PC by its own session, as before",
-    shown: { ...sshDown, server_id: "d".repeat(32) }, page: checkedOn, sidebar: ["Could not reach this machine", sshRefused], list: ["Could not reach this machine"], recheck: 1 },
+  { name: "words an account PC its address cannot reach by the account's fact everywhere, the failure a detail of that route",
+    shown: addressDown, page: checkedOn, sidebar: ["On", "Address: could not connect", notAnswering], list: ["On", "Address: could not connect"], recheck: 0 },
+  { name: "words an account PC On while this host's live session to its address is up",
+    shown: addressUp, page: checkedOn, sidebar: ["On"], list: ["On"], recheck: 0 },
+  { name: "words an account PC On while this host's live session to its address is up, though the window's relay open of it failed, that failure a detail of the relay route",
+    shown: addressUp, page: failedOpen, sidebar: ["On", "Relay: could not connect"], list: ["On", "Relay: could not connect"], recheck: 0 },
+  { name: "keeps the window's failed relay open of an account PC once this host's carrier is lost, its last roster's session by address no live route",
+    shown: addressUp, page: failedOpen, carrierLost: true, sidebar: ["Could not reach this machine", openTimedOut], list: ["Could not reach this machine"], recheck: 1 },
+  { name: "words an account PC On through its live relay route while its address is down",
+    shown: addressDown, others: [relayUp], page: checkedOn, sidebar: ["On", "Address: could not connect", notAnswering], list: ["On", "Address: could not connect"], recheck: 0 },
+  { name: "words an account PC the account finds off Off everywhere while its address fails too",
+    shown: addressDown, page: { holdSaved: true }, accountOff: true, sidebar: ["Off", "Address: could not connect", notAnswering], list: ["Off", "Address: could not connect"], recheck: 0 },
+  { name: "words a PC added by its address that is no account PC by its own session, as before",
+    shown: { ...addressDown, server_id: "d".repeat(32) }, page: checkedOn, sidebar: ["Could not reach this machine", notAnswering], list: ["Could not reach this machine"], recheck: 0 },
   { name: "words an account PC On with its refused saved pairing a detail of the relay route while another route reaches it live",
-    shown: relayRefused, others: [sshUp], sidebar: ["On", "Relay: Pairing refused"], list: ["On", "Relay: Pairing refused"], recheck: 0 },
+    shown: relayRefused, others: [addressUp], sidebar: ["On", "Relay: Pairing refused"], list: ["On", "Relay: Pairing refused"], recheck: 0 },
   { name: "words an account PC Pairing refused on both while nothing live reaches it",
     shown: relayRefused, sidebar: ["Pairing refused", pairingRecovery], list: ["Pairing refused"], recheck: 0 },
 ];
@@ -600,7 +580,7 @@ it("a newly joined PC whose first check answered reads On in its tree, its link 
   });
   await view(<PagePcs shown machines={roster} accountSource={source}>
     <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={noop} />
-    {tree([folded])}<MyPcRow machine={folded} outside={false} items={[]} />
+    {tree([folded])}<MyPcRow machine={folded} items={[]} />
   </PagePcs>);
   await actUntil(() => page.one(".machine-group .machine-state").textContent === "On"
     && page.one(`a[href="/s/${fresh}/"]`).closest("li")?.querySelector(".shell-pc-off > span")?.textContent?.split(" · ")[0] === "On");
@@ -731,8 +711,8 @@ it("a sign-in the account service says was removed drops account PCs, shows the 
   function Surface() {
     return <PagePcs shown browserDrive machines={roster} accountSource={source}>
       <MachineSidebar machines={roster} actions={sidebarActions} selectedMachineId="local" selectedPaneId={null}
-        activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop} />
-      <MyPcRows machines={roster} accountPcs={null} accountReachable onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
+        activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onUsageLogin={noop} />
+      <MyPcRows machines={roster} accountPcs={null} onAccountChanged={noop} relayKey="" watching={false} />
       <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="local" onPick={noop} />
     </PagePcs>;
   }
@@ -905,7 +885,7 @@ it("all PC-page lists show a failed open over an answer and retry the same PC", 
   const words = () => [...page.container.querySelectorAll(".settings-description,.connection-text,.account-pc-group .machine-state")].map(el => el.textContent);
   await view(<PagePcs shown>
     <Rechecker />
-    <ul><MyPcRow machine={machine} outside={false} items={[]} /><SettingsAccountRow pc={desk} /></ul>
+    <ul><MyPcRow machine={machine} items={[]} /><SettingsAccountRow pc={desk} /></ul>
     <AccountPcList pcs={[desk]} status={new Map([[id, answered]])} />
     <SidebarRow />
   </PagePcs>);
@@ -1162,7 +1142,7 @@ it.each(["switch", "list", "drawer"] as const)("showing the %s checks its rows, 
       await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
       expect(document.querySelector(`[data-item="link:${pc.server_id}"]`)?.textContent).toContain("Twin");
     } else if (surface === "list") {
-      await view(<PagePcs shown={false}><MyPcRows machines={[machine]} accountPcs={null} accountReachable onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} /></PagePcs>);
+      await view(<PagePcs shown={false}><MyPcRows machines={[machine]} accountPcs={null} onAccountChanged={noop} relayKey="" watching={false} /></PagePcs>);
     } else {
       await view(<PagePcs shown>{tree([machine])}</PagePcs>);
     }
@@ -1203,9 +1183,9 @@ it("the PC switch retries the held failure instead of selecting the stale connec
   expect(checked).toEqual([id]);
 });
 
-it("keeps a disconnected SSH session visible and folds only the PC the relay found off", async () => {
+it("keeps a disconnected session visible and folds only the PC the relay found off", async () => {
   const officeId = "bbbb".repeat(8);
-  const build: Machine = { ...machine, kind: "ssh", name: "Build", state: "disconnected" };
+  const build: Machine = { ...byAddress, name: "Build", state: "disconnected" };
   const office: Machine = { ...machine, id: otherPcId(officeId), server_id: officeId, name: "Office", relay: { server_id: officeId, relay: "wss://relay.example" }, state: "reconnecting" };
   await hostedPage({ rows: [accountLink({ server_id: officeId, name: "Office" })], probe: off });
   await view(<PagePcs shown>{tree([build, office])}</PagePcs>);
@@ -1260,7 +1240,7 @@ it("offers a watching viewer no retry of a failed open in Settings or the PC swi
   const lab: Machine = { ...machine, name: "Lab" };
   await hostedPage({ rows: [accountLink({ server_id: id, name: "Desk" })], holdSaved: true, failures: new Map([[id, "pc-unresponsive"]]) });
   const draw = (watching: boolean) => view(<PagePcs shown watching={watching}>
-    <ul><MyPcRow machine={lab} outside={false} items={[]} /></ul>
+    <ul><MyPcRow machine={lab} items={[]} /></ul>
     <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, lab]} selectedMachineId="here" onPick={noop} />
   </PagePcs>);
   for (const watching of [false, true]) {
@@ -1276,12 +1256,10 @@ it("offers a watching viewer no retry of a failed open in Settings or the PC swi
 
 it("says a connected Settings PC's state word as every list does, its runtime and version on a line of their own", () => {
   const describe = (pc: Machine) => {
-    const host = markup(<MyPcRow machine={pc} outside={false} items={[]} />);
+    const host = markup(<MyPcRow machine={pc} items={[]} />);
     return [host.querySelector(".devices-row")?.classList.contains("is-away"), ...[...host.querySelectorAll(".settings-description")].map((el) => el.textContent)];
   };
   expect(describe({ ...machine, runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } })).toEqual([false, "On", "herdr TUI 0.9.5"]);
-  // an update needed recedes as its amber dot is not On, as a link or account row needing one does; its session still says its runtime
-  expect(describe({ ...machine, action_required: "update_bridge", runtime: "herdr-core", herdr: { protocol: 1, version: "1.2.3" } })).toEqual([true, "Update needed", "herdr-core 1.2.3"]);
   // a PC that is not up says only its word: no runtime it last said is shown for it
   expect(describe({ ...machine, state: "reconnecting", runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } })).toEqual([true, "Reconnecting…"]);
 });

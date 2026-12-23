@@ -29,7 +29,7 @@ import { useT } from "../lib/i18n.ts";
 import { useResourceUrlState } from "../lib/useResourceUrl.ts";
 import { type MarkdownImagePreview } from "../lib/markdownImages.ts";
 import { imageSlotStyle, standaloneImage } from "../lib/imageBox.ts";
-import { formatBytes } from "../lib/bridgeProgress.ts";
+import { formatBytes } from "../lib/formatBytes.ts";
 import { MermaidLightbox } from "./MermaidLightbox.tsx";
 import { drawnMermaid } from "../lib/mermaidCache.ts";
 import { mermaidThemeVariables, narrowFlowchart, type MermaidThemeVariables } from "../lib/mermaidTheme.ts";

@@ -94,15 +94,15 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 export interface BrowserApi {
   list(options?: BrowserPanelOptions): Promise<BrowserPanel[]>;
   /**
-   * Opens `url`, any http(s) address (a site opens on this PC alone), as a panel standing in the own panel of the pane
+   * Opens `url`, any http(s) address, as a panel standing in the own panel of the pane
    * `place` names, beside `paneId` by default. `split` and `tab` make that pane first, as `workspaces.split` and
    * `workspaces.createTab` do.
    */
   open(paneId: string, url: string, options?: OpenBrowserPanelOptions): Promise<BrowserPanelPlaced>;
   get(panelId: string, options?: BrowserPanelOptions): Promise<BrowserPanel>;
-  /** The address a window on the server's own PC frames; for a page of an SSH PC, a port the server forwards to it. */
+  /** The address a window frames. */
   display(panelId: string, options?: BrowserPanelOptions): Promise<BrowserPanelDisplay>;
-  /** Null once no tab holds the panel: it is gone, and so is the port the server forwarded for it. */
+  /** Null once no tab holds the panel: it is gone. */
   close(panelId: string, options?: CloseBrowserPanelOptions): Promise<BrowserPanel | null>;
   /**
    * Starts the control of a panel's page for the agent in `paneId`, a pane of this PC. No one is asked: the person sees
@@ -172,7 +172,7 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     if (address === null) return "browser_not_web";
     const local = isLocalhostPage(address);
     if (profile !== undefined && profile !== (local ? "viewer" : "agent")) return "browser_profile_not_shared";
-    return !local && pc !== "local" ? "browser_wrong_pc" : null;
+    return pc === "local" ? null : "browser_pc_unsupported";
   };
   const driver = (panelId: string, key: string, cdpUrl: string | null = null): BrowserDriver => {
     requireText(panelId, "panelId", "browser.driver");

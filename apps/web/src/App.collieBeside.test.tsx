@@ -40,7 +40,7 @@ function roster(places = PLACES, collies = ["c1"]): SessionSnapshot {
 }
 const machine = (snapshot: SessionSnapshot) => ({ id: "local", name: "Test PC", kind: "local" as const, enabled: true, state: "connected" as const, error: null, snapshot });
 /** A second PC with one pane, `r1`. */
-const OTHER_PC = { ...machine(roster({ r1w: ["r1"] }, [])), id: "pc2", name: "PC 2", kind: "ssh" as const };
+const OTHER_PC = { ...machine(roster({ r1w: ["r1"] }, [])), id: "pc2", name: "PC 2", kind: "address" as const };
 
 /** Every row of a Chat: happy-dom has no heights, and the list Chat uses draws none without them. */
 const AllRows = <Row extends ChatTimelineRow>({ rows, renderRow }: ChatTimelineProps<Row>) => <>{rows.map((row, at) => <Fragment key={row.key}>{renderRow(row, at)}</Fragment>)}</>;

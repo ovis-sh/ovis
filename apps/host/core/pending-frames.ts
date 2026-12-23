@@ -112,7 +112,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
   // command keys have (submit, below). Any other is answered that the PC does not know the send.
   const tasks = new TaskReceipts(clients, (client, paneId) => {
     try { authorizeSocket(client); } catch { return undefined; }
-    return client.data.deviceId || client.data.bridge || client.data.managedReceipts ? resumeKey(client, paneId, client.data.commandBrowser) : undefined;
+    return client.data.deviceId || client.data.managedReceipts ? resumeKey(client, paneId, client.data.commandBrowser) : undefined;
   }, elapsed, PI_RESUME_MS, PI_RESUME_LIMIT, (key) => {
     // a replay receipt counts from its send's last change: a retry after a turn longer than the window is not sent again
     const command = commands.get(key);
@@ -275,7 +275,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           agent !== "agy" && (recognized || (agent === null && shellAlone));
         // An authenticated machine bridge has already scoped the correlator to its
         // downstream principal (RelayReceiptIds); a bare unpaired socket has not.
-        const scopedCommand = message.command_key && (client.data.deviceId || client.data.bridge || client.data.managedReceipts);
+        const scopedCommand = message.command_key && (client.data.deviceId || client.data.managedReceipts);
         const scope = scopedCommand && resumeKey(client, message.pane_id, client.data.commandBrowser);
         if (scopedCommand && !scope && !client.data.attached.has(message.pane_id)) {
           throw new HerdrError("input_not_ready", "The pane is not attached yet; nothing was typed");

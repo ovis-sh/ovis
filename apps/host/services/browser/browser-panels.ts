@@ -3,10 +3,8 @@
  * A panel is opened from a pane and belongs to that pane's tab. It lasts until its last owner lets go, or goes with
  * its tab, and is written to `browser-panels.json`, so a reconnect, a reload and a restart of this server find it.
  *
- * Nothing runs for a panel on this PC but one thing: a page of an SSH PC is reached through a port this server
- * forwards to that PC's loopback (apps/host/services/machines/port-forward.ts), opened when a window asks where to
- * frame the page and ended once no panel shows that port. A page of this PC needs nothing, and a site is drawn only
- * by the agent's browser while an agent drives it (browser-control.ts).
+ * Nothing runs for a panel on this PC: the window frames a localhost page itself, and a site is drawn only by the
+ * agent's browser while an agent drives it (browser-control.ts).
  *
  * Every change of what is kept is told to whoever listens (`subscribe`): the windows hear it as a `browser-panels`
  * machine event, so a page an agent opens with no window asking shows in every window.
@@ -14,14 +12,13 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
-  AGENT_PROFILE, BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, VIEWER_PROFILE, browserPanelPort, browserPanelUrl, forwardedPanelUrl,
+  AGENT_PROFILE, BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, VIEWER_PROFILE, browserPanelUrl,
   isLocalhostPage, ownersLeft, type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserPanelPlacement, type BrowserRefusal,
 } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { isJsonObject } from "../../platform/http.ts";
 import { damagedCopy, readStateDocument, writeStateDocument } from "../../platform/state-document.ts";
-import { MachineForwardError } from "../machines/port-forward.ts";
 
 export const BROWSER_PANELS_FILE = "browser-panels.json";
 /**
@@ -30,7 +27,6 @@ export const BROWSER_PANELS_FILE = "browser-panels.json";
  */
 const FILE_VERSION = 2;
 const PLAIN_VERSION = 1;
-const FORWARD_BIND = "127.0.0.1";
 /**
  * How long a tab found only in a read taken now is held against this PC's kept roster, which may still be one read
  * before that tab was made. Until a roster shows the tab, or this long has passed, its absence proves nothing.
@@ -40,15 +36,8 @@ export const ROSTER_LAG_MS = 15_000;
 const OTHER_REFUSALS = {
   machine_not_found: { status: 404, message: "PC not found" },
   pane_not_found: { status: 404, message: "This pane is closed." },
-  owner_only: { status: 403, message: "Only the owner, from a device signed in or paired to drive this PC, can open a port of an SSH PC." },
-  machine_offline: { status: 503, message: "This PC is disconnected" },
 } as const;
 export type PanelRefusal = BrowserRefusal | keyof typeof OTHER_REFUSALS;
-
-/** Why a port did not open, as a panel says it; any other reason is `browser_forward_failed`. */
-const FORWARD_REFUSALS: Partial<Record<MachineForwardError["code"], PanelRefusal>> = {
-  machine_not_found: "machine_not_found", machine_offline: "machine_offline", forward_not_ssh: "browser_pc_unsupported", forward_full: "browser_panels_full",
-};
 
 export class BrowserPanelRefused extends Error {
   readonly status: number;
@@ -57,14 +46,6 @@ export class BrowserPanelRefused extends Error {
     super(message);
     this.status = status;
   }
-}
-
-export interface PanelViewer {
-  /** it runs on this PC: its request came over this PC's loopback, with no proxy before it */
-  here: boolean;
-  relay: boolean;
-  /** it may have this server open a port of an SSH PC, as POST /api/machines/<id>/forward does */
-  owner: boolean;
 }
 
 export interface OpenPanel {
@@ -80,8 +61,6 @@ export interface BrowserPanelsOptions {
   machines(): readonly Machine[];
   /** this PC's roster read now, for a pane the kept one does not show yet */
   localSnapshot?: (() => Promise<SessionSnapshot>) | undefined;
-  forward(machineId: string, remotePort: number, bind: string, signal: AbortSignal): Promise<number>;
-  release(machineId: string, remotePort: number, bind: string): Promise<unknown>;
   now?: (() => number) | undefined;
   newId?: (() => string) | undefined;
 }
@@ -262,9 +241,7 @@ export class BrowserPanels {
     if (profile !== undefined && profile !== drawn.profile) throw new BrowserPanelRefused("browser_profile_not_shared");
     const machine = this.options.machines().find((candidate) => candidate.id === machineId);
     if (machine === undefined) throw new BrowserPanelRefused("machine_not_found");
-    if (machine.kind !== "local" && machine.kind !== "ssh") throw new BrowserPanelRefused("browser_pc_unsupported");
-    if (drawn.runs_in === "pc" && machine.kind !== "local") throw new BrowserPanelRefused("browser_wrong_pc");
-    if (machine.kind === "ssh" && machine.state !== "connected") throw new BrowserPanelRefused("machine_offline");
+    if (machine.kind !== "local") throw new BrowserPanelRefused("browser_pc_unsupported");
     const found = await this.owner(machine, paneId);
     const { ahead } = found;
     const owner: KeptOwner = { ...found.owner, ...(placement === undefined ? {} : { placement }) };
@@ -287,41 +264,22 @@ export class BrowserPanels {
     return shown(panel);
   }
 
-  /** Where `viewer` frames the panel's page; for a page of an SSH PC, the port this server forwards to it, opened here. */
-  async display(id: string, viewer: PanelViewer, signal: AbortSignal): Promise<BrowserPanelDisplay> {
+  /** Where a window frames the panel's page. */
+  display(id: string, viewer: { relay: boolean }): BrowserPanelDisplay {
     const panel = this.held(id);
     if (viewer.relay) throw new BrowserPanelRefused("browser_relay_unsupported");
-    if (panel.machine_id === LOCAL_MACHINE) return { url: panel.url };
-    if (!viewer.here) throw new BrowserPanelRefused("browser_viewer_elsewhere");
-    if (!viewer.owner) throw new BrowserPanelRefused("owner_only");
-    let port: number;
-    try { port = await this.options.forward(panel.machine_id, browserPanelPort(panel.url), FORWARD_BIND, signal); }
-    catch (error) {
-      if (!(error instanceof MachineForwardError) || error.code === "forward_cancelled") throw error;
-      throw new BrowserPanelRefused(FORWARD_REFUSALS[error.code] ?? "browser_forward_failed");
-    }
-    // closed while its port was being opened: nothing shows that port now, so it is ended again
-    if (!this.panels.has(id)) {
-      await this.letGo([panel]);
-      throw new BrowserPanelRefused("browser_panel_closed");
-    }
-    return { url: forwardedPanelUrl(panel.url, FORWARD_BIND, port) };
+    if (panel.machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("machine_not_found");
+    return { url: panel.url };
   }
 
-  /**
-   * Lets go of the panel for `tabId`, or for every tab without one. Null once no tab holds it: the panel is gone, and
-   * the port forwarded for it has ended by the time this answers, one still being opened included, unless another
-   * panel shows the same port or a request asked for it too.
-   */
-  async close(id: string, tabId?: string): Promise<BrowserPanel | null> {
+  /** Lets go of the panel for `tabId`, or for every tab without one. Null once no tab holds it: the panel is gone. */
+  close(id: string, tabId?: string): BrowserPanel | null {
     const panel = this.held(id);
     const owners = tabId === undefined ? [] : panel.owners.filter((owner) => owner.tab_id !== tabId);
     if (owners.length === panel.owners.length) return shown(panel);
     const left = this.keep(panel, owners);
     this.changed();
-    if (left) return shown(panel);
-    await this.letGo([panel]);
-    return null;
+    return left ? shown(panel) : null;
   }
 
   /** Gives the panel the owners it has left; false once it has none and is gone. */
@@ -331,21 +289,6 @@ export class BrowserPanels {
     if (owners.length > 0) return true;
     this.panels.delete(panel.id);
     return false;
-  }
-
-  /** Ends the forward of each panel just removed whose port no kept panel of its PC shows; a failure is logged, not thrown. */
-  private async letGo(removed: readonly KeptPanel[]): Promise<void> {
-    const ending = new Map<string, Promise<unknown>>();
-    for (const panel of removed) {
-      if (panel.machine_id === LOCAL_MACHINE) continue;
-      const port = browserPanelPort(panel.url);
-      const key = `${panel.machine_id}\n${port}`;
-      if (ending.has(key) || [...this.panels.values()].some((kept) => kept.machine_id === panel.machine_id && browserPanelPort(kept.url) === port)) continue;
-      ending.set(key, this.options.release(panel.machine_id, port, FORWARD_BIND).catch((error: unknown) => {
-        console.warn(`Could not end the port forward of a closed browser panel: ${error instanceof Error ? error.message : String(error)}`);
-      }));
-    }
-    await Promise.all(ending.values());
   }
 
   /** The owner as `snapshot` shows it now (ownersLeft); itself while it was read ahead of a roster that does not show it yet; or none. */
@@ -375,7 +318,6 @@ export class BrowserPanels {
     for (const machine of machines) this.listed.add(machine.id);
     if (this.panels.size === 0) return;
     const rosters = new Map(machines.map((machine) => [machine.id, machine]));
-    const removed: KeptPanel[] = [];
     let changed = false;
     for (const panel of [...this.panels.values()]) {
       const machine = rosters.get(panel.machine_id);
@@ -388,10 +330,8 @@ export class BrowserPanels {
       }
       if (owners.length === panel.owners.length && owners.every((owner, at) => sameOwner(owner, panel.owners[at]!))) continue;
       changed = true;
-      if (!this.keep(panel, owners)) removed.push(panel);
+      this.keep(panel, owners);
     }
-    if (!changed) return;
-    this.changed();
-    void this.letGo(removed);
+    if (changed) this.changed();
   }
 }

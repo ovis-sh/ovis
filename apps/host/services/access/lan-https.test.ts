@@ -275,16 +275,6 @@ describe("the LAN HTTPS listener", () => {
     }
   });
 
-  it("does not take the bridge token there", async () => {
-    const app = createServer({ ...base, stateDir: tempDir(), bridgeToken: "bridge-token" });
-    try {
-      const request = () => new Request(`${origin}/api/bridge`, { headers: { host: "192.168.1.10:7318", authorization: "Bearer bridge-token" } });
-      expect((await handleRequest(request(), lanContext(app)))!.status).toBe(401);
-    } finally {
-      await app.stop();
-    }
-  });
-
   it("holds every peer there once wrong tokens from many addresses fill one shared budget", async () => {
     const app = createServer({ ...base, stateDir: tempDir(), token: "the-token" });
     try {

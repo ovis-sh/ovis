@@ -62,7 +62,7 @@ it.each([
     <SettingsProvider><PagePcs machines={[host]} shown>
       <div className="settings-dialog">
         <DevicesPage auth={{ required: true, authenticated: true, via: "relay", role: "drive" }} security={{ state: "unknown" } as never} onSignOut={null} onRevokedAll={noop} machines={[host]} pcSettings={null}
-          pcSettingsError={null} onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} />
+          connectPc={noop} onHome={noop} />
       </div>
     </PagePcs></SettingsProvider>,
   );

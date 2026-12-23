@@ -61,8 +61,8 @@ cleanup.push(() => relay.stop());
 const relayUrl = (url: string): string => { const target = new URL(url); return `ws://127.0.0.1:${relay.port}${target.pathname}${target.search}`; };
 
 /**
- * A PC of `account` of its own: its relay on, then added to that account in one press, as `ovis add` and the Mac app's
- * add over SSH end. One a device, so no join or row of another device is in its way (a PC asks the account service about
+ * A PC of `account` of its own: its relay on, then added to that account in one press, as `ovis add` ends.
+ * One a device, so no join or row of another device is in its way (a PC asks the account service about
  * a join at most once in 10 seconds).
  */
 async function newPc(account: string, label = "Desk") {
@@ -74,8 +74,7 @@ async function newPc(account: string, label = "Desk") {
     return socket;
   } });
   const pc = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false,
-    relay: relayService, accountService: { url: ACCOUNT_SERVICE, fetch: (request) => fake.fetch(request) }, usage: new UsageService(undefined, []),
-    sshCandidates: { sshDir: join(dir, "no-ssh"), readStatus: async () => null } });
+    relay: relayService, accountService: { url: ACCOUNT_SERVICE, fetch: (request) => fake.fetch(request) }, usage: new UsageService(undefined, []) });
   let stopped = false;
   const stop = async (): Promise<void> => { if (stopped) return; stopped = true; await relayService.shutdown(); await pc.stop(); rmSync(dir, { recursive: true, force: true }); };
   cleanup.push(stop);
@@ -286,9 +285,9 @@ async function accountDisabledBrowserMigration(browser: Browser): Promise<void> 
     return socket;
   } });
   const peer = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", stateDir: peerDir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false,
-    relay: peerRelay, usage: new UsageService(undefined, []), sshCandidates: { sshDir: join(peerDir, "no-ssh"), readStatus: async () => null } });
+    relay: peerRelay, usage: new UsageService(undefined, []) });
   const host = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", stateDir: hostDir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false,
-    usage: new UsageService(undefined, []), sshCandidates: { sshDir: join(hostDir, "no-ssh"), readStatus: async () => null } });
+    usage: new UsageService(undefined, []) });
   const hostOrigin = `http://127.0.0.1:${host.port}`;
   const peerOrigin = `http://127.0.0.1:${peer.port}`;
   try {

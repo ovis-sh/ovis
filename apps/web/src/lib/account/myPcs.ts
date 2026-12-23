@@ -65,7 +65,7 @@ export interface MyPc {
   /**
    * The PC took its place in the account: it completed its add (the directory's `completed_at`) or has pulled the
    * account's mailbox (`last_seen_at`), which only a PC in the account does.
-   * A directory listing or an admission alone is neither (docs/account.md, "Adding a PC over SSH").
+   * A directory listing or an admission alone is neither.
    */
   readonly joined?: true;
   /** this device holds an admitted key for it, so it can open; whatever its state says */

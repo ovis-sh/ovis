@@ -95,7 +95,7 @@ describe("a pull request's reach into the server-side jobs", () => {
 
   it("leaves out no file that the jobs' tests load", () => {
     const files = filesTheJobsTestsLoad();
-    expect(files.has("apps/host/remote-entry.ts"), "a file a test reads through new URL(..., import.meta.url) is counted").toBe(true);
+    expect(files.has("scripts/self-hosted-runner/run.sh"), "a file a test reads through new URL(..., import.meta.url) is counted").toBe(true);
     expect(files.size).toBeGreaterThan(300);
     for (const id of SERVER_JOBS) expect([...files.values()].some((by) => by === `ci.yml ${id}`), `found no bun test of ${id} in ci.yml`).toBe(true);
     const result = spawnSync("bash", ["-c", "while IFS= read -r path; do printf '%s\\n' \"$path\" | bash \"$0\" | grep -q server=false && echo \"$path\"; done; true", join(root, "scripts/ci-server-reach.sh")], { input: [...files.keys()].map((path) => `${path}\n`).join(""), encoding: "utf8" });

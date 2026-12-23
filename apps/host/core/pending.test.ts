@@ -267,7 +267,7 @@ function heldCopyBridge(submit: (text: string) => Promise<void | { over: Promise
   };
 }
 
-it.each(["same draft", "bridge", "edited draft", "legacy frame", "different device", "different browser", "different pane", "no device", "no correlator", "expired"] as const)(
+it.each(["same draft", "edited draft", "legacy frame", "different device", "different browser", "different pane", "no device", "no correlator", "expired"] as const)(
   "answers a lost submit reply without repeating the command: %s", async (scenario) => {
     const typed: string[] = [];
     let now = 0;
@@ -279,22 +279,20 @@ it.each(["same draft", "bridge", "edited draft", "legacy frame", "different devi
         type: "submit", pane_id: pane, id, text, payload: text, ...(scenario === "legacy frame" ? {} : { command_key: key }),
       });
       first.send = () => 1; // drop the result after the server writes it
-      if (scenario === "bridge" || scenario === "no device") delete first.data.deviceId;
-      if (scenario === "bridge") first.data.bridge = true;
+      if (scenario === "no device") delete first.data.deviceId;
       if (scenario === "no correlator") first.data.attached.set("p", { keepSize: false });
       await submit(first, 1, "echo once", command);
       bridge.clients.delete(first);
       bridge.delivery.closeConnection(first);
       const next = bridge.tab("p", "q");
-      if (scenario === "bridge" || scenario === "no device") delete next.data.deviceId;
-      if (scenario === "bridge") next.data.bridge = true;
+      if (scenario === "no device") delete next.data.deviceId;
       if (scenario === "no correlator") next.data.attached.set("p", { keepSize: false });
       if (scenario === "different device") next.data.deviceId = "another-device";
       if (scenario === "different browser") next.data.attached.set("p", { keepSize: false, receiptResumeId: crypto.randomUUID() });
       if (scenario === "expired") now += 10 * 60_000 + 1;
       const text = scenario === "edited draft" ? "echo edited" : "echo once";
       await submit(next, 2, text, scenario === "edited draft" ? crypto.randomUUID() : command, scenario === "different pane" ? "q" : "p");
-      expect(typed).toEqual(scenario === "same draft" || scenario === "bridge" ? ["echo once"] : ["echo once", text]);
+      expect(typed).toEqual(scenario === "same draft" ? ["echo once"] : ["echo once", text]);
       expect(bridge.answer(next, 2)).toMatchObject({ ok: true });
     } finally { clock.mockRestore(); }
   });

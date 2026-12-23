@@ -27,7 +27,7 @@ export function serviceRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
 
 /** Plan usage: this PC's readings, a peer PC's exchange, its accounts, the status line and the sign-in a reading needs. */
 export function usageRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
-  const { request, url, pathname, ctx, relayPeer, access, bridgeAuthorized, readOnly, loginOwner } = route;
+  const { request, url, pathname, ctx, relayPeer, access, readOnly, loginOwner } = route;
   const { options, token, preferences, usageLogin, usage } = ctx.services;
   const { collector } = ctx.services.core;
   if (pathname === "/api/usage") {
@@ -96,9 +96,9 @@ export function usageRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
   if (pathname === "/api/usage/peer") {
     setRequestRoute(pathname);
     if (request.method !== "POST") return jsonResponse({ error: { code: "method_not_allowed", message: "Use POST /api/usage/peer" } }, 405, { allow: "POST" });
-    // Managed SSH / hc bridges authenticate with the single-purpose bearer written into their descriptor (`bridgeOnly`).
+    // Managed hc bridges authenticate with the single-purpose bearer written into their descriptor (`bridgeOnly`).
     const managedBridgeAuthorized = options.bridgeOnly === true && relayPeer === undefined && ctx.lanHttps !== true && bearerMatches(request, token);
-    const verifiedPeerPc = bridgeAuthorized || managedBridgeAuthorized
+    const verifiedPeerPc = managedBridgeAuthorized
       ? { senderId: "bridge", canPublish: true }
       : access.level === "full" && !readOnly && access.device !== undefined
         ? { senderId: `device:${access.device.id}`, canPublish: false }
@@ -110,7 +110,7 @@ export function usageRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
       return jsonResponse({ error: { code: "invalid_machine_request", message: "Use peer usage sync from a connected PC" } }, 403);
     }
     // Bilateral explicit opt-in everywhere: Plan limits (`showUsage === true`) must be explicitly enabled
-    // on this server (including managed SSH/hc bridges, whose state dir is independent of any standalone app).
+    // on this server (including managed hc bridges, whose state dir is independent of any standalone app).
     const peerSyncEnabled = () => preferences.get().settings.showUsage === true;
     return ctx.services.peerUsageSync
       ? ctx.services.peerUsageSync.handleSync(request, {

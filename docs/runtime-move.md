@@ -111,7 +111,7 @@ run on herdr-core); end those on herdr-core first, then reopen them in herdr fro
 
 ## One move at a time
 
-Two Ovis servers can serve one herdr session: the PC's own and a connection server's bridge, say. Only one
+Two Ovis servers can serve one herdr session: the installed one and one started from a checkout, say. Only one
 moves it at a time: each takes an `flock(2)` lock on `runtime-move.lock` in the folder of that session's
 socket (`apps/host/services/machines/runtime-move-lock.ts`), and a second server is refused (409 `already_moving`) while the
 holder lives. Where the lock cannot be taken safely, no move starts (409 `move_lock_unsafe`). The server
@@ -121,7 +121,7 @@ once every Ovis on the PC runs this version. Moves run on Linux and macOS only.
 
 ## On another PC
 
-A PC connected over SSH or through the relay is moved from the PC in front of you, with the same
+A PC added by its address or open through the relay is moved from the PC in front of you, with the same
 plan, wait and stops; this server forwards that PC's own `/api/runtime/move` routes under
 `/api/machines/:id/`. Only the owner may move another PC, from this PC, with the app's token, through
 the owner's Tailscale login, or from a device paired to drive: the plan names every pane's folder and

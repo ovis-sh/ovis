@@ -26,7 +26,6 @@ export const UPDATES_ZH: Record<string, string> = {
   "Checks for new releases every 5 minutes.": "每 5 分钟检查一次新版本。",
   "Automatic installation is enabled.": "已启用自动安装。",
   "Install when you are ready; the bridge briefly reconnects and herdr sessions keep running.": "准备好后即可安装。bridge 会短暂重连，herdr 会话会继续运行。",
-  "Remote PCs' bridges are updated afterwards when the new version needs it.": "如新版本需要，远程 PC 的 bridge 随后也会更新。",
   "Check for updates": "检查更新",
   "Update and restart": "更新并重启",
   "Running herdr {version}": "正在运行 herdr {version}",

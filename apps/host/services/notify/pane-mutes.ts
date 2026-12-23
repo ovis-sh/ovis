@@ -141,13 +141,13 @@ export class PaneMutes {
   /** The PCs this server reaches: its list also holds the mutes of their panes, whose terminals are known before the first mute. One that is away keeps its own. */
   heard(event: MachineEvent): void {
     if (event.type !== "machines") return;
-    for (const { id, state, snapshot, target, address, relay } of event.machines) {
+    for (const { id, state, snapshot, address, relay } of event.machines) {
       if (state !== "connected" || snapshot === null) continue;
       const life = typeof snapshot.herdr_lifetime === "string" && snapshot.herdr_lifetime !== "" ? snapshot.herdr_lifetime : undefined;
       if (id === LOCAL_MACHINE) this.onPages = { panes: terminalsOf(id, snapshot.panes), life };
-      // a PC keeps its ID when its settings name another one
+      // compared with the saved one, so its form stays: a changed one would read as another herdr
       else this.roster(id, snapshot.panes, undefined, life === undefined ? undefined
-        : { place: JSON.stringify([target?.destination, target?.port, target?.session, target?.herdr_socket, target?.own_ovis, address, relay?.server_id]), life });
+        : { place: JSON.stringify([null, null, null, null, null, address, relay?.server_id]), life });
     }
   }
 

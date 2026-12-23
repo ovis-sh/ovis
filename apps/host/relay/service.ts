@@ -1,5 +1,5 @@
 import { MACHINE_DIRECT_CARRIER_ENABLED, MachineCodeForAccountError } from "../services/machines/machine-profile.ts";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { DeviceConnection } from "../../../packages/protocol/access.ts";
@@ -220,19 +220,11 @@ export class RelayService {
   }
 
   /**
-   * This PC's public relay fields (ID, public key, advertised relay and name) for `GET /api/relay` and SSH account adds.
+   * This PC's public relay fields (ID, public key, advertised relay and name) for `GET /api/relay`.
    */
   publicFields(): { server_id: string; public_key: string; relay: string; name?: string } | null {
     const identity = this.currentIdentity();
     return identity ? { server_id: identity.server_id, public_key: identity.public_key, relay: this.advertised, ...offerName() } : null;
-  }
-
-  /**
-   * An explicit SSH add of a PC whose relay never started (an SSH install skips onboarding): its identity, created when
-   * none is saved yet. A damaged one is never replaced (RelayIdentityError).
-   */
-  ensureIdentity(): RelayIdentity {
-    return this.currentIdentity() ?? loadRelayIdentity(this.options.stateDir);
   }
 
   private get advertised(): string {
@@ -607,11 +599,6 @@ export class RelayService {
     this.errorCode = next.code;
     this.passNotice = next.passNotice;
     this.passRefused = next.passRefused;
-  }
-
-  /** Whether this PC's relay switch was ever set (start or stop saved it): an Ovis installed over SSH never set it. */
-  switchSet(): boolean {
-    return existsSync(join(this.options.stateDir, "relay", "state.json"));
   }
 
   /** Boot never enables a missing or damaged state file and never replaces a damaged identity. */

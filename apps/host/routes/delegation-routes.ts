@@ -26,8 +26,6 @@ async function body(request: Pick<Request, "json">): Promise<Record<string, unkn
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 /** an agent's or a script's SDK call (it says so itself, kept by a PC's proxy), never a person's page or the relay */
 export const fromSdk = ({ request, ctx }: RouteRequest): boolean => ctx.peer.kind !== "relay" && fromSdkCaller(request.headers);
-/** a request another PC passed on with this PC's credential: its asker's device does not come along */
-const throughAnotherPc = ({ bridgeAuthorized, ctx }: RouteRequest): boolean => bridgeAuthorized || ctx.peer.kind === "channel";
 
 /** `work`, or what is there once the caller stopped waiting (the work goes on). */
 async function unlessLeft<T>(work: Promise<T>, signal: AbortSignal, now: () => T): Promise<T> {
@@ -73,11 +71,6 @@ export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer
       }
     }
     return jsonResponse({ delegations: shown }, 200, NO_STORE);
-  }
-
-  if ((pathname === DELEGATE_PATH || pathname === DELEGATION_CANCEL_PATH) && throughAnotherPc(route)) {
-    setRequestRoute(pathname);
-    return refused(new DelegationRefused("remote_unsupported", 409));
   }
 
   if (pathname === DELEGATE_PATH) {
@@ -137,7 +130,7 @@ async function delegate(route: RouteRequest, given: Record<string, unknown>): Pr
     const source = snapshot.panes.find((pane) => pane.pane_id === from);
     if (!source?.terminal_id) return jsonResponse({ error: { code: "pane_not_found", message: "The delegating pane must be open on this PC." } }, 404, NO_STORE);
     // the asker's own grant goes with the send: a device revoked before the paste or Enter types nothing
-    const asker = { pane: from, terminal: source.terminal_id, grant: route.permissions.terminalGrant(false) };
+    const asker = { pane: from, terminal: source.terminal_id, grant: route.permissions.terminalGrant() };
     // a known key first: its task is answered even when its target has moved since
     const before = delegations.replay(asker, key, asked);
     if (before) return await answer(delegations, before, request.signal);

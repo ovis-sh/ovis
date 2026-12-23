@@ -327,7 +327,7 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   "/api/access/tailscale/serve": () => json({ port: 7317, platform: "darwin", relay: demoRelayStatus(), tailscale: { state: "running", dns_name: "workstation.example.ts.net", serving_url: "https://workstation.example.ts.net", serve_command: null, serve_url: null } }),
   "/api/system": () => noStore(systemReport()),
   ...sameRoutes(["/api/cliproxy/login", "/api/cliproxy/callback"], () => error("demo", "Sign in from an installed server, not the public demo.", 409)),
-  "/api/machines/settings": () => json({ auto_update_bridges: true }),
+  "/api/machines/settings": () => json({}),
   "/api/pane/prompt": (paneId) => json({ prompt: keyOfPane.get(paneId) === "web" && promptOpen ? { ...PROMPT, id: promptId } : null, outcomes: outcomesByPane.get(paneId) ?? [] }),
   "/api/pane/commands": (paneId) => json({ commands: paneCommandRows(paneId) }),
   "/api/pane/artifacts": () => json({ artifacts: [] }),

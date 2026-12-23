@@ -67,8 +67,8 @@ export const machines: Machine[] = structuredClone(machinesFixture.machines as M
 if (DEMO_USAGE_MODE === "multi-pc") {
   machines[0]!.name = "macbook-pro";
   machines.push(
-    { id: "home-server", name: "home-server", kind: "ssh", server_id: "11111111111111111111111111111111", enabled: true, state: "connected", error: null, snapshot: null },
-    { id: "winvm", name: "winvm", kind: "ssh", server_id: "22222222222222222222222222222222", enabled: true, state: "disconnected", error: null, snapshot: null },
+    { id: "home-server", name: "home-server", kind: "address", server_id: "11111111111111111111111111111111", enabled: true, state: "connected", error: null, snapshot: null },
+    { id: "winvm", name: "winvm", kind: "address", server_id: "22222222222222222222222222222222", enabled: true, state: "disconnected", error: null, snapshot: null },
   );
 }
 export const local = machines[0]!;
@@ -526,7 +526,7 @@ export async function verifySourceBoot(machineId: string): Promise<Response> {
   },
   addPc: () => {
     if (machines.some((machine) => machine.id === "laptop")) return "laptop";
-    machines.push({ ...structuredClone(local), id: "laptop", name: "laptop", kind: "ssh" } as Machine);
+    machines.push({ ...structuredClone(local), id: "laptop", name: "laptop", kind: "address" } as Machine);
     publishRoster();
     return "laptop";
   },

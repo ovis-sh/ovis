@@ -6,8 +6,8 @@
  *     (`<provider>:<providerAccountId>`, excluding place-keyed `id@hash`, hub `:cliproxy:`, and
  *     workspace-only Codex rows). Observations cross the wire in Phase 2 ONLY for hashes an enabled,
  *     publish-authorized receiver just confirmed in `matched`.
- *   - Tiered authorization: only OS-verified bridge tokens (standalone or managed `bridgeOnly` SSH/hc
- *     bridges) and cryptographically vouched peer PCs may publish observations (`canPublish: true`).
+ *   - Tiered authorization: only the token of a managed `bridgeOnly` hc bridge
+ *     and cryptographically vouched peer PCs may publish observations (`canPublish: true`).
  *     Authenticated driving devices and live account rows may only perform read-only opaque pulls
  *     (`canPublish: false`, HTTP 403 on any push), preventing browsers/phones from poisoning shared state.
  *   - Bilateral opt-in & live race guards: consent (`isEnabled`) and removal-list reliability (`excludedKeys`

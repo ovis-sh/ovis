@@ -86,7 +86,7 @@ const tabRow = (row: Record<string, unknown>): Record<string, unknown> => row["l
  * agents are lists of rows that name their pane, workspaces and tabs (when there) lists of their rows, and its finish
  * run a text. A field of another kind would otherwise reach a reader that takes it as typed (a label trimmed, tokens
  * walked) and break every roster this server sends while the snapshot is kept. null: a snapshot this server cannot use,
- * from the status socket, a read of /api/session or machines.json alike. A plan or context it cannot read, or a tab
+ * from the status socket, a read of /api/session or address-pcs.json alike. A plan or context it cannot read, or a tab
  * without a label, does not cost the snapshot: the answer is then a copy without the one, and with the other unnamed.
  */
 export function remoteSnapshot(sent: unknown): SessionSnapshot | null {

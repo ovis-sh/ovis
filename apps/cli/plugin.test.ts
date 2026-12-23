@@ -433,7 +433,7 @@ describe("the herdr socket", () => {
     }
   }, 30_000);
 
-  it("detects the bound socket of a standalone server from its live bridge descriptor without leaking its token", async () => {
+  it("detects the bound socket of a standalone server from its live registration, without leaking the token an older one holds", async () => {
     const aliceSocket = join(scratch, ".config", "herdr", "sessions", "alice", "herdr.sock");
     const bobSocket = join(scratch, ".config", "herdr", "sessions", "bob", "herdr.sock");
     const server = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json(APP_HEALTH) });
@@ -484,24 +484,20 @@ describe("the herdr socket", () => {
       expect(staleStart.exitCode, staleStart.err).toBe(0);
       expect(staleStart.out).toContain(`Ovis already running at http://127.0.0.1:${server.port}`);
 
-      // a bridge of this version registers in ~/.ovis/bridges
+      // a server of this version registers in ~/.ovis/bridges
       rmSync(join(bridges, "alice.json"));
       const strict = join(scratch, ".ovis", "bridges");
       mkdirSync(strict, { recursive: true, mode: 0o700 });
       writeFileSync(join(strict, "alice.json"), JSON.stringify({
-        managed_remote: false,
         port: server.port,
-        token: secret,
         pid: sleeper.pid,
+        generation: "this-version",
         ...(reading.state === "identified" ? { birth: reading.birth } : {}),
         socket_path: aliceSocket,
-        bridge_protocol: 1,
-        bundle_version: "1",
       }));
       const strictStatus = await run("status", { ...cleanSocketEnv, PORT: String(server.port) });
       expect(strictStatus.exitCode, strictStatus.err).toBe(0);
       expect(strictStatus.out).toContain(`herdr socket: ${aliceSocket} (session alice)\n`);
-      expect(strictStatus.out + strictStatus.err).not.toContain(secret);
     } finally {
       try { process.kill(sleeper.pid!, "SIGKILL"); } catch {}
       await server.stop(true);

@@ -79,12 +79,12 @@ export class PermissionManager {
   }
 
   /** A socket's authority is rechecked by the core on admission, after the upgrade. */
-  terminalGrant(bridge: boolean): SocketGrant {
+  terminalGrant(): SocketGrant {
     const { untilRefused } = this.source;
     return {
       deviceId: this.deviceId, readOnly: this.readOnly,
       ...(untilRefused ? { untilLock: untilRefused } : {}),
-      ...(this.open && !bridge ? { open: true } : {}),
+      ...(this.open ? { open: true } : {}),
     };
   }
 
@@ -103,11 +103,9 @@ export class PermissionManager {
     };
   }
 
-  refusal(pathname: string, method: string, target: HostTarget, facts: {
-    bridgeAuthorized: boolean; funnel: boolean; provisional: boolean;
-  }): PermissionRefusal | null {
+  refusal(pathname: string, method: string, target: HostTarget, facts: { funnel: boolean; provisional: boolean }): PermissionRefusal | null {
     const { access, ownWindow } = this;
-    const { funnel, bridgeAuthorized } = facts;
+    const { funnel } = facts;
     const mutating = mutatingMethod(method);
     const path = target.kind === "machines" ? target.path : pathname.startsWith("/api/") ? pathname.slice(5) : "";
     // Watchers may change their own alert preferences and report connection metadata.
@@ -116,7 +114,7 @@ export class PermissionManager {
     if (this.readOnly && (readNeedsDrive(path) || mutating && !ownPreferences && !ownLink)) {
       return { route: "watch-refusal", code: "read_only", message: "this device can only watch" };
     }
-    if (path === "fs/text" && !textEditAllowed(access, bridgeAuthorized, target.kind === "machines")) {
+    if (path === "fs/text" && !textEditAllowed(access)) {
       return { route: "drive-refusal", code: "drive_only", message: "Only a device that drives this PC can edit its files" };
     }
     // the account's members are standing access, like devices: never an open LAN window's
@@ -125,11 +123,7 @@ export class PermissionManager {
         (postingAccountRecords && access.role === "drive" ? !this.owner : access.via === "open")) {
       return { route: "owner-refusal", code: "owner_only", message: ACCOUNT_OWNER_ONLY };
     }
-    // Binding this PC to an account and vouching for another PC over SSH require the local window.
-    if (pathname === "/api/account/ssh-add" && !ownWindow) {
-      return { route: "owner-refusal", code: "owner_only", message: "Add another PC to your account from this PC itself." };
-    }
-    // so does this PC's own proof for its listing, which lists it again after `ovis logout` left the account
+    // Binding this PC to an account requires the local window, and so does its own proof for its listing, which lists it again after `ovis logout` left the account
     if ((pathname === "/api/account/one-press" || pathname === "/api/account/pc-proof") && !ownWindow) {
       return { route: "owner-refusal", code: "owner_only", message: "Add this PC to your account on this PC itself." };
     }

@@ -71,7 +71,7 @@ it("offers no mute for a PC that keeps no list, and a grey one where that PC tak
   expect(muteOffered(row(), true)).toBe(true);
   expect(muteOffered(row({ view_only: true }), false)).toBe(false);
   expect(muteOffered(row({ state: "reconnecting" }), false)).toBe(false);
-  expect([muteOffered(row({ id: "local" }), false), muteOffered(row({ id: "local" }), true), muteOffered(row({ id: "nas", kind: "ssh" }), false)]).toEqual([true, false, true]);
+  expect([muteOffered(row({ id: "local" }), false), muteOffered(row({ id: "local" }), true), muteOffered(row({ id: "nas", kind: "address" }), false)]).toEqual([true, false, true]);
   setPaneMutes(null);
   expect(muteOffered(row({ id: "local" }), false)).toBeNull();
 });

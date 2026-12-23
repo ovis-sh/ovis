@@ -72,12 +72,6 @@ export interface RequestServices {
   readonly stateDir: string;
   readonly hostname: string;
   readonly token: string;
-  readonly bridgeToken: string;
-  /**
-   * This server answers its connection server through a protected channel (bridge-channel.ts): the token its registration
-   * names then opens nothing on any other listener, only through that channel's `channel` peer.
-   */
-  readonly bridgeChannel: boolean;
   readonly bootId: string;
   readonly devices: DeviceStore;
   /** the joins no window of this PC has seen yet (apps/host/services/access/join-notices.ts) */
@@ -134,11 +128,7 @@ export interface ServerContext {
   upgrade(request: Request, options: { headers?: Bun.HeadersInit; data: SocketData }): boolean;
   readonly port: number | undefined;
   /** `serverId`: the relay identity the device signed in to, which a `link` must name (docs/account.md). */
-  /**
-   * `channel`: the request came through this server's protected channel (bridge-channel.ts), to the listener it binds for
-   * that alone. It is never a local connection, whatever address it comes from, and only a bearer token admits it.
-   */
-  readonly peer: { kind: "socket" } | { kind: "channel" } | { kind: "relay"; device: DeviceMatch; sessionId: string; serverId: string; key: string };
+  readonly peer: { kind: "socket" } | { kind: "relay"; device: DeviceMatch; sessionId: string; serverId: string; key: string };
   readonly services: RequestServices;
   readonly relayBodyBudget?: EventStreamBudget | undefined;
   /**
@@ -148,7 +138,7 @@ export interface ServerContext {
   readonly ownerSocket?: boolean;
   /**
    * The request came to the opt-in LAN HTTPS listener (apps/host/services/access/lan-https.ts), from a private IPv4 peer:
-   * it gets in only with the token or a paired device, never as an open install, by the bridge token,
+   * it gets in only with the token or a paired device, never as an open install,
    * and its wrong tokens share one budget with every other peer there.
    */
   readonly lanHttps?: boolean;

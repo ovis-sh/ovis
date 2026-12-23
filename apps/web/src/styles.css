@@ -2562,11 +2562,6 @@ button {
     min-height: var(--touch-target);
     height: var(--touch-target);
   }
-
-  .machine-dialog summary {
-    min-height: var(--touch-target);
-    align-content: center;
-  }
 }
 
 @media (max-width: 480px) {

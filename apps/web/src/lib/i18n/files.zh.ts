@@ -254,4 +254,5 @@ export const FILES_ZH: Record<string, string> = {
   "No matching files": "没有匹配的文件",
   "Only the first {n} are shown; type a name to find the rest.": "仅显示前 {n} 项；输入名称可查找其余项。",
   "Only the best {n} matches are shown.": "仅显示最匹配的 {n} 项。",
+  "{done} of {total}": "{done} / {total}",
 };

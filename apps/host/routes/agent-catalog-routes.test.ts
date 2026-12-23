@@ -15,7 +15,6 @@ import type { MachineManager } from "../services/machines/machines.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 
 const BROWSER_TOKEN = "catalog-browser-token";
-const BRIDGE_TOKEN = "c".repeat(64);
 const WATCH_TOKEN = "w".repeat(64);
 
 describe("GET /api/agent-catalog", () => {
@@ -42,7 +41,7 @@ describe("GET /api/agent-catalog", () => {
       profileRevision: async () => { profileChecks++; return 0; },
     });
     const agentDetector = new AgentDetector({ locate: catalogLocator({ probe }), home, env: {} });
-    server = createServer({ port: 0, hostname: "127.0.0.1", stateDir: state, token: BROWSER_TOKEN, bridgeToken: BRIDGE_TOKEN, machines: false, sidecar: false, tailscaleOwner: null, agentDetector });
+    server = createServer({ port: 0, hostname: "127.0.0.1", stateDir: state, token: BROWSER_TOKEN, machines: false, sidecar: false, tailscaleOwner: null, agentDetector });
   });
   afterEach(() => { process.env["PATH"] = savedPath; });
   afterAll(async () => {
@@ -78,16 +77,14 @@ describe("GET /api/agent-catalog", () => {
     expect([dsh.install, typeof dsh.no_install]).toEqual([null, "string"]);
   });
 
-  it("answers a watch device and the connection server's bridge token, and refuses no credential and a write", async () => {
+  it("answers a watch device and the owner, and refuses no credential and a write", async () => {
     process.env["PATH"] = bin;
     const checks = profileChecks;
     expect((await fetch(url("/api/agent-catalog"))).status).toBe(401);
     const watched = await fetch(url("/api/agent-catalog"), { headers: { cookie: `ovis_device=${WATCH_TOKEN}`, "x-forwarded-for": "100.64.0.9" } });
     expect(watched.status).toBe(200);
-    expect((await fetch(url("/api/agent-catalog?profile-recheck=0"), { headers: bearer(BRIDGE_TOKEN) })).status).toBe(200);
+    expect((await fetch(url("/api/agent-catalog?profile-recheck=0"), { headers: bearer(BROWSER_TOKEN) })).status).toBe(200);
     expect(profileChecks).toBe(checks);
-    expect((await fetch(url("/api/agent-catalog"), { headers: bearer(BRIDGE_TOKEN) })).status).toBe(200);
-    expect(profileChecks).toBeGreaterThan(checks);
     expect((await fetch(url("/api/agent-catalog"), { headers: bearer(BROWSER_TOKEN) })).status).toBe(200);
     expect(profileChecks).toBeGreaterThan(checks);
     const watchPost = await fetch(url("/api/agent-catalog"), { method: "POST", headers: { cookie: `ovis_device=${WATCH_TOKEN}`, "x-forwarded-for": "100.64.0.9", origin: url("") } });
@@ -116,9 +113,9 @@ describe("GET /api/agent-catalog", () => {
     }
   });
 
-  it("reaches another PC's catalog through the PC proxy with that PC's bridge token", async () => {
+  it("reaches another PC's catalog through the PC proxy with its endpoint's token", async () => {
     process.env["PATH"] = bin;
-    const manager = { endpoint: (id: string) => id === "remote" ? { url: url(""), token: BRIDGE_TOKEN } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
+    const manager = { endpoint: (id: string) => id === "remote" ? { url: url(""), token: BROWSER_TOKEN } : null, trackTerminal: () => () => {} } as unknown as MachineManager;
     const response = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/remote/agent-catalog"), manager);
     expect(response.status).toBe(200);
     const direct = await (await fetch(url("/api/agent-catalog"), { headers: bearer(BROWSER_TOKEN) })).json();

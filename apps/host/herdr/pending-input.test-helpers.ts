@@ -4,6 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createServer } from "../index.ts";
+import { TOKEN_COOKIE } from "../services/access/auth.ts";
 import * as herdrClient from "./client.ts";
 import { herdrRpc, paneRead, sessionSnapshot } from "./client.ts";
 import { leftByEndedRuns, runLabel, testSocketPath, closeTestWorkspaces } from "../../../scripts/test-herdr.ts";
@@ -228,7 +229,9 @@ process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write("\\x1
     // the collector hears every status report from here on. On a busy PC the test's first report could otherwise reach herdr
     // before the collector's first snapshot: that snapshot would already hold it, and no pane-status would ever be sent
     await server.statusReady;
-    const socket = new Socket(server.port); entry.sockets.push(socket);
+    // a server with a token lets its own page in with the token's cookie
+    const cookie = options.token ? `${TOKEN_COOKIE}=${options.token}` : undefined;
+    const socket = new Socket(server.port, "/ws", cookie); entry.sockets.push(socket);
     await socket.attach(pane);
     const bytes = () => readFileSync(log, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line) as string).join("");
     const waitBytes = async (ending: string) => {
@@ -275,7 +278,7 @@ process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write("\\x1
     };
     const removed = (id: string, outcome = "sent", reader = socket) => reader.wait((frame) => frame.type === "pending-messages" && frame.pane_id === pane
       && (outcome === "held" ? frame.held?.includes(id) : frame.removed?.some((entry: any) => entry.id === id && entry.outcome === outcome)));
-    const another = async (attach = true, chat = false) => { const reader = new Socket(server.port); entry.sockets.push(reader); if (attach) await reader.attach(pane, chat); else await reader.wait((frame) => frame.type === "snapshot"); return reader; };
+    const another = async (attach = true, chat = false) => { const reader = new Socket(server.port, "/ws", cookie); entry.sockets.push(reader); if (attach) await reader.attach(pane, chat); else await reader.wait((frame) => frame.type === "snapshot"); return reader; };
     return { screenFile, pane, port: server.port, server, socket, bytes, waitBytes, state, showScreen, queue, removed, another, replacementLog, ompReports };
   }
 

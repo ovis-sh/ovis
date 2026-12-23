@@ -5,14 +5,14 @@ import { otherPcId } from "./otherPcs.ts";
 import { openPage } from "../page.fixture.ts";
 import { getTransport, setTransport } from "../transport.ts";
 import { usePcLinks } from "./pcLinks.ts";
-import { pcLinksAnswer } from "./pcLinksCache.ts";
+import { pcLinksAnswer, pcLinksRead } from "./pcLinksCache.ts";
 import { useReachedPcs } from "./pcLinksReach.ts";
 
 const pc = "a".repeat(32), other = "b".repeat(32), key = `ovis:pc-links:${pc}`;
 const device = pcLinksDeviceKey("other device"), day = "2026-12-08";
 function answer(at = Date.now()): PcLinks {
   const date = (ms: number) => new Date(ms).toISOString();
-  return { v: 1, checked_at: date(at), links: [{ id: "work", kind: "ssh", name: "Work", state: "connected" }],
+  return { v: 1, checked_at: date(at), links: [{ id: "work", kind: "address", name: "Work", state: "connected" }],
     browsers: [{ id: "old", label: "Old", connected: false, last_seen_at: date(at - 31 * 86_400_000) },
       { id: "new", label: "New", connected: true, last_seen_at: date(at) }],
     devices: [{ account_device_key: device, connected: true, route: "relay", last_used_day: day }] };
@@ -71,14 +71,19 @@ it("reads a newer PC's unknown word as not known, keeping the rest of its answer
   expect(pcLinksAnswer(newer)).toEqual({ ...known, links: [{ id: "odd", kind: null, name: "Odd", state: null }, ...known.links],
     devices: [{ account_device_key: device, connected: true, last_used_day: day }] });
   // what is not a v1 answer at all is still nothing
-  expect(pcLinksAnswer({ ...known, links: [{ id: 1, kind: "ssh", name: "Odd", state: "connected" }] })).toBeNull();
+  expect(pcLinksAnswer({ ...known, links: [{ id: 1, kind: "address", name: "Odd", state: "connected" }] })).toBeNull();
+});
+
+it("reads a PC an older Ovis reaches by a way this one does not know as up", () => {
+  const lab = "e".repeat(32);
+  const parsed = pcLinksAnswer({ ...answer(), links: [{ id: "lab", kind: "ssh", name: "Lab", state: "connected", server_id: lab }] });
+  expect([...pcLinksRead([{ id: pc, answer: parsed!, live: true }]).reached]).toEqual([lab]);
 });
 
 it("keeps a newer PC's unknown wait on a person out of its answer and its cache, reading that link as not known", () => {
   const known = answer();
   const parsed = pcLinksAnswer({ ...known, links: [{ ...known.links[0]!, state: "reconnecting", action_required: "approve_on_watch" }] });
-  expect(parsed?.links).toEqual([{ id: "work", kind: "ssh", name: "Work", state: null }]);
-  expect(pcLinksAnswer({ ...known, links: [{ ...known.links[0]!, action_required: "update_bridge" }] })?.links[0]?.action_required).toBe("update_bridge");
+  expect(parsed?.links).toEqual([{ id: "work", kind: "address", name: "Work", state: null }]);
 });
 
 it("keeps one read and one parse of a PC's kept answer while nothing changes, and the same result object", async () => {
@@ -106,7 +111,7 @@ it("keeps one read and one parse of a PC's kept answer while nothing changes, an
 it("marks a PC reached only from a live answer of an On PC, never a kept or timed-out one", async () => {
   const page = openPage(), before = getTransport();
   const reachedId = "c".repeat(32), late = Promise.withResolvers<Response>(), deadline = new AbortController();
-  const linked = { ...answer(), links: [{ id: "to-c", kind: "ssh" as const, name: "C", state: "connected" as const, server_id: reachedId }] };
+  const linked = { ...answer(), links: [{ id: "to-c", kind: "address" as const, name: "C", state: "connected" as const, server_id: reachedId }] };
   let silent = false, linkState: "connected" | "reconnecting" = "connected", reached: ReadonlySet<string> = new Set();
   function Probe({ on }: { on: boolean }) {
     usePcLinks(true, [{ server_id: pc, machineId: otherPcId(pc), word: on ? "on" : "off" }]);
@@ -164,7 +169,7 @@ it("a five-second deadline drops only what the silent PC reaches, even if its bo
   const page = openPage(), before = getTransport();
   const late = Promise.withResolvers<Response>(), deadline = new AbortController();
   const reachedId = "c".repeat(32), siblingId = "d".repeat(32);
-  const reaches = (server_id: string): PcLinks => ({ ...answer(), links: [{ id: "link", kind: "ssh", name: "Link", state: "connected", server_id }] });
+  const reaches = (server_id: string): PcLinks => ({ ...answer(), links: [{ id: "link", kind: "address", name: "Link", state: "connected", server_id }] });
   let silent = false, reached: ReadonlySet<string> = new Set();
   function Probe() {
     usePcLinks(true, [pc, other].map(id => ({ server_id: id, word: "on", machineId: otherPcId(id) })));

@@ -143,7 +143,7 @@ interface PhonePc {
   readonly name: string;
   /** the start of its relay ID, where another row has the same name (pcNames.ts), drawn whole after the name */
   readonly tail?: string | undefined;
-  readonly way: PcWay;
+  readonly way: PcWay | "ssh";
   /** a PC saved by several ways: each, the first `way`, which Forget PCs lists one to a line, each with its own Forget */
   readonly ways?: readonly WayLine[];
   /** a PC saved by several ways: the saved ways its tap does not open, which its More ways lists */
@@ -171,7 +171,7 @@ interface PhonePc {
  */
 interface WayLine {
   readonly key: string;
-  readonly way: PcWay;
+  readonly way: PcWay | "ssh";
   readonly address?: string | undefined;
   readonly forget?: (() => void) | undefined;
   readonly kept?: "account" | "ssh" | undefined;

@@ -1470,7 +1470,7 @@ it("machine profile refuses its closed controls to a device through the relay wi
   const f = await machineFixture();
   await f.start();
   const peer = await client(f, await f.offer());
-  for (const target of ["/api/herdr/update", "/api/runtime/move", "/api/machines", "/api/fleet/enable", "/api/bridge"]) {
+  for (const target of ["/api/herdr/update", "/api/runtime/move", "/api/machines", "/api/fleet/enable"]) {
     const response = await peer.http(target, { method: "POST", headers: [["x-herdr-update", "1"]] });
     expect([target, response.status, (await response.json() as { error: { code: string } }).error.code]).toEqual([target, 409, "machine_profile"]);
   }

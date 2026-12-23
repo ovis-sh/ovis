@@ -19,7 +19,7 @@ const patch = `(() => {
   const names = { local: "Laptop", work: "Work PC", lab: "Lab PC" };
   const roster = (original) => ids.map((id) => {
     const machine = structuredClone(original.find((item) => item.id === "local"));
-    machine.id = id; machine.kind = id === "local" ? "local" : "ssh";
+    machine.id = id; machine.kind = id === "local" ? "local" : "address";
     machine.name = names[id];
     machine.state = "connected";
     return machine;

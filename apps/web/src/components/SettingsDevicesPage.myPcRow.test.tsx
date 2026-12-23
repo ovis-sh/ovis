@@ -19,7 +19,7 @@ import { readRemovals } from "../lib/relay/removedPcs.ts";
 import { PagePcs } from "./PagePcs.tsx";
 import { MyPcRow, MyPcRows } from "./SettingsDevicesPage.tsx";
 
-const ssh = { id: "box", kind: "ssh", name: "Box", enabled: true, state: "connected", snapshot: null, error: null, action_required: null, server_id: "c".repeat(32) } as unknown as Machine;
+const box = { id: "box", kind: "address", name: "Box", enabled: true, state: "connected", snapshot: null, error: null, server_id: "c".repeat(32) } as unknown as Machine;
 
 let page: Page;
 
@@ -41,8 +41,8 @@ afterEach(async () => {
   await page.close();
 });
 
-const draw = async (props: { outside?: boolean; removable?: boolean; onRemove?: () => void } = {}) => {
-  await page.render(createElement(SettingsProvider, null, createElement("ul", null, createElement(MyPcRow, { machine: ssh, outside: props.outside ?? false, items: props.removable === false ? [] : [{ id: "remove", label: "Remove PC…", icon: Trash2, run: props.onRemove ?? (() => {}) }] }))));
+const draw = async (props: { removable?: boolean; onRemove?: () => void } = {}) => {
+  await page.render(createElement(SettingsProvider, null, createElement("ul", null, createElement(MyPcRow, { machine: box, items: props.removable === false ? [] : [{ id: "remove", label: "Remove PC…", icon: Trash2, run: props.onRemove ?? (() => {}) }] }))));
   return page.one<HTMLLIElement>("li.devices-row");
 };
 const items = () => [...document.querySelectorAll<HTMLElement>("[data-item]")];
@@ -50,30 +50,8 @@ const pointer = (type: string, target: Element) => act(async () => {
   target.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", clientX: 20, clientY: 10 }) as unknown as Event);
 });
 
-it("names an SSH PC's way, and marks one the account does not list with a tag that says how to bring it in", async () => {
-  const row = await draw({ outside: true });
-  expect(row.querySelector(".devices-kind")!.textContent).toBe("SSH");
-  const tag = row.querySelector<HTMLButtonElement>(".devices-kind.is-outside")!;
-  expect(row.querySelector(".devices-outside-why")).toBeNull();
-  await act(async () => { tag.click(); });
-  expect([tag.getAttribute("aria-expanded"), row.querySelector(".devices-outside-why") !== null]).toEqual(["true", true]);
-  await page.render(null);
-  expect((await draw({ outside: false })).querySelector(".is-outside")).toBeNull();
-});
-
-it("says why Ovis refused an SSH PC under its word, and nothing more of a failure the next try may clear", async () => {
-  const refusal = "This PC's home folder /home/ann can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.";
-  const lines = async (patch: Partial<Machine>) => {
-    await page.render(createElement(SettingsProvider, null, createElement("ul", null, createElement(MyPcRow, { machine: { ...ssh, state: "reconnecting", failing_ms: 60_000, ...patch }, outside: false, items: [] }))));
-    return [...page.container.querySelectorAll(".settings-description")].map((line) => line.textContent);
-  };
-  expect(await lines({ error: refusal })).toEqual(["Could not reach this machine", refusal]);
-  for (const error of ["Too many authentication failures", "ann@box: Permission denied (publickey)."]) {
-    expect(await lines({ error })).toEqual(["Could not reach this machine", "Box did not accept this web server's SSH key or password."]);
-  }
-  expect(await lines({ error: "ssh: connect to host box port 22: Connection refused" })).toEqual(["Could not reach this machine"]);
-  expect(await lines({ error: "Remote herdr unavailable (503)" })).toEqual(["Could not reach this machine"]);
-  expect(await lines({ state: "connected", error: null })).toEqual(["On"]);
+it("names the way a PC was added", async () => {
+  expect((await draw()).querySelector(".devices-kind")!.textContent).toBe("Address");
 });
 
 it("offers Remove PC from the row's menu button, which the keyboard and a screen reader reach, and runs it", async () => {
@@ -92,7 +70,7 @@ it("keeps a pairing replaced in another window while Remove PC was awaiting conf
   const store = new MemoryDeviceStore();
   const offer = testOffer();
   const id = offer.server_id;
-  const machine = { ...ssh, id: otherPcId(id), kind: "relay" as const, server_id: id };
+  const machine = { ...box, id: otherPcId(id), kind: "relay" as const, server_id: id };
   const first = { ...offer, device_id: "device", public_spki: "first", private_key: {} as CryptoKey, label: "Box" };
   store.devices.set(id, first);
   const list = spyOn(indexedDeviceStore, "list").mockImplementation(() => store.list());
@@ -106,7 +84,7 @@ it("keeps a pairing replaced in another window while Remove PC was awaiting conf
     [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(button => button.textContent === "Remove PC")!.click();
   });
   try {
-    await page.render(<SettingsProvider><MyPcRows machines={[machine]} accountPcs={null} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} /></SettingsProvider>);
+    await page.render(<SettingsProvider><MyPcRows machines={[machine]} accountPcs={null} onAccountChanged={() => {}} relayKey="" watching={false} /></SettingsProvider>);
     await request();
     const replacement = { ...first, public_spki: "second" };
     store.devices.set(id, replacement);
@@ -146,8 +124,8 @@ it("opens the menu on a held touch, keeps the lift's click, and runs an item tha
 
 it("tells this PC, a PC it reaches and the account's PCs of one name apart by the start of their relay IDs", async () => {
   const machines = spyOn(Api, "fetchMachines").mockResolvedValue([]);
-  const here = { ...ssh, id: "local", kind: "local", name: "Desk", server_id: `0105${"a".repeat(28)}` } as Machine;
-  const reached = { ...ssh, name: "Desk", server_id: `29c6${"b".repeat(28)}` } as Machine;
+  const here = { ...box, id: "local", kind: "local", name: "Desk", server_id: `0105${"a".repeat(28)}` } as Machine;
+  const reached = { ...box, name: "Desk", server_id: `29c6${"b".repeat(28)}` } as Machine;
   const listed = (server_id: string, name: string): MyPc => ({ server_id, name, offline: false, outdated: false, last_seen_at: null, added_at: null, listed: true, joined: true, paired: false, linked: false });
   const pcs = [listed(`77ab${"c".repeat(28)}`, "desk"), listed("d".repeat(32), "Laptop")];
   const source: AccountPcsSource = { store: memoryAccountStore(), account: async () => "acct", list: async () => ({ account: "acct", pcs }) };
@@ -155,10 +133,10 @@ it("tells this PC, a PC it reaches and the account's PCs of one name apart by th
   globalThis.fetch = Object.assign(async () => Response.json({ account: "acct", phase: "online", blocked: null, pcs: [] }), { preconnect: savedFetch.preconnect });
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={[here, reached]} accountSource={source}>
-      <MyPcRows machines={[here, reached]} accountPcs={pcs} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} />
+      <MyPcRows machines={[here, reached]} accountPcs={pcs} onAccountChanged={() => {}} relayKey="" watching={false} />
     </PagePcs></SettingsProvider>);
   } finally { globalThis.fetch = savedFetch; }
-  expect([...document.querySelectorAll(".settings-label")].map((label) => label.textContent)).toEqual(["Desk · 0105This PC", "Desk · 29c6SSH", "desk · 77abPC", "LaptopPC"]);
+  expect([...document.querySelectorAll(".settings-label")].map((label) => label.textContent)).toEqual(["Desk · 0105This PC", "Desk · 29c6Address", "desk · 77abPC", "LaptopPC"]);
   // Remove PC's confirm names the row's PC with its tail too
   await act(async () => { document.querySelector<HTMLButtonElement>(".devices-row-menu")!.click(); });
   await act(async () => { items().find((item) => item.dataset["item"] === "remove")!.click(); });
@@ -167,7 +145,7 @@ it("tells this PC, a PC it reaches and the account's PCs of one name apart by th
 });
 
 it("keeps the remaining twin's name tail when the other twin is removed here", async () => {
-  const twins = ["ecf4", "e3ec"].map(tail => ({ ...ssh, id: `account-${tail.padEnd(32, "a")}`, kind: "relay" as const, name: "Twin", server_id: tail.padEnd(32, "a") }));
+  const twins = ["ecf4", "e3ec"].map(tail => ({ ...box, id: `account-${tail.padEnd(32, "a")}`, kind: "relay" as const, name: "Twin", server_id: tail.padEnd(32, "a") }));
   const [first, second] = twins;
   if (!first || !second) throw new Error("Missing fixture twins");
   const current = [first];
@@ -184,7 +162,7 @@ it("keeps the remaining twin's name tail when the other twin is removed here", a
   try {
     page.window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: second.server_id, why: "here", account: "acct", at: 1 }]));
     await page.render(<SettingsProvider><PagePcs shown browserDrive machines={current} accountSource={source}>
-      <MyPcRows machines={current} accountPcs={null} accountReachable={false} onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
+      <MyPcRows machines={current} accountPcs={null} onAccountChanged={noop} relayKey="" watching={false} />
     </PagePcs></SettingsProvider>);
     const rows = [...page.container.querySelectorAll(".my-pcs .devices-row")];
     expect(rows.map(row => [row.querySelector(".settings-label")?.firstChild?.textContent,
@@ -204,13 +182,13 @@ it("puts the device list's Check now at the end of this PC's own row, on the lin
   const machines = spyOn(Api, "fetchMachines").mockResolvedValue([]);
   const reads: { check: boolean; answer(devices: PairedDevice[]): void }[] = [];
   const devices = spyOn(Api, "fetchDevices").mockImplementation((check = false) => new Promise<PairedDevice[]>((answer) => { reads.push({ check, answer }); }));
-  const here = { ...ssh, id: "local", kind: "local", name: "Desk" } as Machine;
+  const here = { ...box, id: "local", kind: "local", name: "Desk" } as Machine;
   const browser: PairedDevice = { id: "browser", label: "Chrome (Windows)", role: "drive", created_at: "2026-12-01T00:00:00Z", last_seen_at: null, current: false };
   const phone: PairedDevice = { ...browser, id: "phone", label: "Pixel 9", via_relay: true };
   // as the page wires them (DevicesPage): this PC's row hands over its end, and the list under it puts Check now there
   function Page() {
     const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-    return createElement(MyPcRows, { machines: [here], accountPcs: null, accountReachable: true, onAccountChanged: () => {}, relayKey: "", watching: false, onSetup: () => {}, selfAction: setSlot },
+    return createElement(MyPcRows, { machines: [here], accountPcs: null, onAccountChanged: () => {}, relayKey: "", watching: false, selfAction: setSlot },
       createElement(DevicesPanel, { auth: null, checkSlot: slot }));
   }
   /** every Check now on the page, by the row it is in */

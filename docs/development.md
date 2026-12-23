@@ -25,14 +25,12 @@ Release run succeeds (`pr-merge --unfreeze` when the release is put off).
    to [release-summaries.json](../release-summaries.json): the lists `new`, `improved` and `fixed` (an
    empty one left out) in every language of `SUMMARY_LANGUAGES` (`packages/protocol/update.ts`), with the same number
    of lines in each, or the tests and the Release run fail. A fragment merged later is moved into the
-   version by hand. Do what `scripts/release-guards.ts` asks: raise `REMOTE_BUNDLE_VERSION` in
-   `packages/protocol/machines.ts`, or deploy the telemetry Worker ([apps/telemetry/README.md](../apps/telemetry/README.md#deploy))
-   and commit what `bun scripts/release-guards.ts --worker-deployed` writes. A contract change first runs
-   the oldest phone client against it ([The phone app's client](#the-phone-apps-client)).
+   version by hand. Do what `scripts/release-guards.ts` asks: deploy the telemetry Worker
+   ([apps/telemetry/README.md](../apps/telemetry/README.md#deploy)) and commit what
+   `bun scripts/release-guards.ts --worker-deployed` writes. A contract change first runs the oldest
+   phone client against it ([The phone app's client](#the-phone-apps-client)).
 2. Merge it after CI passes.
-3. If it raised `REMOTE_BUNDLE_VERSION` to N, push the tag `remote-vN` on the merged commit and wait for
-   the **Remote PC bundles** workflow to publish it ([remote PCs](remote-pcs.md)).
-4. Once main's CI run of the release commit is green, run **Actions → Release → Run workflow** on `main`
+3. Once main's CI run of the release commit is green, run **Actions → Release → Run workflow** on `main`
    with `X.Y.Z` (`gh workflow run release.yml --ref main -f version=X.Y.Z`). **revalidate** runs the whole
    CI again.
 

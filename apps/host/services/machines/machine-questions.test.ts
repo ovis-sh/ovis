@@ -13,7 +13,7 @@ import type { PushService } from "../notify/push-payload.ts";
 import { createPushService } from "../notify/push.ts";
 import { MachineManager } from "./machines.ts";
 
-type Runtime = { machine: Machine; endpoint?: { url: string; token: string } | undefined; ssh?: { close(): void } | undefined };
+type Runtime = { machine: Machine; endpoint?: { url: string; token: string } | undefined };
 type Drive = { machines: Map<string, Runtime>; runtime(machine: Machine): Runtime; observe(runtime: Runtime): Promise<void>; refresh(runtime: Runtime): Promise<void>; disconnect(runtime: Runtime): void };
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
@@ -28,7 +28,11 @@ async function remotePc() {
     panes: open ? [row()] : [], agents: open ? [{ ...row(), state_change_seq: changes }] : [] });
   const bridge = Bun.serve<undefined>({
     port: 0, hostname: "127.0.0.1",
-    fetch: (request, server) => new URL(request.url).pathname === "/ws" ? server.upgrade(request) ? undefined : new Response(null, { status: 400 }) : jsonResponse({ snapshot: session() }),
+    fetch(request, server) {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
+      return pathname === "/api/session" ? jsonResponse({ snapshot: session() }) : new Response(null, { status: 404 });
+    },
     websocket: { open(next) { socket = next; opened.resolve(); }, message() {} },
   });
   const root = mkdtempSync(join(tmpdir(), "ovis-machine-questions-"));
@@ -47,7 +51,7 @@ async function remotePc() {
   const manager = new MachineManager(join(root, "state"), push, new CompletionTracker(null), async () => ({ ...session(), panes: [], agents: [] }));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }), () => bridge.stop(true), () => manager.stop());
   const drive = manager as unknown as Drive;
-  const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "ssh", enabled: true, state: "connecting", error: null, snapshot: null });
+  const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "address", address: "https://pc.example", enabled: true, state: "connecting", error: null, snapshot: null, herdr: { version: "fixture", protocol: 22 } });
   drive.machines.set("remote", runtime);
   /** Until the alerts have read a settled roster that shows the PC as it is now: a refresh asked for while another one runs returns at once. */
   const read = async (): Promise<void> => {
@@ -59,7 +63,6 @@ async function remotePc() {
   };
   const link = async (): Promise<void> => {
     runtime.endpoint = { url: `http://127.0.0.1:${bridge.port}`, token: "fixture-token" };
-    runtime.ssh = { close() {} };
     opened = Promise.withResolvers<void>();
     await drive.observe(runtime);
     await opened.promise;

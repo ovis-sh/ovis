@@ -334,7 +334,7 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
       {tabs.map((tab) => (
         <UiTabsPanel key={tab.id} value={tab.id} keepMounted className="doc-panel-view flex-auto min-w-0 min-h-0 flex flex-col [&[hidden]]:hidden">
           {opened.has(tab.id) && tab.doc.kind === "web" && <PageTab reloads={revisions.get(tab.id) ?? 0}>
-            {renderPage?.(tab.doc, () => closeTab(tab.id), shown && tab.id === front) ?? <BrowserPanelNotice address={nameOf(tab, machineId)} pc={machineName} failure="browser_wrong_pc" onRetry={() => reload(tab.id)} />}
+            {renderPage?.(tab.doc, () => closeTab(tab.id), shown && tab.id === front) ?? <BrowserPanelNotice address={nameOf(tab, machineId)} pc={machineName} failure="browser_not_web" onRetry={() => reload(tab.id)} />}
           </PageTab>}
           {opened.has(tab.id) && tab.doc.kind !== "web" && <LazySurface mode="pane" onClose={() => closeTab(tab.id)} resetKey={tab.id}>
             {tab.doc.kind === "file"

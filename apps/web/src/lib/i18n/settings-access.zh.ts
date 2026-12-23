@@ -4,7 +4,7 @@
  * so a key lives in only one of them; its header lists the settings files and the register.
  */
 export const SETTINGS_ACCESS_ZH: Record<string, string> = {
-"phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH add PC remote PCs": "手机 浏览器 PC 配对 配对码 QR 中继 Tailscale Wi-Fi SSH 添加 PC 远程 PC",
+"phone browser PC pair pairing code QR relay Tailscale Wi-Fi address add PC remote PCs": "手机 浏览器 PC 配对 配对码 QR 中继 Tailscale Wi-Fi 地址 添加 PC 远程 PC",
   "Devices and access": "设备与访问",
   "Named agent groups": "自命名代理分组",
   "Agents under workspaces": "在工作区下显示代理",
@@ -21,7 +21,7 @@ export const SETTINGS_ACCESS_ZH: Record<string, string> = {
   "Today|relay data": "今天",
   "Last 7 days|relay data": "最近 7 天",
   "Tablet": "平板",
-  "machines computers ssh bridge plugins phone pair relay QR code Remote PCs": "机器 电脑 ssh 桥接 插件 手机 配对 中继 QR 代码 远程 PC",
+  "machines computers plugins phone pair relay QR code Remote PCs": "机器 电脑 插件 手机 配对 中继 QR 代码 远程 PC",
   "Connected to this PC": "已连接到此电脑的设备",
   "Remote action log": "远程操作记录",
   "What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.": "其他设备、PC 以及 MCP 或 SDK 客户端在这台 PC 上的操作会写入这台 PC 上只有你能读取的文件，不会发送到任何地方。不记录输入的文字、消息和文件内容，也不记录你在这台 PC 屏幕上的操作。",

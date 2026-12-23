@@ -30,7 +30,6 @@ anywhere.
   - `relay` or `device`: the paired device's id and label.
   - `tailscale`: the login and its tailnet node.
   - `token` and `open`: the address.
-  - `bridge`: the connection server of another PC that manages this one. That PC logs which of its devices asked.
   - `local`: a program on this PC that named itself.
 - `client` and `tool`: the name a program gave itself, such as `mcp:claude-code` (`ovis mcp` with the MCP client's
   name), `ovis-sdk` (`ovis sdk call`) or what an SDK caller set (`createOvisClient({ client })`), and the tool it was
@@ -71,8 +70,8 @@ variables, tokens, or any request field outside the target list above.
   PCs, and scrolling a pane's view.
 - A request refused before it reaches its route (no sign-in, a watch device's write, the wrong origin). The per-request
   log `http-requests.jsonl` has those.
-- Frames sent through this PC to another PC's terminal. That PC logs them with `who: bridge`, and this PC logs the
-  connection.
+- Frames sent through this PC to another PC's terminal. That PC logs them, with the device this PC is paired there as,
+  and this PC logs the connection.
 
 ## Where it hooks
 

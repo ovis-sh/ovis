@@ -82,7 +82,7 @@ describe("a pull request's reach into the browser jobs", () => {
     ["the phone apps' own folders", ["apps/mobile/android/app/build.gradle", "apps/mobile/ios/App/Info.plist", "apps/mobile/store/listing.json"]],
     ["the installers", ["install.sh", "install.ps1"]],
     ["the runner launcher", ["scripts/self-hosted-runner/run.sh"]],
-    ["another workflow", [".github/workflows/beta.yml", ".github/workflows/remote-bundles.yml"]],
+    ["another workflow", [".github/workflows/beta.yml", ".github/workflows/windows-install.yml"]],
     ["a changelog fragment beside a unit test", ["changelog.d/fix.md", "apps/host/store.test.ts"]],
   ])("leaves them out for %s", (_, paths) => {
     expect(reach(...paths)).toBe("browser=false\n");

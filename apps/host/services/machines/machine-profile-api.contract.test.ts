@@ -4,6 +4,8 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { files, read, stripComments } from "../../../../scripts/source-scan.ts";
 import { FakeAccountService } from "../../../../packages/mux/account-service-fake.ts";
+import { EXEC_PATH } from "../../../../packages/protocol/machine-exec.ts";
+import { JOB_PATH } from "../../../../packages/protocol/machine-jobs.ts";
 import { unmanagedUpdateStatus } from "../../../../packages/protocol/update.ts";
 import { createServer } from "../../index.ts";
 import * as herdr from "../../herdr/client.ts";
@@ -329,7 +331,7 @@ const restricted = [
   "/api/herdr/update", "/api/runtime", "/api/runtime/move", "/api/runtime/move/install",
   "/api/runtime/move/stop", "/api/runtime/move/stop-all", "/api/runtime/move/end-previous", "/api/runtime/move/reopen", "/api/runtime/move/start", "/api/runtime/move/cancel",
   "/api/relay/direct", "/api/machines", "/api/pc-links", "/api/machines/ssh-candidates",
-  "/api/fleet/machines", "/api/fleet/invites", "/api/fleet/restore/confirm", "/api/bridge", "/api/devices/pair/start",
+  "/api/fleet/machines", "/api/fleet/invites", "/api/fleet/restore/confirm", "/api/devices/pair/start",
   "/api/agent-skills",
 ];
 it.each(restricted)("refuses %s even to an owner in the machine profile", async (path) => {
@@ -422,15 +424,6 @@ it("lets nobody in by a Tailscale identity header, the machine's own login inclu
   expect((await fetch(`http://127.0.0.1:${profile}/api/session`, { headers: identity })).status).toBe(401);
   const health = await fetch(`http://127.0.0.1:${profile}/api/health`, { headers: identity });
   expect(await health.text()).toBe('{"ok":true}');
-});
-
-it("treats the bridge token as nobody in the profile", async () => {
-  const bridgeToken = "machine-contract-bridge-token";
-  const { profile, ordinary } = pair({ token, bridgeToken, tailscaleOwner: null });
-  const bearer = { authorization: `Bearer ${bridgeToken}` };
-  expect((await fetch(`http://127.0.0.1:${ordinary}/api/session`, { headers: bearer })).status).toBe(200);
-  expect((await fetch(`http://127.0.0.1:${profile}/api/session`, { headers: bearer })).status).toBe(401);
-  expect(await (await fetch(`http://127.0.0.1:${profile}/api/health?scope=bridge`, { headers: bearer })).text()).toBe('{"ok":true}');
 });
 
 function profileServer(prepare: (stateDir: string) => void = () => {}) {
@@ -578,7 +571,7 @@ const reads = (cwd: string): Record<string, () => unknown> => ({
 });
 
 function shippedRoutes(): string[] {
-  const paths = new Set<string>();
+  const paths = new Set<string>([EXEC_PATH, JOB_PATH]);
   for (const file of [...new Set(["apps/host/agents/**/*.ts", "apps/host/services/**/*.ts", "apps/host/account/**/*.ts", "apps/host/panes/**/*.ts", "apps/host/platform/**/*.ts", "apps/host/dialogs/**/*.ts", "apps/host/core/**/*.ts", "apps/host/*.ts", "apps/host/routes/**/*.ts", "apps/host/relay/**/*.ts", "apps/host/herdr-core/**/*.ts", "apps/host/skills/**/*.ts", "server/**/*.ts", "packages/hc/**/*.ts", "packages/protocol/user-home.ts", "apps/host/approvals/**/*.ts", "apps/host/terminal/**/*.ts", "apps/host/herdr-host/**/*.ts", "apps/host/pane-models/**/*.ts", "apps/host/herdr/**/*.ts", "apps/host/pty/**/*.ts", "apps/host/skill-invocations/**/*.ts", "apps/host/fixtures/**/*.ts", "apps/host/runtime/**/*.ts", "apps/cli/main.ts"].flatMap((pattern) => files(pattern)))].sort().filter((name) => !/\.test\.ts$|\.fake\.ts$/.test(name))) {
     for (const match of stripComments(read(file)).matchAll(/["'`](\/api\/[A-Za-z0-9_\-/]+)["'`]/g)) paths.add(match[1]!.replace(/\/$/, ""));
   }

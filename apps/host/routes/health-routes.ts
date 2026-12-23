@@ -13,7 +13,7 @@ import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.t
 
 /** /api/health: who the caller is here, and what this PC and its herdr are. */
 export function healthRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
-  const { request, url, pathname, ctx, access, bridgeAuthorized, requestIngress, ownWindow, authenticated } = route;
+  const { request, url, pathname, ctx, access, requestIngress, ownWindow, authenticated } = route;
   const { options, hostname, token, bootId, devices } = ctx.services;
   const { sidecar } = ctx.services.core;
   if (pathname === "/api/health") return (async () => {
@@ -51,8 +51,7 @@ export function healthRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAn
     // Only a driving owner is told: a session name can name a project, which a watching device or
     // a stranger on an open install has no need to read
     const owner = access.level === "full" && access.role === "drive" && access.via !== "open";
-    // the connection server that reaches this PC with its bridge token shows its move badge from them
-    const herdr_runtime = owner || bridgeAuthorized ? options.runtimeService?.facts() : undefined;
+    const herdr_runtime = owner ? options.runtimeService?.facts() : undefined;
     // the devices the owner is shown apart (`ovis status`): outside the account, and members on their own word
     const account_devices = owner ? devices.accountGroups() : undefined;
     if (options.profile === "machine") {

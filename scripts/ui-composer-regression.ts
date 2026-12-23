@@ -56,19 +56,18 @@ export async function uiComposerStart(m: UiShared, s: UiSetup, a: UiDesktopPage)
     await openSettingsPage(page, "PCs & devices");
     await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Add a connection", exact: true }).click();
     const connectSheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
-    await connectSheet.locator('.connect-tabs [data-tab="ssh"]').click();
-    const sshAdd = connectSheet.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true });
-    assert.equal(await sshAdd.isDisabled(), true, "Connect waits for an address");
-    await connectSheet.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
-    await sshAdd.click();
-    await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor();
-    assert.equal(await page.getByRole("dialog", { name: "Add PC", exact: true }).getByLabel("SSH alias or user@address", { exact: true }).inputValue(), "qa@pc.invalid", "Add PC opens with the typed address");
-    assert.equal(await connectSheet.count(), 0, "Add PC closes the Add a connection sheet");
-    assert.equal(await page.getByRole("dialog", { name: "Settings" }).count(), 0, "Add PC closes Settings");
-    await page.getByRole("button", { name: "Close PC setup", exact: true }).click();
-    await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor({ state: "hidden" });
-    await until(async () => await page.evaluate(() => document.activeElement?.matches(".sidebar-toggle, .drawer-toggle") ?? false), "focus returns to the workspace-list toggle after Add PC closes");
-    console.log("PASS Add PC opens from Settings, and the sidebar has no top bar");
+    await connectSheet.locator('.connect-tabs [data-tab="address"]').click();
+    const addressForm = connectSheet.locator(".connect-address-form");
+    const connectByAddress = addressForm.getByRole("button", { name: "Connect", exact: true });
+    assert.equal(await connectByAddress.isDisabled(), true, "Connect waits for an address");
+    await addressForm.getByLabel("PC address", { exact: true }).fill("https://pc.invalid");
+    assert.equal(await connectByAddress.isDisabled(), false, "a typed address lets Connect be pressed");
+    await connectSheet.getByRole("button", { name: "Close", exact: true }).click();
+    await connectSheet.waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("dialog", { name: "Settings" }).count(), 1, "closing Add a connection leaves Settings open");
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "hidden" });
+    console.log("PASS Add a connection takes another PC's address in Settings, and the sidebar has no Add PC button");
 
     const sidebarWidths = () => page.evaluate(() => ({
       sidebar: Math.round(document.querySelector(".sidebar")!.getBoundingClientRect().width),

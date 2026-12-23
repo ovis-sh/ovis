@@ -424,8 +424,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     // which Ovis holds the core's lock, for a second server's message: first written once this server listens (listening),
     // past every check that may still refuse its start, so a refused start writes nothing there
     if (hcMachine() === null) record = new ServerRecord(hc!, { pid: process.pid, state: realpathSync.native(stateDir) });
-    // A presence at the address (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a
-    // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
+    // A presence at the address (platform/presence.ts), which speaks nothing, is what keeps a server of the previous
+    // version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
     // finds it held
     presence = await holdPresence(address, platform, folderHeld);
     unserve = serveWire(address, forwarding(core.wire, (call) => {
