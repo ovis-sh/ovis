@@ -25,8 +25,10 @@ it("writes on an empty line only, and hands in what stands there", () => {
   const empty = recorded("1.4.0-input.ansi"), typed = Bun.stripANSI(empty).replace(/^>.*$/m, "> feat/cart of the shop");
   expect(press(empty, own("feat/cart"))).toMatchObject({ text: "feat/cart" });
   expect(press(typed, own("feat/cart of the shop"))).toMatchObject({ key: "enter", last: true });
-  // a line that is too long shows its end
-  expect(press(typed, own("the branch feat/cart of the shop"))).toMatchObject({ key: "enter", last: true });
+  expect(press(typed, own("the branch feat/cart of the shop"))).toBeNull();
+  // a line that is too long for the pane shows its end
+  const end = "and on".repeat(20).slice(-116);
+  expect(press(typed.replace("feat/cart of the shop", end), own(`the branch ${end}`))).toMatchObject({ key: "enter", last: true });
   expect(press(typed, own("feat/cart"))).toBeNull();
 });
 

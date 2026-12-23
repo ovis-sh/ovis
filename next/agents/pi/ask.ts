@@ -7,6 +7,8 @@ export interface Dialog {
   cursor: number;
   ticks?: boolean[];
   own: string | null;
+  /** How wide the pane is, where `own` may be the end of a longer text. */
+  columns?: number;
   press?(answer: Choice): Press | null;
 }
 

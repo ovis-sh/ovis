@@ -1,6 +1,6 @@
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
 
@@ -10,11 +10,13 @@ const inFolder = (name: string, folder: string): boolean =>
 
 /** The one herdr names, then those of this folder, then all others, the newest first. */
 const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
-  const files = await Promise.all((await readdir(sessions).catch(() => [])).map(async (name) =>
-    (await readdir(join(sessions, name)).catch(() => [])).filter((file) => file.endsWith(".jsonl"))
-      .map((file) => ({ path: join(sessions, name, file), rank: session && join(sessions, name, file).includes(session) ? 2 : inFolder(name, folder) ? 1 : 0 }))));
-  const found = await Promise.all(files.flat().map(async (file) => await stat(file.path).then(({ mtimeMs }) => ({ ...file, at: mtimeMs }), () => null)));
-  return found.flatMap((file) => file ?? []).sort((a, b) => b.rank - a.rank || b.at - a.at).slice(0, 40).map(({ path }) => path);
+  // a store somebody chose has no folders in it
+  const files = await Promise.all(["*.jsonl", "*/*.jsonl"].map((names) => Array.fromAsync(new Bun.Glob(names).scan({ cwd: sessions, absolute: true })).catch(() => [])));
+  const found = await Promise.all(files.flat().map(async (path) => {
+    const rank = session && path.includes(session) ? 2 : inFolder(basename(dirname(path)), folder) ? 1 : 0;
+    return await stat(path).then(({ mtimeMs }) => [{ path, rank, at: mtimeMs }], () => []);
+  }));
+  return found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
 
 export const note = (line: Json, text: unknown): Told[] =>
@@ -79,7 +81,8 @@ const place = (line: Json) => typeof line["id"] !== "string" || line["type"] ===
   prompt: ["user", "bashExecution"].includes(line["message"]?.role) || ["branch_summary", "model_change", "thinking_level_change", "session_info", "label"].includes(line["type"]),
 };
 
-export const piRecords = (home: string, own: (line: Json) => Told[] = tell): Records =>
-  jsonlRecords({ of: of(join(homedir(), home, "agent", "sessions")), tell: own, place });
+export const piRecords = (home: string, own: (line: Json) => Told[] = tell, sessions = join(homedir(), home, "agent", "sessions")): Records =>
+  jsonlRecords({ of: of(sessions), tell: own, place });
 
-export const records = piRecords(".pi");
+const { PI_CODING_AGENT_SESSION_DIR: store, PI_CODING_AGENT_DIR: home } = process.env;
+export const records = piRecords(".pi", tell, store || (home ? join(home, "sessions") : undefined));

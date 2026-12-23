@@ -36,13 +36,13 @@ function dialogOn(screen: Screen): Dialog | null {
   if (!PICK.test(keys) && !WRITE.test(keys)) return null;
   const answers = parts.pop() ?? [];
   // the seconds that are left count down at the end of the words
-  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n").replace(/\s*\(\d+s\)$/, ""));
-  const [text, ...more] = words.join("\n\n").split("\n");
+  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/\s*\(\d+s\)$/, "");
+  const [text, ...more] = words.split("\n");
   if (!text) return null;
   const about = more.join("\n").trim() || null;
   if (WRITE.test(keys)) {
     const own = answers.length === 1 ? /^>(?: (.*))?$/.exec(answers[0]!) : null;
-    return own && { asked: { text, about, many: false, write: true, options: [] }, cursor: 0, own: own[1] ?? "" };
+    return own && { asked: { text, about, many: false, write: true, options: [] }, cursor: 0, own: own[1] ?? "", columns };
   }
   const rows: { pointer: string; label: string }[] = [];
   for (const line of answers) {
@@ -72,15 +72,20 @@ export function press(screen: Screen, answer: Choice): Press | null {
   const dialog = on(screen);
   if (!dialog) return null;
   if (dialog.press) return dialog.press(answer);
-  const { asked, cursor, own } = dialog, text = answer.text?.replace(/\s*\n\s*/g, " ").trim();
+  const { asked, cursor, own, columns = 0 } = dialog, text = answer.text?.replace(/\s*\n\s*/g, " ").trim();
   if (own !== null) {
     if (!text || answer.options.length > 0) return null;
-    // a line too long for the pane shows its end
-    return own === "" ? { at: own, text } : text.replace(/\s+/g, " ").endsWith(own.replace(/\s+/g, " ")) ? { at: own, key: "enter", last: true } : null;
+    return own === "" ? { at: own, text } : holds(own, text, columns) ? { at: own, key: "enter", last: true } : null;
   }
   const row = asked.options.findIndex(({ id }) => id === answer.options[0]);
   if (row < 0 || answer.options.length !== 1 || text) return null;
   return row === cursor ? { at: String(cursor), key: "enter", last: true } : { at: String(cursor), key: row > cursor ? "down" : "up" };
+}
+
+/** Whether a line to write on holds `text`: one that is too long for its `columns` shows its end. */
+export function holds(line: string, text: string, columns: number): boolean {
+  const [shown, whole] = [line, text].map((words) => words.replace(/\s+/g, " ").trim()) as [string, string];
+  return shown === whole || (whole.endsWith(shown) && Bun.stringWidth(line) >= columns - 5);
 }
 
 /** Nothing of pi's own stands in the line. An extension draws it a column in, with `>` before it. */
