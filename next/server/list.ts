@@ -12,8 +12,8 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
-  /** By pane, the questions of the last reading. */
-  #asking = new Map<string, Question>();
+  /** By pane, the questions of the last reading, and null for a pane that may ask something its runtime does not call blocked. */
+  #asking = new Map<string, Question | null>();
 
   constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly questions = new Questions(runtime)) {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
@@ -30,6 +30,11 @@ export class List {
 
   all(): Event {
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity) };
+  }
+
+  /** Something was typed into `pane` that may open a dialog, which the runtime need not call blocked: `/model` say. */
+  expect(pane: string): void {
+    if (!this.#asking.has(pane)) this.#asking.set(pane, null);
   }
 
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */
@@ -52,7 +57,7 @@ export class List {
       const { version, workspaces, panes } = await this.runtime.read();
       await this.#ask(panes);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...workspaces, ...panes, ...this.#asking.values()]);
+      this.#take([this.#pc, ...workspaces, ...panes, ...[...this.#asking.values()].flatMap((question) => question ?? [])]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };
