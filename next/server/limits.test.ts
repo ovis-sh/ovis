@@ -43,14 +43,14 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   await claude(".claude", "one", "one@example.com", "key-one");
   await claude(".claude-work", "two", "two@example.com", "key-two");
   await claude(".claude-old", "three", "three@example.com", "key-three", Date.now() - 1);
-  const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" } });
+  const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
   await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
   answers = (url) => Response.json(url.includes("anthropic") ? USAGE : OTHER);
   const hidden = new Set(["claude:two"]), limits = new Limits(state, () => hidden);
-  const all = ["claude:one, session 0.25, week 0.6, week Fable 0.05", "claude:three, signed_out", "codex:me__shop, session 0.4, week 0.1"];
+  const all = ["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05", "claude|three@example.com|, signed_out", "codex|me@example.com|shop, session 0.4, week 0.1"];
   expect(await read(limits)).toEqual(all);
   expect(asked.map((ask) => ask.split(" ")[0]!).sort()).toEqual(["key-one", codex].sort());
-  expect(limits.now().find(({ id }) => id === "codex:me__shop")).toMatchObject({ plan: "pro", windows: [{ resets: 1_800_000_000_000 }, { resets: null }] });
+  expect(limits.now().find(({ agent }) => agent === "codex")).toMatchObject({ plan: "pro", windows: [{ resets: 1_800_000_000_000 }, { resets: null }] });
 
   asked = [];
   later = 2 * 60_000;
@@ -58,7 +58,7 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   expect(asked).toEqual([]);
   // hidden now, it is gone at once; and with all of them off nobody is asked
   hidden.add("claude:one");
-  expect(limits.now().map(({ id }) => id)).not.toContain("claude:one");
+  expect(limits.now().map(({ id }) => id)).not.toContain("claude|one@example.com|");
   expect(await read(new Limits(state, () => null))).toEqual([]);
   expect(asked).toEqual([]);
 });
@@ -70,7 +70,7 @@ there("keeps the last numbers when the maker does not answer, and waits as long 
   await read(limits);
   answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
   later = 6 * 60_000;
-  expect(await read(limits)).toEqual(["claude:one, session 0.25, week 0.6, week Fable 0.05, failed"]);
+  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, failed"]);
   asked = [];
   later = 15 * 60_000;
   await read(limits);
@@ -95,7 +95,7 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
     return Response.json(body ? { status_code: 200, body: JSON.stringify(body.includes("anthropic") ? USAGE : OTHER) } : { files });
   }) as typeof fetch);
   const hidden = (): Set<string> => new Set(["claude:cliproxy:before.json"]);
-  expect(await read(new Limits(state, hidden))).toEqual(["claude:one, session 0.25, week 0.6, week Fable 0.05", "codex:cliproxy:two.json, session 0.4, week 0.1"]);
+  expect(await read(new Limits(state, hidden))).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05", "codex|two@example.com|shop, session 0.4, week 0.1"]);
   expect(asked.every((ask) => ask.startsWith("hub-key "))).toBe(true);
   expect(asked.filter((ask) => ask.includes('"auth_index":"7"'))).toEqual([]);
   expect(asked.find((ask) => ask.includes('"auth_index":"2"'))).toContain('"chatgpt-account-id":"shop","authorization":"Bearer $TOKEN$"');

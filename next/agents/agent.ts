@@ -70,6 +70,7 @@ export interface Limits {
 }
 
 export interface Account {
+  /** By which a person hides it. */
   id: string;
   /** Its address, or another name to know it by. */
   name: string;

@@ -83,7 +83,10 @@ export const Question = z.object({
 });
 export type Question = z.infer<typeof Question>;
 
-/** What is used of one account's allowance, as its program says it. One account is one entity, also where a hub has it too. */
+/**
+ * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
+ * by the same id everywhere.
+ */
 export const Limit = z.object({
   kind: z.literal("limit"),
   id,
