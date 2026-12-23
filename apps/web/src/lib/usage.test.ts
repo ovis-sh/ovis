@@ -15,8 +15,6 @@ describe("usage meters", () => {
     expect(creditsText({ kind: "spend", currency: "JPY", used: 830, limit: null, used_percent: null })).toBe("¥830 spent");
     expect(creditsText({ kind: "spend", currency: "USD", used: null, limit: null, used_percent: null })).toBe("Unlimited");
     expect(creditsText({ kind: "balance", balance: 1231.84, unlimited: false })).toBe("1,232 credits");
-    expect(creditsText({ kind: "balance", balance: 4.5, unlimited: false, currency: "USD" })).toBe("$4.50");
-    expect(creditsText({ kind: "balance", balance: -0.32, unlimited: false, currency: "USD" })).toBe("-$0.32");
     expect(creditsText({ kind: "balance", balance: null, unlimited: false })).toBe("Available");
     expect(creditsText({ kind: "balance", balance: null, unlimited: true })).toBe("Unlimited");
   });

@@ -223,12 +223,12 @@ export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
 /**
  * The catalog agent a foreground process is: one of its detect binaries run directly, or the
  * extensionless script by that name an interpreter runs (npm's bin, a Python entry point), never
- * any `pi.js` that shares a name. A binary whose name proves nothing on `platform` (Windows' own
- * cmd) names none there. `platform` is the one the pane's terminal runs on, not this server's: a
+ * any `pi.js` that shares a name. A binary whose name proves nothing on `platform`
+ * (`unreliable_on`) names none there. `platform` is the one the pane's terminal runs on, not this server's: a
  * Windows terminal started directly as `letta.cmd` (npm's shim) is Letta, as Windows runs
  * `letta` from that shim, while `letta.cmd` on Linux or macOS is a file named so and names none.
  * Where the platform is not known for sure, a name counts only when every platform it may be
- * reads it alike: neither `cmd` nor a shim names anyone there.
+ * reads it alike: a shim names no one there.
  */
 export function processAgent(argv: readonly string[], platform: ProgramPlatform): string | null {
   if (isHermesInstalledLauncher(argv)) return "hermes";

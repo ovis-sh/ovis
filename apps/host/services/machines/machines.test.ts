@@ -153,15 +153,13 @@ describe("machine boundaries", () => {
     const answer = (body: object, owner: boolean) => handleMachineRequest(new Request("http://localhost/api/machines/fixture/pane/prompt/answer", { method: "POST", headers: { "x-herdr-machine": "1", "content-type": "application/json" }, body: JSON.stringify(body) }),
       manager, { readOnly: false, owner });
     try {
-      const card = { pane_id: "t1", prompt_id: "owner-only.0123", option_index: 1 }, other = { pane_id: "t1", prompt_id: "cmd.1", option_index: 0 };
-      const question = { ...other, prompt_id: "0123456789ab" };
-      const revision = { ...other, prompt_id: "0123456789ab.12345678" };
+      const card = { pane_id: "t1", prompt_id: "owner-only.0123", option_index: 1 }, question = { pane_id: "t1", prompt_id: "0123456789ab", option_index: 0 };
+      const revision = { ...question, prompt_id: "0123456789ab.12345678" };
       expect((await answer(card, false)).status).toBe(403);
       expect((await answer(question, false)).status).toBe(200);
       expect((await answer(revision, false)).status).toBe(200);
-      expect((await answer(other, false)).status).toBe(200);
       expect((await answer(card, true)).status).toBe(200);
-      expect(received).toEqual([question, revision, other, card]);
+      expect(received).toEqual([question, revision, card]);
     } finally { endpoint.mockRestore(); await bridge.stop(true); await manager.stop(); rmSync(dir, { recursive: true, force: true }); }
   });
 

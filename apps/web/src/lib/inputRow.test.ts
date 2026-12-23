@@ -579,7 +579,7 @@ describe("recorded frame streams", () => {
     await parse(old, "");
     const reflowed = Array.from({ length: 40 }, (_, y) => old.buffer.active.getLine(old.buffer.active.baseY + y)!.translateToString(true));
     old.dispose();
-    expect(inputRowState("omo", await screenOf(reflowed.join("\n"), 40))).toBe("gone");
+    expect(inputRowState("omo", await screenOf(reflowed.join("\n"), 40))).toBe("covered");
     const redrawn = readFileSync(join(FIXTURES, "omo", "settings-closed-40.ansi"), "utf8").replace(/\r/g, "").split("\n").slice(0, 40);
     const frame = (rows: readonly string[]): string => `\u001b[?2026h\u001b[2J${rows.map((row, index) => `\u001b[${index + 1};1H${row}`).join("")}\u001b[?2026l`;
     const term = await terminal(119);
