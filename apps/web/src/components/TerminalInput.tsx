@@ -11,7 +11,6 @@ import { CONTROL_CHARACTER, plainError } from "../lib/paneTerminalShared.ts";
 
 export interface TerminalInputProps {
   owner: string;
-  active?: boolean;
   onComposing?: (active: boolean) => void;
   /** a masked prompt is on screen now, read at once: what the keyboard commits or a paste then is not
    * written to the draft, though React has not swapped the row for the masked field yet (apps/web/src/AGENTS.md) */
@@ -55,7 +54,7 @@ interface SendAttempt {
  * keyboard's own editing and goes to the pane whole, then Enter. Autocorrect and spell-check stay
  * off, as in the composer: they would swap a flag, path or branch name for a dictionary word.
  */
-export function TerminalInput({ owner, active = true, connected, onSend, onEnter, onInsert, pasteTarget, onPasting, uploadFile, attach = false, onComposing, secretUp, onFocus, keyboardHeld = false, keyControls, ref }: TerminalInputProps) {
+export function TerminalInput({ owner, connected, onSend, onEnter, onInsert, pasteTarget, onPasting, uploadFile, attach = false, onComposing, secretUp, onFocus, keyboardHeld = false, keyControls, ref }: TerminalInputProps) {
   const t = useT();
   const text = useSyncExternalStore(subscribeTerminalDraft, () => readTerminalDraft(owner));
   const setText = useCallback((value: string | ((previous: string) => string)) => {

@@ -201,7 +201,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
         )}
         <UiDialogBody className="connect-phone-body flex flex-col gap-4 overflow-y-auto [&>*]:shrink-0">
           {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
-          {tab === null && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
+          {tab === null && !waiting && <LocalWay pairUrl={pairUrl} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
           {opened.current.has("tailscale") && tabs.includes("tailscale") && (
             <div className="connect-tab flex flex-col gap-3 min-w-0 [&_p]:m-0 [&[hidden]]:hidden" data-tab-panel="tailscale" hidden={tab !== "tailscale"}>
               {tailnetStep !== null && <div className="connect-tailscale-step flex flex-col gap-2 pb-3 border-b border-border" data-tailscale={tailnetStep.kind}><TailscaleStep step={tailnetStep} platform={platform} onAccess={setFresh} /></div>}
@@ -567,7 +567,7 @@ function PairByCode({ shared, phone }: { shared: MutableRefObject<SharedCode>; p
 }
 
 /** With no way to add a PC on this page (a phone's page, the hosted shell, a device that only watches), what pairs a device without signing in. */
-function LocalWay({ pairUrl, readOnly, local, phone, platform, onAccess }: { pairUrl: string | null; readOnly: boolean; local: LocalWays; phone: boolean; platform: string | undefined; onAccess: (access: RemoteAccess) => void }) {
+function LocalWay({ pairUrl, local, phone, platform, onAccess }: { pairUrl: string | null; local: LocalWays; phone: boolean; platform: string | undefined; onAccess: (access: RemoteAccess) => void }) {
   const t = useT();
   if (!local.any) return <p className="settings-description">{t("Open Ovis on the PC itself to add a connection.")}</p>;
   // the hosted shell's page is no address of this PC: its code is typed, as before
