@@ -16,13 +16,14 @@ const KEPT = 10_000;
 export class Receipts {
   #known = new Map<string, Promise<Receipt>>();
   #lines = 0;
+  /** What ends a line that a crash cut, before the next is written. */
+  #end = "";
 
   /** `file` null keeps them only while this runs. */
   constructor(private readonly file: string | null) {
     let text = "";
     if (file) try { text = readFileSync(file, "utf8"); } catch { /* the first start */ }
-    // a line cut by a crash: what comes next begins a line of its own
-    if (text && !text.endsWith("\n")) appendFileSync(file!, "\n");
+    if (text && !text.endsWith("\n")) this.#end = "\n";
     const lines = text.split("\n").filter(Boolean);
     for (const line of lines) {
       try {
@@ -58,7 +59,8 @@ export class Receipts {
 
   #write(line: Receipt | { request: string }): void {
     if (!this.file) return;
-    appendFileSync(this.file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    appendFileSync(this.file, `${this.#end}${JSON.stringify(line)}\n`, { mode: 0o600 });
+    this.#end = "";
     if (++this.#lines <= 4 * KEPT) return;
     const kept = readFileSync(this.file, "utf8").split("\n").slice(-2 * KEPT);
     writeFileSync(`${this.file}.new`, kept.join("\n"), { mode: 0o600 });
