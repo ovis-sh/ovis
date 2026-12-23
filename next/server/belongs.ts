@@ -12,9 +12,10 @@ const LONG = 12, HEAD = 40;
 /**
  * Which of these records a terminal shows, by the lines each says it would show, oldest first; -1 for none. The lowest
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
- * of two records begin alike, a place is only that one's which goes on there as the terminal does.
+ * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
+ * that agreed last, `just` when that was only a moment ago.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1): number {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false): number {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -33,26 +34,30 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   };
   const top = new Map<number, number>();
   const found = records.map((lines) => {
-    const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST), places = new Map<number, number>();
-    for (const [at, much] of newest.map(place)) {
+    const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST), stand = newest.map(place), places = new Map<number, number>();
+    for (const [at, much] of stand) {
       if (at < 0) continue;
       places.set(at, Math.max(much, places.get(at) ?? 0));
       top.set(at, Math.max(much, top.get(at) ?? 0));
     }
-    return { all: newest.length, places };
+    return { all: newest.length, places, ends: stand[0] !== undefined && stand[0][0] >= 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
-  let best = -1, most = [0, 0, 0];
+  let best = -1, most = [0, 0, 0], agrees = false;
   for (const [index, { all, places }] of found.entries()) {
     if (places.size < (index === known ? 1 : Math.min(all, 2)) || places.size * 3 < all) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
+    if (index === known) agrees = true;
     // then how many there are, and how few are missing. Of two that say the same it is the likelier, which comes first
     const here = [lowest.filter((at) => own.includes(at)).length, own.length, own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (here[differs]! > most[differs]!) { best = index; most = here; }
   }
-  return best;
+  // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
+  // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
+  const shares = found[best]?.places, stays = just && agrees && !found[best]!.ends && [...found[known]!.places.keys()].some((at) => shares!.has(at));
+  return stays ? known : best;
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */

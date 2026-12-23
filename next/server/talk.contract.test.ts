@@ -180,7 +180,10 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(texts(moved)).toEqual(news);
     expect(await ovis.message("Go on", { conversation: first.conversation })).toMatchObject({ result: "refused", why: "conversation" });
     expect((await ovis.agent()).typed).toBe("");
+    // a conversation that began as this one has the same words already
+    ovis.record("fork", [...news, "Go on", "The last one is from today."]);
     expect(await ovis.message("Go on", { conversation: moved.conversation })).toMatchObject({ result: "delivered" });
+    ovis.record("c", [...news, "Go on"]);
 
     // it goes on with another one, or with a new one, just when the words go in: they stand there, and nobody sends them
     for (const moves of [login, []]) {

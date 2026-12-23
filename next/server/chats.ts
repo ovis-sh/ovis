@@ -37,7 +37,7 @@ export class Chats {
     const pid = running.processes[0]?.pid, { mark, status } = state, busy = status === "working" || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
-    const shown = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
+    const shown = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
     const agrees = paths[shown], sameStatus = busy && last?.mark === mark;
     const record = agrees ?? (sameStatus || (busy && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);

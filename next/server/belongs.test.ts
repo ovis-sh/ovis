@@ -21,6 +21,15 @@ it.each([
   expect(belongs(shown(...lines), records)).toBe(expected);
 });
 
+it("stays in a conversation where another, that began as it did, has the words said just now", () => {
+  const own = ["Fix the button", "The button is fixed. All tests pass."], fork = [...own, "Go on", "The next button is fixed too."];
+  const just = shown(...own, "❯ Go on");
+  expect(belongs(just, [own, fork], 0, true)).toBe(0);
+  // it went on with the other one: just now, or while nobody looked
+  expect(belongs(shown(...fork), [own, fork], 0, true)).toBe(1);
+  expect(belongs(just, [own, fork], 0)).toBe(1);
+});
+
 it("knows the call that a dialog shows a part of", () => {
   const whole = "command: cd shop &&\ntouch part-40 && \\\ntouch part-41\ndescription: Create the parts";
   expect(holds(whole, "touch part-40 && \\\ntouch part-41\n\nCreate the parts")).toBe(true);
