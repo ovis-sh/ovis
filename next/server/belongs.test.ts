@@ -12,6 +12,7 @@ it.each([
   ["a line that others said too is no evidence", ["● Bash(npm test -- login)"], [login, invoice], -1],
   ["a conversation of one line", ["❯ Write the invoice"], [login, invoice.slice(0, 1)], 1],
   ["short words only as a line of their own", ["❯ yes", "● ok", "yes, the token is okay"], [["on", "token"], ["yes", "ok"]], 1],
+  ["one that ends the same but has more that is not there", ["❯ hi", "● Hello!"], [["Fix it", "Done.", "hi", "Hello!"], ["hi", "Hello!"]], 1],
   ["nothing to compare", ["Welcome back!"], [[], login], -1],
 ] as const)("knows a terminal's record: %s", (_, lines, records, expected) => {
   expect(belongs(shown(...lines), records)).toBe(expected);

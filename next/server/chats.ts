@@ -13,14 +13,16 @@ export interface From { conversation?: string | undefined; before?: string | und
 const LINES = 300;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
 const WATCHED = 8;
+/** Between two looks this close together nobody ends a turn, goes to another conversation and has it at work. */
+const CLOSE_MS = 3_000;
 
 /**
  * The conversations in the panes. Which one a pane is in, its terminal says, each time anew: so the chat follows
  * `/clear`, `/resume` and whatever else moves a program on to another record, without knowing any of them.
  */
 export class Chats {
-  /** What agreed with a pane's terminal last. */
-  #known = new Map<string, { record: string; pid: number | undefined }>();
+  /** What agreed with a pane's terminal last, and how the pane was at the last look. */
+  #known = new Map<string, { record: string; pid: number | undefined; mark: string; busy: boolean; at: number }>();
   /** The lines a record is known by, as long as it has not grown. */
   #lines = new Map<string, { size: number; lines: string[] }>();
   #watched: string[] = [];
@@ -31,13 +33,15 @@ export class Chats {
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const records = state && agentOf(state.agent)?.records;
     if (!records) return { terminal, chat: null };
-    const pid = running.processes[0]?.pid, last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
+    const pid = running.processes[0]?.pid, { mark, status } = state, busy = status === "working" || status === "blocked";
+    const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const at = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
-    // a long answer fills the terminal before it is in the record, and a dialog may cover all of it
-    const record = paths[at] ?? (state.status === "working" || state.status === "blocked" ? known : undefined);
+    // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
+    const sameTurn = busy && last && (last.mark === mark || (last.busy && Date.now() - last.at < CLOSE_MS));
+    const record = paths[at] ?? (sameTurn ? known : undefined);
     if (!record) { this.#known.delete(pane); return { terminal, chat: null }; }
-    this.#known.set(pane, { record, pid });
+    this.#known.set(pane, { record, pid, mark, busy, at: Date.now() });
     return { terminal, chat: { conversation: Bun.hash(record).toString(36), records, record } };
   }
 

@@ -20,11 +20,13 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     return { all: newest.length, places: new Set(newest.map(place).filter((at) => at >= 0)) };
   });
   const lowest = [...new Set(found.flatMap(({ places }) => [...places]))].sort((a, b) => b - a).slice(0, LOWEST);
-  let best = -1, most = [0, 0];
+  let best = -1, most = [0, 0, 0];
   for (const [index, { all, places }] of found.entries()) {
     if (places.size < (index === known ? 1 : Math.min(all, 2)) || places.size * 3 < all) continue;
-    const here = [lowest.filter((at) => places.has(at)).length, places.size];
-    if (here[0]! > most[0]! || (here[0] === most[0] && here[1]! > most[1]!)) { best = index; most = here; }
+    // then how many there are, and how few are missing. Of two that say the same it is the likelier, which comes first
+    const here = [lowest.filter((at) => places.has(at)).length, places.size, places.size / all];
+    const differs = here.findIndex((value, at) => value !== most[at]);
+    if (here[differs]! > most[differs]!) { best = index; most = here; }
   }
   return best;
 }

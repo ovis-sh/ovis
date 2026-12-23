@@ -44,7 +44,7 @@ it("ends the stream with the right to read it", async () => {
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
-  const reader = (await createNext(fake(now), null, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+  const reader = (await createNext(fake(now), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });

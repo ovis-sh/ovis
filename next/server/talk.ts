@@ -90,10 +90,14 @@ export class Talk {
     const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
-      if (conversation && (await this.chats.find(pane)).chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
+      if (before && !before.question && conversation) {
+        if ((await this.chats.find(pane)).chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
+        // reading the records takes long enough for somebody to type something
+        before = await this.#look(pane);
+      }
       if (!before) return { result: "refused", why: "no_agent" };
       if (before.question) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);

@@ -120,7 +120,8 @@ export type Answer = z.infer<typeof Answer>;
 
 /**
  * POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. `conversation` is the chat's
- * that the person wrote it to: a message that was kept for hours must not land in another one.
+ * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
+ * is the terminal's text, asks for nothing: a new agent has no record before its first message.
  */
 export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()) });
 export type Message = z.infer<typeof Message>;
