@@ -22,7 +22,7 @@ export const alike = (one: Question, other: Question): boolean =>
 
 /** For so many questions it is remembered what became of them. */
 const KEPT = 1_000;
-function keep(map: Map<string, number>, id: string, value: number): void {
+function keep<T>(map: Map<string, T>, id: string, value: T): void {
   map.set(id, value);
   if (map.size > KEPT) map.delete(map.keys().next().value!);
 }
@@ -60,7 +60,7 @@ export class Questions {
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      if (told) this.#last.set(pane, { mark: state.mark, asked: told });
+      if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
       if (!read) return { state, agent, screen, question: null };
       const { cut, ...asked } = read, question = this.#question(pane, state, asked);
