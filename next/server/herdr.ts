@@ -63,7 +63,7 @@ export function herdr(socket: string): Runtime {
       };
     },
     async state(pane) {
-      const found = Agents.parse(await ask(socket, "agent.list")).agents.find(({ pane_id }) => pane_id === pane);
+      const found = Agents.parse(await ask("agent.list")).agents.find(({ pane_id }) => pane_id === pane);
       return found?.agent ? { agent: found.agent, status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
     },
     async screen(pane) {
