@@ -45,6 +45,16 @@ const cutOff = (page: Page): Promise<string[]> => page.locator(".settings-body")
   return body.scrollWidth > body.clientWidth ? [`the page scrolls sideways (${body.scrollWidth} > ${body.clientWidth})`, ...out] : out;
 });
 
+/** what a choice's pictures hold that has no size, or stands over or under its frame; the key bar's run on sideways */
+const notDrawn = (page: Page): Promise<string[]> => page.locator(".settings-body").evaluate((body) =>
+  [...body.querySelectorAll(".settings-picture-art")].filter((art) => art.checkVisibility()).flatMap((art) => {
+    const frame = art.getBoundingClientRect();
+    return [...art.querySelectorAll(":not(svg *)")].filter((node) => {
+      const box = node.getBoundingClientRect();
+      return box.width === 0 || box.height === 0 || box.top < frame.top - 0.5 || box.bottom > frame.bottom + 0.5;
+    }).map((node) => `${art.closest("[data-picture]")?.getAttribute("data-picture") ?? ""}: ${node.tagName.toLowerCase()}.${node.getAttribute("class") ?? ""}`);
+  }));
+
 /** A finger that starts on a theme's picture, or on its name, scrolls the page and picks nothing. */
 async function checkPictureSwipes(page: Page): Promise<void> {
   const list = page.locator('.settings-body[data-page="colors"]');
@@ -448,6 +458,7 @@ try {
               await drawn("dark", "amber");
             }
             assert.deepEqual(await cutOff(page), [], `${name} fits a ${width}px phone (${language})`);
+            assert.deepEqual(await notDrawn(page), [], `${name} draws its pictures whole at ${width}px (${language})`);
           }
           if (language === "en") {
             await openSettingsPage(page, "quick-replies");

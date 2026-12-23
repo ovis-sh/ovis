@@ -183,16 +183,20 @@ export function SettingsResults({ onOpen }: { onOpen: (page: SettingsPageId, nam
   const words = useContext(SettingsQuery);
   const asked = words.join(" ");
   const looser = looserWords(words);
-  const [unanswered, setUnanswered] = useState<string | null>(null);
+  /** the last search that had its time, and whether it had found nothing by then */
+  const [tried, setTried] = useState<{ asked: string; empty: boolean } | null>(null);
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (looser === null) return;
-    const timer = setTimeout(() => { if (firstFound(said.current!.parentElement) === null) setUnanswered(asked); }, NEAR_MS);
+    const timer = setTimeout(() => setTried({ asked, empty: firstFound(said.current!.parentElement) === null }), NEAR_MS);
     return () => clearTimeout(timer);
   }, [asked, looser === null]);
-  const near = looser !== null && unanswered === asked;
+  const near = looser !== null && tried?.asked === asked && tried.empty;
+  // "No settings match." is said once nothing came near either
+  const settled = looser === null || tried?.asked === asked;
   return (
     <SettingsQuery.Provider value={near ? looser : words}>
+      <p className="settings-search-empty m-0 text-text-dim text-sm" role="status">{settled && t("No settings match.")}</p>
       <p ref={said} className="settings-search-near m-0 text-text-dim text-sm empty:hidden" role="status">{near && t("No exact match. The closest settings:")}</p>
       <FoundPages words={near ? looser : words} onOpen={onOpen} />
     </SettingsQuery.Provider>

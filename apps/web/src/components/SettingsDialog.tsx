@@ -379,7 +379,6 @@ function OpenSettingsDialog(props: SettingsDialogProps) {
   const results = (
     <div id="settings-search-results" className={cn(BODY_LIST, "settings-search-results")} role="region" aria-label={t("Search results")}>
       {failure}
-      <p className="settings-search-empty m-0 text-text-dim text-sm" role="status">{t("No settings match.")}</p>
       <SettingsQuery.Provider value={words}>
         <SettingsResults onOpen={(to, name) => { const place = placeOf(to, name, narrow); go(place.trail, place.name); }} />
       </SettingsQuery.Provider>

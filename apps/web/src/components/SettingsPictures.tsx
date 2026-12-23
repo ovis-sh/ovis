@@ -67,7 +67,6 @@ export function TypingPicture({ line }: { line: boolean }) {
   return (
     <span className="flex h-[4.25rem] flex-col gap-1 p-2 font-mono text-2xs leading-[var(--lh-tight)] text-text">
       <span className="flex flex-auto flex-col gap-1.5">
-        <span className={cn(BAR, "w-1/2 opacity-45")} />
         <span className={cn(BAR, "w-3/4 opacity-45")} />
         <span className="flex items-center gap-1">$ {!line && <>ls<span className="inline-block w-[0.6em] h-[1.1em] bg-accent" /></>}</span>
       </span>
@@ -102,9 +101,9 @@ export function SidebarRowsPicture({ two }: { two: boolean }) {
 export function StatusPicture({ indicators }: { indicators: StatusIndicators }) {
   return (
     <span className="flex h-11 items-center justify-center gap-3">
-      <span className="text-status-blocked" data-status="blocked"><StatusMark status="blocked" indicators={indicators} /></span>
-      <span className="text-status-working" data-status="working"><StatusMark status="working" indicators={indicators} /></span>
-      <span className="text-status-done" data-status="done"><StatusMark status="done" indicators={indicators} /></span>
+      <span className="inline-flex text-status-blocked" data-status="blocked"><StatusMark status="blocked" indicators={indicators} /></span>
+      <span className="inline-flex text-status-working" data-status="working"><StatusMark status="working" indicators={indicators} /></span>
+      <span className="inline-flex text-status-done" data-status="done"><StatusMark status="done" indicators={indicators} /></span>
     </span>
   );
 }

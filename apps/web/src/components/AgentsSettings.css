@@ -15,6 +15,11 @@
   padding-top: var(--space-2);
 }
 
+/* the panel's own line is already over what comes first */
+.agents-detail-panel > .agents-details > .agents-detail-card:first-child {
+  border-top: 0;
+}
+
 .agents-details .agents-detail-card > .settings-row,
 .agents-details .agents-detail-card > .settings-item {
   padding-inline: 0;

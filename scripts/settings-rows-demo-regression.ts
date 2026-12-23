@@ -264,7 +264,10 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       await settingsPageShown(page, "appearance");
       assert.equal(await page.locator(".settings-dialog").count(), 1, `${width}px: Back from a page opened by a search leaves Settings open`);
 
-      await search.fill("zzqxv nothing");
+      await search.fill("zzqxv density");
+      await dialog.getByRole("status").filter({ hasText: "The closest settings:" }).waitFor();
+      assert.deepEqual(await shown(), [["Appearance › Text", ["Density"]]], `${width}px: with nothing that has every word, what has one of them is shown`);
+      await search.fill("zzqxv qqvzx");
       await dialog.getByRole("status").filter({ hasText: "No settings match." }).waitFor();
       assert.deepEqual(await shown(), [], `${width}px: no page is drawn when nothing matches`);
 

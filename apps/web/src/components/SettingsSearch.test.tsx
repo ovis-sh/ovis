@@ -94,11 +94,15 @@ test("what is called just that comes first, then what has the words in its name"
 
 test("with nothing called just that, what comes near it is shown, and said to be", async () => {
   expect(await found("en", "zebra thinking")).toEqual([]);
+  expect(page.one(".settings-search-empty").textContent).toBe("");
   await actUntil(() => page.one(".settings-search-near").textContent !== "", "the nearest settings are shown");
   expect(page.one(".settings-search-near").textContent).toBe("No exact match. The closest settings:");
   expect(page.container.querySelector('.settings-card > [data-setting="showThinking"]')).not.toBeNull();
   expect(await found("en", "thinking")).toContain("showThinking");
   expect(page.one(".settings-search-near").textContent).toBe("");
+
+  expect(await found("en", "zebra")).toEqual([]);
+  expect(page.one(".settings-search-empty").textContent).toBe("No settings match.");
 });
 
 test("a search for one agent shows that agent alone", async () => {

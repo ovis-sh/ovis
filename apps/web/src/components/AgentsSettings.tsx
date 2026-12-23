@@ -460,7 +460,7 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
         <SettingsGroup>
           <SettingsRow label={t("Other accounts")} description={t("Accounts of providers that no agent on this PC signs in to, such as Cursor.")}
             condition={!local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
-            {!watching ? <button ref={addButton} className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
+            {!watching ? <button ref={addButton} className="btn" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
           </SettingsRow>
         </SettingsGroup>
         {/* which providers no listed agent signs in to is known once the agents are read */}
