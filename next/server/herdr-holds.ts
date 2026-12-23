@@ -83,8 +83,8 @@ export function attaching(command: readonly string[], socket: string, terminal: 
 const MODES = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h";
 /** The two keys that also turn herdr's own pages. */
 const UP = "\x1b[5~", DOWN = "\x1b[6~";
-/** What the attach does not type as it is: a report of the mouse, and those keys. */
-const REPORTS = new RegExp(`(${"\x1b"}\\[(?:<\\d+;\\d+;\\d+[Mm]|[56]~))`);
+/** What the attach does not type as it is: a report of the mouse, and those keys, unless they stand in a paste. */
+const REPORTS = new RegExp(`(${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~|${"\x1b"}\\[(?:<\\d+;\\d+;\\d+[Mm]|[56]~))`);
 const REPORT = new RegExp(`^${"\x1b"}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
 /** Lines a turn of the wheel goes. */
 const WHEEL = 3;
@@ -112,15 +112,16 @@ export function controlling(command: readonly string[], socket: string, terminal
       // it puts the pipe's prefix before the name itself
       env: environment(socket.replace(/^\\\\\.\\pipe\\/, "")), stdin: "pipe", stdout: "pipe", stderr: "ignore",
     });
-    const say = (what: object): void => {
-      // one that is gone is told so below. On Windows a closed pipe refuses only later
-      try {
-        for (const late of [child.stdin.write(`${JSON.stringify(what)}\n`), child.stdin.flush()]) if (late instanceof Promise) late.catch(() => {});
-      } catch {}
+    /** On Windows a closed pipe refuses only later. */
+    const say = async (...all: object[]): Promise<void> => {
+      await child.stdin.write(all.map((what) => `${JSON.stringify(what)}\n`).join(""));
+      await child.stdin.flush();
     };
+    /** What is nothing to anybody once it is gone. */
+    const tell = (what: object): void => void say(what).catch(() => {});
     const size = (to: Grid): void => {
       grid = to;
-      say({ type: "terminal.resize", cols: to.columns, rows: to.rows });
+      tell({ type: "terminal.resize", cols: to.columns, rows: to.rows });
     };
     const read = async (): Promise<void> => {
       const decoder = new TextDecoder();
@@ -138,15 +139,10 @@ export function controlling(command: readonly string[], socket: string, terminal
     };
     return {
       over: Promise.allSettled([child.exited, read()]),
-      type(bytes) {
-        for (const part of Buffer.from(bytes).toString("latin1").split(REPORTS)) {
-          const what = part && said(part, grid.rows);
-          if (what) say(what);
-        }
-      },
+      type: (bytes) => say(...Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => (part && said(part, grid.rows)) || [])),
       size,
       paint: () => size(grid),
-      leave: () => say({ type: "terminal.release" }),
+      leave: () => tell({ type: "terminal.release" }),
       kill: () => child.kill(),
     };
   };

@@ -130,11 +130,14 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         const { zoomed, panes } = await layout(pane_id);
         return { zoomed, panes: panes.length, ...panes.find((pane) => pane.pane_id === pane_id)!.rect };
       };
-      /** herdr tells the rows. Of the columns it tells the place it has for them, which borders and a scrollbar take from. */
+      /**
+       * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. Other rows
+       * than that place has are what somebody left who looked while herdr had no window: the place is the size to go by.
+       */
       const size = async (): Promise<Grid> => {
         const [{ scroll }, { width, height }] = await Promise.all([info(pane_id), rect()]);
-        const rows = scroll?.viewport_rows ?? height;
-        return { columns: Math.max(1, width - (rows < height ? 3 : 1)), rows };
+        const framed = scroll?.viewport_rows === height - 2;
+        return { columns: Math.max(1, width - (framed ? 3 : 1)), rows: framed ? height - 2 : height };
       };
       return await herdrTerminal({
         hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),

@@ -16,7 +16,8 @@ const LOOK_MS = 2_000;
 export interface Hold {
   /** Settles once it is over, by itself or let go of, and all it had to say has been given on. */
   over: Promise<unknown>;
-  type(bytes: Uint8Array): void;
+  /** Throws where the command cannot have got it. */
+  type(bytes: Uint8Array): void | Promise<void>;
   size(grid: Grid): void;
   /** Has the whole screen painted once more. */
   paint(): void;
@@ -152,7 +153,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     moving ??= (async () => {
       await letGo();
       await Bun.sleep(LAID_OUT_MS);
-      own = await asked.size();
+      own = await asked.size().catch(() => own);
       if (over) return;
       grid = wanted ?? own;
       for (const state of readers.values()) state.waits = true;
@@ -174,7 +175,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
-    hold.type(bytes);
+    await hold.type(bytes);
   };
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
