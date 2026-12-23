@@ -7,7 +7,8 @@
  * looks as it did.
  */
 import { useEffect, useRef, type MutableRefObject, type RefObject } from "react";
-import { DRAWER_EASE, prefersReducedMotion, settleDurationMs, smoothVelocity } from "./drawerMotion.ts";
+import { prefersReducedMotion } from "../../../../packages/terminal/platform.ts";
+import { DRAWER_EASE, settleDurationMs, smoothVelocity } from "./drawerMotion.ts";
 
 export const SHEET_QUERY = "(max-width: 640px)";
 

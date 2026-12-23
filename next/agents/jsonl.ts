@@ -63,7 +63,7 @@ function standing(lines: readonly Line[], place: (line: Json) => Place | null, s
 }
 
 /** Where the lines begin whose answers all have their calls among them, so that no page parts the two. */
-function closed(lines: readonly Line[], tell: (line: Json) => Told[]): number {
+export function closed(lines: readonly Line[], tell: (line: Json) => Told[]): number {
   const told = lines.map(({ value }) => tell(value));
   let start = 0;
   for (;;) {

@@ -37,7 +37,7 @@ import { PanePressContext } from "../lib/paneSubmitContext.ts";
 import { registerPickedClose } from "../lib/agentPicks.ts";
 import { clearAgentStep, publishAgentRows, type AgentTarget } from "../lib/adjacentTarget.ts";
 import { closePane } from "../lib/api.ts";
-import { isMacPlatform } from "../lib/shortcutBindings.ts";
+import { isMacPlatform } from "../../../../packages/terminal/platform.ts";
 import { modalOpenBesides } from "../lib/shortcuts.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { AgentMark, hasAgentMark } from "./AgentMark.tsx";

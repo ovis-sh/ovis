@@ -12,8 +12,11 @@ import { scanWorkspaceBatch } from "../workspace-imports.ts";
 const repo = join(import.meta.dir, "../..");
 type Manifest = { name: string; purpose?: unknown };
 const MIN_IMPORTERS = 2;
-/** packages with one importer that stay apart from it: the terminal engine is a wasm build with a wrapper and tests of its own */
-const ONE_IMPORTER: ReadonlySet<string> = new Set(["packages/ghostty-wasm"]);
+/**
+ * packages with one importing workspace that stay apart from it: the terminal engine is a wasm build with a wrapper and
+ * tests of its own, and the browser terminal is what the new client (next/, no workspace) shares with today's
+ */
+const ONE_IMPORTER: ReadonlySet<string> = new Set(["packages/ghostty-wasm", "packages/terminal"]);
 const importersNeeded = (dir: string): number => ONE_IMPORTER.has(dir) ? 1 : MIN_IMPORTERS;
 const ONE_LINE = /^[^\r\n\u2028\u2029]+$/;
 
