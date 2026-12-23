@@ -221,8 +221,8 @@ const call = async (name: string, run = functions[name]!, machine = "local"): Pr
     await run(...args);
   };
   // a refusal is an answer too: it is written down like any other
-  await Promise.race([calling().catch(() => undefined), Bun.sleep(8_000)]);
-  if (answers === before) silent.push(name);
+  const late = await Promise.race([calling().then(() => false, () => false), Bun.sleep(8_000).then(() => true)]);
+  if (late || answers === before) silent.push(name);
 };
 
 await step("Alerts are turned on", async () => { await call("registerPushSubscription"); await call("sendTestPush"); });
