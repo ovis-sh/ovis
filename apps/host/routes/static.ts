@@ -24,7 +24,7 @@ const MIME_OVERRIDES: Record<string, string> = {
 };
 
 /** Files whose URL never changes but whose contents decide what the app becomes. */
-const REVALIDATED_PATHS = new Set(["/sw.js", "/manifest.webmanifest", "/index.html"]);
+const REVALIDATED_PATHS = new Set(["/sw.js", "/manifest.webmanifest", "/index.html", "/next/index.html"]);
 
 const SHORT_CACHE = "public, max-age=86400";
 
@@ -252,8 +252,13 @@ export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?
     }
     // a missing file is not a page: the shell under a bundle's URL fails as a script anyway, and a
     // service worker would keep it there. An old tab asks for its own build's chunks after an update.
-    if (pathname.startsWith("/assets/") || pathname.startsWith("/icons/")) {
+    if (pathname.startsWith("/assets/") || pathname.startsWith("/icons/") || pathname.startsWith("/next/assets/")) {
       return new Response(null, { status: 404, headers: { "cache-control": REVALIDATE, ...cspHeader() } });
+    }
+    // the new client (next/client) is built into dist/next, and its page stands for all its screens
+    const nextPage = Bun.file(join(dist, "next", "index.html"));
+    if (/^\/next(?:\/|$)/.test(pathname) && await isRegularFile(nextPage)) {
+      return new Response(nextPage, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": REVALIDATE, ...cspHeader(origin) } });
     }
     return new Response(await body(Bun.file(indexPath), "shell"), {
       // a sign-in's return carries its code in the address (apps/web/src/lib/account/ownWindow.ts): no cache keeps that page, and nothing may frame it
