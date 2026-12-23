@@ -21,7 +21,7 @@ export interface Reader {
 
 /** What a reader says to the terminal it looks at. */
 export interface Look {
-  /** It has put so many bytes on its screen. Without that it is sent no more than what `AHEAD` says, and what one update more takes. */
+  /** It has put so many bytes on its screen. Without that it is sent no more than what `AHEAD` says, once more when a new screen begins, and what one update more takes. */
   read(bytes: number): void;
   leave(): void;
 }
