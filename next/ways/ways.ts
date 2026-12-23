@@ -40,11 +40,11 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(row("brave-valley"));
     equal(await page.locator(".workspace").getByText(/재고 세기|로그|환불 단추/).count(), 0);
     // it opens what stands in front there, or where one was last on this device
-    equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
-    await page.evaluate(`localStorage.setItem("ovis:next-viewed", '["|count"]')`);
+    equal(await row("brave-valley").getAttribute("href"), "/next/pane/count");
+    await page.evaluate(`localStorage.setItem("ovis:next-viewed", '["|log"]')`);
     await page.reload();
     await see(row("brave-valley"));
-    equal(await row("brave-valley").getAttribute("href"), "/next/pane/count");
+    equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.change("export", { status: "idle" });

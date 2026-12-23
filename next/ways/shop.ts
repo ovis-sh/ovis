@@ -24,7 +24,7 @@ export function shop(): Map<string, ScriptedPc> {
   desk.put(
     { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
     { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" },
-    { kind: "workspace", id: "stock", name: "worktree-brave-valley-7fc6", panes: ["count", "log"], front: "log", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" },
+    { kind: "workspace", id: "stock", name: "worktree-brave-valley-7fc6", panes: ["count", "log"], front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" },
     { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page" },
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
     pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
