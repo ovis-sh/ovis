@@ -26,7 +26,7 @@ export function cardParts(parsed: ParsedPrompt, outside: { asking?: number | und
       options: hashed(parsed.options),
       steps: hashed([parsed.steps, parsed.answers]),
       cursor: hashed([parsed.selectedIndex, parsed.checkedOptionIndices]),
-      request: hashed([parsed.record?.id, parsed.gjcCall, parsed.ompCall, parsed.openCodePermission?.requestID, parsed.openCodeForm?.formId]),
+      request: hashed([parsed.record?.id, parsed.ompCall, parsed.openCodePermission?.requestID, parsed.openCodeForm?.formId]),
       asking: String(outside.asking ?? 0),
       conversation: hashed(outside.conversation),
     },

@@ -27,7 +27,7 @@ export const DEVICES_REREAD_MS = 60_000;
 
 export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedOut, leaveButton, revokePairings, otherPairings, hostDevices = [] }: {
   account: string; pcHere: boolean; settling: boolean; legacy: ReactNode; onSignedOut?: (() => void) | undefined;
-  /** this PC's rows of devices (GET /api/devices), whose days word a device as the map does (accountDeviceDay) */
+  /** this PC's rows of devices (GET /api/devices), whose days word a device (accountDeviceDay) */
   hostDevices?: readonly PairedDevice[];
   leaveButton?: ReactNode;
   revokePairings?: (key: string, session: AccountSession) => Promise<void>;

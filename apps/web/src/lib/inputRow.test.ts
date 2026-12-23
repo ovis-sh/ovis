@@ -114,15 +114,6 @@ const EXPECTED: Record<string, Record<string, InputRowState>> = {
     // printed under the editor, which stays
     "hotkeys-open-119": "ready",
   },
-  gjc: {
-    "settings-idle-119": "ready", "settings-idle-40": "ready", "settings-open-119": "gone", "settings-open-40": "gone",
-    "settings-closed-119": "ready", "settings-closed-40": "ready",
-    "model-open-119": "gone", "model-open-40": "gone", "transcript-open-119": "gone", "transcript-open-40": "gone",
-    // /sessions keeps the empty box for 10 to 15 s before its list draws
-    "sessions-open-early-119": "ready", "sessions-open-loading10s-119": "ready", "sessions-closed-119": "ready",
-    "session-delete-after-first-enter-119": "draft",
-    "draft-empty-119": "ready", "draft-typed-119": "draft", "draft-slash-119": "draft",
-  },
   omo: {
     "draft-empty-119": "ready", "draft-typed-119": "draft", "draft-slash-119": "gone",
     "settings-idle-119": "ready", "settings-idle-40": "ready", "settings-open-119": "gone", "settings-open-40": "gone",
@@ -139,13 +130,6 @@ const EXPECTED: Record<string, Record<string, InputRowState>> = {
     "new-open-120": "covered", "new-open-40": "covered", "clear-open-120": "covered",
     // Escape puts `/palette` back in the row; /prompt hands the screen to $EDITOR
     "palette-closed-40": "draft", "prompt-open-120": "gone",
-  },
-  devin: {
-    "model-idle-119": "ready", "model-idle-40": "ready", "model-open-119": "gone", "model-open-40": "gone",
-    "model-closed-119": "ready", "model-closed-40": "ready",
-    // /btw's own field: a labelled top rule, `❭ Ask a /btw…`, `esc back to chat`
-    "btw-open-119": "gone", "btw-open-40": "gone", "btw-closed-119": "ready",
-    "config-open-119": "gone", "config-open-40": "gone",
   },
   agy: {
     "model-idle-119": "ready", "model-idle-40": "ready", "model-closed-119": "ready", "model-closed-40": "ready",
@@ -574,12 +558,6 @@ describe("recorded frame streams", () => {
     expect(watch("agy", frames)).toEqual({ armed: true, returnedAt: 4, manualAt: null });
   });
 
-  test("Devin /btw: its own field is no input row; the close is one frame", async () => {
-    const frames = await replay("devin", "btw-119");
-    expect(frames).toEqual(["ready", "draft", "gone", "ready"]);
-    expect(watch("devin", frames)).toEqual({ armed: true, returnedAt: 3, manualAt: null });
-  });
-
   test("Hermes: the empty row drawn between the echo and the screen arms nothing; only a covered row does", async () => {
     // every slash command: draft, the echo (gone), the empty row with its status bar for a moment, the screen
     const sequence = [
@@ -592,24 +570,17 @@ describe("recorded frame streams", () => {
     expect(watch("hermes", sequence.slice(0, 4))).toEqual({ armed: false, returnedAt: null, manualAt: null });
   });
 
-  test("gjc /sessions: the empty box it keeps while loading never arms", async () => {
-    const sequence = [await recorded("gjc", "sessions-open-early-119"), await recorded("gjc", "sessions-open-loading10s-119"), await recorded("gjc", "sessions-closed-119")];
-    expect(watch("gjc", sequence)).toEqual({ armed: false, returnedAt: null, manualAt: null });
-    const loaded = [...sequence.slice(0, 2), await recorded("gjc", "settings-open-119"), await recorded("gjc", "sessions-closed-119")];
-    expect(watch("gjc", loaded)).toEqual({ armed: true, returnedAt: 3, manualAt: null });
-  });
-
-  test("a phone peek's resize: herdr's reflowed frame of gjc's loading /sessions neither arms nor returns", async () => {
-    const loading = readFileSync(join(FIXTURES, "gjc", "sessions-open-loading10s-119.ansi"), "utf8").replace(/\r/g, "").split("\n").slice(0, 40);
+  test("a phone peek's resize: herdr's reflowed frame of OmO's idle screen neither arms nor returns", async () => {
+    const idle = readFileSync(join(FIXTURES, "omo", "settings-idle-119.ansi"), "utf8").replace(/\r/g, "").split("\n").slice(0, 40);
     // herdr's own frame for the new grid: the old screen, reflowed to 40 columns (its box cut at the borders)
     const old = await terminal(119);
-    await parse(old, loading.map((row, index) => `\u001b[${index + 1};1H${row}`).join(""));
+    await parse(old, idle.map((row, index) => `\u001b[${index + 1};1H${row}`).join(""));
     old.resize(40, 40);
     await parse(old, "");
     const reflowed = Array.from({ length: 40 }, (_, y) => old.buffer.active.getLine(old.buffer.active.baseY + y)!.translateToString(true));
     old.dispose();
-    expect(inputRowState("gjc", await screenOf(reflowed.join("\n"), 40))).toBe("gone");
-    const redrawn = readFileSync(join(FIXTURES, "gjc", "settings-closed-40.ansi"), "utf8").replace(/\r/g, "").split("\n").slice(0, 40);
+    expect(inputRowState("omo", await screenOf(reflowed.join("\n"), 40))).toBe("covered");
+    const redrawn = readFileSync(join(FIXTURES, "omo", "settings-closed-40.ansi"), "utf8").replace(/\r/g, "").split("\n").slice(0, 40);
     const frame = (rows: readonly string[]): string => `\u001b[?2026h\u001b[2J${rows.map((row, index) => `\u001b[${index + 1};1H${row}`).join("")}\u001b[?2026l`;
     const term = await terminal(119);
     const gate = new FrameGate();
@@ -618,17 +589,17 @@ describe("recorded frame streams", () => {
     const write = async (data: string): Promise<void> => {
       const stamp = gate.enqueue(data, true);
       await parse(term, data);
-      if (gate.settle(stamp, true) && !gate.reflowing) states.push(inputRowState("gjc", readScreen(term.buffer.active, term.cols, term.rows))!);
+      if (gate.settle(stamp, true) && !gate.reflowing) states.push(inputRowState("omo", readScreen(term.buffer.active, term.cols, term.rows))!);
     };
-    await write(frame(loading));
+    await write(frame(idle));
     gate.reflowed();
     term.resize(40, 40);
     await write(frame(reflowed));
     await write(frame(redrawn));
     term.dispose();
     expect(states).toEqual(["ready", "ready"]);
-    expect(watch("gjc", states)).toEqual({ armed: false, returnedAt: null, manualAt: null });
-    expect(watch("gjc", ["ready", "gone", "ready"])).toEqual({ armed: true, returnedAt: 2, manualAt: null });
+    expect(watch("omo", states)).toEqual({ armed: false, returnedAt: null, manualAt: null });
+    expect(watch("omo", ["ready", "gone", "ready"])).toEqual({ armed: true, returnedAt: 2, manualAt: null });
   });
 
   test("a screen that closes onto text in the row leaves the return to the reader", async () => {
@@ -721,9 +692,9 @@ describe("the chat send's draft check", () => {
   });
 
   test.each([
-    // `/mo` stays in the box, is drawn as a command (kimi, gemini), or moves the box (pi, omo, dsh-tui).
-    ["gjc", true], ["muse", true], ["qwen", true], ["cline", true], ["dsh-tui", false],
-    ["letta", true], ["maki", true], ["kimi", false], ["gemini", false], ["kilo", true], ["opencode", true],
+    // `/mo` stays in the box, or moves the box (pi, omo, dsh-tui).
+    ["qwen", true], ["cline", true], ["dsh-tui", false],
+    ["letta", true], ["maki", true], ["kilo", true], ["opencode", true],
     ["pi", false], ["omo", false], ["omp", true],
   ])("%s, recorded in the agent lab: typed text is a draft, its empty box and placeholder are not", (agent, slash) => {
     expect(typed(agent, `${agent}/draft-typed-119.ansi`)).toBeTrue();
@@ -736,27 +707,6 @@ describe("the chat send's draft check", () => {
     const at = rows.findIndex((row) => row.includes("leftover draft"));
     rows.splice(at + 1, 0, "> quoted line\r");
     expect(typedDraft("qwen", screenFromAnsi(rows.join("\n")))).toBeTrue();
-  });
-
-  test("a GJC draft wrapped onto a second row of its box is read whole by the draft check", () => {
-    const rows = readFileSync(join(FIXTURES, "gjc/draft-typed-119.ansi"), "utf8").split("\n");
-    const at = rows.findIndex((row) => row.includes("\u2502 \u001b") && row.includes(">"));
-    rows.splice(at + 1, 0, `\u2502   typed on the second row${" ".repeat(90)}\u2502\r`);
-    expect(typedDraft("gjc", screenFromAnsi(rows.join("\n")))).toBeTrue();
-  });
-
-  test("a GJC draft that starts with a blank line is read from its wrapped rows", () => {
-    const rows = readFileSync(join(FIXTURES, "gjc/draft-typed-119.ansi"), "utf8").replace("leftover draft", "").split("\n");
-    const at = rows.findIndex((row) => row.includes("\u2502 \u001b") && row.includes(">"));
-    rows.splice(at + 1, 0, `\u2502   typed on the second row${" ".repeat(90)}\u2502\r`);
-    expect(typedDraft("gjc", screenFromAnsi(rows.join("\n")))).toBeTrue();
-  });
-
-  test("a draft wrapped onto a second row of the box is read whole", () => {
-    const rows = readFileSync(join(FIXTURES, "muse/draft-typed-119.ansi"), "utf8").replace("leftover draft", "").split("\n");
-    const at = rows.findIndex((row) => row.includes("\u276f"));
-    rows.splice(at + 1, 0, "\u001b[38;2;204;211;219mtyped on the second row\u001b[0m\r");
-    expect(typedDraft("muse", screenFromAnsi(rows.join("\n")))).toBeTrue();
   });
 
   test("omp 18.14 recognizes multiline drafts and ignores unfamiliar editor colours", () => {
@@ -825,9 +775,6 @@ describe("the chat send's draft check", () => {
   });
 
   test("an agent that draws typed text in a colour of its own: only that colour, as recorded, is typed", () => {
-    const muse = readFileSync(join(FIXTURES, "muse/draft-typed-119.ansi"), "utf8");
-    expect(typedDraft("muse", screenFromAnsi(muse))).toBeTrue();
-    expect(typedDraft("muse", screenFromAnsi(muse.replaceAll("38;2;204;211;219m", "38;2;120;120;120m")))).toBeFalse();
     const cline = readFileSync(join(FIXTURES, "cline/draft-empty-119.ansi"), "utf8");
     expect(typedDraft("cline", screenFromAnsi(cline))).toBeFalse();
   });

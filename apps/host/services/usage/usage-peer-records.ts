@@ -29,6 +29,12 @@ const PROVIDER_SET = new Set<string>(USAGE_PROVIDER_IDS);
 const WINDOW_KINDS = new Set<UsageWindow["kind"]>(["session", "day", "week", "month"]);
 const RECORDERS = new Set<string>(Object.keys(RECORDED_STALE_AFTER_MS));
 
+/** A peer on another Ovis version may know providers and recorders this one does not: those entries are passed over, not refused. */
+const fromUnknownRecorder = (reading: unknown): boolean => {
+  const recorded = isJsonObject(reading) ? reading["recorded"] : undefined;
+  return isJsonObject(recorded) && typeof recorded["by"] === "string" && !RECORDERS.has(recorded["by"]);
+};
+
 /** Domain-separated opaque hash of a shareable `<provider>:<accountId>` key for peer intersection. */
 export function usageAccountHash(key: string): string {
   return createHash("sha256").update(`ovis-usage-peer/1:${key}`).digest("hex");
@@ -207,11 +213,9 @@ function validCredits(raw: unknown): UsageCredits | undefined | null {
   if (raw["kind"] === "balance") {
     const balance = raw["balance"];
     const unlimited = raw["unlimited"];
-    const currency = raw["currency"] === undefined ? undefined : shortText(raw["currency"], MAX_CURRENCY_LEN);
     if (balance !== null && (typeof balance !== "number" || !Number.isFinite(balance))) return null;
     if (typeof unlimited !== "boolean") return null;
-    if (raw["currency"] !== undefined && currency === null) return null;
-    return { kind: "balance", balance, unlimited, ...(currency ? { currency } : {}) };
+    return { kind: "balance", balance, unlimited };
   }
   return null;
 }
@@ -301,7 +305,8 @@ export function parseSyncRequest(raw: unknown): PeerUsageSyncRequest | null {
     if (!isJsonObject(item)) return null;
     const id = item["id"];
     const keyHash = item["key_hash"];
-    if (typeof id !== "string" || !PROVIDER_SET.has(id)) return null;
+    if (typeof id !== "string") return null;
+    if (!PROVIDER_SET.has(id)) continue;
     if (typeof keyHash !== "string" || !KEY_HASH_RE.test(keyHash) || seenHashes.has(keyHash)) return null;
     seenHashes.add(keyHash);
     let haveObsId: string | undefined;
@@ -312,7 +317,7 @@ export function parseSyncRequest(raw: unknown): PeerUsageSyncRequest | null {
     const confirmed = item["confirmed_after_ms"];
     if (confirmed !== undefined && (haveObsId === undefined || !validConfirmation(confirmed, MAX_PEER_AGE_MS))) return null;
     let reading: PeerUsageObservation | undefined;
-    if (item["reading"] !== undefined) {
+    if (item["reading"] !== undefined && !fromUnknownRecorder(item["reading"])) {
       const parsed = parseObservation(item["reading"]);
       if (parsed === null) return null;
       reading = parsed;
@@ -354,8 +359,10 @@ export function parseSyncResponse(raw: unknown): PeerUsageSyncResponse | null {
     if (!isJsonObject(item)) return null;
     const id = item["id"];
     const keyHash = item["key_hash"];
-    if (typeof id !== "string" || !PROVIDER_SET.has(id)) return null;
+    if (typeof id !== "string") return null;
+    if (!PROVIDER_SET.has(id)) continue;
     if (typeof keyHash !== "string" || !KEY_HASH_RE.test(keyHash)) return null;
+    if (fromUnknownRecorder(item["reading"])) continue;
     const reading = parseObservation(item["reading"]);
     if (reading === null) return null;
     readings.push({ id: id as UsageProviderId, key_hash: keyHash, reading });

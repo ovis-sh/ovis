@@ -20,7 +20,7 @@ test("a profile without a usable target cannot put its endpoint in a cached map 
   expect(JSON.stringify(body)).not.toContain("private.example");
 });
 
-test("an address PC named after its host gets a neutral name in the map", async () => {
+test("an address PC named after its host gets a neutral name in the answer", async () => {
   const { fixture } = await createListedPc(close => closes.push(close));
   const manager = fixture.app.context.services.core.machines;
   const local = manager?.list().find(row => row.id === "local");
@@ -34,7 +34,7 @@ test("an address PC named after its host gets a neutral name in the map", async 
   } finally { rows.mockRestore(); }
 });
 
-test("a watching device reads the map but not other devices' live connections", async () => {
+test("a watching device reads the answer but not other devices' live connections", async () => {
   const { fixture, serverId, member, device } = await createListedPc(close => closes.push(close));
   const watcher = await relayDevice(fixture, "watch");
   const link = await relayConnection(fixture, { serverId });

@@ -28,10 +28,6 @@
   padding-inline: var(--space-3);
 }
 
-.devices-panel .devices-list > .devices-row.is-orbit-selected {
-  margin-inline: 0;
-}
-
 .devices-name {
   display: flex;
   flex: 1 1 10rem;

@@ -330,7 +330,7 @@ export async function tabClose(tabId: string, socketPath?: string, guard?: () =>
 
 /**
  * `program`: what the pane's shell runs in place of the agent's command name, the herdr-core adapter's only
- * (the Command Code executable or a Codex launcher Ovis wrote); herdr itself takes none. `agentProgram`: the agent's own
+ * (a Codex launcher Ovis wrote); herdr itself takes none. `agentProgram`: the agent's own
  * file, run with its args, the adapter's only too (one only an alias of the user's shell names, agent-launch.ts).
  */
 export async function agentStart(

@@ -28,7 +28,7 @@ import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/proto
 import { agentGroup, type AgentGroup } from "./agentRoster.ts";
 import { BLIND_MS } from "./agentStateWatch.ts";
 import { sidebarAgents, type SidebarAgent } from "./sidebarAgents.ts";
-import { copilotBadge, shownStatus, stateSeqs } from "./sidebarOrder.ts";
+import { shownStatus, stateSeqs } from "./sidebarOrder.ts";
 import { knownStatus } from "./status.ts";
 
 export type StampState = Exclude<AgentGroup, "done" | "unknown">;
@@ -125,7 +125,6 @@ export function stateLooks(machines: readonly Machine[], status: (machineId: str
       epoch: machine.snapshot.finish_epoch ?? null,
       rows: sidebarAgents(machine.snapshot).map(({ pane }) => {
         const shown = status(machine.id, pane);
-        const badge = copilotBadge(pane);
         return {
           pane: pane.pane_id,
           terminal: pane.terminal_id,
@@ -135,7 +134,7 @@ export function stateLooks(machines: readonly Machine[], status: (machineId: str
           finish: pane.finish_id,
           done: knownStatus(pane.agent_status) === "done",
           wait: pane.background_wait === true,
-          own: ownsItsStatus(pane.agent) || (badge !== undefined && badge === shown),
+          own: ownsItsStatus(pane.agent),
         };
       }),
     };

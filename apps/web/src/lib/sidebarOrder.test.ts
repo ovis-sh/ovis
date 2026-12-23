@@ -8,7 +8,6 @@ import { sanitizeSettings } from "./settings-sanitize.ts";
 import { oldestFirst } from "./agentRoster.ts";
 import { advanceStateStamps, changeTimes, reportedSince, stateLooks, stateSince, type SeenStamps } from "./agentStateSince.ts";
 import { knownStatus } from "./status.ts";
-import { snapshotAfterStatus } from "../../../../packages/protocol/pane-status.ts";
 
 const template = machines.machines[0]!.snapshot!;
 const pane = (id: string, agent_status: AgentStatus, finish_id?: number): HerdrPane =>
@@ -69,28 +68,6 @@ describe("activity counters, independent of opened finishes", () => {
     expect(look(40)).toBeNull();
   });
 
-  it("uses a Copilot sample for the badge without replacing an approval, background wait or unread finish", () => {
-    const show = (raw: AgentStatus, busy: boolean, waiting?: true) =>
-      shownStatus({ ...pane("p", raw), copilot_processing: busy, ...(waiting ? { background_wait: waiting } : {}) }, null);
-    expect(show("idle", true)).toBe("working");
-    expect(show("working", false)).toBe("idle");
-    expect(show("done", false)).toBe("done");
-    expect(show("blocked", true)).toBe("blocked");
-    expect(show("idle", true, true)).toBe("waiting");
-  });
-  it("shows new Copilot work from a status event before the next roster snapshot", () => {
-    const idle = { ...pane("p", "idle"), agent: "copilot", copilot_processing: false };
-    const current = { ...template, panes: [idle] };
-    expect(shownStatus(idle, null)).toBe("idle");
-    const updated = snapshotAfterStatus(current, { type: "pane-status", pane_id: "p", agent_status: "working" });
-    expect(shownStatus(updated.panes[0]!, null)).toBe("working");
-  });
-  it("shows verified work after the preceding Copilot finish was read, but preserves an unread finish", () => {
-    const finished = { ...pane("p", "done", 2), copilot_processing: true };
-    expect(shownStatus(finished, { p: 1 })).toBe("done");
-    expect(shownStatus(finished, { p: 2 })).toBe("working");
-    expect(shownStatus({ ...finished, copilot_processing: false }, { p: 2 })).toBe("idle");
-  });
   it("ignores absent, nonnumeric and nonfinite counters", () => {
     const snapshot = snap({}, { valid: 7, text: 1, missing: 1, infinite: Infinity, nan: NaN });
     Object.assign(snapshot.agents[1]!, { state_change_seq: "9" });

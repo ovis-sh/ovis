@@ -60,10 +60,10 @@ describe("remote entry shell agents", () => {
     const root = mkdtempSync("/tmp/hre-");
     const login = join(root, "login bin");
     mkdirSync(login);
-    writeFileSync(join(login, "gjc"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(login, "omo"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const shell = join(root, "login-shell");
     writeFileSync(shell, `#!/bin/sh\nif [ "$1" = "-l" ] && [ "$2" = "-c" ]; then PATH='${login}:/usr/bin:/bin'; export PATH; exec /bin/sh -c "$3"; fi\nexec /bin/sh "$@"\n`, { mode: 0o755 });
-    expect(Bun.which("gjc", { PATH: "/usr/bin:/bin" })).toBeNull();
+    expect(Bun.which("omo", { PATH: "/usr/bin:/bin" })).toBeNull();
     const stops: (() => void)[] = [];
     try {
       await remoteBridge(root, "t51", { SHELL: shell }, async (descriptor) => {
@@ -71,7 +71,7 @@ describe("remote entry shell agents", () => {
         const response = await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } });
         expect(response.status).toBe(200);
         const { agents } = await response.json() as { agents: { kind: string; label: string; installed: boolean }[] };
-        expect(agents).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
+        expect(agents).toContainEqual({ kind: "omo", label: "OmO", installed: true });
       });
     } finally { for (const stop of stops) stop(); rmSync(root, { recursive: true, force: true }); }
   }, 90_000);

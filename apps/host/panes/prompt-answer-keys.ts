@@ -75,12 +75,6 @@ export function answerKeys(prompt: InteractivePrompt, answer: Pick<PromptAnswer,
       // says it takes them (pi-ask's form, answered through its bridge) would type the text and drop the ticks
       if (!parsed.customSteps) throw new InvalidAnswer("This prompt does not take ticks and typed text together.");
     }
-    if (parsed.responder === "fallback-gjc-menu") {
-      if (/[\r\n]/.test(text)) throw new InvalidAnswer("Use the terminal for a multiline GJC custom answer.");
-      if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)) throw new InvalidAnswer("Custom text contains unsupported control characters.");
-      // GJC handles bracketed paste atomically without /, @ or # autocomplete, as in core/pending.ts.
-      return [...keySteps([...navigationKeys(parsed.customMenuIndex - parsed.selectedIndex), KEY.enter]), { text: `\u001b[200~${text}\u001b[201~` }, ...keySteps([KEY.enter])];
-    }
     if (parsed.customSteps) return parsed.customSteps(text, picked);
     // Claude's multiple choice: typing into the row ticks it, and Enter on Submit, the row under
     // it, sends the choice (→ in the row would move the text's cursor; measured on 2.1.301)

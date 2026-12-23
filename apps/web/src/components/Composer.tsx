@@ -110,7 +110,7 @@ export interface ComposerProps {
   /** the question card open now: its prompt's id, and the refusal a send gets for a reply that is none of its options, which goes with it */
   card?: { id: string; refusal: string } | null;
   waitingAnswer?: { confirm(): Promise<boolean | string>; cancel(): void } | null;
-  /** what the agent suggests typing next (the grey text in Claude's, gjc's or omp's empty input): the placeholder, taken with Tab */
+  /** what the agent suggests typing next (the grey text in Claude's or omp's empty input): the placeholder, taken with Tab */
   suggestion?: string | null;
   restored?: string | null;
   greeting?: ReactNode;

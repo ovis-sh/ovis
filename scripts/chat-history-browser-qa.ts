@@ -102,11 +102,11 @@ try {
           { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", tool_calls: [{ name: "run_command", args: { CommandLine: "git log -3 --oneline" } }] },
           { step_index: 2, type: "GENERIC", status: "DONE", content: "Fictional commit log" },
           { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "Synthetic Agy answer" },
-        ].map((row) => JSON.stringify(row)).join("\n")) } : key === "local/devin" ? { source: "devin-transcript", history_id: "synthetic-devin-session", cursor: null, turns: [
-          user("Synthetic Devin prompt"),
+        ].map((row) => JSON.stringify(row)).join("\n")) } : key === "local/grok" ? { source: "grok-transcript", history_id: "synthetic-grok-session", cursor: null, turns: [
+          user("Synthetic Grok prompt"),
           { role: "assistant", ts: null, parts: [
             { kind: "tool", name: "synthetic_tool", summary: "synthetic_tool", input: "{}", output: "synthetic result" },
-            { kind: "text", text: "Synthetic Devin answer" },
+            { kind: "text", text: "Synthetic Grok answer" },
           ] },
         ] } : { source: key === "local/claude" ? "claude-transcript" : "omp-transcript", history_id: key, cursor: null, turns: [user(key === "local/claude" ? "Synthetic Claude prompt" : `history ${key}`)] } })
         : route.fulfill({ status, json: { error: { code: "unavailable", message: "conversation unavailable" } } });
@@ -443,9 +443,9 @@ try {
   await page.locator(".chat-first-failure").waitFor();
   assert.equal(await page.getByText("history remote-pc/a", { exact: true }).count(), 0, "unavailable chat cannot show another pane's history");
   assert.ok((await page.evaluate(() => window.qa.commits)).every((turns) => !turns.some((turn) => turn.includes("history remote-pc/a"))), "no commit of the unavailable chat showed another pane's history");
-  await select("devin", "local", "devin");
-  await page.getByText("Synthetic Devin prompt", { exact: true }).waitFor();
-  await page.getByText("Synthetic Devin answer", { exact: true }).waitFor();
+  await select("grok", "local", "grok");
+  await page.getByText("Synthetic Grok prompt", { exact: true }).waitFor();
+  await page.getByText("Synthetic Grok answer", { exact: true }).waitFor();
   await page.locator(".work-block-head").click();
   assert.equal(await page.locator(".work-row-name").filter({ hasText: "synthetic_tool" }).count(), 1);
   await page.locator(".work-row-head").click();
@@ -459,8 +459,8 @@ try {
   const activity = await claudeTasks;
   assert.equal(activity.status(), 200, "Claude task discovery is answered by the fixture");
   assert.deepEqual(await activity.json(), { tasks: [], runs: [] });
-  assert.equal(await page.getByText("Synthetic Devin answer", { exact: true }).count(), 0);
-  assert.ok((await page.evaluate(() => window.qa.commits)).every((turns) => !turns.some((turn) => turn.includes("Synthetic Devin"))), "switch to Claude cannot commit Devin history");
+  assert.equal(await page.getByText("Synthetic Grok answer", { exact: true }).count(), 0);
+  assert.ok((await page.evaluate(() => window.qa.commits)).every((turns) => !turns.some((turn) => turn.includes("Synthetic Grok"))), "switch to Claude cannot commit Grok history");
   await select("agy", "local", "agy");
   await page.getByText("Summarize the last three fictional commits.", { exact: true }).waitFor();
   await page.getByText("Synthetic Agy answer", { exact: true }).waitFor();
@@ -495,7 +495,7 @@ try {
   await page.getByText("session D", { exact: true }).waitFor({ timeout: 1_000 });
   console.log("PASS a chat open when the roster names its pane's next session reads that session at once");
   assert.deepEqual(errors, []);
-  console.log("PASS synthetic Devin bubbles and tools render; switching to Claude clears Devin history");
+  console.log("PASS synthetic Grok bubbles and tools render; switching to Claude clears Grok history");
   console.log("PASS product pane commits across A→B→A, another PC, and late or failed answers");
 } finally {
   releases.forEach((release) => release());

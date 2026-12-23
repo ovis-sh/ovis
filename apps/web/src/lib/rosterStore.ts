@@ -49,7 +49,7 @@ const ROLLUP = new Set(["agent_status"]);
 const DETAILS = new Set([
   "agent_status", "title", "terminal_title", "terminal_title_stripped", "revision",
   "changed_at", "core_status_time", "finish_id", "background_tasks", "background_wait", "turn_failed", "finish_alert",
-  "plan", "context", "copilot_processing", "agent_progress", "agent_kind", "agent_message", "state_change_seq", "told",
+  "plan", "context", "agent_progress", "agent_kind", "agent_message", "state_change_seq", "told",
 ]);
 /** Per-pane display fields that never affect activity/waiting/badge state across the roster. */
 const VOLATILE_DETAILS = new Set([

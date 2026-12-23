@@ -377,11 +377,11 @@ it.each(["queued", "held", "unsupported", "sent"] as const)("keeps Stop's second
   let stop: (() => void) | undefined;
   function Composer() {
     const { abortTurn, dropSecondEscape } = useTypedKeys({
-      agent: "devin", agentStatus: "working", paneId: pane, socketRef, termRef, stopKeyRef: { current: null },
+      agent: "kilo", agentStatus: "working", paneId: pane, socketRef, termRef, stopKeyRef: { current: null },
     } as TypedKeysDeps);
     stop = abortTurn;
     actions = useComposerSends({
-      agent: "devin", agentStatus: "working", paneId: pane, paneRef, socketRef, queueOwner: pane, machineId: "local",
+      agent: "kilo", agentStatus: "working", paneId: pane, paneRef, socketRef, queueOwner: pane, machineId: "local",
       pendingScopeRef: { current: "scope" }, draftHeldForRef: { current: null }, stillOpenRef: { current: null },
       heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false }, answering: null, pendingAnswer: null,
       stillOpenNotedRef: { current: false }, chatNavigation: { current: 0 }, sessionRef: { current: null },
@@ -1593,7 +1593,7 @@ it("asks again for a visible chat's conversation pushes when its pane is attache
   client.watchConversation("w1:p1", true);
   expect(watches()).toEqual([]);
   client.attach("w1:p1", 80, 24, true);
-  expect(watches()).toEqual([{ type: "conversation-watch", pane_id: "w1:p1", enabled: true, visible_cards: true }]);
+  expect(watches()).toEqual([{ type: "conversation-watch", pane_id: "w1:p1", enabled: true }]);
   client.detach("w1:p1");
   client.attach("w1:p1", 80, 24, true);
   expect(watches()).toHaveLength(2);
@@ -1601,8 +1601,8 @@ it("asks again for a visible chat's conversation pushes when its pane is attache
   client.detach("w1:p1");
   client.attach("w1:p1", 80, 24, true);
   expect(watches()).toEqual([
-    { type: "conversation-watch", pane_id: "w1:p1", enabled: true, visible_cards: true },
-    { type: "conversation-watch", pane_id: "w1:p1", enabled: true, visible_cards: true },
+    { type: "conversation-watch", pane_id: "w1:p1", enabled: true },
+    { type: "conversation-watch", pane_id: "w1:p1", enabled: true },
     { type: "conversation-watch", pane_id: "w1:p1", enabled: false },
   ]);
 });

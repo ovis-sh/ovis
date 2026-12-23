@@ -73,7 +73,7 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
     setRequestRoute(pathname);
     try {
       // Passive callers (the passive route, `?passive=1` or watch-only sessions) read the roster projection without
-      // entering `deliverySnapshot`, `gjcChanged`, or `drainPending`, so reading the session never dispatches queued input.
+      // entering `deliverySnapshot` or `drainPending`, so reading the session never dispatches queued input.
       const passive = pathname === SESSION_PASSIVE_PATH || route.url.searchParams.get("passive") === "1" || route.readOnly;
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
       const snapshot = await (passive ? passiveSnapshot() : clientSnapshot());

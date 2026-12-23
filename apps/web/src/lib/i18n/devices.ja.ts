@@ -256,4 +256,6 @@ export const DEVICES_JA: Record<string, string> = {
   "Remove them on that PC, or from a device that was added to that PC before them.": "そのPCで削除するか、それらより前にそのPCに追加したデバイスから削除してください。",
   "Choose…": "選ぶ…",
   "Pair with a code": "コードでペアリング",
+  "Last seen {when}": "最終アクセス {when}",
+  "Offline · last seen {when}": "オフライン · 最終接続 {when}",
 };

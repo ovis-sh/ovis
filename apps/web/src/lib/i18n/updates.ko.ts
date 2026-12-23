@@ -75,4 +75,5 @@ export const UPDATES_KO: Record<string, string> = {
   "This app on this phone. A check downloads a newer build, and Restart to Update installs it.": "이 휴대폰에 있는 이 앱입니다. 확인하면 새 빌드를 내려받고, '다시 시작해서 업데이트'로 설치합니다.",
   "Get beta updates": "베타 업데이트 받기",
   "When the app opens, it checks for the next beta and offers to install it.": "앱을 열 때 다음 베타가 있는지 확인하고 설치를 제안합니다.",
+  "Last checked {when}": "마지막 확인: {when}",
 };

@@ -131,12 +131,12 @@ describe("an omp Ask card in the agent's own Markdown (#1644)", () => {
   it("wraps mixed inline code and text inside a single option title span so flex gap stays off inline fragments", () => {
     const mixed: InteractivePrompt = {
       ...ask,
-      options: [{ label: "Run `git status`. Now", description: null, recommended: true }],
+      options: [{ label: "Run `git status`. Now", description: null }],
       custom_option_index: 1,
     };
     const html = render(mixed, ["en"]);
     expect(html).toMatch(
-      /<span class="prompt-card-option-label[^"]*"><span class="prompt-card-option-title[^"]*"><span>Run <\/span><code>git status<\/code><span>\. Now<\/span><\/span> <span class="prompt-card-tag[^"]*">Recommended<\/span><\/span>/,
+      /<span class="prompt-card-option-label[^"]*"><span class="prompt-card-option-title[^"]*"><span>Run <\/span><code>git status<\/code><span>\. Now<\/span><\/span>/,
     );
   });
 

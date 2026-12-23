@@ -7,11 +7,8 @@ import { codexHistorySegments } from "../agents/codex/codex.ts";
 import { awaited, finish, finishAsync, MAX_IMAGE_BYTES, type Steps } from "../agents/common/codex-images.ts";
 import { grokProjection } from "../agents/grok/grok.ts";
 import type { AgyProjection } from "../agents/agy/agy.ts";
-import { followKimiUndo } from "../agents/kimi/kimi.ts";
 import { piBranchSegments } from "../agents/pi/pi-tree.ts";
 import type { PiBranchSelection } from "../../../packages/protocol/pi-ask-bridge.ts";
-import { copilotRootRecord } from "../agents/copilot/copilot.ts";
-import { openCopilotFile } from "../agents/copilot/copilot-store.ts";
 import { claudeSetting } from "./conversation-metadata.ts";
 import { bindFile, ConversationReadPending, ConversationUnavailable, openBound, readBound, type RecognizedConversation, type StreamSource, TRANSCRIPT_WINDOW_BYTES } from "../agents/common/conversation-shared.ts";
 import { HISTORY_IDS_KEPT } from "../agents/common/history-kept.ts";
@@ -23,19 +20,6 @@ import { transcriptRevisions, uncheckedGrowths, clearScans } from "./transcript-
 import { createKeyedTurns, createTurns } from "./scan-turns.ts";
 
 export const METADATA_HEAD_BYTES = 64 * 1024;
-
-export function copilotHistoryIdentity(path: string): string {
-  try {
-    const fd = openCopilotFile(path);
-    try {
-      const stat = fstatSync(fd);
-      return `${stat.dev}:${stat.ino}${transcriptGeneration(path, stat)}`;
-    } finally { closeSync(fd); }
-  } catch (error) {
-    if (error instanceof ConversationReadPending) throw error;
-    throw new ConversationUnavailable("transcript_missing");
-  }
-}
 
 export interface TranscriptStream {
   /** the live file's identity: cursors from any other file are refused */
@@ -65,15 +49,15 @@ export interface TranscriptStream {
 }
 
 // In-place rewrites keep the inode.
-export interface TranscriptRevision { identity: string; size: number; changed: string; generation: string; hash?: Hash | undefined; hashed: number; prefix?: { digest: string; at: number } | undefined; window?: { start: number; end: number; digests: BigUint64Array } | undefined; forced?: true }
+export interface TranscriptRevision { identity: string; size: number; changed: string; generation: string; hash?: Hash | undefined; hashed: number; prefix?: { digest: string; at: number } | undefined; forced?: true }
 const PREFIX_BYTES = 64 * 1024;
 type RevisionStat = { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number };
-function transcriptGeneration(path: string, stat: RevisionStat, checkWindow = false, read = true): string {
+function transcriptGeneration(path: string, stat: RevisionStat, read = true): string {
   const reads = revisionReads;
   const deferred = read && reads.mode === "deferred" ? reads : null;
   let wanted = false as boolean;
   const opened: RevisionOpen = deferred === null ? openRevisionNow : function* () { wanted = true; throw new Error("left to settleTranscriptRevision"); };
-  const { previous, next: found } = finish(transcriptRevisionSteps(path, stat, checkWindow, read && reads.mode !== "none", opened));
+  const { previous, next: found } = finish(transcriptRevisionSteps(path, stat, read && reads.mode !== "none", opened));
   let next = found;
   if (deferred !== null && wanted) {
     deferred.unsettled = true;
@@ -96,7 +80,7 @@ let revisionReads: { mode: "inline" } | { mode: "deferred"; unsettled: boolean }
 export class RevisionUnchecked extends ConversationReadPending {}
 
 /** `source`: the read is a page of that agent's transcript, whose boundary scan is brought up to date first (scanAhead), until `signal` aborts. */
-interface RevisionTarget { path: string; checkWindow: boolean; live?: () => boolean; noLinks?: boolean; source?: StreamSource; signal?: AbortSignal | undefined }
+interface RevisionTarget { path: string; live?: () => boolean; noLinks?: boolean; source?: StreamSource; signal?: AbortSignal | undefined }
 
 /**
  * The file `path` names as its caller authorized it, taken in the same turn of the event loop, before
@@ -124,7 +108,7 @@ function stillAuthorized(path: string, authorized: ReturnType<typeof authorizedF
  * Only `authorized` is read, through one handle: a folder on the way swapped since names another file,
  * which is refused, and bytes whose size or mtime changed while they were read record nothing.
  */
-async function settleTranscriptRevision({ path, checkWindow, live }: RevisionTarget, authorized = authorizedFile(path)): Promise<void> {
+async function settleTranscriptRevision({ path, live }: RevisionTarget, authorized = authorizedFile(path)): Promise<void> {
   const start = transcriptRevisions.get(path);
   if (authorized === null || authorized.link) return;
   let handle: FileHandle;
@@ -137,7 +121,7 @@ async function settleTranscriptRevision({ path, checkWindow, live }: RevisionTar
       *read(into, length, position) { return (yield* awaited(handle.read(into, 0, length, position))).bytesRead; },
       *close() {},
     };
-    const { previous, next } = await finishAsync(transcriptRevisionSteps(path, stat, checkWindow, true, function* () { return file; }));
+    const { previous, next } = await finishAsync(transcriptRevisionSteps(path, stat, true, function* () { return file; }));
     const after = await handle.stat();
     if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) return;
     if (transcriptRevisions.get(path) === previous && (live?.() ?? true)) remember(transcriptRevisions, path, next, HISTORY_IDS_KEPT);
@@ -209,7 +193,7 @@ export function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
 }
 
 /** The agents whose page read scans the whole file for its boundary and lays it out as it is written (transcriptStream). */
-const SCANNED_AHEAD = new Set<StreamSource | undefined>(["claude-transcript", "copilot-transcript", "omp-transcript", "omo-transcript", "gjc-transcript", "kimi-transcript", "gemini-transcript"]);
+const SCANNED_AHEAD = new Set<StreamSource | undefined>(["claude-transcript", "omp-transcript", "omo-transcript"]);
 /** A page read scans this much itself, in one go. */
 let scanAheadBytes = 1024 * 1024;
 export function scanAheadForTests(bytes: number): () => void {
@@ -295,7 +279,7 @@ async function scanAhead({ path, source, live, signal }: RevisionTarget, authori
   });
 }
 
-function* transcriptRevisionSteps(path: string, stat: RevisionStat, checkWindow: boolean, read: boolean, opened: RevisionOpen): Steps<{ previous: TranscriptRevision | undefined; next: TranscriptRevision }> {
+function* transcriptRevisionSteps(path: string, stat: RevisionStat, read: boolean, opened: RevisionOpen): Steps<{ previous: TranscriptRevision | undefined; next: TranscriptRevision }> {
   const identity = `${stat.dev}:${stat.ino}`;
   const changed = `${stat.mtimeMs}:${stat.ctimeMs}`;
   const previous = transcriptRevisions.get(path);
@@ -320,21 +304,6 @@ function* transcriptRevisionSteps(path: string, stat: RevisionStat, checkWindow:
     if (!head || head.copy().digest("base64") !== prefix.digest) { rewritten = true; head = undefined; }
   }
   if (read && same && !rewritten && prefix === undefined && previous.size > 0 && stat.size > previous.size) rewritten = true;
-  // Muse: a rewrite that also grew keeps the inode and passes the checks above, so the window last
-  // read must still hold the bytes it held. ponytail: the last 16 MiB only, where the settled turns
-  // come from; digest the whole log if a rewrite further back matters.
-  let window = previous?.identity === identity ? previous.window : undefined;
-  if (checkWindow && (window === undefined || stat.size !== previous!.size || changed !== previous!.changed)) {
-    const start = Math.max(0, Math.floor((stat.size - TRANSCRIPT_WINDOW_BYTES) / WINDOW_CHUNK_BYTES) * WINDOW_CHUNK_BYTES);
-    if (window !== undefined && window.end <= start) rewritten = true;
-    const check = rewritten ? undefined : window;
-    const from = check?.start ?? start;
-    const bytes = yield* windowBytes(opened, path, stat, from);
-    const digests = bytes && chunkDigests(bytes);
-    if (check && (!digests || !sameOverlap(check, from, bytes!, digests))) rewritten = true;
-    const kept = digests?.slice((start - from) / WINDOW_CHUNK_BYTES);
-    window = kept?.length ? { start, end: stat.size, digests: kept } : undefined;
-  }
   if (rewritten || stat.size > TRANSCRIPT_WINDOW_BYTES) { hash = undefined; hashed = 0; }
   if (read && stat.size <= TRANSCRIPT_WINDOW_BYTES && (hash === undefined || hashed < stat.size)) {
     hash = yield* hashRange(opened, path, stat, hash?.copy() ?? createHash("sha256"), hash === undefined ? 0 : hashed, stat.size);
@@ -349,7 +318,7 @@ function* transcriptRevisionSteps(path: string, stat: RevisionStat, checkWindow:
   }
   const generation = rewritten ? randomUUID() : previous?.identity === identity ? previous.generation : "";
   const forced = !read && same && !rewritten && previous.forced === true;
-  return { previous, next: forced ? { identity, size: stat.size, changed, generation, hash, hashed, prefix, window, forced } : { identity, size: stat.size, changed, generation, hash, hashed, prefix, window } };
+  return { previous, next: forced ? { identity, size: stat.size, changed, generation, hash, hashed, prefix, forced } : { identity, size: stat.size, changed, generation, hash, hashed, prefix } };
 }
 
 interface RevisionFile {
@@ -388,29 +357,12 @@ function* hashRange(opened: RevisionOpen, path: string, stat: { dev: number; ino
   } catch { return undefined; }
 }
 
-function* windowBytes(opened: RevisionOpen, path: string, stat: { dev: number; ino: number; size: number }, from: number): Steps<Buffer | null> {
-  const unchanged = (now: Stats): boolean => now.isFile() && now.dev === stat.dev && now.ino === stat.ino && now.size >= stat.size;
-  try {
-    const file = yield* opened(path);
-    try {
-      if (!unchanged(yield* file.stat())) return null;
-      const bytes = Buffer.allocUnsafe(stat.size - from);
-      for (let got = 0; got < bytes.length;) {
-        const read = yield* file.read(bytes.subarray(got), bytes.length - got, from + got);
-        if (read <= 0) return null;
-        got += read;
-      }
-      return unchanged(yield* file.stat()) ? bytes : null;
-    } finally { yield* file.close(); }
-  } catch { return null; }
-}
-
 export function transcriptStream(source: StreamSource, path: string, stat: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }, codexHome: string, projection?: AgyProjection | PiBranchSelection, fd?: number, leased = false): TranscriptStream {
   const agy = projection && "segments" in projection ? projection : undefined;
   const selection = projection && "leaf" in projection ? projection : undefined;
   const grok = source === "grok-transcript" ? grokProjection(path, stat) : null;
-  const branch = (source === "pi-transcript" || source === "cmd-transcript") ? piBranchSegments(path, stat.size, selection?.leaf) : null;
-  if ((source === "pi-transcript" || source === "cmd-transcript") && branch === null) throw new ConversationUnavailable("branch_unreadable");
+  const branch = source === "pi-transcript" ? piBranchSegments(path, stat.size, selection?.leaf) : null;
+  if (source === "pi-transcript" && branch === null) throw new ConversationUnavailable("branch_unreadable");
   const segments: { path: string; start: number; end: number }[] = source === "codex-transcript"
     ? codexHistorySegments(path, codexHome).map((segment) => {
       // each earlier rollout is read as the file it was when its chain was resolved (readStream)
@@ -449,7 +401,7 @@ export function transcriptStream(source: StreamSource, path: string, stat: { dev
     chain = earlier.length === 0 ? "" : `-${createHash("sha256").update(earlier.join("\n")).digest("base64url").slice(0, 10)}`;
   }
   const version = streamVersion(source, stat);
-  return { id: streamId(stat, `${chain}${transcriptGeneration(path, stat, source === "muse-transcript", !leased)}`), files, length: stream, floor: 0, promptStarts: grok?.promptStarts ?? agy?.promptStarts, fd, version };
+  return { id: streamId(stat, `${chain}${transcriptGeneration(path, stat, !leased)}`), files, length: stream, floor: 0, promptStarts: grok?.promptStarts ?? agy?.promptStarts, fd, version };
 }
 
 const streamId = (file: { dev: number; ino: number }, rest: string): string => `${file.dev.toString(36)}-${file.ino.toString(36)}${rest}`;
@@ -542,9 +494,7 @@ function hideOffBranch(stream: TranscriptStream, bytes: Buffer, from: number, to
 }
 
 const SETTING_TYPES = ['"model_change"', '"thinking_level_change"'];
-const COPILOT_SETTING_TYPES = ['"session.model_change"', '"session.resume"'];
-const KIMI_SETTING_TYPES = ['"llm.request"'];
-export type SettingType = "model_change" | "thinking_level_change" | "copilot_model" | "copilot_effort" | "kimi_request";
+export type SettingType = "model_change" | "thinking_level_change";
 /**
  * Claude names its model and effort on every answer, and a /rewind can leave any of them off the
  * branch, so each field keeps every record that set it since the last clear (where it lies, as
@@ -813,7 +763,7 @@ export function scanToGoOn(stream: TranscriptStream): BoundaryScan | undefined {
  * bytes are for the caller to check, so the result is left unkept. A file that does not go on from it is refused.
  */
 export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStream, source: RecognizedConversation["source"], apart: boolean, from?: BoundaryScan): Steps<void> {
-  if (source === "codex-transcript" || source === "grok-transcript" || source === "agy-transcript" || source === "muse-transcript") return;
+  if (source === "codex-transcript" || source === "grok-transcript" || source === "agy-transcript") return;
   const previous = clearScans.get(path);
   const previousScanned = previous?.scanned;
   let scan = from ?? previous;
@@ -823,7 +773,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   if (scan && apart && from === undefined) scan = copyScan(scan);
   if (!scan || (yield* bytesBeforeSteps(stream, scan.scanned)) !== scan.tail) {
     if (from !== undefined) throw new Error("the transcript was rewritten under the read");
-    scan = { id: stream.id, source, scanned: 0, floor: 0, tail: "", settings: {}, ...(source === "claude-transcript" ? { branch: { last: null, ends: new Map(), answers: [], forks: [] }, claude: { model: [], effort: [] }, pictures: noPictures(0, stream) } : {}), ...(source === "kimi-transcript" ? { undo: { anchors: [], undone: [] } } : {}), ...(source === "omo-transcript" ? { omoAsks: { open: new Map<string, OmoAskState>(), events: [] } } : {}) };
+    scan = { id: stream.id, source, scanned: 0, floor: 0, tail: "", settings: {}, ...(source === "claude-transcript" ? { branch: { last: null, ends: new Map(), answers: [], forks: [] }, claude: { model: [], effort: [] }, pictures: noPictures(0, stream) } : {}), ...(source === "omo-transcript" ? { omoAsks: { open: new Map<string, OmoAskState>(), events: [] } } : {}) };
   }
   const branch = scan.branch;
   let position = scan.scanned;
@@ -854,25 +804,11 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
         if (scan.pictures) scan.pictures = noPictures(base + offset, stream);
         if (scan.omoAsks) scan.omoAsks = { open: new Map<string, OmoAskState>(), events: [] };
       }
-      else if (!skipping && source !== "claude-transcript" && (source === "copilot-transcript" ? COPILOT_SETTING_TYPES : source === "kimi-transcript" ? KIMI_SETTING_TYPES : SETTING_TYPES).some((type) => line.includes(type))) {
+      else if (!skipping && source !== "claude-transcript" && SETTING_TYPES.some((type) => line.includes(type))) {
         try {
           const entry: unknown = JSON.parse(line.toString("utf8"));
           const type = entry !== null && typeof entry === "object" && "type" in entry ? entry.type : null;
-          if (source === "copilot-transcript") {
-            if ((type === "session.model_change" || type === "session.resume") && copilotRootRecord(entry)) {
-              const data = entry !== null && typeof entry === "object" && "data" in entry ? entry.data : null;
-              if (data !== null && typeof data === "object" && !Array.isArray(data)) {
-                const model = type === "session.model_change" ? "newModel" in data ? data.newModel : null
-                  : "selectedModel" in data ? data.selectedModel : null;
-                const setting = { offset: base + offset, end: base + newline, line: line.toString("utf8") };
-                if (typeof model === "string" && model.trim() && !model.startsWith("<")) scan.settings.copilot_model = setting;
-                if ("reasoningEffort" in data) scan.settings.copilot_effort = setting;
-              }
-            }
-          } else if (source === "kimi-transcript") {
-            // Kimi names the model and effort on each request; a compaction's own request is not the chat's
-            if (type === "llm.request" && (entry as { kind?: unknown }).kind !== "compaction") scan.settings.kimi_request = { offset: base + offset, end: base + newline, line: line.toString("utf8") };
-          } else if (type === "model_change" || type === "thinking_level_change") {
+          if (type === "model_change" || type === "thinking_level_change") {
             scan.settings[type] = { offset: base + offset, end: base + newline, line: line.toString("utf8") };
           }
         } catch {}
@@ -886,7 +822,6 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
           if (entry !== undefined && scan.pictures) notePicture(scan.pictures, branch.ends, known, entry, line, base + offset, base + newline);
         }
       }
-      if (!skipping && scan.undo) followKimiUndo(scan.undo, line, base + offset, base + newline + 1);
       if (!skipping && scan.omoAsks) {
         const mayOpen = line.includes("ask_user_question") || line.includes("request_user_input") || line.includes("ask-user:");
         const mayClose = scan.omoAsks.open.size > 0 && (line.includes("toolResult") || line.includes("[Answer to question "));
@@ -926,9 +861,6 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
     carry = bytes.subarray(offset);
     if (carry.length > (branch ? CLAUDE_CARRY_BYTES : scan.omoAsks ? OMO_CARRY_BYTES : METADATA_HEAD_BYTES)) {
       if (scan.pictures && scan.pictures.blind === null) scan.pictures.blind = base + offset;
-      // a user's message (Kimi names a record's type and a message's role first) may be a prompt: an
-      // /undo counting back over it would take back another
-      if (scan.undo && carry.subarray(0, 512).includes('"context.append_message"') && carry.subarray(0, 512).includes('"role":"user"')) scan.undo.anchors = [];
       if (scan.omoAsks && scan.omoAsks.open.size > 0) {
         const prefix = carry.subarray(0, 1024).toString("utf8");
         const framed = /\[Answer to question ([^\]\r\n"\\]+)\\n/.exec(prefix)?.[1];
@@ -955,13 +887,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   } else stream.unkept = { scan, previous, previousScanned };
   stream.floor = !skipping && carry.length > 0 && isClear(carry) ? stream.length - carry.length : scan.floor;
   if (stream.floor > 0) stream.id += `-clear-${stream.floor.toString(36)}`;
-  let undone = scan.undo?.undone ?? [];
-  if (scan.undo && !skipping && carry.length > 0) {
-    const final = { anchors: [...scan.undo.anchors], undone: [...undone] };
-    followKimiUndo(final, carry, stream.length - carry.length, stream.length);
-    undone = final.undone;
-  }
-  const forks = branch ? claudeForks(branch) : undone;
+  const forks = branch ? claudeForks(branch) : [];
   const hidden = forks.filter(([, end]) => end > stream.floor);
   if (hidden.length > 0) {
     stream.hidden = hidden;

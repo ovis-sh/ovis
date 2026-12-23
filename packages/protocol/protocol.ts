@@ -84,7 +84,7 @@ export type PaneContext = { used: number; window: number | null };
 /**
  * `background_tasks`: an OmO pane's `task` children, a Claude Code or OpenCode pane's subagents and background commands, or an agy or grok pane's background tasks, still running, counted by the server; absent when none.
  * `background_wait`: the pane is at rest while work its turn started still runs, and the turn goes on when it ends (apps/host/panes/background-wait.ts); absent when not.
- * `turn_failed`: the pane is at rest (`idle`) because its last turn ended in a failure the agent's own records name (Claude Code, Codex, OmO, GJC, Letta), until it works, asks or answers again; absent when not, and for an agent that records none. The status stays `idle`, so a client that does not know the field draws what it drew.
+ * `turn_failed`: the pane is at rest (`idle`) because its last turn ended in a failure the agent's own records name (Claude Code, Codex, OmO, Letta), until it works, asks or answers again; absent when not, and for an agent that records none. The status stays `idle`, so a client that does not know the field draws what it drew.
  * `finish_alert`: how a finish of the pane is alerted where that is not as anybody's: the agent works for another agent, or speaks for the ones it gave tasks to (packages/protocol/notify-policy.ts FinishAlert); absent when it is, and from older servers. It is about alerts alone: no status, mark or count goes by it.
  * `plan`: how far the pane's agent's task list or checklist has progressed; absent when it keeps none.
  * `context`: how much of its context a Claude Code or Codex pane's last request filled, read from its transcript as the chat's ring reads it; absent before one reports it.
@@ -103,8 +103,6 @@ export interface CoreStatusTime { state: AgentStatus; status_ms: number }
 
 export type HerdrPane = PaneInfo & {
   core_status_time?: CoreStatusTime;
-  /** Latest verified Copilot UI activity sample, for badges only. */
-  copilot_processing?: boolean;
   background_tasks?: number; background_wait?: true | undefined; turn_failed?: true; finish_alert?: FinishAlert; plan?: PlanSummary; context?: PaneContext;
   parent_pane_id?: string;
   own_tab?: true;
@@ -281,7 +279,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         requires the current NOTICE_VERSION. X-Herdr-Update: 1 and same-origin.
  *         404 from a server that sends no telemetry.
  *  GET    /api/agents                    -> { agents: AgentKind[] } (herdr's agent manifests: the
- *         kinds `agent.start` accepts, plus omo, gjc, dsh-tui and cmd when they are on this server's PATH,
+ *         kinds `agent.start` accepts, plus omo and dsh-tui when they are on this server's PATH,
  *         each with `installed`: whether its command is on this server's PATH; for the
  *         new-session dialog)
  *  GET    /api/agent-catalog             -> AgentCatalogResponse (packages/protocol/agent-catalog.ts: every agent
@@ -359,12 +357,11 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  POST   /api/pane/input  { pane_id, text }   -> { ok: true } (typed as given; into a plain POSIX shell in
  *         front, each line end goes as CR, the Enter a person presses)
  *  GET    /api/pane/conversation?pane_id=    -> ConversationResponse (structured agent
- *         transcript turns - claude, codex, omp, omo, gjc, pi, devin, OpenCode, hermes, grok or agy;
+ *         transcript turns - claude, codex, omp, omo, pi, OpenCode, hermes, grok or agy;
  *         source:"scrollback" when the pane has no recognized, readable store.
- *         Copilot page reads that fail while fresh ownership, file generation and the requested
- *         history_id (or bound cursor) still match answer 503 conversation_read_pending:
- *         retain the displayed view and retry, not fallback. A mismatched history_id answers 409.
- *         A Codex known by its screen answers alike, 503 while it writes on through every read.
+ *         A Codex known by its screen answers 503 conversation_read_pending while it writes on
+ *         through every read: retain the displayed view and retry, not fallback. A mismatched
+ *         history_id answers 409.
  *         Grok requires exact live process/session evidence, Agy live process/session evidence;
  *         rewinds invalidate cursors.
  *         Grok/Agy optional activity describes the latest native turn, independently of pane status.)
@@ -529,7 +526,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         -> { ok: true } | 409 prompt_changed (the screen no longer shows that prompt)
  *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
- *         omo, gjc, dsh-tui and cmd, which herdr cannot start, are typed into the root pane's shell)
+ *         omo and dsh-tui, which herdr cannot start, are typed into the root pane's shell)
  *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env?, collie? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
@@ -609,7 +606,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  POST   /api/usage/peer                -> PeerUsageSyncResponse (connected peer PC exchanges opaque hashed shared-account observations)
  *  GET    /api/usage/login              -> usage provider discovery
  *         `providers` is a comma-separated list of usage provider IDs the client knows. These routes
- *         only report IDs in that list that the server knows. Absent means the set from before Devin.
+ *         only report IDs in that list that the server knows. Absent means every one.
  *  DELETE /api/usage/accounts { account } -> 204 (removed from Ovis, CLI sign-in untouched) | 404 account_not_found
  *  POST   /api/usage/accounts { account } -> 204 (a removed account listed again)
  *  Errors: non-2xx with { error: { code, message } }

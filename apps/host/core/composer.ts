@@ -33,7 +33,6 @@ import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed } from "../panes/prompt-read.ts";
 import { agentPickerWaits, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
-import { withoutEchoedDevinDraft } from "../dialogs/fallback.ts";
 import { codexOwnScreenOpen, CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { codexChatOn, codexChatShown } from "../panes/codex-chat-shown.ts";
 import { type PendingIdentity, PendingInputError } from "../panes/pending-input.ts";
@@ -293,7 +292,7 @@ const AGENT_BOX_READS = 3;
 
 /**
  * Whether the viewport's read shows the live screen: its rows are the live screen's last ones. herdr's live read can
- * hold a row more at its top than the viewport (measured with Gemini CLI 0.68.0), never other rows at the bottom.
+ * hold a row more at its top than the viewport, never other rows at the bottom.
  */
 export function showsLive(colors: string, live: string): boolean {
   const shown = spinnerless(screenText(colors)).split("\n"), current = spinnerless(screenText(live)).split("\n");
@@ -323,15 +322,14 @@ export async function freeCodexInput(paneId: string): Promise<void> {
 export const AGENT_PICKER_MESSAGE = "The agent is waiting for an answer to its own menu; answer the card above, then send";
 
 /**
- * herdr reports an agent no reader knows at rest under a picker of its own (Devin's and Copilot's folder trust at start), so agent.prompt would paste
+ * herdr reports an agent no reader knows at rest under a picker of its own (a folder trust at start), so agent.prompt would paste
  * the message there and its Enter would pick the row under the cursor ("Yes, trust"), losing the message.
  */
-async function freeAgentPicker(paneId: string, agent: string): Promise<string> {
+async function freeAgentPicker(paneId: string, agent: string): Promise<void> {
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (agentPickerWaits(agent, screen)) {
     throw new HerdrError("agent_blocked", AGENT_PICKER_MESSAGE);
   }
-  return screen;
 }
 
 interface Submission {
@@ -1058,19 +1056,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
       }
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
-      const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;
+      if (pickerAgent !== undefined && pickerAgent !== "codex") await freeAgentPicker(paneId, pickerAgent);
       inTime();
       await settlePaste(inputController.sendText(activeWriter, paneId, shaped, { guard: fromTerminal ? mayType : mayStart, confirm: codexTarget ? confirmTarget : undefined }).then(line?.typed).catch(firstWriteFailure));
       if (pickerAgent !== undefined) {
         try {
           if (pickerAgent === "codex") await freeCodexInput(paneId);
-          else {
-            const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-            if (agentPickerWaits(pickerAgent, screen) && (pickerAgent !== "devin" || beforePaste === undefined
-              || agentPickerWaits(pickerAgent, withoutEchoedDevinDraft(beforePaste, screen, sentText)))) {
-              throw new HerdrError("agent_blocked", AGENT_PICKER_MESSAGE);
-            }
-          }
+          else await freeAgentPicker(paneId, pickerAgent);
         } catch (error) {
           if (!(error instanceof HerdrError)) throw error;
           throw new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE);

@@ -16,14 +16,12 @@ import { piTranscriptPath } from "../agents/pi/pi.ts";
 import type { OmoAsks } from "../agents/common/omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompStepPrompt } from "../agents/omp/omp-ask.ts";
 import { ompFormOnScreen, ompFormTextareaFocus } from "../dialogs/omp-form.ts";
-import { withGjcFallback } from "./gjc-ask.ts";
 import { bindPiAsk, piAskUserPrompt } from "../agents/pi/pi-ask-bridge.ts";
 import { jsonResponse } from "../platform/http.ts";
 import { claudePlanFile } from "../agents/claude/claude-plan.ts";
 import { showsHeldQuestion } from "../agents/claude/claude-question.ts";
 import { heldBody, type ApprovalDialog, type ApprovalHub } from "../approvals/hub.ts";
 import { servedSelection } from "../approvals/codex.ts";
-import { cmdPending } from "../approvals/cmd-card.ts";
 import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, withShellInput } from "../agents/opencode/opencode-service.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
@@ -41,7 +39,7 @@ import { pendingPiQuestionnaires } from "../agents/pi/pi-questionnaire.ts";
 import { isPiQuestionnaireScreen, parsePiQuestionnaire, piQuestionnaireOf } from "../dialogs/pi-questionnaire.ts";
 import { parsePiAsk } from "../dialogs/pi-ask.ts";
 import { parsePiDialog } from "../dialogs/pi.ts";
-import { copilotDialogText, parseFallbackPrompt } from "../dialogs/fallback.ts";
+import { parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { titleStatus } from "../../../packages/hc/agent-identity.ts";
 import { recordFor, recordRequest, withAgentRecord } from "./record-cards.ts";
 import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, viewportShowsLive } from "../agents/claude/claude-input.ts";
@@ -55,7 +53,7 @@ import { selectionCurrent } from "./selection-current.ts";
 import { claudePaneTarget, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import { approvalHub, chatSent, heldCandidate, heldCandidates } from "./command-sends.ts";
-import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, copilotDialogSeen, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
+import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
 import { cardKey, ompAskReader, ownsInput, piAskReader, piAskRefusesKeys } from "./prompt-answer-keys.ts";
 
 /**
@@ -110,7 +108,7 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   const snapshot = await openCodeState.snapshot();
   if (epoch !== promptEpoch) throw new HerdrError("pane_not_found", "The terminal server was replaced");
   const { panes } = snapshot;
-  for (const store of [fallbackLogged, askings, appliedClaudeReads, answerTurns, heldCandidates, chatSent, agyAskSeen, copilotDialogSeen]) {
+  for (const store of [fallbackLogged, askings, appliedClaudeReads, answerTurns, heldCandidates, chatSent, agyAskSeen]) {
     for (const id of store.keys()) if (!panes.some(pane => pane.pane_id === id)) store.delete(id);
   }
   openCodeState.reconcile(panes, before);
@@ -199,51 +197,8 @@ function agyAwaitsDraw(paneId: string, screen: string): boolean {
   return Date.now() - since < AGY_DRAW_MS;
 }
 
-/**
- * How long after its dialog Copilot may still add the rows of the calls it made to the screen above it (45 to 235 ms on
- * 1.0.121; 1.0.109 and 1.0.130 do too). The card's id covers those rows, so a card read before them would be refused as
- * another one a moment later, with the same dialog up (#5524). On a busy PC they were seen after over 400 ms, so the
- * wait is longer while the row of the call that asks is not there; 1.0.109 and the folder trust have none.
- */
-const COPILOT_DRAW_MS = 250;
-const COPILOT_LATE_DRAW_MS = 500;
-/** "! Create the output file · awaiting approval" */
-const COPILOT_AWAITING_RE = /^ *! \S.* · awaiting approval\b/mu;
-const COPILOT_DRAW_STEP_MS = 50;
-
-/**
- * `screen`, or the screen once the Copilot dialog on it has been up long enough to be drawn whole; the last one read
- * where a read does not come in time. Null where another screen took the dialog's place, which may be another program's,
- * or the pane closed or got another session meanwhile (forgetPromptAsking): the next look starts from what it is then.
- */
-async function copilotDrawn(paneId: string, screen: string): Promise<string | null> {
-  const dialog = copilotDialogText(screen);
-  if (dialog === null) { copilotDialogSeen.delete(paneId); return screen; }
-  let seen = copilotDialogSeen.get(paneId);
-  if (seen?.dialog !== dialog) copilotDialogSeen.set(paneId, seen = { dialog, at: performance.now() });
-  const { at } = seen;
-  const drawnBy = (shown: string): number => at + (COPILOT_AWAITING_RE.test(shown) ? COPILOT_DRAW_MS : COPILOT_LATE_DRAW_MS);
-  let latest = screen;
-  while (performance.now() < drawnBy(latest)) {
-    await Bun.sleep(COPILOT_DRAW_STEP_MS);
-    const reading = liveScreen(paneId);
-    reading.catch(() => undefined);
-    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy(latest) - performance.now())).then(() => null)]);
-    if (read === null) break;
-    if (copilotDialogText(read) !== dialog) return null;
-    latest = read;
-  }
-  return copilotDialogSeen.get(paneId) === seen ? latest : null;
-}
-
-/** By agent: the screen to read a card from, for one that draws its dialog in more than one step; null for no card yet. */
-const DRAWN_WHOLE: Readonly<Record<string, (paneId: string, screen: string) => Promise<string | null>>> = { copilot: copilotDrawn };
-
 async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string | undefined; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
-  const drawn = DRAWN_WHOLE[agent];
   if (known.prompt !== null || status !== "blocked") agyAskSeen.delete(paneId);
-  // not by the status: herdr calls Copilot idle while it asks for the folder's trust, and each look would wait anew
-  if (known.prompt !== null || !drawn) copilotDialogSeen.delete(paneId);
   // A custom form just answered can close before Herdr stops reporting blocked. Its hint may
   // outlive the widget, but that is no input to offer as fallback keys. Known next steps still
   // show immediately; only an unrecognized screen waits for this bounded settling window.
@@ -252,9 +207,7 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   // herdr reports some agents at rest under a picker of their own (their folder trust at start): read only for agents
   // no reader knows, the one pass that may show the card while herdr says no answer is waited for
   if (status !== "blocked" && SCREEN_READ_AGENTS.has(agent)) return null;
-  const read = known.screen ?? await liveScreen(paneId);
-  const screen = drawn ? await drawn(paneId, read) : read;
-  if (screen === null) return { prompt: null, screen: read };
+  const screen = known.screen ?? await liveScreen(paneId);
   if (status !== "blocked" && !agentPickerWaits(agent, screen)) return null;
   // Codex's collapsed question queue reads blocked while its main prompt takes a message; a
   // model list of Claude Code's or Codex's that no reader could read is left to the terminal
@@ -270,9 +223,6 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   const keyboard = agentDriver(agent).prompt?.keyboard;
   if (keyboard?.fallback && !(await ownsInput(keyboard, paneId))) return { prompt: null, screen };
   const fallback = parseFallbackPrompt(agent, screen);
-  if (agent === "gjc" && parsedByPublicPrompt.get(fallback)?.responder === "fallback-gjc-menu") {
-    return { prompt: await withGjcFallback(paneId, fallback, screen, true), screen };
-  }
   const card = await withAgentRecord(paneId, agent, fallback, screen);
   return { prompt: card, screen };
 }
@@ -422,7 +372,7 @@ export async function readKnownPrompt(
   openCodeStateDir?: string,
   openCodeState = defaultOpenCodeState,
   signal?: AbortSignal,
-  markdown: boolean | "record" | "screen" = false,
+  markdown = false,
   /**
    * for a key's verifying read: once every other look of this read is done, the screen is read again as it was
    * read before and parsed with what this read found; a card the screen no longer draws so authorizes no key
@@ -431,7 +381,6 @@ export async function readKnownPrompt(
   ompBindings = ompLookups,
 ): Promise<{ prompt: InteractivePrompt | null; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined; suppressFallback?: true;
   settled?: InteractivePrompt }> {
-  if (agent === "cmd" && cmdPending(approvalHub, paneId)) return { prompt: null, suppressFallback: true };
   // no native card (no session herdr reports, no verified v2 service, no pending permission or form): OpenCode
   // v1's own question prompt is read off the screen below (dialogs/opencode.ts, #1386), and the fallback card stands
   // for what no reader knows
@@ -619,10 +568,6 @@ export async function readKnownPrompt(
     const card = servedPagedQuestion(paneId, screen);
     return { prompt: card && publicPrompt(card), screen, suppressFallback: true };
   }
-  const question = dialogs?.question;
-  const call = question?.shown(screen) ? await recordRequest(paneId, question.record) : null;
-  if (question && !call) return { prompt: null };
-  if (call) screen = await liveScreen(paneId);
   const questionnaire = agent === "pi" && isPiQuestionnaireScreen(screen);
   const piTabs = agent === "pi" && (questionnaire && /[□■]/.test(screen)
     || /^\s*←.*✓ Submit\s*→$/m.test(screen) && /Enter to select · ↑\/↓ to navigate/.test(screen));
@@ -687,10 +632,6 @@ export async function readKnownPrompt(
   }
   const held = agent === "claude" ? heldCandidate(paneId) : null;
   const parseDrawn = (drawn: string): InteractivePrompt | null => {
-    if (question && call) {
-      const card = question.bind(drawn, call);
-      return card ? publicPrompt(card) : null;
-    }
     if (piNativeAgain) {
       const again = piNativeAgain(drawn);
       return again ? publicPrompt(again) : null;
@@ -709,7 +650,7 @@ export async function readKnownPrompt(
   if (prompt && owns && !owns(parsedByPublicPrompt.get(prompt)?.responder)) prompt = null;
   let rebind = (card: InteractivePrompt): InteractivePrompt | null => card;
   if (prompt && agent === "omp") {
-    const read = await withOmpMarkdown(paneId, pane.cwd ?? "", prompt, markdown === true, ompBindings);
+    const read = await withOmpMarkdown(paneId, pane.cwd ?? "", prompt, markdown, ompBindings);
     if (!read.prompt) return { prompt: null, screen, suppressFallback: true, inputUnverified: true };
     prompt = read.prompt;
     rebind = read.rebind;
@@ -766,13 +707,6 @@ export async function readKnownPrompt(
   // a command approval stays: its held request is answered through the approval hub with no key, and a key for it is
   // still refused before it goes (beforeKey)
   if (agent === "pi" && approvalDialog(prompt) === null && await piAskRefusesKeys(paneId, signal)) return { prompt: null, screen, suppressFallback: true };
-  if (!prompt && agent === "gjc" && markdown !== false && settle !== "editor") {
-    const fallback = parseFallbackPrompt(agent, screen);
-    if (parsedByPublicPrompt.get(fallback)?.responder === "fallback-gjc-menu") {
-      if (markdown === "screen") return { prompt: fallback, screen };
-      return { prompt: await withGjcFallback(paneId, fallback, screen, markdown === true), screen };
-    }
-  }
   const count = agent === "codex" && prompt === null ? queuedQuestionCount(screen) : 0;
   let settled: InteractivePrompt | undefined;
   if (settle && (prompt || settle === "editor")) {
@@ -954,7 +888,7 @@ export type AnswerWay = "native" | "record" | "screen";
 
 /** A card whose text was read from the agent's session record (the call it waits on: omo's, omp's, pi's questionnaire, or a recorded request), not off the screen alone. */
 export const readFromRecord = (parsed: ParsedPrompt): boolean =>
-  parsed.omoQuestion !== undefined || parsed.ompCall !== undefined || parsed.copilotAsk !== undefined || parsed.record !== undefined || parsed.responder.startsWith("pi-questionnaire-");
+  parsed.omoQuestion !== undefined || parsed.ompCall !== undefined || parsed.record !== undefined || parsed.responder.startsWith("pi-questionnaire-");
 
 /**
  * The answer's refusal. `answerTyped`: the answer's own text was written to the terminal (or its write's reply was lost)
@@ -1052,8 +986,6 @@ export async function currentPrompt(paneId: string, options: { codexHome?: strin
  * an answer stands on.
  */
 export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState: OpenCodePromptState; ompLookups: OmpLookups; answers?: OpenCodePromptState | undefined }): Promise<string | null | undefined> {
-  const cmd = cmdPending(approvalHub, pane.pane_id);
-  if (cmd) return cmd.id;
   const agent = labelledAgent(pane.agent) ?? "";
   if (agent === "pi") return undefined;
   const known = await readKnownPrompt(pane.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, options.openCodeState, undefined, false, false, options.ompLookups);
@@ -1071,9 +1003,9 @@ export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], optio
  * may be a menu the user opened.
  */
 const WAITING_RESPONDERS: ReadonlySet<string> = new Set([
-  "claude-approval", "claude-auto-check", "claude-confirm", "claude-plan", "claude-question", "claude-scrolled", "claude-submit", "cmd-question",
+  "claude-approval", "claude-auto-check", "claude-confirm", "claude-plan", "claude-question", "claude-scrolled", "claude-submit",
   "codex-approval", "codex-question", "codex-async-question", "codex-queued-question", "codex-menu",
-  "agy-question", "agy-approval", "agy-trust", "devin-trust", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
+  "agy-question", "agy-approval", "agy-trust", "hermes-approval", "hermes-question", "hermes-input", "omo-question", "omo-review", "omo-pending",
   "omp-approval", "omp-form", "omp-question", "omp-submit", "opencode-v1-question", "opencode-question", "opencode-permission",
 ]);
 
@@ -1094,13 +1026,11 @@ export function waitingKindOf(prompt: InteractivePrompt): "permission" | "questi
  * question for a rest (`asksAtRest`), and its screen alone: a pi-ask form is the route's (shownPromptText).
  */
 export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<CardRead> {
-  const cmd = cmdPending(approvalHub, pane.pane_id);
-  if (cmd) return { kind: cmd.question ? "question" : "permission", id: cmd.id, asking: cmd.id };
   const agent = pane.agent, rests = asksAtRest(capabilities(), agent);
   if (!agent || (agent === "pi" && !rests)) return undefined;
   const epoch = promptEpoch, turns = answerTurns.get(pane.pane_id) ?? 0;
   const prior = askings.get(pane.pane_id);
-  const before = prior === undefined ? undefined : { asking: prior, content: prior.content, call: prior.call, gjcCall: prior.gjcCall };
+  const before = prior === undefined ? undefined : { asking: prior, content: prior.content, call: prior.call };
   // moved: its user may have moved the cursor in the terminal, and it asks all the same. Nothing is answered from this read
   const known = await (rests ? liveScreen(pane.pane_id).then((screen): Awaited<ReturnType<typeof readKnownPrompt>> => {
     const dialog = parsePiDialog(screen, true);

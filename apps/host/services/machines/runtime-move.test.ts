@@ -70,7 +70,7 @@ describe("planMove", () => {
       pane("asking", { agent: "claude", agent_status: "blocked" }),
       pane("queued", { agent: "claude", agent_status: "idle" }),
       pane("typed", { agent: "claude", agent_status: "idle" }),
-      pane("copilot", { agent: "copilot", agent_status: "idle" }),
+      pane("cline", { agent: "cline", agent_status: "idle" }),
       pane("ended", { agent_session: session("pi", "listed") }),
       pane("ended-elsewhere", { agent_session: session("codex", "live") }),
       pane("live", { agent: "codex", agent_status: "working", agent_session: session("codex", "live") }),
@@ -86,7 +86,7 @@ describe("planMove", () => {
       asking: { kind: "busy", reason: "agent_waiting", agent: "claude", command: null },
       queued: { kind: "busy", reason: "agent_working", agent: "claude", command: null },
       typed: { kind: "needs_you", agent: "claude" },
-      copilot: { kind: "needs_you", agent: "copilot" },
+      cline: { kind: "needs_you", agent: "cline" },
       ended: { kind: "resume", agent: "pi", session_id: "listed", argv: ["pi", "--resume", "listed"], ended: true },
       "ended-elsewhere": { kind: "shell" },
       live: { kind: "busy", reason: "agent_working", agent: "codex", command: null },
@@ -128,7 +128,7 @@ describe("planMove", () => {
     const blocked = await planMove(snapshot([
       pane("shell", { cwd: process.cwd() }),
       pane("agent", { cwd: process.cwd(), agent: "codex", agent_status: "working" }),
-      pane("needs-you", { cwd: process.cwd(), agent: "copilot", agent_status: "idle" }),
+      pane("needs-you", { cwd: process.cwd(), agent: "cline", agent_status: "idle" }),
     ]), facts);
     expect(blocked.readiness).toEqual({
       blockers: ["active_panes", "agent_needs_you"],

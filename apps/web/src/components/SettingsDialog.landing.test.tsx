@@ -1,14 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, StrictMode, useState } from "react";
 
-import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { translate } from "../lib/i18n.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
-import { RelayOrbitDialog, RelayOrbitStage } from "./RelayOrbitMap.tsx";
 import { settingsQueryWords } from "./SettingsControls.tsx";
 import { matchedGroups, SettingsDialog } from "./SettingsDialog.tsx";
 
@@ -97,11 +95,11 @@ describe("settings search landing and copy (#3459)", () => {
     },
     error: null, busy: false, needsReload: false, reload: null, notes: null, installed: null,
     request: async () => undefined, failure: null, offered: null,
-  } as unknown as UpdatesModel, machines: readonly Machine[] = []) => {
+  } as unknown as UpdatesModel) => {
     const noop = () => {};
     await page.render(<SettingsProvider>
       <SettingsDialog open onClose={noop} onUsageLogin={noop} onOpenPane={noop}
-        actions={{} as AppActions} updates={updates} auth={null} herdrVersion={null} security={{} as SecurityFacts} machines={machines}
+        actions={{} as AppActions} updates={updates} auth={null} herdrVersion={null} security={{} as SecurityFacts} machines={[]}
         onEnableNotifications={async () => ({ ok: true }) as never} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
     </SettingsProvider>);
   };
@@ -147,48 +145,6 @@ describe("settings search landing and copy (#3459)", () => {
     await act(async () => { await Promise.resolve(); });
     return document.activeElement as HTMLElement | null;
   };
-
-  for (const source of ["card", "fullscreen", "search"] as const) {
-    it(`lands on the full PCs and devices list from the folded map in ${source}`, async () => {
-      const machines = Array.from({ length: 45 }, (_, index): Machine => ({
-        id: `pc-${index}`, name: `PC ${index}`, kind: "ssh", enabled: true, state: "disconnected", snapshot: null, error: null,
-      }));
-      await RelayOrbitStage.preload();
-      await mount(undefined, machines);
-      const oneInDoc = <E extends Element = HTMLElement>(selector: string): E => {
-        const found = document.querySelectorAll<E>(selector);
-        if (found.length !== 1) throw new Error(`Expected 1 element matching ${selector}, found ${found.length}`);
-        return found[0]!;
-      };
-      if (source === "search") {
-        await page.type(oneInDoc<HTMLInputElement>('input[type="search"]'), "connection map");
-        expect(oneInDoc('#settings-search-results [data-testid="relay-orbit-open"]').textContent?.trim()).toBe("Open map");
-      } else {
-        const tab = oneInDoc<HTMLButtonElement>('button[data-settings-page="environments"]');
-        await act(async () => { tab.click(); });
-      }
-      if (source !== "card") {
-        const openMap = oneInDoc<HTMLButtonElement>('[data-testid="relay-orbit-open"]');
-        await act(async () => { openMap.click(); await RelayOrbitDialog.preload(); });
-      }
-
-      const scrolled: HTMLElement[] = [];
-      page.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
-        expect(document.querySelector('[data-testid="relay-orbit-fullscreen"]')).toBeNull();
-        scrolled.push(this);
-      };
-      const folded = document.querySelector<HTMLButtonElement>("button.relay-orbit-folded");
-      if (folded === null) throw new Error(`No folded map button in ${source}`);
-      await act(async () => { folded.click(); });
-
-      const list = oneInDoc('#settings-panel[aria-label="PCs & devices"] [data-section="devices"]');
-      expect(document.activeElement).toBe(list);
-      expect(scrolled.at(-1)).toBe(list);
-      expect(list.querySelector('[data-machine="pc-44"]')).not.toBeNull();
-      expect(document.querySelector("#settings-search-results")).toBeNull();
-      expect(document.querySelector('[data-testid="relay-orbit-fullscreen"]')).toBeNull();
-    });
-  }
 
   it("lands on the matching group rather than the page tab for previously unnamed groups", async () => {
     await mount();

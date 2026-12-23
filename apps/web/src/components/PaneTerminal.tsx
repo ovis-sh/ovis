@@ -860,7 +860,7 @@ export function PaneTerminal({
   const readOnly = useChatReadOnly(machineId, paneId, agent, connected);
   const composerPlace = chatComposerMounted({ presented, paneId, chatMounted, secretActive: secretActive && !readOnly, observing, ended });
   const composerMounted = composerPlace && !readOnly;
-  const chatAgent = agent ?? (chatMetadata?.pane === paneId && chatMetadata.source === "gemini-transcript" ? "gemini" : null);
+  const chatAgent = agent ?? null;
   const recapShown = presented && shown && chatView && chatPrompt?.pane !== paneId && agentStatus !== "working";
   const recapTerminal = connected && outputReady && parsedTarget === outputTarget && !outputError && !unsupported
     && !secretActive && !held && !released && !ended ? terminal : null;

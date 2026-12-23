@@ -52,7 +52,7 @@ export const OUTCOME_PREVIEW_MS = 600;
 export const MAX_FRAME_GAP_MS = 500;
 export const integrationsFixture: AgentIntegration[] = [
   ["pi", "pi", true, "not_installed"], ["omp", "omp", false, "not_installed"], ["claude", "claude", true, "current"],
-  ["codex", "codex", true, "outdated"], ["copilot", "copilot", false, "not_installed"], ["opencode", "opencode", true, "not_installed"],
+  ["codex", "codex", true, "outdated"], ["opencode", "opencode", true, "not_installed"],
   ["cursor", "cursor-agent", false, "not_installed"], ["antigravity_cli", "agy", false, "not_installed"],
 ].map(([target, command, available, state]) => ({ target: target as string, label: (target as string).replace("_", "-"), command: command as string, available: available as boolean, state: state as string }));
 
@@ -363,7 +363,7 @@ export function conversationDelta(paneId: string, frame: Omit<Extract<ServerMess
   for (const socket of sockets) socket.push({ type: "conversation-delta", pane_id: paneId, ...frame });
 }
 
-export const DELTA_STREAM_AGENTS = new Set(["codex", "gemini", "opencode", "gjc", "copilot", "agy", "kimi", "kiro", "qwen"]);
+export const DELTA_STREAM_AGENTS = new Set(["codex", "opencode", "agy", "qwen"]);
 
 export function demoAnswerText(agent: string, userText: string): string {
   const base = `This is the demo, so nothing ran. In the real app that message went to ${agent} in this pane, and its answer would be written here as it arrives, with its commands and edits folded above it.`;

@@ -78,13 +78,11 @@ const NONE_PAIRED: readonly PairedDevice[] = [];
 /**
  * What the list says of its devices while it has no paired device to draw: before they are read, that it is reading;
  * once read with none paired, that none is, or, where this browser came in through the open gate (`openGate`), what
- * the list says of this browser instead, which it draws as the name of this browser's own row. One function for every
- * such state, so the connection map over the list, which says the same while it has nothing to count (RelayOrbitParts
- * `orbitSummary`, `orbitNothing`), never words one of them differently. Null once a device is paired.
+ * the list says of this browser instead, which it draws as the name of this browser's own row. Null once a device is paired.
  */
-export function deviceListWords(devices: null, t: Translate): string;
-export function deviceListWords(devices: readonly PairedDevice[] | null, t: Translate, openGate: boolean): string | null;
-export function deviceListWords(devices: readonly PairedDevice[] | null, t: Translate, openGate = false): string | null {
+function deviceListWords(devices: null, t: Translate): string;
+function deviceListWords(devices: readonly PairedDevice[] | null, t: Translate, openGate: boolean): string | null;
+function deviceListWords(devices: readonly PairedDevice[] | null, t: Translate, openGate = false): string | null {
   if (devices === null) return t("Loading…");
   if (devices.length > 0) return null;
   return openGate ? `${t("This device")} · ${t("Not paired")}` : t("No devices paired yet.");
@@ -99,13 +97,8 @@ export interface DevicesPanelProps {
   auth: HealthAuth | null;
   onPaired?: () => void;
   onRevokedAll?: () => void;
-  /**
-   * each list this one reads that differs from the one before, for the connection map, which draws what this list says;
-   * an empty one when the first read fails, so the map does not wait for devices that are not coming
-   */
+  /** each list this one reads that differs from the one before */
   onDevices?: (devices: readonly PairedDevice[]) => void;
-  /** the device picked in the connection map: its row is drawn as picked */
-  selectedDeviceId?: string | null;
   kindOf?: (label: string) => string | null;
   currentAction?: ReactNode;
   more?: HTMLElement | null;
@@ -115,7 +108,7 @@ export interface DevicesPanelProps {
 
 
 
-export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRevokedAll, onDevices, selectedDeviceId = null, kindOf, currentAction = null, more = null, checkSlot = null }: DevicesPanelProps) {
+export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRevokedAll, onDevices, kindOf, currentAction = null, more = null, checkSlot = null }: DevicesPanelProps) {
   const t = useT();
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -485,7 +478,7 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
     : null;
   /** One device's row; `older`: an older sign-in of the device above it, shown while its fold is open. */
   const deviceRow = (d: PairedDevice, older = false) => (
-    <li key={d.id} data-device={d.id} {...(older ? { "data-older-signin": "" } : {})} className={`devices-row${older ? " pl-4" : ""}${!d.connection && d.via_relay && !watching && !seenLately(d) ? " is-away" : ""}${selectedDeviceId === d.id ? " is-orbit-selected" : ""}`}>
+    <li key={d.id} {...(older ? { "data-older-signin": "" } : {})} className={`devices-row${older ? " pl-4" : ""}${!d.connection && d.via_relay && !watching && !seenLately(d) ? " is-away" : ""}`}>
       {renaming?.id === d.id ? (
         <form className="devices-rename flex flex-1 min-w-0 items-center gap-1" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
           <input className="input flex-1 min-w-0" value={renaming.label} maxLength={48} autoFocus aria-label={t("Device name")} onChange={(e) => setRenaming({ id: d.id, label: e.target.value })} />
@@ -524,11 +517,6 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
   );
   const folds = devices === null ? new Map<string, PairedDevice[]>() : olderSignIns(devices, accountRow);
   const folded = new Set([...folds.values()].flat().map((d) => d.id));
-  // a device picked on the connection map that is an older sign-in opens its fold, so its row is there to see
-  const foldOfPicked = selectedDeviceId === null ? null : [...folds].find(([, older]) => older.some((d) => d.id === selectedDeviceId))?.[0] ?? null;
-  useEffect(() => {
-    if (foldOfPicked !== null) setOpenFolds((now) => now.has(foldOfPicked) ? now : new Set([...now, foldOfPicked]));
-  }, [foldOfPicked]);
   /** Under the newest sign-in of a device: how many older ones it has, which open on a press, and one press to remove them. */
   const foldOf = (d: PairedDevice) => {
     const older = folds.get(d.id);

@@ -15,7 +15,7 @@ import { CodexServers } from "../approvals/codex-servers.ts";
 import { ApprovalHub } from "../approvals/hub.ts";
 import type { StatusCollectorDeps } from "../herdr-host/collector.ts";
 import { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
-import * as gjc from "../agents/gjc/gjc-status.ts";
+import * as omo from "../agents/omo/omo.ts";
 import * as herdr from "../herdr/client.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { TaskOutcome } from "../../../packages/protocol/session-turn.ts";
@@ -945,7 +945,7 @@ describe("the queue's turn gate (#4118)", () => {
    * adapter is the real one here; `agent.get` waits for none of these, so the look asked at the commit may be answered first.
    */
   it.each(["Herdr 1", "herdr-core"] as const)("F: types nothing into a Send now's turn whose event is lost, where herdr answered before that Enter was at the terminal (%s)", async (name) => {
-    const d = pane(["gemini"], {}, "gemini");
+    const d = pane(["cline"], {}, "cline");
     const { pending } = d.delivery;
     const steps = enterAfterTheLook(d);
     using core = steps.delay(name);
@@ -974,7 +974,7 @@ describe("the queue's turn gate (#4118)", () => {
   });
 
   it.each(["Herdr 1", "herdr-core"] as const)("F: types nothing into the turn of a message typed at once whose event is lost, where herdr answered before that Enter was at the terminal (%s)", async (name) => {
-    const d = pane(["gemini"], {}, "gemini");
+    const d = pane(["cline"], {}, "cline");
     const steps = enterAfterTheLook(d);
     using core = steps.delay(name);
     d.now.status = "idle";
@@ -995,7 +995,7 @@ describe("the queue's turn gate (#4118)", () => {
     const { pending } = d.delivery;
     const seen: string[] = [];
     const answered = Promise.withResolvers<void>();
-    spyOn(herdr, "agentGet").mockImplementation(async () => ({ agent: "gemini", agent_status: d.now.status, revision: 0 }) as Awaited<ReturnType<typeof herdr.agentGet>>);
+    spyOn(herdr, "agentGet").mockImplementation(async () => ({ agent: "cline", agent_status: d.now.status, revision: 0 }) as Awaited<ReturnType<typeof herdr.agentGet>>);
     const reread = pending.reread.bind(pending);
     spyOn(pending, "reread").mockImplementation((...told) => { seen.push(`herdr answered ${told[2]}`); reread(...told); answered.resolve(); });
     createTurnLooks({ pending, lifetime: new HerdrLifetime(() => null), stopped: () => false, queued: (_pane, _agent, read) => read, drain: d.delivery.drainPending });
@@ -1003,7 +1003,7 @@ describe("the queue's turn gate (#4118)", () => {
     return {
       seen,
       delay: (name: "Herdr 1" | "herdr-core") => {
-        if (name === "herdr-core") return holdingCore(join(root, "gemini"), { painted: () => answered.promise, reached });
+        if (name === "herdr-core") return holdingCore(join(root, "cline"), { painted: () => answered.promise, reached });
         d.on.beforeWrite = (write) => (write === "key" ? answered.promise : undefined);
         d.on.keys = reached;
         return null;
@@ -1481,22 +1481,22 @@ describe("a snapshot told twice", () => {
   });
 });
 
-it("keeps a resting GJC pane's queue ready through a reconcile that reads its provider child at work", async () => {
+it("keeps a resting OmO pane's queue ready through a reconcile that reads its Claude child at work", async () => {
   const pending = new PendingInputs<string, null>(() => {});
   const h = hub(undefined, pending);
-  const pane = { ...claude, agent: "gjc", agent_status: "working", agent_session: null, focused: false, revision: 0, terminal_id: "test" } as unknown as HerdrPane;
+  const pane = { ...claude, agent: "omo", agent_status: "working", agent_session: null, focused: false, revision: 0, terminal_id: "test" } as unknown as HerdrPane;
   const message = (role: string, stopReason?: string) => JSON.stringify({ type: "message", id: "x", parentId: null, timestamp: "2026-10-02T00:00:10.000Z", message: { role, content: [{ type: "text", text: "" }], ...(stopReason ? { stopReason } : {}) } });
-  const path = join(root, "gjc-rest.jsonl");
+  const path = join(root, "omo-rest.jsonl");
   writeFileSync(path, `${message("user")}\n`);
-  spyOn(gjc, "gjcPanes").mockResolvedValue(new Map([[pane.pane_id, { path, startedAt: null }]]));
+  spyOn(omo, "omoPanes").mockResolvedValue(new Map([[pane.pane_id, { path, startedAt: null }]]));
   h.herdrSays(pane);
-  const tracker = h.status.gjc;
+  const tracker = h.status.omo;
   try {
     await tracker.refresh([pane]);
-    // GJC's own turn ends; herdr still reads its provider child at work
+    // OmO's own turn ends; herdr still reads its Claude child at work
     writeFileSync(path, `${message("user")}\n${message("assistant", "stop")}\n`);
     await tracker.poll();
-    const x = pending.enqueue("a", pane.pane_id, 1, "X", null, { agent: "gjc", terminalId: pane.pane_id, session: null });
+    const x = pending.enqueue("a", pane.pane_id, 1, "X", null, { agent: "omo", terminalId: pane.pane_id, session: null });
     expect(pending.next(pane.pane_id)).toBe(x);
     // a reconcile's baseline, asked after the queue's last reading
     const onBaseline = handlers.onBaseline as (panes: readonly HerdrPane[], newer: ReadonlySet<string>, askedAt: number) => void;

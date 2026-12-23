@@ -43,13 +43,6 @@ const CODEX = [
   "  ← for agents · ? for shortcuts",
 ].join("\n");
 
-const GJC = [
-  "│                 [ ⬢ Anthropic Opus 5.5 ]                 │ ─────────────── │",
-  "╰──────────────────────────────────────────────────────────┴─────────────────╯",
-  " ⬢ opus-5.5 · ◉ xhigh · 1.5% / ⑂ main / 📁 …/test-project ───── (sub) / v0.17.7",
-  "│ > Type your message... ⌥Q: Queue (busy) · ⇧⇥: Thinking │",
-].join("\n");
-
 const PI = [
   "\u2500".repeat(80),
   "",
@@ -298,11 +291,6 @@ describe("startScreenMetadata", () => {
     // the banner and a quoted picker are not the row; a missing row names none
     expect(startScreenMetadata("agy-transcript", AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "? for shortcuts"))).toEqual({ model: null, reasoning_effort: null });
     expect(startScreenMetadata("agy-transcript", AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "Switch Model\n> Gemini 3.1 Pro (Low)"))).toEqual({ model: null, reasoning_effort: null });
-  });
-
-  it("reads gjc's status line, keeping a model it has no id for as gjc wrote it", () => {
-    expect(startScreenMetadata("gjc-transcript", GJC)).toEqual({ model: "claude-opus-5-5", reasoning_effort: "xhigh" });
-    expect(startScreenMetadata("gjc-transcript", GJC.replace("opus-5.5", "kimi-k3"))).toEqual({ model: "kimi-k3", reasoning_effort: "xhigh" });
   });
 
   it("reads Pi's model id and thinking level from its footer's stats row", () => {

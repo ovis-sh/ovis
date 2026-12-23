@@ -1357,8 +1357,8 @@ it("rejects invalid agent launch modes, model IDs and effort values", () => {
 
 it("keeps each agent's permission only where its launch takes it, and none by default", () => {
   expect(DEFAULT_SETTINGS.agentPermissions).toEqual({});
-  expect(sanitizeSettings({ agentPermissions: { copilot: "on", devin: "smart", grok: "yolo", gjc: "on", omo: 1, kiro: "off" } }).agentPermissions).toEqual({ copilot: "on", devin: "smart" });
-  expect(sanitizeSettings({ agentPermissions: ["copilot"] }).agentPermissions).toEqual({});
+  expect(sanitizeSettings({ agentPermissions: { opencode: "on", qwen: "plan", grok: "yolo", cursor: "on", omo: 1, agy: "off" } }).agentPermissions).toEqual({ opencode: "on", qwen: "plan" });
+  expect(sanitizeSettings({ agentPermissions: ["opencode"] }).agentPermissions).toEqual({});
   expect(sanitizeSettings({}).agentPermissions).toEqual({});
 });
 

@@ -256,4 +256,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Remove them on that PC, or from a device that was added to that PC before them.": "그 PC에서 빼거나, 그 기기들보다 먼저 그 PC에 추가된 기기에서 빼세요.",
   "Choose…": "고르기…",
   "Pair with a code": "코드로 페어링",
+  "Last seen {when}": "마지막 접속 {when}",
+  "Offline · last seen {when}": "오프라인 · 마지막 접속 {when}",
 };

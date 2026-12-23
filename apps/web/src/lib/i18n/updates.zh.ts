@@ -75,4 +75,5 @@ export const UPDATES_ZH: Record<string, string> = {
   "This app on this phone. A check downloads a newer build, and Restart to Update installs it.": "此手机上的这个应用。检查会下载更新的版本，“重启以更新”会安装它。",
   "Get beta updates": "接收测试版更新",
   "When the app opens, it checks for the next beta and offers to install it.": "打开应用时会检查下一个测试版，并提示安装。",
+  "Last checked {when}": "上次检查：{when}",
 };

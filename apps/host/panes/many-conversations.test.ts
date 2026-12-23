@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { agyDatabasePath } from "../agents/agy/agy.ts";
 import { ConversationUnavailable } from "../agents/common/conversation-shared.ts";
 import { LEDGERS_KEPT } from "../agents/common/history-kept.ts";
-import { devinConversation } from "../agents/devin/devin.ts";
 import { agyTranscriptPage, transcriptPage } from "./transcript-pages.ts";
 import { forgetTranscriptState } from "./transcript-state.ts";
 
@@ -88,21 +87,6 @@ it("keeps the history of a transcript once rewritten in place while 100 others a
   expect(shown).not.toBe(before);
   for (const other of others) transcriptPage("claude-transcript", other);
   expect(transcriptPage("claude-transcript", path).history_id).toBe(shown);
-});
-
-it("keeps a Devin conversation's history while 100 others are read", () => {
-  const path = join(dir, "sessions.db");
-  const db = new Database(path);
-  try {
-    db.exec("CREATE TABLE sessions(id TEXT, working_directory TEXT, main_chain_id INTEGER, hidden INTEGER, model TEXT); CREATE TABLE message_nodes(session_id TEXT,node_id INTEGER,parent_node_id INTEGER,chat_message TEXT,created_at INTEGER); CREATE TABLE tool_call_state(session_id TEXT,tool_call_id TEXT,tool_call_json TEXT,tool_call_update_json TEXT)");
-    for (let at = 0; at <= OTHERS; at++) {
-      db.query("INSERT INTO sessions VALUES (?, '/work', 1, 0, NULL)").run(`s${at}`);
-      db.query("INSERT INTO message_nodes VALUES (?, 1, NULL, ?, 1700000000)").run(`s${at}`, JSON.stringify({ role: "user", content: "hi" }));
-    }
-  } finally { db.close(); }
-  const shown = devinConversation("s0", "/work", {}, path).history_id;
-  for (let at = 1; at <= OTHERS; at++) devinConversation(`s${at}`, "/work", {}, path);
-  expect(devinConversation("s0", "/work", {}, path).history_id).toBe(shown);
 });
 
 it("keeps a rewound answer away when the rewind came while the conversation's index was let go", async () => {

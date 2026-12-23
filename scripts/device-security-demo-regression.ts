@@ -46,16 +46,10 @@ async function reveal(target: Locator): Promise<void> {
   await target.evaluate((node) => node.scrollIntoView({ block: "end" }));
 }
 
-/**
- * With no device paired the list says so, and the connection map over it, which then draws this PC alone, says it in
- * the list's own words (`words`): once each, and nowhere else on the page.
- */
+/** With no device paired the list says so (`words`), once on the page. */
 async function nonePaired(page: Page, words: string): Promise<void> {
-  const map = page.locator('[data-testid="relay-orbit-map"]');
   await page.locator(".devices-panel").getByText(words, { exact: true }).waitFor();
-  await map.getByText(words, { exact: true }).waitFor();
-  assert.equal(await page.getByText(words, { exact: true }).count(), 2, "the list and the map say it once each");
-  assert.equal(await map.locator("[data-orbit-node]").count(), 0, "the map draws this PC alone");
+  assert.equal(await page.getByText(words, { exact: true }).count(), 1, "the list says it once");
 }
 
 /**
