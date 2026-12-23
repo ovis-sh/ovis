@@ -46,7 +46,7 @@ import { TelemetryNotice } from "./TelemetryControls.tsx";
 import { UsageSignInDialog } from "./UsageSignInDialog.tsx";
 import { cn } from "./ui/cn.ts";
 import "./SetupGuide.css";
-import { PhoneBox, PhonePanel } from "./SetupGuidePhone.tsx";
+import { onPhone, PhoneBox, PhonePanel } from "./SetupGuidePhone.tsx";
 
 type KnownAgent = Pick<AgentCatalogEntry, "id" | "name" | "kind">;
 const HOME = "~";
@@ -725,7 +725,7 @@ function drawnThemeName(t: Translate, settings: Settings, side: Mode): string | 
   return imported === undefined ? null : themeLabel(t, imported, settings.customThemes.themes);
 }
 
-function ThemeStep({ firstFocus, children }: { firstFocus: FirstFocus; children: ReactNode }) {
+export function ThemeStep({ firstFocus, children }: { firstFocus: FirstFocus; children: ReactNode }) {
   const t = useT();
   const { settings, update } = useSettings();
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)");
@@ -769,6 +769,8 @@ function ThemeStep({ firstFocus, children }: { firstFocus: FirstFocus; children:
     (group.querySelector<HTMLElement>("[aria-checked='true']") ?? group.querySelector<HTMLElement>("[data-theme-card]"))?.focus();
   }, [side]);
   const sideLabel = t(side === "dark" ? "Dark theme" : "Light theme");
+  const follows = onPhone() ? t(side === "dark" ? "Follows this device. It is dark now." : "Follows this device. It is light now.")
+    : t(side === "dark" ? "Follows this computer. It is dark now." : "Follows this computer. It is light now.");
   return (
     <div className={BODY_TWO_CLS}>
       <div className={MAIN_CLS}>
@@ -777,7 +779,7 @@ function ThemeStep({ firstFocus, children }: { firstFocus: FirstFocus; children:
         <div className="setup-field flex flex-col items-start gap-[var(--space-2)]">
           <span className={LABEL_CLS} aria-hidden="true">{t("Theme")}</span>
           <Segmented label={t("Theme")} value={settings.theme} onChange={(theme) => update({ theme })} options={[{ value: "system", label: t("System") }, { value: "light", label: t("Light") }, { value: "dark", label: t("Dark") }]} />
-          <p className={MUTED_CLS}>{settings.theme === "system" ? t(side === "dark" ? "Follows this device. It is dark now." : "Follows this device. It is light now.") : t("Every device gets this theme.")}</p>
+          <p className={MUTED_CLS}>{settings.theme === "system" ? follows : t("Every device gets this theme.")}</p>
         </div>
         <div className="setup-field flex flex-col items-start gap-[var(--space-2)]">
           <span className={LABEL_CLS} aria-hidden="true">{sideLabel}</span>
@@ -799,7 +801,7 @@ function ThemeStep({ firstFocus, children }: { firstFocus: FirstFocus; children:
 
 export { SetupGuideResume } from "./SetupGuideResume.tsx";
 
-function AlertsPicture({ alerts, phoneName }: { alerts: AlertsAnswer; phoneName: string | null }) {
+export function AlertsPicture({ alerts, phoneName }: { alerts: AlertsAnswer; phoneName: string | null }) {
   const t = useT();
   return (
     <>
@@ -812,7 +814,7 @@ function AlertsPicture({ alerts, phoneName }: { alerts: AlertsAnswer; phoneName:
         <span className="setup-alert-sample-time self-start text-text-dim text-xs">{t("now")}</span>
       </div>
       <ul className="setup-alert-where flex flex-col gap-[2px] m-0 p-0 list-none text-text text-sm">
-        <li className="flex gap-[var(--space-2)]"><span className={`${LABEL_CLS} flex-[0_0_7em]`}>{t("This device")}</span>{alerts === "on" ? t("Alerts are on.") : alerts === "checking" ? t("Checking…") : alerts === "unavailable" ? t("This address can't get alerts.") : t("Alerts are off.")}</li>
+        <li className="flex gap-[var(--space-2)]"><span className={`${LABEL_CLS} flex-[0_0_7em]`}>{t(onPhone() ? "This device" : "This computer")}</span>{alerts === "on" ? t("Alerts are on.") : alerts === "checking" ? t("Checking…") : alerts === "unavailable" ? t("This address can't get alerts.") : t("Alerts are off.")}</li>
         <li className="flex gap-[var(--space-2)]"><span className={`${LABEL_CLS} flex-[0_0_7em]`}>{t("Phone")}</span>{phoneName === null ? t("Alerts reach it once connected.") : t("Alerts reach {name} when it allows them.", { name: phoneName })}</li>
       </ul>
     </>

@@ -33,7 +33,7 @@ const PATH_NUM_CLS = "setup-path-num inline-grid flex-none place-items-center w-
 const PAIRING_POLL_MS = 3000;
 
 /** the guide is open on a phone: a code on its screen is for another device's camera */
-const onPhone = (): boolean => thisDeviceKind() === "phone";
+export const onPhone = (): boolean => thisDeviceKind() === "phone";
 
 let pairedHere = false;
 

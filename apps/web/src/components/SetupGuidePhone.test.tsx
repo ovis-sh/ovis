@@ -6,6 +6,7 @@ import { encodeOffer } from "../../../../packages/mux/relay-offer.ts";
 import { STORE_PAGES } from "../lib/appShell.ts";
 import { actUntil, openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { AlertsPicture, ThemeStep } from "./SetupGuide.tsx";
 import { PhonePanel } from "./SetupGuidePhone.tsx";
 
 const PHONE = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
@@ -56,6 +57,17 @@ describe("the setup guide's phone step", () => {
     expect([...page.container.querySelectorAll<HTMLAnchorElement>("a.setup-store")].map((link) => link.href)).toEqual([STORE_PAGES.ios, STORE_PAGES.android]);
     await wifi();
     expect(page.one(".setup-qr-scan").textContent).toBe("Scan it with the camera of the other device.");
+  });
+
+  it("calls the device it is open on a computer on a computer, and this device on a phone", async () => {
+    for (const [userAgent, words, others] of [[COMPUTER, "computer", "device"], [PHONE, "device", "computer"]] as const) {
+      Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: userAgent });
+      await page.render(<SettingsProvider><ThemeStep firstFocus={{ current: null }}>{null}</ThemeStep><AlertsPicture alerts="off" phoneName={null} /></SettingsProvider>);
+      const text = page.container.textContent ?? "";
+      expect(text).toContain(`Follows this ${words}. It is `);
+      expect(text).toContain(`This ${words}Alerts are off.`);
+      expect(text).not.toContain(`his ${others}`);
+    }
   });
 
   it("asks for the phone's camera on a computer, and shows a store as a code to scan", async () => {
