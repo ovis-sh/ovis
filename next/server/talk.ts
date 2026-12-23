@@ -20,8 +20,8 @@ const STAYS_EMPTY = 10;
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
 
 const squeezed = (text: string): string => Bun.stripANSI(text).replace(/\s+/g, "");
-/** Whether the screen shows how a message begins, wrapped or not. */
-const shows = (screen: string, words: string): boolean => squeezed(screen).includes(squeezed(words).slice(0, 40));
+/** How often the screen shows how a message begins, wrapped or not. */
+const times = (screen: string, words: string): number => squeezed(screen).split(squeezed(words).slice(0, 40)).length - 1;
 
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
@@ -107,14 +107,17 @@ export class Talk {
       if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
       await this.runtime.type(pane, { key: state.status === "working" && agent?.queueKey || "enter" });
 
-      const command = words.startsWith("/");
+      const command = words.startsWith("/"), shown = times(before.screen, words);
       let empty = 0;
       const { seen } = await this.#see(pane, (now) => {
         if (!now) return command;
-        const left = line(now);
+        const left = line(now), { status, mark } = now.state;
         empty = left === "empty" ? empty + 1 : 0;
+        if (left === "draft") return false;
         // out of the line is not enough: a program that draws itself anew shows an empty one too
-        return left !== "draft" && ((now.state.status === "working" && now.state.mark !== state.mark) || (held !== undefined && (shows(now.screen, words) || (command && (left === null || empty >= STAYS_EMPTY)))));
+        if ((status === "working" && mark !== state.mark) || (held && times(now.screen, words) > shown)) return left !== null || command;
+        // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing
+        return command && (left === null ? status !== "blocked" : empty >= STAYS_EMPTY);
       });
       return seen ? { result: "delivered" } : { result: "unclear" };
     } catch {
@@ -129,11 +132,12 @@ export class Talk {
       if (!look) return { result: "refused", why: "no_agent" };
       // there the same key says no
       if (look.question) return { result: "refused", why: "question" };
-      if (look.state.status !== "working") return { result: "delivered" };
+      const works = (now: Look | null): boolean => now?.state.status === "working" || now?.state.status === "unknown";
+      if (!works(look)) return { result: "delivered" };
       typed = true;
       await this.runtime.type(pane, { key: "esc" });
-      // one that has messages in its own queue goes on with the next at once
-      return (await this.#see(pane, (now) => now?.state.status !== "working" || now.state.mark !== look.state.mark)).seen ? { result: "delivered" } : { result: "unclear" };
+      // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
+      return { result: (await this.#see(pane, (now) => !works(now))).seen ? "delivered" : "unclear" };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
