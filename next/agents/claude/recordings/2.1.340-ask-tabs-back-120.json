@@ -1,0 +1,22 @@
+{
+ "question": {
+  "text": "Which branch should the release come from?",
+  "about": null,
+  "many": false,
+  "write": true,
+  "options": [
+   {
+    "id": "1",
+    "label": "main",
+    "detail": "The default branch"
+   },
+   {
+    "id": "2",
+    "label": "next",
+    "detail": "The release branch"
+   }
+  ]
+ },
+ "input": null,
+ "suggestion": null
+}
