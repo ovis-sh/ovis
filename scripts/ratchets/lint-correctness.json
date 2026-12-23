@@ -80,7 +80,7 @@
   "apps/host/core/terminal-process.ts": 4,
   "apps/host/core/terminals.test.ts": 1,
   "apps/host/dialogs/claude.test.ts": 1,
-  "apps/host/dialogs/claude.ts": 7,
+  "apps/host/dialogs/claude.ts": 6,
   "apps/host/dialogs/dsh.ts": 1,
   "apps/host/dialogs/hermes-outcome.test.ts": 1,
   "apps/host/dialogs/hermes.ts": 3,
