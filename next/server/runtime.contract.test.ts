@@ -54,7 +54,7 @@ describe("the list of a real runtime", () => {
 
     await goOn();
     const change = await until(() => events[1], (event) => event !== undefined);
-    expect(change).toMatchObject({ type: "change", put: [{ kind: "pane", status: "working", title: "Stop double payments" }], gone: [] });
+    expect(change).toMatchObject({ type: "change", put: [{ kind: "pane", status: "working", title: "Stop double payments" }], gone: [expect.stringMatching(/^question:/)] });
 
     await live.kill();
     const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");
