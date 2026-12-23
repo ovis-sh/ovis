@@ -22,7 +22,9 @@ export const isOurs = ({ terminals, byApp, document }: Omit<Seen, "workspaces" |
 
 /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
 const SHARED = ["ovis.workspace", "ovis.worktree"];
-const pick = (labels: Record<string, string>, names: readonly string[]): Record<string, string> => Object.fromEntries(names.flatMap((name) => labels[name] ? [[name, labels[name]]] : []));
+/** Each of these labels, from the first of the terminals that has it. */
+const pick = (all: readonly Record<string, string>[], names: readonly string[]): Record<string, string> =>
+  Object.fromEntries(names.flatMap((name) => { const value = all.map((labels) => labels[name]).find(Boolean); return value ? [[name, value]] : []; }));
 
 /**
  * A change of the tabs on herdr-core, which has none: which one a terminal is in are labels on it, and how a tab is
@@ -77,13 +79,15 @@ export async function changeCore(
       if (!workspace) throw new Error(`There is no workspace ${change.workspace}`);
       const [beside] = workspace.panes, folder = change.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, workspace.id === OTHER ? {} : {
-        ...pick(labelsOf(seen, beside!), SHARED), "ovis.workspace": workspace.name, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
+        ...pick(workspace.panes.map((pane) => labelsOf(seen, pane)), SHARED), "ovis.workspace": workspace.name, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
       });
     }
     case "split": {
-      const tab = tabOf(seen, change), labels = labelsOf(seen, change.pane);
+      const tab = tabOf(seen, change), beside = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!.panes;
       mayArrange(seen, tab.id);
-      const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, pick(labels, [...SHARED, "ovis.tab", "herdr.space", "herdr.tab"]));
+      const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, {
+        ...pick(beside.map((pane) => labelsOf(seen, pane)), SHARED), ...pick([labelsOf(seen, change.pane)], ["ovis.tab", "herdr.space", "herdr.tab"]),
+      });
       const edit = ({ shape }: Tab): Partial<Tab> => {
         const panes = panesOf(shape);
         if (!panes.includes(change.pane) || !panes.includes(made)) throw new Error("somebody moved one of the two");
@@ -96,6 +100,7 @@ export async function changeCore(
     }
     case "close": await end([change.pane]); break;
     case "close_tab": await end(panesOf(tabOf(seen, change).shape)); break;
+    // a label only Ovis reads, and nothing moves by it: also where somebody else arranges the tabs
     case "name": await label([change.pane], { "ovis.pane": change.name }); break;
     case "name_tab":
       mayChange(seen);
