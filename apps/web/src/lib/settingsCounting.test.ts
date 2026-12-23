@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { AGENT_GROUP_SORTS } from "../../../../packages/protocol/attention.ts";
 import { SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts";
-import { countedSetting, settingsOfList, TELEMETRY_SETTING_NAMES, type TelemetrySettingName } from "../../../../packages/protocol/telemetry-settings.ts";
+import { countedSetting, settingsOfList, type TelemetrySettingName } from "../../../../packages/protocol/telemetry-settings.ts";
 import { CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES } from "./agentLaunchMode.ts";
 import { RENDERER_CHOICES } from "./ghostty/rendererPick.ts";
 import { LANGUAGE_SETTINGS } from "./i18n/language.ts";
@@ -70,7 +70,7 @@ describe("the settings that are counted", () => {
     const settings = Object.keys(DEFAULT_SETTINGS);
     const unsaid = settings.filter((name) => !settingsOfList(SETTINGS_LIST).includes(name as TelemetrySettingName) && !Object.hasOwn(NOT_COUNTED, name));
     expect(unsaid).toEqual([]);
-    expect(Object.keys(NOT_COUNTED).filter((name) => TELEMETRY_SETTING_NAMES.includes(name as TelemetrySettingName))).toEqual([]);
+    expect(Object.keys(NOT_COUNTED).filter((name) => settingsOfList(SETTINGS_LIST).includes(name as TelemetrySettingName))).toEqual([]);
     expect(Object.values(NOT_COUNTED).every((reason) => reason.length > 20)).toBe(true);
   });
 

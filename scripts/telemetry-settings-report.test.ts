@@ -59,7 +59,7 @@ describe("what became of every setting", () => {
       computer_could: 1, computer_never: 1, computer_tried: 0, computer_gave_up: 0, computer_new: 0, computer_kept: 0, computer_already: 0,
     });
     // an app on list 1 has no such setting: neither it nor a 0 from it is counted
-    expect(outcome("collie")).toMatchObject({ default: "off", shared: "", phone_could: 2, phone_never: 1, phone_tried: 1, computer_could: 0, computer_never: "not known" });
+    expect(outcome("collie")).toMatchObject({ default: "(not in this version)", shared: "", phone_could: 2, phone_never: 1, phone_tried: 1, computer_could: 0, computer_never: "not known" });
     expect(outcome("sidebarFilter")).toMatchObject({ phone_could: 3, phone_never: 3, phone_gave_up: 0, computer_could: 1, computer_never: 0, computer_gave_up: 1 });
   });
 

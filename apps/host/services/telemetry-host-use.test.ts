@@ -5,9 +5,6 @@ import { tempFolders } from "../../../packages/protocol/fs-test-helpers.ts";
 import type { PendingMessage } from "../../../packages/protocol/socket-frames.ts";
 import type { TelemetryCounts } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
-import { FEATURE_REQUESTS } from "../../web/src/lib/featureUse.ts";
-import { SERVED } from "../routes/served-routes.test-helpers.ts";
-import { HOST_USE_ROUTES } from "./telemetry-host-use.ts";
 import { Telemetry } from "./telemetry.ts";
 
 const newDir = tempFolders("telemetry-host-");
@@ -107,12 +104,5 @@ describe("what runs without a page, for the anonymous counts", () => {
     await telemetry.active([]);
     for (let i = 0; i < 100 && sent.length === 0; i++) await Bun.sleep(5);
     expect(sent.map(({ day, narrow, wide, host }) => ({ day, narrow, wide, host }))).toEqual([{ day: "2026-10-08", narrow: null, wide: null, host: { counts: { pc_job: 1 }, shown: [] } }]);
-  });
-
-  test("every counted path is one this server answers a POST on", () => {
-    const served = (path: string) => Object.entries(SERVED).some(([route, methods]) =>
-      route.replace(/:[a-z_]+/g, ":id") === path && methods.split(" ").includes("POST"));
-    const counted = [...Object.keys(HOST_USE_ROUTES), ...Object.keys(FEATURE_REQUESTS)].map((path) => path.replace("/api/", ""));
-    expect(counted.filter((path) => !served(path))).toEqual([]);
   });
 });

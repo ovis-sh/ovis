@@ -11,7 +11,15 @@ import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { defaultThemeSetting } from "./themeBoot.ts";
 
 /** A setting that is not counted, and why. Every other one is in TELEMETRY_COUNTED_SETTINGS. */
-export const NOT_COUNTED: Readonly<Record<Exclude<keyof Settings, TelemetrySettingName>, string>> = {
+export const NOT_COUNTED: Readonly<Record<Exclude<keyof Settings, TelemetrySettingName> | "fileOpen", string>> = {
+  fileOpen: "counted from list 2 on, which has another default for it",
+  filesPanel: "not in the versions after this one, so no choice hangs on it",
+  restoreReplacedServer: "not in the versions after this one, so no choice hangs on it",
+  voiceInput: "not in the versions after this one; the composer_voice counter says it is used",
+  voiceLanguage: "a part of voiceInput, which is not counted",
+  voiceEngine: "a part of voiceInput, which is not counted",
+  voicePolishChat: "a part of voiceInput, which is not counted",
+  voicePolishTerminal: "a part of voiceInput, which is not counted",
   palette: "follows theme, darkTheme and lightTheme, which are counted; kept for older tabs",
   paletteLight: "a copy of lightTheme for older tabs",
   paletteDark: "a copy of darkTheme for older tabs",

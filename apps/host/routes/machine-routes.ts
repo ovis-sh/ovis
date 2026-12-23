@@ -16,6 +16,7 @@ import { bridgeIdentity } from "../services/machines/bridge.ts";
 import { discoverHerdrSessions } from "../herdr-host/herdr-discovery.ts";
 import type { MachineRoster } from "../../../packages/protocol/machines.ts";
 import { pcLinks } from "../../../packages/protocol/pc-links.ts";
+import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { listedDevices } from "../services/access/listed-devices.ts";
 import { machinePairingEvents } from "./machine-pairing-events.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
