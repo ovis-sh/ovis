@@ -39,7 +39,7 @@ function tell(line: Json): Told[] {
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
         ...content.flatMap(({ id, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state) }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
-        ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message),
+        ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
       ];
     }
     // a command of the person's own, behind `!`

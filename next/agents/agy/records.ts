@@ -20,6 +20,7 @@ function tell(line: Json): Told[] {
   const at = Date.parse(line["created_at"]) || null, step: number = line["step_index"];
   const words: string = line["content"] ?? "";
   const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
+  const failed = (error: unknown): Told[] => note(error).map((told) => ({ ...told, failed: true }));
   switch (line["type"]) {
     case "USER_INPUT": {
       const text = (/^<USER_REQUEST>([^]*)<\/USER_REQUEST>/.exec(words)?.[1] ?? words).trim();
@@ -29,11 +30,11 @@ function tell(line: Json): Told[] {
       ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
       ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}) })),
-      ...note(line["error"]),
+      ...failed(line["error"]),
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
     case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? "") }];
-    case "ERROR_MESSAGE": return note(line["error"]);
+    case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
   }
 }
