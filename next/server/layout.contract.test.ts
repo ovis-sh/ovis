@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
+import { panesIn } from "../protocol/shape.ts";
 import type { Change, Shape } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
-import { panesOf } from "./core-layout.ts";
 import { LIVE, until } from "./live.fixture.ts";
 
 // herdr-core is there with OVIS_TEST_HC_BIN
@@ -22,7 +22,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   const shown = async () => {
     const { workspaces: [workspace], tabs, panes } = await runtime.read();
     const own = workspace!.tabs.map((id) => tabs.find((tab) => tab.id === id)!);
-    expect(own.flatMap(({ shape }) => panesOf(shape)).sort()).toEqual([...workspace!.panes].sort());
+    expect(own.flatMap(({ shape }) => panesIn(shape)).sort()).toEqual([...workspace!.panes].sort());
     expect(workspace!.panes.every((id) => panes.some((pane) => pane.id === id))).toBe(true);
     return { workspace: workspace!.id, tabs: own, drawn: own.map((tab) => `${tab.name ?? ""}${draw(tab.shape, tab.alone)}`).join(" ") };
   };

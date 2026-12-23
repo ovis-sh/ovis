@@ -1,10 +1,11 @@
 import * as z from "zod/mini";
 import { agentNamed, isAgent } from "../agents/index.ts";
+import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Status } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, isOurs, type Seen } from "./core-change.ts";
-import { appLayout, type Kept, OTHER, ownLayout, panesOf, withPanes } from "./core-layout.ts";
+import { appLayout, type Kept, OTHER, ownLayout, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
@@ -58,7 +59,7 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
 export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[], first: FirstTurns = new Map()): Omit<Reading, "version"> {
   // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
   const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
-  const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesOf(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
+  const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
     return placed.get(terminal.address)?.workspace ?? (terminal.labels["herdr.space"] || (parent ? workspaceOf(parent, [...from, terminal.address]) : OTHER));
@@ -102,7 +103,7 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   const others = ids.delete(OTHER) ? [OTHER] : [];
   return {
     workspaces: [...ids, ...others].flatMap((id) => {
-      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesOf(tab.shape));
+      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesIn(tab.shape));
       return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, panes.map((pane) => live.get(pane)!)), panes, tabs: own.map(({ tab }) => tab.id) }] : [];
     }),
     tabs: tabs.map(({ tab }) => tab),

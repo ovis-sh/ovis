@@ -1,3 +1,4 @@
+import { fair } from "../protocol/shape.ts";
 import type { Shape } from "../protocol/v1.ts";
 
 /** A workspace as a document of herdr-core says it: the Herdr app's `herdr-app`, or Ovis's own `ovis-layout` (docs/herdr-core-layout.md). */
@@ -10,8 +11,6 @@ type Part = { shape: Shape; weight: number };
 type Node = Record<string, unknown>;
 const listOf = (value: unknown): Node[] => Array.isArray(value) ? value.filter((one) => one !== null && typeof one === "object") as Node[] : [];
 const textOf = (value: unknown): string | null => typeof value === "string" && value ? value : null;
-/** No pane gets so little that nothing of it is seen. */
-export const fair = (share: number): number => Math.min(0.9, Math.max(0.1, share));
 
 /** Parts beside or under each other, each with its share of the whole. */
 function row([first, ...rest]: readonly Part[], split: "right" | "down" = "right"): Shape | null {
@@ -61,8 +60,6 @@ export const ownDocument = (workspaces: readonly Kept[]): Node => ({
   schema: 1, workspaces: workspaces.map(({ id, tabs }) => ({ id, tabs: tabs.map(({ id: tab, shape, alone }) => ({ id: tab, zoomed: alone, root: ownNode(shape!) })) })),
 });
 
-export const panesOf = (shape: Shape): string[] => "pane" in shape ? [shape.pane] : [...panesOf(shape.first), ...panesOf(shape.second)];
-
 /** The shape of a tab with these panes: as it was kept, without those that are gone, and with those it does not know at its right. */
 export function withPanes(kept: Shape | null | undefined, panes: readonly string[]): Shape {
   const left = new Set(panes);
@@ -79,11 +76,4 @@ export function withPanes(kept: Shape | null | undefined, panes: readonly string
 export function splitAt(shape: Shape, pane: string, made: string, split: "right" | "down"): Shape {
   if ("pane" in shape) return shape.pane === pane ? { split, share: 0.5, first: shape, second: { pane: made } } : shape;
   return { ...shape, first: splitAt(shape.first, pane, made, split), second: splitAt(shape.second, pane, made, split) };
-}
-
-/** `shape` with another share for the split at the end of `path`: false for `first`, true for `second`. */
-export function shareAt(shape: Shape, [second, ...path]: readonly boolean[], share: number): Shape {
-  if ("pane" in shape) throw new Error("There is no such split in this tab");
-  if (second === undefined) return { ...shape, share: fair(share) };
-  return second ? { ...shape, second: shareAt(shape.second, path, share) } : { ...shape, first: shareAt(shape.first, path, share) };
 }

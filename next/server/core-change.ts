@@ -1,6 +1,7 @@
+import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Pane, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
-import { isOwn, type Kept, OTHER, ownDocument, panesOf, shareAt, splitAt, withPanes } from "./core-layout.ts";
+import { isOwn, type Kept, OTHER, ownDocument, splitAt, withPanes } from "./core-layout.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
 export interface Seen {
@@ -16,7 +17,7 @@ export interface Seen {
 
 /** Whether Ovis may change how the panes of this tab stand: labels make it one, so that it can take another pane, and nobody else arranges it. */
 export const isOurs = ({ terminals, byApp, document }: Omit<Seen, "workspaces" | "tabs" | "panes">, { id, shape }: Tab): boolean => {
-  const [first] = panesOf(shape);
+  const [first] = panesIn(shape);
   return !byApp && isOwn(document.value) && terminals.find(({ address }) => address === first)?.labels["herdr.tab"] === id;
 };
 
@@ -43,7 +44,7 @@ export async function changeCore(
   }));
   /** The tab a change is of, by its own name or by that of a pane in it. */
   const tabOf = (now: Seen, { tab, pane }: { tab?: string; pane?: string }): Tab => {
-    const found = now.tabs.find(({ id, shape }) => pane ? panesOf(shape).includes(pane) : id === tab);
+    const found = now.tabs.find(({ id, shape }) => pane ? panesIn(shape).includes(pane) : id === tab);
     if (!found) throw new Error(`There is no ${pane ? `pane ${pane}` : `tab ${tab}`}`);
     return found;
   };
@@ -90,7 +91,7 @@ export async function changeCore(
         ...labelsOf(seen, beside, SHARED), ...labelsOf(seen, [change.pane], ["ovis.tab", "herdr.space", "herdr.tab"]),
       });
       const edit = ({ shape }: Tab): Partial<Tab> => {
-        const panes = panesOf(shape);
+        const panes = panesIn(shape);
         if (!panes.includes(change.pane) || !panes.includes(made)) throw new Error("somebody moved one of the two");
         return { shape: splitAt(withPanes(shape, panes.filter((pane) => pane !== made)), change.pane, made, change.to), alone: null };
       };
@@ -100,12 +101,12 @@ export async function changeCore(
       return made;
     }
     case "close": await end([change.pane]); break;
-    case "close_tab": await end(panesOf(tabOf(seen, change).shape)); break;
+    case "close_tab": await end(panesIn(tabOf(seen, change).shape)); break;
     // a label only Ovis reads, and nothing moves by it: also where somebody else arranges the tabs
     case "name": await label([change.pane], { "ovis.pane": change.name }); break;
     case "name_tab":
       mayChange(seen);
-      await label(panesOf(tabOf(seen, change).shape), { "ovis.tab": change.name });
+      await label(panesIn(tabOf(seen, change).shape), { "ovis.tab": change.name });
       break;
     case "share": await arrange(change.tab, ({ shape }) => ({ shape: shareAt(shape, change.path, change.share) }), seen); break;
     case "alone": await arrange(tabOf(seen, change).id, () => ({ alone: change.on ? change.pane : null }), seen); break;
