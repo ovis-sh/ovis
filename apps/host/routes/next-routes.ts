@@ -1,5 +1,5 @@
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
-import { connectionData } from "../core/connections.ts";
+import { connectionData } from "../core/index.ts";
 import { isNextApi } from "../services/access/auth.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
