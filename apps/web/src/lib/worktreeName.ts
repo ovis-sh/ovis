@@ -9,13 +9,6 @@ export function compactWorktreeName(label: string): string {
   return generated ? generated[1]! : label;
 }
 
-/** Whether git takes a branch of this name (git check-ref-format --branch): only for saying why it refused one. */
-export function gitBranchName(name: string): boolean {
-  if (name === "HEAD" || name.startsWith("-")) return false;
-  if (/(?![\u0080-\u009f])\p{Cc}|[ ~^:?*[\\]|\.\.|@\{|\/\/|^\/|\/$|\.$/u.test(name)) return false;
-  return name.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
-}
-
 const BRANCH_KIND = /^(?:feat|feature|fix|bugfix|hotfix|chore|docs|refactor|perf|test|tests|ci|build|style|release)\//;
 
 export function compactBranch(branch: string | null): string | null {

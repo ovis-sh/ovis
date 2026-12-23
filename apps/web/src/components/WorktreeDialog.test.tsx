@@ -197,8 +197,8 @@ describe("WorktreeDialog", () => {
     expect(await create("bad..name")).toContain("Git can't use this branch name. Use letters, numbers, - and /, with no spaces.");
     refusal = "fatal: a branch named 'feat/x' already exists";
     expect(await create("feat/x")).toContain(refusal);
-    // a name git takes, with a base it does not know
+    // a base git does not know is refused before the name is looked at
     refusal = "fatal: invalid reference: nope";
-    expect(await create("@")).toContain(refusal);
+    for (const branch of ["feat/y", "bad..name"]) expect(await create(branch)).toContain(refusal);
   });
 });

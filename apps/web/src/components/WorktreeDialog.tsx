@@ -28,7 +28,7 @@ import { useSettings } from "../lib/settings.ts";
 import { LaunchModelFields } from "./LaunchModelFields.tsx";
 import { useLaunchAgent } from "../lib/useLaunchAgent.ts";
 import { launchAgent, launchChoiceFault, permissionOptions, savedPermission, withPermission } from "../lib/agentLaunchMode.ts";
-import { gitBranchName, suggestWorktreeBranch, worktreeLabel } from "../lib/worktreeName.ts";
+import { suggestWorktreeBranch, worktreeLabel } from "../lib/worktreeName.ts";
 import {
   fetchAgentKindsCached,
   fetchHomeDirCached,
@@ -235,7 +235,8 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
       if (!mounted.current) return;
       const code = reason instanceof ApiError ? reason.code : null;
       setError(code === "repository_without_commits" ? t("This repository has no commits yet. Make its first commit, then a worktree.")
-        : code === "worktree_create_failed" && mode === "create" && !gitBranchName(branch.trim()) ? t("Git can't use this branch name. Use letters, numbers, - and /, with no spaces.")
+        // git's own words for the name: it refuses an unknown base first, and that is said as it is
+        : code === "worktree_create_failed" && said(reason).includes("is not a valid branch name") ? t("Git can't use this branch name. Use letters, numbers, - and /, with no spaces.")
           : said(reason));
       setPending(null);
     }
