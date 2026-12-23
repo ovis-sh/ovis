@@ -62,7 +62,7 @@ export class Questions {
       if (!look?.agent?.question || looks === 5) return look;
       const { question, state: { status } } = look;
       // no question is believed at the second look: a program that draws itself anew shows none for a moment
-      if (question ? status === "blocked" && question.options.length > 0 : looks > 1) return look;
+      if (question ? (status === "blocked" || status === "unknown") && question.options.length > 0 : looks > 1) return look;
       await Bun.sleep(100);
     }
   }
@@ -80,7 +80,7 @@ export class Questions {
     return `${like}~${times}`;
   }
 
-  #question(pane: string, { mark, since }: State, { cut: _, ...asked }: Asked): Question {
+  #question(pane: string, { mark, since }: State, asked: Asked): Question {
     const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
