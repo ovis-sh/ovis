@@ -9,7 +9,7 @@ import { HOME, files, ofRoles, read, under, within } from "../../scripts/source-
 import { parseSourceFile } from "../../scripts/ts-api.ts";
 
 // The top-level folders by role (scripts/ratchets/roots.json), so a move of one changes roots.json and nothing here.
-const { host, hc, web, shared, scripts, docs } = HOME;
+const { host, hc, web, shared, scripts } = HOME;
 
 const registeredReaderIds = new Set(readers.map(({ id }) => id));
 const emptyContext = (home: string) => ({
@@ -82,7 +82,7 @@ function forbiddenDeclarations(source: string, fileName?: string): string[] {
 const CODEX_APPROVALS = { file: `${host}/approvals/codex.ts`, names: new Set(["thread/resume", "turn/started", "turn/start"]) };
 const CODEX_OBSERVER = `${host}/agents/codex/codex-live.ts`;
 
-/** OpenCode's command route, only where commands sent as data call it (docs/agent-commands.md#commands-sent-as-data). */
+/** OpenCode's command route, only where commands sent as data call it (panes/command-data-send.ts). */
 const OPENCODE_COMMAND = { file: `${host}/agents/opencode/opencode-service.ts`, text: "/api/session/${}/command" };
 
 function forbiddenBoundaryLiterals(source: string, fileName?: string): string[] {
@@ -257,8 +257,8 @@ describe("agent command catalog conventions", () => {
       expect(
         violations,
         `${file} contains forbidden agent command literals: ${JSON.stringify(violations)}. ` +
-          "Send commands through the catalog and normal terminal submit path, not raw agent API calls " +
-          `(${docs}/agent-commands.md#the-three-contracts). Keep --takeover only in the user-requested terminal attachment path.`,
+          "Send commands through the catalog and normal terminal submit path, not raw agent API calls. " +
+          "Keep --takeover only in the user-requested terminal attachment path.",
       ).toEqual([]);
     }
   }, 60_000);

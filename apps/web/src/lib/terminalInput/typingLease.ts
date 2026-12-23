@@ -1,5 +1,5 @@
 /**
- * This page's side of the panes' typing leases (packages/protocol/typing-lease.ts, docs/terminal-input.md): the
+ * This page's side of the panes' typing leases (packages/protocol/typing-lease.ts): the
  * permission to draw typing ahead of its echo (predict.ts). While the page holds a pane's lease, the PC holds every other
  * Ovis writer's bytes at its write gate until the page acks a revoke, gives the lease back, or its permission has surely
  * run out.

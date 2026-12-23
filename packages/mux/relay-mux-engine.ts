@@ -18,7 +18,7 @@ const U64_MAX = 0xffffffffffffffffn;
 export const MUX_SETUP_MS = 10_000;
 const KiB = 1024;
 const MiB = 1024 * KiB;
-// See docs/relay-mux-limits.md: >= 5 MB/s at 50 ms RTT, with 24 KiB kept for
+// At least 5 MB/s at 50 ms RTT, with 24 KiB kept for
 // interactive records and an independent control reserve.
 export const MUX_FLIGHT = { ordinary: 408 * KiB, bulk: 384 * KiB, control: 16 * KiB, total: 424 * KiB } as const;
 // Reserve before admitting streams; even counting reservations AND their payloads, the worst

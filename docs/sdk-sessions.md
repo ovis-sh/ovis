@@ -27,7 +27,7 @@ stays in `terminals.list`. A pane ID always addresses its current occupant, even
 switch. A saved conversation has its own ID.
 
 Each row keeps the host's original `status` and provides `displayStatus` for the
-[pane badge](agent-status.md). A failed turn can report `idle`, and a turn with background
+pane badge. A failed turn can report `idle`, and a turn with background
 work left can report `done`. Their badges are `failed` and `waiting`. A status alone cannot
 identify the conversation or authorize a send.
 
@@ -48,7 +48,7 @@ Close each stream you open with `pc.events()` when you finish reading.
 
 ## Send a message or change a setting
 
-Use `live.commands()` to find the [commands and skills](agent-commands.md) the agent offers.
+Use `live.commands()` to find the commands and skills the agent offers.
 Send the agent's own syntax with `live.send(message)`. Some commands need interaction in
 Terminal. Model and effort changes use the pane's existing Chat controls.
 
@@ -641,9 +641,11 @@ The underlying terminal history follows herdr-core's own retention policy.
 command examples and `ovis sdk guide recovery` for a lost response. MCP grants for
 `sessions.spawn`, `tasks.assign`, `tasks.artifact` and each `jobs.*` tool require the exact tool names in `--only`.
 
-[The live matrix](live-agent-matrix.md) checks each task operation with each agent on both runtimes.
-`bun scripts/native-agents-live.ts` reports local prerequisites without launching agents. With
-`--live` it starts a disposable host for each runtime and prints one JSON line per cell.
+`bun scripts/native-agents-live.ts` checks each task operation with each agent on both runtimes. On its
+own it reports local prerequisites without launching agents. With `--live` it starts a disposable host
+for each runtime and prints one JSON line per cell. The top of the script says what the test PC needs.
+The cells of an agent that is missing or signed out are `unsupported`: they never ran, and the command can
+still exit 0. Read the cells and the `summary` line, not only the exit code.
 
 The `handoffs` mode of the same script has one agent delegate to another, for a single ordered pair or the complete set.
 On a disposable test PC with signed-in Claude Code, Codex and Antigravity, set

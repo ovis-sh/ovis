@@ -1,8 +1,5 @@
 # Moving herdr's session to herdr-core
 
-The current runtime differences and migration warnings are tracked in
-[the runtime capability matrix](runtime-capability-matrix.md).
-
 In Settings > Runtime, the herdr-core row's button reads "Move…" on a PC whose Ovis serves herdr's
 TUI, has herdr-core 0.1.23 or newer, can switch its runtime (Linux and macOS, started by Ovis's launcher) and has no
 Herdr app installed (the app arranges a core in a document Ovis never writes). It opens "Move
