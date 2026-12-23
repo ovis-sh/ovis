@@ -64,7 +64,7 @@ function form(parts: string[][], columns: number): Dialog | null {
     ?? /^(?:⇆ )?(?:↑↓ )?enter esc (?:tab )?(?:select )?(submit|confirm|toggle|done) (?:dismiss|close)$/.exec(keys)?.[1];
   if (!does || parts.length === 0) return null;
   const several = keys.includes("⇆"), writing = keys.endsWith("close");
-  const [title] = parts[0]!, head = parts.length > 1 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift() : [];
+  const [title] = parts[0]!, head = parts.length > 2 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift() : [];
   if (several && does === "submit" && !writing) {
     return { asked: { text: "Submit these answers?", about: head.flat().map((line) => line.trim()).join("\n") || null, many: false, write: false, options: options(["Submit"]) }, ticks: [], own: null, page: "submit", keys: ["enter"] };
   }
