@@ -31,12 +31,10 @@ export function agentNamed(name: string): { id: string; name: string } {
  * others with `…`: its words then change with the pointer, and the question does not.
  */
 export function sameQuestion(one: Asked, other: Asked): boolean {
-  const same = (a: string | null, b: string | null): boolean => a === b || (a !== null && b !== null && (a.endsWith("…") || b.endsWith("…")) && begins(a, b));
+  const same = (a: string | null, b: string | null): boolean => a === b || (a !== null && b !== null && (begins(a, b) || begins(b, a)));
   return one.text === other.text && one.about === other.about && one.many === other.many && one.write === other.write && one.options.length === other.options.length
     && one.options.every(({ label, detail }, at) => same(label, other.options[at]!.label) && same(detail, other.options[at]!.detail));
 }
 
-const begins = (a: string, b: string): boolean => {
-  const [short, long] = [a, b].map((text) => text.replace(/…$/, "").trimEnd()).sort((a, b) => a.length - b.length) as [string, string];
-  return long.startsWith(short);
-};
+/** Whether `cut` was cut, and is the beginning of `text`. */
+const begins = (cut: string, text: string): boolean => cut.endsWith("…") && text.startsWith(cut.slice(0, -1).trimEnd());

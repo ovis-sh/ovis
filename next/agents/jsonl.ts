@@ -126,11 +126,12 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting) };
 }
 
-export function jsonlRecords({ of, tell: told, place = () => null }: {
+export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
   of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
 }): Records {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
+  const place = (line: Json): Place | null => { try { return placed(line); } catch { return null; } };
   const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
     await using file = await open(record);
     return await read(file, (await file.stat()).size);
@@ -145,17 +146,17 @@ export function jsonlRecords({ of, tell: told, place = () => null }: {
         let window = WINDOW, near = await linesIn(file, Math.max(0, after - window), size);
         while (window < after && !near.some(({ at }) => at < after)) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
         const lines = standing(near, place, after);
-        return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, lines.at(-1)?.end ?? after);
+        return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, near.at(-1)?.end ?? after);
       }
       const end = from.before === undefined ? size : Number(from.before);
       for (let window = WINDOW; ; window *= 4) {
         const start = Math.max(0, end - window);
-        const lines = standing(await linesIn(file, start, end), place, start === 0 ? Infinity : 0);
+        const all = await linesIn(file, start, end), lines = standing(all, place, start === 0 ? Infinity : 0);
         // somebody went back to a line before these
         if (!lines) continue;
         const first = start === 0 ? 0 : closed(lines, tell);
         const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
-        const read = stretch(lines.slice(first), tell, before, lines.at(-1)?.end ?? start);
+        const read = stretch(lines.slice(first), tell, before, all.at(-1)?.end ?? start);
         if (start === 0 || read.entries.length >= PAGE) return read;
       }
     }),

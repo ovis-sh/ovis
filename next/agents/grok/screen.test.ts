@@ -35,6 +35,9 @@ it("gives a card its keys back first", () => {
 it("knows the question again when the pointer has left an answer and its end is gone", () => {
   expect(sameQuestion(question(recorded("question"))!, question(recorded("own-written"))!)).toBe(true);
   expect(sameQuestion(question(recorded("question"))!, question(recorded("question-parked"))!)).toBe(false);
+  const named = (label: string) => ({ ...question(recorded("question"))!, options: [{ id: "1", label, detail: null }] });
+  expect(sameQuestion(named("Boat trip"), named("Boat…"))).toBe(true);
+  expect(sameQuestion(named("Boat"), named("Boat trip…"))).toBe(false);
 });
 
 it("reads no question without colours, which alone tell that answers are out of sight", () => {
