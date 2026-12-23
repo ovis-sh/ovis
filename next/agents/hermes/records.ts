@@ -22,8 +22,9 @@ const parsed = (json: string): Json | null => {
   try { return JSON.parse(json) as Json | null; } catch { return null; }
 };
 
-/** What a row says to a person. */
-function tell(row: Json): Told[] {
+/** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */
+const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return []; } };
+function saidBy(row: Json): Told[] {
   const at = Math.round(row["timestamp"] * 1000), text = String(row["content"] ?? "").trim();
   if (row["display_kind"] === "hidden") return [];
   if (row["_compressed_summary"]) return [{ type: "note", at, text: `Conversation summarized\n\n${text}` }];
@@ -52,7 +53,7 @@ function tell(row: Json): Told[] {
 
 /** A person's words. Hermes puts the pictures' paths under them, and a whole skill in the place of its name. */
 function typed(content: string, at: number): Told[] {
-  const [, words = content, pictures = ""] = /^([^]*?)\n\n((?:\[Image attached at: [^\n]+\]\n?)+)(?:\[screenshot\]\n?)*$/.exec(content) ?? [];
+  const [, words = content, pictures = ""] = /^([^]*?)\n\n((?:\[Image attached at: [^\n]+\]\n?)+)(?:\[screenshot\]\n?)+$/.exec(content) ?? [];
   const [, skill] = /^\[IMPORTANT: The user has invoked the "([^"\n]+)" skill/.exec(words) ?? [];
   const more = words.split("\n\nThe user has provided the following instruction alongside the skill invocation: ").slice(1).at(-1) ?? /\n\nUser instruction: ([^]*?)\n\n\[Loaded as part of /.exec(words)?.[1] ?? "";
   const files = Array.from(pictures.matchAll(/^\[Image attached at: (.+)\]$/gm), ([, path]) => basename(path!));
