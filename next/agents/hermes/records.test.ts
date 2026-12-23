@@ -1,0 +1,52 @@
+import { Database } from "bun:sqlite";
+import { expect, it } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Entry } from "../../protocol/v1.ts";
+import { records } from "./records.ts";
+
+const file = join(mkdtempSync(join(tmpdir(), "hermes-")), "state.db"), record = `${file}#one`;
+const store = new Database(file);
+store.run("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_call_id TEXT, tool_calls TEXT, timestamp REAL, active INTEGER DEFAULT 1, compacted INTEGER DEFAULT 0)");
+const row = (role: string, content: string, call: string | null = null, calls: string | null = null): void => {
+  store.run("INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, timestamp) VALUES ('one', ?, ?, ?, ?, 1798047244.5)", [role, content, call, calls]);
+};
+const terminal = (id: string, command: string): string => JSON.stringify([{ id, function: { name: "terminal", arguments: JSON.stringify({ command }) } }]);
+
+it("tells a call again once its answer has come, and nothing of what was taken back", async () => {
+  row("user", "build it");
+  row("assistant", "I will.", null, terminal("a", "make"));
+  const first = (await records.read(record))!;
+  expect(first.entries).toMatchObject([{ id: "1.0", at: 1798047244500, text: "build it" }, { id: "2.0", text: "I will." }, { id: "2.1", summary: "make", ok: null }]);
+  row("tool", JSON.stringify({ output: "no rule", exit_code: 2, error: null }), "a");
+  const next = (await records.read(record, { after: first.after }))!;
+  expect(next.entries.at(-1)).toMatchObject({ id: "2.1", ok: false });
+  expect(await records.detail(record, "2.1")).toBe("command: make\n\nno rule");
+  row("user", "wrong");
+  const { after } = (await records.read(record, { after: next.after }))!;
+  store.run("UPDATE messages SET active = 0 WHERE id = 4");
+  expect(await records.read(record, { after })).toBeNull();
+  expect((await records.read(record))!.entries.map(({ id }) => id)).toEqual(["1.0", "2.0", "2.1"]);
+});
+
+it("reads a long conversation page by page, no call apart from its answer", async () => {
+  for (let at = 0; at < 100; at++) {
+    row("assistant", "", null, terminal(`${at}`, `step ${at}`));
+    row("tool", "{}", `${at}`);
+  }
+  const seen: Entry[] = [];
+  for (let before: string | null | undefined; before !== null;) {
+    const page: { entries: Entry[]; before: string | null } = (await records.read(record, before === undefined ? {} : { before }))!;
+    seen.unshift(...page.entries);
+    before = page.before;
+  }
+  expect(seen.slice(3).map((entry) => entry.type === "tool" && entry.ok ? entry.summary : null)).toEqual(Array.from({ length: 100 }, (_, at) => `step ${at}`));
+});
+
+it("tells a picture by its name, and a skill by the words that called it", async () => {
+  store.run("DELETE FROM messages");
+  row("user", "What is this?\n\n[Image attached at: /home/someone/cart.png]\n[screenshot]");
+  row("user", '[IMPORTANT: The user has invoked the "tidy" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\nMuch text\n\nThe user has provided the following instruction alongside the skill invocation: only the cart');
+  expect((await records.read(record))!.entries).toMatchObject([{ text: "What is this?", files: ["cart.png"] }, { text: "/tidy only the cart", files: [] }]);
+});

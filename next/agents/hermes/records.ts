@@ -1,0 +1,94 @@
+import { Database } from "bun:sqlite";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import type { Records } from "../agent.ts";
+import { closed, givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+
+/** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
+const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
+
+const of: Records["of"] = ({ folder, processes, session }) => {
+  try {
+    using store = new Database(STORE, { readonly: true });
+    const named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
+    const rows = store.query<{ id: string }, [string, string]>(
+      "SELECT id FROM sessions ORDER BY id IN (SELECT value FROM json_each(?)) DESC, cwd IS ? DESC, source IN ('cli', 'tui') DESC, max(started_at, coalesce(last_activity_at, 0)) DESC LIMIT 40",
+    ).all(JSON.stringify(named), folder);
+    return Promise.resolve(rows.map(({ id }) => `${STORE}#${id}`));
+  } catch { return Promise.resolve([]); }
+};
+
+const parsed = (json: string): Json | null => {
+  try { return JSON.parse(json) as Json | null; } catch { return null; }
+};
+
+/** What a row says to a person. */
+function tell(row: Json): Told[] {
+  const at = Math.round(row["timestamp"] * 1000), text = String(row["content"] ?? "").trim();
+  if (row["display_kind"] === "hidden") return [];
+  if (row["_compressed_summary"]) return [{ type: "note", at, text: `Conversation summarized\n\n${text}` }];
+  switch (row["role"]) {
+    case "user": return typed(text, at);
+    case "assistant": {
+      const reasoning = String(row["reasoning"] ?? "").trim(), calls = parsed(row["tool_calls"] ?? "[]") as Json[] | null;
+      return [
+        ...reasoning ? [{ type: "thinking" as const, at, text: reasoning }] : [],
+        ...text ? [{ type: row["display_kind"] === "failed_turn" ? "note" as const : "text" as const, at, text }] : [],
+        ...(calls ?? []).map((call): Told => {
+          const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = parsed(given) ?? { arguments: given };
+          // a tool that is loaded only when it is called, called by way of another
+          const [inner, ...more] = (name === "tool_call" && Array.isArray(input["calls"]) ? input["calls"] : []) as Json[];
+          return { type: "call", at, call: call["id"], ...inner && more.length === 0 ? { name: inner["name"], input: inner["arguments"] ?? {} } : { name, input } };
+        }),
+      ];
+    }
+    case "tool": {
+      const said = parsed(text), code = said?.["exit_code"];
+      return [{ type: "answer", call: row["tool_call_id"], ok: !(code || said?.["error"]), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text }];
+    }
+    default: return [];
+  }
+}
+
+/** A person's words. Hermes puts the pictures' paths under them, and a whole skill in the place of its name. */
+function typed(content: string, at: number): Told[] {
+  const [, words = content, pictures = ""] = /^([^]*?)\n\n((?:\[Image attached at: [^\n]+\]\n?)+)(?:\[screenshot\]\n?)*$/.exec(content) ?? [];
+  const [, skill] = /^\[IMPORTANT: The user has invoked the "([^"\n]+)" skill/.exec(words) ?? [];
+  const more = words.split("\n\nThe user has provided the following instruction alongside the skill invocation: ").slice(1).at(-1) ?? /\n\nUser instruction: ([^]*?)\n\n\[Loaded as part of /.exec(words)?.[1] ?? "";
+  const files = Array.from(pictures.matchAll(/^\[Image attached at: (.+)\]$/gm), ([, path]) => basename(path!));
+  return content ? [{ type: "user", at, text: skill ? `/${skill} ${more}`.trim() : words, files }] : [];
+}
+
+function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
+  const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
+  using store = new Database(record.slice(0, cut), { readonly: true });
+  // what `/undo` took back is not active any more; what was summarized was said all the same
+  const query = store.query<Json, [string, number, number, number]>("SELECT * FROM messages WHERE session_id = ? AND (active = 1 OR compacted = 1) AND id >= ? AND id < ? ORDER BY id DESC LIMIT ?");
+  return read((from, to, most) => query.all(id, from, to, most).reverse().map((value) => ({ at: value["id"], end: value["id"] + 1, value })));
+}
+
+const END = Number.MAX_SAFE_INTEGER;
+
+export const records: Records = {
+  of,
+  read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
+    if ("after" in from) {
+      // where to go on, and the last row that was seen: one that is gone was taken back
+      const [next, seen] = from.after.split(".").map(Number) as [number, number];
+      if (seen > 0 && rows(seen, seen + 1, 1).length === 0) return null;
+      const lines = rows(next, END, -1), told = stretch(lines, tell, null, lines.at(-1)?.end ?? next);
+      return { ...told, after: `${told.after}.${lines.at(-1)?.at ?? seen}` };
+    }
+    for (let most = PAGE; ; most *= 2) {
+      const lines = rows(0, from.before === undefined ? END : Number(from.before), most), whole = lines.length < most;
+      const page = lines.slice(whole ? 0 : closed(lines, tell)), told = stretch(page, tell, whole ? null : String(page[0]?.at), page.at(-1)?.end ?? 0);
+      if (whole || told.entries.length >= PAGE) return { ...told, after: `${told.after}.${lines.at(-1)?.at ?? 0}` };
+    }
+  })),
+  detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
+    const [at, index] = entry.split(".").map(Number) as [number, number], call = rows(at, at + 1, 1).flatMap(({ value }) => tell(value))[index];
+    if (call?.type !== "call") return null;
+    const answer = rows(at, END, -1).flatMap(({ value }) => value["role"] === "tool" && value["tool_call_id"] === call.call ? tell(value) : [])[0];
+    return [givenOf(call.input), answer?.type === "answer" ? answer.text : ""].filter(Boolean).join("\n\n");
+  })),
+};
