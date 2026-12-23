@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 import { agentNamed } from "../agents/index.ts";
 import { Status } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
-import { type Runtime, titleOf } from "./runtime.ts";
+import { pasted, type Runtime, titleOf } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 
@@ -18,8 +18,21 @@ const Snapshot = z.object({
   }),
 });
 
+const Info = z.object({
+  pane: z.object({
+    foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
+    scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
+  }),
+});
+const Processes = z.object({
+  process_info: z.object({ foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
+});
+const Read = z.object({ read: z.object({ text: z.string() }) });
+
 /** herdr 1, over its socket. */
 export function herdr(socket: string): Runtime {
+  const info = async (pane_id: string) => Info.parse(await ask(socket, "pane.get", { pane_id })).pane;
+  const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask(socket, "pane.read", { pane_id, ...how })).read.text;
   return {
     kind: "herdr",
     async read() {
@@ -37,6 +50,24 @@ export function herdr(socket: string): Runtime {
             title: titleOf(pane.label, agent, pane.title || pane.terminal_title, folder),
           };
         }),
+      };
+    },
+    async screen(pane) {
+      const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);
+      // `visible` is what somebody scrolled to; `recent` ends where the screen does, and may begin above a screen with empty rows
+      return scroll?.offset_from_bottom ? await text(pane, { source: "recent", format: "ansi", strip_ansi: false, lines: scroll.viewport_rows }) : visible;
+    },
+    history: (pane, lines) => text(pane, { source: "recent_unwrapped", lines }),
+    async type(pane_id, input) {
+      if ("key" in input) await ask(socket, "pane.send_keys", { pane_id, keys: [input.key] });
+      else await ask(socket, "pane.send_text", { pane_id, text: pasted(input.text) });
+    },
+    async running(pane) {
+      const [{ foreground_cwd, cwd, agent_session }, answer] = await Promise.all([info(pane), ask(socket, "pane.process_info", { pane_id: pane })]);
+      const { foreground_process_group_id: own, foreground_processes: processes } = Processes.parse(answer).process_info;
+      return {
+        folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null,
+        processes: processes.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)),
       };
     },
   };
