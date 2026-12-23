@@ -423,7 +423,7 @@ export class GhosttyTerminal {
       scrollLines: (lines) => this.scrollLines(lines),
       scrollOnUserInput: () => this.scrollToBottom(),
       secretUp: () => this.options.secretUp?.() ?? false,
-      // folded rows (terminalFold.ts) mark a container of the screen and hide these rows (PaneTerminal.css)
+      // folded rows (terminalFold.ts) mark a container of the screen and hide these rows (terminal.css)
       rowsShown: () => screen.closest("[data-folded]") === null,
       predictionOpen: () => this.predictionOpen(),
       predictiveEcho: () => this.options.predictiveEcho?.() ?? "off",

@@ -11,7 +11,7 @@ import { PaneCanvas } from "./PaneCanvas.tsx";
 
 const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const paneCanvasCss = readFileSync(new URL("./PaneCanvas.css", import.meta.url), "utf8");
-const paneTerminalCss = readFileSync(new URL("./PaneTerminal.css", import.meta.url), "utf8");
+const paneTerminalCss = readFileSync(new URL("../../../../packages/terminal/terminal.css", import.meta.url), "utf8");
 
 const TUI = appLayoutOf({ version: "0.9.5", protocol: 22 });
 

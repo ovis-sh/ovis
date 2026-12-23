@@ -1112,7 +1112,7 @@ SOFTWARE.
 
 ## Nerd Fonts Symbols Only
 
-`src/fonts/SymbolsNerdFontMono-Regular.woff2` is Symbols Nerd Font Mono from the
+`packages/terminal/fonts/SymbolsNerdFontMono-Regular.woff2` is Symbols Nerd Font Mono from the
 [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) v3.5.1 release (`NerdFontsSymbolsOnly.zip`),
 converted from TrueType to WOFF2 and otherwise unchanged. Nerd Fonts is under the MIT license
 below. The icon sets it gathers keep their own licenses, as Nerd Fonts lists them in
@@ -2041,7 +2041,7 @@ selection, from `SelectionService` and `Buffer`) to read libghostty's rows.
 `packages/terminal/terminalSelection/` adapts xterm.js 6.0.0's `SelectionService`, `SelectionModel`,
 mouse coordinates, `Linkifier` and `LinkProviderService` for Ovis under the same MIT license.
 `packages/terminal/terminalSelection/webLinks.ts` adapts the Web Links addon 0.12.0.
-`src/components/PaneTerminal.css` adapts the input helper, composition and cursor styles from xterm.js.
+`packages/terminal/terminal.css` adapts the input helper, composition and cursor styles from xterm.js.
 
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
