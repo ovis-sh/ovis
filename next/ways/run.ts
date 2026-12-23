@@ -42,6 +42,7 @@ async function walk(browser: Browser, way: (typeof WAYS)[string]): Promise<void>
   }
 }
 
+if (!["chromium", "webkit", undefined].includes(process.env["OVIS_WAYS_BROWSER"])) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
 let failed = 0;
 const began = performance.now();
 await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] ?? name) === name).map(async ([engine, type]) => {

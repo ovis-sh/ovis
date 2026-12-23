@@ -7,6 +7,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "the list: what waits first, then every PC's workspaces": { async walk({ page, open }) {
     await open("/next/");
     await see(page.getByRole("link", { name: /첫 화면 문구/ }));
+    await see(page.getByRole("link", { name: /--retry 옵션/ }));
     deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기", "내보내기 버튼"]);
     deepEqual(await page.locator(".workspace h3 span").allTextContents(), ["checkout-api", "cli-tools", "landing"]);
     await page.getByRole("searchbox").fill("landing");

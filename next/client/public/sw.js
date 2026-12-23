@@ -6,7 +6,7 @@ const cache = caches.open("ovis-next");
 
 self.addEventListener("install", () => { self.skipWaiting(); });
 // the page that installed this one came past it, so it is read once more
-self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim().then(() => fetch(PAGE)).then(keepPage).catch(() => {})); });
+self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim().then(() => fetch(PAGE)).then(keep).catch(() => {})); });
 
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);
@@ -18,7 +18,7 @@ self.addEventListener("fetch", (event) => {
 async function page(event) {
   const kept = await (await cache).match(PAGE);
   const fresh = fetch(event.request);
-  event.waitUntil(fresh.then((answer) => keepPage(answer.clone())).catch(() => {}));
+  event.waitUntil(fresh.then((answer) => keep(answer.clone())).catch(() => {}));
   if (!kept) return fresh;
   return Promise.race([
     // what stands between here and the PC says 502 and the like when the PC is off
@@ -32,14 +32,19 @@ async function file(request) {
   const all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
-  if (answer.ok) await all.put(request, answer.clone());
+  // a full disk takes nothing, and the page needs its file all the same
+  if (answer.ok) await all.put(request, answer.clone()).catch(() => {});
   return answer;
 }
+
+/** One page after the other: each lets go of the files that are not its own. */
+let keeping = Promise.resolve();
+const keep = (answer) => keeping = keeping.then(() => keepPage(answer)).catch(() => {});
 
 /** Keeps a page once its files are here too, and lets go of those of the page before it. */
 async function keepPage(answer) {
   if (!answer.ok || answer.redirected || !answer.headers.get("content-type")?.includes("text/html")) return;
-  const all = await cache, before = await (await all.match(PAGE))?.text(), html = await answer.text();
+  const all = await cache, before = await (await all.match(PAGE))?.text(), html = await answer.clone().text();
   const files = [...html.matchAll(/"(\/next\/assets\/[^"]+)"/g)].map(([, path]) => path);
   // another page than ours, as one to sign in, or the one that is kept
   if (files.length === 0 || html === before) return;
@@ -48,6 +53,6 @@ async function keepPage(answer) {
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
   const pictures = [...new Set(code.join().match(/\/next\/assets\/[\w.-]+\.png/g))];
   await all.addAll(pictures);
-  await all.put(PAGE, new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }));
+  await all.put(PAGE, answer);
   for (const { url } of await all.keys()) if (![PAGE, ...files, ...pictures].includes(new URL(url).pathname)) await all.delete(url);
 }
