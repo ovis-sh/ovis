@@ -23,7 +23,8 @@ const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, wri
 export class Questions {
   /** How often an answer was handed in to a dialog that looks like this one and has this mark: what stands there then is another question. */
   #answered = new Map<string, number>();
-  #asked = new Map<string, number>();
+  /** When each was seen here first. */
+  #seen = new Map<string, number>();
 
   constructor(private readonly runtime: Runtime) {}
 
@@ -54,6 +55,11 @@ export class Questions {
     }
   }
 
+  /** For how long it has been on the screen, as far as anybody looked. */
+  shownFor(id: string): number {
+    return Date.now() - (this.#seen.get(id) ?? Infinity);
+  }
+
   /** An answer to `id` was handed in: from now on what stands there is another question, whose id this answers. */
   hand(id: string): string {
     const [like] = id.split("~") as [string];
@@ -66,7 +72,7 @@ export class Questions {
     const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
-    if (since === null && !this.#asked.has(id)) this.#asked.set(id, Date.now());
-    return { kind: "question", id, pane, asked: since ?? this.#asked.get(id)!, ...asked };
+    if (!this.#seen.has(id)) this.#seen.set(id, Date.now());
+    return { kind: "question", id, pane, asked: since ?? this.#seen.get(id)!, ...asked };
   }
 }

@@ -6,6 +6,8 @@ import type { Runtime } from "./runtime.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
+/** For so long after a dialog has come up nothing is handed in: Claude passes over Enter for its first 150 ms or so, lest somebody answers by accident. */
+const FRESH_MS = 400;
 /** On a PC so busy that a look takes seconds, time alone says nothing: so many looks it gets in any case. */
 const LOOKS = 12;
 
@@ -44,6 +46,7 @@ export class Talk {
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
+        if ("last" in press && this.questions.shownFor(id) < FRESH_MS) continue;
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });

@@ -34,7 +34,7 @@ export const scripted = (socket: string) => async (orders: Orders = {}): Promise
 if (import.meta.main) {
   const told: Told = { typed: "", messages: [], answers: [] };
   const said: string[] = [];
-  let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, cursor = 0;
+  let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, openedAt = 0, cursor = 0;
 
   const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
   let reported: Promise<unknown> = Promise.resolve();
@@ -56,8 +56,11 @@ if (import.meta.main) {
     cursor = 0;
     if (open) report();
     draw();
+    openedAt = Date.now();
   };
   const press = (key: string): void => {
+    // as Claude does, lest somebody answers by accident what has just come up
+    if (open && Date.now() - openedAt < 150) return;
     if (key === "\r" && deaf === "enter") { deaf = undefined; return; }
     if (!open) {
       if (key === "\r" && draft) { told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
