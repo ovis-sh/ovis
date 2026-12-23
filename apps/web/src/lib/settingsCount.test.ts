@@ -283,6 +283,17 @@ describe("when a page tells its server which settings are changed", () => {
     expect(page.sent.slice(1)).toEqual([expect.objectContaining({ generation: 5, opened: true, changed: { wrapCode: null } })]);
   });
 
+  test("an opening answered only after an off and on is not kept as one of the new count", async () => {
+    let arrives = (): void => {};
+    const page = tab({ answer: () => new Promise((resolve) => { arrives = resolve; }) });
+    page.advance(OPENED_MS);
+    page.count.heard({ ...allowed, enabled: false, counts_generation: 4 });
+    page.count.heard({ ...allowed, counts_generation: 5 });
+    arrives();
+    await Promise.allSettled(page.answers());
+    expect(page.openedDay()).toBeNull();
+  });
+
   test("a lost reading is not repeated: the next one holds the values as they are by then", async () => {
     let offline = true;
     const page = tab({ fail: () => offline ? new Error("offline") : undefined });

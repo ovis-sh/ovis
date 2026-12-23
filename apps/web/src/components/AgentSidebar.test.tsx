@@ -19,6 +19,7 @@ import { currentPaneMutes, setPaneMutes } from "../lib/paneMutes.ts";
 import { otherPcId } from "../lib/relay/otherPcs.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
 import { getTransport, setTransport } from "../lib/transport.ts";
+import { usageCounters } from "../lib/usageCounters.ts";
 import { clearAgentStep, drawnAgentList, stepAgent, syncAgentStep } from "../lib/adjacentTarget.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 
@@ -470,6 +471,20 @@ describe("AgentSidebar fold memory", () => {
     await act(async () => { line("w1C:p1").click(); });
     expect(JSON.parse(stored.get("ovis:agents-helpers-open")!)).toEqual(["pc2:w1:p1", "local:w1D:p1", "local:w1C:p1"]);
     expect(expanded(line("w1C:p1"))).toBe(true);
+  });
+
+  it("counts a fold of helpers on this PC's agents, and none on another PC's", async () => {
+    stored.set("ovis:fold-helpers", "true");
+    const local = roster().find((machine) => machine.id === "local")!;
+    const family = { ...local, snapshot: { ...local.snapshot!, panes: local.snapshot!.panes.map((pane) => pane.pane_id === "w1E:p1" ? { ...pane, parent_pane_id: "w1C:p1" } : pane) } };
+    await renderRoster([family, { ...family, id: "pc2", name: "laptop", kind: "address" } as Machine]);
+    const told: string[] = [];
+    using _counting = spyOn(usageCounters, "count").mockImplementation((name) => { told.push(name); });
+    const fold = async (pc: string) => { await act(async () => { one(`li[data-helpers-of="${pc}:w1C:p1"] button`).click(); }); };
+    await fold("pc2");
+    expect(told).toEqual([]);
+    await fold("local");
+    expect(told).toEqual(["agent_helpers_fold"]);
   });
 
   it("never writes the filter's temporary fold", async () => {
