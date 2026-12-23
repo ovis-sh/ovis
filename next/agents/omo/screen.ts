@@ -61,7 +61,7 @@ export function press(screen: Screen, answer: Choice): Press | null {
   if (!form) return pi.press(screen, answer);
   const { asked, ticks, cursor, own, page, columns } = form, { options } = answer, text = answer.text?.replace(/\s+/g, " ").trim();
   const at = JSON.stringify([page, ticks, cursor, own]), chosen = options.map((id) => asked.options.findIndex((option) => option.id === id));
-  if (chosen.includes(-1) || chosen.some((row) => row > 8) || (text && !asked.write) || (asked.many ? chosen.length === 0 : (chosen.length === 1) === Boolean(text))) return null;
+  if (chosen.includes(-1) || chosen.some((row) => row > 8) || (text && !asked.write) || (asked.many ? chosen.length === 0 : chosen.length !== (text ? 0 : 1))) return null;
   if (page.endsWith("→ Submit")) return { at, key: "enter", last: true };
   if (text) {
     if (own === null) return { at, key: cursor < asked.options.length ? "down" : "enter" };

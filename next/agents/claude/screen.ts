@@ -151,7 +151,7 @@ export function press(screen: Screen, { options, text }: Choice): Press | null {
   const at = JSON.stringify([cursor, rows.map(({ label, ticked }) => ticked ?? label)]);
   const on = (row: number, then: { key: string; last?: true } | { text: string }): Press => ({ at, ...row === cursor ? then : { key: row > cursor ? "down" : "up" } });
   const chosen = options.map((id) => offered.findIndex((option) => option.id === id));
-  if (chosen.includes(-1) || (many ? chosen.length === 0 && !text : (chosen.length === 1) === Boolean(text))) return null;
+  if (chosen.includes(-1) || (many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
 
   // the row for own words comes first: what somebody typed there in the terminal stays, and so does all else then
   let typed = false;
