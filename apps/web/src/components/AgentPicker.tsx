@@ -146,6 +146,7 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
   }, [open, active, listId]);
 
   const show = (): void => {
+    typed.current = { word: "", at: 0 };
     const rect = rootRef.current!.getBoundingClientRect();
     placedAt.current = { top: rect.top, left: rect.left };
     const below = window.innerHeight - rect.bottom - 16;
@@ -170,14 +171,15 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     const last = addIndex ?? options.length - 1;
-    const word = event.timeStamp - typed.current.at < TYPED_PAUSE_MS ? typed.current.word : "";
+    // a word ends with the list it was typed in
+    const word = open && event.timeStamp - typed.current.at < TYPED_PAUSE_MS ? typed.current.word : "";
     const letter = typedLetter(event);
     const row = letter === null ? -1 : typedRow(options.map((option) => option.label), word + letter, open ? active : selectedIndex);
     // a space takes the row, unless a name goes on with it after the letters typed
-    if (letter !== null && (letter !== " " || (open && word !== "" && row !== -1))) {
+    if (letter !== null && (letter !== " " || (word !== "" && row !== -1))) {
       event.preventDefault();
-      typed.current = { word: word + letter, at: event.timeStamp };
       if (!open) show();
+      typed.current = { word: word + letter, at: event.timeStamp };
       if (row !== -1) setActive(row);
       return;
     }

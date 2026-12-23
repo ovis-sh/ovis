@@ -162,6 +162,20 @@ describe("AgentPicker's list and the letters typed", () => {
     expect(chosen).toEqual(["", "pi"]);
   });
 
+  it("starts another word once a row was taken or the list closed, however soon", async () => {
+    const { trigger, chosen, key, type, at } = await opened();
+    await type("cla");
+    await act(async () => { [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes("Claude Code"))!.click(); });
+    expect(chosen).toEqual(["claude"]);
+    await key("p");
+    expect(at()).toBe("Pi");
+    // closed and opened again with the pointer
+    await act(async () => { trigger.click(); });
+    await act(async () => { trigger.click(); });
+    await key("c");
+    expect(at()).toBe("Codex");
+  });
+
   it("starts another word after a pause, and stays where it is on a word no agent has", async () => {
     const { key, type, at } = await opened();
     await type("cl");
