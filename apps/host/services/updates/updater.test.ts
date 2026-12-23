@@ -668,6 +668,29 @@ describe("managed source updates with real Git repositories and builds", () => {
     expect(updater.status.blocked_reason).toContain("release history");
   });
 
+  it("goes on from a release made beside main to the next one of main, and from no other commit beside it", async () => {
+    await release("main's", "v0.1.0");
+    await git(upstream, "checkout", "-q", "-b", "small");
+    const beside = await release("beside main", "v0.1.1");
+    await updater.request("install");
+    expect(updater.status).toMatchObject({ error: null, current_revision: beside });
+    await git(upstream, "checkout", "-q", "main");
+    const next = await release("main goes on", "v0.2.0");
+    await updater.request("install");
+    expect(updater.status).toMatchObject({ error: null, blocked_reason: null, current_revision: next, latest_version: "0.2.0" });
+    await git(upstream, "checkout", "-q", "small");
+    await commit("not released");
+    const stray = join(directory, "stray");
+    await git(directory, "clone", "-q", "-b", "small", upstream, stray);
+    await git(stray, "branch", "-q", "-M", "main");
+    const other = new Updater({ root: stray, stateDir: join(directory, "stray-state"), autoUpdate: false, publish() {}, activate: async (_next, persist) => persist() });
+    await other.initialize();
+    await other.request("check");
+    expect(other.status.available).toBe(false);
+    expect(other.status.blocked_reason).toContain("release history");
+    other.stop();
+  });
+
   it("says to restart from the source checkout when the launcher runs from an installed release (#1373)", async () => {
     const installed = join(updateStateDir(root, 7317, join(directory, "app-state")), "release-AbC123");
     mkdirSync(installed, { recursive: true });

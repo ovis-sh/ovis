@@ -393,7 +393,7 @@ export class Updater {
     let block: string | null = null;
     let available = false;
     if (target !== current) {
-      if (await this.ancestor(current, target, byUser)) available = true;
+      if (await this.ancestor(current, target, byUser) || await this.isRelease(current)) available = true;
       else if (!await this.ancestor(target, current, byUser)) {
         block = "The running version is not part of the release history; automatic downgrade is disabled.";
       }
@@ -434,6 +434,14 @@ export class Updater {
       const summaries = await this.git("show", `${revision}:${SUMMARIES_FILE}`).catch(() => "");
       return { revision, ...releaseNotes(changelog, packageVersion(this.release!.directory), version, undefined, releaseSummaries(summaries)) };
     } catch { return { ...noUpdateNotes(), revision }; }
+  }
+
+  /**
+   * A release made beside main, as 0.5.20 was, is in no later one's history: the newest tag then follows it by its
+   * version alone. Commits that are no release still need their history in the one they would be replaced by.
+   */
+  private async isRelease(revision: string): Promise<boolean> {
+    return await this.git("tag", "--points-at", revision, "--list", "v*") !== "";
   }
 
   /** herdr's plugin checkout is shallow: fetch the missing history once before calling two commits unrelated. */
