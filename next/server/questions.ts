@@ -45,18 +45,22 @@ export class Questions {
     for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
       if (!state) return null;
-      const screen = await this.runtime.screen(pane);
+      let screen = await this.runtime.screen(pane);
+      const agent = agentOf(state.agent), shown = agent?.question?.(screen);
+      let whole: string | null = null;
+      if (shown?.cut) {
+        whole = await this.chats.whole(pane, shown.about ?? "").catch(() => null);
+        // that takes long enough for another question to come up, or for somebody to move in this one
+        screen = await this.runtime.screen(pane);
+        if (JSON.stringify(agent?.question?.(screen)) !== JSON.stringify(shown)) continue;
+      }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const agent = agentOf(state.agent);
-      const read = agent?.question?.(screen) ?? (state.status === "blocked" ? UNREADABLE : null);
+      const read = shown ?? (state.status === "blocked" ? UNREADABLE : null);
       if (!read) return { state, agent, screen, question: null };
       const { cut, ...asked } = read, question = this.#question(pane, state, asked);
-      if (cut) {
-        // nobody may answer the whole who saw only a part of it
-        const about = await this.chats.whole(pane, asked.about ?? "").catch(() => null);
-        Object.assign(question, about === null ? UNREADABLE : { about });
-      }
+      // nobody may answer the whole who saw only a part of it
+      if (cut) Object.assign(question, whole === null ? UNREADABLE : { about: whole });
       return { state, agent, screen, question };
     }
     throw new Error(`The status of ${pane} does not rest`);

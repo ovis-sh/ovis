@@ -6,17 +6,19 @@ import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import type { Runtime } from "./runtime.ts";
 
-it("shows the whole command of a dialog higher than its pane from the record, and offers no answer without it", async () => {
+it("shows the whole command of a dialog higher than its pane from the record, offers no answer without it, and sees another that comes up meanwhile", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
   try {
-    const dialog = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.356-approve-huge.txt"), "utf8");
+    const recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.356-approve-${name}.txt`), "utf8");
+    const dialog = recorded("huge");
+    let screen = dialog, meanwhile = (): void => {};
     const asked = "Create seventy parts", said = "I create the seventy parts now.", command = Array.from({ length: 70 }, (_, at) => `touch part-${at}`).join(" && \\\n");
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, watched: none,
       state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 1 }),
-      screen: async () => dialog,
-      history: async () => `❯ ${asked}\n● ${said}\n${dialog}`,
+      screen: async () => screen,
+      history: async () => { meanwhile(); return `❯ ${asked}\n● ${said}\n${dialog}`; },
       running: async () => ({ folder: "/shop", processes: [], session: null }),
     };
     const question = async () => (await new Questions(runtime, new Chats(runtime)).look("a"))!.question!;
@@ -29,5 +31,8 @@ it("shows the whole command of a dialog higher than its pane from the record, an
     const read = await question();
     expect(read).toMatchObject({ text: "Do you want to proceed?", about: `command:\n${command}`, options: [{ id: "1", label: "Yes" }, {}, {}, {}] });
     expect(read.id).toBe(unread.id);
+
+    meanwhile = () => { screen = recorded("fetch"); };
+    expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
