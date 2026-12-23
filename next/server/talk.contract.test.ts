@@ -53,7 +53,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await ovis.agent()).toMatchObject({ typed: DOWN + DOWN + ENTER, answers: ["npm test: No"] });
   }, 60_000);
 
-  it("sends a message once, also twice at the same moment, after a restart, and to an agent at work", async () => {
+  it("sends a message once, also twice at the same moment, after a restart, and to an agent at work, which it stops", async () => {
     await using ovis = await open();
     const request = crypto.randomUUID(), delivered = { request, result: "delivered" } as const;
     expect(await Promise.all([ovis.message("Fix it", { request }), ovis.message("Fix it", { request })])).toEqual([delivered, delivered]);
@@ -62,6 +62,10 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     // another tap with the same words is another message, and two devices do not mix theirs
     expect((await Promise.all([ovis.message("Fix it"), ovis.message("and\nthis")])).map(({ result }) => result)).toEqual(["delivered", "delivered"]);
     expect((await ovis.agent()).messages).toEqual(["Fix it", "Fix it", "and\nthis"]);
+    // and it stops when it is told to, once
+    expect(await ovis.post("stop", {})).toMatchObject({ result: "delivered" });
+    expect(await ovis.post("stop", {})).toMatchObject({ result: "delivered" });
+    expect((await ovis.agent()).typed).toEndWith(`${ENTER}\x1b`);
   }, 60_000);
 
   it("types over nobody's words, and no message into a question", async () => {
