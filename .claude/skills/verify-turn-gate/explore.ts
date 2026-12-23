@@ -39,6 +39,7 @@ interface Inst {
   turnOver(paneId: string, wait: object, told: boolean): void;
   resend(paneId: string, id: string, fingerprint: string, task: () => Promise<Reply>, generation?: number): Promise<Reply>;
   waiting(paneId: string, queue?: "next-turn" | "native"): boolean;
+  queued(paneId: string): boolean;
   forget(paneId: string): void;
   replaced(revoke: (paneId: string, fault: Fault) => void): void;
   hold(owner: string, paneId?: string, fault?: Fault): void;
@@ -79,6 +80,11 @@ export interface Config {
   atOnce: boolean;
   /** the agent or herdr may change between an Enter's `committing` and the Enter reaching the agent */
   slowEnter: boolean;
+  /**
+   * the queue's wait for a program the agent opened in its terminal may end before herdr has read the agent again, which
+   * under that program it went on calling at rest
+   */
+  unreadProgram: boolean;
   /**
    * Codex is on the server Ovis started for it (apps/host/approvals/codex.ts), which a send asks before it types: at rest it
    * takes a message as a turn and tells that turn's end, on a turn it takes nothing and tells that turn's end, and it can
@@ -237,10 +243,11 @@ interface World {
    */
   told: null | { by: string | null; over: boolean };
   /**
-   * A queued send refused for a dialog Claude's PID record names (pending.ts waitForClaudeDialog): the pane's id, the
-   * mark the refusal read, and the status the queue had before it read the pane blocked. Its record is read again later
+   * A queued send refused for a dialog Claude's PID record names, or for a program the agent opened in its terminal
+   * (pending.ts waitForScreen, screen-waits.ts): the pane's id, the mark the refusal read, and the status the queue had
+   * before it read the pane blocked. Both are looked at again later, for whatever message of the pane is queued by then
    */
-  dialog: null | { id: string; lane: string; mark: number; before: St };
+  screen: null | { lane: string; mark: number; before: St; program: boolean };
 }
 const NAMES = ["X", "Y", "Z", "W"];
 const IDENTITY = { agent: "agent", terminalId: "t", session: null };
@@ -324,9 +331,9 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       task.mark = task.mark !== count ? -1 : count === 0 ? 0 : 1;
       task.enterMark = task.enterMark !== count ? -1 : count === 0 ? 0 : 1;
     }
-    if (w.dialog) {
-      const count = inst.events.get(w.dialog.lane) ?? 0;
-      w.dialog.mark = w.dialog.mark !== count ? -1 : count === 0 ? 0 : 1;
+    if (w.screen) {
+      const count = inst.events.get(w.screen.lane) ?? 0;
+      w.screen.mark = w.screen.mark !== count ? -1 : count === 0 ? 0 : 1;
     }
     for (const pane of [...inst.events.keys()].sort()) if ((inst.events.get(pane) ?? 0) > 0) events.push([pane, 1]);
     // readings and commits keep their order, not their numbers
@@ -515,13 +522,20 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       }]);
     }
 
-    // ---- pending.ts waitForClaudeDialog: the dialog has closed. Unless the queue was told a status since the refusal, or its
-    // message is no longer queued, the pane is read as it was before the refusal, then drainPending ----
-    if (w0.dialog !== null) out.push(["the dialog has closed: read as before the refusal (observe at its mark)", (w, inst) => {
-      const { id, lane, mark, before } = w.dialog!;
-      w.dialog = null;
-      if (inst.records.get(id)?.message.state === "queued" && inst.mark(lane) === mark && inst.current(lane) === "blocked") inst.observe(lane, before, mark, "dialog");
-    }]);
+    // ---- pending.ts screenWaits: the dialog has closed, or the agent has the terminal back. Unless the queue was told a status
+    // since the refusal, or no message of the pane is queued any more, the pane is read as it was before the refusal, then
+    // drainPending. terminal-holder.ts terminalReturned says so of a program only at a second look, by when herdr has read the
+    // agent again and its events are applied. A program's wait goes on over a status that says at rest, and the queue
+    // claims nothing meanwhile (drainPending); any other status since ends a wait at its next step ----
+    if (w0.screen !== null) {
+      const { lane, mark, before, program } = w0.screen;
+      const asRefused = inst0.queued(lane) && inst0.mark(lane) === mark && inst0.current(lane) === "blocked";
+      if (!program || config.free || config.unreadProgram || (told && !starting && w0.h === statusOf(w0))) out.push([`the ${program ? "program" : "dialog"} is gone: read as before the refusal (observe at its mark)`, (w, inst) => {
+        w.screen = null;
+        if (asRefused) inst.observe(lane, before, mark, "dialog");
+      }]);
+      if (program && !asRefused && !(inst0.queued(lane) && resting(inst0.current(lane) ?? null))) out.push(["the wait for the program ends: a status since, or nothing queued", (w) => { w.screen = null; }]);
+    }
 
     // ---- Codex's own server tells the awaited turn's end, or can no longer: pending.ts behindCodexTurn, then drainPending ----
     if (w0.told !== null && live) {
@@ -664,6 +678,16 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
             enterLands(w, null, false);
             end(w, task);
           });
+          // pending-frames.ts: its send is refused for a program the agent opened (terminal-holder.ts), nothing is typed, and it
+          // is queued. Whatever says at rest then, it waits for that program's end from there on (waitForScreen)
+          add(`a program the agent opened has the terminal: queued (observe ${t0.ctx}, enqueue, observe blocked), looked at again later`, (w, inst, task) => {
+            const accepted = inst.records.size;
+            accept(w, inst, task);
+            const before = inst.current(task.lane), mark = inst.mark(task.lane);
+            if (inst.records.size === accepted || !resting(before!)) return;
+            inst.observe(task.lane, "blocked", mark);
+            w.screen = { lane: task.lane, mark, before: before!, program: true };
+          });
           // pending.ts: a drawn waiting card or active card wait at rest holds back typing at once and accepts the row held (never auto-drained into a post-card turn)
           add("waiting card holds back typing at once: accepted held (observe, enqueue held)", (w, inst, task) => {
             observe(w, inst, task, task.ctx!);
@@ -709,6 +733,8 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         return;
       }
       if (t0.kind === "auto" && t0.pc === "picked") {
+        // drainPending: the wait for a program's end still runs, and drains the queue at its end
+        if (w0.screen?.program && w0.screen.lane === t0.lane) { add("the queue still waits for the program's end: not claimed", (w, _inst, task) => end(w, task)); return; }
         add("claimed by the queue", (w, inst, task) => {
           if (!inst.claim(item(inst, task.id), true)) { end(w, task); return; }
           if (checks("QueueWaitsForTurnEvidence") && w.waits.length > 0) throw new Violation("QueueWaitsForTurnEvidence", `the queue claimed ${task.id} while ${w.waits[0]!.by}'s turn has not been seen to ${w.waits[0]!.need.includes("W") ? "start" : "finish"}`);
@@ -729,6 +755,15 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
           inst.settle(item(inst, task.id), F(left ? "pending_lease_lost" : code), false, !left);
           end(w, task);
         };
+        // pendingContext asks for the terminal (terminal-holder.ts requireTerminal) before it looks at the pane's status, for any
+        // agent. claude-live-box.ts refuseClaudeDialog: Claude's record names a dialog. Both are looked at again later
+        const lookedAtAgain = (program: boolean) => (w: World, inst: Inst, task: Task): void => {
+          const before = inst.current(task.lane);
+          putOff("agent_blocked", "blocked")(w, inst, task);
+          // a refusal while the wait runs is the one it answers from then on
+          if (before !== undefined && inst.current(task.lane) === "blocked") w.screen = { lane: task.lane, mark: task.mark, before, program };
+        };
+        if (!t0.lost) add("a program the agent opened has the terminal: put off (observe blocked), looked at again later", lookedAtAgain(true));
         if (t0.lost) add("refused, nothing typed: held", (w, inst, task) => { inst.settle(item(inst, task.id), F("pending_lease_lost"), false, false); end(w, task); });
         else if (t0.ctx === "working") add("the agent works again: put off (observe working)", putOff("pending_wait", "working"));
         else if (t0.ctx === "blocked") add("the agent waits for an answer: put off (observe blocked)", putOff("agent_blocked", "blocked"));
@@ -737,13 +772,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
           // Includes sendCodexTextAsData losing the target before turn/start.
           add("refused before the paste: held", (w, inst, task) => { inst.settle(item(inst, task.id), F("pending_target_changed"), false, false); end(w, task); });
           add("a prompt is on the screen: put off (observe blocked)", putOff("agent_blocked", "blocked"));
-          // claude-live-box.ts refuseClaudeDialog: Claude's record names a dialog (ClaudeDialogRefusal), and its record is read again later
-          if (config.agent === "claude") add("Claude's record names a dialog: put off (observe blocked), its record read again later", (w, inst, task) => {
-            const before = inst.current(task.lane);
-            putOff("agent_blocked", "blocked")(w, inst, task);
-            // a refusal while the wait runs is the one it answers from then on
-            if (before !== undefined && inst.current(task.lane) === "blocked") w.dialog = { id: task.id, lane: task.lane, mark: task.mark, before };
-          });
+          if (config.agent === "claude") add("Claude's record names a dialog: put off (observe blocked), its record read again later", lookedAtAgain(false));
           // dispatchPendingText: Codex's own server is asked before anything is typed (sendCodexTextAsData)
           if (config.served) {
             if (told && serverAtRest(w0)) add(SENT_AS_TURN, sendAsTurn);
@@ -938,7 +967,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
   };
 
   // ---- search -----------------------------------------------------------------------------------------------
-  const init: World = { c: { records: [], statuses: [], events: [], gates: [], turns: [] }, told: null, via: 0, turn: "base", aq: [], blocked: false, h: config.rest, q: [], base: null, baselines: 0, seq: 0, pane: "p", gone: false, moved: false, tasks: [], used: 0, others: 0, blocks: 0, waits: [], expiredGate: false, dialog: null };
+  const init: World = { c: { records: [], statuses: [], events: [], gates: [], turns: [] }, told: null, via: 0, turn: "base", aq: [], blocked: false, h: config.rest, q: [], base: null, baselines: 0, seq: 0, pane: "p", gone: false, moved: false, tasks: [], used: 0, others: 0, blocks: 0, waits: [], expiredGate: false, screen: null };
   const take = async (from: string, step: Step): Promise<World> => {
     const next = JSON.parse(from) as World;
     next.via = taken(next.via, step[0]);

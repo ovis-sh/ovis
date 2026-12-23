@@ -397,6 +397,52 @@ it.skipIf(!linux)("does not queue a message whose text went in right before Clau
   expect(delivery.pending.queued("w:p1")).toBe(false);
 });
 
+it.skipIf(!linux).each([["rests", false], ["works", false], ["works", true]] as const)("types a message that came at rest under a program only once herdr has read Claude again, which %s (a status told meanwhile: %p)", async (then, meanwhile) => {
+  const open = { pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true };
+  // gone by the time the message is in the queue, while herdr still says what it read before the program came
+  let told = () => {};
+  using _open = spyOn(jobs, "linuxTerminalChild").mockImplementationOnce(() => { told(); return open; }).mockReturnValue(null);
+  const pauses: (() => void)[] = [];
+  using _pause = spyOn(Bun, "sleep").mockImplementation((ms) => ms === 77 ? new Promise((resolve) => { pauses.push(resolve); }) : Promise.resolve());
+  screen = ["● Done", "", RULE, "❯ ", RULE, "  ? for shortcuts"].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  const pane = { pane_id: "w:p1", terminal_id: "w:p1", agent: "claude", agent_status: "idle" } as HerdrPane;
+  const { owner, delivery, settled } = attachedQueue(() => pane, () => {}, {
+    paneId: "w:p1", options: { submitDelayMs: 0, claudeDialogPollMs: 77 }, submitText: submit(), deadline: 20_000,
+  });
+  const says = async (word: "working" | "idle") => {
+    status = pane.agent_status = word;
+    delivery.pending.status("w:p1", word);
+    delivery.drainPending("w:p1");
+    await settled();
+  };
+  const paused = async (times: number) => { for (let look = 0; pauses.length < times && look < 200; look++) await client.paneProcessInfo("w:p1"); };
+  // as a reconcile that read the pane before says it again
+  if (meanwhile) told = () => { delivery.pending.status("w:p1", "idle"); };
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "w:p1", text: "hello", payload: "hello", delivery: "queue" });
+  delivery.drainPending("w:p1");
+  await settled();
+  await paused(1);
+  expect([typed(), pauses.length]).toEqual([[], 1]);
+  pauses[0]!();
+  await paused(2);
+  // herdr repeats what it read before, as when the pane is focused
+  await says("idle");
+  expect([typed(), pauses.length]).toEqual([[], 2]);
+  if (then === "works") await says("working");
+  pauses[1]!();
+  await client.paneProcessInfo("w:p1");
+  await settled();
+  if (then === "works") {
+    expect(typed()).toEqual([]);
+    await says("idle");
+  }
+  for (let look = 0; typed().length === 0 && look < 200; look++) await client.paneProcessInfo("w:p1");
+  expect(typed().map((call) => call.params["text"] ?? "Enter")[0]).toContain("hello");
+  await settled();
+});
+
 it.skipIf(!linux)("looks no more at a program Claude opened once the server stops", async () => {
   using _open = spyOn(jobs, "linuxTerminalChild").mockReturnValue({ pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true });
   const pauses: (() => void)[] = [];

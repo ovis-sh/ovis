@@ -9,6 +9,8 @@ export interface ScreenWait {
   readonly over: () => Promise<boolean>;
   /** how long it is looked for */
   readonly forMs: number;
+  /** a program has the agent's terminal: only this wait lets the queue go, whatever says the agent is at rest meanwhile */
+  readonly terminal?: true;
 }
 
 /**
@@ -28,6 +30,9 @@ export class ScreenWaits {
     private readonly pause: (ms: number) => Promise<void> = Bun.sleep,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** The queue still waits for the agent's terminal. */
+  forTerminal(paneId: string): boolean { return this.waits.get(paneId)?.terminal === true; }
 
   begin(paneId: string, wait: ScreenWait): void {
     const running = this.waits.get(paneId);

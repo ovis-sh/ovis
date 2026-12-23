@@ -24,6 +24,12 @@
       "before": "      this.waits.delete(paneId);\n      this.letGo(paneId, wait);",
       "after": "      this.letGo(paneId, wait);",
       "breaks": "noQueuedMessageIsForgotten"
+    },
+    {
+      "name": "at-rest-lets-go-under-an-editor",
+      "before": "return this.waits.get(paneId)?.terminal === true;",
+      "after": "return false;",
+      "breaks": "afterAnEditorOnlyALookLetsGo"
     }
   ]
 }

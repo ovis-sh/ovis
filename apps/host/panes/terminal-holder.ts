@@ -72,14 +72,16 @@ export async function requireTerminal(paneId: string, agent: string | null | und
 }
 
 /**
- * Whether what TerminalHeldRefusal refused has ended, asked again and again: the agent has the terminal and draws its box
- * again. One whose box is not made out has it by the second look. A look the runtime does not answer throws, and counts for none.
+ * Whether what TerminalHeldRefusal refused has ended, asked again and again: the agent has the terminal at two looks in a
+ * row. The first is too early to go by what herdr says of the agent: under a program that opened right after a message's
+ * Enter it keeps the "idle" from before, and reads the agent at work only once its screen is back (0.14 s later, Codex
+ * without its hooks on Herdr 0.9.5). A look the runtime does not answer throws, and counts for none.
  */
 export function terminalReturned(paneId: string, agent: string | null): () => Promise<boolean> {
   let free = false;
   return async () => {
     if (await terminalHolder(paneId, agent) !== null) return free = false;
-    if (free || agent === null || await boxDrawn(paneId, agent) === true) return true;
+    if (free) return true;
     free = true;
     return false;
   };

@@ -113,16 +113,17 @@ describe.skipIf(process.platform !== "linux")("terminalHolder", () => {
     expect(await terminalHolder("p", null)).toBeNull();
   });
 
-  it("says the terminal is back once the box is drawn again, or at the second look without the program", async () => {
-    for (const [shows, looks] of [[CODEX_BOX, [false, true]], [VIM, [false, false, true]]] as const) {
-      below();
-      const back = terminalReturned("p", "codex");
-      const seen = [await back()];
-      child.mockReturnValue(null);
-      screen.mockResolvedValue({ text: shows } as never);
-      for (let look = 1; look < looks.length; look++) seen.push(await back());
-      expect(seen).toEqual([...looks]);
+  it("says the terminal is back at the second look in a row without the program, by when herdr has read the agent again", async () => {
+    below();
+    const back = terminalReturned("p", "codex"), program = { pid: 44, birth: 9, after: 600_000, tty: "/dev/pts/3", ownJob: true };
+    // the box is on the screen from the first look on, but herdr can still say what it read before the program came
+    screen.mockResolvedValue({ text: CODEX_BOX } as never);
+    const seen: boolean[] = [];
+    for (const open of [true, false, true, false, false]) {
+      child.mockReturnValue(open ? program : null);
+      seen.push(await back());
     }
+    expect(seen).toEqual([false, false, false, false, true]);
   });
 });
 

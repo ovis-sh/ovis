@@ -187,7 +187,7 @@ describe("verify-turn-gate enforcement", () => {
     sendNowDuringRestart: true,
     baseline: true,
     atOnce: true,
-    slowEnter: false,
+    slowEnter: false, unreadProgram: false,
     served: false,
     others: 0,
     blocks: 0,

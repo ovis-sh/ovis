@@ -1002,7 +1002,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (bound === null || bound === "wait") return;
       if (bound === "ended") { holdFor(item, LAUNCH_GONE); drainAgain.add(paneId); return; }
       if (await awaitsOmp(item)) return;
-      if (cardWaiting(paneId)) return;
+      // the wait for the agent's terminal drains the queue at its end
+      if (cardWaiting(paneId) || screenWaits.forTerminal(paneId)) return;
       if (!pending.claim(item, true)) return;
       dispatched = true;
       await dispatchPending(item, true, arrivedAt, false, by);
@@ -1015,7 +1016,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   }
   const drainAgain = new Set<string>();
   const screenWaits = new ScreenWaits(
-    (paneId, { mark }) => !stopped && pending.queued(paneId) && pending.mark(paneId) === mark && pending.current(paneId) === "blocked",
+    (paneId, { mark, terminal }) => !stopped && pending.queued(paneId)
+      && ((pending.mark(paneId) === mark && pending.current(paneId) === "blocked") || (terminal === true && isAgentAtRest(pending.current(paneId)))),
     (paneId, { before, mark }) => {
       pending.observe(paneId, before, mark, "dialog");
       if (pendingDrains.has(paneId)) drainAgain.add(paneId); else drainPending(paneId);
@@ -1025,11 +1027,12 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   /**
    * A dialog Claude's PID record names (ClaudeDialogRefusal) is over once the screen says so, and a program the agent
    * opened (TerminalHeldRefusal), an editor that may stay open all day, once its processes do. An event tells the end of
-   * whatever else a queued message is refused for.
+   * whatever else a queued message is refused for. Under a program herdr can repeat an "at rest" from before it, so that
+   * lets nothing go until the wait for it is over (drainPending).
    */
   function waitForScreen(refusal: unknown, { paneId, identity }: PendingItem, before: AgentStatus, mark: number): void {
     if (refusal instanceof ClaudeDialogRefusal) screenWaits.begin(paneId, { before, mark, over: () => claudeDialogClosed(paneId), forMs: CLAUDE_DIALOG_WAIT_MS });
-    else if (refusal instanceof TerminalHeldRefusal) screenWaits.begin(paneId, { before, mark, over: terminalReturned(paneId, identity.agent), forMs: Infinity });
+    else if (refusal instanceof TerminalHeldRefusal) screenWaits.begin(paneId, { before, mark, over: terminalReturned(paneId, identity.agent), forMs: Infinity, terminal: true });
   }
   /**
    * A first message whose pane ended while it was on its way (since `since`) goes with the pane after all, once its
@@ -1406,7 +1409,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   }
 
   const captureTarget = (paneId: string, typed: boolean, withPi = !typed) => captureSubmittedTarget(paneId, typed, (id) => omo.sessionOf(id), withPi);
-  const pendingFrames = createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant: id => grants.has(id), elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE });
+  const pendingFrames = createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant: id => grants.has(id), elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, waitForScreen, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE });
 
   return { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage, attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries, reconcileAgyDeliveries };
 }

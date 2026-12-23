@@ -13,7 +13,7 @@ import { cleanup, type Config, explore, type Result, type Rule, RULES, VARIANTS 
 // at once behind an open wait were such findings (#4118): the gate meets them now, and every run asks with them.
 // A Codex on the server Ovis started for it (`served`) is asked in runs of its own: with it, the Codex runs that ask with two
 // messages already ran close to their bounds.
-const described = { free: false, rest: "idle" as const, overtake: false, lateEvents: false, steerPastEnd: true, sendNowDuringRestart: true, baseline: true, atOnce: true, slowEnter: false, ownQueue: false, others: 0, served: false };
+const described = { free: false, rest: "idle" as const, overtake: false, lateEvents: false, steerPastEnd: true, sendNowDuringRestart: true, baseline: true, atOnce: true, slowEnter: false, unreadProgram: false, ownQueue: false, others: 0, served: false };
 const all: Rule[] = [...RULES];
 const gate: Rule[] = ["QueueWaitsForTurnEvidence"];
 const turn: Rule[] = ["NoAutomaticEnterIntoQueuedTurn"];
@@ -52,6 +52,7 @@ export const CONFIGS: Config[] = [
   { ...small, name: "finding-late-status-events", agent: "claude", overtake: true, lateEvents: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
   // what status evidence cannot tell: see README.md, "What the check assumes"
   { ...small, name: "limit-slow-enter", agent: "claude", slowEnter: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
+  { ...small, name: "limit-unread-program", agent: "codex", messages: 2, unreadProgram: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
   { ...small, name: "limit-own-queue", agent: "claude", ownQueue: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
   // a turn something else starts broke the rule only through a Send now whose steering wait that turn's end completed:
   // since #4118 such a ready waits for the Send now's own turn, and the run holds

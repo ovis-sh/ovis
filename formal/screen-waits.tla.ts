@@ -6,15 +6,18 @@
  * another, so that a screen opening or closing, a status event, a discarded message and a new one fall between. The
  * queue's side keeps the order of `apps/host/core/pending.ts` and `pending-dispatch.ts`: a dispatch under an open screen
  * is refused, reads the pane blocked where no event came since it began, and asks for a wait; any other ends with its
- * message sent. A new message has the pane's status read again, and the next one goes wherever that says at rest.
+ * message sent. A new message has the pane's status read again, and the next one goes wherever that says at rest, but
+ * while the wait for an editor runs: `drainPending` takes nothing up then.
  *
  * Verifies:
- * - `noQueuedMessageIsForgotten`: while a message waits in a pane read blocked and none is on its way, the wait goes on. A
- *   dialog's may have run out of its time, an editor's has no end.
+ * - `noQueuedMessageIsForgotten`: while a message waits and none is on its way, the wait goes on. A dialog's may have run
+ *   out of its time, an editor's has no end.
  * - `aPaneHasOneWait`: never two at once, however often its queue is refused.
  * - `aClosedScreenLetsTheQueueGo`: two whole looks that found the screen closed are never needed.
- * - `nothingWrongWasLetGo`: the queue is let go only while the pane is read blocked by the refusal waited on, by a look
- *   begun after that refusal, and a dialog is looked at past its time no more than the once that was due.
+ * - `nothingWrongWasLetGo`: the queue is let go only by a look begun after the refusal waited on, while the pane is read
+ *   blocked by it or, for an editor, at rest; and a dialog is looked at past its time no more than the once that was due.
+ * - `afterAnEditorOnlyALookLetsGo`: no message goes after an editor's refusal before a look has let the queue go, however
+ *   often herdr says at rest meanwhile: it can be the "at rest" from before the editor.
  *
  * Bounds: 1 pane, 2 messages, 2 screens, 2 status events, and the ten minutes of a dialog pass once. Left out: how a look tells that a screen is closed (it says what
  * is so as it ends; a dialog's reads the screen and an editor's its processes, in their own tests), a status event that
@@ -54,18 +57,23 @@ let refusedBy: "dialog" | "editor" = "dialog";
 let looksAtNothing = 0;
 let twoAtOnce = false;
 let violation: string | null = null;
+/** refused for an editor, and no look has let the queue go since */
+let behindEditor = false;
+let wentBehindEditor = false;
 
 const runs = (): boolean => pausing !== null || looking !== null;
 
 function dispatch(): void {
-  if (dispatching === null && !blocked && waiting > 0) dispatching = { mark };
+  if (dispatching === null && !blocked && waiting > 0 && !waits.forTerminal("p1")) dispatching = { mark };
 }
 
 const waits = new ScreenWaits(
-  (_pane, wait) => waiting > 0 && mark === wait.mark && blocked,
+  // a message on its way is not queued
+  (_pane, wait) => waiting > (dispatching === null ? 0 : 1) && ((mark === wait.mark && blocked) || (wait.terminal === true && !blocked)),
   (_pane, wait) => {
-    if (!blocked || wait.mark !== mark) violation ??= "let go of a queue that an event had moved on";
+    if (wait.terminal ? blocked && wait.mark !== mark : !blocked || wait.mark !== mark) violation ??= "let go of a queue that an event had moved on";
     if (endedLook !== refusals) violation ??= "let go by a look at an earlier screen";
+    behindEditor = false;
     blocked = false;
     dispatch();
   },
@@ -103,6 +111,7 @@ export const queueAnother = (): void => {
 export const discard = (): void => {
   if (waiting === 0 || (waiting === 1 && dispatching !== null)) return;
   waiting -= 1;
+  if (waiting === 0) behindEditor = false;
 };
 
 /** herdr says again that the agent is at rest, as when its pane is focused. */
@@ -118,16 +127,17 @@ export const dispatchEnds = (): void => {
   if (dispatching === null) return;
   const began = dispatching;
   dispatching = null;
-  if (screen === "none") waiting -= 1;
+  if (screen === "none") { waiting -= 1; wentBehindEditor ||= behindEditor; }
   else if (mark === began.mark) {
     // a dialog's ten minutes begin with its refusal, but for one that the wait under way already is for
     if (!runs() || refusedBy === "editor") { beganLate = late; looksPastTheTime = 0; }
     blocked = true;
     refusals += 1;
     refusedBy = screen;
+    behindEditor = screen === "editor";
     looksAtNothing = 0;
     const wait: ScreenWait = {
-      before: "idle", mark, forMs: screen === "editor" ? Infinity : 1,
+      before: "idle", mark, ...(screen === "editor" ? { forMs: Infinity, terminal: true } : { forMs: 1 }),
       over: () => new Promise<boolean>((settle) => {
         if (late && !beganLate && refusedBy === "dialog" && ++looksPastTheTime > 1) violation ??= "went on looking at a dialog past its time";
         looking = { settle, refusal: refusals, whole: true };
@@ -150,13 +160,14 @@ export const lookEnds = (): void => {
   const { settle, refusal, whole } = looking;
   looking = null;
   endedLook = refusal;
-  if (screen === "none" && whole && refusal === refusals && blocked) looksAtNothing += 1;
+  if (screen === "none" && whole && refusal === refusals && (blocked || refusedBy === "editor")) looksAtNothing += 1;
   settle(screen === "none");
 };
 
 export const tenMinutesPass = (): void => { late = true; };
 
-export const noQueuedMessageIsForgotten = (): boolean => waiting === 0 || !blocked || dispatching !== null || runs() || (late && !beganLate && refusedBy === "dialog");
+export const noQueuedMessageIsForgotten = (): boolean => waiting === 0 || dispatching !== null || runs() || (late && !beganLate && refusedBy === "dialog");
 export const aPaneHasOneWait = (): boolean => !twoAtOnce && !(pausing !== null && looking !== null);
-export const aClosedScreenLetsTheQueueGo = (): boolean => looksAtNothing < 2 || !blocked || waiting === 0;
+export const aClosedScreenLetsTheQueueGo = (): boolean => looksAtNothing < 2 || (!blocked && refusedBy === "dialog") || waiting === 0;
 export const nothingWrongWasLetGo = (): boolean => violation === null;
+export const afterAnEditorOnlyALookLetsGo = (): boolean => !wentBehindEditor;

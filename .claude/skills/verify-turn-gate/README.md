@@ -32,8 +32,12 @@ for earlier messages in Ovis before it presses the agent's queue shortcut. An ex
 is independent of later sends. The Codex run also checks that a turn tracked by its server
 keeps the queue waiting. Neither run predicts when the agent reads a message in its own queue.
 
-Closing a Claude dialog restores the previous status only if it still applies. If a sender
-has since committed another message, the old status cannot prove that the new turn ended.
+Closing a Claude dialog, or a program the agent opened in its terminal (the editor of its Ctrl+G),
+restores the previous status only if it still applies. If a sender has since committed another
+message, the old status cannot prove that the new turn ended. A queue request refused for such a
+program at rest is queued with nothing typed, and waits for that program's end from then on. Until
+that wait is over the queue claims nothing, whatever says that the agent is at rest: under the
+program herdr can repeat what it read before.
 
 ## What is real code and what is described
 
@@ -170,7 +174,13 @@ old delivery leases. It does not count a replacement as evidence that a turn fin
   `committing`. It cannot tell them from the turn its Enter started when the agent or herdr
   changes between `committing` and the Enter's arrival (`limit-slow-enter`), when an Enter that
   arrives during a turn waits in the agent's own queue past that turn's end and runs as a turn of
-  its own (`limit-own-queue`). A turn something else starts (typing at herdr's terminal, a turn the
+  its own (`limit-own-queue`). Nor can it when the queue's wait for a program the agent opened ends
+  before herdr has read the agent again (`limit-unread-program`): opened right after an Enter, it
+  covers a turn herdr has not read, and herdr goes on calling the agent at rest until it is closed.
+  The main runs take it that herdr has read the agent, and told its events, by the wait's second
+  look (`terminalReturned` in `apps/host/panes/terminal-holder.ts`), 2 s after the first that found
+  the program gone. Measured: 0.14 s after, Codex 0.179.0 without its hooks on Herdr 0.9.5, on a PC
+  under heavy load. A turn something else starts (typing at herdr's terminal, a turn the
   agent resumes by itself) breaks no rule: `turns-other-turn` holds with such a turn. Also assumed:
   the agent begins a turn it
   has in its own queue, and herdr reads a turn's start, well within the 10 s start timeout. After
