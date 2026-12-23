@@ -230,6 +230,5 @@ function stopRefusalText(refused: StopRefusal): string {
     case "own_group_unknown": return "Ovis cannot tell its own process group here, so it ends nothing";
     case "not_tried": return "send Ctrl+C first, and force only once it has had a few seconds";
     case "not_local": return "this PC does not show that command in front of its shell, so Ovis does not signal it";
-    case "read_only": return "bringing herdr's work into the app ends nothing in herdr: end it there";
   }
 }

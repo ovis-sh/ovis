@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { resolveLink } from "./deepLink.ts";
 import { machineGone, machineMissing, notificationLanding, notificationTargetFromSearch, notificationTargets, notificationViewForPane, sameLink, SELECT_PANE_EVENT } from "./notificationTarget.ts";
 
 function messages() {

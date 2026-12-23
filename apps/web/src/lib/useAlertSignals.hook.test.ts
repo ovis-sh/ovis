@@ -351,7 +351,6 @@ describe("one rule for the card, the sound and the page's own notification", () 
 
   it("tells nothing of a question that came while questions were off, also when they are turned on right after", async () => {
     windowIs("covered");
-    desktopApp();
     const prefs = { ...DEFAULT_ALERTS, input: false };
     const api = await signals(prefs);
     api.roster(machine("working"));
@@ -566,9 +565,8 @@ describe("alerts through the page's roster feed", () => {
   const laptop = (...panes: Machine[]): Machine => ({ ...machine("idle"), name: "Laptop", state: "connected", snapshot: { workspaces: [], tabs: [], panes: panes.flatMap(({ snapshot }) => snapshot?.panes ?? []) } } as unknown as Machine);
   afterEach(() => { installOtherPcs(null); });
 
-  async function feed(prefs: AlertPrefs = DEFAULT_ALERTS, { desktop = true } = {}) {
+  async function feed(prefs: AlertPrefs = DEFAULT_ALERTS) {
     windowIs("away");
-    if (desktop) desktopApp();
     // the feed's batches run on the test's clock
     Object.assign(page.window, { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
     let pc!: OtherPcEvents;
@@ -615,7 +613,8 @@ describe("alerts through the page's roster feed", () => {
     await page.render(createElement(Probe));
     await act(async () => { pcs.setFolded(laptopId, false); });
     await act(async () => { pc.live(true); });
-    const local = (message: object) => act(async () => { for (const listener of [...heard]) listener(message as ServerMessage); });
+    const heardBy = async (work: () => void) => { await act(async () => { work(); }); await settle(); };
+    const local = (message: object) => heardBy(() => { for (const listener of [...heard]) listener(message as ServerMessage); });
     return {
       roster: (row: Machine) => local({ type: "machine-event", event: { type: "machines", machines: [{ ...row, state: "connected" }] } }),
       status: (word: string) => local({ type: "machine-event", event: { type: "machine-message", machine_id: "local", message: status(word) } }),
@@ -623,11 +622,11 @@ describe("alerts through the page's roster feed", () => {
       lock: () => act(async () => { lock(true); }),
       reconnect: () => act(async () => { for (const listener of [...lost]) listener(); }),
       laptop: {
-        roster: (...panes: Machine[]) => act(async () => { pc.machines([laptop(...panes)]); }),
-        reconnect: () => act(async () => { pc.live(false); pc.live(true); }),
-        status: (word: string) => act(async () => { pc.message({ type: "machine-message", machine_id: "local", message: status(word) }); }),
+        roster: (...panes: Machine[]) => heardBy(() => { pc.machines([laptop(...panes)]); }),
+        reconnect: () => heardBy(() => { pc.live(false); pc.live(true); }),
+        status: (word: string) => heardBy(() => { pc.message({ type: "machine-message", machine_id: "local", message: status(word) }); }),
       },
-      pass: (ms: number) => act(async () => { jest.advanceTimersByTime(ms); }),
+      pass: (ms: number) => heardBy(() => { jest.advanceTimersByTime(ms); }),
     };
   }
 
@@ -718,7 +717,7 @@ describe("alerts through the page's roster feed", () => {
   });
 
   it("closes nothing by a row the page kept because the PC's roster could not be read", async () => {
-    const api = await feed(DEFAULT_ALERTS, { desktop: false });
+    const api = await feed();
     await api.roster(machine("working"));
     // asked while this page was away: its row still says that the agent works
     put("Desk · build", { tag: paneNotificationTag("w1:p1", "local"), body: "waiting for your input", data: { pane_id: "w1:p1", machine_id: "local", alert_id: "a", kind: "input" } });
