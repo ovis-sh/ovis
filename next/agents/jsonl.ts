@@ -107,9 +107,11 @@ function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: s
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting) };
 }
 
-export function jsonlRecords({ of, tell, place = () => null }: {
+export function jsonlRecords({ of, tell: told, place = () => null }: {
   of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
 }): Records {
+  /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
+  const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
   const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
     await using file = await open(record);
     return await read(file, (await file.stat()).size);

@@ -7,7 +7,7 @@ import { type Json, jsonlRecords, type Told } from "./jsonl.ts";
 
 const { read, detail } = jsonlRecords({
   of: () => Promise.resolve([]),
-  tell: (line: Json): Told[] => [line as Told],
+  tell: (line: Json): Told[] => { if (line["type"] === "new") throw new Error("not known"); return [line as Told]; },
   place: (line) => ({ id: line["id"], parent: line["parent"], prompt: line["type"] === "user" }),
 });
 let written = 0;
@@ -52,6 +52,10 @@ it("follows a record that grows, and tells a call again once it is answered", as
   expect(next.entries[0]!.id).toBe(first.entries[1]!.id);
   expect((await read(file, { after: next.after }))!.entries).toEqual([]);
   expect(await detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more\n\ndone");
+});
+
+it("reads on over a line it does not know", async () => {
+  expect(words((await read(record(line(said("one")), line({ type: "new" }), line(said("two")))))!.entries)).toEqual(["one", "two"]);
 });
 
 it("leaves out what somebody went back behind, and says so to who has read it", async () => {
