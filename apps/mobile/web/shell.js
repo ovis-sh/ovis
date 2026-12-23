@@ -1,4 +1,4 @@
-// built beside this file as pc-address.js, as the app carries no TypeScript (apps/mobile/scripts/pages.ts)
+// built beside this file as pc-address.js, since the app carries no TypeScript (apps/mobile/scripts/pages.ts)
 import { addressLabel, ANSWER_SECONDS, bareHost, homeHost, loopbackHost as loopback, openFailure as failureOf, parseAddress as parse, PHONE_PAGE_ADDRESS_RULES, publicHttp, savedWay, signInCode, SSH_TARGET, sshLogin, tailnetHost } from "../../../packages/protocol/pc-address.ts";
 
 export { homeHost, publicHttp, signInCode, tailnetHost };
