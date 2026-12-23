@@ -2,16 +2,18 @@ import { expect, it } from "bun:test";
 import { ask } from "./ask.ts";
 import { LIVE, until } from "./live.fixture.ts";
 
-/** Reads a paste and keys, asks for cursor keys in their other form as full-screen programs do, and shows what came. */
-const PROGRAM = ["sh", "-c", "i=0; while [ $i -lt 90 ]; do echo old $i; i=$((i+1)); done; printf '\\033[?1h\\033[?2004h\\033[2J\\033[Hready \\033[2mgrey\\033[0m\\n'; stty raw -echo; exec cat -v"];
+/** Prints 90 lines and, in these modes, `ready`; then shows every byte it is typed. */
+const program = (modes: string): string[] =>
+  ["sh", "-c", `stty raw -echo; i=0; while [ $i -lt 90 ]; do printf 'old %s\\r\\n' $i; i=$((i+1)); done; printf '${modes}\\033[?2004h\\033[2J\\033[Hready \\033[2mgrey\\033[0m\\r\\n'; exec cat -v`];
+const ready = (screen: string): boolean => screen.startsWith("ready ") && screen.includes("grey");
 
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) {
   it.skipIf(!here)(`${name}: reads the screen with its colours, and types a paste and keys as the program reads them`, async () => {
     await using live = await start();
     const { runtime, root, socket } = live;
-    const pane = await live.open(root, PROGRAM);
-    const shown = await until(() => runtime.screen(pane), (screen) => screen.includes("grey") && !screen.includes("printf"));
+    const pane = await live.open(root, program("\\033[?1h"));
+    const shown = await until(() => runtime.screen(pane), ready);
     expect(shown).toMatch(/^ready (?:\x1b\[[\d;]*m)*\x1b\[2mgrey/);
 
     await runtime.type(pane, { text: "one\ntwo\x1b[201~\x03" });
@@ -26,5 +28,19 @@ for (const { name, here, start } of LIVE) {
     expect(await runtime.history(pane, 200)).toContain(typed);
     const running = await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "cat");
     expect(running).toEqual({ folder: root, session: null, processes: [{ pid: expect.any(Number), argv: ["cat", "-v"] }] });
+  }, 60_000);
+
+  it.skipIf(!here)(`${name}: gives a program its keys in kitty's way where it asks for that, and leaves one on the alternate screen alone`, async () => {
+    await using live = await start();
+    const { runtime, root } = live;
+    const keys = ["esc", "enter", "shift+tab", "ctrl+u", "alt+enter"];
+    for (const [modes, typed] of [["\\033[=1;1u", "^[[27u^M^[[9;2u^[[117;5u^[[13;3u"], ["\\033[?1049h\\033[?1000h\\033[?1006h", "^[^M^[[Z^U^[^M"]] as const) {
+      const pane = await live.open(root, program(modes));
+      await until(() => runtime.screen(pane), ready);
+      // where it reads a wheel, asking for more than its screen must not turn it
+      if (modes.includes("1049")) expect((await runtime.history(pane, 200)).trim()).toBe("ready grey");
+      for (const key of keys) await runtime.type(pane, { key });
+      await until(() => runtime.screen(pane), (screen) => Bun.stripANSI(screen).trim() === `ready grey\n${typed}`);
+    }
   }, 60_000);
 }

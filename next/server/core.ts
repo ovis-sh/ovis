@@ -124,7 +124,11 @@ export function core(socket: string): Runtime {
       return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status_ms ?? null } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
-    history: async (terminal, lines) => z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines })).text,
+    async history(terminal, lines) {
+      // a program on the alternate screen keeps its own: herdr-core would turn its wheel to read it, in front of whoever looks
+      const { screen, alternate } = await attach(socket, await single(terminal));
+      return alternate ? Bun.stripANSI(screen) : z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines })).text;
+    },
     async type(pane, input) {
       await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : keys(input.key));
     },
