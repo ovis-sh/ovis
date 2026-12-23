@@ -30,32 +30,34 @@ export function createNext(runtime: Runtime, list = new List(runtime, hostname()
 /** A line that says nothing, so that no proxy takes a quiet stream for a dead one. */
 const PULSE_MS = 15_000;
 
-/** The list, as it changes. One event waits for the reader at a time: whoever is slower than the changes gets everything afresh after it. */
+/**
+ * The list, as it changes. Nothing is kept for a reader: what is told is written when it reads, and who was slower than
+ * the changes is told everything afresh. So a reader that stops reading costs nothing, however long the list is.
+ */
 function events(list: List, until: Until | undefined): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
   const end = (): void => { for (const stop of ends.splice(0)) stop(); };
-  let behind = false;
+  let open = true;
+  let due: (() => string) | undefined;
+  let wake = (): void => {};
+  const tell = (text: () => string): void => { due = text; wake(); };
   const body = new ReadableStream<Uint8Array>({
     async start(stream) {
-      let open = true;
-      const free = (): boolean => (stream.desiredSize ?? 0) > 0;
-      ends.push(() => { open = false; });
+      ends.push(() => { open = false; wake(); });
       if (until) ends.push(until(() => { if (open) stream.close(); end(); }));
-      const pulse = setInterval(() => { if (free()) stream.enqueue(encoder.encode(":\n\n")); }, PULSE_MS);
+      const pulse = setInterval(() => { if (!due) tell(() => ":\n\n"); }, PULSE_MS);
       ends.push(() => clearInterval(pulse));
-      const stop = await list.listen((event) => {
-        behind ||= !free();
-        if (!behind) stream.enqueue(encoder.encode(line(event)));
-      });
+      const stop = await list.listen((event) => tell(due ? () => line(list.all()) : () => line(event)));
       if (open) ends.push(stop); else stop();
     },
-    pull(stream) {
-      if (behind) stream.enqueue(encoder.encode(line(list.all())));
-      behind = false;
+    async pull(stream) {
+      while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });
+      if (open && due) stream.enqueue(encoder.encode(due()));
+      due = undefined;
     },
     cancel: end,
-  }, { highWaterMark: 1 });
+  }, { highWaterMark: 0 });
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }
 

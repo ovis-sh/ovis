@@ -40,7 +40,7 @@ it("ends the stream with the right to read it", async () => {
   expect(released).toBe(true);
 });
 
-it("keeps one event for a reader that fell behind, then tells it everything afresh", async () => {
+it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
   const reader = (await createNext(fake(now), list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
@@ -48,7 +48,6 @@ it("keeps one event for a reader that fell behind, then tells it everything afre
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });
   for (const words of ["One", "Two", "Three"]) await title(words);
-  expect(await next()).toMatchObject({ type: "change", put: [{ title: "One" }] });
   expect(await next()).toMatchObject({ type: "all", entities: [{ kind: "pc" }, { kind: "workspace" }, { title: "Three" }] });
   await title("Four");
   expect(await next()).toMatchObject({ type: "change", put: [{ title: "Four" }] });
@@ -72,5 +71,5 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], {}, {}, new Map([["t1", 1]])).panes[0]!.status;
-  expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "?" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+  expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
 });
