@@ -69,12 +69,16 @@ it("knows a message that went into a queue which shows only how many there are",
 
 it("presses no Enter where somebody typed into the line just before the words went in", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
-  for (const [stands, result] of [["Fix the login", "delivered"], ["[Pasted ~5 lines]", "delivered"], ["half a thouFix the login", "unclear"], ["half a thou[Pasted ~5 lines]", "unclear"]] as const) {
+  const list = "---\nnext", rowed = (first: string): string => `${first}\n  ┃  next`;
+  for (const [words, stands, result] of [
+    ["Fix the login", "Fix the login", "delivered"], ["Fix the login", "[Pasted ~5 lines]", "delivered"], [list, rowed("---"), "delivered"],
+    ["Fix the login", "half a thouFix the login", "unclear"], ["Fix the login", "half a thou[Pasted ~5 lines]", "unclear"], [list, rowed("half a thou---"), "unclear"],
+  ] as const) {
     const { message, typed } = pane("opencode", (after) => after === 1 ? draft!.replace("a draft", stands) : start!, (after) => ({ mark: after > 1 ? "3" : "1" }));
-    expect([stands, await message("Fix the login")]).toEqual([stands, result]);
-    expect(typed).toEqual([{ text: "Fix the login" }, ...result === "delivered" ? [{ key: "enter" }] : []]);
+    expect([stands, await message(words)]).toEqual([stands, result]);
+    expect(typed).toEqual([{ text: words }, ...result === "delivered" ? [{ key: "enter" }] : []]);
   }
-}, 15_000);
+}, 20_000);
 
 it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
   const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
