@@ -112,9 +112,15 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   // where the Herdr app arranges the core, its document says what is where
   const app = appLayout({ spaces: [{ id: "x", name: "Mine", tabs: [{ id: "x1", name: "Notes", root: { content: { terminal: "t5" } } }] }] });
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
-  // a width in pixels is one of about a window's, and the rest is shared by weight
-  const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
-  expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
+  // right after it also where another tab came first, and a name somebody gave stays, the agent's own too
+  const started = arrange([
+    terminal("t1", { labels: { "herdr.space": "a" } }), terminal("t2", { labels: { "herdr.space": "a", "herdr.tab": "a2", "ovis.tab": "Claude Code" }, status: { app: "claude", state: "idle" } }),
+    terminal("t3", { parent: "t1" }), terminal("t4", { parent: "t3" }),
+  ], null, []);
+  expect(started.tabs.map(({ id, name }) => [id, name])).toEqual([["a:t1", null], ["a:t3", null], ["a:t4", null], ["a2", "Claude Code"]]);
+  // a height in pixels is one of about a window's, and the rest is shared by weight
+  const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "column", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
+  expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "down", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
   // and inside such a part, of that part
   const inside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 500 }, type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { content: { terminal: "t2" } }] }, { content: { terminal: "t3" } }] } }] }] });
   expect(inside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.5, first: { split: "right", share: 0.6, first: { pane: "t1" }, second: { pane: "t2" } }, second: { pane: "t3" } });

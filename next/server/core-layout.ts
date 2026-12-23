@@ -29,8 +29,8 @@ function ownShape(node: Node | undefined): Shape | null {
 }
 const ownNode = (shape: Shape): Node => "pane" in shape ? { leaf: shape.pane } : { split: shape.split, ratio: shape.share, first: ownNode(shape.first), second: ownNode(shape.second) };
 
-/** The app says some widths and heights in pixels and not of how many: about those of its window. */
-const WINDOW = { right: 1_000, down: 700 };
+/** The app says some widths and heights in pixels and not of how many. The old Ovis takes them of so many too. */
+const WINDOW = { right: 1_000, down: 1_000 };
 /** A tab of the app's: a terminal, or a column or a row of nodes with a weight or a size each. What it stacks or hides stands beside the rest here, in reach. */
 function appShape(node: Node, size = WINDOW): Shape | null {
   const pane = textOf((node["content"] as Node | undefined)?.["terminal"]);

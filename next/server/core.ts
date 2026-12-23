@@ -64,22 +64,33 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     return placed.get(terminal.address)?.workspace ?? (terminal.labels["herdr.space"] || (parent ? workspaceOf(parent, [...from, terminal.address]) : OTHER));
   };
   const kept = app ?? own;
-  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab) => [tab.id, { workspace, tab, members: [] as Terminal[] }] as const)));
+  type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; starter?: string | null | undefined };
+  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
   for (const terminal of live.values()) {
-    const { address, labels } = terminal, workspace = workspaceOf(terminal);
+    const { address, labels, parent } = terminal, workspace = workspaceOf(terminal);
     const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
     // an id another workspace has already is one more tab here, of all that name it
     const id = named && (homes.get(named)?.workspace ?? workspace) === workspace ? named : `${workspace}:${named ?? address}`;
-    const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [] };
+    const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], starter: labels["herdr.space"] ? null : parent };
     homes.set(id, home);
+    homeOf.set(address, home);
     home.members.push(terminal);
   }
-  const tabs = [...homes.values()].filter(({ members }) => members.length > 0).map(({ workspace, tab: { id, name, shape, alone }, members }) => {
-    const addresses = members.map(({ address }) => address), given = name ?? (members.map(({ labels }) => labels["ovis.tab"]).find(Boolean) || null);
-    const agent = members.map((terminal) => paneOf(terminal, first).agent).find(Boolean);
-    // the app calls a tab by its agent until somebody names it
-    const named = given && given.toLowerCase() !== agent?.name.toLowerCase() ? given : null;
-    return { workspace, members, tab: { kind: "tab" as const, id, name: named, shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null } };
+  // what a terminal started stands right after it, unless it was given a place
+  const all = [...homes.values()].filter(({ members }) => members.length > 0), inOrder = new Set<Home>();
+  const starterOf = ({ starter }: Home): Home | undefined => starter ? homeOf.get(starter) : undefined;
+  const put = (home: Home): void => {
+    if (inOrder.has(home)) return;
+    inOrder.add(home);
+    for (const other of all) if (starterOf(other) === home) put(other);
+  };
+  for (const home of all) if (!starterOf(home)) put(home);
+  for (const home of all) put(home);
+  const tabs = [...inOrder].map(({ workspace, tab: { id, name, shape, alone }, members }) => {
+    const addresses = members.map(({ address }) => address), agent = members.map((terminal) => paneOf(terminal, first).agent).find(Boolean);
+    // the app calls a tab by its agent until somebody names it; what was given here is a name, whatever it says
+    const byApp = name && name.toLowerCase() !== agent?.name.toLowerCase() ? name : null, given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
+    return { workspace, members, tab: { kind: "tab" as const, id, name: byApp ?? given ?? null, shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null } };
   });
   const nameOf = (id: string, members: readonly Terminal[]): string => {
     if (id === OTHER) return "Other terminals";
