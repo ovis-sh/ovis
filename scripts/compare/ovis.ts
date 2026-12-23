@@ -28,7 +28,11 @@ const STATUSES = new Set(["idle", "working", "blocked", "done"]);
 const TYPED = new Set(["submit_partial", "submit_changed", "pasted_not_sent"]);
 
 export function oldOvis(ask: Ask, origin: string): Ovis {
-  const read = async <T>(path: string): Promise<T> => await (await ask(path)).json() as T;
+  const read = async <T>(path: string): Promise<T> => {
+    const answer = await ask(path);
+    if (!answer.ok) throw new Error(`The old Ovis answers ${path} with ${answer.status}`);
+    return await answer.json() as T;
+  };
   const prompt = async (pane: string) => (await read<{ prompt: InteractivePrompt | null }>(`/api/pane/prompt?pane_id=${encodeURIComponent(pane)}`)).prompt;
   return {
     async list() {
@@ -60,7 +64,7 @@ export function oldOvis(ask: Ask, origin: string): Ovis {
           const at = ts ? Date.parse(ts) : null;
           if (role === "user") return [{ type: "user", at, text: parts.flatMap((part) => part.kind === "text" ? part.text : []).join("\n"), files: parts.flatMap((part) => part.kind === "image" ? part.ref : []) }];
           return parts.flatMap((part): object[] => part.kind === "text" || part.kind === "thinking" ? [{ type: part.kind, at, text: part.text }]
-            : part.kind === "tool" ? [{ type: "tool", at, name: part.name, summary: part.summary, ok: part.state === "pending" ? null : !part.error, detail: part.output !== "" || part.input !== "" }] : []);
+            : part.kind === "tool" ? [{ type: "tool", at, name: part.name, summary: part.summary, ok: part.error ? false : part.state === "ok" ? true : null, detail: part.output !== "" || part.input !== "" }] : []);
         }),
       };
     },
@@ -93,8 +97,9 @@ export function newOvis(ask: Ask): Ovis {
   const entities = async (): Promise<Entity[]> => {
     const stop = new AbortController();
     try {
-      const answer = await ask("/v1/events", { signal: stop.signal });
-      if (!answer.ok) throw new Missing("/v1/events");
+      const answer = await ask("/v1/events", { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]) });
+      if (answer.status === 404) throw new Missing("/v1/events");
+      if (!answer.ok) throw new Error(`The new Ovis answers /v1/events with ${answer.status}`);
       const reader = answer.body!.pipeThrough(new TextDecoderStream()).getReader();
       let text = "";
       while (!text.includes("\n\n")) {
@@ -110,8 +115,10 @@ export function newOvis(ask: Ask): Ovis {
   const shown = async (pane: string): Promise<Question | undefined> => of(await entities(), "question").find((question) => question.pane === pane);
   const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const answer = await ask(path, init);
-    if (answer.status === 404 && ((await answer.clone().json()) as { error?: { code: string } }).error?.code === "not_found") throw new Missing(path);
-    return await answer.json() as T;
+    const body = await answer.json() as T & { error?: { code: string } };
+    if (body.error?.code === "not_found" && answer.status === 404) throw new Missing(path);
+    if (body.error) throw new Error(`The new Ovis answers ${path} with ${answer.status} ${body.error.code}`);
+    return body;
   };
   const panePath = (pane: string, what: string): string => `/v1/panes/${encodeURIComponent(pane)}/${what}`;
   return {

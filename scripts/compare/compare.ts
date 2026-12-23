@@ -6,8 +6,10 @@
  *                                                                            chat, and answers and messages with every
  *                                                                            byte that was typed for them
  *   bun scripts/compare/compare.ts http://127.0.0.1:7317 [pane]              on a running Ovis, with its OVIS_TOKEN if
- *                                                                            it has one: only what reads, so nothing
- *                                                                            is typed there
+ *                                                                            it has one: the list, and the question
+ *                                                                            and chat of the pane it names. It reads
+ *                                                                            as a client does that opens that chat,
+ *                                                                            and types nothing
  *
  * Ends with 1 when something differs. What the new Ovis does not have yet is said, and is no difference.
  */
@@ -44,13 +46,17 @@ async function until(done: () => boolean | Promise<boolean>, patience: number): 
   }
 }
 
-/** What reads and changes nothing. */
-export async function compareReads(before: Ovis, after: Ovis, pane: string): Promise<Compared[]> {
-  return [
-    await compare("the list", () => before.list(), () => after.list()),
-    await compare("the question", () => before.question(pane), () => after.question(pane)),
-    await compare("the chat", () => before.chat(pane), () => after.chat(pane)),
-  ];
+/** What reads and types nothing. One is read after the other, so what differs is read again for a while: only what stays is a difference. */
+export async function compareReads(before: Ovis, after: Ovis, pane?: string): Promise<Compared[]> {
+  const read = async (what: string, of: (ovis: Ovis) => Promise<unknown>): Promise<Compared> => {
+    for (const end = Date.now() + 3_000; ; await Bun.sleep(250)) {
+      const seen = await compare(what, () => of(before), () => of(after));
+      if (seen.differs.length === 0 || Date.now() > end) return seen;
+    }
+  };
+  const list = await read("the list", (ovis) => ovis.list());
+  if (pane === undefined) return [list];
+  return [list, await read("the question", (ovis) => ovis.question(pane)), await read("the chat", (ovis) => ovis.chat(pane))];
 }
 
 /** Everything, on made-up PCs: for what types, each Ovis gets one of its own. */
@@ -94,7 +100,7 @@ async function compareAll(): Promise<Compared[]> {
 }
 
 if (import.meta.main) {
-  const [origin, pane = ""] = process.argv.slice(2);
+  const [origin, pane] = process.argv.slice(2);
   let results: Compared[];
   if (origin === undefined) {
     await import("../test-herdr.ts");
