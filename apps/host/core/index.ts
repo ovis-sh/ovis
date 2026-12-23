@@ -10,7 +10,7 @@ export { agentInFront, agentOf, type AgentRun, pinTarget, seenWorker } from "./d
 export { NativeTaskError } from "./native-tasks.ts";
 export { JobError } from "./machine-jobs.ts";
 export { type CollieCall, CollieExists } from "./collies.ts";
-export { claudeDialogOpen } from "./claude-live-box.ts";
+export { claudeDialogClosed, claudeDialogOpen } from "./claude-live-box.ts";
 export { codexHostRefusal, codexVersionRefusal, confirmedTargets, targetRefusals } from "./session-targets.ts";
 export { workspaceFolder, resumeTimedOut, type HistoryFault, type PaneProcesses, type StoreOptions } from "./session-history.ts";
 export { serverPorts, StoppedSessions } from "./stopped-sessions.ts";

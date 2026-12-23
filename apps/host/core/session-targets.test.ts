@@ -15,10 +15,12 @@ const snapshot = {
   ],
 } as unknown as SessionSnapshot;
 
-const machine = process.env["OVIS_HC_MACHINE"];
+const before = ["OVIS_HC_MACHINE", "OVIS_CODEX_SHELL"].map((name) => [name, process.env[name]] as const);
 afterEach(() => {
-  if (machine === undefined) delete process.env["OVIS_HC_MACHINE"];
-  else process.env["OVIS_HC_MACHINE"] = machine;
+  for (const [name, value] of before) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 
 it("names why a Codex pane on Windows has no target, and names nothing where a target can exist", () => {
@@ -55,6 +57,8 @@ it("names what a Codex without a target needs on each runtime", () => {
 });
 
 it("knows before a tab opens whether a Codex here can ever get a task", () => {
+  // an undefined argument is read from here
+  delete process.env["OVIS_CODEX_SHELL"];
   const code = (...how: Parameters<typeof codexHostRefusal>) => codexHostRefusal(...how)?.code ?? null;
   for (const platform of ["linux", "darwin"] as const) {
     expect([code(platform, HERDR, "1"), code(platform, HERDR, undefined)]).toEqual(["codex_herdr_unsupported", "codex_herdr_unsupported"]);

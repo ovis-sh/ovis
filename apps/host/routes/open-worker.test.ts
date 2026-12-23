@@ -27,9 +27,9 @@ afterEach(() => mock.restore());
 
 /**
  * What the new tab shows: `named`, whether the agent told its conversation; `detected`, whether the runtime names the agent;
- * `dialog`, whether Claude's own record says that it waits at one.
+ * `dialog`, whether Claude's own record says that it waits at one; `drawn`, whether its screen can be read then.
  */
-const NEW = { detected: true, named: false, session: "first", status: "unknown", readable: true, screen: "", dialog: false };
+const NEW = { detected: true, named: false, session: "first", status: "unknown", readable: true, screen: "", dialog: false, drawn: true };
 /** Changes of the tab, each from its second on. */
 type Changes = readonly (readonly [second: number, change: Partial<typeof NEW>])[];
 
@@ -41,7 +41,11 @@ async function open(runtime: RuntimeCapabilities, agent: Harness, changes: Chang
   spyOn(served, "capabilities").mockReturnValue(runtime);
   spyOn(claude, "selectedClaudePane").mockImplementation(async pane => ({ ...pane, agent_session: tab().named ? session("ovis:claude") : null }));
   spyOn(claude, "claudeSelectionCurrent").mockReturnValue(true);
-  spyOn(box, "claudeDialogOpen").mockImplementation(async () => tab().dialog);
+  spyOn(box, "claudeDialogOpen").mockImplementation(async () => tab().drawn && tab().dialog);
+  spyOn(box, "claudeDialogClosed").mockImplementation(async () => {
+    if (!tab().drawn) throw new Error("no answer");
+    return !tab().dialog;
+  });
   spyOn(agy, "agySelection").mockImplementation(async () => tab().named ? tab().session : null);
   spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: tab().screen }) as never);
   spyOn(herdr, "paneProcessInfo").mockImplementation(async id => {
@@ -166,6 +170,12 @@ describe("the question a new Claude opens with, which herdr calls idle", () => {
     const opened = await open(HERDR, "claude", [[0, { named: true }], [4, asks], [300, { dialog: false }]]);
     expect(opened).toMatchObject({ sent: true, reasons: [UNCONFIRMED] });
     between(opened.told[0]!.second, 4, 5);
+    between(opened.second, 300, 302);
+  });
+
+  it("goes on waiting while its screen cannot be read: only Claude's own box ends the wait", async () => {
+    const opened = await open(HERDR, "claude", [[0, asks], [60, { drawn: false }], [90, { drawn: true }], [300, { dialog: false }]]);
+    expect(opened).toMatchObject({ sent: true, reasons: [UNCONFIRMED] });
     between(opened.second, 300, 302);
   });
 

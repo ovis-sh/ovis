@@ -549,8 +549,9 @@ bun scripts/remote-reviews.ts claude HOST_PC HOST_WORKSPACE WEB_PC WEB_WORKSPACE
 ```
 
 To launch, set `OVIS_URL` to the local controlling Ovis origin and append `--live RUN_ID` using
-the preview's `runId`. Choose `claude` or `agy`, or `codex` where both PCs run Ovis with
-[`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell). This starts up to two visible tabs
+the preview's `runId`. Choose `claude` or `agy`, or `codex` where both are Linux
+or macOS PCs that run Ovis on herdr-core with [`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell)
+and a Codex version it supports. This starts up to two visible tabs
 and can consume account usage. Each PC gets one `sessions.spawn` call. A `submitted` result
 confirms the send and leaves the tab open. For a lost response, inspect that PC's tabs.
 

@@ -8,7 +8,7 @@ import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
 import { sameBoundSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
-import { agentInFront, agentOf, type AgentRun, claudeDialogOpen, codexHostRefusal, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
+import { agentInFront, agentOf, type AgentRun, claudeDialogClosed, claudeDialogOpen, codexHostRefusal, codexVersionRefusal, DelegationRefused, NativeTaskError, pinTarget, seenWorker, targetRefusals } from "../core/index.ts";
 import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
@@ -22,8 +22,13 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 const only = (body: Record<string, unknown>, keys: string[]) => Object.keys(body).every(key => keys.includes(key));
 /** Why this host can never hand that agent a task, for one whose conversation it may be unable to confirm. */
 const HOST_REFUSAL: { readonly [agent in TaskAgent]?: () => { code: string } | null } = { codex: () => codexHostRefusal() };
-/** Whether that agent shows a dialog while its status says it rests: herdr calls the one a new Claude opens with idle. */
-const RESTING_DIALOG: { readonly [agent in TaskAgent]?: (paneId: string) => Promise<boolean> } = { claude: (paneId) => claudeDialogOpen(paneId) };
+/**
+ * Whether that agent shows a dialog while its status says it rests: herdr calls the one a new Claude opens with idle. One
+ * `seen` before is over only once Claude's box is back, and a screen that cannot be read then rejects: neither ends a wait.
+ */
+const RESTING_DIALOG: { readonly [agent in TaskAgent]?: (paneId: string, seen: boolean) => Promise<boolean> } = {
+  claude: async (paneId, seen) => seen ? !await claudeDialogClosed(paneId) : claudeDialogOpen(paneId),
+};
 const taskAgent = (value: unknown): value is TaskAgent => TASK_AGENTS.some(agent => agent === value);
 const answer = (body: unknown, status = 200) => jsonResponse(body, status, { "cache-control": "no-store" });
 const denied = () => answer({ error: { code: "task_access", message: "Drive this PC directly to use native tasks." } }, 403);
@@ -140,6 +145,7 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
    * prompt is drawn, and on herdr-core the agent reports it. Either refuses a prompt for an agent of unknown status.
    */
   let tellBy: number | undefined;
+  let dialog = false;
   // Some TUIs report their conversation after the foreground process appears. Never follow
   // a replacement runtime, tab, or another agent that appeared while waiting for this one.
   const look = async () => {
@@ -158,8 +164,9 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
     const same = waiting && await sameRun(to, input.agent, waiting);
     if (same === false) return "changed" as const;
     const status = pane.agent_status;
-    const asking = status === "blocked" || delegations.asks(to)
-      || (!!target && isAgentAtRest(status) && await RESTING_DIALOG[input.agent]?.(to) === true);
+    const resting = !!target && isAgentAtRest(status);
+    if (resting) dialog = await RESTING_DIALOG[input.agent]?.(to, dialog) ?? false;
+    const asking = status === "blocked" || delegations.asks(to) || (resting && dialog);
     const untold = !!target && !asking && !isAgentAtRest(status) && !isAgentBusy(status);
     tellBy = untold ? tellBy ?? clock.now() + CONFIRM_MS : undefined;
     const overdue = tellBy !== undefined && clock.now() >= tellBy;
