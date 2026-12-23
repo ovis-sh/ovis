@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
-import { type Live, LIVE, until } from "./live.fixture.ts";
+import { type Live, LIVE, LIVE_ON_WINDOWS, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
@@ -38,7 +38,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
 }
 
 // herdr-core is there with OVIS_TEST_HC_BIN
-for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
+for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(!here)(name, () => {
   let live: Live, turns: Turns, terminals: Terminals;
   beforeAll(async () => {
     live = await start();
@@ -62,6 +62,19 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
     await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B^[[98;5u^[[12640::98;5u^[[98;5:3u^[[98;69u^[[27;5;98~!");
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
+  }, 30_000);
+
+  it("gives a program that asks for the mouse its clicks and the wheel", async () => {
+    const pane = await shell(), one = look(terminals, pane, { fit: "always" });
+    await one.size();
+    one.type("stty raw -echo; printf '\\033[?1002h\\033[?1006h'; exec cat -v\r");
+    await until(() => one.typed(), Boolean);
+    await Bun.sleep(300);
+    const reports = ["[<0;5;3M", "[<32;6;3M", "[<0;6;3m", "[<64;5;3M", "[<65;5;3M"];
+    // one that somebody only writes about is text
+    for (const part of [...reports.map((report) => `\x1b${report}`), "[<0;1;1M"]) one.type(part);
+    await one.shows(`${reports.map((report) => `^[${report}`).join("")}[<0;1;1M`);
+    one.leave();
   }, 30_000);
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {
@@ -149,8 +162,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   }, 30_000);
 });
 
-const [{ here, start }] = LIVE;
-it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it when asked to", async () => {
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: says when somebody else has the terminal, and takes it when asked to`, async () => {
   await using live = await start();
   const pane = await live.open(live.root, ["sh"]);
   // two servers, as the old Ovis and the new one are

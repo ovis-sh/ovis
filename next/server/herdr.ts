@@ -2,8 +2,10 @@ import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
+import { attaching, controlling, sizeOf } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
 import { pasted, type Runtime, titleOf } from "./runtime.ts";
+import type { Grid } from "./terminal.ts";
 
 const text = z.nullish(z.string());
 
@@ -31,14 +33,14 @@ const Agents = z.object({
 const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
-const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
+const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.looseObject({ width: z.number(), height: z.number() }) })) }) });
 const Read = z.object({ read: z.object({ text: z.string() }) });
 
 /** What herdr lays its panes out in while no window of its own is open. */
 const NO_WINDOW = { width: 120, height: 40 };
 
-/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal. */
-export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"]): Runtime {
+/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal, on Windows in a way of its own. */
+export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32"): Runtime {
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
   const ask = (method: string, params?: object): Promise<unknown> => {
@@ -100,11 +102,20 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async open(pane_id, wanted, take) {
       const [{ terminal_id: terminal }, { shell }] = await Promise.all([info(pane_id), processes(pane_id)]);
-      const place = async (): Promise<string> => {
+      const rect = async () => {
         const { zoomed, panes } = await layout(pane_id);
-        return JSON.stringify([zoomed, panes.length, panes.find((pane) => pane.pane_id === pane_id)?.rect]);
+        return { zoomed, panes: panes.length, ...panes.find((pane) => pane.pane_id === pane_id)!.rect };
       };
-      return await herdrTerminal(command, socket, { terminal, pid: shell, place }, wanted, take);
+      /** herdr tells the rows. Of the columns it tells the place it has for them, which borders and a scrollbar take from. */
+      const size = async (): Promise<Grid> => {
+        const [{ scroll }, { width, height }] = await Promise.all([info(pane_id), rect()]);
+        const rows = scroll?.viewport_rows ?? height;
+        return { columns: Math.max(1, width - (rows < height ? 3 : 1)), rows };
+      };
+      return await herdrTerminal({
+        hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),
+        place: async () => JSON.stringify(await rect()),
+      }, wanted, take);
     },
     async watched(pane) {
       const { width, height } = (await layout(pane)).area;

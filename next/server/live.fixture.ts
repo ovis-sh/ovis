@@ -44,7 +44,8 @@ export async function until<T>(read: () => Promise<T> | T, wanted: (value: T) =>
   }
 }
 
-async function startHerdr(): Promise<Live> {
+/** `windows`: as it is opened there, which works here too. */
+async function startHerdr(windows = false): Promise<Live> {
   const { root, env } = place();
   const server = Bun.spawn([HERDR!, "--session", "next", "server"], { env, stdout: "ignore", stderr: "ignore" });
   const socket = join(root, "config/herdr/sessions/next/herdr.sock");
@@ -52,7 +53,7 @@ async function startHerdr(): Promise<Live> {
   const end = async (): Promise<void> => { await kill(); rmSync(root, { recursive: true, force: true }); };
   await until(() => ask(socket, "ping")).catch(async (error: unknown) => { await end(); throw error; });
   return {
-    runtime: herdr(socket, [HERDR!]), root, env, socket, kill,
+    runtime: herdr(socket, [HERDR!], windows), root, env, socket, kill,
     async open(folder, argv) {
       const { root_pane: { pane_id } } = await ask(socket, "workspace.create", { cwd: folder }) as { root_pane: { pane_id: string } };
       const line = argv.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
@@ -92,6 +93,7 @@ async function startCore(): Promise<Live> {
 
 /** Each runtime, for `it.each`-like loops: whether it is here, and how to start one. */
 export const LIVE = [
-  { name: "herdr", here: Boolean(HERDR), start: startHerdr },
+  { name: "herdr", here: Boolean(HERDR), start: () => startHerdr() },
   { name: "herdr-core", here: Boolean(HC), start: startCore },
 ] as const;
+export const LIVE_ON_WINDOWS = { name: "herdr as on Windows", here: Boolean(HERDR), start: () => startHerdr(true) } as const;

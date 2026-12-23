@@ -1,0 +1,150 @@
+import { type Hold, LEFT } from "./herdr-terminal.ts";
+import type { Grid } from "./terminal.ts";
+
+/** Holds one terminal of herdr open: `take` is for one that somebody else holds. */
+type Holds = (grid: Grid, take: boolean, took: (part: string) => void) => Hold;
+
+/** Not the pane this server may have been started from, nor its secrets. */
+const environment = (socket: string): Record<string, string | undefined> =>
+  ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:HERDR|OVIS)_/.test(name))), HERDR_SOCKET_PATH: socket, TERM: "xterm-256color" });
+
+/** What it asks the terminal it runs in, before it attaches: its answer, or 250 ms. An answer later than that is typed into the pane. */
+const ASKS = "\x1b[?1016$p\x1b[c", ANSWER = "\x1b[?1016;4$y\x1b[?1;2c", ANSWER_MS = 150;
+/**
+ * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on, or in xterm's. `ctrl+b q`
+ * leaves it, and twice is the key itself for the program. Held or let go of, it is a key like others.
+ */
+const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
+/** Kitty's way names the letter, and where it is on an English keyboard. That place counts where the letter is not Latin: ctrl+ㅠ is ctrl+b. */
+const isB = (letter: number, place: number): boolean => letter === 98 || (place === 98 && letter >= 0x370 && !/\p{Script=Latin}/u.test(String.fromCodePoint(letter)));
+/** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
+function typing(): (bytes: Uint8Array) => Buffer {
+  let before = "", pasting = false;
+  return (bytes) => {
+    const text = before + Buffer.from(bytes).toString("latin1");
+    const typed = text.replace(KEYS, (key: string, edge: string | undefined, letter: string | undefined, place: string | undefined, at: number) => {
+      if (at + key.length <= before.length) return key;
+      if (edge) pasting = edge === "0";
+      return edge || pasting || (letter && !isB(Number(letter), Number(place))) ? key : key + key;
+    }).slice(before.length);
+    // more than any of them is long
+    before = text.slice(-24);
+    return Buffer.from(typed, "latin1");
+  };
+}
+
+/**
+ * The size a program's terminal has now. herdr tells only the place it has for it, which borders and a scrollbar take from.
+ * `ps` knows it on every system, but takes 160 ms on a busy one.
+ */
+const SIZE = 'stty size < "/proc/$0/fd/0" || stty size < "/dev/$(ps -o tty= -p "$0" | tr -d " ")"';
+export async function sizeOf(pid: number | null): Promise<Grid> {
+  const child = Bun.spawn(["sh", "-c", SIZE, String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const [rows, columns] = (await new Response(child.stdout).text()).trim().split(" ").map(Number);
+  return rows && columns ? { columns, rows } : { columns: 80, rows: 24 };
+}
+
+/** How long a size needs to reach herdr. */
+const SIZED_MS = 100;
+
+/** `herdr terminal attach`, on a PTY. */
+export function attaching(command: readonly string[], socket: string, terminal: string): Holds {
+  const typedAs = typing();
+  return (grid, take, took) => {
+    const from = Date.now(), silent = Promise.withResolvers<void>();
+    let sized = 0;
+    const child: Bun.Subprocess = Bun.spawn([...command, "terminal", "attach", terminal, ...take ? ["--takeover"] : []], {
+      env: environment(socket),
+      terminal: { cols: grid.columns, rows: grid.rows, data(pty, bytes) {
+        const text = Buffer.from(bytes).toString("latin1");
+        if (text.includes(ASKS) && Date.now() - from < ANSWER_MS) pty.write(ANSWER);
+        took(text);
+      }, exit: () => silent.resolve() },
+    });
+    return {
+      // its last words may still be on their way when it is gone
+      over: Promise.all([child.exited, Promise.race([silent.promise, Bun.sleep(500)])]),
+      type: (bytes) => void child.terminal!.write(typedAs(bytes)),
+      size(to) {
+        sized = Date.now();
+        child.terminal!.resize(to.columns, to.rows);
+      },
+      paint: () => child.kill("SIGWINCH"),
+      leave: () => void Bun.sleep(Math.max(0, sized + SIZED_MS - Date.now())).then(() => child.terminal!.write(LEAVE)),
+      kill: () => child.kill(),
+    };
+  };
+}
+
+/** What the attach asks of its terminal at its start: the mouse, and pastes that are marked. */
+const MODES = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h";
+/** The two keys that also turn herdr's own pages. */
+const UP = "\x1b[5~", DOWN = "\x1b[6~";
+/** What the attach does not type as it is: a report of the mouse, and those keys. */
+const REPORTS = new RegExp(`(${"\x1b"}\\[(?:<\\d+;\\d+;\\d+[Mm]|[56]~))`);
+const REPORT = new RegExp(`^${"\x1b"}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
+/** Lines a turn of the wheel goes. */
+const WHEEL = 3;
+
+/** One thing typed, as the control has it. Of the mouse herdr tells the program what that has asked for. */
+function said(part: string, rows: number): object | null {
+  const [, code, column, row, end] = REPORT.exec(part) ?? [];
+  if (!code) {
+    return part === UP || part === DOWN ? { type: "terminal.scroll", direction: part === UP ? "up" : "down", lines: Math.max(1, rows - 1), source: "page_key" }
+      : { type: "terminal.input", bytes: Buffer.from(part, "latin1").toString("base64") };
+  }
+  const bits = Number(code), button = ["left", "middle", "right"][bits & 3];
+  const at = { column: Number(column) - 1, row: Number(row) - 1, modifiers: (bits & 4 ? 1 : 0) | (bits & 16 ? 2 : 0) | (bits & 8 ? 4 : 0) };
+  if (bits & 64) return (bits & 3) > 1 ? null : { type: "terminal.scroll", direction: bits & 1 ? "down" : "up", lines: WHEEL, source: "wheel", ...at };
+  return { type: "terminal.mouse", action: end === "m" ? "up" : !(bits & 32) ? "down" : button ? "drag" : "move", ...button ? { button } : {}, ...at };
+}
+
+/**
+ * `herdr terminal session control`, for Windows, where there is no attach: the same screens and keys, a line of JSON each.
+ * Pictures, and a program's wish for more keys than a plain terminal has, do not come this way.
+ */
+export function controlling(command: readonly string[], socket: string, terminal: string): Holds {
+  return (grid, take, took) => {
+    const child = Bun.spawn([...command, "terminal", "session", "control", terminal, "--cols", String(grid.columns), "--rows", String(grid.rows), ...take ? ["--takeover"] : []], {
+      // it puts the pipe's prefix before the name itself
+      env: environment(socket.replace(/^\\\\\.\\pipe\\/, "")), stdin: "pipe", stdout: "pipe", stderr: "ignore",
+    });
+    const say = (what: object): void => {
+      // one that is gone is told so below. On Windows a closed pipe refuses only later
+      try {
+        for (const late of [child.stdin.write(`${JSON.stringify(what)}\n`), child.stdin.flush()]) if (late instanceof Promise) late.catch(() => {});
+      } catch {}
+    };
+    const size = (to: Grid): void => {
+      grid = to;
+      say({ type: "terminal.resize", cols: to.columns, rows: to.rows });
+    };
+    const read = async (): Promise<void> => {
+      const decoder = new TextDecoder();
+      let rest = "";
+      took(MODES);
+      for await (const part of child.stdout) {
+        const lines = (rest + decoder.decode(part, { stream: true })).split("\n");
+        rest = lines.pop()!;
+        for (const line of lines) {
+          const { type, bytes, reason } = JSON.parse(line) as { type: string; bytes?: string; reason?: string };
+          if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"));
+          if (type === "terminal.closed") took(LEFT + (reason ?? ""));
+        }
+      }
+    };
+    return {
+      over: Promise.allSettled([child.exited, read()]),
+      type(bytes) {
+        for (const part of Buffer.from(bytes).toString("latin1").split(REPORTS)) {
+          const what = part && said(part, grid.rows);
+          if (what) say(what);
+        }
+      },
+      size,
+      paint: () => size(grid),
+      leave: () => say({ type: "terminal.release" }),
+      kill: () => child.kill(),
+    };
+  };
+}
