@@ -6,8 +6,8 @@
 export type Shape = string | [] | [item: Shape] | [item: Shape, "or none"] | Fields | { either: Shape[] } | { "has all": string[] };
 type Fields = { [field: string]: Shape };
 
-/** Fields the host sends when it happens to know them, so that a recording may have them and a later answer not. */
-const SOMETIMES = new Set(["changed_at"]);
+/** Fields the host sends when it happens to know them, so that a recording may have them and a later answer not: herdr 1 counts a finish it saw. */
+const SOMETIMES = new Set(["changed_at", "completion_seq"]);
 /** And what a `pane-status` says only when it is about that. */
 const ABOUT = new Set(["background_tasks", "context", "plan"]);
 const WORDS = new Set([

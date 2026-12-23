@@ -54,10 +54,11 @@ async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): P
   // no GitHub account and no tailnet, whatever the machine has that this runs on
   for (const name of ["gh", "tailscale"]) { writeFileSync(path(bin, name), "#!/bin/sh\nexit 1\n"); chmodSync(path(bin, name), 0o755); }
   // nor a browser of its own that an agent could use
-  const kept = Object.fromEntries(["HOME", "PATH", "CLAUDE_CONFIG_DIR", "OVIS_CHROME_PATH", "GIT_ALLOW_PROTOCOL"].map((name) => [name, process.env[name]]));
+  const kept = Object.fromEntries(["HOME", "PATH", "CLAUDE_CONFIG_DIR", "OVIS_CHROME_PATH", "OVIS_HERDR_BIN", "GIT_ALLOW_PROTOCOL"].map((name) => [name, process.env[name]]));
   undo.push(() => { for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
   // and no internet: git clones from its own disk alone, and this host asks nobody outside
-  Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none"), GIT_ALLOW_PROTOCOL: "file" });
+  const herdr = process.env["OVIS_HERDR_BIN"] || Bun.which("herdr") || "";
+  Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none"), OVIS_HERDR_BIN: herdr, GIT_ALLOW_PROTOCOL: "file" });
   delete process.env["CLAUDE_CONFIG_DIR"];
   const outside = globalThis.fetch;
   undo.push(() => { globalThis.fetch = outside; });
@@ -143,8 +144,8 @@ export async function send(socket: WebSocket, message: Record<string, unknown>, 
 }
 /** How long something may take that is to come by itself. */
 const PATIENCE_MS = 10_000;
-async function soon(check: () => string | null | Promise<string | null>): Promise<string | null> {
-  for (const end = Date.now() + PATIENCE_MS; ; await Bun.sleep(100)) {
+async function soon(check: () => string | null | Promise<string | null>, patience = PATIENCE_MS): Promise<string | null> {
+  for (const end = Date.now() + patience; ; await Bun.sleep(100)) {
     const fault = await check();
     if (fault === null || Date.now() > end) return fault;
   }
@@ -159,8 +160,10 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
   let [step, before, since, pushedBefore, stream] = ["", 0, 0, 0, ""];
   const say = (what: string, fault: string | null): void => { if (fault !== null) faults.push(`${step}: ${what}: ${fault}`); };
   const filled = async <T>(value: T): Promise<T> => value === undefined ? value : JSON.parse(await fill(JSON.stringify(value), pc, stream)) as T;
+  // where much is broken already, the rest is not worth the wait
+  const inTime = (check: () => string | null | Promise<string | null>): Promise<string | null> => soon(check, faults.length < 3 ? PATIENCE_MS : 500);
   /** One of those fits, or what each lacks. */
-  const oneFits = (shape: Shape, those: () => unknown[]): Promise<string | null> => soon(() => {
+  const oneFits = (shape: Shape, those: () => unknown[]): Promise<string | null> => inTime(() => {
     const all = those().map((one) => misfit(shape, one));
     return all.includes(null) ? null : [...new Set(all)].join("; ") || "it never came";
   });
@@ -183,7 +186,7 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
       pushedBefore = pc.push.received.length;
       if (line.asks) await pc.world.ask();
     } else if ("sent" in line) {
-      if (line.sent["type"] === "pty-ack") say("pty-ack", await soon(() => stream === "" ? "no output came" : null));
+      if (line.sent["type"] === "pty-ack") say("pty-ack", await inTime(() => stream === "" ? "no output came" : null));
       await send(socket!, await filled(line.sent), () => frames.map(({ type }) => type as string));
     } else if ("request" in line) {
       const [method, address] = (await fill(line.request, pc, stream, encodeURIComponent)).split(" ") as [string, string];
@@ -197,7 +200,7 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
         return response.status === line.status ? lack(answer, came) : `HTTP ${response.status}, not ${line.status}: ${JSON.stringify(came).slice(0, 200)}`;
       };
       // a read may be a moment early; what changes something is asked once
-      say(line.request, method === "GET" ? await soon(ask) : await ask());
+      say(line.request, method === "GET" ? await inTime(ask) : await ask());
     } else if ("came" in line) {
       const shape = await filled(line.shape);
       const from = before;

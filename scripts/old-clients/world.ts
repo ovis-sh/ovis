@@ -93,7 +93,7 @@ export async function buildWorld(root: string, undo: (() => unknown)[]): Promise
   const sessions = join(home, ".claude", "sessions");
   await until("Claude's session file", async () => readdirSync(sessions).length === 1);
   const pid = Number(readdirSync(sessions)[0]!.replace(".json", ""));
-  await until("Claude in herdr's list", async () => (await sessionSnapshot()).panes.find((pane) => pane.pane_id === claude)?.agent === "claude");
+  await until("Claude at rest in herdr's list", async () => (await sessionSnapshot()).panes.some((pane) => pane.pane_id === claude && pane.agent === "claude" && pane.agent_status === "idle"));
   return {
     home,
     names: {
