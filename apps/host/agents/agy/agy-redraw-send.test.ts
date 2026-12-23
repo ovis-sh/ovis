@@ -130,12 +130,12 @@ describe.if(process.platform === "linux")("a send that meets an unused Agy drawi
   }));
 
   // The first two questions name the process of a look, and the screen is read after them
-  it.each([1, 2])("refuses another Agy that takes the pane after question %i, with its start screen drawn", questions => withOwner(async f => {
+  it("refuses another Agy that takes the pane once the process of the look is named, with its start screen drawn", () => withOwner(async f => {
     const other = Bun.spawn(["sleep", "20"]);
     try {
       let asked = 0;
       f.unwritten(() => unused);
-      f.hooks.pid = () => ++asked > questions ? other.pid : process.pid;
+      f.hooks.pid = () => ++asked > 2 ? other.pid : process.pid;
       expect(await agySelectionToSend(f.id)).toBeNull();
     } finally { other.kill(); }
   }));
@@ -148,6 +148,15 @@ describe.if(process.platform === "linux")("a send that meets an unused Agy drawi
       return false;
     };
     expect(await agySelectionToSend(f.id)).toBeNull();
+  }));
+
+  it("types once into an Agy that Herdr names only after the screen is read", () => withOwner(async f => {
+    const target = await redrawing(f, "", 0);
+    let asked = 0;
+    f.hooks.pid = () => ++asked === 1 ? 0 : process.pid;
+    await send(f, target);
+    expect(f.replies).toMatchObject([{ ok: true }]);
+    expect(f.writes).toEqual([pasted, enter]);
   }));
 
   it("asks Herdr for nothing more than any other look while the start screen stands", () => withOwner(async f => {

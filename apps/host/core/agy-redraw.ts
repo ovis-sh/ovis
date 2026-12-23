@@ -6,9 +6,9 @@ import { type ClaudeInputLook, REDRAW_WAIT_MS, RedrawWait } from "./claude-redra
 
 /**
  * agySelection for a send: an unused Agy caught between clearing its start screen and drawing it again is looked at
- * again (RedrawWait). Only the process in front before the first read of the screen may be selected, by that look or a later
- * one. Another process or conversation, any other screen, somebody typing in the pane, or a runtime that does not answer
- * in time ends the wait.
+ * again (RedrawWait). Where the first look names the process in front before it reads the screen, only that process may be
+ * selected, by that look or a later one. Another process or conversation, any other screen, somebody typing in the pane,
+ * or a runtime that does not answer in time ends the wait.
  *
  * Herdr 1 keeps a column of a pane for its scrollbar and reports the pane's size without saying so. Ovis's first attach
  * to the pane, often the send's own, then makes the terminal a column wider, and Agy 1.6.2 clears its screen and draws
@@ -18,11 +18,11 @@ export async function agySelectionToSend(paneId: string, pasted?: string): Promi
   const typed = inputLedger.inputMark(paneId), conversed = agyVisitStore(paneId) !== null;
   let screen: string | undefined, unused: string | undefined;
   let selection = await agySelection(paneId, pasted, (text, process) => { screen = text; unused = process; });
-  // It holds a conversation, or is not to be told: no screen was read
-  if (screen === undefined) return selection;
+  // No screen was read, or no process was named before it: there is nothing to compare or to wait for
+  if (screen === undefined || unused === undefined) return selection;
   const visit = agyVisit(paneId), own = `${unused}:${visit}`;
   if (selection !== null) return selection === own ? selection : null;
-  if (conversed || unused === undefined) return null;
+  if (conversed) return null;
   const until = performance.now() + REDRAW_WAIT_MS;
   /** The answer, or null once the wait is over: a call to the runtime has a far longer limit of its own. */
   const inTime = async <T>(answer: Promise<T>): Promise<T | null> => {
