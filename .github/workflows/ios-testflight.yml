@@ -119,7 +119,7 @@ jobs:
           UPLOAD: ${{ inputs.upload }}
           SUBMIT: ${{ inputs.submit_for_review }}
         run: |
-          if [ "$RELEASE_REF" != refs/heads/main ]; then
+          if [ "$RELEASE_REF" != refs/heads/small/0.5.20 ]; then
             echo "::error::Run an iOS TestFlight build from main, not $RELEASE_REF." >&2
             exit 1
           fi
@@ -197,8 +197,8 @@ jobs:
           fi
           gh attestation verify "$dir/dist-shell.tar.gz" \
             --repo "$GH_REPO" \
-            --cert-identity "https://github.com/$GH_REPO/.github/workflows/release.yml@refs/heads/main" \
-            --source-ref refs/heads/main \
+            --cert-identity "https://github.com/$GH_REPO/.github/workflows/release.yml@refs/heads/small/0.5.20" \
+            --source-ref refs/heads/small/0.5.20 \
             --deny-self-hosted-runners \
             --format json > "$dir/attestation.json"
           attested_sha=$(bun -e '

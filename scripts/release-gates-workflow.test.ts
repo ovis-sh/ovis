@@ -88,7 +88,7 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
         checkoutRef(verify!) === undefined &&
         checkoutRef(prepare!) === "${{ needs.verify.outputs.sha }}" &&
         checkoutRef(upload!) === "${{ needs.verify.outputs.sha }}" &&
-        runs(verify, 'if [ "$RELEASE_REF" != refs/heads/main ]; then') &&
+        runs(verify, 'if [ "$RELEASE_REF" != refs/heads/small/0.5.20 ]; then') &&
         runs(verify, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]') &&
         runs(verify, 'gh attestation verify "$dir/dist-shell.tar.gz"') &&
         runs(verify, 'if [ "$attested_sha" != "$tag_sha" ]; then');
@@ -108,7 +108,7 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
         checkoutRef(verify!) === undefined &&
         checkoutRef(prepare!) === "${{ needs.verify.outputs.sha }}" &&
         checkoutRef(upload!) === "${{ needs.verify.outputs.sha }}" &&
-        runs(verify, 'if [ "$RELEASE_REF" != refs/heads/main ]; then') &&
+        runs(verify, 'if [ "$RELEASE_REF" != refs/heads/small/0.5.20 ]; then') &&
         runs(verify, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]') &&
         runs(verify, 'gh attestation verify "$dir/dist-shell.tar.gz"') &&
         runs(verify, 'if [ "$attested_sha" != "$tag_sha" ]; then');

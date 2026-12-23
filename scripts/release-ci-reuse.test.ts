@@ -1047,6 +1047,8 @@ if asked "$@"; then printf '%s\\n' $PASSED; else printf '%s\\n' $ANY; fi
       // a merge queue run: the main commit its group was built on (the event's base_sha), not HEAD's parent, so the
       // ratchets see every pull request of the group
       expect(await handed({ GITHUB_EVENT_NAME: "merge_group", EVENT_BASE: a, LAST_GREEN: "" })).toBe(`RATCHET_BASE=${a}`);
+      // a manual run is held to the release this branch grew from
+      git("tag", "v0.5.19", head);
       const validate = Bun.YAML.parse(read(".github/workflows/release-validate.yml")) as typeof ci;
       for (const [name, workflow] of [["ci", ci], ["release", validate]] as const) {
         const checkout = join(dir, name);

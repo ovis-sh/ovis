@@ -103,7 +103,8 @@ jobs:
       - name: Fetch the base the ratchets compare with
         id: baseline
         run: |
-          git fetch --no-tags --depth=1 origin refs/heads/main
+          # this branch grew from v0.5.19, so its lists are held to that release's
+          git fetch --no-tags --depth=1 origin refs/tags/v0.5.19
           base=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
           echo "RATCHET_BASE=$base" >> "$GITHUB_OUTPUT"
       - id: upgrade-fixtures
