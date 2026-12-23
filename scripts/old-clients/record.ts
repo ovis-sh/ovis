@@ -20,7 +20,7 @@ import { type Shipped, shippedClient } from "./client.ts";
 import { FRAMES } from "./frames.ts";
 import { LEFT_OUT, OTHERS } from "./others.ts";
 import { join, type Shape, shapeOf } from "./shape.ts";
-import { ANSWERS, answerOf, found, type Line, openPc, type Request, send, SHIPPED } from "./visit.ts";
+import { ANSWERS, answerOf, found, type Line, openPc, pathThere, type Request, send, SHIPPED } from "./visit.ts";
 
 const COMMITS: Record<Shipped, string> = {
   "0.4.20": "c32bded266211f696be2afcd899107af4fc3b8de", "0.5.17": "7ebb01a41f053f16f92812e54d2b558cffd93cd2",
@@ -38,10 +38,11 @@ const making = { ...pc.world, need: pc.need, subscription: pc.push.subscription 
 // ── The lines of the step that runs ──
 const lines: Line[] = [];
 let asked: Request[] = [];
-let sent: Record<string, unknown>[] = [];
-let came = new Map<string, Shape>();
+let sent: { sent: Record<string, unknown>; on: number }[] = [];
+let came = new Map<string, { came: string; shape: Shape; on: number }>();
+/** how many WebSockets were opened so far */
+let sockets = 0;
 let waiting: Promise<unknown>[] = [];
-let stream = "";
 /** When something came that was new in this step, and the type of every message that came. */
 let news = 0;
 let answers = 0;
@@ -49,31 +50,43 @@ const errors: string[] = [];
 const silent: string[] = [];
 const types: string[] = [];
 
-/** One line for a request that was made again; the last answer is the one the step leads to. */
-function heard(request: Request): void {
+/** One line for a request that was made again; the last answer is the one the step leads to. `already`: how much the other PC had been asked before it. */
+function heard(answered: Request, already = 0): void {
   answers++;
+  const address = answered.request.split(" ")[1]!;
+  const there = address.startsWith("/api/machines/") && pc.reached.slice(already).includes(pathThere(address));
+  const request: Request = { ...answered, ...(there ? { there } : {}) };
   const key = (one: Request): string => JSON.stringify([one.request, one.headers, one.body]);
   if (!asked.some((one) => JSON.stringify(one) === JSON.stringify(request))) news = Date.now();
   asked = [...asked.filter((one) => key(one) !== key(request)), request];
 }
-function frame(direction: "sent" | "came", data: string | ArrayBuffer | Buffer): void {
+/** What went over a WebSocket: the one opened last, or `on`. */
+function frame(direction: "sent" | "came", data: string | ArrayBuffer | Buffer, on = sockets - 1): void {
   if (typeof data !== "string") return;
-  const message = JSON.parse(data) as { type: string; pane_id?: string; flow?: { stream_id: string } };
+  const message = JSON.parse(data) as { type: string; pane_id?: string };
   if (direction === "came") {
-    stream = message.flow?.stream_id ?? stream;
     types.push(message.type);
     // an answer is one for the pane it was asked for
     const pane = Object.values(ANSWERS).includes(message.type) && "pane_id" in message ? { pane_id: `=${message.pane_id}` } : {};
-    const [known, shape] = [came.get(message.type), { ...shapeOf(message) as object, ...pane }];
+    const key = `${on} ${message.type}`;
+    const [known, shape] = [came.get(key)?.shape, { ...shapeOf(message) as object, ...pane }];
     const all = known === undefined ? shape : join(known, shape);
     if (JSON.stringify(all) !== JSON.stringify(known)) news = Date.now();
-    came.set(message.type, all);
-  } else if (!sent.some((one) => JSON.stringify(one) === data || (message.type === "pty-ack" && one["type"] === "pty-ack"))) sent.push(message);
+    came.set(key, { came: message.type, shape: all, on });
+  } else {
+    // of the acknowledgements of a terminal's output one will do, for the stream the output comes in then
+    const ack = message.type === "pty-ack";
+    if (!sent.some((one) => one.on === on && (ack ? one.sent["type"] === "pty-ack" && one.sent["pane_id"] === message.pane_id : JSON.stringify(one.sent) === data))) {
+      sent.push({ sent: ack ? { ...message, stream_id: "{stream}" } : message, on });
+    }
+  }
 }
 /** The words of this run by their names: `w2:p1` is `{claude}`, as itself and as an address has it. */
 function hide(text: string, names: Record<string, string>): string {
   for (const [name, value] of Object.entries(names).filter(([name]) => name !== "repo").sort(([, a], [, b]) => b.length - a.length)) {
-    for (const form of new Set([value, encodeURIComponent(value)])) text = text.replace(new RegExp(`(?<![\\w:]|%3A)${RegExp.escape(form)}(?![\\w:]|%3A)`, "g"), `{${name}}`);
+    // a PC's id is told by itself; a terminal's may be a part of something longer
+    const [before, after] = name === "machine" ? ["", ""] : ["(?<![\\w:]|%3A)", "(?![\\w:]|%3A)"];
+    for (const form of new Set([value, encodeURIComponent(value)])) text = text.replace(new RegExp(`${before}${RegExp.escape(form)}${after}`, "g"), `{${name}}`);
   }
   return text;
 }
@@ -88,11 +101,12 @@ async function step(name: string, run: () => Promise<unknown>): Promise<void> {
   for (const end = Date.now() + 8_000; Date.now() - news < 2_000 && Date.now() < end;) await Bun.sleep(50);
   await Promise.all(waiting);
   const asks = name.startsWith("Claude Code asks");
-  const now: Line[] = [{ step: name, ...(asks ? { asks } : {}) }, ...sent.map((message) => ({ sent: message })), ...asked,
-    ...[...came].map(([type, shape]) => ({ came: type, shape })), ...pc.push.received.slice(pushed).map(({ payload }) => ({ pushed: alertOf(shapeOf(payload)) }))];
+  const over = <T extends { on: number }>({ on, ...line }: T) => ({ ...line, ...(on === sockets - 1 ? {} : { on }) });
+  const now: Line[] = [{ step: name, ...(asks ? { asks } : {}) }, ...sent.map(over), ...asked, ...[...came.values()].map(over),
+    ...pc.push.received.slice(pushed).map(({ payload }) => ({ pushed: alertOf(shapeOf(payload)) }))];
   // what is read again and answered as before is no news
   const before = new Set(lines.map((line) => JSON.stringify(line)));
-  lines.push(...now.map((line) => JSON.parse(hide(JSON.stringify(line), { ...pc.names(), ...(stream ? { stream } : {}) })) as Line)
+  lines.push(...now.map((line) => JSON.parse(hide(JSON.stringify(line), pc.names())) as Line)
     .filter((line) => !("request" in line && line.request.startsWith("GET ") && before.has(JSON.stringify(line)))));
   [asked, sent, came, waiting] = [[], [], new Map(), []];
 }
@@ -103,13 +117,14 @@ const headersOf = (headers: Headers | Record<string, string>): { headers?: Recor
 };
 /** Asks as the client does, and writes it down. */
 async function ask(address: string, init: RequestInit = {}): Promise<Response> {
+  const already = pc.reached.length;
   const response = await fetch(new URL(address, pc.origin), init);
   const { body } = init;
   heard({
     request: `${init.method ?? "GET"} ${address}`, ...headersOf(new Headers(init.headers)),
     ...(typeof body === "string" ? { body: JSON.parse(body) } : body instanceof Blob ? { body: { base64: Buffer.from(await body.arrayBuffer()).toString("base64") } } : {}),
     status: response.status, answer: answerOf(await found(response.clone())),
-  });
+  }, already);
   return response;
 }
 
@@ -130,12 +145,26 @@ async function visit(page: Page): Promise<void> {
   await pc.need("prompt");
   await step("The answer", () => press(/^(1\.? ?)?Yes$/));
   await step("The files", () => press("Browse files"));
+  // the files stand over the list
+  await page.keyboard.press("Escape");
+  await step("Another PC", async () => {
+    await pc.need("machine");
+    await page.getByText("Sam's laptop").first().waitFor();
+    await page.locator("xpath=(//*[text()=\"Sam's laptop\"]/following::*[text()='ovis-test-shop'])[1]").click();
+  });
+  await step("The chat there", () => press("Chat"));
+  await step("A message there", async () => {
+    const box = page.locator("textarea:visible").last();
+    await box.fill("Try it twice");
+    await box.press("Enter");
+  });
 }
 await withBrowserPage(browser, { width: 1280, height: 800, waitForLive: false, checkErrors: false, preserveSettings: true }, async ({ page }) => {
   page.on("pageerror", (error) => errors.push(String(error)));
   page.on("websocket", (socket) => {
-    lines.push({ opened: new URL(socket.url()).pathname + new URL(socket.url()).search });
-    socket.on("framesent", ({ payload }) => frame("sent", payload)).on("framereceived", ({ payload }) => frame("came", payload));
+    lines.push({ opened: hide(new URL(socket.url()).pathname + new URL(socket.url()).search, pc.names()) });
+    const on = sockets++;
+    socket.on("framesent", ({ payload }) => frame("sent", payload, on)).on("framereceived", ({ payload }) => frame("came", payload, on));
   });
   page.on("response", (response) => {
     const { pathname, search } = new URL(response.url());
@@ -143,11 +172,13 @@ await withBrowserPage(browser, { width: 1280, height: 800, waitForLive: false, c
     const request = response.request();
     waiting.push((async () => {
       const type = response.headers()["content-type"] ?? "";
-      // a stream never ends for the browser, and of what the page gave up it keeps nothing: those are asked once more
-      const kept = type.startsWith("text/event-stream") ? null : await response.body().catch(() => null);
-      if (kept === null && request.method() !== "GET") throw new Error(`No answer to ${request.method()} ${pathname}`);
-      const answer = answerOf(await found(kept === null ? await fetch(response.url()) : new Response(new Uint8Array(kept), { headers: { "content-type": type } })));
-      heard({ request: `${request.method()} ${pathname}${search}`, ...headersOf(await request.allHeaders()), ...(request.postData() ? { body: request.postDataJSON() as unknown } : {}), status: response.status(), answer });
+      const asIs = { method: request.method(), ...headersOf(await request.allHeaders()) };
+      // a stream never ends for the browser, and of what the page gave up or did not read it keeps nothing: those are
+      // asked once more, which for a request that changes something only `seen` bears
+      const kept = type.startsWith("text/event-stream") ? null : await Promise.race([response.body().catch(() => null), Bun.sleep(5_000).then(() => null)]);
+      if (kept === null && request.method() !== "GET" && !pathname.endsWith("/seen")) throw new Error(`No answer to ${request.method()} ${pathname}`);
+      const answer = answerOf(await found(kept === null ? await fetch(response.url(), { ...asIs, body: request.postData() }) : new Response(new Uint8Array(kept), { headers: { "content-type": type } })));
+      heard({ request: `${request.method()} ${pathname}${search}`, ...(asIs.headers ? { headers: asIs.headers } : {}), ...(request.postData() ? { body: request.postDataJSON() as unknown } : {}), status: response.status(), answer });
     })());
   });
   await visit(page);
@@ -162,22 +193,30 @@ const tree = await tagTree(`v${version}`, COMMITS[version], [entry]);
 type Functions = Record<string, (...args: unknown[]) => unknown>;
 const module = await import(path(tree.root, entry)) as Functions;
 const functions: Functions = {};
+/** and those of another PC's browser panels */
+let panelsOf: (machine: string) => Functions = () => ({});
 if (version === "0.4.20") {
   const local = globalThis.fetch;
   globalThis.fetch = Object.assign(async (input: string | URL | globalThis.Request, init?: RequestInit) => typeof input === "string" && input.startsWith("/") ? await ask(input, init) : await local(input, init), { preconnect: local.preconnect });
   Object.assign(functions, Object.fromEntries(Object.entries(module).filter(([, held]) => typeof held === "function" && !/^class\b/.test(String(held)))));
 } else {
-  const { http: _http, pcBrowser: _pcBrowser, ...groups } = module["createHostClient"]!({ fetch: ask }) as Record<string, Functions>;
+  const { http: _http, pcBrowser, ...groups } = module["createHostClient"]!({ fetch: ask }) as Record<string, Functions> & { pcBrowser?: typeof panelsOf };
+  panelsOf = pcBrowser ?? panelsOf;
   // the browser panels' functions have short names: list, open, close
   for (const [group, held] of Object.entries(groups)) for (const [name, run] of Object.entries(held)) functions[group === "browser" ? `browser.${name}` : name] = run;
 }
 const unknown = Object.keys(functions).filter((name) => !(name in CALLS));
 if (unknown.length > 0) throw new Error(`calls.ts says nothing of ${unknown.join(", ")}`);
-const call = async (name: string): Promise<void> => {
-  const args = CALLS[name] as Args;
+/** The functions that are told which PC they ask. */
+const ofPc: string[] = [];
+const call = async (name: string, run = functions[name]!, machine = "local"): Promise<void> => {
   const before = answers;
   // a refusal is an answer too: it is written down like any other
-  await Promise.race([(async () => functions[name]!(...await args(making)))().catch(() => undefined), Bun.sleep(8_000)]);
+  await Promise.race([(async () => {
+    const args = await (CALLS[name] as Args)(making);
+    if (args.includes("local") && machine === "local") ofPc.push(name);
+    await run(...args.map((arg) => arg === "local" ? machine : arg));
+  })().catch(() => undefined), Bun.sleep(8_000)]);
   if (answers === before) silent.push(name);
 };
 
@@ -185,6 +224,7 @@ await step("Alerts are turned on", async () => { await call("registerPushSubscri
 await step("Claude Code asks, and the alert goes out", () => pc.world.ask());
 
 lines.push({ opened: "/ws" });
+sockets++;
 const socket = new WebSocket(pc.origin.replace("http", "ws") + "/ws");
 socket.addEventListener("message", ({ data }) => frame("came", data as string));
 await new Promise((resolve) => socket.addEventListener("open", resolve));
@@ -197,6 +237,11 @@ await step("The messages it did not send in the browser", async () => {
   }
 });
 await step("Its requests", async () => { for (const name of Object.keys(CALLS)) if (name in functions && typeof CALLS[name] !== "string") await call(name); });
+await step("Its requests to another PC", async () => {
+  const machine = await pc.need("machine");
+  for (const name of ofPc) await call(name, functions[name], machine);
+  for (const [name, run] of Object.entries(panelsOf(machine))) await call(`browser.${name}`, run, machine);
+});
 await step("Its other addresses", async () => { for (const [route, [address, init]] of Object.entries(await OTHERS(making))) if (code.includes(`api/${route}`)) await ask(address, init); });
 socket.close();
 tree.remove();

@@ -3,16 +3,16 @@ import type { World } from "./world.ts";
 
 /** What a request may need to exist, and by which name; the last three are how a client says whom it means a message for. */
 export type Need = "pane" | "tab" | "workspace" | "left" | "right" | "split_tab" | "prompt" | "revision" | "panel" | "code" | "device" | "output"
-  | "lifetime" | "terminal" | "selection";
+  | "machine" | "lifetime" | "terminal" | "selection";
 
 /**
  * Makes what one request needs, each thing once: `left` and `right` are the two halves of one new tab. `prompt` is the
- * question on the screen, or a new one.
+ * question on the screen, or a new one, and `machine` a second PC that this one reaches by its address.
  */
-export function maker(world: World, host: string): { need: (name: Need) => Promise<string>; made: () => Record<string, string> } {
+export function maker(world: World, host: string, another: () => { address: string; code: string }): { need: (name: Need) => Promise<string>; made: () => Record<string, string> } {
   const made = new Map<string, string>();
   const read = async <T>(path: string, init?: RequestInit): Promise<T> => await (await fetch(`${host}${path}`, init)).json() as T;
-  const post = async <T>(path: string, body: object): Promise<T> => await read<T>(path, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify(body) });
+  const post = async <T>(path: string, body: object): Promise<T> => await read<T>(path, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify(body) });
   type Pane = { pane_id: string; terminal_id: string; agent_session: { selection: string } };
   const roster = async () => (await read<{ machines: { snapshot: { herdr_lifetime: string; panes: Pane[] } }[] }>("/api/machines")).machines[0]!.snapshot;
   const pane = async (): Promise<Pane> => (await roster()).panes.find(({ pane_id }) => pane_id === world.names.claude)!;
@@ -39,6 +39,13 @@ export function maker(world: World, host: string): { need: (name: Need) => Promi
         if (id) return id;
       }
       throw new Error("The question never came");
+    },
+    async machine() {
+      const { machine: { id } } = await post<{ machine: { id: string } }>("/api/machines/address", { ...another(), name: "Sam's laptop" });
+      for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(100)) {
+        if ((await read<{ machines: { id: string; snapshot: unknown }[] }>("/api/machines")).machines.some((machine) => machine.id === id && machine.snapshot)) return id;
+      }
+      throw new Error("The other PC never showed its terminals");
     },
     lifetime: async () => (await roster()).herdr_lifetime,
     terminal: async () => (await pane()).terminal_id,

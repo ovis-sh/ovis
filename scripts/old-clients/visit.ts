@@ -17,14 +17,18 @@ export const SHIPPED = ["0.4.20", "0.5.17", "0.5.18", "0.5.19"] as const;
 export type Line =
   /** the part of the visit that begins; `asks`: here Claude Code asks its question */
   | { step: string; asks?: true }
-  /** a request, and its answer: a shape, the names of a stream's events with theirs, or the type and length of what is neither */
-  | { request: string; headers?: Record<string, string>; body?: unknown; status: number; answer: Answer }
-  /** the WebSocket, by its address, until it is closed: a client that is open gets no alerts */
+  /**
+   * a request, and its answer: a shape, the names of a stream's events with theirs, or the type and length of what is
+   * neither. `there`: it is the other PC that answered, whose answers look like this one's own.
+   */
+  | { request: string; headers?: Record<string, string>; body?: unknown; status: number; answer: Answer; there?: true }
+  /** a WebSocket, by its address: the client has one for each PC it was on, until it is closed. One that is open gets no alerts. */
   | { opened: string }
   | { closed: true }
-  | { sent: Record<string, unknown> }
-  /** a WebSocket message that came during the step */
-  | { came: string; shape: Shape }
+  /** a message; `on`: over which of its WebSockets, the first being 0, where that is not the last one */
+  | { sent: Record<string, unknown>; on?: number }
+  /** a message that came during the step */
+  | { came: string; shape: Shape; on?: number }
   | { pushed: Shape };
 export type Answer = { json: Shape } | { events: Record<string, Shape> } | { content: string; bytes: number };
 export type Request = Extract<Line, { request: string }>;
@@ -34,6 +38,8 @@ export interface Pc {
   origin: string;
   world: World;
   need: (name: Need) => Promise<string>;
+  /** what this PC asked of the other one (`{machine}`), by path, in order */
+  reached: string[];
   /** the endpoint of a browser's subscription, and what was pushed to it */
   push: Awaited<ReturnType<typeof startFakePushService>>;
   /** what of this run is known by a name */
@@ -68,39 +74,56 @@ async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): P
   const herdr = process.env["OVIS_HERDR_BIN"] || Bun.which("herdr") || "";
   Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none"), OVIS_HERDR_BIN: herdr, GIT_ALLOW_PROTOCOL: "file" });
   delete process.env["CLAUDE_CONFIG_DIR"];
-  const outside = globalThis.fetch;
-  undo.push(() => { globalThis.fetch = outside; });
+  let another: ReturnType<typeof serve> | undefined;
+  const reached: string[] = [];
+  const reach = ({ port, pathname }: URL): void => { if (port === String(another?.port)) reached.push(pathname); };
+  const { fetch: outside, WebSocket: Socket } = globalThis;
+  undo.push(() => { Object.assign(globalThis, { fetch: outside, WebSocket: Socket }); });
   globalThis.fetch = Object.assign(async (input: string | URL | globalThis.Request, init?: RequestInit) => {
-    const { hostname } = new URL(input instanceof globalThis.Request ? input.url : input);
-    if (hostname !== "127.0.0.1") throw new TypeError(`This PC has no internet (${hostname})`);
+    const url = new URL(input instanceof globalThis.Request ? input.url : input);
+    if (url.hostname !== "127.0.0.1") throw new TypeError(`This PC has no internet (${url.hostname})`);
+    reach(url);
     return await outside(input, init);
   }, { preconnect: outside.preconnect });
+  globalThis.WebSocket = new Proxy(Socket, { construct: (made, args: [string]) => { reach(new URL(args[0])); return Reflect.construct(made, args) as WebSocket; } });
   const push = await startFakePushService();
   undo.push(() => push.stop());
-  mkdirSync(path(root, "state"));
-  const host = createServer({
-    hostname: "127.0.0.1", port: 0, token: "", tailscaleOwner: null, stateDir: path(root, "state"), usage: new UsageService(undefined, []),
-    telemetry: new Telemetry({ stateDir: path(root, "state"), version: "0.0.0", env: {}, fetch: globalThis.fetch }), pushLoopbackHttp: true, alertTiming: { short: 1_000 }, ...(distDir === undefined ? {} : { distDir }),
-  });
-  undo.push(() => host.stop());
+  const serve = (name: string, options: Parameters<typeof createServer>[0]) => {
+    const stateDir = path(root, name);
+    mkdirSync(stateDir);
+    const server = createServer({
+      hostname: "127.0.0.1", port: 0, tailscaleOwner: null, stateDir, usage: new UsageService(undefined, []),
+      telemetry: new Telemetry({ stateDir, version: "0.0.0", env: {}, fetch: globalThis.fetch }), ...options,
+    });
+    undo.push(() => server.stop());
+    return server;
+  };
+  const host = serve("state", { token: "", pushLoopbackHttp: true, alertTiming: { short: 1_000 }, ...(distDir === undefined ? {} : { distDir }) });
   const origin = `http://127.0.0.1:${host.port}`;
-  const made = maker(world, origin);
+  // a second PC, with the same terminals
+  const made = maker(world, origin, () => {
+    another = serve("other", { token: "made-up", sidecar: false, registerBridge: false });
+    return { address: `http://127.0.0.1:${another.port}`, code: another.context.services.devices.startPairing().code };
+  });
   // from here on it knows its terminals, as a PC does that somebody opens
   const blind = await soon(async () => await made.need("lifetime").then(() => null, String));
   if (blind) throw new Error(`The host does not see its terminals: ${blind}`);
   return {
-    origin, world, push, need: made.need,
+    origin, world, push, need: made.need, reached,
     names: () => ({ ...world.names, ...made.made(), home: world.home, push: push.subscription.endpoint, push_key: push.subscription.keys.p256dh, push_auth: push.subscription.keys.auth }),
   };
 }
 
 /** The words of this run in place of their names; what nothing has made yet is made now. */
-async function fill(text: string, pc: Pc, stream: string, as: (value: string) => string = (value) => value): Promise<string> {
+async function fill(text: string, pc: Pc, as: (value: string) => string = (value) => value, stream = ""): Promise<string> {
   const known: Record<string, string> = { ...pc.world.names, ...pc.names(), stream };
   const words = new Map<string, string>();
   for (const [whole, name] of text.matchAll(/\{([a-z_]+)\}/g)) words.set(whole, as(name === "prompt" || !(name! in known) ? await pc.need(name as Need) : known[name!]!));
   return text.replace(/\{[a-z_]+\}/g, (whole) => words.get(whole)!);
 }
+
+/** What a request for the other PC is called there. */
+export const pathThere = (address: string): string => address.replace(/^\/api\/machines\/[^/]+|\?.*$/g, "").replace(/^\//, "/api/");
 
 /** What came: JSON, the first event of each type in a stream, or only what kind of thing it was and how long. */
 type Found = { json: unknown } | { events: Record<string, unknown> } | { content: string; bytes: number };
@@ -163,12 +186,16 @@ async function soon(check: () => string | null | Promise<string | null>, patienc
 /** Does again what the recording has, line by line, and answers what does not fit any more. */
 export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
   const faults: string[] = [];
-  const frames: Record<string, unknown>[] = [];
-  let socket: WebSocket | undefined;
+  const sockets: WebSocket[] = [];
+  const frames: { from: number; frame: Record<string, unknown> }[] = [];
+  /** the stream of a terminal's output, by the socket it comes over and the terminal */
+  const streams = new Map<string, string>();
   // what comes by itself may have come while the step before was still at work
-  let [step, before, since, pushedBefore, stream] = ["", 0, 0, 0, ""];
+  let [step, before, since, pushedBefore] = ["", 0, 0, 0];
   const say = (what: string, fault: string | null): void => { if (fault !== null) faults.push(`${step}: ${what}: ${fault}`); };
-  const filled = async <T>(value: T): Promise<T> => value === undefined ? value : JSON.parse(await fill(JSON.stringify(value), pc, stream)) as T;
+  const filled = async <T>(value: T, stream?: string): Promise<T> => value === undefined ? value : JSON.parse(await fill(JSON.stringify(value), pc, (name) => name, stream)) as T;
+  /** Whether what is asked of the other PC got there. */
+  const there = (path: string, already: number): string | null => pc.reached.slice(already).includes(path) ? null : "the other PC was not asked";
   // where much is broken already, the rest is not worth the wait
   const inTime = (check: () => string | null | Promise<string | null>): Promise<string | null> => soon(check, faults.length < 3 ? PATIENCE_MS : 500);
   /** One of those fits, or what each lacks. */
@@ -180,45 +207,54 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
   for (const line of lines) {
     if ("opened" in line) {
       before = since = frames.length;
-      socket = new WebSocket(pc.origin.replace("http", "ws") + line.opened);
+      const address = await fill(line.opened, pc, encodeURIComponent);
+      const already = pc.reached.length;
+      const socket = new WebSocket(pc.origin.replace("http", "ws") + address);
+      const from = sockets.push(socket) - 1;
       socket.addEventListener("message", ({ data }) => {
-        const frame = JSON.parse(data as string) as { type: string; flow?: { stream_id: string } };
-        stream = frame.flow?.stream_id ?? stream;
-        frames.push(frame);
+        const frame = JSON.parse(data as string) as { type: string; pane_id?: string; flow?: { stream_id: string } };
+        if (frame.flow) streams.set(`${from} ${frame.pane_id}`, frame.flow.stream_id);
+        frames.push({ from, frame });
       });
-      await new Promise((resolve, reject) => { socket!.addEventListener("open", resolve); socket!.addEventListener("close", reject); });
+      await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("close", reject); });
+      if (line.opened.includes("{machine}")) say(line.opened, await inTime(() => there("/ws", already)));
     } else if ("closed" in line) {
-      socket!.close();
+      for (const socket of sockets) socket.close();
     } else if ("step" in line) {
       step = line.step;
       [before, since] = [since, frames.length];
       pushedBefore = pc.push.received.length;
       if (line.asks) await pc.world.ask();
     } else if ("sent" in line) {
-      if (line.sent["type"] === "pty-ack") say("pty-ack", await inTime(() => stream === "" ? "no output came" : null));
-      await send(socket!, await filled(line.sent), () => frames.map(({ type }) => type as string));
+      const on = line.on ?? sockets.length - 1;
+      const output = `${on} ${await filled(line.sent["pane_id"] as string)}`;
+      if (line.sent["type"] === "pty-ack") say("pty-ack", await inTime(() => streams.has(output) ? null : "no output came"));
+      await send(sockets[on]!, await filled(line.sent, streams.get(output)), () => frames.flatMap(({ from, frame }) => from === on ? [frame["type"] as string] : []));
     } else if ("request" in line) {
-      const [method, address] = (await fill(line.request, pc, stream, encodeURIComponent)).split(" ") as [string, string];
+      const [method, address] = (await fill(line.request, pc, encodeURIComponent)).split(" ") as [string, string];
       const [body, answer] = [await filled(line.body), await filled(line.answer)];
       const ask = async (): Promise<string | null> => {
+        const already = pc.reached.length;
         const response = await fetch(new URL(address, pc.origin), {
           method, headers: line.headers ?? {},
           ...(body === undefined ? {} : { body: typeof (body as { base64?: unknown }).base64 === "string" ? Buffer.from((body as { base64: string }).base64, "base64") : JSON.stringify(body) }),
         });
         const came = await found(response, "events" in answer ? Object.keys(answer.events) : []);
+        const lost = line.there ? there(pathThere(address), already) : null;
+        if (lost !== null) return lost;
         return response.status === line.status ? lack(answer, came) : `HTTP ${response.status}, not ${line.status}: ${JSON.stringify(came).slice(0, 200)}`;
       };
       // a read may be a moment early; what changes something is asked once
       say(line.request, method === "GET" ? await inTime(ask) : await ask());
     } else if ("came" in line) {
       const shape = await filled(line.shape);
-      const from = before;
-      say(line.came, await oneFits(shape, () => frames.slice(from).filter(({ type }) => type === line.came)));
+      const [first, on] = [before, line.on ?? sockets.length - 1];
+      say(line.came, await oneFits(shape, () => frames.slice(first).flatMap(({ from, frame }) => from === on && frame["type"] === line.came ? [frame] : [])));
     } else {
       const from = pushedBefore;
       say("the alert", await oneFits(line.pushed, () => pc.push.received.slice(from).map(({ payload }) => payload)));
     }
   }
-  socket?.close();
+  for (const socket of sockets) socket.close();
   return faults;
 }
