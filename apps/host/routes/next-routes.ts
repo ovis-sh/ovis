@@ -13,11 +13,11 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
   if (!isNextApi(pathname)) return NO_ROUTE;
   setRequestRoute("/v1");
   if (next === null) return jsonResponse({ error: { code: "not_found", message: "This server shows another machine's terminals" } }, 404);
-  if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+  // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
+  const relay = next.socket(url, !permissions.readOnly);
+  if (relay) {
     if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Another page asks for this" } }, 403);
-    const relay = next.socket(url, !permissions.readOnly);
-    if (relay && ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
-    return jsonResponse({ error: { code: "not_found", message: `There is no ${pathname} to connect to like this` } }, 404);
+    if (ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
   }
   ctx.timeout(request, 60);
   return next.fetch(request, permissions.streamLifetime(devices)).then((answer) => answer ?? NO_ROUTE);

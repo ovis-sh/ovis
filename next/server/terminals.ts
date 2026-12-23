@@ -124,6 +124,8 @@ export class Terminals {
       // for all: who comes from now on opens it anew
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
       const there = await this.runtime.read().then(({ panes }) => panes.some(({ id }) => id === room.pane), () => true);
+      // one that has just come back is greeted first
+      await viewer.last;
       if (viewer.place !== place) return;
       const end = why ?? (there ? undefined : place.look ? "exited" : "gone");
       if (end) say(viewer, { type: "end", why: end });

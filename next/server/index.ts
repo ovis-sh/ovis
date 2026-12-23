@@ -63,7 +63,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
-      if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket");
+      if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       const refused = use("POST");
