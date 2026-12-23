@@ -47,7 +47,8 @@ async function startHerdr(): Promise<Live> {
   const server = Bun.spawn([HERDR!, "--session", "next", "server"], { env, stdout: "ignore", stderr: "ignore" });
   const socket = join(root, "config/herdr/sessions/next/herdr.sock");
   const kill = (): Promise<unknown> => { server.kill(); return server.exited; };
-  await until(() => ask(socket, "ping"));
+  const end = async (): Promise<void> => { await kill(); rmSync(root, { recursive: true, force: true }); };
+  await until(() => ask(socket, "ping")).catch(async (error: unknown) => { await end(); throw error; });
   return {
     runtime: herdr(socket), root, env, socket, kill,
     async open(folder, argv) {
@@ -56,7 +57,7 @@ async function startHerdr(): Promise<Live> {
       await ask(socket, "pane.send_text", { pane_id, text: `exec ${line}\r` });
       return pane_id;
     },
-    async [Symbol.asyncDispose]() { await kill(); rmSync(root, { recursive: true, force: true }); },
+    [Symbol.asyncDispose]: end,
   };
 }
 
@@ -69,7 +70,11 @@ async function startCore(): Promise<Live> {
     return out;
   };
   const socket = join(root, "run/herdr-core/next.sock");
-  await hc("server", "start");
+  const end = async (): Promise<void> => {
+    await hc("server", "stop").catch(() => undefined);
+    rmSync(root, { recursive: true, force: true });
+  };
+  await hc("server", "start").catch(async (error: unknown) => { await end(); throw error; });
   return {
     runtime: core(socket), root, env, socket,
     open: async (folder, argv) => (JSON.parse(await hc("run", "--bg", "--no-parent", "--cwd", folder, ...argv)) as { address: string }).address,
@@ -78,8 +83,7 @@ async function startCore(): Promise<Live> {
     async [Symbol.asyncDispose]() {
       // the terminals live on in a process of their own: only a core that is asked to stop ends that too
       await hc("server", "start").catch(() => undefined);
-      await hc("server", "stop").catch(() => undefined);
-      rmSync(root, { recursive: true, force: true });
+      await end();
     },
   };
 }
