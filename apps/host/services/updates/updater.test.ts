@@ -683,6 +683,8 @@ describe("managed source updates with real Git repositories and builds", () => {
     const stray = join(directory, "stray");
     await git(directory, "clone", "-q", "-b", "small", upstream, stray);
     await git(stray, "branch", "-q", "-M", "main");
+    // a tag of the person's own is no release
+    await git(stray, "tag", "v9.0.0-mine");
     const other = new Updater({ root: stray, stateDir: join(directory, "stray-state"), autoUpdate: false, publish() {}, activate: async (_next, persist) => persist() });
     await other.initialize();
     await other.request("check");

@@ -441,7 +441,7 @@ export class Updater {
    * version alone. Commits that are no release still need their history in the one they would be replaced by.
    */
   private async isRelease(revision: string): Promise<boolean> {
-    return await this.git("tag", "--points-at", revision, "--list", "v*") !== "";
+    return latestTag((await this.git("tag", "--points-at", revision)).split("\n"), "stable") !== undefined;
   }
 
   /** herdr's plugin checkout is shallow: fetch the missing history once before calling two commits unrelated. */
