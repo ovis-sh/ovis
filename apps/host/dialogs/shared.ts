@@ -105,6 +105,7 @@ type Responder =
   | "claude-approval"
   | "claude-plan"
   | "claude-confirm"
+  | "claude-auto-check"
   | "claude-held"
   | "claude-goal"
   | "claude-scrolled"

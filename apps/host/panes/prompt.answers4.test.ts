@@ -8,6 +8,7 @@ import { openOmoAsks } from "../agents/omo/omo-questions.ts";
 
 import { promptWaitEnded } from "./prompt-askings.ts";
 import { isHermesForeground } from "../agents/hermes/hermes-process.ts";
+import { answerKeys } from "./prompt-answer-keys.ts";
 import { parseInteractivePrompt, onPromptAnswering } from "./prompt-read.ts";
 import { handlePromptRequest } from "./prompt.ts";
 
@@ -462,11 +463,11 @@ describe("an answer and the menu it was made for (4/4)", () => {
   }, 20_000);
 
   test("offers no fallback card, and holds pending input, over an effort slider whose hint the reader cannot take", async () => {
-    // a hint cut inside a word, and one without the session-only key: the slider's Enter still
-    // saves the level as the default, so neither the fallback card nor a pending message may press it
+    // a hint without the session-only key: the slider's Enter still saves the level as the
+    // default, so neither the fallback card nor a pending message may press it
     const unread = [
-      claudeEffort(2, "  ←/→ to adjust · Enter to confirm · s for this ses\n  sion only · Esc to cancel"),
       claudeEffort(2, "  ←/→ to adjust · Enter to confirm · Esc to cancel"),
+      claudeEffort(2, "  ←/→ to adjust · Enter to confirm · Esc to\n  cancel"),
     ];
     for (const screen of unread) {
       expect(parseInteractivePrompt("claude", screen)).toBeNull();
@@ -476,7 +477,11 @@ describe("an answer and the menu it was made for (4/4)", () => {
         expect(await card()).toBeNull();
       });
     }
-    expect(registry.waits("claude", `${unread[1]}Some later output\n`)).toBe(false);
+    expect(registry.waits("claude", `${unread[0]}Some later output\n`)).toBe(false);
+    // one cut inside a word names the session-only key all the same: its card picks with that key
+    const cut = parseInteractivePrompt("claude", claudeEffort(2, "  ←/→ to adjust · Enter to confirm · s for this ses\n  sion only · Esc to cancel"))!;
+    expect(cut).toEqual(parseInteractivePrompt("claude", claudeEffort(2))!);
+    expect(answerKeys(cut, { option_index: 2 })).toEqual([{ text: "s" }]);
   });
 
   test("goes on ticking a multiple choice whose descriptions a narrowed pane wraps", async () => {
