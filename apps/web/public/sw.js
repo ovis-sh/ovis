@@ -237,6 +237,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname === "/ws") return;
+  // the new Ovis (next/) on the same address: its page must never be kept as this app's shell
+  if (/^\/(?:next|v1)(?:\/|$)/.test(url.pathname)) return;
 
   if (RELAY_RESOURCES) {
     const scope = new URL(self.registration.scope).pathname;

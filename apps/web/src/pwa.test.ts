@@ -201,6 +201,12 @@ describe("a service worker under a new cache name", () => {
     expect(await worker.navigate()).toBe("old shell");
   });
 
+  it("leaves the new Ovis on the same address alone, so its page never becomes this app's shell", () => {
+    const worker = serviceWorker(old());
+    expect(["/next", "/next/pane/p", "/v1/events"].map((path) => worker.fire(path).answer)).toEqual([undefined, undefined, undefined]);
+    expect(worker.fire("/nextcloud").answer).toBeDefined();
+  });
+
   it("has no shell to give a device that never loaded the app online", async () => {
     const worker = serviceWorker({});
     await worker.update();
