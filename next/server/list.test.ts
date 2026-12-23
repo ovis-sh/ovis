@@ -57,7 +57,7 @@ it("listens to nothing once the right to read ended, even before the first event
   const stopped = Promise.withResolvers<void>();
   const listen = list.listen.bind(list);
   list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
-  const answer = await createNext(fake({ reading }), list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  const answer = await createNext(fake({ reading }), null, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
   await stopped.promise;
   expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
