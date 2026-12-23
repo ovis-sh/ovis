@@ -25,7 +25,8 @@ const Layout = z.catch(z.object({
 }), {});
 const layoutOf = (answer: unknown) => Layout.parse((answer as { value?: unknown }).value ?? {});
 
-const OTHER = "other";
+/** The id the old Ovis has for it too. */
+const OTHER = "hc-other";
 
 /** Every terminal a layout names, in its order: `leaf` in Ovis's document, `terminal` in the app's. */
 function* terminalsIn(node: unknown): Generator<string> {
@@ -36,32 +37,37 @@ function* terminalsIn(node: unknown): Generator<string> {
   }
 }
 
+/** By address, the turn each terminal had when it was first read. */
+type FirstTurns = Map<string, number>;
+
 /**
  * hc's word, but that `herdr.seen` decides between finished and at rest: the last turn somebody looked at, which every
- * Herdr client writes.
+ * Herdr client writes. Where nobody has yet, a turn that ended since the terminal was first read is finished.
  */
-function statusOf({ turn, labels }: Terminal, state: string | null | undefined): Status {
+function statusOf({ address, turn, labels }: Terminal, state: string | null | undefined, first: FirstTurns): Status {
   if (state === "working" || state === "blocked") return state;
   if (state !== "done" && state !== "idle") return "unknown";
   const seen = labels["herdr.seen"];
-  return seen === undefined ? state : (turn ?? 0) > Number(seen) ? "done" : "idle";
+  const now = turn ?? 0;
+  if (seen !== undefined) return now > Number(seen) ? "done" : "idle";
+  return now > (first.get(address) ?? now) ? "done" : state;
 }
 
-function paneOf(terminal: Terminal): Pane {
+function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   const { address: id, status, records, foreground, labels, title, name } = terminal;
   const folder = foreground?.cwd || terminal.cwd;
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
   const agent = program ? agentNamed(program) : null;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder) };
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder) };
 }
 
 /**
  * hc has terminals and no workspaces: which one a terminal is in says the Herdr app's document, then the terminal's
  * label, then the terminal that started it. The documents give the order, and what neither names comes after.
  */
-export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layout>, own: z.infer<typeof Layout>): Omit<Reading, "version"> {
+export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layout>, own: z.infer<typeof Layout>, first: FirstTurns = new Map()): Omit<Reading, "version"> {
   // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
   const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
   const spaces = app.spaces ?? own.workspaces ?? [];
@@ -83,24 +89,27 @@ export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layo
     if (id === OTHER) return "Other terminals";
     const space = app.spaces?.find((candidate) => candidate.id === id);
     const given = members.map(({ labels }) => labels["ovis.workspace"] || labels["where"]?.split(" / ")[0]).find(Boolean);
-    return space?.name || given || folderName(space?.folder || paneOf(members[0]!).folder);
+    return space?.name || given || folderName(space?.folder || paneOf(members[0]!, first).folder);
   };
   return {
     workspaces: [...groups].filter(([, members]) => members.length > 0)
       .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address) })),
-    panes: [...live.values()].map(paneOf),
+    panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
   };
 }
 
 /** herdr-core, over its socket. */
 export function core(socket: string): Runtime {
+  let first: FirstTurns = new Map();
   return {
     kind: "herdr-core",
     async read() {
       const [list, app, own, status] = await Promise.all([
         ask(socket, "terminal.list"), ask(socket, "doc.get", { name: "herdr-app" }), ask(socket, "doc.get", { name: "ovis-layout" }), ask(socket, "server.status"),
       ]);
-      return { version: (status as { version: string }).version, ...arrange(Terminals.parse(list).terminals, layoutOf(app), layoutOf(own)) };
+      const { terminals } = Terminals.parse(list);
+      first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
+      return { version: (status as { version: string }).version, ...arrange(terminals, layoutOf(app), layoutOf(own), first) };
     },
   };
 }

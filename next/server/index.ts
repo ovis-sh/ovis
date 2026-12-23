@@ -28,8 +28,8 @@ export function createNext(runtime: Runtime): Next {
   };
 }
 
-/** How many events a reader may fall behind. It is cut off then, connects again and is told everything afresh. */
-const BEHIND = 64;
+/** How many bytes a reader may fall behind. It is cut off then, connects again and is told everything afresh. */
+const BEHIND = 1_000_000;
 /** A line that says nothing, so that no proxy takes a quiet stream for a dead one. */
 const PULSE_MS = 15_000;
 
@@ -54,6 +54,6 @@ function events(list: List, until: Until | undefined): Response {
       if (open) ends.push(stop); else stop();
     },
     cancel: end,
-  }, { highWaterMark: BEHIND });
+  }, new ByteLengthQueuingStrategy({ highWaterMark: BEHIND }));
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }

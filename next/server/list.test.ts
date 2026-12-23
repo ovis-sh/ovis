@@ -47,9 +47,15 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
     terminal("t1", { labels: { "herdr.space": "a", "ovis.workspace": "Shop" } }), terminal("t2", { labels: { "herdr.space": "b" } }), terminal("t3", { labels: { "herdr.space": "b" } }),
     terminal("t4", { parent: "t1" }), terminal("t5"), terminal("vps/t6"), terminal("t7", { state: "finished" }),
   ];
-  const names = ({ workspaces }: Omit<Reading, "version">) => workspaces.map(({ name, panes }) => `${name}: ${panes.join(" ")}`);
-  expect(names(arrange(terminals, {}, own))).toEqual(["t3: t3 t2", "Shop: t1 t4", "Other terminals: t5"]);
+  const names = ({ workspaces }: Omit<Reading, "version">) => workspaces.map(({ id, name, panes }) => `${id} ${name}: ${panes.join(" ")}`);
+  expect(names(arrange(terminals, {}, own))).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
   // where the Herdr app arranges the core, its document says what is where
   const app = { spaces: [{ id: "x", name: "Mine", tabs: [{ root: { content: { terminal: "t5" } } }] }] };
-  expect(names(arrange(terminals, app, own))).toEqual(["Mine: t5", "Shop: t1 t4", "t2: t2 t3"]);
+  expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
+});
+
+it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
+  const status = (turn: number, labels: Record<string, string>) =>
+    arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], {}, {}, new Map([["t1", 1]])).panes[0]!.status;
+  expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" })]).toEqual(["idle", "done", "idle", "done"]);
 });
