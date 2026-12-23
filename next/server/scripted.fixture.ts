@@ -25,6 +25,10 @@ export interface Orders {
   /** Asks about these commands the moment words are pasted, or with `deaf: "enter"` in place of taking them. */
   interrupt?: string[];
   working?: boolean;
+  /** Clears its terminal and shows a conversation, each line as Claude does. */
+  said?: string[];
+  /** Does so the moment words are pasted. */
+  moves?: string[];
 }
 
 /** Gives it orders, and tells what it did so far. */
@@ -33,7 +37,7 @@ export const scripted = (socket: string) => async (orders: Orders = {}): Promise
 
 if (import.meta.main) {
   const told: Told = { typed: "", messages: [], answers: [] };
-  const said: string[] = [];
+  let said: string[] = [], moves: string[] | undefined;
   let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, openedAt = 0, cursor = 0;
 
   const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
@@ -90,6 +94,7 @@ if (import.meta.main) {
       else if (deaf === "paste") deaf = undefined;
       else if (!open) {
         draft += input.slice(6, -6).replaceAll("\r", "\n");
+        if (moves) { said = moves; moves = undefined; process.stdout.write("\x1b[3J"); }
         if (deaf !== "enter" && interrupt.length) surprise(); else draw();
       }
     }
@@ -99,6 +104,8 @@ if (import.meta.main) {
     async fetch(request) {
       const orders = await request.json() as Orders;
       if (orders.after !== undefined) after = orders.after;
+      if (orders.moves) moves = orders.moves;
+      if (orders.said) { said = orders.said; process.stdout.write("\x1b[3J"); }
       if (orders.draft !== undefined) draft = orders.draft;
       if (orders.deaf) deaf = orders.deaf;
       if (orders.interrupt) interrupt = orders.interrupt;

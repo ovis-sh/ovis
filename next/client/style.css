@@ -41,7 +41,7 @@ pre { white-space: pre; }
 .gap { flex: 1; }
 
 /* ── The two boxes of a wide window ── */
-.beside { display: grid; grid-template-columns: 20rem minmax(0, 1fr); height: 100%; }
+.beside { display: grid; grid-template: minmax(0, 1fr) / 20rem minmax(0, 1fr); height: 100%; }
 .beside > .list { border-right: 1px solid var(--edge); }
 main { height: 100%; min-width: 0; display: flex; flex-direction: column; background: var(--ground); }
 .empty { margin: auto; padding: 2rem; text-align: center; color: var(--quiet); }
@@ -57,7 +57,9 @@ main { height: 100%; min-width: 0; display: flex; flex-direction: column; backgr
 .chips button[aria-pressed="true"] { background: var(--main); color: var(--on-main); font-weight: 600; }
 [data-theme="light"] .chips button:not([aria-pressed="true"], .suggested) { box-shadow: inset 0 0 0 1px var(--edge); }
 .list .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 calc(1.125rem + var(--right)) 1rem calc(1.125rem + var(--left)); }
-.notice { margin: .5rem 0; padding: .5rem .875rem; border-radius: .75rem; background: var(--raised); color: var(--quiet); font-size: .875rem; }
+.connections { flex: 1; min-width: 0; max-height: 2.5em; overflow: hidden; padding: 0 .25rem 0 1rem; color: var(--quiet); font-size: .8125rem; line-height: 1.25; text-align: right; }
+.connections span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.connections span:only-child { -webkit-line-clamp: 2; }
 .list h2 { margin: .75rem 0 .5rem; color: var(--quiet); font-size: .90625rem; font-weight: 600; }
 .waiting { display: grid; gap: .5625rem; }
 .waiting a { display: block; padding: .75rem .875rem; border-radius: 1rem; border-left: 4px solid var(--blocked); background: var(--raised); color: inherit; text-decoration: none; }

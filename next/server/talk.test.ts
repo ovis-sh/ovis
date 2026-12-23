@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
+import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
@@ -14,7 +15,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
     kind: "herdr", read: none, history: none, running: none, open: none, watched: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
-  const talk = new Talk(runtime, new Questions(runtime), new Receipts(null), new Turns());
+  const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns());
   return {
     typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
@@ -48,6 +49,19 @@ it("gives an agent at work the keys that queue a message, and those that stop it
   await stop();
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
 }, 10_000);
+
+it("presses no Enter where somebody typed into the line just before the words went in", async () => {
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const list = "---\nnext", rowed = (first: string): string => `${first}\n  ┃  next`;
+  for (const [words, stands, result] of [
+    ["Fix the login", "Fix the login", "delivered"], ["Fix the login", "[Pasted ~5 lines]", "delivered"], [list, rowed("---"), "delivered"],
+    ["Fix the login", "half a thouFix the login", "unclear"], ["Fix the login", "half a thou[Pasted ~5 lines]", "unclear"], [list, rowed("half a thou---"), "unclear"],
+  ] as const) {
+    const { message, typed } = pane("opencode", (after) => after === 1 ? draft!.replace("a draft", stands) : start!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([stands, await message(words)]).toEqual([stands, result]);
+    expect(typed).toEqual([{ text: words }, ...result === "delivered" ? [{ key: "enter" }] : []]);
+  }
+}, 20_000);
 
 it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
   const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");

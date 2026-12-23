@@ -1,4 +1,4 @@
-import { keySequence, type KeyBarExtra, type KeyBarKey, type StickyModifiers } from "./keys.ts";
+import { keySequence, sanitizeKeyBarExtras, type KeyBarExtra, type KeyBarKey, type StickyModifiers } from "./keys.ts";
 
 export interface KeyBarKeyItem {
   type: "key";
@@ -314,4 +314,61 @@ export function sanitizeKeyBarItems(raw: unknown, fallback: readonly KeyBarItem[
     if (result.length === KEY_BAR_ITEMS_MAX) break;
   }
   return result;
+}
+
+/**
+ * The key bar with its panel keys and key sequences, and the custom bar kept aside, in a key of its
+ * own: an older tab's sanitizer would drop those entries from the settings record and save it back
+ * without them. The record keeps the plain keys and modifiers as that older code's mirror.
+ */
+export const KEY_BAR_STORAGE_KEY = "ovis:key-bar";
+/** marks that this device has saved a key bar since the Send control existed, under its own key so an older tab cannot re-add a removed Send */
+export const KEY_BAR_SEND_STORAGE_KEY = "ovis:key-bar-send";
+export const KEY_BAR_INPUT_LINE_STORAGE_KEY = "ovis:key-bar-input-line";
+
+/** what a tab older than the panel keys, sequences, text keys and key names reads back as it wrote it */
+export function plainKeyBarItems(items: readonly KeyBarItem[]): KeyBarItem[] {
+  return items.filter((item) => (item.type === "key" && item.label === undefined) || item.type === "modifier");
+}
+
+/** the bar the settings record itself holds, the only place for it before KEY_BAR_STORAGE_KEY */
+export function recordedKeyBar(record: Readonly<Record<string, unknown>>): StoredKeyBar {
+  const extras = record["keyBarExtras"], custom = record["keyBarCustomItems"];
+  return {
+    keyBarItems: sanitizeKeyBarItems(record["keyBarItems"], Array.isArray(extras) ? migrateKeyBarItems(sanitizeKeyBarExtras(extras, [])) : DEFAULT_KEY_BAR_ITEMS),
+    keyBarCustomItems: Array.isArray(custom) ? sanitizeKeyBarItems(custom, []) : null,
+  };
+}
+
+export interface StoredKeyBar { keyBarItems: KeyBarItem[]; keyBarCustomItems: KeyBarItem[] | null }
+
+/**
+ * The bar of this device; `read` gives what is stored under a key. The settings record holds a bar (`recorded`) whose
+ * plain keys differ from the mirror this code wrote: an older tab edited the bar, and its edit wins. A record without
+ * one (`inRecord` false) has nothing to say about the bar.
+ * A bar not saved since the History key came (no `history` mark) that is one of the fixed layouts gets it (withHistoryKey).
+ * A bar no tab of this build wrote (no `controls` mark: an older tab's save drops the mark with the Input line switch,
+ * Paste and Attach files, which it draws itself) gets those three where that tab drew them (withControls).
+ */
+export function storedKeyBar(read: (key: string) => unknown, recorded: StoredKeyBar, inRecord: boolean): StoredKeyBar {
+  const stored = read(KEY_BAR_STORAGE_KEY);
+  const withAllControls = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withControls(items);
+  const withSend = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withSendKey(items);
+  if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) {
+    return { keyBarItems: withInputLineKey(withSendKey(withControls(withHistoryKey(recorded.keyBarItems)))), keyBarCustomItems: withSend(withAllControls(recorded.keyBarCustomItems)) };
+  }
+  const { items: storedItems, custom, history, controls, send, inputLine } = stored as Record<string, unknown>;
+  const { keyBarItems, keyBarCustomItems } = recordedKeyBar({ keyBarItems: storedItems, keyBarCustomItems: custom });
+  const hasSend = send === true || read(KEY_BAR_SEND_STORAGE_KEY) === true;
+  const hasInputLine = inputLine === true || read(KEY_BAR_INPUT_LINE_STORAGE_KEY) === true;
+  const olderEdit = inRecord && JSON.stringify(plainKeyBarItems(keyBarItems)) !== JSON.stringify(plainKeyBarItems(recorded.keyBarItems));
+  const items = olderEdit ? recorded.keyBarItems : keyBarItems;
+  const withHistory = history === true ? items : withHistoryKey(items);
+  const withControlsApplied = controls === true && !olderEdit ? withHistory : withControls(withHistory);
+  const customWithControls = controls === true ? keyBarCustomItems : withAllControls(keyBarCustomItems);
+  const withSendApplied = hasSend && !olderEdit ? withControlsApplied : withSendKey(withControlsApplied);
+  return {
+    keyBarItems: hasInputLine && !olderEdit ? withSendApplied : withInputLineKey(withSendApplied),
+    keyBarCustomItems: hasSend ? customWithControls : withSend(customWithControls),
+  };
 }

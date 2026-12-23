@@ -120,7 +120,7 @@ describe("terminal font stack", () => {
   it("bundles the Hangul face from Pretendard's 86 Hangul chunks with strictly Hangul unicode-ranges and zero Latin or box-drawing leakage", () => {
     const fontsCss = readFileSync(new URL("../fonts/fonts.css", import.meta.url), "utf8");
     expect(fontsCss).toContain('@import "./pretendard/pretendard-hangul.css";');
-    const paneTerminalCss = readFileSync(new URL("../components/PaneTerminal.css", import.meta.url), "utf8");
+    const paneTerminalCss = readFileSync(new URL("../../../../packages/terminal/terminal.css", import.meta.url), "utf8");
     expect(paneTerminalCss).not.toContain(`"${HANGUL_FAMILY}"`);
 
     const css = readFileSync(new URL("../fonts/pretendard/pretendard-hangul.css", import.meta.url), "utf8");
@@ -154,14 +154,14 @@ describe("terminal font stack", () => {
   });
 
   it("bundles the Powerline subset with only the eight separator glyphs and excludes them from Symbols Nerd Font Mono", () => {
-    const css = readFileSync(new URL("../components/PaneTerminal.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../../../packages/terminal/terminal.css", import.meta.url), "utf8");
     const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1]!);
     const powerline = faces.find((face) => face.includes(POWERLINE_FONT));
     const symbols = faces.find((face) => face.includes(SYMBOLS_FONT));
     expect(powerline).toBeDefined();
     expect(symbols).toBeDefined();
     const file = /url\("([^"]+)"\)/.exec(powerline!)![1]!;
-    const fontBytes = readFileSync(new URL(file, new URL("../components/", import.meta.url)));
+    const fontBytes = readFileSync(new URL(file, new URL("../../../../packages/terminal/", import.meta.url)));
     expect(fontBytes.byteLength).toBeLessThan(2048);
     expect(/unicode-range:\s*([^;]+);/.exec(powerline!)![1]!.trim()).toBe("U+E0A0-E0A3, U+E0B0-E0B3");
     expect(cmapRanges(fontBytes)).toEqual([[0xe0a0, 0xe0a3], [0xe0b0, 0xe0b3]]);

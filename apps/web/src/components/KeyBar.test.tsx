@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from "bun:test";
 import { act } from "react";
 
-import { KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../lib/keyBar.ts";
-import { KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS } from "../lib/keyRepeat.ts";
-import { NO_STICKY_MODIFIERS } from "../lib/keys.ts";
+import { KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../../../../packages/terminal/keyBar.ts";
+import { KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS } from "../../../../packages/terminal/keyRepeat.ts";
+import { NO_STICKY_MODIFIERS } from "../../../../packages/terminal/keys.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { KeyBar, type KeyBarProps } from "./KeyBar.tsx";
