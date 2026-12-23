@@ -11,8 +11,8 @@ export function compactWorktreeName(label: string): string {
 
 /** Whether git takes a branch of this name (git check-ref-format --branch): only for saying why it refused one. */
 export function gitBranchName(name: string): boolean {
-  if (name === "@" || name === "HEAD" || name.startsWith("-")) return false;
-  if (/[\p{Cc} ~^:?*[\\]|\.\.|@\{|\/\/|^\/|\/$|\.$/u.test(name)) return false;
+  if (name === "HEAD" || name.startsWith("-")) return false;
+  if (/(?![\u0080-\u009f])\p{Cc}|[ ~^:?*[\\]|\.\.|@\{|\/\/|^\/|\/$|\.$/u.test(name)) return false;
   return name.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
