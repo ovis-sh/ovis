@@ -1,0 +1,90 @@
+/** What the agents' folders share for reading a screen. */
+import type { Screen } from "./agent.ts";
+
+/** The screen's lines without colours and without the spaces at their ends. */
+export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
+
+const characters = (text: string): string[] => Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
+
+/** `line` as far as column `columns`: a Hangul syllable takes two. */
+export function upTo(line: string, columns: number): string {
+  if (Bun.stringWidth(line) <= columns) return line;
+  let width = 0, kept = "";
+  for (const char of characters(line)) {
+    width += Bun.stringWidth(char);
+    if (width > columns) break;
+    kept += char;
+  }
+  return kept.trimEnd();
+}
+
+/**
+ * Lines a terminal wrapped, as one. It wraps at a space, but breaks a word that is longer than `columns` where the line is
+ * full: no space stood there.
+ */
+export function joined(lines: readonly string[], columns = Infinity): string {
+  let text = "", full = false;
+  for (const line of lines.map((line) => line.trim()).filter(Boolean)) {
+    const broken = full && Bun.stringWidth(text.split(" ").at(-1)! + line.split(" ")[0]!) > columns;
+    text += text && !broken ? ` ${line}` : line;
+    full = Bun.stringWidth(line) >= columns;
+  }
+  return text;
+}
+
+/** Whether these lines are `text`, wrapped anywhere: within a line every space counts. */
+export function showsText(lines: readonly string[], text: string): boolean {
+  let rest = text.replace(/\s+/g, " ").trim();
+  for (const line of lines) {
+    const words = line.replace(/\s+/g, " ").trim();
+    if (!rest.startsWith(words)) return false;
+    rest = rest.slice(words.length).trimStart();
+  }
+  return rest === "";
+}
+
+/** Lines parted where one is empty. */
+export function paragraphs(lines: readonly string[]): string[][] {
+  const parts: string[][] = [[]];
+  for (const line of lines) if (line.trim()) parts.at(-1)!.push(line); else if (parts.at(-1)!.length > 0) parts.push([]);
+  return parts.filter((part) => part.length > 0);
+}
+
+/** An answer of a list: its words behind the number, the lines under them, and the column all of them begin in. */
+export interface Row { label: string; more: string[]; indent: number }
+
+/** Rows under each other, `1.` first, their pointer blanked; a line under one is its own when it is indented as its words are. */
+export function numbered(block: readonly string[]): Row[] | null {
+  const rows: Row[] = [];
+  let indent = 0;
+  for (const line of block) {
+    const [, before, number, words] = /^( *(\d+)\. +)(\S.*)$/.exec(line) ?? [];
+    if (words && Number(number) === rows.length + 1 && (rows.length === 0 || before!.length === indent)) {
+      indent = before!.length;
+      rows.push({ label: words, more: [], indent });
+    } else if (rows.length > 0 && line.slice(0, indent).trim() === "") rows.at(-1)!.more.push(line.slice(indent));
+    else return null;
+  }
+  return rows;
+}
+
+export interface Cell { char: string; dim: boolean; inverse: boolean }
+
+/** A line's characters with the two styles that tell a program's own words from typed ones. */
+export function cells(line: string): Cell[] {
+  let dim = false, inverse = false;
+  return line.split("\x1b[").flatMap((part, index) => {
+    const end = index === 0 ? 0 : part.indexOf("m") + 1;
+    const codes = end === 0 ? [] : part.slice(0, end - 1).split(/[;:]/).map(Number);
+    for (let at = 0; at < codes.length; at++) {
+      const code = codes[at]!;
+      if (code === 0) dim = inverse = false;
+      else if (code === 2) dim = true;
+      else if (code === 22) dim = false;
+      else if (code === 7 || code === 27) inverse = code === 7;
+      // the numbers of a colour are no styles
+      else if (code === 38 || code === 48 || code === 58) at += codes[at + 1] === 5 ? 2 : 4;
+    }
+    return characters(part.slice(end)).map((char) => ({ char, dim, inverse }));
+  });
+}
