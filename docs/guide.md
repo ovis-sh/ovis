@@ -481,14 +481,6 @@ An alert for an approval or a question with two short options (**Allow** / **Den
 the app, unless the question changed or was answered elsewhere meanwhile. Other questions, and
 alerts on iOS, in the relay app and on a device paired to watch only, open the pane.
 
-To get the same alerts in a chat app, choose a destination under **Settings → Alerts → Also send
-to**: an ntfy topic, a Slack or Discord webhook, a Telegram bot, or plain JSON to any URL. It is
-saved on this PC, owner-only, and shown masked afterwards. A message names the PC, the pane and
-what happened, with a link to the pane, never what the agent asked or said; but the pane goes by its
-terminal title, which an agent may take from your task. Alerts of several terminals that come together
-arrive as one message; JSON gets a post for each. The words are in the language of the app that last
-saved the destination's alerts, and in English for JSON. **Send a test** checks it.
-
 ### Using the app
 
 On a phone:
@@ -1012,7 +1004,6 @@ Optional features can send data off the PC:
 - [Subscription usage](#subscription-usage), when enabled, sends each provider's credentials to that provider's usage endpoint.
 - Updates fetch releases over the network; the panes of a PC added by its address are reached at that address.
 - Enabled push alerts go through the browser vendor's push service as encrypted notifications.
-- A destination under **Settings → Alerts → Also send to** gets each alert it chose in plain text: the PC's and the pane's names (a pane's is its terminal title, which an agent may take from your task, and its tab's name when the tab has one), what happened and a link to the pane.
 - The [Ovis relay](#through-the-ovis-relay), while it's on, carries everything between a paired phone and this PC through `relay.ovis.sh`, end-to-end encrypted: the relay sees connection addresses, timing and sizes, down to the timing of keystrokes, but none of the content. The app on the phone comes from `app.ovis.sh`, which itself sees only requests for the app's files, whose path names the PC. You have to trust whoever serves that app, since it's the code that holds the phone's key and shows you the PC ([trust model](relay.md#trust-model)).
 
 See [Access and safety](#access-and-safety) for who can connect to the app.

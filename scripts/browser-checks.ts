@@ -140,7 +140,7 @@ export const BROWSER_SURFACES: readonly BrowserSurface[] = [
   },
   {
     id: "alerts",
-    summary: "Web Push notifications, Discord/Telegram alert webhooks, sound alerts and droplet notices",
+    summary: "Web Push notifications, sound alerts and droplet notices",
     sources: /^(?:apps\/push-relay\/|apps\/web\/src\/components\/(?:Alert|Push|Droplet)|apps\/web\/src\/lib\/(?:push|alerts)|server\/(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?(?:push|alerts)[^/]*$)/,
     scripts: /^scripts\/(?:push-health-|alert-|droplet-|notification-startup-)/,
   },

@@ -27,10 +27,8 @@ const ALL = { input: true, done: "always", error: true } as const;
 function desk(options: Partial<Parameters<typeof createPushService>[0]> = {}, listed = pane("w1:p1", "working")) {
   const at = { inUse: true };
   const clock = handClock(() => pushes.over());
-  const hooks: string[] = [];
   const push = createPushService({
     loopbackHttp: true, stateDir, clock, inUse: () => at.inUse,
-    webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, destination: () => "chat", send: ({ kind, current }) => { if (current?.() !== false) hooks.push(kind); } },
     ...options,
   });
   push.subscribe(fake.subscription, ALL);
@@ -40,7 +38,7 @@ function desk(options: Partial<Parameters<typeof createPushService>[0]> = {}, li
     while (fake.received.length < count && Date.now() < deadline) await Bun.sleep(5);
     return fake.received.map(({ payload }) => payload.body);
   };
-  return { push, clock, at, hooks, received };
+  return { push, clock, at, received };
 }
 /** What makes each kind of alert, and what it says. */
 const KINDS = {
@@ -52,30 +50,28 @@ const KINDS = {
 } as const;
 
 describe("an alert while somebody is at a window", () => {
-  it.each(Object.entries(KINDS))("a %s goes out about ten seconds after they left, to the phone and to chat", async (_kind, [body, happens]) => {
-    const { push, clock, at, hooks, received } = desk();
+  it.each(Object.entries(KINDS))("a %s goes out about ten seconds after they left", async (_kind, [body, happens]) => {
+    const { push, clock, at, received } = desk();
     await happens(push);
     await clock.to(20_000);
     expect(fake.received).toEqual([]);
-    expect(hooks).toEqual([]);
     at.inUse = false;
     await clock.to(29_000);
     expect(fake.tries).toBe(0);
     await clock.to(34_000);
     expect(await received(1)).toEqual([body]);
-    expect(hooks).toHaveLength(1);
     await clock.to(60 * MINUTE);
     expect(fake.tries).toBe(1);
   });
 
   it.each([["question", 1], ["finish", 1], ["error", 1], ["ended", 0], ["terminals lost", 0]] as const)("a %s goes out %d time(s) after five minutes of a window in use all along", async (kind, times) => {
-    const { push, clock, hooks, received } = desk();
+    const { push, clock, received } = desk();
     await KINDS[kind][1](push);
     await clock.to(5 * MINUTE - 1);
     expect(fake.tries).toBe(0);
     await clock.to(60 * MINUTE);
     expect(await received(times)).toEqual(times === 1 ? [KINDS[kind][0]] : []);
-    expect([fake.tries, hooks.length]).toEqual([times, times]);
+    expect(fake.tries).toBe(times);
   });
 
   it("an error is not told once the agent works again", async () => {
@@ -131,13 +127,13 @@ describe("a finish that was read", () => {
   const SHOWN = { shown: true, marked: false };
 
   it.each(["local", "pc-2"])("is not told once somebody brought it into view (PC %s)", async (machineId) => {
-    const { push, clock, at, hooks } = desk();
+    const { push, clock, at } = desk();
     push.seed([pane("w1:p1", "working")], machineId);
     await push.onStatus("w1:p1", "done", machineId);
     push.finishRead("w1:p1", SHOWN, machineId);
     at.inUse = false;
     await clock.to(60 * MINUTE);
-    expect([fake.tries, hooks.length]).toEqual([0, 0]);
+    expect(fake.tries).toBe(0);
   });
 
   it("says nothing of another pane, of the same number on another PC, or of a question", async () => {
@@ -178,32 +174,6 @@ describe("a finish that was read", () => {
     at.inUse = false;
     await clock.to(60 * MINUTE);
     expect(fake.tries).toBe(0);
-  });
-
-  /** Whether the chat webhook would still send, some time after somebody brought the finish into view and left. */
-  async function chatAfterReading(happens: (push: ReturnType<typeof desk>["push"]) => Promise<void>): Promise<(boolean | undefined)[]> {
-    const tries: (() => boolean)[] = [];
-    const { push, clock, at } = desk({ webhook: { prefs: () => ALL, wants: () => true, generation: () => 0, destination: () => "chat", send: ({ current }) => { tries.push(current!); } } });
-    at.inUse = false;
-    await happens(push);
-    await clock.to(MINUTE);
-    const before = tries.map((current) => current());
-    at.inUse = true;
-    push.finishRead("w1:p1", SHOWN);
-    at.inUse = false;
-    return [...before, ...tries.map((current) => current())];
-  }
-
-  it.each([["Herdr 1", false], ["herdr-core", true]] as const)("is not sent to chat again once it was brought into view (%s)", async (_runtime, marked) => {
-    expect(await chatAfterReading(async (push) => {
-      await push.onStatus("w1:p1", "done");
-      push.finishRead("w1:p1", { shown: false, marked });
-      if (marked) await push.onStatus("w1:p1", "idle");
-    })).toEqual([true, false]);
-  });
-
-  it("leaves an error's message to chat alone", async () => {
-    expect(await chatAfterReading(KINDS.error[1])).toEqual([true, true]);
   });
 
   it("is not told when it was read in the Herdr app, which says idle by itself", async () => {

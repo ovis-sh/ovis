@@ -1,5 +1,4 @@
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
-import { createAlertWebhook } from "../services/notify/alert-webhook.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
 import { statusViews, type StatusDetails } from "./status-views.ts";
 import { StatusFailures } from "./status-failures.ts";
@@ -150,12 +149,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
-  const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver });
   const mutes = lifetime.register(keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences,
     () => lifetime.known === null ? undefined : { place: coreIdentity()?.socket ?? herdrSocketPath(), life: herdrLifetime(lifetime.known) }), kept => kept.resetLocal());
   const push = lifetime.register(createPushService({
     stateDir: options.stateDir ?? defaultStateDir(),
-    webhook: alertWebhook,
     serverId: options.serverId,
     timing: options.alertTiming,
     now: options.statusNow,
@@ -1143,7 +1140,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (local && shown && present.size > 0) workers?.seen(finish.pane);
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
-  return { push, alertWebhook, finishRead, atWork, finishAlertChanged, askChanged,
+  return { push, finishRead, atWork, finishAlertChanged, askChanged,
     get omo() { return omo; },
     get letta() { return letta; },
     get claudeAgents() { return claudeAgents; },

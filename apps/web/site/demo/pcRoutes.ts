@@ -9,8 +9,6 @@ import type { PushSubscriptionStatus, SessionHistoryAgent, SessionHistoryRespons
 import type { GitHubCliStatus, GitResolveResponse, PullRequestsOverviewResponse, WorkspaceCloneResponse } from "../../../../packages/protocol/pull-request.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
-import { ALERT_WEBHOOK_PRESETS, type AlertWebhookSave, type AlertWebhookView } from "../../../../packages/protocol/alert-webhook.ts";
-import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
 import { encodeOffer } from "../../../../packages/mux/relay-offer.ts";
 import { thisDeviceLabel } from "../../src/lib/phone.ts";
 import { DEMO_AGENT_CATALOG, DEMO_AGENT_CATALOG_EMPTY, DEMO_AGENT_CATALOG_NONE, DEMO_PUSH, PROMPT, SESSION_HISTORY_AGENTS, sessionHistoryRows, SPECS } from "./fixtures.ts";
@@ -559,7 +557,6 @@ export async function route(url: URL, method: string, init: RequestInit | undefi
     return error("demo", "Connect CLIProxyAPI from an installed server, not the public demo.", 409);
   }
   if (path === "/api/push" || path.startsWith("/api/push/")) return pushRoute(path, method, init);
-  if (path === "/api/alerts/webhook" || path === "/api/alerts/webhook/test") return alertWebhookRoute(path, method, init);
   if (path.startsWith("/api/machines/")) {
     const sharedMatch = /^\/api\/machines\/([^/]+)\/usage\/shared$/u.exec(path);
     if (USAGE_STATE === "multi-pc" && sharedMatch) {
@@ -794,34 +791,6 @@ async function pushRoute(path: string, method: string, init: RequestInit | undef
     return notFound();
   }
   return error("method_not_allowed", `${method} is not supported on ${path}`, 400);
-}
-
-/** Settings → Alerts → Also send to: kept in this page only, and never posted anywhere. */
-const NO_WEBHOOK: AlertWebhookView = { configured: false, preset: null, target: null, chat_id: null, alerts: DEFAULT_ALERTS, link: true, reachable_link: false, last_success_at: null, last_failure_at: null, last_error: null };
-let demoWebhook: AlertWebhookView = NO_WEBHOOK;
-const demoMask = (preset: string, secret: string): string => { if (preset === "telegram") return "…"; try { return `${new URL(secret).host}/…`; } catch { return "…"; } };
-
-function alertWebhookRoute(path: string, method: string, init: RequestInit | undefined): Response {
-  if (path === "/api/alerts/webhook/test" && method === "POST") {
-    if (!demoWebhook.configured) return error("webhook_not_configured", "no destination is set", 404);
-    demoWebhook = { ...demoWebhook, last_success_at: new Date().toISOString(), last_error: null };
-    return noContent();
-  }
-  if (path !== "/api/alerts/webhook") return error("method_not_allowed", `${method} is not supported on ${path}`, 400);
-  if (method === "GET") return noStore(demoWebhook);
-  if (method === "DELETE") { demoWebhook = NO_WEBHOOK; return noContent(); }
-  if (method !== "PUT") return error("method_not_allowed", `${method} is not supported on ${path}`, 400);
-  const body = (typeof init?.body === "string" ? JSON.parse(init.body) : {}) as Partial<AlertWebhookSave>;
-  const preset = body.preset;
-  if (!preset || !(ALERT_WEBHOOK_PRESETS as readonly string[]).includes(preset)) return error("invalid_webhook", "unknown destination", 400);
-  const secret = preset === "telegram" ? body.token : body.url;
-  const same = demoWebhook.configured && demoWebhook.preset === preset;
-  if (!secret && !same) return error("invalid_webhook", preset === "telegram" ? "a bot token is required" : "a URL is required", 400);
-  demoWebhook = { ...NO_WEBHOOK, configured: true, preset, target: secret ? demoMask(preset, secret) : demoWebhook.target,
-    chat_id: preset === "telegram" ? body.chat_id ?? (same ? demoWebhook.chat_id : null) : null, alerts: body.alerts ?? demoWebhook.alerts,
-    link: body.link ?? (same ? demoWebhook.link : true),
-    reachable_link: demoWebhook.reachable_link || !/^(?:localhost|.+\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])\.?$/i.test(location.hostname) };
-  return noStore(demoWebhook);
 }
 
 declare const __APP_VERSION__: string;

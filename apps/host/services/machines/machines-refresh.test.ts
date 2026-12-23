@@ -10,6 +10,7 @@ import { bridgeAgentNews, MachineManager, SOURCE_CHECK_INTERVAL_MS } from "./mac
 import { RemoteFailures } from "./remote-failures.ts";
 import { privateStateFs } from "../../platform/private-state.ts";
 import type { PushService } from "../notify/push-payload.ts";
+import { startFakePushService } from "../notify/push.fake.ts";
 import { createPushService } from "../notify/push.ts";
 import { REMOTE_LIMITS, RemoteResponseTooLarge } from "../../platform/remote-json.ts";
 
@@ -939,8 +940,10 @@ it("alerts once for another PC whose terminals all stopped, and passes the notic
 it("tells that another PC's terminal ended whose agent quit before it moved", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "herdr-machine-moved-"));
   cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }));
-  const told: string[] = [];
-  const pushService = createPushService({ stateDir, webhook: { prefs: () => null, wants: () => true, generation: () => 0, destination: () => null, send: ({ kind, pane_id }) => { told.push(`${kind} ${pane_id}`); } } });
+  const phone = await startFakePushService();
+  cleanups.push(() => phone.stop());
+  const pushService = createPushService({ stateDir, loopbackHttp: true });
+  pushService.subscribe(phone.subscription);
   const { manager, drive, remote, runtime, send } = await remoteFixture({ pushService });
   const at = (pane_id: string, agent: string | null) => { const next = snapshot(agent === null ? "unknown" : "idle"); Object.assign(next.panes[0]!, { pane_id, agent }); return next; };
   for (const agent of ["codex", null]) { remote.set(at("w1:p1", agent)); await drive.refresh(runtime); }
@@ -950,7 +953,8 @@ it("tells that another PC's terminal ended whose agent quit before it moved", as
   await drive.refresh(runtime);
   send({ type: "pane-exited", pane_id: "w2:p1" });
   await heard(manager, send);
-  expect(told).toEqual(["ended w2:p1"]);
+  await phone.waitFor(() => true, "the terminal's end", 5_000);
+  expect(phone.received.map(({ payload }) => `${payload.kind} ${payload.pane_id}`)).toEqual(["ended w2:p1"]);
 });
 
 describe("workspace order evidence through the manager", () => {

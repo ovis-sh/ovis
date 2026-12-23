@@ -10,6 +10,7 @@ import { CompletionTracker } from "../../panes/completion.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { handClock } from "../notify/alert-clock.fake.ts";
 import type { PushService } from "../notify/push-payload.ts";
+import { startFakePushService } from "../notify/push.fake.ts";
 import { createPushService } from "../notify/push.ts";
 import { MachineManager } from "./machines.ts";
 
@@ -36,20 +37,18 @@ async function remotePc() {
     websocket: { open(next) { socket = next; opened.resolve(); }, message() {} },
   });
   const root = mkdtempSync(join(tmpdir(), "ovis-machine-questions-"));
-  const told: string[] = [];
+  const phone = await startFakePushService();
   // an alert's wait ends only in quiet(): on the real clock a busy machine let it end before the pane's next change came
   const clock = handClock();
-  const service = createPushService({ stateDir: join(root, "push"), clock, timing: { short: 30, long: 30, longTurn: 0 }, webhook: {
-    prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook",
-    send: ({ kind, pane_id, delivered }) => { told.push(`${kind} ${pane_id}`); delivered?.(); },
-  } });
+  const service = createPushService({ stateDir: join(root, "push"), clock, timing: { short: 30, long: 30, longTurn: 0 }, loopbackHttp: true });
+  service.subscribe(phone.subscription, { input: true, done: "always" });
   let rosterRead = (_panes: readonly { pane_id: string; agent_status: AgentStatus }[]): void => {};
   const push: PushService = { ...service, seed: (panes, machineId, name, serverId, options) => {
     service.seed(panes, machineId, name, serverId, options);
     if (machineId === "remote" && options?.reconcileDeferrals) rosterRead(panes);
   } };
   const manager = new MachineManager(join(root, "state"), push, new CompletionTracker(null), async () => ({ ...session(), panes: [], agents: [] }));
-  cleanups.push(() => rmSync(root, { recursive: true, force: true }), () => bridge.stop(true), () => manager.stop());
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }), () => phone.stop(), () => bridge.stop(true), () => manager.stop());
   const drive = manager as unknown as Drive;
   const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "address", address: "https://pc.example", enabled: true, state: "connecting", error: null, snapshot: null, herdr: { version: "fixture", protocol: 22 } });
   drive.machines.set("remote", runtime);
@@ -77,7 +76,8 @@ async function remotePc() {
   const says = async (next: AgentStatus, heard = true): Promise<void> => { status = next; changes++; if (heard) await frame("pane-status", { pane_id: id, agent_status: next }); };
   await link();
   return {
-    told, says, link, drop: () => { drive.disconnect(runtime); },
+    told: () => phone.received.map(({ payload }) => `${payload.kind} ${payload.pane_id}`),
+    says, link, drop: () => { drive.disconnect(runtime); },
     moves: async (to: string, heard = true): Promise<void> => { const from = id; id = to; if (heard) await frame("pane-moved", { from, to }); },
     /** a pane it had not named yet is in a roster on the socket as waiting, and its finish comes before any other roster */
     finishesAfterRoster: async (next: string): Promise<void> => {
@@ -95,13 +95,13 @@ it("tells a question asked while the link was down once it is back, and once", a
   pc.drop();
   await pc.says("blocked", false);
   await pc.quiet();
-  expect(pc.told).toEqual([]);
+  expect(pc.told()).toEqual([]);
   await pc.link();
   await pc.quiet();
   pc.drop();
   await pc.link();
   await pc.quiet();
-  expect(pc.told).toEqual(["input w1:p1"]);
+  expect(pc.told()).toEqual(["input w1:p1"]);
 });
 
 it("tells the next question where the answer went by with the link down", async () => {
@@ -113,7 +113,7 @@ it("tells the next question where the answer went by with the link down", async 
   await pc.says("blocked", false);
   await pc.link();
   await pc.quiet();
-  expect(pc.told).toEqual(["input w1:p1", "input w1:p1"]);
+  expect(pc.told()).toEqual(["input w1:p1", "input w1:p1"]);
 });
 
 it("tells a question under the ID its pane moved to inside the wait, and never one of a pane that closed", async () => {
@@ -121,17 +121,17 @@ it("tells a question under the ID its pane moved to inside the wait, and never o
   await pc.says("blocked");
   await pc.moves("w2:p1");
   await pc.quiet();
-  expect(pc.told).toEqual(["input w2:p1"]);
+  expect(pc.told()).toEqual(["input w2:p1"]);
   await pc.says("working");
   await pc.says("blocked");
   await pc.closes();
   await pc.quiet();
-  expect(pc.told).toEqual(["input w2:p1"]);
+  expect(pc.told()).toEqual(["input w2:p1"]);
 });
 
 it("tells the finish of a pane that only the socket's own roster had shown waiting", async () => {
   const pc = await remotePc();
   await pc.finishesAfterRoster("w3:p1");
   await pc.quiet();
-  expect(pc.told).toEqual(["done w3:p1"]);
+  expect(pc.told()).toEqual(["done w3:p1"]);
 });

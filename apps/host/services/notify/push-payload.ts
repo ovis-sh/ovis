@@ -100,7 +100,6 @@ import {
 import { cleanLine, isDivider, parsedByPublicPrompt } from "../../dialogs/shared.ts";
 import { isLoopbackHost } from "../access/access.ts";
 import type { AlertClock } from "./alert-run.ts";
-import type { AlertWebhook } from "./alert-webhook.ts";
 import { parseQuestions, type QuestionMark, type SavedQuestion } from "./question-book.ts";
 import { privateStateRefusal } from "../../platform/private-state.ts";
 
@@ -338,7 +337,6 @@ export interface PushServiceOptions {
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */
   loopbackHttp?: boolean;
   onAlertDelivered?: () => void;
-  webhook?: Pick<AlertWebhook, "prefs" | "wants" | "generation" | "destination" | "send">;
 }
 
 /** readJson for the key pair and the subscriptions: one another account could write is refused, and no key is made in its place */
@@ -463,7 +461,7 @@ export function storedSubscription(entry: unknown, options: Parameters<typeof pa
 }
 
 /**
- * An alert's title as it is sent, here and to a chat service: a program names its terminal as long as it likes, and past
+ * An alert's title as it is sent: a program names its terminal as long as it likes, and past
  * 4,096 bytes a push service takes nothing at all. This many characters leave room for the prompt's text and, to the phone app, the PC's name.
  */
 const ALERT_TITLE_MAX = 200;

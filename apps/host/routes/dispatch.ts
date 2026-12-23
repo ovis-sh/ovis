@@ -56,7 +56,6 @@ import { machineExecRoute } from "./machine-exec.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
 import { handleAccountRequest } from "../account/routes.ts";
 import { handleRelayRequest } from "../relay/routes.ts";
-import { handleAlertWebhookRequest } from "../services/notify/alert-webhook.ts";
 import { handlePushRequest } from "../services/notify/push-requests.ts";
 
 export interface RequestServices {
@@ -219,17 +218,13 @@ function accountRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> 
   return NO_ROUTE;
 }
 
-/** CLIProxy and where alerts go: a webhook and push. */
+/** CLIProxy and push. */
 function notifyRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, permissions } = route;
   const { cliProxyRoutes } = ctx.services;
-  const { push, alertWebhook } = ctx.services.core;
+  const { push } = ctx.services.core;
   if (pathname === "/api/cliproxy" || pathname.startsWith("/api/cliproxy/")) { ctx.timeout(request, 60); return cliProxyRoutes.handle(request); }
 
-  // Settings → Alerts → Also send to: one destination this PC also posts its alerts to (a watching device: none, above)
-  if (pathname === "/api/alerts/webhook" || pathname === "/api/alerts/webhook/test") return (async () => {
-    try { return (await handleAlertWebhookRequest(request, pathname, alertWebhook, permissions.alertOwner))!; } catch (error) { return errorResponse(error); }
-  })();
   if (pathname === "/api/push" || pathname.startsWith("/api/push/")) return (async () => {
     try {
       // the subscription remembers its browser's stream keys, so that browser's own pairing is not

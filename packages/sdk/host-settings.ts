@@ -1,5 +1,4 @@
 import { parsePreferencesConflict, type PreferencesConflict, type PreferencesPut, type SharedPreferences } from "../protocol/preferences.ts";
-import type { AlertWebhookSave, AlertWebhookView } from "../protocol/alert-webhook.ts";
 import { MOVE_SUGGESTION_PATH, type MoveEndPreviousOffer, type MoveEndPreviousRequest, type MoveEndPreviousResponse, type MovePlanResponse, type MoveReopenRequest, type MoveReopenResponse, type MoveStartRequest, type MoveStopAllOffer, type MoveStopAllRequest, type MoveStopRequest, type MoveSuggestionFacts } from "../protocol/runtime-move.ts";
 import { machinePath, type RuntimeName } from "../protocol/machines.ts";
 import type { UpdateInstallRequest, StatuslineState, UsageReport } from "../protocol/protocol.ts";
@@ -224,27 +223,6 @@ export function createSettingsRequests(http: HostHttp) {
     return (await response.json()) as TelemetryStatus;
   }
 
-  /** Settings → Alerts → Also send to: the destination this PC also posts its alerts to, its URL or token masked. */
-  function fetchAlertWebhook(): Promise<AlertWebhookView> {
-    return getJson<AlertWebhookView>("/api/alerts/webhook", { cache: "no-store" });
-  }
-
-  async function saveAlertWebhook(save: AlertWebhookSave): Promise<AlertWebhookView> {
-    const response = await apiFetch("/api/alerts/webhook", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(save) });
-    if (!response.ok) throw await errorFrom("/api/alerts/webhook", response);
-    return (await response.json()) as AlertWebhookView;
-  }
-
-  async function removeAlertWebhook(): Promise<void> {
-    const response = await apiFetch("/api/alerts/webhook", { method: "DELETE" });
-    if (!response.ok) throw await errorFrom("/api/alerts/webhook", response);
-  }
-
-  async function testAlertWebhook(): Promise<void> {
-    const response = await apiFetch("/api/alerts/webhook/test", { method: "POST" });
-    if (!response.ok) throw await errorFrom("/api/alerts/webhook/test", response);
-  }
-
   function fetchMovePlan(signal: AbortSignal): Promise<MovePlanResponse> {
     return getJson("/api/runtime/move", { cache: "no-store", signal });
   }
@@ -260,7 +238,6 @@ export function createSettingsRequests(http: HostHttp) {
     requestUpdate, fetchHerdrUpdate, switchRuntime, fetchMoveSuggestion, answerMoveSuggestion, startMove,
     stopMovePane, prepareStopAll, confirmStopAll, prepareEndPrevious, confirmEndPrevious, reopenMoveAgents,
     installHerdrCore, cancelMove, requestHerdrUpdate, fetchPreferences, savePreferences, fetchTelemetry,
-    changeTelemetry, fetchAlertWebhook, saveAlertWebhook, removeAlertWebhook, testAlertWebhook,
-    fetchMovePlan, fetchSystem,
+    changeTelemetry, fetchMovePlan, fetchSystem,
   };
 }

@@ -9,7 +9,6 @@ import { alertFiltersChanged, updateAlertFilters, useAlertFilters } from "../lib
 import { alertMeWhenChips } from "./AlertChips.tsx";
 import type { PushActionResult } from "../lib/pushHealth.ts";
 import { PushTestControls } from "./PushTestControls.tsx";
-import { AlertWebhookGroup } from "./AlertWebhookGroup.tsx";
 import { previewAlertSound, unlockAlertSound } from "../lib/alertSound.ts";
 
 export function AlertsPage({ onEnableNotifications, machines }: { onEnableNotifications: () => Promise<PushActionResult>; machines: readonly Machine[] }) {
@@ -39,8 +38,6 @@ export function AlertsPage({ onEnableNotifications, machines }: { onEnableNotifi
       </SettingsRow>
     </SettingsGroup>
     <AlertPcsGroup machines={machines} />
-    {/* a destination's last failed post is said in its group, so the group stays in sight */}
-    <AlertWebhookGroup />
     </SettingsBare.Provider>
   );
 }

@@ -44,9 +44,6 @@ test.each([
   ["POST", "/api/devices/tailnet-nodes/block", 403, "local_required"],
   ["POST", "/api/devices/revoke-all", 403, "local_required"],
   ["POST", "/api/devices/pair/start", 403, "account_required"],
-  ["POST", "/api/alerts/webhook", 400, "method_not_allowed"],
-  ["PUT", "/api/alerts/webhook", 400, "invalid_webhook"],
-  ["DELETE", "/api/alerts/webhook", 204, undefined],
   ["GET", "/api/machines?verify_source_boot=other-remote", 404, "machine_not_found"],
 ] as const)("paired access: a listed device gets the same answer to %s %s", async (method, path, status, code) => {
   const { account, paired } = await peers();

@@ -231,7 +231,6 @@
   "apps/host/routes/agent-catalog-routes.test.ts": 1,
   "apps/host/routes/agents-routes.test.ts": 1,
   "apps/host/agents/agy/agy.test.ts": 1,
-  "apps/host/services/notify/alert-webhook.test.ts": 1,
   "apps/host/approvals/codex.test.ts": 1,
   "apps/host/approvals/hub.test.ts": 1,
   "apps/host/approvals/omo.test.ts": 1,

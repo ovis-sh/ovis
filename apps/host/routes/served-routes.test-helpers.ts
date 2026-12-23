@@ -26,8 +26,6 @@ export const SERVED: Readonly<Record<RoutePath, string>> = {
   "agent/rename": "POST",
   "agents": "GET",
   "agents/models": "GET",
-  "alerts/webhook": "GET PUT DELETE",
-  "alerts/webhook/test": "POST",
   "asks": "GET",
   "asks/answer": "POST",
   "asks/create": "POST",

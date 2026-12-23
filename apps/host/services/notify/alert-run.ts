@@ -29,7 +29,7 @@ export const RETRY_AFTER_MAX_MS = 60 * 60_000;
 export type AlertTry<T> = "held" | readonly { readonly to: T; readonly after: number }[];
 
 export interface AlertTryNow {
-  /** the first try: what is told once whatever becomes of the pushes (the chat webhook) goes with it */
+  /** the first try, not one after a push that failed */
   readonly first: boolean;
   /** it was held for as long as an alert is: it goes out though a window is in use */
   readonly overtime: boolean;

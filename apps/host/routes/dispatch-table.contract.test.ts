@@ -16,7 +16,6 @@ import { createServer } from "../index.ts";
 import { handleRequest, type ServerContext } from "./dispatch.ts";
 import * as machineProfile from "../services/machines/machine-profile.ts";
 import * as workspaceRoutes from "./workspace-routes.ts";
-import * as alertWebhook from "../services/notify/alert-webhook.ts";
 import * as paneRoutes from "./pane-routes.ts";
 import * as integrationsRoutes from "./integrations-routes.ts";
 import * as auth from "../services/access/auth.ts";
@@ -120,7 +119,7 @@ beforeAll(() => {
     [accountRoutes, "handleAccountRequest"], [relayRoutes, "handleRelayRequest"], [telemetry, "handleTelemetryRequest"],
     [preferencesModule, "handlePreferencesRequest"], [seenModule, "handleSeenRequest"], [systemStats, "handleSystemRequest"],
     [userFonts, "handleUserFontsRequest"], [usageModule, "handleUsageRequest"], [usageModule, "handleSharedUsageRequest"], [usageModule, "handleStatuslineRequest"],
-    [alertWebhook, "handleAlertWebhookRequest"], [backgroundAgent, "handleBackgroundAgentRequest"],
+    [backgroundAgent, "handleBackgroundAgentRequest"],
     [sessionHistory, "handleSessionHistoryRequest"], [sessionHistory, "handleSessionResumeRequest"], [staticRoutes, "serveStatic"],
     [machineFiles, "handleMachineFileRequest"],
   ] as const) answering(module, name);
@@ -249,8 +248,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "POST", "/api/usage/login/cancel"],
   ["owner", "GET", "/api/cliproxy"],
   ["owner", "GET", "/api/cliproxy/status"],
-  ["owner", "GET", "/api/alerts/webhook"],
-  ["owner", "POST", "/api/alerts/webhook/test"],
   ["owner", "GET", "/api/push"],
   ["owner", "POST", "/api/push/subscribe"],
   ["owner", "GET", "/api/health"],
@@ -382,8 +379,6 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/usage/login/cancel => 299 /api/usage/login/cancel timeout(60) usageLogin.handlePrompt",
   "owner GET /api/cliproxy => 299 unmatched timeout(60) timeout(60) cliProxyRoutes.handle",
   "owner GET /api/cliproxy/status => 299 unmatched timeout(60) timeout(60) cliProxyRoutes.handle",
-  "owner GET /api/alerts/webhook => 299 unmatched timeout(60) handleAlertWebhookRequest",
-  "owner POST /api/alerts/webhook/test => 299 unmatched timeout(60) handleAlertWebhookRequest",
   "owner GET /api/push => 299 unmatched timeout(60) handlePushRequest",
   "owner POST /api/push/subscribe => 299 unmatched timeout(60) handlePushRequest",
   "owner GET /api/health => 500 /api/health timeout(60) ping",

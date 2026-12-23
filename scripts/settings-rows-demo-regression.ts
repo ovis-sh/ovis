@@ -92,7 +92,7 @@ async function heldGroupLanding(browser: import("playwright-core").Browser, url:
   }
 }
 
-async function focusAndLandings(browser: import("playwright-core").Browser, url: string): Promise<void> {
+async function focusKept(browser: import("playwright-core").Browser, url: string): Promise<void> {
   const context = await appContext(browser, { viewport: { width: 1440, height: 900 }, locale: "en" });
   try {
     await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
@@ -113,15 +113,6 @@ async function focusAndLandings(browser: import("playwright-core").Browser, url:
     await dialog.getByRole("tabpanel", { name: "Terminal", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Edit key bar", "after a press on the open page's tab, Back from the key bar editor returns to Edit key bar");
 
-    const search = dialog.getByRole("searchbox", { name: "Search settings", exact: true });
-    const results = dialog.getByRole("region", { name: "Search results", exact: true });
-    await search.fill("webhook");
-    await results.locator("[data-section='alert-webhook']").waitFor();
-    await results.getByRole("button", { name: "Open Alerts", exact: true }).click();
-    await dialog.getByRole("tabpanel", { name: "Alerts", exact: true }).waitFor();
-    await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.dataset.section === "alert-webhook", undefined, { timeout: 10_000 });
-
-    await search.fill("");
     await openSettingsPage(page, "Agents");
     await page.evaluate(() => {
       const passing = window.fetch, held: (() => void)[] = [];
@@ -138,7 +129,7 @@ async function focusAndLandings(browser: import("playwright-core").Browser, url:
     await dialog.getByRole("button", { name: "Check again", exact: true }).waitFor();
     assert.equal(await focusedOn(".agents-check-again"), true, "and once the read lands");
     assert.deepEqual(errors, []);
-    console.log("PASS at 1440 a no-op tab press, a group the server fills in and Check again keep the focus where it belongs");
+    console.log("PASS at 1440 a no-op tab press and Check again keep the focus where it belongs");
   } finally {
     await context.close();
   }
@@ -1179,7 +1170,7 @@ try {
       if (part.next()) await runtimeInUse(browser, url);
       if (part.next()) await alertChipsReset(browser, url);
       if (part.next()) await installedNotes(browser, url);
-      if (part.next()) await focusAndLandings(browser, url);
+      if (part.next()) await focusKept(browser, url);
       if (part.next()) {
         await developmentBuild();
         await heldGroupLanding(browser, devUrl);

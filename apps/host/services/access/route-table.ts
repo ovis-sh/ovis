@@ -60,8 +60,6 @@ export const ROUTES = {
   "agent/rename": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "agents": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "agents/models": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
-  "alerts/webhook": { pc: null, local: false, watcher: "passes" },
-  "alerts/webhook/test": { pc: null, local: false, watcher: "passes" },
   // a Collie's questions: another PC's are answered on that PC itself (ask-routes.ts)
   "asks": { pc: null, local: false, watcher: "refused" },
   "asks/answer": { pc: null, local: false, watcher: "passes" },

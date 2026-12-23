@@ -6,7 +6,7 @@ import { parseSourceFile } from "./ts-api.ts";
 
 // Server-wide facilities, not pane stores. A new constructor or factory is not exempt
 // by default, including a helper returning a Map under a type alias.
-const serverFacilities = new Set(["createAlertWebhook", "preferences.subscribe", "hcMachine",
+const serverFacilities = new Set(["preferences.subscribe", "hcMachine",
   "onChatSubmitted", "onServedStatus", "onPromptAnswering",
   "startStatusCollector", "setInterval", "trackVerifiedOpenCodePanes"]);
 

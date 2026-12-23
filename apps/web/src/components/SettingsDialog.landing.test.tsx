@@ -115,9 +115,6 @@ describe("settings search landing and copy (#3459)", () => {
       if (path.endsWith("/plugins/actions")) {
         return Response.json({ plugins: [{ plugin_id: "demo", name: "Demo Plugin", version: "1.0.0", enabled: true, actions: [] }] });
       }
-      if (path.endsWith("/alerts/webhook")) {
-        return Response.json({ configured: false, preset: null, target: null, alerts: { input: true, done: "long" }, link: true, last_error: null });
-      }
       if (path.endsWith("/agent-catalog")) {
         return Response.json({ platform: "linux", agents: [] });
       }
@@ -137,7 +134,7 @@ describe("settings search landing and copy (#3459)", () => {
   const searchAndOpen = async (query: string, openButtonLabel: string): Promise<HTMLElement | null> => {
     const input = document.querySelector<HTMLInputElement>("input[type='search']")!;
     await page.type(input, query);
-    // flush async effects such as /plugins/actions or /alert-webhook
+    // flush async effects such as /plugins/actions
     await act(async () => { await Promise.resolve(); });
     const button = document.querySelector<HTMLButtonElement>(`button.settings-search-page-title[aria-label="${openButtonLabel}"]`);
     expect(button).not.toBeNull();
@@ -151,7 +148,6 @@ describe("settings search landing and copy (#3459)", () => {
     expect((await searchAndOpen("Terminal input mode", "Open Terminal"))?.dataset["section"]).toBe("terminal");
     expect((await searchAndOpen("Terminal display mode", "Open Terminal"))?.dataset["section"]).toBe("terminal");
     expect((await searchAndOpen("Alert sound", "Open Alerts"))?.dataset["section"]).toBe("alerts");
-    expect((await searchAndOpen("webhook", "Open Alerts"))?.dataset["section"]).toBe("alert-webhook");
     expect((await searchAndOpen("Language", "Open Appearance"))?.dataset["section"]).toBe("interface");
     expect((await searchAndOpen("Theme", "Open Appearance"))?.dataset["section"]).toBe("theme");
     expect((await searchAndOpen("Named agent groups", "Open Experimental"))?.dataset["section"]).toBe("experimental");
