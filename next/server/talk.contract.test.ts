@@ -30,7 +30,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
       return await (await next.fetch(request, access))!.json() as Receipt;
     };
     return {
-      agent,
+      agent, post,
       /** The question the list shows, once it can be read. */
       asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.options.length > 0)) as Promise<Question>,
       answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
