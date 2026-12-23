@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   CI_BROWSER_SHARDS, CI_JOBS, CI_MATRIX_JOB, CI_WORKFLOW, type Finding, type Get, jobsFinding, jobsPath, main, matrixJobs, namesProblem,
-  chainProblem, comparePath, MAX_CHAIN, observe, outputLines, pullsPath, pushRun, queueCovers, queueRunsPath, type Run, reuse, runProblem, runsPath,
+  chainProblem, comparePath, MAX_CHAIN, NEXT_ONLY_SKIPS, observe, outputLines, pullsPath, pushRun, queueCovers, queueRunsPath, type Run, reuse, runProblem, runsPath,
 } from "./release-ci-reuse.ts";
 import { coveringRun } from "./ci-queue-covered.ts";
 import { root, runScript } from "./shell-workflow-rules.ts";
@@ -695,6 +695,12 @@ describe("ci.yml", () => {
     expect(names.sort(), UPDATE).toEqual([...CI_JOBS, CI_MATRIX_JOB].sort());
   });
 
+  it("has the jobs a merge queue run skips for a change to next/ alone, under the names GitHub lists them by", () => {
+    // GitHub puts brackets of its own into an expression
+    const plain = (name: string): string => name.replace(/[()\s]/g, "");
+    expect(NEXT_ONLY_SKIPS.map(plain)).toEqual(["integration", "browser-main", "browser-other"].map((id) => plain(ci.jobs[id]!.name!)));
+  });
+
   it("splits the browser matrix into as many parts as the check requires", () => {
     const browser = ci.jobs["browser-other"];
     expect(browser?.name, UPDATE).toBe(CI_MATRIX_JOB);
@@ -1124,9 +1130,6 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
   });
 
   it("takes a queue run that skipped the browser and integration jobs only for a change to next/ alone, and only those", async () => {
-    // a matrix job that was skipped is listed once, under its name as ci.yml writes it
-    const SKIPPED = ["Integration tests (${{ matrix.shard }}/${{ strategy.job-total }})", "Browser regression (ui-regression)",
-      "Browser regression (other scripts${{ (((strategy.job-total > 1) && format(' {0}/{1}', matrix.shard, strategy.job-total)) || '') }})"];
     const ran = NAMES.filter((name) => !/^(Integration tests|Browser regression) /.test(name));
     const job = (name: string, conclusion: string) => listedJob(name, { run_id: QUEUE, conclusion });
     const answer = async (list: unknown[], nextOnly: boolean) => {
@@ -1135,14 +1138,14 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
       expect(asked).toEqual([[BASE, SHA]]);
       return finding.answer;
     };
-    const left = SKIPPED.map((name) => job(name, "skipped"));
+    const left = NEXT_ONLY_SKIPS.map((name) => job(name, "skipped"));
     const passing = ran.map((name) => job(name, "success"));
     expect(await answer([...passing, ...left], true)).toBe("yes");
     expect(await answer([...passing, ...left], false)).toBe("no");
     // Detect changes could not tell, so everything ran
     expect(await answer(queueJobs().jobs, true)).toBe("yes");
     for (const conclusion of ["failure", "cancelled"]) {
-      expect(await answer([...passing, job(SKIPPED[0]!, conclusion), ...left.slice(1)], true)).toBe("no");
+      expect(await answer([...passing, job(NEXT_ONLY_SKIPS[0]!, conclusion), ...left.slice(1)], true)).toBe("no");
       expect(await answer([...passing.slice(1), job(ran[0]!, conclusion), ...left], true)).toBe("no");
     }
     // another job skipped with them, instead of one of them or missing, and one of them neither skipped nor run
@@ -1150,6 +1153,7 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
     expect(await answer([...passing.slice(1), job(ran[0]!, "skipped"), ...left.slice(1)], true)).toBe("no");
     expect(await answer([...passing.slice(1), ...left], true)).toBe("no");
     expect(await answer([...passing, ...left.slice(1)], true)).toBe("no");
+    expect(await answer([...passing, ...left.slice(1), job("Integration tests (${{ matrix.other }})", "skipped")], true)).toBe("no");
   });
 
   it("refuses a group with a fork's pull request, one not merged into main, a commit that is no pull request's merge commit, or a range it cannot read whole", async () => {

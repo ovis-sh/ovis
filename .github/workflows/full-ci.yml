@@ -3,7 +3,7 @@ name: Daily full CI
 # merge queue leaves the old Ovis's browser and integration tests out for a change to next/ alone (ci.yml's Detect
 # changes), so what such a change broke in them shows here. On GitHub's machines only. A failure opens an issue and
 # assigns it: GitHub tells of a failed scheduled run whoever its schedule came to main by, here the merge queue's bot.
-# GitHub starts scheduled runs hours late here: one of 19:23 UTC began between 22:18 and 01:37, the Korean morning.
+# GitHub starts scheduled runs hours late: beta.yml's, set for 19:23 UTC, begin around 22:20 to 01:40, the Korean morning.
 on:
   schedule:
     - cron: '53 19 * * *'

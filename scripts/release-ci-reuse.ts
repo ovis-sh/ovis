@@ -193,10 +193,14 @@ export function runProblem(run: Run): Finding | null {
 }
 
 /**
- * The jobs a merge queue run skips for a change to next/ alone (ci.yml's Detect changes), by how their names begin: GitHub
- * lists a matrix job that was skipped once, under its name as ci.yml writes it, its expressions unread.
+ * The jobs a merge queue run skips for a change to next/ alone (ci.yml's Detect changes). GitHub lists a matrix job that
+ * was skipped once, its name's expressions unread and written GitHub's way.
  */
-const NEXT_ONLY_SKIPS = ["Integration tests (${{", "Browser regression (ui-regression)", "Browser regression (other scripts${{"];
+export const NEXT_ONLY_SKIPS = [
+  "Integration tests (${{ matrix.shard }}/${{ strategy.job-total }})",
+  "Browser regression (ui-regression)",
+  "Browser regression (other scripts${{ (((strategy.job-total > 1) && format(' {0}/{1}', matrix.shard, strategy.job-total)) || '') }})",
+];
 const HEAVY_JOB = /^(Integration tests|Browser regression) \(/;
 
 export function namesProblem(names: string[], nextOnly = false): string | null {
@@ -238,7 +242,7 @@ export function jobsFinding(answer: unknown, run: Run, commit: Commit, nextOnly 
     jobs.push({ name, status, conclusion });
   }
   const skips = jobs.filter((job) => job.conclusion === "skipped");
-  const meant = nextOnly && skips.length === NEXT_ONLY_SKIPS.length && NEXT_ONLY_SKIPS.every((start) => skips.some((job) => job.name.startsWith(start)));
+  const meant = nextOnly && skips.length === NEXT_ONLY_SKIPS.length && NEXT_ONLY_SKIPS.every((name) => skips.some((job) => job.name === name));
   if (meant) jobs = jobs.filter((job) => !skips.includes(job));
   const ended = jobs.find((job) => job.status === "completed" && job.conclusion !== "success");
   if (ended) return no(`${shown(ended.name)} ended ${shown(ended.conclusion)} in main's run ${run.id}`, failure(ended.conclusion));
