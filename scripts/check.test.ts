@@ -53,6 +53,7 @@ it("limits the TLA+ models to a pull request's changes, and leaves a base that i
   const base = "0123456789abcdef0123456789abcdef01234567";
   expect(tlaSinceArgs({ GITHUB_EVENT_NAME: "pull_request", RATCHET_BASE: base })).toEqual(["--since", base]);
   for (const event of ["merge_group", "push", "workflow_dispatch", undefined]) expect(tlaSinceArgs({ GITHUB_EVENT_NAME: event, RATCHET_BASE: base })).toEqual([]);
+  expect(tlaSinceArgs({ GITHUB_EVENT_NAME: "merge_group", RATCHET_BASE: base, UNIT_SHARD: "next" }), "a change to next/ alone").toEqual(["--since", base]);
   for (const unknown of [undefined, "", "refs/heads/main"]) expect(tlaSinceArgs({ GITHUB_EVENT_NAME: "pull_request", RATCHET_BASE: unknown })).toEqual(["--since", unknown ?? ""]);
 });
 
@@ -2214,6 +2215,13 @@ describe("check CLI", () => {
       const status = (name: string) => report.steps.find((candidate) => candidate.name === name)?.status;
       expect([status("lint"), status("tla verification"), status("unit tests")]).toEqual([shard === "1/3" ? "success" : "skipped", "failure", "success"]);
     }
+
+    // the one part of a change to next/ alone: every step, and the models by what changed
+    const next = spawnSync(process.execPath, [script, "fast"], { cwd, env: { ...baseEnv, UNIT_SHARD: "next", RATCHET_BASE: "abc" }, encoding: "utf8", timeout: 30_000 });
+    expect(next.status).toBe(3);
+    expect(tlaArgs()).toBe("--fast --since abc");
+    const steps = (JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { status: string }[] }).steps;
+    expect(steps.some((candidate) => candidate.status === "skipped")).toBe(false);
   }, 60_000);
 });
 

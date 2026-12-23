@@ -58,6 +58,46 @@ it("shows a dialog that a message opened, however long the agent worked before, 
   expect(list.all()).toMatchObject({ entities: [{}, {}, {}, {}, { kind: "question", pane: "p" }] });
 });
 
+it("shows a dialog in which an agent waits that the runtime calls at rest, also one from before anybody listened", async () => {
+  const dialog = await Bun.file(join(import.meta.dir, "../agents/agy/recordings/1.5.19-edit-file.txt")).text();
+  let status: "idle" | "working" = "idle", screen: string | null = "Done", looks = 0, up = true;
+  const panes = (): Reading["panes"] => [{ ...reading.panes[0]!, agent: { id: "agy", name: "Antigravity" }, status }];
+  const runtime: Runtime = {
+    ...fake({ reading }), read: async () => { if (!up) throw new Error("gone"); return { ...reading, panes: panes() }; }, state: async () => ({ agent: "agy", status, mark: status, since: null }),
+    screen: async () => { looks++; if (screen === null) throw new Error("busy"); return screen; },
+  };
+  const asks = async (list: List): Promise<boolean> => { await list.refresh(); return JSON.stringify(list.all()).includes('"kind":"question"'); };
+  // one that rests without a dialog costs one look and no more
+  const calm = new List(runtime, "desk");
+  (await calm.listen(() => {}))();
+  for (let times = 0; times < 4; times++) await calm.refresh();
+  expect(looks).toBe(1);
+
+  const list = new List(runtime, "desk");
+  // read for an answer into another pane, while nobody listens
+  await list.refresh();
+  await list.refresh();
+  screen = null;
+  const end = await list.listen(() => {});
+  expect(await asks(list)).toBe(false);
+  screen = dialog;
+  expect(await asks(list)).toBe(true);
+  [status, screen] = ["working", "Reading"];
+  expect(await asks(list)).toBe(false);
+  // it comes to rest a moment before its dialog is drawn
+  status = "idle";
+  expect(await asks(list)).toBe(false);
+  screen = dialog;
+  expect(await asks(list)).toBe(true);
+  end();
+
+  up = false;
+  const early = new List(runtime, "desk"), over = await early.listen(() => {});
+  up = true;
+  expect(await asks(early)).toBe(true);
+  over();
+});
+
 it("ends the stream with the right to read it", async () => {
   let endRight = (): void => {};
   let released = false;

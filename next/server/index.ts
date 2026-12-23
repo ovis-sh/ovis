@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, Change, type Changed, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, Change, type Changed, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
@@ -25,7 +26,7 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -51,6 +52,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
   }
 
+  async function commands(pane: string): Promise<Response> {
+    const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
+    return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
+  }
+
   return {
     socket({ pathname, searchParams }, types) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
@@ -73,6 +79,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
+      if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {

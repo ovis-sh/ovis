@@ -6,8 +6,8 @@ on:
   push:
     branches: [main]
   # a merge queue's run of the queued change on top of main: the checks branch protection requires report on it. It
-  # validates in full like a Release run, but for a change to the new Ovis (next/) alone, which leaves the browser and
-  # integration tests to the daily run (Detect changes' filter, full-ci.yml)
+  # validates in full like a Release run, but for a change to the new Ovis (next/) alone, which leaves the old one's
+  # tests to the daily run (Detect changes' filter, full-ci.yml)
   merge_group:
   workflow_dispatch:
   # hosted_only (pages.yml's validation and the Release's, through release-validate.yml): every job GitHub-hosted and no
@@ -50,6 +50,7 @@ jobs:
       browser_scripts: ${{ steps.related.outputs.scripts }}
       browser_parts: ${{ steps.related.outputs.parts }}
       integration: ${{ steps.filter.outputs.integration || steps.queue.outputs.integration }}
+      next_only: ${{ steps.filter.outputs.next_only }}
       installer: ${{ steps.filter.outputs.installer }}
       draft: ${{ steps.filter.outputs.draft }}
       server: ${{ steps.filter.outputs.server }}
@@ -161,13 +162,15 @@ jobs:
             printf '%s\n' code=false browser=false server=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The merge queue leaves the Browser regression jobs and the integration tests out for a change to the new Ovis
-          # (next/) alone; full-ci.yml runs them on main once a day. What such a change can break in the old one still runs:
-          # the host starts with it and answers under /v1 (Fast checks' apps/host/routes/next-routes.test.ts), and on a real
+          # A change to the new Ovis (next/) alone leaves the old one's own tests to full-ci.yml, which runs everything on
+          # main once a day (next_only): in the merge queue the Browser regression jobs and the integration tests, there and
+          # on the pull request's own run the jobs that read nothing of next/, the models, and the unit tests that read
+          # nothing of it (scripts/ci-next-tests.ts). What such a change can break in the old one still runs: the host
+          # starts with it and answers under /v1 (Fast checks' apps/host/routes/next-routes.test.ts), and on a real
           # herdr and hc it does what it promises and what the old Ovis does (herdr-core live contract). Main's push run
-          # takes this run for its own only by the same script (scripts/ci-queue-covered.ts).
+          # takes a queue run for its own only by the same script (scripts/ci-queue-covered.ts).
           if [ "$EVENT_NAME" = merge_group ] && bash scripts/ci-next-only.sh "$QUEUE_BASE" HEAD; then
-            printf '%s\n' code=true browser=false integration=false >> "$GITHUB_OUTPUT"
+            printf '%s\n' code=true browser=false integration=false next_only=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Only a pull request may skip the heavy jobs as docs-only. Every other event validates in
@@ -190,6 +193,7 @@ jobs:
             echo "browser=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if bash scripts/ci-next-only.sh "$BASE_SHA" HEAD; then printf '%s\n' integration=false next_only=true >> "$GITHUB_OUTPUT"; fi
           if grep -q '^apps/host/fixtures/' <<< "$CHANGED" || grep -qvE '^docs/|\.(md|txt)$|^LICENSE$|^\.github/ISSUE_TEMPLATE/' <<< "$CHANGED"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
@@ -230,7 +234,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_WORKFLOW" != CI ]; then exit 0; fi
           # What failed in the merge queue did not run here, or passed: once the queue has let a pull request go, its own
-          # runs take every test too, so that the fix is seen before it queues again.
+          # runs take every test too, so that the fix is seen before it queues again (for next/ alone, those the queue takes).
           # Whatever the reason: a person may take one out for a check that fails, and few runs come after a removal.
           # Counted by its nodes, as totalCount is that of the events of every kind.
           removals=$(gh api graphql -f owner="${REPOSITORY%/*}" -f name="${REPOSITORY#*/}" -F number="$NUMBER" --jq '.data.repository.pullRequest.timelineItems.nodes | length' -f query='
@@ -334,7 +338,9 @@ jobs:
   macos-session:
     name: Native macOS session identity
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'
+    # its tests open nothing of next/, nor do those of Rust PTY host and Hook kill tests. Native Windows install stays for
+    # such a change: its `bun run build` builds next/client on Windows, as an install there does
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false' && needs.changes.outputs.next_only != 'true'
     runs-on: macos-15
     timeout-minutes: 5
     env:
@@ -366,7 +372,7 @@ jobs:
     # Builds the host and runs the same checks on it as on Node.
     name: Rust PTY host
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false' && needs.changes.outputs.next_only != 'true'
     runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.linux) }}
     timeout-minutes: 10
     env:
@@ -572,17 +578,20 @@ jobs:
     if: needs.changes.outputs.covered == ''
     runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.linux) }}
     # scripts/release-ci-reuse.ts looks up each part by name (CI_JOBS).
-    # release-validate.yml's hosted copy is this job step for step, and may read no other matrix or strategy value.
+    # release-validate.yml's hosted copy is this job step for step, and may read no matrix or strategy value but the part
+    # and whether it is the first.
     # Each part says it passed under its own shard's output (passed_1 for 1/3), and CI verdict needs all three, so a part
     # that failed, was cancelled or never ran (one dropped from the matrix) leaves its output empty and the verdict no
+    # A change to next/ alone takes one part, next, which says so under passed_next (Detect changes' next_only)
     outputs:
       passed_1: ${{ steps.passed.outputs.passed_1 }}
       passed_2: ${{ steps.passed.outputs.passed_2 }}
       passed_3: ${{ steps.passed.outputs.passed_3 }}
+      passed_next: ${{ steps.passed.outputs.passed_next }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/3', '2/3', '3/3']
+        shard: ${{ fromJSON(needs.changes.outputs.next_only == 'true' && '["next"]' || '["1/3", "2/3", "3/3"]') }}
     timeout-minutes: 15
     env:
       CHECK_DIR: ${{ github.workspace }}/.ci
@@ -628,7 +637,7 @@ jobs:
           git cat-file -e 'c482ad601132ebb80c0013f9d9063d474eac96c1^{commit}'
           git cat-file -e 'acab7685663bebc0ce2e93c75b4e3c4048d9f0bb^{commit}'
       - name: Pinned actionlint
-        if: matrix.shard == '1/3'
+        if: strategy.job-index == 0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bun ./scripts/actionlint-asset.ts
@@ -636,7 +645,7 @@ jobs:
         env:
           RATCHET_BASE: ${{ steps.baseline.outputs.RATCHET_BASE }}
       - name: Release guards
-        if: matrix.shard == '1/3'
+        if: strategy.job-index == 0
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -948,7 +957,7 @@ jobs:
             exit 1
           fi
           echo "All tests passed"
-  # job-started.sh's refusals and its one signal, tested on every run: the isolated tests of
+  # job-started.sh's refusals and its one signal, tested on every run but for next/ alone: the isolated tests of
   # scripts/self-hosted-runner.test.ts (what it refuses, the signal to a proven worker, the block, its end) in one
   # throwaway container built here from scripts/self-hosted-runner/hook-test.Dockerfile, which is not the runner image. On
   # GitHub's machines, written literally: no repository variable moves it. CI verdict needs it.
@@ -956,8 +965,9 @@ jobs:
     # the check's name, as branch protection and the merge tool match it: never renamed
     name: Hook kill tests (container)
     needs: changes
-    # not again for a push to main whose commit a merge queue run passed (Detect changes' covered)
-    if: needs.changes.outputs.covered == ''
+    # not again for a push to main whose commit a merge queue run passed (Detect changes' covered), nor for a change to
+    # next/ alone (next_only)
+    if: needs.changes.outputs.covered == '' && needs.changes.outputs.next_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -1003,7 +1013,7 @@ jobs:
           echo "the container's own result: status 0, 0 fail;10 pass;"
   # The one required check: every job the old required checks covered, and the pull request's current title. It fails on
   # a needed job that failed or was cancelled, and on one skipped unless Detect changes skipped it (Native Windows install
-  # when no code changed; Integration and browser decides its own skips).
+  # when no code changed, Hook kill tests when next/ alone did; Integration and browser decides its own skips).
   verdict:
     name: CI verdict
     needs: [changes, fast, integration-browser, windows-install, hook-kill-tests]
@@ -1019,8 +1029,9 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           FAST_RESULT: ${{ needs.fast.result }}
+          NEXT_ONLY: ${{ needs.changes.outputs.next_only }}
           # every part's own output: one missing (a part that failed, was cancelled or never ran) is a no
-          FAST_PARTS: ${{ needs.fast.outputs.passed_1 == 'true' && needs.fast.outputs.passed_2 == 'true' && needs.fast.outputs.passed_3 == 'true' }}
+          FAST_PARTS: ${{ needs.changes.outputs.next_only == 'true' && needs.fast.outputs.passed_next == 'true' || needs.fast.outputs.passed_1 == 'true' && needs.fast.outputs.passed_2 == 'true' && needs.fast.outputs.passed_3 == 'true' }}
           INTEGRATION_BROWSER_RESULT: ${{ needs.integration-browser.result }}
           WINDOWS_RESULT: ${{ needs.windows-install.result }}
           HOOK_RESULT: ${{ needs.hook-kill-tests.result }}
@@ -1035,13 +1046,16 @@ jobs:
           [ "$CHANGES_RESULT" = success ] || failed="$failed Detect changes ($CHANGES_RESULT);"
           { [ "$FAST_RESULT" = success ] && [ "$FAST_PARTS" = true ]; } || failed="$failed Fast checks ($FAST_RESULT, every part said it passed: ${FAST_PARTS:-false});"
           [ "$INTEGRATION_BROWSER_RESULT" = success ] || failed="$failed Integration and browser ($INTEGRATION_BROWSER_RESULT);"
-          [ "$HOOK_RESULT" = success ] || failed="$failed Hook kill tests ($HOOK_RESULT);"
+          # skipped only where Detect changes skipped it: next/ alone changed
+          if [ "$HOOK_RESULT" != "$([ "$NEXT_ONLY" = true ] && echo skipped || echo success)" ]; then
+            failed="$failed Hook kill tests ($HOOK_RESULT, next/ alone changed: ${NEXT_ONLY:-false});"
+          fi
           # skipped only where Detect changes skipped it: no code changed
           if [ "$WINDOWS_RESULT" != success ] && ! { [ "$WINDOWS_RESULT" = skipped ] && [ "$CODE" = false ]; }; then
             failed="$failed Native Windows install ($WINDOWS_RESULT, code changed: $CODE);"
           fi
           if [ -n "$failed" ]; then echo "::error title=CI verdict::not passed:$failed"; exit 1; fi
-          echo "Detect changes, Fast checks, Integration and browser, Native Windows install and Hook kill tests passed (or skipped where no code changed)"
+          echo "Detect changes, Fast checks, Integration and browser, Native Windows install and Hook kill tests passed (or skipped where nothing they check changed)"
       # the title and description: a pull request's run reads them from its event's payload (the script does, no API call;
       # an edit reruns pr-title.yml), a rerun of it and a merge queue run as they are now, so one edited after the pull
       # request's CI still counts there (a push or a manual run has no pull request)
