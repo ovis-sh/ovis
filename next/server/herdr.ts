@@ -29,7 +29,7 @@ const Agents = z.object({
   agents: z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) })),
 });
 const Processes = z.object({
-  process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
+  process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), name: text, argv: z.nullish(z.array(z.string())) })) }),
 });
 const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
 const Read = z.object({ read: z.object({ text: z.string() }) });
@@ -48,6 +48,10 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   };
   const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
   const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text.replaceAll("\r\n", "\n");
+  const processes = async (pane_id: string) => Processes.parse(await ask("pane.process_info", { pane_id })).process_info;
+  /** Which agent it is that herdr calls `told`: OmO it takes for the pi that this is built on, and only the process has its name. */
+  const named = async (pane_id: string, told: string): Promise<string> =>
+    told === "pi" && await processes(pane_id).then((of) => of.foreground_processes.some(({ name }) => name === "omo"), () => false) ? "omo" : told;
   const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
   return {
     kind: "herdr",
@@ -58,19 +62,19 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         workspaces: workspaces.map(({ workspace_id: id, label }) => ({
           kind: "workspace", id, name: label, panes: panes.filter((pane) => pane.workspace_id === id).map((pane) => pane.pane_id),
         })),
-        panes: panes.map((pane) => {
-          const agent = pane.agent ? agentNamed(pane.agent) : null;
+        panes: await Promise.all(panes.map(async (pane) => {
+          const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
           const folder = pane.foreground_cwd || pane.cwd || "";
           return {
             kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
             title: titleOf(pane.label, agent, pane.title || pane.terminal_title, folder),
           };
-        }),
+        })),
       };
     },
     async state(pane) {
       const found = Agents.parse(await ask("agent.list")).agents.find(({ pane_id }) => pane_id === pane);
-      return found?.agent ? { agent: found.agent, status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
+      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
     },
     async screen(pane) {
       const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);
@@ -83,20 +87,19 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
     },
     async running(pane) {
-      const [{ foreground_cwd, cwd, agent_session }, answer] = await Promise.all([info(pane), ask("pane.process_info", { pane_id: pane })]);
-      const { foreground_process_group_id: own, foreground_processes: processes } = Processes.parse(answer).process_info;
+      const [{ foreground_cwd, cwd, agent_session }, { foreground_process_group_id: own, foreground_processes: all }] = await Promise.all([info(pane), processes(pane)]);
       return {
         folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null,
-        processes: processes.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)),
+        processes: all.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)),
       };
     },
     async open(pane_id, wanted, take) {
-      const [{ terminal_id: terminal }, { process_info }] = await Promise.all([info(pane_id), ask("pane.process_info", { pane_id }).then((answer) => Processes.parse(answer))]);
+      const [{ terminal_id: terminal }, { shell_pid }] = await Promise.all([info(pane_id), processes(pane_id)]);
       const place = async (): Promise<string> => {
         const { zoomed, panes } = await layout(pane_id);
         return JSON.stringify([zoomed, panes.length, panes.find((pane) => pane.pane_id === pane_id)?.rect]);
       };
-      return await herdrTerminal(command, socket, { terminal, pid: process_info.shell_pid ?? null, place }, wanted, take);
+      return await herdrTerminal(command, socket, { terminal, pid: shell_pid ?? null, place }, wanted, take);
     },
     async watched(pane) {
       const { width, height } = (await layout(pane)).area;

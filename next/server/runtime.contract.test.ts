@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
@@ -60,5 +60,17 @@ describe("the list of a real runtime", () => {
     const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");
     expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
     end();
+  }, 60_000);
+
+  const [herdr] = LIVE;
+  it.skipIf(!herdr!.here)("herdr: knows OmO, which it calls pi, by its process", async () => {
+    await using live = await herdr!.start();
+    const { root, runtime, socket } = live;
+    writeFileSync(join(root, "omo"), "#!/bin/sh\nread line\n", { mode: 0o755 });
+    const [omo, pi] = await Promise.all([live.open(root, [join(root, "omo")]), live.open(root, ["sh", "-c", "read line"])]);
+    for (const pane_id of [omo, pi]) await ask(socket, "pane.report_agent", { pane_id, source: "test", agent: "pi", state: "idle" });
+    const agents = async (): Promise<unknown> => Object.fromEntries((await runtime.read()).panes.map(({ id, agent }) => [id, agent?.name]));
+    expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "pi" });
+    expect([(await runtime.state(omo))?.agent, (await runtime.state(pi))?.agent]).toEqual(["omo", "pi"]);
   }, 60_000);
 });
