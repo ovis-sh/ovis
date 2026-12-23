@@ -1,0 +1,11 @@
+import type { Agent } from "../agent.ts";
+import { records } from "./records.ts";
+import { input, press, question } from "./screen.ts";
+
+export const hermes: Agent = {
+  id: "hermes", name: "Hermes",
+  start: ({ model, resume }) => ["hermes", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
+  question, press, input,
+  // before 0.23 it stays in the line: only `/queue` keeps one there
+  queueKey: "tab", records,
+};
