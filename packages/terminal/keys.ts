@@ -1,4 +1,4 @@
-import { CLAUDE_CTRL_ENTER, WINDOWS_CTRL_ENTER } from "../../../../packages/protocol/herdr-input.ts";
+import { CLAUDE_CTRL_ENTER, WINDOWS_CTRL_ENTER } from "../protocol/herdr-input.ts";
 
 export type KeyBarKey =
   | "Escape" | "Tab" | "Enter" | "BackTab" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight"

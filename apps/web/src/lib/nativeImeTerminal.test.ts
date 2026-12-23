@@ -6,7 +6,7 @@ import type { GhosttyFit, GhosttyTerminal } from "../../../../packages/terminal/
 import { FrameGate } from "./inputRow.ts";
 import { keyboardUp } from "../../../../packages/terminal/keyboard.ts";
 import { keyboardControl } from "../../../../packages/terminal/keyboardControl.ts";
-import { NO_STICKY_MODIFIERS } from "./keys.ts";
+import { NO_STICKY_MODIFIERS } from "../../../../packages/terminal/keys.ts";
 import { MachineSessionRegistry } from "./machineSession.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { RESIZE_SETTLE_MS } from "./paneTerminalShared.ts";

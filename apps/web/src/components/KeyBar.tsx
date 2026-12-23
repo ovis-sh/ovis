@@ -6,9 +6,9 @@ import "./KeyBar.css";
 
 import { cn } from "./ui/cn.ts";
 import { MENU_SEPARATOR_CLS, menuItemClasses } from "./ui/menuClasses.ts";
-import type { KeyBarKey, StickyModifiers } from "../lib/keys.ts";
-import { CLEAR_LINE_KEY, KEY_BAR_SHOWN_QUERY, keyBarItemId, keyBarItemLabel, keyBarStepItems, type KeyBarControl, type KeyBarItem, type KeyBarKeyItem, type KeyBarPanel, type KeyBarTextItem } from "../lib/keyBar.ts";
-import { createKeyRepeat, isRepeatableKeyBarItem, type KeyRepeat } from "../lib/keyRepeat.ts";
+import type { KeyBarKey, StickyModifiers } from "../../../../packages/terminal/keys.ts";
+import { CLEAR_LINE_KEY, KEY_BAR_SHOWN_QUERY, keyBarItemId, keyBarItemLabel, keyBarStepItems, type KeyBarControl, type KeyBarItem, type KeyBarKeyItem, type KeyBarPanel, type KeyBarTextItem } from "../../../../packages/terminal/keyBar.ts";
+import { createKeyRepeat, isRepeatableKeyBarItem, type KeyRepeat } from "../../../../packages/terminal/keyRepeat.ts";
 import { keyboardUp } from "../../../../packages/terminal/keyboard.ts";
 import { keyboardControl } from "../../../../packages/terminal/keyboardControl.ts";
 import { useT } from "../lib/i18n.ts";

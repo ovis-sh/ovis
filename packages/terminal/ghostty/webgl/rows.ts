@@ -19,7 +19,7 @@ type Rgba = readonly [number, number, number, number];
 interface RowContent { readonly runs: readonly GhosttyRun[] | null; readonly from: number; readonly to: number; readonly hash: number }
 
 const sameContent = (a: RowContent, b: RowContent): boolean => a.from === b.from && a.to === b.to && sameRuns(a.runs, b.runs);
-/** the predicted-typing underline of PaneTerminal.css: 45% of the ink, 2 CSS pixels under the baseline */
+/** the predicted-typing underline of terminal.css: 45% of the ink, 2 CSS pixels under the baseline */
 const PREDICTED_ALPHA = 0.45;
 const TRANSPARENT: Rgba = [0, 0, 0, 0];
 /** A colour glyph keeps its own pixels, including alpha (GLYPH_FRAGMENT). */
