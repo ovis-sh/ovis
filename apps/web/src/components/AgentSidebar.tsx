@@ -4,7 +4,7 @@ import { memo, type RefObject, useCallback, useContext, useEffect, useId, useLay
 import { ArrowDownAZ, ArrowDownUp, ArrowDownZA, BellOff, ChevronDown, ChevronRight, Clock, ClockArrowDown, ClockArrowUp, Ellipsis, Hourglass, Layers, Lock, Pin, Rows3, Terminal, X } from "lucide-react";
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { paneTokenValues } from "../../../../packages/protocol/pane-tokens.ts";
 import type { AgentStatus, HerdrPane, HerdrWorkspace, PaneContext, PlanSummary, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import { currentAgentRowTokens, subscribeAgentRowTokens } from "../lib/agentRowTokens.ts";
@@ -50,7 +50,7 @@ import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, StatusBadge } from "./SidebarParts.tsx";
 import { optimisticRoster, useOptimisticMachines } from "../lib/optimisticRoster.ts";
 import { cancelHoverPrefetch, immediatePanePrefetch, scheduleHoverPrefetch, warmPaneSwitch } from "../lib/hoverPrefetch.ts";
-import { tally, usageCounters } from "../lib/usageCounters.ts";
+import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { badgeClasses } from "./ui/Badge.tsx";
 import { cn } from "./ui/cn.ts";
 import "./AgentSidebar.css";
@@ -1087,6 +1087,9 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
       : listItems(shownPeople);
   const pinnedItems = split.pinned.map((row) => agentItem(row));
   const backgroundItems = listItems(parts.background, backgroundFolded);
+  const ownRows = folded ? [] : rows.filter((row) => row.machine.id === LOCAL_MACHINE);
+  useShownCount("agent_pinned", ownRows.some((row) => pinned.includes(rowKey(row))), LOCAL_MACHINE);
+  useShownCount("agent_locked", ownRows.some((row) => locked.has(rowKey(row))), LOCAL_MACHINE);
   const shouldTick = pageVisible && !folded && (hasVisibleAge || Object.values(stamps).some((pc) => Object.keys(pc.rows).length > 0));
   // An opened list shows the current age before paint, not at the next half-minute tick.
   useLayoutEffect(() => { if (shouldTick) setNow(Date.now()); }, [shouldTick]);

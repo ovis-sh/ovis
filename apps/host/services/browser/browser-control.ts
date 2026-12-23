@@ -43,6 +43,8 @@ export interface BrowserControlsOptions {
   newKey?: (() => string) | undefined;
   /** agents' own DevTools Protocol connections to their pages, on a loopback listener that runs while a control is left */
   cdp?: boolean | undefined;
+  /** a tool connected to a page */
+  toolConnected?: (() => void) | undefined;
 }
 
 interface Control {
@@ -429,6 +431,7 @@ export class BrowserControls {
       },
     }, socket);
     control.cdp.add(socket);
+    this.options.toolConnected?.();
     return {
       handle: (text) => session.handle(text),
       closed: () => {

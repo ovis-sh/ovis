@@ -132,7 +132,7 @@ export function TelemetryNotice({ enabled, onOpen, inline = false }: { enabled: 
       setClosed(false);
     });
   };
-  const text = offFailed ? t("Couldn't turn the counts off. Open Settings to use the switch.") : t("Which settings you changed, button use and other anonymous usage counts are sent to improve Ovis.");
+  const text = offFailed ? t("Couldn't turn the counts off. Open Settings to use the switch.") : t("Which settings you changed, which features are used and other anonymous usage counts are sent to improve Ovis.");
   if (inline) return <p ref={setLine} className="setup-note setup-note-usage" role={offFailed ? "alert" : "status"}>
     <ChartColumn aria-hidden="true" />
     <button type="button" className="setup-link" aria-haspopup="dialog" onClick={onOpen}>{text}</button>
@@ -222,7 +222,7 @@ export function TelemetryControls() {
         ? <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Turned off on this PC by OVIS_TELEMETRY=0, DO_NOT_TRACK or a CI environment.")}>
           <span className="settings-fact" role="status">{t("Off")}</span>
         </SettingsRow>
-        : <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Which settings you changed, button use and other anonymous usage counts are sent to improve Ovis.")}>
+        : <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Which settings you changed, which features are used and other anonymous usage counts are sent to improve Ovis.")}>
           <Toggle label={t("Send anonymous usage counts")} checked={status.enabled} onChange={toggle} disabled={saving} />
         </SettingsRow>}
       {error && <p className="settings-item settings-hint" role="alert">{error}</p>}
@@ -237,6 +237,7 @@ export function TelemetryControls() {
         {status.counts && <>
           <p className="settings-hint">{t("After a day has ended:")}</p>
           <pre className="update-output">{JSON.stringify(status.counts, null, 2)}</pre>
+          <p className="settings-hint">{t("These counts also say how often Ovis's features are used, each by a fixed name and a range. Under host is what agents, programs and the message queue did on this PC, through the SDK, MCP, tasks between agents or the browser they drive, also on a day you did not open the app. A message, a name, a path, an address or the time of day never goes along.")}</p>
         </>}
         {status.settings_use && <>
           <p className="settings-hint">{t("And which settings were changed, on phones and on computers, and whether they stayed so: tried, given up, new or kept. The value goes along only where it is one of a few fixed words, such as a theme's name; never a text you typed, nor when a setting was changed.")}</p>

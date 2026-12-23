@@ -6,7 +6,7 @@ import { inDesktopApp, inMacApp } from "./nativeApp.ts";
 
 import type { AppActions } from "./actions.ts";
 import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts";
-import { tally } from "./usageCounters.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 import { closePickedAgents } from "./agentPicks.ts";
 
 export const SHORTCUTS = [
@@ -301,6 +301,7 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
       event.preventDefault();
       if (event.repeat && (shortcut === "new-tab" || shortcut === "rename-tab" || shortcut === "split-right" || shortcut === "split-down" || shortcut === "zoom-pane" || shortcut === "reopen-panel")) return;
       if (closeStep === "ignore") return;
+      if (Object.hasOwn(shortcutOverrides, shortcut)) tally(() => usageCounters.count("own_shortcut"));
       const counted = SHORTCUT_ACTIONS[shortcut];
       if (counted) tally(() => actions.counted?.(counted, "shortcut"));
       switch (shortcut) {

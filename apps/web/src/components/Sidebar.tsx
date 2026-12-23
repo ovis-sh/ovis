@@ -323,6 +323,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     workspaceRoot.current?.querySelector<HTMLElement>(`.workspace-group[data-workspace="${CSS.escape(id)}"] > .workspace-header .workspace-select`)?.focus({ preventScroll: true });
   }, [pins]);
   const togglePin = (state: MenuState): void => {
+    tally(() => usageCounters.paneUse("workspace_pin", machineId));
     const id = state.workspace.workspace_id;
     const back = state.previousFocus === undefined ? state.anchor : state.previousFocus;
     if (back?.closest(`.workspace-group[data-workspace="${CSS.escape(id)}"]`)) refocusRow.current = id;

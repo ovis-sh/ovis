@@ -9,6 +9,7 @@ import { addedReplyComments, replyComments, type ReplyComment } from "../lib/rep
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { formatKeys, isMacPlatform, isRecordingShortcut, matchShortcut, modalOpenBesides, shortcutDisplayKeys } from "../lib/shortcuts.ts";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { badgeClasses } from "./ui/Badge.tsx";
 import { cn } from "./ui/cn.ts";
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from "./ui/Popover.tsx";
@@ -314,6 +315,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
       if (!fits || offer === null || formOpen.current || dragging.current || root === null || root.getClientRects().length === 0
         || replySelectionText(getSelection(), root) !== offer.quote) return;
       event.preventDefault();
+      if (Object.hasOwn(shortcutOverrides, "quote-chat")) tally(() => usageCounters.count("own_shortcut"));
       quote(offer);
     };
     window.addEventListener("keydown", onKeyDown);

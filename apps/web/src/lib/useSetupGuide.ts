@@ -4,6 +4,7 @@ import { fetchDevices, fetchPreferences } from "./api.ts";
 import { onSetupGuideRequest } from "./setupGuide.ts";
 import { autoOpen, otherDevice, GUIDE_STORAGE_KEY, guideStep, readGuide, readSignedIn, REOPENED, saveGuide, FIRST_RUN, type GuideEvent, type GuideState } from "./setupGuideFlow.ts";
 import { SETTINGS_STORAGE_KEY } from "./themeBoot.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 import { setupRowOn, USAGE_ARMED_KEY } from "./firstHints.ts";
 
 const storage = (): Storage | null => {
@@ -110,6 +111,7 @@ export function useSetupGuide({ enabled, workspaces, pairingGate, watching, show
   useEffect(() => { if (watching) { setGuide(null); setPaused(false); } }, [watching]);
   const finish = useCallback((select: () => void) => {
     const aside = pausedRef.current;
+    tally(() => usageCounters.count("setup_guide_done"));
     close();
     if (!aside) select();
   }, [close]);

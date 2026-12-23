@@ -43,7 +43,9 @@ CREATE INDEX IF NOT EXISTS active_day ON active (day);
 -- One row per install and finished UTC day whose counts were sent (POST /v1/counts), kept as first
 -- received. version is the app's that day. narrow and wide are each that width's counts as JSON
 -- ({"counts": {name: bucket 1-4}, "shown": [name]}, names from packages/protocol/telemetry.ts TELEMETRY_COUNTERS and
--- TELEMETRY_SHOWN), or NULL when the app was not used at that width. No row: the day's counts are unknown.
+-- TELEMETRY_SHOWN), or NULL when the app was not used at that width. host is the same of what ran without a page (SDK,
+-- MCP, tasks between agents, the queue), empty when nothing did, or NULL from an app older than the feature counts. A row
+-- with only host is a day no page was open. No row: the day's counts are unknown. A table made before host gets it from README.md's ALTER.
 -- Join active on (day, install_id) for the day's agent kinds, screens and country.
 CREATE TABLE IF NOT EXISTS counts (
   day TEXT NOT NULL,
@@ -51,6 +53,7 @@ CREATE TABLE IF NOT EXISTS counts (
   version TEXT NOT NULL,
   narrow TEXT CHECK (narrow IS NULL OR json_valid(narrow)),
   wide TEXT CHECK (wide IS NULL OR json_valid(wide)),
+  host TEXT CHECK (host IS NULL OR json_valid(host)),
   PRIMARY KEY (day, install_id)
 );
 CREATE INDEX IF NOT EXISTS counts_day ON counts (day);

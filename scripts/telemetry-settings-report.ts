@@ -20,7 +20,7 @@ export const SETTING_OUTCOMES = "Every setting: of the installs that could have 
 export const SETTING_CHOICES = "Which choice, for the settings that have fixed words: installs per word and state";
 export const SETTING_USES = "Settings that offer something to press or type in: installs that used it in the last 7 finished days, of those that could have told, in narrow and wide windows";
 
-const NOT_KNOWN = "not known";
+export const NOT_KNOWN = "not known";
 
 const SIDES = `s AS (SELECT kind, json_extract(side, '$.list') AS list, side FROM (
   SELECT 'phone' AS kind, phone AS side FROM setting_states WHERE phone IS NOT NULL AND day >= date('now', '-28 days')

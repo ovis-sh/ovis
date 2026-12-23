@@ -20,10 +20,11 @@ import { localQuality } from "../runtime/quality.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVE_LATE_DAYS, countBucket, COUNTS_LATE_DAYS, emptyUsage, harnessOf, sameUsage, type TelemetryAnswerWay, TELEMETRY_COUNT_MAX, telemetrySettings, type TelemetryActive, type TelemetryBucket, type TelemetryChange, type TelemetryCounter, type TelemetryCounts, type TelemetryCountsChange, type TelemetryEvent, type TelemetryHarness, type TelemetryIngress, type TelemetryRuntime, type TelemetryStatus, type TelemetrySurface, type TelemetryUsage, type TelemetryUsageCount } from "../../../packages/protocol/telemetry.ts";
+import { ACTIVE_LATE_DAYS, countBucket, COUNTS_LATE_DAYS, emptyUsage, harnessOf, sameUsage, type TelemetryAnswerWay, TELEMETRY_COUNT_MAX, telemetrySettings, type TelemetryActive, type TelemetryBucket, type TelemetryChange, type TelemetryCounter, type TelemetryCounts, type TelemetryCountsChange, type TelemetryCountSide, type TelemetryEvent, type TelemetryHarness, type TelemetryIngress, type TelemetryRuntime, type TelemetryStatus, type TelemetrySurface, type TelemetryUsage, type TelemetryUsageCount } from "../../../packages/protocol/telemetry.ts";
 import { COUNTS_ON, NOTICE_VERSION, SETTINGS_LIST } from "../../../packages/protocol/telemetry-notice.ts";
 import type { TelemetrySettingsReading } from "../../../packages/protocol/telemetry-settings.ts";
 import { closeSettingsDay, emptyLedger, readSettings, settingsMessage } from "./telemetry-settings.ts";
+import { HostUse } from "./telemetry-host-use.ts";
 import { badRequest, isJsonObject, jsonResponse } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { heldStateFolderPath, type StateFolderHold } from "../platform/state-folder.ts";
@@ -57,6 +58,13 @@ export class Telemetry {
   private lostFolder = false;
   /** false when the state file could not be written: then nothing is sent (it could not be remembered) */
   private writable = true;
+  /** what agents, scripts and the server itself did, on its way into today's counts */
+  readonly host = new HostUse({
+    generation: () => this.countsOn() && this.countingUsage() ? pageGeneration(this.saved.forgotten, offMark(this.offFile)) : null,
+    now: () => this.now(),
+    tell: (batch) => { this.tallyCounts({ width: "host", ...batch }); },
+    arm: (fn, ms) => this.arm(fn, ms),
+  });
   /** each pane whose agent waits for its user (`paneStatus`), in memory only */
   private readonly waits = new Map<string, PaneWait>();
   /** each pane's answers from Ovis under way (`answering`) */
@@ -232,7 +240,9 @@ export class Telemetry {
 
   private countsMessage(day: string): TelemetryCounts {
     const entry = this.saved.counts.find((known) => known.day === day);
-    return { event: "counts", day, install_id: this.saved.install_id, version: entry?.version ?? this.options.version, narrow: widthCounts(entry?.narrow ?? null), wide: widthCounts(entry?.wide ?? null) };
+    return { event: "counts", day, install_id: this.saved.install_id, version: entry?.version ?? this.options.version, narrow: widthCounts(entry?.narrow ?? null), wide: widthCounts(entry?.wide ?? null),
+      // a day kept by an app that counted no features says so by having no `host`: they are not known, not unused
+      ...(entry !== undefined && entry.host === undefined ? {} : { host: widthCounts(entry?.host ?? null) ?? { counts: {}, shown: [] } }) };
   }
 
   private activeMessage(entry?: { day: string; harnesses: TelemetryHarness[]; usage: TelemetryUsage }): TelemetryActive {
@@ -350,7 +360,11 @@ export class Telemetry {
     if (applied === "busy") applied = apply();
     if (applied === "busy") throw new FileBusyError(CHANGE_BUSY);
     if (applied === "superseded") return this.status();
-    if (clean.notice_seen || clean.enabled !== undefined) this.quality?.refresh();
+    if (clean.notice_seen || clean.enabled !== undefined) {
+      this.quality?.refresh();
+      // what waits from before the notice or the off goes nowhere, and what comes now does not wait among it
+      this.host.flush();
+    }
     if (clean.alert_opened) {
       if (this.tally("alerts_opened") === false) throw new FileBusyError(CHANGE_BUSY);
       // a tap alone sends nothing: the day's next visit carries it, so no message tells when it was
@@ -489,11 +503,11 @@ export class Telemetry {
   }
 
   /**
-   * Adds what a browser used in one width to today's counts (each to TELEMETRY_COUNT_MAX) under the running
+   * Adds what a browser used in one width, or what ran without one (`host`), to today's counts (each to TELEMETRY_COUNT_MAX) under the running
    * version; never while usage is not counted (off, blocked, or the current notice not shown), so nothing
    * pressed before the notice is kept. It sends nothing by itself.
    */
-  tallyCounts(change: TelemetryCountsChange): false | undefined { return this.locked(() => {
+  tallyCounts(change: Omit<TelemetryCountsChange, "width"> & { width: TelemetryCountSide }): false | undefined { return this.locked(() => {
       if (!this.countsOn() || !this.countingUsage()) return;
       // counted under another generation (before an off, in a tab that did not hear it), or by a page that names none
       if (change.generation !== pageGeneration(this.saved.forgotten, offMark(this.offFile))) return;
@@ -504,7 +518,7 @@ export class Telemetry {
       this.prune();
       let entry = this.saved.counts.find((known) => known.day === day);
       if (!entry) {
-        entry = { day, version: this.options.version, narrow: null, wide: null };
+        entry = { day, version: this.options.version, narrow: null, wide: null, host: null };
         this.saved.counts = [...this.saved.counts, entry].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
       }
       entry.version = this.options.version;
@@ -771,6 +785,7 @@ export class Telemetry {
     }
   }
   stop(): void {
+    this.host.flush();
     const quality = this.quality;
     this.quality = undefined;
     quality?.stop();

@@ -3,7 +3,8 @@
  * sends nothing until it has (3: events now carry an allowlisted settings snapshot; 4: a daily
  * active message with the harness kinds; 5: that message also counts the day's usage, TelemetryUsage;
  * 6: a finished day's button counts, TelemetryCounts, which this version turns on: COUNTS_ON;
- * 7: which settings were changed and whether they stayed so, TelemetrySettingsUse).
+ * 7: which settings were changed and whether they stayed so, TelemetrySettingsUse, and the use of more of the app's
+ * features, with those agents and scripts use while no page is open).
  */
 export const NOTICE_VERSION = 7;
 
@@ -25,4 +26,4 @@ export const COUNTS_ON: boolean = NOTICE_VERSION >= COUNTS_NOTICE_VERSION;
  *  2: with `collie` and `showDelegatedTasks`, and `fileOpen` with Split as its default
  * It is kept here and not beside the names, since the Worker does not read it: one deployed Worker takes every list.
  */
-export const SETTINGS_LIST = 2;
+export const SETTINGS_LIST = 1;

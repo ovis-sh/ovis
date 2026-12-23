@@ -14,10 +14,12 @@ import { X } from "lucide-react";
 
 import "./LanExposureNotice.css";
 
+import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { MovePlanResponse, MoveSuggestionFacts } from "../../../../packages/protocol/runtime-move.ts";
 import { desktopAccount } from "../lib/account/desktop.ts";
 import { answerMoveSuggestion, fetchMovePlan, fetchMoveSuggestion } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
+import { useShownCount } from "../lib/usageCounters.ts";
 import { answerPending, holdAnswer } from "../lib/moveAnswer.ts";
 import { moveModeOf, type MoveMode } from "../lib/runtimeMove.ts";
 import { inDesktopApp } from "../lib/nativeApp.ts";
@@ -154,6 +156,7 @@ export function MoveSuggestion({ enabled, pc, onStarted }: { enabled: boolean; p
     answer();
   };
   const phase: Phase = confirming ? "confirming" : !asking ? "off" : read === null ? "asking" : read.suggest ? "shown" : "none";
+  useShownCount("move_suggestion", phase === "shown", LOCAL_MACHINE);
   // nothing of an idle or answered suggestion sits in the pane column, whose first child decides the phone's glass header
   // (App.tsx) and the fold cover's layout: its phase, for the tests, is marked on the body instead
   return (

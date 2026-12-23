@@ -22,6 +22,7 @@ import { agyVisit } from "../agents/agy/agy-store.ts";
 import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, type createSubmitText, maskedPrompt, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 import { isHermesInstalledLauncher } from "../../../packages/hc/agent-identity.ts";
+import { personConnection } from "./connection-kinds.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { queuePane } from "./native-queue.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
@@ -60,6 +61,7 @@ import { AGENT_NOT_READY, CodexOwnScreenRefusal, createPendingTextDispatch, type
 import { createPendingFrames } from "./pending-frames.ts";
 import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, ownsOmoPin } from "./omo-target.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
+import type { HostUse } from "../services/telemetry-host-use.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
 
 export type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
@@ -153,7 +155,8 @@ const FIRST_MESSAGE_RECEIPTS = 8;
 
 export function createPendingDelivery({ options, clients, devices, attachments, sight, serialize, laneBusy = () => true, lastTyped, typedInto = () => 0, captureLifetime, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
   options: { pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; openCodeStateDir?: string; codexHome?: string;
-    currentLifetime?: () => string | undefined; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
+    currentLifetime?: () => string | undefined; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView;
+    telemetry?: { readonly host: Pick<HostUse, "queue"> } };
   clients: Set<Client>;
   devices?: Pick<DeviceStore, "canDrive" | "gated" | "onRevoke" | "endWithGate">;
   attachments: ReadonlyMap<string, AttachmentView>;
@@ -192,6 +195,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   const pending = new PendingInputs<PendingOwner, PendingLease | null>((owner, paneId, messages, removed) => {
     pendingFrames.tasks.queue(messages, removed);
     if (isClient(owner)) {
+      // a person's own messages: an agent's task or call is counted as that
+      if (personConnection(owner.data)) options.telemetry?.host.queue(messages, removed);
       for (const message of messages) if (message.state === "held" || message.state === "uncertain") releaseGrant(message.id);
       for (const entry of removed ?? []) releaseGrant(entry.id);
       send(owner, { type: "pending-messages", pane_id: paneId, messages, ...(removed ? { removed } : {}) });

@@ -1,3 +1,4 @@
+export { markSdkConnection } from "./connection-kinds.ts";
 export { connectionData, type SocketData, type SocketOwner } from "./connections.ts";
 export { createCore } from "./server-core.ts";
 export { AgentController, FirstMessageInterrupted, type AgentLaunch, type AgentStores, type PaneInput } from "./agent-controller.ts";

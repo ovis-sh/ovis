@@ -185,7 +185,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     } catch (error) {
       response = errorResponse(error);
     }
-    void audited?.end(requestIdContext.getStore()?.route ?? "unmatched", response?.status ?? 101);
+    const routed = requestIdContext.getStore()?.route;
+    void audited?.end(routed ?? "unmatched", response?.status ?? 101);
+    options.telemetry?.host.request(request, routed, response?.status ?? 101, ctx.lanHttps === true);
     return compressResponse(request, response);
   });
 }
