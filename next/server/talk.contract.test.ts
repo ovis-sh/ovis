@@ -186,11 +186,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     ovis.record("c", [...news, "Go on"]);
 
     // it goes on with another one, or with a new one, just when the words go in: they stand there, and nobody sends them
-    for (const moves of [login, []]) {
-      await other.agent({ draft: "", said: ovis.record("b", invoice), moves });
-      expect(await other.message("Go on", { conversation: theirs.conversation })).toMatchObject({ result: "unclear" });
+    const last = invoice[1]!, tries = [["Go on", login], ["Go on", []], [last, []]] as const;
+    for (const [words, moves] of tries) {
+      await other.agent({ draft: "", said: ovis.record("b", invoice), moves: [...moves] });
+      expect(await other.message(words, { conversation: theirs.conversation })).toMatchObject({ result: "unclear" });
     }
-    expect(await other.agent({ draft: "" })).toMatchObject({ typed: pasted("Go on") + pasted("Go on"), messages: [] });
+    expect(await other.agent({ draft: "" })).toMatchObject({ typed: tries.map(([words]) => pasted(words)).join(""), messages: [] });
 
     // a long answer that is not written down yet hides all of it: within one turn it is the same
     await until(() => ovis.listed(), ({ status }) => status === "working");

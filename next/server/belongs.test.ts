@@ -25,6 +25,9 @@ it("stays in a conversation where another, that began as it did, has the words s
   const own = ["Fix the button", "The button is fixed. All tests pass."], fork = [...own, "Go on", "The next button is fixed too."];
   const just = shown(...own, "❯ Go on");
   expect(belongs(just, [own, fork], 0, true)).toEqual({ at: 0, ahead: true });
+  // nor are words that stand in the line, and are not sent yet, anybody's
+  expect(belongs(just, [own, fork], 0, true, "Go on")).toEqual({ at: 0, ahead: false });
+  expect(belongs(shown("❯ Go on"), [["Go on", "It goes on."]], 0, true, "Go on").at).toBe(-1);
   // it went on with the other one: just now, or while nobody looked
   expect(belongs(shown(...fork), [own, fork], 0, true).at).toBe(1);
   expect(belongs(just, [own, fork], 0).at).toBe(1);

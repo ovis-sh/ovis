@@ -5,10 +5,10 @@ import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
 /**
- * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a moment ago. `ahead`: a
- * fork of it has more of what is there, which may be the words said just now, or the pane has gone on in that one.
+ * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
+ * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
-interface Found { terminal: string; chat: { conversation: string; records: Records; record: string; sure: boolean; ahead: boolean } | null }
+interface Found { terminal: string; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
 
@@ -32,7 +32,8 @@ export class Chats {
 
   constructor(private readonly runtime: Runtime) {}
 
-  async find(pane: string): Promise<Found> {
+  /** `said`: words of ours that stand in the pane's line for messages now. */
+  async find(pane: string, said = ""): Promise<Found> {
     const at = Date.now();
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const records = state && agentOf(state.agent)?.records;
@@ -41,13 +42,13 @@ export class Chats {
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
-    const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS);
+    const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
     const agrees = paths[shown], sameStatus = busy && last?.mark === mark;
     const record = agrees ?? (sameStatus || (busy && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
-    return { terminal, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus, ahead } : null };
+    return { terminal, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
@@ -57,7 +58,7 @@ export class Chats {
     const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
     const more = from && await chat.records.read(chat.record, from);
     const { entries, ...ends } = more ?? (await chat.records.read(chat.record))!;
-    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && before !== undefined ? null : ends.after };
+    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after };
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */
@@ -68,9 +69,8 @@ export class Chats {
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
-    this.#watched = this.#watched.filter((pane) => panes.includes(pane));
     for (const pane of this.#known.keys()) if (!panes.includes(pane)) this.#known.delete(pane);
-    const marks = await Promise.all(this.#watched.map(async (pane) => {
+    const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, chat }) => chat ? `${chat.conversation}.${await chat.records.mark(chat.record)}` : Bun.hash(terminal).toString(36)).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];

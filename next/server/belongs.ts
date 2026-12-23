@@ -13,9 +13,10 @@ const LONG = 12, HEAD = 40;
  * Which of these records a terminal shows, by the lines each says it would show, oldest first; `at` -1 for none. The lowest
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
- * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is there.
+ * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
+ * there. `said` stands in the line for messages and is no evidence: any conversation may have had the same words.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false): { at: number; ahead: boolean } {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = ""): { at: number; ahead: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -32,9 +33,9 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     }
     return [best, most];
   };
-  const top = new Map<number, number>();
+  const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
   const found = records.map((lines) => {
-    const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST), stand = newest.map(place), places = new Map<number, number>();
+    const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
     for (const [at, much] of stand) {
       if (at < 0) continue;
       places.set(at, Math.max(much, places.get(at) ?? 0));
