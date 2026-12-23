@@ -159,7 +159,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
       const file = Bun.file(join(dist, normalize(pathname)));
-      if (pathname.startsWith("/next/assets/") && await file.exists()) return new Response(file);
+      if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
       return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html"))) : new Response(null, { status: 404 });
     },
