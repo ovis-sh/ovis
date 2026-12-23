@@ -72,6 +72,9 @@ export class SocketState {
   readonly zstdStreams = new Map<string, { stream: string; offset: number; next?: (base64: string, bytes: number) => Uint8Array; retired?: true }>();
   readonly inputReady = new Set<string>();
   readonly leaseChanges = new Map<string, number>();
+  /** per pane, how often this page let its terminal go or lost it, to someone else or to its end: a message that waits for the terminal does not outlive one */
+  readonly inputLosses = new Map<string, number>();
+  private inputWaiters = Promise.withResolvers<void>();
   roleChanges = 0;
   readonly attached = new Map<string, AttachState>();
   readonly announcements = new WeakSet<ServerMessage>();
@@ -198,6 +201,38 @@ export class SocketState {
     this.stoodStill = 0;
   }
 
+  /** Settles at the next change of what a message waiting for a pane's terminal goes by (wsSubmit.ts, untilInput). */
+  get inputChange(): Promise<void> { return this.inputWaiters.promise; }
+
+  noteInputChange(): void {
+    const { resolve } = this.inputWaiters;
+    this.inputWaiters = Promise.withResolvers<void>();
+    resolve();
+  }
+
+  /** The counts behind HerdrSocket.inputLease. */
+  inputLease(paneId: string): string {
+    return `${this.connectionEpoch}:${this.roleChanges}:${this.leaseChanges.get(paneId) ?? 0}`;
+  }
+
+  changeLease(paneId: string): void {
+    this.leaseChanges.set(paneId, (this.leaseChanges.get(paneId) ?? 0) + 1);
+    this.noteInputChange();
+  }
+
+  /** A page that only watches lets every terminal go, also when it takes them back. */
+  changeRole(mode: ClientRole): void {
+    this.mode = mode;
+    this.roleChanges += 1;
+    if (mode === "observe") for (const paneId of this.attached.keys()) this.loseInput(paneId);
+    this.noteInputChange();
+  }
+
+  loseInput(paneId: string): void {
+    this.inputLosses.set(paneId, (this.inputLosses.get(paneId) ?? 0) + 1);
+    this.noteInputChange();
+  }
+
   noteRunning(): void {
     const now = Date.now();
     this.stoodStill = Math.max(this.stoodStill, now - this.ranAt);
@@ -233,7 +268,6 @@ export interface SocketPorts {
   /** a frame that sets what the PC holds for a pane, never input: kept for a resume while the relay carrier is down (HerdrSocket.send) */
   send(message: ClientMessage): boolean;
   emit(message: ServerMessage): void;
-  changeLease(paneId: string): void;
   inputLease(paneId: string): string;
   accountOpensAll(): boolean;
   endProbe(answered?: boolean): void;

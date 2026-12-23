@@ -328,7 +328,11 @@ it.skipIf(!linux)("types a queued message refused for a dialog once the dialog h
   await settle();
   expect(typed()).toEqual([]);
   // the dialog closes; herdr tells nothing, as it read Claude at rest all along
-  const prompted = new Promise<void>((resolve) => { onCall = (call) => { if (call.method === "pane.send_text" && String(call.params["text"]).includes("hello from chat")) resolve(); }; });
+  const prompted = new Promise<void>((resolve) => { onCall = (call) => {
+    if (call.method !== "pane.send_text" || !String(call.params["text"]).includes("hello from chat")) return;
+    screen = ["● Done", "", RULE, "❯ hello from chat", RULE, "  ? for shortcuts"].join("\n");
+    resolve();
+  }; });
   screen = ["● Done", "", RULE, "❯ ", RULE, "  ? for shortcuts"].join("\n");
   const outcome = await Promise.race([prompted.then(() => "typed"), new Promise<string>((resolve) => { timer = setTimeout(() => resolve("not typed"), 3_000); })]);
   clearTimeout(timer);

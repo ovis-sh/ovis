@@ -420,7 +420,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           }
           throw error;
         });
-        redraw.waited = false;
         wrote = true;
         if (firstAgy) identity.agyPasted = closeMention(sent);
       }
@@ -540,6 +539,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       };
       const pasteConfirm = confirm(beforeEnter.pane);
       const enterConfirm = readsBox ? async () => (pasteConfirm === undefined || await pasteConfirm()) && await boxHolds() : pasteConfirm;
+      redraw.pasted();
       const drawn = claude && claudePasteDrawn(claude, redraw, paneId, lease.cols, closeMention(sent), () => mayAskAgain(typedBefore), claudePaste);
       const enterTarget = drawn ? withFinalConfirm(writer, drawn.confirm, drawn.ask) : { writer, confirm: enterConfirm };
       await (steeringClaude && lease.windows === true
