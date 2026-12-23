@@ -38,9 +38,9 @@ export function keyBytes(key: string, held: StickyModifiers, { arrows, otherKeys
   return (alt ? "\x1b" : "") + (control ?? letter);
 }
 
-/** Codex takes letters that come at once for a paste, and an Enter after them for one more line of it. In brackets they are what they are. */
-const TAKES_BURSTS_FOR_PASTES: ReadonlySet<string> = new Set(["codex"]);
-const BURST = /^[\p{L}\p{M}\p{N} ]{2,64}$/u, BURST_MS = 8;
+/** Letters that come as close together as this an agent takes for a paste, and an Enter after them for one more line of it. In brackets they are what they are. */
+const PASTE_MS: Readonly<Record<string, number>> = { codex: 8 };
+const BURST = /^[\p{L}\p{M}\p{N} ]{2,64}$/u;
 const mouse = (data: string): boolean => data.startsWith("\x1b[<") || data.startsWith("\x1b[M");
 const KOREAN = /\p{Script=Hangul}/u;
 const HANGUL = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]$/u;
@@ -75,7 +75,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     return false;
   });
   const modes = (): KeyModes => ({ arrows: term.modes.applicationCursorKeysMode, otherKeys });
-  const bursts = (): boolean => TAKES_BURSTS_FOR_PASTES.has(options.agent() ?? "") && term.modes.bracketedPasteMode;
+  const pasteMs = (): number | undefined => term.modes.bracketedPasteMode ? PASTE_MS[options.agent() ?? ""] : undefined;
 
   // ── What comes out of the engine, and what is said for it ──
   /** the terminal reports by itself too, as that it got the focus: another viewer of the pane has it at the same time */
@@ -89,7 +89,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
   const said = (data: string): string | null => {
     const by = instead?.of === data ? instead.by : null;
     instead = null;
-    if (by !== null) return by === "\x1b\r" && bursts() ? bracketTextForPaste("\r", true) : by;
+    if (by !== null) return by === "\x1b\r" && pasteMs() ? bracketTextForPaste("\r", true) : by;
     if (raw || pasting) return data;
     const held = options.held();
     if ((held.ctrl || held.alt) && KOREAN.test(data) && twoSetKey(data) === undefined) { options.noKey(); return null; }
@@ -99,8 +99,9 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
       const letter = twoSetKey(key) ?? key, small = letter.length === 1 ? letter.toLowerCase() : letter;
       return keyBytes(small, letter === small ? held : { ...held, shift: true }, modes());
     }
-    if (!bursts()) return data;
-    const now = performance.now(), burst = BURST.test(data) || (HANGUL.test(data) && now - syllable <= BURST_MS);
+    const within = pasteMs();
+    if (!within) return data;
+    const now = performance.now(), burst = BURST.test(data) || (HANGUL.test(data) && now - syllable <= within);
     if (HANGUL.test(data)) syllable = now;
     return burst ? bracketTextForPaste(data, true) : data;
   };
