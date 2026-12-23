@@ -8,7 +8,7 @@
  * and ends its turn. The runtime tells its status late: `done` while it asks and once it is over, `working` while it works,
  * and the `done` of a question even once that was answered.
  * A read of the screen is in flight between `startsRead` and `endsRead`, and shows the screen as it began (with `--full` also
- * as it ends).
+ * as it ends, or nothing).
  *
  * Verifies:
  * - `endsOnlyWithTheTurn`: the task ends only once the turn is over: never over an open question, nor by the rest that was
@@ -22,8 +22,8 @@
  * Assumed of the runtime, not checked: it tells an agent at work within RESUME_MS of the answer, and a read of the screen
  * succeeds within LOOK_MS (else that rest is told unread).
  * Known weakness, left out: a question answered in its terminal before any read saw it, so that the rest told over it ends
- * the task. It takes an answer typed within about half a second. Left out too: failed reads, a pane that moves or closes,
- * a change of agent or conversation, and web push.
+ * the task. It takes an answer typed within about half a second. Left out too: ten failed reads in a row, a pane that moves or
+ * closes, a change of agent or conversation, and web push.
  *
  * Traceability: `apps/host/panes/card-waits.ts`, `apps/host/panes/rest-looks.ts`, `apps/host/core/status.ts`
  */
@@ -146,10 +146,14 @@ export const startsRead = (): void => {
   void cards.tick(roster, readable).then(() => { ticking = false; read = null; rests.settle(); });
 };
 
-export const endsRead = (saw: "start" | "now"): void => {
-  if (read === null || (saw === "now" && (!FULL || read.saw === shown()))) return;
+export const endsRead = (saw: "start" | "now" | "nothing"): void => {
+  if (read === null || (saw !== "start" && !FULL) || (saw === "now" && read.saw === shown())) return;
   const { saw: began, settle } = read;
   read = null;
+  if (saw === "nothing") {
+    sawOpen = 0;
+    return settle(undefined);
+  }
   sawOpen = began === shown() ? began : 0;
   if (agent === "over" && told === "done" && began === 0) calm = calmPassed ? 3 : Math.min(calm + 1, 2);
   settle(card(saw === "start" ? began : shown()));

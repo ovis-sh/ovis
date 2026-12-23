@@ -36,6 +36,13 @@ export class RestLooks {
     this.rests.set(paneId, rest);
   }
 
+  /** The pane has another address. What nobody was told of its rest is told there by `tell`, after a look, and as late after an answer. */
+  moved(from: string, to: string, tell: () => void): void {
+    const answered = this.answers.get(from);
+    if (answered !== undefined) this.answers.set(to, answered);
+    if (this.waits(from)) this.told(to, tell);
+  }
+
   /** Whether the pane, at rest now, has still to be looked at. */
   owes(paneId: string): boolean {
     return this.rests.get(paneId)?.looked === undefined;

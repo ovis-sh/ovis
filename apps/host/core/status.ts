@@ -1130,7 +1130,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       if (isAgentBusy(destination)) finishes.status(to, destination);
     }
     // read at the new address, by the next sweep that lists it
-    if (rests.waits(from)) rests.told(to, () => {
+    rests.moved(from, to, () => {
       const status = completions.current(to);
       if (stopped || !isAgentAtRest(status)) return;
       broadcastAll(paneStatus(to, status));

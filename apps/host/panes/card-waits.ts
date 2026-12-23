@@ -322,7 +322,6 @@ export class CardWaits {
     this.settleCarried(paneId, read);
     if (read === undefined) {
       if (wait && ++wait.failed >= FAILED_READS_END) this.end(paneId);
-      else if (wait?.over) this.over(paneId, wait, began);
       return;
     }
     // a read begun after an answer, with another card or none on screen, saw that asking gone

@@ -486,18 +486,27 @@ describe("a wait of an agent called at rest while it asks (Pi on herdr)", () => 
     expect(told).toEqual([[false, undefined]]);
   });
 
-  it("ends where the agent is still at rest RESUME_MS after its card went, whether the reads since found none or failed", async () => {
-    for (const last of [null, undefined]) {
-      const { told, tick, env, answer } = await asking(null, null, last);
-      answer();
-      await tick();
-      env.now += RESUME_MS - 1;
-      await tick();
-      expect(told).toEqual([]);
-      env.now += 1;
-      await tick();
-      expect(told).toEqual([[false, undefined]]);
-    }
+  it("ends where the agent is still at rest RESUME_MS after its card went", async () => {
+    const { told, tick, env, answer } = await asking(null, null, null);
+    answer();
+    await tick();
+    env.now += RESUME_MS - 1;
+    await tick();
+    expect(told).toEqual([]);
+    env.now += 1;
+    await tick();
+    expect(told).toEqual([[false, undefined]]);
+  });
+
+  it("does not end by a read that says nothing, as the next card may be there", async () => {
+    const { told, tick, env, answer } = await asking(null, undefined, asks("c2"));
+    answer();
+    await tick();
+    env.now += RESUME_MS;
+    await tick();
+    expect(told).toEqual([]);
+    await tick();
+    expect(told).toEqual([[false, true], [true, undefined]]);
   });
 
   it("does not end by a read begun before that time was over, as the next card may have opened since", async () => {
@@ -588,6 +597,12 @@ describe("what a read of Pi's screen finds", () => {
 
   it("is the permission dialog of a shell command on herdr, at one read of the pane", async () => {
     expect(await found(permission)).toEqual({ card: { kind: "permission", id: expect.any(String), asking: expect.any(String), rests: true }, reads: 1 });
+  });
+
+  it("is the same card wherever its user moved the cursor", async () => {
+    const moved = permission.replace("\u2192 Allow once", "  Allow once").replace("  Deny", "\u2192 Deny");
+    expect(moved).not.toBe(permission);
+    expect((await found(moved)).card?.id).toBe((await found(permission)).card!.id);
   });
 
   it("is nothing on herdr-core, where Pi says itself that it asks", async () => {

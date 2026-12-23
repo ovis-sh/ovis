@@ -91,6 +91,21 @@ it("does not count a look begun while that rest was held, however late it return
   expect(told).toEqual(["done"]);
 });
 
+it("holds the rest of a pane that moved as long after the answer as before the move", () => {
+  const { rests, told, tell, env } = looks();
+  rests.answered("p");
+  rests.told("p", tell("before"));
+  rests.moved("p", "q", tell("done"));
+  rests.forget("p");
+  rests.begin("q")(true);
+  rests.settle();
+  expect([told, rests.waits("p"), rests.waits("q")]).toEqual([[], false, true]);
+  env.now += RESUME_MS;
+  rests.begin("q")(true);
+  rests.settle();
+  expect(told).toEqual(["done"]);
+});
+
 it("tells the rest after that work at once: an answer counts for one rest only", () => {
   const { rests, told, tell } = looks();
   rests.answered("p");

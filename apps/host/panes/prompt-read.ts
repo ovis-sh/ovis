@@ -28,7 +28,7 @@ import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRe
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
 import { type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, own, parsedByPublicPrompt, publicPrompt } from "../dialogs/shared.ts";
-import { liveScreen, parsePrompt } from "../dialogs/live.ts";
+import { liveScreen, parsePrompt, promptTailIsActive } from "../dialogs/live.ts";
 import { asksAtRest, capabilities } from "../runtime/capabilities.ts";
 import type { CardRead } from "./card-waits.ts";
 import { servedPagedQuestion } from "../agents/codex/codex-question.ts";
@@ -40,6 +40,7 @@ import { openCodePermissionPrompt } from "../dialogs/opencode.ts";
 import { pendingPiQuestionnaires } from "../agents/pi/pi-questionnaire.ts";
 import { isPiQuestionnaireScreen, parsePiQuestionnaire, piQuestionnaireOf } from "../dialogs/pi-questionnaire.ts";
 import { parsePiAsk } from "../dialogs/pi-ask.ts";
+import { parsePiDialog } from "../dialogs/pi.ts";
 import { copilotDialogText, parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { titleStatus } from "../../../packages/hc/agent-identity.ts";
 import { recordFor, recordRequest, withAgentRecord } from "./record-cards.ts";
@@ -1100,7 +1101,11 @@ export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: 
   const epoch = promptEpoch, turns = answerTurns.get(pane.pane_id) ?? 0;
   const prior = askings.get(pane.pane_id);
   const before = prior === undefined ? undefined : { asking: prior, content: prior.content, call: prior.call, gjcCall: prior.gjcCall };
-  const known = await (rests ? liveScreen(pane.pane_id).then((screen): Awaited<ReturnType<typeof readKnownPrompt>> => ({ prompt: parseInteractivePrompt(agent, screen) }))
+  // moved: its user may have moved the cursor in the terminal, and it asks all the same. Nothing is answered from this read
+  const known = await (rests ? liveScreen(pane.pane_id).then((screen): Awaited<ReturnType<typeof readKnownPrompt>> => {
+    const dialog = parsePiDialog(screen, true);
+    return { prompt: dialog && promptTailIsActive(dialog, screen) ? publicPrompt(dialog) : null };
+  })
     : readKnownPrompt(pane.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, options.openCodeState, undefined, false, false, options.ompLookups)).catch(() => undefined);
   if (epoch !== promptEpoch || known === undefined || known.stale || known.inputUnverified) return undefined;
   const clearAnswered = (): void => {
