@@ -78,9 +78,10 @@ bun scripts/browser-checks.ts
 bun scripts/verify-ui.ts
 ```
 
-In CI, a PR's own run takes the UI suites and the browser scripts that relate to its change
-([scripts/ci-browser-select.ts](scripts/ci-browser-select.ts)). The merge queue runs every script before it
-merges. To run them all on a branch first: `gh workflow run ci.yml --ref <branch>`.
+In CI, a PR's own run leaves out the integration tests, and takes the UI suites and the browser scripts that
+relate to its change ([scripts/ci-browser-select.ts](scripts/ci-browser-select.ts)). The merge queue runs the
+integration tests and every script before it merges. To run them all on a branch first:
+`gh workflow run ci.yml --ref <branch>`.
 
 The **herdr-core live contract** job runs once against the hc Ovis ships. To run a live test
 locally, set `OVIS_TEST_HC_BIN` to that release's `herdr-core` executable. On a version bump,
