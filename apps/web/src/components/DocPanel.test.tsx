@@ -297,6 +297,24 @@ describe("a pane's document panel", () => {
     expect(stats).toHaveLength(4);
   }, 12_000);
 
+  it("asks no more by itself once Check again brought the file back", async () => {
+    const waits: (() => void)[] = [], timeout = page.window.setTimeout.bind(page.window);
+    // its first wait to ask again (LOST_ASK_MS), held here
+    Object.defineProperty(page.window, "setTimeout", { configurable: true, value: (run: () => void, ms?: number) => ms === 2_000 ? waits.push(run) : timeout(run, ms) });
+    lost = 1;
+    await open("docs/a.md");
+    await draw();
+    await flush(() => page.container.querySelector(".file-viewer-gone") !== null && waits.length === 1);
+    await act(async () => { [...page.container.querySelectorAll<HTMLButtonElement>(".file-viewer-gone button")].find((item) => item.textContent === "Check again")!.click(); });
+    await flush(() => shownBody().includes("Body of a.md."));
+    const asked = stats.length;
+    // the next request would be lost too, and take the file away again
+    lost = 1;
+    await act(async () => { waits[0]!(); });
+    expect(stats).toHaveLength(asked);
+    expect(shownBody()).toContain("Body of a.md.");
+  });
+
   it("keeps a picture in a tab of its own, drawn as a picture", async () => {
     await open("docs/a.md");
     await open("docs/picture.png");

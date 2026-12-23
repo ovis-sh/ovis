@@ -119,7 +119,8 @@ function FileTab({ pane, tab, doc, shown, editable, reachable, revision, onReloa
       // a loss long after the last one is another one
       if (now - loss.at > 2 * LOST_ASK_MAX_MS) loss.asked = 0;
       loss.at = now;
-      timer = window.setTimeout(ask, Math.min(LOST_ASK_MAX_MS, LOST_ASK_MS * 2 ** loss.asked++));
+      // Check again may have brought the file back meanwhile
+      timer = window.setTimeout(() => { if (answer.current === "offline") ask(); }, Math.min(LOST_ASK_MAX_MS, LOST_ASK_MS * 2 ** loss.asked++));
     };
     const ask = (): void => {
       if (asking || document.visibilityState !== "visible") return;
