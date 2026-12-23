@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entity, Event } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
@@ -14,7 +15,8 @@ import { List } from "./list.ts";
 const HERDR = process.env["OVIS_HERDR_BIN"] ?? Bun.which("herdr");
 const HC = process.env["OVIS_TEST_HC_BIN"];
 
-const root = realpathSync(mkdtempSync("/tmp/next-"));
+// a socket's path has to be short, which the temp folder of a Mac is not
+const root = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "next-")));
 const env = {
   PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next",
   XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state"), XDG_RUNTIME_DIR: join(root, "run"),
