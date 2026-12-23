@@ -109,7 +109,7 @@ export class PermissionManager {
     const mutating = mutatingMethod(method);
     const path = target.kind === "machines" ? target.path : pathname.startsWith("/api/") ? pathname.slice(5) : "";
     // Watchers may change their own alert preferences and report connection metadata.
-    const ownPreferences = pathname === "/api/auth" || pathname === "/api/push/subscribe" || pathname === "/api/push/status" || pathname === "/api/connection-diagnostics";
+    const ownPreferences = pathname === "/api/auth" || pathname === "/api/push/subscribe" || pathname === "/api/push/status" || pathname === "/api/connection-diagnostics" || pathname === "/v1/alerts" || pathname === "/v1/here";
     const ownLink = facts.provisional && method === "POST" && pathname === "/api/account/link";
     if (this.readOnly && (readNeedsDrive(path) || mutating && !ownPreferences && !ownLink)) {
       return { route: "watch-refusal", code: "read_only", message: "this device can only watch" };

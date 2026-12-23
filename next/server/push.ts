@@ -1,0 +1,109 @@
+import { createHmac } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import webpush from "web-push";
+import * as z from "zod/mini";
+import { type Alert, AlertDevice } from "../protocol/v1.ts";
+import { writePrivate } from "./private.ts";
+
+/** What waits for a person still waits when the phone has signal again; that something is finished is no news after an hour. */
+const LASTING_S = 12 * 3600, PASSING_S = 3600;
+/** After a try that failed for the moment, the next ones. */
+const AGAIN_MS = [2_000, 10_000, 30_000, 120_000, 600_000];
+/** So many panes of one device have a topic at Google at once, which drops the alerts of any other. */
+const MOST_TOPICS = 4;
+const SUBJECT = "https://github.com/ovis-sh/ovis";
+
+const Keys = z.object({ publicKey: z.string(), privateKey: z.string() });
+/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. */
+const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()) });
+type Device = z.infer<typeof Device>;
+
+/** What a device may do now; null: it is not let in any more. */
+export type Access = "all" | "watch" | null;
+
+/** The devices that want alerts, and the way to each. Only the device can read what it is sent. */
+export class Push {
+  #devices: Device[] | undefined;
+  #topics = new Map<string, Map<string, number>>();
+
+  /** `folder` has the key pair all devices of this PC subscribed with. */
+  constructor(private readonly folder: string, private readonly access: (owner: string | null) => Access) {}
+
+  /** Another key pair would leave every subscribed device behind: one is made only where there is none. */
+  #keys(): z.infer<typeof Keys> {
+    const path = join(this.folder, "vapid.json");
+    if (!existsSync(path)) writePrivate(path, JSON.stringify(webpush.generateVAPIDKeys(), null, 2));
+    return Keys.parse(JSON.parse(readFileSync(path, "utf8")));
+  }
+  key = (): string => this.#keys().publicKey;
+
+  #all(): Device[] {
+    if (!this.#devices) {
+      const path = this.#path();
+      this.#devices = existsSync(path) ? z.array(Device).parse(JSON.parse(readFileSync(path, "utf8"))) : [];
+    }
+    return this.#devices;
+  }
+  #path = (): string => join(this.folder, "next-alerts.json");
+  #put(devices: Device[]): void {
+    writePrivate(this.#path(), JSON.stringify(devices));
+    this.#devices = devices;
+  }
+
+  /** The devices that may be told now. `answers`: it may also answer. */
+  devices(): (Device & { answers: boolean })[] {
+    return this.#all().flatMap((device) => { const access = this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
+  }
+
+  subscribe(device: AlertDevice, owner: string | null): boolean {
+    // a browser has only addresses with https here; anything else would have this PC knock on doors in its own network
+    if (!URL.canParse(device.endpoint) || new URL(device.endpoint).protocol !== "https:") return false;
+    if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return false;
+    this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner }]);
+    return true;
+  }
+
+  /** `owner` ends its own; the person at this PC ends any. */
+  unsubscribe(endpoint: string, owner: string | null): void {
+    this.#put(this.#all().filter((device) => device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
+  }
+
+  /** Sends `alert`, again and again while the push service is busy and it is `still` true. */
+  async send(endpoint: string, alert: Alert, { lasting, still = () => true }: { lasting: boolean; still?: () => boolean }): Promise<void> {
+    for (const wait of [0, ...AGAIN_MS]) {
+      if (wait > 0) await Bun.sleep(wait);
+      const device = this.devices().find((one) => one.endpoint === endpoint);
+      if (!device || !still()) return;
+      const status = await this.#post(device, alert, lasting ? LASTING_S : PASSING_S).catch(() => null);
+      if (status === 404 || status === 410) return this.#put(this.#all().filter((one) => one.endpoint !== endpoint));
+      if (status !== null && status !== 429 && status < 500) return;
+    }
+  }
+
+  async #post(device: Device, alert: Alert, ttl: number): Promise<number> {
+    const { publicKey, privateKey } = this.#keys(), topic = this.#topic(device.endpoint, alert.tag, ttl, privateKey);
+    const { body, headers } = webpush.generateRequestDetails(device, JSON.stringify(alert), {
+      vapidDetails: { subject: SUBJECT, publicKey, privateKey }, TTL: ttl, contentEncoding: "aes128gcm",
+      // Google lets a sender whose urgent pushes show nothing new wait like any other
+      urgency: alert.kind === "over" || ttl === PASSING_S ? "normal" : "high", ...topic ? { topic } : {},
+    });
+    const answer = await fetch(device.endpoint, {
+      method: "POST", headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, String(value)])), body: new Uint8Array(body),
+      // a push service sends nobody on: this would lead into the PC's own network
+      redirect: "error", signal: AbortSignal.timeout(10_000),
+    });
+    await answer.body?.cancel();
+    return answer.status;
+  }
+
+  /** By it the push service keeps only the last alert of a pane for a device that is away, and does not learn which pane. */
+  #topic(endpoint: string, tag: string, ttl: number, secret: string): string | undefined {
+    const kept = this.#topics.get(endpoint) ?? new Map<string, number>(), now = Date.now();
+    this.#topics.set(endpoint, kept);
+    for (const [other, until] of kept) if (until <= now) kept.delete(other);
+    if (!kept.has(tag) && kept.size >= MOST_TOPICS) return undefined;
+    kept.set(tag, now + ttl * 1000);
+    return createHmac("sha256", secret).update(`${endpoint}\n${tag}`).digest("base64url").slice(0, 32);
+  }
+}

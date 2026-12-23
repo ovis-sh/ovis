@@ -82,3 +82,9 @@ it("adds a PC by its address only for this PC itself or a device paired with it 
   expect([as("local"), as("device"), as("token")]).toEqual([undefined, undefined, undefined]);
   expect([as("open"), as("relay")]).toEqual(["owner_only", "owner_only"]);
 });
+
+it("lets a device that may only watch have alerts of the new Ovis, and type nothing there", () => {
+  expect(refusal(watch, "/v1/alerts", "PUT")).toBeUndefined();
+  expect(refusal(watch, "/v1/here", "POST")).toBeUndefined();
+  expect(refusal(watch, "/v1/panes/p/answer", "POST")).toBe("read_only");
+});
