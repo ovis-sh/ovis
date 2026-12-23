@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import { agentNamed } from "../agents/index.ts";
+import { AGENTS, agentNamed } from "../agents/index.ts";
 import { Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
@@ -29,7 +29,7 @@ const Agents = z.object({
   agents: z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) })),
 });
 const Processes = z.object({
-  process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), name: text, argv: z.nullish(z.array(z.string())) })) }),
+  process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
 const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
 const Read = z.object({ read: z.object({ text: z.string() }) });
@@ -49,9 +49,13 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
   const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text.replaceAll("\r\n", "\n");
   const processes = async (pane_id: string) => Processes.parse(await ask("pane.process_info", { pane_id })).process_info;
-  /** Which agent it is that herdr calls `told`: OmO it takes for the pi that this is built on, and only the process has its name. */
-  const named = async (pane_id: string, told: string): Promise<string> =>
-    told === "pi" && await processes(pane_id).then((of) => of.foreground_processes.some(({ name }) => name === "omo"), () => false) ? "omo" : told;
+  /** Which agent it is that herdr calls `told`: one that is built on another it takes for that one. */
+  const named = async (pane_id: string, told: string): Promise<string> => {
+    const others = AGENTS.filter(({ builtOn }) => builtOn?.id === told);
+    if (others.length === 0) return told;
+    const commands = await processes(pane_id).then((of) => of.foreground_processes.map(({ argv }) => argv ?? []), () => []);
+    return others.find(({ builtOn }) => commands.some((argv) => builtOn!.runs(argv)))?.id ?? told;
+  };
   const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
   return {
     kind: "herdr",
