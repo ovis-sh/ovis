@@ -115,11 +115,13 @@ describe.if(process.platform === "linux")("a send that meets an unused Agy drawi
     }));
   }
 
-  it("refuses another Agy that starts in the pane behind the blank screen", () => withOwner(async f => {
+  it.each(["right after the first blank read", "during the wait"])("refuses another Agy that starts in the pane %s", when => withOwner(async f => {
     const other = Bun.spawn(["sleep", "20"]);
+    const starts = () => { f.hooks.pid = () => other.pid; };
     try {
       await redrawing(f, redraws.blank, 170);
-      setTimeout(() => { f.hooks.pid = () => other.pid; }, 60);
+      if (when === "during the wait") setTimeout(starts, 60);
+      else f.hooks.read = starts;
       await send(f);
       expect(f.replies).toMatchObject([{ ok: false, code: "pending_target_changed" }]);
       expect(f.writes).toEqual([]);
