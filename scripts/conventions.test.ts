@@ -1433,6 +1433,8 @@ describe("the tools typecheck", () => {
 const packages = posix.dirname(HOME.shared);
 type Environment = "web" | "bun";
 const VENDOR = within(shared, "vendor/paseo-e2ee");
+/** The new Ovis: a folder of its own, built like a package (scripts/next-boundary.test.ts holds what it may import). */
+const NEXT = "next/tsconfig.bun.json";
 const build = JSON.parse(read("tsconfig.build.json")) as { files?: unknown; references?: { path: string }[] };
 /** The references of the project at `project`, as repository paths. */
 const referencesOf = (project: string, config: { references?: unknown }): string[] =>
@@ -1606,7 +1608,7 @@ describe("the server typecheck", () => {
       .toEqual([["ES2022"], ["bun"], []]);
     builds("tsconfig.server.json", options);
     const references = referencesOf("tsconfig.server.json", config);
-    expect([references.includes(VENDOR), references.filter((reference) => reference !== VENDOR && !PACKAGE_PROJECTS.bun.includes(reference))], `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages only through their Bun projects (each package's own tsconfig.bun.json), built without the DOM.`)
+    expect([references.includes(VENDOR), references.filter((reference) => reference !== VENDOR && reference !== NEXT && !PACKAGE_PROJECTS.bun.includes(reference))], `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages and the new Ovis (next/) only through their Bun projects (each one's own tsconfig.bun.json), built without the DOM.`)
       .toEqual([true, []]);
   });
 

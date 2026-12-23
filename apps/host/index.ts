@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
 import { serverUrl } from "./herdr-core/core-lock.ts";
+import { nextOvis } from "./herdr-core/next.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../../packages/protocol/protocol.ts";
@@ -694,6 +695,7 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
+    next: nextOvis(),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),

@@ -22,6 +22,7 @@ import { requestOrigin, serveStatic, staticSite } from "./static.ts";
 import { compressResponse } from "./compress.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
+import type { Next } from "../../../next/server/index.ts";
 import type { MoveService } from "../services/machines/runtime-move-service.ts";
 import type { BrowserControls } from "../services/browser/browser-control.ts";
 import type { BrowserPanels } from "../services/browser/browser-panels.ts";
@@ -48,6 +49,7 @@ import { serviceRoutes, usageRoutes } from "./service-routes.ts";
 import { healthRoutes } from "./health-routes.ts";
 import { localRoutes } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
+import { nextRoutes } from "./next-routes.ts";
 import { browserRoutes } from "./browser-routes.ts";
 import { askRoutes } from "./ask-routes.ts";
 import { delegationRoutes } from "./delegation-routes.ts";
@@ -58,6 +60,8 @@ import { handleRelayRequest } from "../relay/routes.ts";
 import { handlePushRequest } from "../services/notify/push-requests.ts";
 
 export interface RequestServices {
+  /** the new Ovis (next/), served beside this one; null where this server serves another machine's core */
+  readonly next: Next | null;
   readonly runtimeMove: MoveService | null;
   /** the agents a restart of this PC's runtime stopped; null where the server keeps no record of them */
   readonly stoppedSessions: StoppedSessions | null;
@@ -144,7 +148,7 @@ export interface ServerContext {
 /** the route groups in the order handleRequest asks them */
 const ROUTE_GROUPS: readonly ((route: RouteRequest) => RouteAnswer | Promise<RouteAnswer>)[] = [
   pcRoutes, deviceRoutes, updateRoutes, accountRoutes, serviceRoutes, usageRoutes, notifyRoutes, healthRoutes, runtimeRoutes, moveSuggestionRoutes,
-  browserRoutes, auditRoutes, delegationRoutes, askRoutes, nativeTaskRoutes, machineExecRoute, localRoutes, askedRoutes,
+  browserRoutes, auditRoutes, delegationRoutes, askRoutes, nativeTaskRoutes, machineExecRoute, localRoutes, askedRoutes, nextRoutes,
 ];
 
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {

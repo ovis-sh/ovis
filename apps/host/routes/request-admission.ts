@@ -8,7 +8,7 @@ import { errorResponse } from "../herdr/worded-errors.ts";
 import { SESSION_PASSIVE_PATH } from "./local-routes.ts";
 import type { RouteRequest } from "./route-request.ts";
 import type { ServerContext } from "./dispatch.ts";
-import { authClient, deviceAuthorizationValue, deviceCookieValue, parseCookies, presentedToken, presentedTokenHeld, recordPresentedTokenFailure, requiresAuth, unauthorizedJson } from "../services/access/auth.ts";
+import { authClient, deviceAuthorizationValue, deviceCookieValue, isNextApi, parseCookies, presentedToken, presentedTokenHeld, recordPresentedTokenFailure, requiresAuth, unauthorizedJson } from "../services/access/auth.ts";
 import { cameThroughProxy, decideAccess, decideMachineAccess, forwardingHeaders, inTailnet, isLoopbackAddress, isServeOwnerRequest, machineForwardingHeaders, observedIngress } from "../services/access/access.ts";
 import { tailnetNodeGate } from "../services/access/tailnet-nodes.ts";
 import { TAILSCALE_CONTROLS } from "./dispatch-routes.ts";
@@ -61,7 +61,8 @@ export async function admitRequest(request: Request, headers: Headers, ctx: Serv
     return errorResponse(error);
   }
   const requestShape = { loopback, forwarded, funnel, tailscaleLogin, forwardedFor, serveOnly };
-  const apiPath = pathname === "/ws" || pathname.startsWith("/api/");
+  const calls = pathname.startsWith("/api/") || isNextApi(pathname);
+  const apiPath = pathname === "/ws" || calls;
   const identity = relayPeer === undefined
     ? await identityOf(token === "" && pairedDevice === null && isServeOwnerRequest(requestShape) && apiPath, requestHost,
       // only the shape decideAccess could let in by login: from loopback, one tailnet address, not Funnel
@@ -131,12 +132,12 @@ export async function admitRequest(request: Request, headers: Headers, ctx: Serv
   const profileRoster = options.profile === "machine" && machineRosterPath(pathname);
   const engineRefusal = profileRoster || (options.profile === "machine" && (pathname === "/api/session" || pathname === SESSION_PASSIVE_PATH || pathname === "/ws")) ? await options.machineRefusal?.() : undefined;
 
-  if (pathname.startsWith("/api/") && mutatingMethod(request.method) && !sameOrigin(request)) {
+  if (calls && mutatingMethod(request.method) && !sameOrigin(request)) {
     setRequestRoute("origin-refusal");
     return jsonResponse({ error: { code: "invalid_origin", message: "Use controls from this app" } }, 403);
   }
   // Apply the same path spelling to every route check, including the machine proxy.
-  if (pathname.startsWith("/api/") && nonCanonicalPath(pathname)) return jsonResponse({ error: { code: "not_found", message: "not found" } }, 404);
+  if (calls && nonCanonicalPath(pathname)) return jsonResponse({ error: { code: "not_found", message: "not found" } }, 404);
   const refusal = permissions.refusal(pathname, request.method, target, {
     funnel, provisional: relayPeer?.provisional === true,
   });
