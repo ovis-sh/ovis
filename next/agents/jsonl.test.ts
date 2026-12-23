@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
 import { type Json, jsonlRecords, type Told } from "./jsonl.ts";
 
-const { read, detail } = jsonlRecords({
+const records = jsonlRecords({
   of: () => Promise.resolve([]),
   tell: (line: Json): Told[] => { if (line["type"] === "new") throw new Error("not known"); return [line as Told]; },
   place: (line) => ({ id: line["id"], parent: line["parent"], prompt: line["type"] === "user" }),
@@ -30,7 +30,7 @@ it("reads a long record page by page, no call apart from its answer", async () =
   const file = record(...Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, wide))]).flat());
   const pages: Entry[][] = [];
   for (let before: string | null | undefined; before !== null;) {
-    const page: { entries: Entry[]; before: string | null } = (await read(file, before === undefined ? {} : { before }))!;
+    const page: { entries: Entry[]; before: string | null } = (await records.read(file, before === undefined ? {} : { before }))!;
     pages.unshift(page.entries);
     before = page.before;
   }
@@ -40,47 +40,47 @@ it("reads a long record page by page, no call apart from its answer", async () =
 
 it("follows a record that grows, and tells a call again once it is answered", async () => {
   const file = record(line(said("go")), line(call("build")));
-  const first = (await read(file))!;
+  const first = (await records.read(file))!;
   expect(words(first.entries)).toEqual(["go", "build null"]);
-  expect(await detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more");
+  expect(await records.detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more");
   const last = line(answer("build"));
   appendFileSync(file, last.slice(0, 20));
-  expect(words((await read(file, { after: first.after }))!.entries)).toEqual(["build null"]);
+  expect(words((await records.read(file, { after: first.after }))!.entries)).toEqual(["build null"]);
   appendFileSync(file, last.slice(20) + line(said("built", "text")));
-  const next = (await read(file, { after: first.after }))!;
+  const next = (await records.read(file, { after: first.after }))!;
   expect(words(next.entries)).toEqual(["build true", "built"]);
   expect(next.entries[0]!.id).toBe(first.entries[1]!.id);
-  expect((await read(file, { after: next.after }))!.entries).toEqual([]);
-  expect(await detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more\n\ndone");
+  expect((await records.read(file, { after: next.after }))!.entries).toEqual([]);
+  expect(await records.detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more\n\ndone");
 });
 
 it("reads on over a line it does not know", async () => {
-  expect(words((await read(record(line(said("one")), line({ type: "new" }), line(said("two")))))!.entries)).toEqual(["one", "two"]);
+  expect(words((await records.read(record(line(said("one")), line({ type: "new" }), line(said("two")))))!.entries)).toEqual(["one", "two"]);
 });
 
 it("leaves out what somebody went back behind, and says so to who has read it", async () => {
   const file = record(line(said("start")));
   const start = `${written}`;
   appendFileSync(file, line(said("wrong")) + line(said("alas", "text")));
-  const { after } = (await read(file))!;
+  const { after } = (await records.read(file))!;
   appendFileSync(file, line(said("right"), start));
-  expect(words((await read(file))!.entries)).toEqual(["start", "right"]);
-  expect(await read(file, { after })).toBeNull();
+  expect(words((await records.read(file))!.entries)).toEqual(["start", "right"]);
+  expect(await records.read(file, { after })).toBeNull();
 });
 
 it("goes back to the beginning, to a message far above, and to one on a way that was left", async () => {
   const far = record(line(said("start"))), first = `${written}`;
   for (let at = 0; at < 40; at++) appendFileSync(far, line({ ...said(`wrong ${at}`, "text"), more: "x".repeat(9_000) }));
-  const { after } = (await read(far))!;
+  const { after } = (await records.read(far))!;
   appendFileSync(far, line(said("right"), first));
-  expect(await read(far, { after })).toBeNull();
-  expect(words((await read(far))!.entries)).toEqual(["start", "right"]);
+  expect(await records.read(far, { after })).toBeNull();
+  expect(words((await records.read(far))!.entries)).toEqual(["start", "right"]);
 
   const file = record(line(said("one")), line(call("build")));
-  const waiting = (await read(file))!, left = `${written}`;
+  const waiting = (await records.read(file))!, left = `${written}`;
   appendFileSync(file, line(said("anew"), null));
-  expect(await read(file, { after: waiting.after })).toBeNull();
-  expect(words((await read(file))!.entries)).toEqual(["anew"]);
+  expect(await records.read(file, { after: waiting.after })).toBeNull();
+  expect(words((await records.read(file))!.entries)).toEqual(["anew"]);
   appendFileSync(file, line(said("back again"), left));
-  expect(words((await read(file))!.entries)).toEqual(["one", "build null", "back again"]);
+  expect(words((await records.read(file))!.entries)).toEqual(["one", "build null", "back again"]);
 });

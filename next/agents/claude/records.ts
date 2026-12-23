@@ -54,7 +54,7 @@ function tell(line: Json): Told[] {
   const content = line["message"]?.content;
   const blocks: Json[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
   switch (line["type"]) {
-    case "user": return blocks.flatMap((block) => block["type"] === "tool_result"
+    case "user": return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
       ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]) }]
       : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
     // a message that was sent while Claude worked
