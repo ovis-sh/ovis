@@ -33,6 +33,15 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return !wordsOf(foot.own).some(Boolean) ? null : proposed(foot.own) ? "empty" : "draft";
 }
 
+/**
+ * Ctrl+C, which quits a Hermes at rest: only while its empty line says that it works, in the words of 0.21 or of 0.23.
+ * With a draft there it would clear the draft.
+ */
+export function stop(screen: Screen): string | null {
+  const words = wordsOf(footOf(screen)?.own ?? []).join("").replaceAll(" ", "");
+  return /^(?:msg=\w+·.*Ctrl\+Ccancel|typeto(?:steer|redirect|queueamessageforafter)thisturn(?:·Tabqueuesitforafter)?)$/.test(words) ? "ctrl+c" : null;
+}
+
 /** A box over the line, in which Hermes asks: the numbers of its rows answer. `last` says that the pointer is on the last. */
 interface Dialog { asked: Asked; ticks: boolean[]; last?: boolean; write: number; own: string[] | null; at: string }
 

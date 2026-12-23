@@ -8,7 +8,7 @@ import { SocketListeners } from "./socketListeners.fixture.ts";
 import { afterEach, beforeEach, spyOn } from "bun:test";
 import { act, createElement, type ReactNode, type RefObject } from "react";
 import { EMPTY_DRAFT } from "./draft.ts";
-import type { GhosttyFit, GhosttyTerminal } from "./ghostty/terminal.ts";
+import type { GhosttyFit, GhosttyTerminal } from "../../../../packages/terminal/ghostty/terminal.ts";
 import { FrameGate } from "./inputRow.ts";
 import { NO_STICKY_MODIFIERS } from "./keys.ts";
 import { MachineSessionRegistry } from "./machineSession.ts";

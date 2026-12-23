@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { testTerminal, type TestTerminal } from "./ghostty/testTerminal.test-support.ts";
-import type { ILink } from "./terminalSelection/types.ts";
+import { testTerminal, type TestTerminal } from "../../../../packages/terminal/ghostty/testTerminal.test-support.ts";
+import type { ILink } from "../../../../packages/terminal/terminalSelection/types.ts";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
 import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./terminalFileLinks.ts";
 

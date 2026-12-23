@@ -1,6 +1,6 @@
 import { askAnswerOf } from "../../../../packages/protocol/ask.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
-import { layoutScroll } from "../lib/layoutScroll.ts";
+import { layoutScroll } from "../../../../packages/terminal/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, CornerDownRight, History } from "lucide-react";

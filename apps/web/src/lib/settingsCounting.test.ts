@@ -4,14 +4,14 @@ import { AGENT_GROUP_SORTS } from "../../../../packages/protocol/attention.ts";
 import { SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts";
 import { countedSetting, settingsOfList, TELEMETRY_SETTING_NAMES, type TelemetrySettingName } from "../../../../packages/protocol/telemetry-settings.ts";
 import { CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES } from "./agentLaunchMode.ts";
-import { RENDERER_CHOICES } from "./ghostty/rendererPick.ts";
+import { RENDERER_CHOICES } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 import { LANGUAGE_SETTINGS } from "./i18n/language.ts";
 import { CHAT_WIDTHS, DEFAULT_SETTINGS, TERMINAL_DISPLAY_MODES, WORKING_STYLES, type Settings } from "./settings-model.ts";
 import { sanitizeSettings } from "./settings-sanitize.ts";
 import { chatFontSize, defaultTerminalFontSize, defaultTerminalLineHeight, uiFontSize } from "./settings.ts";
 import { changedSettings, NOT_COUNTED, type CountingDevice } from "./settingsCounting.ts";
 import { MARKDOWN_STYLES } from "./themeBoot.ts";
-import { PREDICTIVE_ECHO_CHOICES } from "./terminalInput/predict.ts";
+import { PREDICTIVE_ECHO_CHOICES } from "../../../../packages/terminal/terminalInput/predict.ts";
 import { THEME_IDS } from "./themes.ts";
 
 const phone: CountingDevice = { touch: true, narrow: true, smallTerminal: true, core: false };

@@ -1,0 +1,23 @@
+{
+ "question": {
+  "text": "Which route should carry the parcels of the shop when the bridge is closed for the winter and nobody can cross?",
+  "about": null,
+  "cut": true,
+  "many": false,
+  "write": true,
+  "options": [
+   {
+    "id": "1",
+    "label": "Over the mountain pass that…",
+    "detail": "It takes…"
+   },
+   {
+    "id": "2",
+    "label": "Boat",
+    "detail": "Slow"
+   }
+  ]
+ },
+ "input": null,
+ "suggestion": null
+}
