@@ -20,7 +20,7 @@ import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customT
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
 import { themeFor } from "./themeFor.ts";
-import { RENDERER_KEY } from "./ghostty/rendererPick.ts";
+import { RENDERER_KEY } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 import { readStoredAppearance, storedAppearance } from "./themeBoot.ts";
 import { tabPinKey } from "./tabPins.ts";
 

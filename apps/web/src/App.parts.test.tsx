@@ -8,7 +8,7 @@ import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { installAppGlobals } from "./lib/appWindow.fixture.ts";
 import { drawnWorkspaceRows } from "./lib/adjacentTarget.ts";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
-import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
+import { GhosttyTerminal } from "../../../packages/terminal/ghostty/terminal.ts";
 import { openPage, reactProps, type Page } from "./lib/page.fixture.ts";
 import { paneContentKey } from "./lib/panePresentation.ts";
 import { PANE_TABPANEL_ID } from "./lib/paneRegion.ts";

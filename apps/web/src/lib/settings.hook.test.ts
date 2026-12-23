@@ -6,7 +6,7 @@ import { shallowEqual, useResolvedLanguage, useSettingsSelector, useSettingsStor
 import { useLocale, useT } from "./i18n.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { SETTINGS_STORAGE_KEY } from "./themeBoot.ts";
-import { RENDERER_KEY, settingsRenderer } from "./ghostty/rendererPick.ts";
+import { RENDERER_KEY, settingsRenderer } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 
 describe("settings across tabs", () => {
   let page: Page;

@@ -6,7 +6,7 @@ import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { PaneShownContext } from "../lib/paneSubmitContext.ts";
-import { requestShownFrame } from "../lib/shownFrame.ts";
+import { requestShownFrame } from "../../../../packages/terminal/shownFrame.ts";
 import { cn } from "./ui/cn.ts";
 
 export interface ChatMinimapProps {

@@ -7,8 +7,8 @@ import { backoffDelay, HerdrSocket, markTyped, PTY_ACK_BATCH_BYTES, PTY_ACK_QUIE
 import { terminalFrame, type TerminalFrame } from "./wsDispatch.ts";
 import { sendInOrder } from "./sendInOrder.ts";
 import { nativeTransport, setTransport, type WebSocketLike } from "./transport.ts";
-import { sessionLeases } from "./terminalInput/typingLease.ts";
-import { TYPIST } from "./terminalInput/predict.test-support.ts";
+import { sessionLeases } from "../../../../packages/terminal/terminalInput/typingLease.ts";
+import { TYPIST } from "../../../../packages/terminal/terminalInput/predict.test-support.ts";
 import type { ClientConnectionTrace, PendingMessage } from "../../../../packages/protocol/protocol.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { RECONNECT_GRACE_MS } from "./reconnectGrace.ts";

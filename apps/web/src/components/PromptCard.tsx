@@ -8,7 +8,7 @@ import { useMachineApi } from "../lib/machineContext.tsx";
 import type { InteractivePrompt, PromptAnswer } from "../../../../packages/protocol/protocol.ts";
 import { blocksStepNavigation, focusFollowsAnswer, pressOrigin, sendsChecksWithText, type TypedAnswer } from "../lib/promptAnswer.ts";
 import { approvalScope, optionName, promptWords, type ApprovalScope } from "../lib/promptText.ts";
-import { dismissKeyboardOn } from "../lib/keyboard.ts";
+import { dismissKeyboardOn } from "../../../../packages/terminal/keyboard.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";

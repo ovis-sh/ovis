@@ -12,13 +12,18 @@ export interface Agent {
   name: string;
   /** The names herdr and herdr-core have for it, where they differ from `id`. */
   reportedAs?: readonly string[];
+  /** The agent it is built on, where a runtime takes it for that one, and how its own command is told from that one's. */
+  builtOn?: { id: string; runs(argv: readonly string[]): boolean };
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];
   /** The command that signs in, for a terminal of its own. */
   signIn?: readonly string[];
 
-  /** The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read. */
+  /**
+   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read. Whether
+   * it is still the one that was read before, `sameQuestion` tells.
+   */
   question?(screen: Screen): Asked | null;
   /**
    * The next key on the way to `answer`, by what the screen shows now: one at a time, and a look after each. The same
@@ -52,8 +57,8 @@ export type Screen = string;
 
 /**
  * A question as far as its screen tells it: which time it was asked is the server's to know. `cut`: the screen shows only
- * a part of `about`. The whole is the `detail` of the record's call that has no answer yet, and holds that part; where
- * none does, the question is for the terminal.
+ * a part of `about`, or of an answer that ends with `…`. The whole is the `detail` of the record's call that has no
+ * answer yet, and holds that part; where none does, the question is for the terminal.
  */
 export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked"> & { cut?: true };
 export type Choice = Pick<Answer, "options" | "text">;

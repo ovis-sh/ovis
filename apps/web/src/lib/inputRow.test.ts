@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { testTerminal, type TestTerminal } from "./ghostty/testTerminal.test-support.ts";
+import { testTerminal, type TestTerminal } from "../../../../packages/terminal/ghostty/testTerminal.test-support.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppLink } from "./deepLink.ts";
-import { keyboardTypingField } from "./keyboard.ts";
+import { keyboardTypingField } from "../../../../packages/terminal/keyboard.ts";
 import { takeMoveProgress } from "./moveProgressRequest.ts";
 import { requestSettingsPage } from "./paletteSettings.ts";
 import { onSettingsHistory, recordSettings, settingsEntry } from "./settingsHistory.ts";
