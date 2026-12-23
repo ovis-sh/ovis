@@ -62,8 +62,8 @@ export class List {
   async #watch(): Promise<void> {
     if (this.#watching) return;
     this.#watching = true;
-    // each may wait in a dialog from before. The next reading looks once, as the first is not to wait for them all
-    for (const id of this.#resting?.keys() ?? []) if (!this.#expected.has(id)) this.#expected.set(id, 0);
+    // each may wait in a dialog from before. The next reading looks once, as the first is not to wait for them all; where that failed all are new to it
+    for (const id of (this.#resting ??= new Map()).keys()) if (!this.#expected.has(id)) this.#expected.set(id, 0);
     while (this.#listeners.size > 0) {
       await Bun.sleep(this.everyMs);
       if (this.#listeners.size > 0) await this.refresh();
