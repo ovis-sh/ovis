@@ -42,13 +42,14 @@ jobs:
     permissions:
       contents: read
       actions: read
-      # the merge queue group's pull requests, for covered (scripts/ci-queue-covered.ts), and whether the queue let one go, for related
+      # the merge queue group's pull requests, for covered (scripts/ci-queue-covered.ts), and whether the queue let one go, for queue
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
       browser: ${{ steps.filter.outputs.browser }}
       browser_scripts: ${{ steps.related.outputs.scripts }}
       browser_parts: ${{ steps.related.outputs.parts }}
+      integration: ${{ steps.queue.outputs.integration }}
       installer: ${{ steps.filter.outputs.installer }}
       draft: ${{ steps.filter.outputs.draft }}
       server: ${{ steps.filter.outputs.server }}
@@ -204,29 +205,40 @@ jobs:
         uses: ./.github/actions/setup-ci
         with:
           cache: none
-      # CI's own run of a pull request takes the browser scripts its change relates to, in as many parts as their time
-      # fills (scripts/ci-browser-select.ts). Where this step says nothing (any other event, a workflow that calls this
-      # one, a failure here) every script runs: so the merge queue runs them all for every change before it merges.
-      - id: related
-        name: Choose the browser scripts the change relates to
+      # CI's own run of a pull request leaves the integration tests to the merge queue, and the browser scripts its change
+      # does not relate to (related, below). Where this step says nothing (any other event, a workflow that calls this
+      # one, a failure here) they all run: so the merge queue runs them for every change before it merges.
+      - id: queue
+        name: Ask whether the merge queue has let the pull request go
         continue-on-error: true
         timeout-minutes: 1
         env:
-          BROWSER: ${{ steps.filter.outputs.browser }}
           NUMBER: ${{ steps.pull.outputs.number }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_WORKFLOW" != CI ] || [ "$BROWSER" != true ]; then exit 0; fi
-          # What failed in the merge queue was not among the scripts chosen here, or passed: once the queue has let a
-          # pull request go, its own runs take every script too, so that the fix is seen before it queues again.
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_WORKFLOW" != CI ]; then exit 0; fi
+          # What failed in the merge queue did not run here, or passed: once the queue has let a pull request go, its own
+          # runs take every test too, so that the fix is seen before it queues again.
           # Whatever the reason: a person may take one out for a check that fails, and few runs come after a removal.
           # Counted by its nodes, as totalCount is that of the events of every kind.
           removals=$(gh api graphql -f owner="${REPOSITORY%/*}" -f name="${REPOSITORY#*/}" -F number="$NUMBER" --jq '.data.repository.pullRequest.timelineItems.nodes | length' -f query='
             query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
               timelineItems(itemTypes: REMOVED_FROM_MERGE_QUEUE_EVENT, first: 1) { nodes { __typename } }
             } } }')
-          if [ "$removals" != 0 ]; then echo "The merge queue has let #$NUMBER go before: every browser script runs"; exit 0; fi
+          if [ "$removals" != 0 ]; then echo "The merge queue has let #$NUMBER go before: the integration tests and every browser script run"; exit 0; fi
+          echo "integration=false" >> "$GITHUB_OUTPUT"
+      # The browser scripts such a run takes: those its change relates to, in as many parts as their time fills
+      # (scripts/ci-browser-select.ts). Where this step says nothing every script runs.
+      - id: related
+        name: Choose the browser scripts the change relates to
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          BROWSER: ${{ steps.filter.outputs.browser }}
+          INTEGRATION: ${{ steps.queue.outputs.integration }}
+        run: |
+          if [ "$INTEGRATION" != false ] || [ "$BROWSER" != true ]; then exit 0; fi
           # the change is this run's merge commit against the base it was made on
           git rev-parse -q --verify 'HEAD^2' > /dev/null
           changed=$(git diff --no-renames --name-only 'HEAD^1' HEAD)
@@ -635,7 +647,8 @@ jobs:
   integration:
     name: Integration tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # not in CI's own run of a pull request, until the merge queue has let it go (Detect changes' queue)
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.integration != 'false'
     runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.linux) }}
     # Each part takes its share of the files by their seconds in scripts/ci-test-timings.json (scripts/ci-tests.ts's
     # INTEGRATION_SHARD); in three parts each ran 430 to 500 s on GitHub's machines and decided how long a run took.
@@ -878,6 +891,7 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           BROWSER: ${{ needs.changes.outputs.browser }}
           BROWSER_PARTS: ${{ needs.changes.outputs.browser_parts }}
+          INTEGRATION: ${{ needs.changes.outputs.integration }}
           DRAFT: ${{ needs.changes.outputs.draft }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
           BROWSER_MAIN_RESULT: ${{ needs.browser-main.result }}
@@ -893,10 +907,13 @@ jobs:
             echo "::error::Draft PR: integration and browser tests did not run. Mark the PR ready for review to run them."
             exit 1
           fi
-          if [ "$INTEGRATION_RESULT" != "success" ]; then
-            echo "Integration tests failed"
+          # A pull request's own run leaves the integration tests to the merge queue (Detect changes): only a skip counts
+          # then, never a job that failed or was cancelled.
+          if [ "$INTEGRATION_RESULT" != "$([ "$INTEGRATION" = "false" ] && echo skipped || echo success)" ]; then
+            echo "Integration tests failed: they ended as $INTEGRATION_RESULT"
             exit 1
           fi
+          if [ "$INTEGRATION" = "false" ]; then echo "Integration tests skipped: the merge queue runs them"; fi
           # A change that cannot reach the browser jobs skipped them (Detect changes): only a skip counts
           # then, never a job that failed or was cancelled.
           if [ "$BROWSER" = "false" ]; then
@@ -904,7 +921,7 @@ jobs:
               echo "Browser regression was to be skipped and ended as $BROWSER_MAIN_RESULT and $BROWSER_OTHER_RESULT"
               exit 1
             fi
-            echo "Integration tests passed; Browser regression skipped: the change cannot reach it"
+            echo "Browser regression skipped: the change cannot reach it"
             exit 0
           fi
           if [ "$BROWSER_MAIN_RESULT" != "success" ]; then
