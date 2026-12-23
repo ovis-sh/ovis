@@ -27,7 +27,7 @@ import { cmdPending } from "../approvals/cmd-card.ts";
 import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, withShellInput } from "../agents/opencode/opencode-service.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
-import { KEY, type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, own, parsedByPublicPrompt, publicPrompt } from "../dialogs/shared.ts";
+import { type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, own, parsedByPublicPrompt, publicPrompt } from "../dialogs/shared.ts";
 import { liveScreen, parsePrompt } from "../dialogs/live.ts";
 import { servedPagedQuestion } from "../agents/codex/codex-question.ts";
 import { codexAsyncAnswered, codexAsyncAnswerMatches, codexPagedQuestionOpen } from "../dialogs/codex.ts";
@@ -38,21 +38,22 @@ import { openCodePermissionPrompt } from "../dialogs/opencode.ts";
 import { pendingPiQuestionnaires } from "../agents/pi/pi-questionnaire.ts";
 import { isPiQuestionnaireScreen, parsePiQuestionnaire, piQuestionnaireOf } from "../dialogs/pi-questionnaire.ts";
 import { parsePiAsk } from "../dialogs/pi-ask.ts";
-import { parseFallbackPrompt } from "../dialogs/fallback.ts";
+import { copilotDialogText, parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { titleStatus } from "../../../packages/hc/agent-identity.ts";
 import { recordFor, recordRequest, withAgentRecord } from "./record-cards.ts";
 import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.ts";
 import type { AnswerClock } from "./answer-time.ts";
-import { codexQueuedPrompt, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
+import { codexDrewQueue, codexQueueInfo, codexQueuedPrompt, queueKeyNeedsProof, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
+import { withoutCodexClocks } from "../agents/codex/codex-clocks.ts";
 import { rolloutHeader } from "../agents/codex/codex-rollout-paths.ts";
 import { agySelection } from "./agy-selection.ts";
 import { selectionCurrent } from "./selection-current.ts";
 import { claudePaneTarget, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import { approvalHub, chatSent, heldCandidate, heldCandidates } from "./command-sends.ts";
-import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
-import { ompAskReader, ownsInput, piAskReader, piAskRefusesKeys } from "./prompt-answer-keys.ts";
+import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, copilotDialogSeen, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
+import { cardKey, ompAskReader, ownsInput, piAskReader, piAskRefusesKeys } from "./prompt-answer-keys.ts";
 
 /**
  * Codex 0.156 holds the questions it asked with request_user_input_async in a queue above
@@ -106,7 +107,7 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   const snapshot = await openCodeState.snapshot();
   if (epoch !== promptEpoch) throw new HerdrError("pane_not_found", "The terminal server was replaced");
   const { panes } = snapshot;
-  for (const store of [fallbackLogged, askings, appliedClaudeReads, answerTurns, heldCandidates, chatSent, agyAskSeen]) {
+  for (const store of [fallbackLogged, askings, appliedClaudeReads, answerTurns, heldCandidates, chatSent, agyAskSeen, copilotDialogSeen]) {
     for (const id of store.keys()) if (!panes.some(pane => pane.pane_id === id)) store.delete(id);
   }
   openCodeState.reconcile(panes, before);
@@ -195,8 +196,51 @@ function agyAwaitsDraw(paneId: string, screen: string): boolean {
   return Date.now() - since < AGY_DRAW_MS;
 }
 
+/**
+ * How long after its dialog Copilot may still add the rows of the calls it made to the screen above it (45 to 235 ms on
+ * 1.0.121; 1.0.109 and 1.0.130 do too). The card's id covers those rows, so a card read before them would be refused as
+ * another one a moment later, with the same dialog up (#5524). On a busy PC they were seen after over 400 ms, so the
+ * wait is longer while the row of the call that asks is not there; 1.0.109 and the folder trust have none.
+ */
+const COPILOT_DRAW_MS = 250;
+const COPILOT_LATE_DRAW_MS = 500;
+/** "! Create the output file · awaiting approval" */
+const COPILOT_AWAITING_RE = /^ *! \S.* · awaiting approval\b/mu;
+const COPILOT_DRAW_STEP_MS = 50;
+
+/**
+ * `screen`, or the screen once the Copilot dialog on it has been up long enough to be drawn whole; the last one read
+ * where a read does not come in time. Null where another screen took the dialog's place, which may be another program's,
+ * or the pane closed or got another session meanwhile (forgetPromptAsking): the next look starts from what it is then.
+ */
+async function copilotDrawn(paneId: string, screen: string): Promise<string | null> {
+  const dialog = copilotDialogText(screen);
+  if (dialog === null) { copilotDialogSeen.delete(paneId); return screen; }
+  let seen = copilotDialogSeen.get(paneId);
+  if (seen?.dialog !== dialog) copilotDialogSeen.set(paneId, seen = { dialog, at: performance.now() });
+  const { at } = seen;
+  const drawnBy = (shown: string): number => at + (COPILOT_AWAITING_RE.test(shown) ? COPILOT_DRAW_MS : COPILOT_LATE_DRAW_MS);
+  let latest = screen;
+  while (performance.now() < drawnBy(latest)) {
+    await Bun.sleep(COPILOT_DRAW_STEP_MS);
+    const reading = liveScreen(paneId);
+    reading.catch(() => undefined);
+    const read = await Promise.race([reading, Bun.sleep(Math.max(COPILOT_DRAW_STEP_MS, drawnBy(latest) - performance.now())).then(() => null)]);
+    if (read === null) break;
+    if (copilotDialogText(read) !== dialog) return null;
+    latest = read;
+  }
+  return copilotDialogSeen.get(paneId) === seen ? latest : null;
+}
+
+/** By agent: the screen to read a card from, for one that draws its dialog in more than one step; null for no card yet. */
+const DRAWN_WHOLE: Readonly<Record<string, (paneId: string, screen: string) => Promise<string | null>>> = { copilot: copilotDrawn };
+
 async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string | undefined; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
+  const drawn = DRAWN_WHOLE[agent];
   if (known.prompt !== null || status !== "blocked") agyAskSeen.delete(paneId);
+  // not by the status: herdr calls Copilot idle while it asks for the folder's trust, and each look would wait anew
+  if (known.prompt !== null || !drawn) copilotDialogSeen.delete(paneId);
   // A custom form just answered can close before Herdr stops reporting blocked. Its hint may
   // outlive the widget, but that is no input to offer as fallback keys. Known next steps still
   // show immediately; only an unrecognized screen waits for this bounded settling window.
@@ -205,7 +249,9 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   // herdr reports some agents at rest under a picker of their own (their folder trust at start): read only for agents
   // no reader knows, the one pass that may show the card while herdr says no answer is waited for
   if (status !== "blocked" && SCREEN_READ_AGENTS.has(agent)) return null;
-  const screen = known.screen ?? await liveScreen(paneId);
+  const read = known.screen ?? await liveScreen(paneId);
+  const screen = drawn ? await drawn(paneId, read) : read;
+  if (screen === null) return { prompt: null, screen: read };
   if (status !== "blocked" && !agentPickerWaits(agent, screen)) return null;
   // Codex's collapsed question queue reads blocked while its main prompt takes a message; a
   // model list of Claude Code's or Codex's that no reader could read is left to the terminal
@@ -269,26 +315,47 @@ async function queuePath(paneId: string, cwd: string, codexHome?: string): Promi
   return (await codexTranscriptPath(paneId, cwd, store.home, undefined, false, !codexHome))?.path ?? null;
 }
 
-type QueueTarget = "collapsed" | { menu: ParsedPrompt; cursor: number; draft?: string | undefined; answered?: boolean };
+type QueueTarget = "collapsed" | { menu: ParsedPrompt; cursor: number; draft?: string | undefined; answered?: boolean; closeKey?: string };
 
 /** A queued key needs both the original rollout and the expected menu, cursor and draft. */
 export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt, target: QueueTarget): Promise<boolean> {
   const source = queueSources.get(queued);
   if (!source) return false;
-  const rollout = () => queuePath(paneId, source.cwd, source.home);
   const matchesScreen = (screen: string): boolean => {
-    if (target === "collapsed") return queuedQuestionCount(screen) === source.count;
+    if (target === "collapsed") {
+      const info = codexQueueInfo(screen);
+      return info?.count === source.count && source.openKey !== null && info.openKey === source.openKey;
+    }
     // with a draft in its field, the question is read with it, so rows of a draft of several lines (or a
     // free-form question's) are never taken for more of the question
     const shown = target.draft === undefined ? parsePrompt("codex", screen) : codexAsyncAnswered(screen, target.draft);
     if (shown?.responder !== "codex-async-question" || shown.id !== target.menu.id || shown.selectedIndex !== target.cursor) return false;
+    if (target.closeKey !== undefined && shown.codexCloseKey !== target.closeKey) return false;
     return target.draft === undefined ? shown.menuLabels.at(-1) === target.menu.menuLabels.at(-1)
       : codexAsyncAnswerMatches(screen, target.menu, target.draft);
   };
+  /**
+   * What `read` finds, once the pane is known to follow the question's conversation after it: two conversations can show
+   * identical menus. No conversation is "not known now", as the screen or Codex's files moved during the lookup: both are
+   * then read again, twice at most. Another conversation is an answer.
+   */
+  const owned = async <T>(read: () => Promise<T | null>): Promise<T | null> => {
+    for (let look = 0; look < 3; look += 1) {
+      const found = await read();
+      if (found === null) return null;
+      const path = await queuePath(paneId, source.cwd, source.home);
+      if (path !== null) return path === source.path ? found : null;
+    }
+    return null;
+  };
+  const ownedScreen = () => owned(async () => {
+    const screen = await liveScreen(paneId);
+    return matchesScreen(screen) ? screen : null;
+  });
   try {
     const beforeServed = servedSelection(paneId)?.selection;
     const beforeInput = inputLedger.mark(paneId);
-    if (await rollout() !== source.path) return false;
+    if (await owned(async () => true) === null) return false;
     if (rolloutHeader(source.path)?.id !== source.thread) return false;
     const answered = target !== "collapsed" && target.answered === true;
     // the unanswered questions as the lookup starts, in order, and the rollout's last bytes, from a quiet pass
@@ -301,11 +368,6 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
       if (first.unanswered.at(-1)?.key !== source.latest || !first.unanswered.some(question => question.key === source.key)) return false;
       asked = questionKeys(first.unanswered);
     }
-    // Resolve the owner after each viewport. Two conversations can show identical menus.
-    const ownedScreen = async () => {
-      const screen = await liveScreen(paneId);
-      return matchesScreen(screen) && await rollout() === source.path ? screen : null;
-    };
     if (await ownedScreen() === null) return false;
     if (beforeServed === undefined) {
       // Without a selection token, require a stable viewport across the lookup too: all but the clocks Codex redraws
@@ -314,6 +376,7 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
       const again = screen === null ? null : await ownedScreen();
       if (screen === null || again === null || withoutCodexClocks(again) !== withoutCodexClocks(screen)) return false;
     } else if (!matchesScreen(await liveScreen(paneId))) return false;
+    if (target === "collapsed" && queueKeyNeedsProof(source.openKey!) && !await queueDrawnByCodex(paneId, matchesScreen)) return false;
     // Only an append is let through: a shorter file, a same-length rewrite or a changed old end is refused
     const last = await steadyRollout(source.path, !answered, source.thread, { size: before.size, tail });
     if (last === null) return false;
@@ -327,6 +390,24 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
     // Another Ovis client's key can precede its repaint.
     return servedSelection(paneId)?.selection === beforeServed && inputLedger.mark(paneId) === beforeInput;
   } catch { return false; }
+}
+
+/**
+ * Whether the queue on the live screen is Codex's own drawing (codexDrewQueue). Only the viewport is read with its
+ * styles, and a client may have scrolled it: they count only while it shows the live screen. A clock that ticks between
+ * the reads takes another round.
+ */
+async function queueDrawnByCodex(paneId: string, matches: (screen: string) => boolean): Promise<boolean> {
+  for (let round = 0; round < 3; round += 1) {
+    const before = await liveScreen(paneId);
+    const scrollBefore = await paneScrollInfo(paneId).catch(() => null);
+    const colors = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
+    const scrollAfter = await paneScrollInfo(paneId).catch(() => null);
+    const live = await liveScreen(paneId);
+    if (!matches(live)) return false;
+    if (viewportShowsLive(scrollBefore, scrollAfter, colors, before, live)) return codexDrewQueue(colors);
+  }
+  return false;
 }
 
 export async function readKnownPrompt(
@@ -737,11 +818,26 @@ export async function readKnownPrompt(
   }
 }
 
+async function pressQueueClose(paneId: string, menu: ParsedPrompt, current: () => boolean, queued: ParsedPrompt | undefined, answered: boolean): Promise<void> {
+  const closeKey = menu.codexCloseKey;
+  if (!closeKey) return;
+  const confirm = async () => {
+    if (queued) return queuedQuestionCurrent(paneId, queued, { menu, cursor: menu.selectedIndex, answered, closeKey });
+    // A question already open in Terminal has no collapsed card to check against.
+    const live = parsePrompt("codex", await liveScreen(paneId));
+    return live?.responder === "codex-async-question" && live.id === menu.id
+      && live.selectedIndex === menu.selectedIndex && live.menuLabels.at(-1) === menu.menuLabels.at(-1)
+      && live.codexCloseKey === closeKey;
+  };
+  await inputController.sendKeys(ovisWriter("card"), paneId, [closeKey], { guard: current, confirm, ...cardKey() }).catch((error: unknown) => {
+    if (!(error instanceof HerdrError) || error.code !== "cancelled") throw error;
+  });
+}
+
 /**
  * After an answer from the chat: if Codex opened its next question, close the queue, so
  * the main prompt has the input back. Only once another question shows (`answered` is the
- * id of the one just answered, which can still be on screen for a moment). alt+↓ elsewhere,
- * on the main prompt or an approval, changes nothing (checked on Codex 0.156.1).
+ * id of the one just answered, which can still be on screen for a moment).
  */
 export async function closeQueue(paneId: string, answered: string, current: () => boolean, queued?: ParsedPrompt): Promise<void> {
   const since = Date.now();
@@ -756,11 +852,7 @@ export async function closeQueue(paneId: string, answered: string, current: () =
         // the question just answered, a moment ago; still there after 600ms, it is its twin
         // (Codex takes the Enter at once, and questions may repeat a title and options)
         if (shown.id === answered && Date.now() - since < 600) continue;
-        const confirm = queued ? () => queuedQuestionCurrent(paneId, queued, { menu: shown, cursor: shown.selectedIndex, answered: true }) : undefined;
-        await inputController.sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue], { guard: current, confirm }).catch((error: unknown) => {
-          if (!confirm || !(error instanceof HerdrError) || error.code !== "cancelled") throw error;
-        });
-        return;
+        return pressQueueClose(paneId, shown, current, queued, true);
       }
       if (queuedQuestionCount(screen) > 0 || shown === null) return;
     }
@@ -776,10 +868,12 @@ export async function closeQueue(paneId: string, answered: string, current: () =
 export async function openQueuedQuestion(paneId: string, queued: ParsedPrompt, current: () => boolean, opens: (open: boolean) => void): Promise<InteractivePrompt | null> {
   // the look that lets the queue open, and what follows, under one admission at the pane's write gate
   return await admitted(paneId, ovisWriter("card"), async () => queuedQuestionCount(await liveScreen(paneId)) === 0 || !current() ? null : undefined, async () => {
+  const openKey = queueSources.get(queued)?.openKey;
+  if (!openKey) return null;
   // told before the key goes: it may be pressed and its reply still be lost
   opens(true);
   const collapsed = () => queuedQuestionCurrent(paneId, queued, "collapsed");
-  await inputController.sendKeys(ovisWriter("card"), paneId, [KEY.openQueue], { guard: current, confirm: collapsed });
+  await inputController.sendKeys(ovisWriter("card"), paneId, [openKey], { guard: current, confirm: collapsed, ...cardKey() });
   let correction: ParsedPrompt | undefined;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await Bun.sleep(100);
@@ -812,8 +906,8 @@ export async function closeOpenQuestion(paneId: string, current: () => boolean, 
   await admitted(paneId, ovisWriter("card"), () => undefined, async () => {
     const menu = parsePrompt("codex", await liveScreen(paneId));
     if (menu?.responder !== "codex-async-question" || !expected || menu.id !== expected.id) return;
-    const confirm = () => queuedQuestionCurrent(paneId, queued, { menu, cursor: menu.selectedIndex });
-    await inputController.sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue], { guard: current, confirm });
+    if (menu.codexCloseKey !== expected.codexCloseKey) return;
+    await pressQueueClose(paneId, menu, current, queued, false);
   });
 }
 
@@ -1038,35 +1132,6 @@ export const answeringListeners = new Set<AnsweringListener>();
 export function onPromptAnswering(listener: AnsweringListener): () => void {
   answeringListeners.add(listener);
   return () => { answeringListeners.delete(listener); };
-}
-
-/**
- * A Codex screen without the two clocks it redraws while it works, and nothing else:
- * - its status row, the last "• <what> (<time> • esc to interrupt)" row at the left edge, followed only by its "└"
- *   detail rows and blank rows down to the queue's header or the editor ("Working (1m 5s • …", "Compacting context (0s • …")
- * - the age of its queued questions, the row right under "• Queued follow-up inputs" ("  ? 2 questions · 11s")
- * Every other row, spaces included, and the same text in the editor, an answer, a question, its options or a code block
- * are compared as they are.
- */
-const CLOCK = String.raw`(?:\d+h )?(?:\d+m )?\d+s`;
-const STATUS_ROW = new RegExp(String.raw`^(• [^\s(][^(]*\()${CLOCK}( • esc to interrupt\)(?: · .*)?)$`);
-const QUEUE_HEADER = /^• Queued follow-up inputs$/;
-const QUEUE_AGE = new RegExp(String.raw`^(  \? \d+ questions? · )${CLOCK}$`);
-
-function withoutCodexClocks(screen: string): string {
-  const rows = screen.split("\n");
-  const last = (test: (row: string) => boolean) => { for (let at = rows.length - 1; at >= 0; at -= 1) if (test(rows[at]!)) return at; return -1; };
-  const header = last(row => QUEUE_HEADER.test(row.trimEnd()));
-  const age = rows[header + 1];
-  if (header >= 0 && age !== undefined && QUEUE_AGE.test(age.trimEnd())) rows[header + 1] = age.trimEnd().replace(QUEUE_AGE, "$1");
-  const status = last(row => STATUS_ROW.test(row.trimEnd()));
-  if (status >= 0) {
-    let next = status + 1;
-    while (next < rows.length && (rows[next]!.trim() === "" || rows[next]!.startsWith("  └ "))) next += 1;
-    const below = rows[next]?.trimEnd();
-    if (below !== undefined && (QUEUE_HEADER.test(below) || /^[›»]/.test(below))) rows[status] = rows[status]!.trimEnd().replace(STATUS_ROW, "$1$2");
-  }
-  return rows.join("\n");
 }
 
 /**

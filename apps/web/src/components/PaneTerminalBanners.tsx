@@ -1,13 +1,16 @@
-import type { ReactNode, RefObject } from "react";
+import { useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Eye, SendHorizontal, SquareTerminal, Trash2, TriangleAlert } from "lucide-react";
+import { useWindowPaused } from "../lib/headerConnection.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { draftIsEmpty, type InputDraft } from "../lib/draft.ts";
+import { paneLifetimes } from "../lib/paneLifetime.ts";
 import type { TerminalPeek } from "../lib/terminalPeek.ts";
 import { useT } from "../lib/i18n.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { useOwnPcRow } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { StoppedPaneBanner } from "./StoppedSessionsNotice.tsx";
+import { PausedPaneBanner } from "./TooManyWindowsNotice.tsx";
 import { Button } from "./ui/Button.tsx";
 
 function TerminalInputStatus({ waiting, resumeHeld, showPcFailure }: { waiting: boolean; resumeHeld: boolean; showPcFailure: boolean }) {
@@ -23,6 +26,17 @@ function TerminalInputStatus({ waiting, resumeHeld, showPcFailure }: { waiting: 
   return <div className={!failed && words === null ? "visually-hidden" : failed?.retryOpen ? "terminal-banner terminal-banner-interactive" : "terminal-banner"}>
     <span role="status" aria-live="polite">{words}</span>
     {failed?.retryOpen && <Button size="bar" className="terminal-banner-action" onClick={failed.retryOpen}>{t("Check again")}</Button>}
+  </div>;
+}
+
+/** Another herdr took this one's place, so what the person had typed in its panes left for recovery: nothing else says where it went. */
+function MovedTextBanner() {
+  const t = useT();
+  const machineId = useMachineId();
+  if (!useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.movedFrom(machineId))) return null;
+  return <div className="terminal-banner terminal-banner-interactive" role="status">
+    <span>{t("Your unsent text was moved to Recover unsent text: open this pane's menu to get it back.")}</span>
+    <Button size="bar" className="terminal-banner-action" onClick={() => paneLifetimes.movedRead(machineId)}>{t("Dismiss")}</Button>
   </div>;
 }
 
@@ -97,10 +111,13 @@ export interface PaneTerminalBannersProps {
 /** The terminal lens's status rows over the grid: what holds the pane, the connection, a peek, held input. */
 export function PaneTerminalBanners({ children, paneId, chatView, presented, shown, noticesDocked, held, observing, viewOnly, canTakeOver, onOpenHere, unsupported, outputError, reattachRef, inputError, setInputError, connected, connectedBefore, connectionShown, inputReady, ended, released, watching, idleView, resumeHeld = false, draft, sendDraft, discardDraft, secretActive, peek, autoPeek, onEndPeek, onOpenTerminal, clipboardNote, pendingCopy = null, selectionRow }: PaneTerminalBannersProps) {
   const t = useT();
+  // TooManyWindowsNotice or PausedPaneBanner says it, and has the button
+  const paused = useWindowPaused(useMachineId());
   return (
       <div className="terminal-banners">
         {children}
         {paneId !== null && !observing && <StoppedPaneBanner paneId={paneId} />}
+        {paneId !== null && presented && shown && <MovedTextBanner />}
         {paneId !== null && held && !noticesDocked && (
           <div className="terminal-banner terminal-banner-interactive terminal-banner-warning" role="status">
             <span>{t("Another app has this pane open. It connects here as soon as that app lets go.")}</span>
@@ -124,16 +141,17 @@ export function PaneTerminalBanners({ children, paneId, chatView, presented, sho
         {!chatView && inputError && <div className="terminal-banner terminal-banner-interactive" role="status"><span>{inputError}</span><Button size="bar" className="terminal-banner-action" onClick={() => setInputError(null)}>{t("Dismiss")}</Button></div>}
         <TerminalInputStatus waiting={paneId !== null && !chatView && !observing && connected && !inputReady && !held && !ended && !released}
           resumeHeld={paneId !== null && !chatView && !observing && connected && !held && !ended && !released && resumeHeld}
-          showPcFailure={presented && shown && !inputReady && !held && !released} />
+          showPcFailure={presented && shown && !inputReady && !held && !released && !paused} />
         {paneId !== null && !chatView && released && <div className="terminal-banner" role="status">{t(watching ? idleView ? "View only while you are not typing here · type or click to type" : "View only while you use another window · click to type" : "Paused while you use another window")}</div>}
         {paneId !== null && !chatView && ended && !outputError && (
           <div className="terminal-banner" role="status">
             {t("Terminal ended")}
           </div>
         )}
-        {paneId !== null && !chatView && !ended && !connectionShown && (
+        {paneId !== null && !ended && <PausedPaneBanner />}
+        {paneId !== null && !chatView && !ended && !connectionShown && (!paused || draft.text.length > 0) && (
           <div className="terminal-banner terminal-banner-warning" role="status">
-            {t(connectedBefore ? "Reconnecting to Ovis…" : "Connecting to Ovis…")}
+            {!paused && t(connectedBefore ? "Reconnecting to Ovis…" : "Connecting to Ovis…")}
             {draft.text.length > 0 && <span className="draft-held" title={draft.text}> {t("Input held:")} <code>“{draft.text}”</code></span>}
           </div>
         )}

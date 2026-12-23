@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext, installClock } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -15,7 +16,8 @@ const evidence = process.env["UI_EVIDENCE_DIR"] ? join(process.env["UI_EVIDENCE_
 if (evidence) mkdirSync(evidence, { recursive: true });
 const DIALOG = "Set up Ovis";
 const WELCOME = JSON.stringify({ status: "open", state: { step: "welcome" } });
-const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity)).map((animation) => animation.finished.catch(() => undefined))).then(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
+/** The animations drawn have ended. One in a pane that is not drawn (its terminal under Chat) gets no frame to end in. */
+const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => (animation.effect as KeyframeEffect | null)?.target?.checkVisibility() !== false && Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity)).map((animation) => animation.finished.catch(() => undefined))).then(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
 const focusedName = (page: Page) => page.evaluate(() => {
   const active = document.activeElement as HTMLElement | null;
   return active === null ? "" : (active.getAttribute("aria-label") ?? active.innerText ?? "").replace(/\s+/g, " ").trim();
@@ -209,7 +211,7 @@ try {
         assert.ok(await dialog.locator(".setup-summary").getByText(picked, { exact: false }).count() > 0, `Done lists the theme picked ${at}`);
         assert.equal(await steps.locator("li.is-done").count(), 3, `every step is marked done on Done ${at}`);
         const summary = dialog.locator(".setup-summary");
-        assert.ok(await summary.getByText("Needs input, Needs permission, Any turn finished", { exact: true }).count() > 0, `Done lists the alerts chosen ${at}`);
+        assert.ok(await summary.getByText("Needs input, Needs permission, Any turn finished, Stopped on an error", { exact: true }).count() > 0, `Done lists every alert that is on ${at}`);
         assert.ok(await summary.getByRole("button", { name: "Connect now", exact: true }).count() > 0, `Done offers the phone left for later ${at}`);
         await shot("5-done");
         await dialog.locator(".setup-foot").getByRole("button", { name: "Back", exact: true }).click();
@@ -908,6 +910,73 @@ try {
     await dialog.waitFor({ state: "detached" });
     await context.close();
     console.log("PASS with no agent installed, reopening at Phone and alerts shows 3/3 with Agent undone and Done closes the guide (1920x1080)");
+  }
+
+  // Opened again over a pane, the guide is a dialog like any other: the terminal behind it is neither drawn anew, sized
+  // anew nor attached again, and it is the same one once the guide closes (#3882 item 3)
+  if (part.next()) {
+    for (const size of sizes) {
+      const phone = "phone" in size;
+      const context = await appContext(browser!, { viewport: { width: size.width, height: size.height }, colorScheme: "dark", ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+      await context.addInitScript(() => {
+        localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex", defaultView: "terminal" }));
+        localStorage.setItem("ovis:setup-guide", JSON.stringify({ status: "closed" }));
+        const frames: string[] = [];
+        (window as unknown as { paneFrames: string[] }).paneFrames = frames;
+        // the demo puts its own socket in after this script: whichever comes last is the one recorded
+        let Demo = window.WebSocket;
+        const recorded = () => {
+          const Inner = Demo;
+          const Recorded = function (url: string | URL, protocols?: string | string[]) {
+            const socket = new Inner(url, protocols);
+            const send = socket.send.bind(socket);
+            socket.send = (data) => {
+              if (typeof data === "string") { const { type } = JSON.parse(data) as { type: string }; if (["attach", "detach", "resize"].includes(type)) frames.push(type); }
+              send(data);
+            };
+            return socket;
+          };
+          for (const name of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"] as const) Object.defineProperty(Recorded, name, { value: Inner[name] });
+          return Recorded as unknown as typeof WebSocket;
+        };
+        Object.defineProperty(window, "WebSocket", { configurable: true, get: recorded, set: (next: typeof WebSocket) => { Demo = next; } });
+      });
+      const page = await context.newPage();
+      await page.goto(`${root}?pane=${encodeURIComponent(panes.shell)}&view=terminal&demo_via=local`);
+      const terminal = page.locator(".pane-frame.is-current .pane-terminal");
+      await terminal.locator(".ghostty-row").first().waitFor();
+      await page.waitForFunction(() => (window as unknown as { paneFrames: string[] }).paneFrames.includes("attach"));
+      await settled(page);
+      await terminal.evaluate((node) => { (node as HTMLElement).dataset["before"] = "guide"; (window as unknown as { paneFrames: string[] }).paneFrames.length = 0; });
+      const box = await terminal.boundingBox();
+      const same = async (when: string) => {
+        const now = page.locator('.pane-terminal[data-before="guide"]');
+        assert.equal(await now.count(), 1, `the terminal is still the same ${when} (${size.width}x${size.height})`);
+        assert.deepEqual(await now.boundingBox(), box, `the terminal keeps its place and size ${when} (${size.width}x${size.height})`);
+        assert.deepEqual(await page.evaluate(() => (window as unknown as { paneFrames: string[] }).paneFrames), [], `the terminal is not attached or sized again ${when} (${size.width}x${size.height})`);
+      };
+      const typing = () => page.evaluate(() => document.activeElement?.closest('.pane-terminal[data-before="guide"]') !== null && document.activeElement !== null);
+      if (phone) await page.evaluate(() => window.dispatchEvent(new CustomEvent("ovis:open-setup-guide")));
+      else {
+        await terminal.click();
+        assert.equal(await typing(), true, "a click gives the terminal the keyboard");
+        await page.keyboard.press("Control+Shift+Comma");
+        await openSettingsPage(page, "Agents");
+        await page.locator(".settings-dialog").getByRole("button", { name: "Setup guide", exact: true }).click();
+      }
+      const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+      await dialog.waitFor();
+      await settled(page);
+      if (evidence) await page.screenshot({ path: join(evidence, `over-a-terminal-${size.width}x${size.height}.png`) });
+      await same("behind the guide");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      await settled(page);
+      await same("once the guide closed");
+      if (!phone) assert.equal(await typing(), true, `the terminal has the keyboard again once the guide closed (${size.width}x${size.height})`);
+      await context.close();
+    }
+    console.log("PASS opened again over a terminal, the guide leaves it as it is: same size, no new attach");
   }
 
   // Empty catalog on Look again: drops back to Install an agent with Continue disabled (#3898, #3882 item 6)

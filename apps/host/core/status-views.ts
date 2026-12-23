@@ -15,7 +15,7 @@ export type StatusDetails = Pick<PaneStatusMessage, "background_tasks" | "plan" 
 interface ViewSources {
   readonly roster: Pick<StatusRoster, "change">;
   readonly completions: Pick<CompletionTracker, "current">;
-  readonly finishes: Pick<Finishes, "current" | "epoch">;
+  readonly finishes: Pick<Finishes, "current" | "epoch" | "owners">;
   readonly failures: Pick<StatusFailures, "told" | "tracked" | "display">;
   readonly plans: Pick<SessionPlans, "known" | "summaryOf" | "contextOf">;
   readonly cards: Pick<CardWaits, "apply" | "status">;
@@ -54,11 +54,13 @@ export function statusViews(source: ViewSources) {
     const bound = source.plans.known(pane);
     const plan = bound ? source.plans.summaryOf(id) : null;
     const context = source.hookContext(id, pane.agent) ?? (bound ? source.plans.contextOf(id) : null);
-    if (!background && !waiting && !plan && !context) return pane;
+    const finish = source.finishes.owners?.alertOf(id);
+    if (!background && !waiting && !plan && !context && !finish) return pane;
     return {
       ...pane,
       ...(background > 0 ? { background_tasks: background } : {}),
       ...(waiting ? { background_wait: true } : {}),
+      ...(finish ? { finish_alert: finish } : {}),
       ...(plan ? { plan } : {}),
       ...(context ? { context } : {}),
     };
@@ -114,10 +116,12 @@ export function statusViews(source: ViewSources) {
   function frame(id: string, status: AgentStatus, finish: ReturnType<Finishes["status"]>, about?: StatusDetails): PaneStatusMessage {
     const shown = source.cards.status(id, failures.display(id, status));
     const failed = shown === "idle" && (failures.tracked(id, "frame") || failures.told(id));
+    const finishAlert = source.finishes.owners?.alertOf(id);
     return {
       type: "pane-status", pane_id: id, agent_status: shown, ...finish, ...about,
       ...(failed ? { turn_failed: true } : {}),
       ...(source.waitingOn(id) ? { background_wait: true } : {}),
+      ...(finishAlert ? { finish_alert: finishAlert } : {}),
     };
   }
 

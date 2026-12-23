@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ConversationMetadata, ConversationPart, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
+import { HISTORY_IDS_KEPT } from "../common/history-kept.ts";
 import { devinPromptSkill, devinSessionSkills, devinToolSkill, devinUserText } from "../../skill-invocations/devin.ts";
 
 const MAX_NODES = 5000;
@@ -114,7 +115,7 @@ export function devinConversation(sessionId: string, cwd: string, options: Devin
     const replacement = previous && (ids.length < previous.nodes.length || previous.nodes.some((id, index) => ids[index] !== id));
     const revision = (previous?.revision ?? 0) + (replacement ? 1 : 0);
     const epoch = previous?.epoch ?? `${PROCESS_SALT}:${randomUUID()}`;
-    remember(histories, key, { nodes: ids, revision, epoch }, 64);
+    remember(histories, key, { nodes: ids, revision, epoch }, HISTORY_IDS_KEPT);
     const history_id = createHash("sha256").update(key).update(PROCESS_SALT).update(epoch).update(String(revision)).digest("hex");
     const before = nodeCursor(options.before, sessionId, epoch, revision);
     const since = nodeCursor(options.since, sessionId, epoch, revision);

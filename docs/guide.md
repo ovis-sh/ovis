@@ -212,7 +212,7 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Grok** | Native update log on Linux and macOS; Windows uses Terminal | — use Terminal |
 | **Hermes** | Native SQLite session store | — use Terminal |
 | **Muse Code** | **Linux untested with real Muse.** Native session log on macOS and Linux; Windows uses Terminal | — use Terminal |
-| **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger; Windows uses terminal text | — use Terminal |
+| **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger. On Windows, Chat only reads it, while the runtime or `agy --conversation <id>` names the conversation; send from Terminal | — use Terminal |
 | **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** or the setup guide (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | — use Terminal |
 | **GitHub Copilot CLI** | Linux native transcript: run `herdr integration install copilot` before starting the pane, and resume the session in the CLI (`/resume`) if Chat cannot verify it. macOS and Windows use Terminal | ✓ named options of single-choice questions; use Terminal for **Other** and approvals |
 | **Kimi Code** | **Experimental; tested on Linux and Windows, expected on macOS.** Native wire log of the pane's own Kimi process | — use Terminal |
@@ -259,6 +259,11 @@ progress updates visible. **Commands & updates** folds those updates into the sa
 Expand the row to read them in order. Chat only folds messages the agent identifies as progress.
 Ordinary replies stay visible, even between commands.
 
+**Settings → Chat → Show delegated tasks** lists the tasks an agent hands to other panes, and
+those it gets from them, above the message box on this device. It is off until you turn it on. The
+list opens the other pane, shows the worker's report and cancels a task. The tasks run the same
+either way, and a pane that waits for you still alerts you.
+
 Choose a model and reasoning level for each agent in **Settings → Models**. You can override
 them when creating a workspace, tab or worktree. Pick a model to see its available reasoning
 levels. Choose **Other model…** to enter a model ID, or type it directly if the agent has no
@@ -290,7 +295,7 @@ Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such w
 | **See each PC's load** | The status bar shows the selected PC's CPU, memory and fullest disk; click it for details. Turn it off in **Settings → PCs & devices → More settings → PC load in the status bar**. |
 | **Answer prompts** | Approval, question and plan menus become cards. Tap an option, or type its number in the composer. The server checks that the menu is still current before answering. |
 | **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. [Send a follow-up](#send-a-follow-up) while the agent works. `/resume` opens **Earlier sessions…**. [Agent commands in Chat](agent-commands.md) explains where each agent's commands come from. |
-| **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes or its terminal ends. |
+| **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes, stops on an error or its terminal ends. A plain shell that ends alerts nobody. |
 | **Open what agents make** | A file path in an answer opens in a viewer (images, video, audio, PDF, text), or find it with **Browse files**, and download it to your phone. A link with `:line` or `#L12` opens at that line. |
 | **Edit a text file** | Off by default: turn on **Settings → Chat → File viewer → Edit text files** on this device. A UTF-8 text file under the pane's folder, up to 1 MB, then shows **Edit file**; **Save** asks once more, and writes nothing if the file changed on the PC since you opened it. Only a device that drives the PC can edit, never a file outside the pane's folder or in `.git`, and only on Linux and macOS PCs. |
 | **Keep a file per tab** | Off by default: turn on **Settings → Chat → Reopen files on return** on this device, and a file left open on a tab shows again when you come back to it. |
@@ -520,7 +525,20 @@ Only devices in your tailnet can open that address. Your own devices get in with
 To check alerts later, choose **Settings → Alerts → Send test**. The result tells you
 whether the test was sent or failed; a missing subscription offers **Turn alerts on again**.
 
-A visible, focused Ovis window on any device holds back alerts, for at most five minutes. Each pane keeps one alert: a new one replaces its last.
+An Ovis window in use on any device holds back alerts: one in front, with a key, a pointer or a touch in the last two
+minutes. They go out about ten seconds after the last such window was left, hidden or no longer used. A question, a
+finish or an error goes out after five minutes in any case; that a terminal ended does not, as you were there all along.
+A finish is not sent once you opened its pane, or touched a key or the pointer in the window that shows it. An open
+window itself says nothing of a terminal that ends after a short turn, unless **Any turn finished** is on. Each pane
+keeps one alert: a new one replaces its last.
+
+An agent that another agent gave a task (`ovis sdk`, **tasks**) alerts you of its questions and errors, not of its finish:
+the agent that gave the task has the report, goes on with it, and alerts you when it finishes, however short that turn was.
+If it rests for five minutes without that, as it did not go on or stopped on an error, the worker's own finish alerts you.
+While it waits for another agent it gave a task, those five minutes begin once that one stops or its task ends. A finish
+of a turn you typed into, one without a report, and one whose agent was closed before you saw it finish alert you as well.
+Turn on **Task for another agent finished** under **Settings → Alerts** to hear of each. The sidebar shows every finish as
+before.
 
 An alert for an approval or a question with two short options (**Allow** / **Deny**, **Yes** /
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening
@@ -531,7 +549,9 @@ To get the same alerts in a chat app, choose a destination under **Settings → 
 to**: an ntfy topic, a Slack or Discord webhook, a Telegram bot, or plain JSON to any URL. It is
 saved on this PC, owner-only, and shown masked afterwards. A message names the PC, the pane and
 what happened, with a link to the pane, never what the agent asked or said; but the pane goes by its
-terminal title, which an agent may take from your task. **Send a test** checks it.
+terminal title, which an agent may take from your task. Alerts of several terminals that come together
+arrive as one message; JSON gets a post for each. The words are in the language of the app that last
+saved the destination's alerts, and in English for JSON. **Send a test** checks it.
 
 ### Using the app
 
@@ -793,7 +813,11 @@ At startup, the app waits for any recorded Portal process to stop before answeri
 
 **Sign out of this PC** in Settings → PCs & devices → More settings → Devices and access clears, after asking once, this browser's token and device cookies, and ends its Portal session; terminal sessions and agents keep running. It does **not** sign out of Google or your company identity provider, which can sign you straight back in through Portal: sign out there too if you want the next visit to ask for credentials. Sign out is not offered when a proxy sends the token in the `Authorization` header (sign out at the proxy), or for automatic local or Tailscale access.
 
-If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt or unreadable, the server keeps unrecognized external clients out and preserves the file. Local access and the owner's trusted Tailscale login without a configured token, and a valid token, still work. Settings → PCs & devices and the server log explain the error. Restore a valid registry from backup or fix its permissions, then restart; pairing and device changes remain disabled until it is repaired.
+If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt or unreadable, the server keeps unrecognized external clients out and preserves the file. Local access and the owner's trusted Tailscale login without a configured token, and a valid token, still work. Settings → PCs & devices and the server log explain the error. Restore a valid registry from backup or fix its permissions, then restart; pairing and device changes remain disabled until it is repaired. Phones paired through the relay cannot connect meanwhile; they keep their keys and connect again after the repair.
+
+The same holds when `devices.json` is gone from a PC that has paired devices before: Ovis does not take that PC for a new one. This works once Ovis has noted that the PC keeps a list, which it does when it writes the list or starts with one; a list lost before an update to the first Ovis that keeps this note still reads as a new PC. Put the file back from a backup and restart. If there is no backup, pair a device again at the PC itself, in its own window or with `ovis pair`, or add the PC to your account if it is in none: either starts a new, empty list, and every device paired before has to be paired again. A PC in an account stays in it.
+
+If a device could not be removed because the disk took no write, it is locked out all the same and stays in the list. No device can connect until the removal is saved; press **Revoke** again at the PC once the disk has room. For a browser paired without the relay, whose cookie is all it has, this holds until Ovis restarts: it is then back in the list and gets in again, so revoke it once more.
 
 Nothing is typed without you:
 - Input typed while disconnected waits as a draft for you to send or discard.

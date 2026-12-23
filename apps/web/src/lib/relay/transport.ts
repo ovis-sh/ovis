@@ -5,9 +5,9 @@ import { isTailnetCarrier, MuxProtocolError } from "../../../../../packages/mux/
 import { isOfferDirectCarrier } from "../../../../../packages/mux/relay-offer.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { KEY_APPROVAL_CAUSES } from "../../../../../packages/protocol/pair-fingerprint.ts";
-import type { ResumeNotice, Transport } from "../transport.ts";
+import type { ResumeNotice, Transport, Unreached } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
-import { attemptReached, nextResumeStep, unknownSession } from "../../../../../packages/mux/relay-resume.ts";
+import { attemptReached, nextResumeStep, RESUME_ANSWER_MS, unknownSession } from "../../../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../../../packages/mux/relay-resume.ts";
 import { t } from "../i18n.ts";
 import { openRelayChannel, RelayNewSessionsRefusedError, RelayPcOfflineError, SecurityOfferChangedError, UnsafeRelayDestinationError } from "./channel.ts";
@@ -16,6 +16,7 @@ import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
 import { indexedDeviceStore, ServerIdentityChangedError } from "./device.ts";
 import { pcRefusal, refusePc, refuseRoute, routeRefused } from "./pcRefusals.ts";
+import { PcPlace } from "./pcPlace.ts";
 import { attemptHeard, ReachCause } from "./reachCause.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { isEventStream, RelayEventSource, RelayWebSocket } from "./relayStreams.ts";
@@ -106,13 +107,21 @@ const clock: MuxClock = {
   },
 };
 
+/**
+ * The PC closed this session for another (apps/host/relay/admissions.ts). Errors with this code for a rate or a queue name
+ * what was exceeded.
+ */
+function placeTaken(error: unknown): boolean {
+  return error instanceof MuxProtocolError && error.code === "resource_exhausted" && error.message === "resource_exhausted";
+}
+
 const HTTP_QUEUE_LIMIT = 64;
 const HTTP_QUEUE_TIMEOUT_MS = 30_000;
 
 /**
- * How long a reconnect waits at the relay for a PC that is away, under the relay's own 30 s hold
- * (apps/relay/core.ts OFFLINE_WAIT_MS): with the one-second pause between such waits, a phone opens
- * about two relay sockets a minute while its PC is away, well under the relay's per-address limit.
+ * How long a reconnect, or a resume attempt with nothing on its way, waits at the relays for a PC that is away, under
+ * their own 30 s hold (apps/relay/core.ts OFFLINE_WAIT_MS): with the one-second pause between such waits, a phone opens
+ * about two sockets a minute on each relay while its PC is away, well under the relay's per-address limit.
  */
 export const RECONNECT_PC_ANSWER_MS = 25_000;
 
@@ -122,7 +131,7 @@ export const RECONNECT_PC_ANSWER_MS = 25_000;
  * then twice as long after each failed attempt, up to 30 s. A carrier that keeps dropping right after it opens is never
  * tried at once, so it cannot hammer the relay. From the 2 s step on, each pause is
  * `step * (0.5 + random)`, so the phones one relay restart dropped together do not try again in lockstep. In its first
- * minute down that is about eight attempts. Each tries the advertised relay before any regional fallback.
+ * minute down that is about eight attempts. Each asks the relay that worked last first (searchRelays).
  * A retry armed while the page is hidden waits at least 1 s. Showing it reconnects at once (wake).
  */
 export const RETRY_FIRST_MS = 250;
@@ -186,6 +195,7 @@ export class RelayTransport implements Transport {
   /** a direct carrier an upgrade admitted beside the relay: the reconnect after the relay's planned close takes it */
   private adopted: AdmittedBeside | undefined;
   private readonly reach = new ReachCause(() => this.routeChanged());
+  private readonly place = new PcPlace();
   private wakeDetector: WakeDetector | undefined;
   /** the armed resume pause's check of its end on the session's clock, run on every wake detector tick */
   private pauseTick: (() => void) | undefined;
@@ -216,9 +226,12 @@ export class RelayTransport implements Transport {
   private provisional: ClientResumeAttempt | undefined;
   /** the direct address a probe proved the PC on while this carrier is live, per kind (Tailscale or not) */
   private readonly provenDirect = new Map<boolean, string>();
+  /** a resume attempt a wake ended while it waited for the PC: the next one starts with no pause */
+  private hurried: ClientResumeAttempt | undefined;
   /** a planned switch's proven addresses: handed to the channel its gate suspends, then to the suspension that loss opens (Q5) */
   private plannedDirect: { readonly channel: RelayChannel; readonly first: readonly string[]; readonly suspension?: number } | undefined;
   readonly reconnectNow = (): void => {
+    if (this.place.waitsFor !== undefined && !this.stopped && !this.channel && !this.opening) { this.takePlace(); return; }
     // The click may arrive after an automatic reconnect has already put the carrier back up.
     if (!this.channel?.carrierOpen) this.sleptWake();
   };
@@ -266,7 +279,12 @@ export class RelayTransport implements Transport {
   };
   private readonly wake = (): void => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      // an attempt under way ends first (retry)
       if (this.attempt) this.attempt.hidden = true;
+      else if (this.place.hid()) {
+        this.cancelRetry?.();
+        this.cancelRetry = undefined;
+      }
       return;
     }
     if (!this.stopped && this.channel && (!this.channel.carrierOpen || this.resuming)) { this.dropCarrier(this.channel); return; }
@@ -289,10 +307,19 @@ export class RelayTransport implements Transport {
       return;
     }
     if (this.stopped || this.channel || this.opening) return;
+    // a network that came back gives this window no place at the PC
+    if (this.place.waitsFor === "press") return;
+    if (this.place.waitsFor === "shown") { this.takePlace(); return; }
     this.cancelRetry?.();
     this.cancelRetry = undefined;
     void this.connect().catch((error: unknown) => this.failed(error));
   };
+  /** The person asked for a window that lost its place at the PC: it takes one again, the oldest window's. */
+  private takePlace(): void {
+    this.place.asked();
+    if (this.reach.unreached === "places") this.reach.unreachedNow(undefined);
+    void this.connect().catch((error: unknown) => this.failed(error));
+  }
   /**
    * The page came back whole from the browser's back/forward cache (pageshow, persisted): what it left open may have been
    * ended under it with no close event, still reading open (WebKit's socket; the phone app's direct socket, whose plugin
@@ -428,6 +455,7 @@ export class RelayTransport implements Transport {
     this.slept = false;
     this.via = channel.direct;
     this.reach.up();
+    this.place.up();
     // what this carrier's PC selected is known before anyone is told it is up (its version)
     this.known = channel.server;
     this.routeChanged();
@@ -859,6 +887,10 @@ export class RelayTransport implements Transport {
       const attempt = !refused && next && next.step !== "hello" ? core.attempt(now, next.step) : null;
       if (!core || !next || !attempt) { this.resumeEnded(channel); return; }
       used = next.used;
+      // to the nearest step: a timer that fires a moment early leaves no step over
+      const waitedOut = (): boolean => core.clock.now() - now >= RECONNECT_PC_ANSWER_MS - RESUME_ANSWER_MS / 2;
+      attempt.mayWait = () => attempt.relayHint === "absent" && !attempt.directAssigned && !attempt.pcAnswered
+        && !waitedOut() && !core.windowOver(core.clock.now()) && this.nothingOnItsWay();
       // what the attempt hears, as it hears it, so the PC's row says why it is lost, by the rule a fresh attempt's goes by (causeOf)
       attempt.onFound(() => { if (mine() && attempt.current) this.reach.tell(attemptHeard(attempt), false); });
       const report = await this.runAttempt(attempt);
@@ -877,7 +909,12 @@ export class RelayTransport implements Transport {
       // a miss goes on at once, and so do the recovery attempt and a 4011 the rule's step 1 takes (both say hello next); an
       // attempt on every lane that reached nothing waits the usual pause, a refusal with no other word included (DESIGN 2.5
       // "What is counted"): a refusal proves nothing of who sent it, and going on at once could repeat at one clock reading
-      if (report.kind === "every" && !attemptReached(report) && !unknownSession(report)) await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
+      if (report.kind === "every" && !attemptReached(report) && !unknownSession(report) && this.hurried !== attempt) {
+        // as after a reconnect the relays held for a PC that is away (failed): it was a wait, not a hammering. One a relay
+        // cut short, as it does for a newer page of a PC with too many waiting, keeps the growing pause
+        if (attempt.waited && waitedOut() && globalThis.document?.visibilityState !== "hidden") this.delay = RETRY_PC_AWAY_MS;
+        await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
+      }
     }
   }
 
@@ -942,8 +979,13 @@ export class RelayTransport implements Transport {
 
   /** May a resume go after `gapMs` with no record (DESIGN 2.5 "Input and actions that were on their way")? */
   private mayResume(gapMs: number): boolean {
+    return (gapMs <= LATE_INPUT_MS && !this.slept) || this.nothingOnItsWay();
+  }
+
+  /** Nothing the PC has not confirmed waits for this session, so however late a resume comes, it releases nothing. */
+  private nothingOnItsWay(): boolean {
     // a request of an earlier session could only ever be delivered by that session: it says nothing of this one
-    return (gapMs <= LATE_INPUT_MS && !this.slept) || (![...this.unsafeHttp].some((owner) => owner.session === this.channel) && [...this.resumeChecks].every((check) => check()));
+    return ![...this.unsafeHttp].some((owner) => owner.session === this.channel) && [...this.resumeChecks].every((check) => check());
   }
 
   /**
@@ -952,8 +994,7 @@ export class RelayTransport implements Transport {
    */
   private pause(elapsed: MuxClock, until: number): Promise<void> {
     const timers = this.options.clock ?? clock;
-    const end = Math.min(elapsed.now() + this.delay, until);
-    this.delay = Math.min(RETRY_MAX_MS, this.delay * 2);
+    const end = Math.min(elapsed.now() + this.nextPause(), until);
     return new Promise((done) => {
       const ended = (): void => { cancel(); this.cancelRetry = undefined; this.pauseTick = undefined; done(); };
       // the timer is the backoff's; the end is on `elapsed`, read again on every detector tick: a sleep under the
@@ -964,6 +1005,13 @@ export class RelayTransport implements Transport {
       const cancelPause = (): void => { cancel(); if (this.cancelRetry === cancelPause) this.cancelRetry = undefined; this.pauseTick = undefined; done(); };
       this.cancelRetry = cancelPause;
     });
+  }
+
+  /** The wait before the next try, and the step after it (RETRY_FIRST_MS): one rule for a reconnect and for a resume. */
+  private nextPause(atOnce = false): number {
+    const step = globalThis.document?.visibilityState === "hidden" ? Math.max(RETRY_HIDDEN_FIRST_MS, this.delay) : atOnce ? 0 : this.delay;
+    if (step > 0) this.delay = Math.min(RETRY_MAX_MS, step * 2);
+    return step < RETRY_JITTER_FROM_MS ? step : step * (0.5 + Math.random());
   }
 
   private tell(notice: ResumeNotice): void { for (const listener of [...this.notices]) listener(notice); }
@@ -1041,9 +1089,10 @@ export class RelayTransport implements Transport {
 
   /**
    * While no carrier is up, what reconnecting has found so far: `pc`, the relay took the socket and has nobody for the
-   * PC; `relay`, no relay was reached. Told through onRouteChange.
+   * PC; `relay`, no relay was reached; `places`, other windows took this one's place at the PC and it waits for a press
+   * (pcPlace.ts). Told through onRouteChange.
    */
-  get unreached(): "pc" | "relay" | undefined { return this.channel && !this.resuming ? undefined : this.reach.unreached; }
+  get unreached(): Unreached | undefined { return this.channel && !this.resuming ? undefined : this.reach.unreached; }
 
   private readonly routeListeners = new Set<() => void>();
 
@@ -1070,6 +1119,13 @@ export class RelayTransport implements Transport {
   /** `chosen`: the client closed the carrier itself (resumeEnded, renew), so the close tells nothing of what can be reached. */
   private failed(error: unknown, carrierClosed = false, chosen = false): void {
     if (this.stopped) return;
+    if (carrierClosed && placeTaken(error)) {
+      const hidden = globalThis.document?.visibilityState === "hidden";
+      if (!this.place.lost(hidden, (this.options.clock ?? clock).now())) {
+        if (!hidden) this.reach.unreachedNow("places");
+        return;
+      }
+    }
     // A lost, already-open carrier also reports internal_error. Keep the app mounted for that reconnect;
     // only an internal_error from an attempt to open a carrier can be a refusal to sign in.
     const lostCarrier = carrierClosed && error instanceof MuxProtocolError && error.code === "internal_error";
@@ -1102,20 +1158,19 @@ export class RelayTransport implements Transport {
 
   private retry(noImmediate = false): void {
     if (this.stopped || this.cancelRetry || this.standsDown()) return;
+    // hidden during the attempt that was to take its place at the PC again: the next one waits until it is shown
+    if (globalThis.document?.visibilityState === "hidden" && this.place.hid()) return;
     const timers = this.options.clock ?? clock;
     const woke = this.wakeReconnect;
     this.wakeReconnect = false;
-    // a session evicted for per-device / per-PC capacity must back off rather than retry at 0 ms and
-    // evict the next live tab in a continuous loop
+    // a session that lost its place, or passed a limit of the PC's, comes back after a pause rather than at 0 ms
     const steady = !noImmediate && (woke || (this.upSince !== null && timers.now() - this.upSince >= RETRY_AT_ONCE_AFTER_MS));
     this.upSince = null;
-    const step = globalThis.document?.visibilityState === "hidden" ? Math.max(RETRY_HIDDEN_FIRST_MS, this.delay) : steady ? 0 : this.delay;
     this.cancelRetry = timers.setTimeout(() => {
       this.cancelRetry = undefined;
       if (this.standsDown()) return;
       void this.connect().catch((error: unknown) => this.failed(error));
-    }, step < RETRY_JITTER_FROM_MS ? step : step * (0.5 + Math.random()));
-    if (step > 0) this.delay = Math.min(RETRY_MAX_MS, step * 2);
+    }, this.nextPause(steady));
   }
 
   /**
@@ -1321,7 +1376,13 @@ export class RelayTransport implements Transport {
   /** The carrier is taken as gone: a resumable session is held for a resume (at once, when it already is), any other channel ends and reconnects. */
   private dropCarrier(channel: RelayChannel, atOnce = true): void {
     if (atOnce) { this.wakeReconnect = true; this.delay = RETRY_FIRST_MS; }
-    if (this.resuming === channel) { this.cancelRetry?.(); return; }
+    if (this.resuming === channel) {
+      // an attempt past its first deadline may wait on sockets that went with the old network: the next one starts now
+      const waiting = channel.resume?.current;
+      if (atOnce && waiting?.waited && waiting.phase !== "provisional") { this.hurried = waiting; waiting.over(); }
+      this.cancelRetry?.();
+      return;
+    }
     if (channel.resumable && channel.suspend) channel.suspend(); else channel.close();
   }
 

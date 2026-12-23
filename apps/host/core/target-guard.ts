@@ -19,17 +19,25 @@ import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
+import { codexChatShown, type ShownCodexChat } from "../panes/codex-chat-shown.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
 import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
+import { queueBoxHolds } from "./native-queue.ts";
 import { omoRequiresLivePin, omoSwitchedFrom } from "./omo-target.ts";
 
 export const TARGET_CHANGED_FAULT = {
   code: "pending_target_changed",
   message: "The pane's terminal or agent session changed; review the message before sending it again",
 } as const;
+
+/** The refusal of a message for one of Codex's two chats while the other one has the keys on this screen. */
+export function otherChatFault(identity: Pick<PendingIdentity, "agent" | "codexChat">, screen: string): HerdrError | null {
+  const message = boxOnScreen(identity.agent)?.otherChat(screen, identity.codexChat);
+  return message ? withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, message), "codex-other-chat-in-front") : null;
+}
 
 /** Immutable target facts captured when a Chat submit frame arrives, before any async lane/roster wait. */
 export interface SubmittedTarget {
@@ -42,6 +50,8 @@ export interface SubmittedTarget {
   readonly codexSelection: string | null | undefined;
   readonly codexServedAtArrival: boolean;
   readonly codexReport?: CodexResumeHint | undefined;
+  /** Which of Codex's two chats Chat showed as the frame came. */
+  readonly codexChat?: ShownCodexChat | undefined;
   /** The OmO session shown on this pane at submit time, before any due tracker refresh can move it (#6647). */
   readonly omoDisplayedSession: string | null;
   readonly pi: ReturnType<typeof submittedPi> | undefined;
@@ -65,6 +75,7 @@ export function captureSubmittedTarget(
     codexServedAtArrival: codexServed,
     codexReport: typed || codexServed ? undefined : codexResumeHint(paneId) ?? undefined,
     codexSelection: codexServed ? (servedSelection(paneId)?.selection ?? null) : undefined,
+    codexChat: typed ? undefined : codexChatShown(paneId),
     omoDisplayedSession,
     pi: withPi ? submittedPi(paneId) : undefined,
   };
@@ -157,9 +168,9 @@ function plainInteractiveShell(argv: readonly string[]): boolean {
 }
 
 /**
- * When herdr reports no agent (`agent === null`), only a known interactive shell is an admissible
- * non-agent Chat target. An unknown foreground process (such as bare `node`/`bun`/`python`) may be
- * an unrecognized or starting agent and must fail closed instead of taking a generic paste + Enter (#6654).
+ * A known interactive shell, by its own program alone. An unknown foreground process (such as bare
+ * `node`/`bun`/`python`) may be an unrecognized or starting agent: where herdr reports no agent it takes
+ * no generic paste + Enter either (#6654), and is answered as a changed target, not as a pane without an agent.
  */
 export function isKnownShellForeground(processes: ProcessInfo | undefined, pid: number | null | undefined): boolean {
   if (pid == null) return false;
@@ -197,13 +208,17 @@ export async function windowsShellIdle(
 }
 
 /**
- * herdr can go on naming an agent that has exited (one its hooks reported, for as long as nothing else reports), and what
- * is in front then is the pane's shell, with nothing below it on Windows: a chat message typed there would run as a command.
- * `recognized`: the agent's own program is in front. Any other program, such as a wrapper of the agent's, is no shell.
+ * Only a shell takes what is typed there, with nothing below it on Windows: a chat message would run as a command. The
+ * pane's processes say so, not the page and not herdr, which can go on naming an agent that has exited (one its hooks
+ * reported) and names none a moment before the page hears of it. `recognized`: the agent's own program is in front. Any
+ * other program, such as a wrapper of the agent's, and processes that could not be read are no known shell. Nor is `cmd`
+ * anywhere but on Windows: it is Command Code's own command there. What else is listed beside a shell at its prompt is a
+ * helper of its own (`exec > >(tee log)`), and the shell still takes the line; a program it started has a job of its own.
  */
-export async function agentLeftItsShell(identity: Pick<PendingIdentity, "agent" | "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
-  return identity.agent !== null && !recognized && isKnownShellForeground(processes, identity.processPid)
-    && await windowsShellIdle(identity.processPid, processes);
+export async function onlyShellInFront({ processPid }: Pick<PendingIdentity, "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
+  const entry = processes?.foreground_processes?.find((candidate) => candidate.pid === processPid);
+  const commandCode = process.platform !== "win32" && /(?:^|\/)cmd$/u.test(entry?.argv?.[0] ?? entry?.name?.trim() ?? "");
+  return !recognized && !commandCode && isKnownShellForeground(processes, processPid) && await windowsShellIdle(processPid, processes);
 }
 
 export interface TargetWriterDeps {
@@ -220,6 +235,8 @@ export interface TargetWriterOptions {
   readonly pane?: HerdrPane | (() => HerdrPane | undefined) | undefined;
   readonly agentOnly?: boolean | undefined;
   readonly submittedAgyVisit?: string | undefined;
+  /** The message itself: it tells Codex's box from a list where it starts like a row of one. */
+  readonly text?: string | undefined;
   /** True for slash commands (`/resume <id>`, `/compact`, etc.) targeting a standalone non-served Codex pane. */
   readonly standaloneCodexCommand?: boolean | undefined;
 }
@@ -323,7 +340,7 @@ export function createTargetWriter(
       const live = await agySelection(paneId, identity.agyPasted).catch(() => null);
       if (live !== identity.agySelection) return fail(targetChanged("agy-selection-changed"));
     }
-    if (identity.requireProgram === true || identity.processPid != null) {
+    if (identity.requireProgram === true || identity.processPid != null || identity.farPid !== undefined) {
       try {
         await deps.stillInFront(paneId, identity.processPid, identity, options.agentOnly === true, pane);
       } catch (error) {
@@ -336,9 +353,12 @@ export function createTargetWriter(
     // Windows names no foreground process group: herdr-core keeps Codex in front while the editor its Ctrl+G opens in the
     // same console takes every key, a message's Enter too. Only Codex's own box on the screen read now tells them apart
     const ownBox = boxOnScreen(identity.agent);
-    if (ownBox && (deps.platform ?? process.platform) === "win32") {
+    if (ownBox && ((deps.platform ?? process.platform) === "win32" || identity.farPid !== undefined)) {
       const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
-      if (!ownBox.shown(screen)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
+      const other = otherChatFault(identity, screen);
+      if (other) return fail(other);
+      const holds = () => options.text !== undefined && queueBoxHolds(identity.agent, screen, options.text);
+      if (!ownBox.shown(screen, holds)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
     }
     if (identity.agent === null
       && !await windowsShellIdle(identity.processPid, undefined, deps.platform, deps.processTable)) {

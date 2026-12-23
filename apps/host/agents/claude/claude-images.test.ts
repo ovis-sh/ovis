@@ -3,12 +3,16 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSyn
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { forgetTranscriptState } from "../../panes/transcript-state.ts";
+import { clearScans, forgetTranscriptState } from "../../panes/transcript-state.ts";
 import { pictureIndexForTests, transcriptImageAsync } from "../../panes/transcript-images.ts";
 import { transcriptPage } from "../../panes/transcript-pages.ts";
+import { longTranscriptForTests } from "../../panes/transcript-stream.ts";
 import { TranscriptReader, transcriptReader } from "../../platform/transcript-reader.ts";
 
 let leases: { mockRestore(): void } | undefined;
+let ordinary = () => {};
+/** Every transcript of this test counts as a long one, its index's digest marked at each 64 KiB. */
+const asLong = () => { ordinary = longTranscriptForTests(0); };
 beforeEach(() => {
   const reader = new TranscriptReader({
     open: async (path) => {
@@ -27,6 +31,8 @@ beforeEach(() => {
 const roots: string[] = [];
 afterEach(() => {
   leases?.mockRestore();
+  ordinary();
+  ordinary = () => {};
   setSystemTime();
   forgetTranscriptState();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -748,6 +754,442 @@ describe("finding a picture's record", () => {
     exact(await both(transcript(drawn + unreadable(id(1))), `${id(1)}:0`));
   });
 
+  const readBytes = async (run: () => Promise<unknown>): Promise<number> => {
+    let bytes = 0;
+    const read = fs.readSync;
+    const watch = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+      const result = read(...args);
+      bytes += result;
+      return result;
+    }) as typeof fs.readSync);
+    try { await run(); } finally { watch.mockRestore(); }
+    return bytes;
+  };
+  const toolId = (n: number) => `toolu_01${String(n).padStart(22, "0")}`;
+
+  it("keeps the index for a picture no record it cannot judge before it names, and refuses as the search does for one that does", async () => {
+    const call = line({ type: "assistant", uuid: id(2), message: { content: [{ type: "tool_use", id: toolId(1), name: "Read" }] } });
+    const result = line({ type: "user", uuid: id(3), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [picture] }] } });
+    const others = unreadable(id(7)) + unreadable(toolId(7)) + unreadable("other");
+    const path = transcript(others + call + result);
+    quiet();
+    exact(await transcriptImageAsync(path, `${id(3)}:0:0`));
+    const warm = await readBytes(async () => exact(await transcriptImageAsync(path, `${id(3)}:0:0`)));
+    expect(warm).toBeLessThan(Buffer.byteLength(others) * 0.75);
+    exact(await both(path, `${id(3)}:0:0`));
+    for (const named of [
+      unreadable(id(3)), unreadable(toolId(1)), unreadable(`xx${id(3)}yy`), unreadable(`${toolId(1)}more`),
+      // written with \u escapes, as JSON may spell any character
+      unreadable(id(3)).replace(id(3), id(3).replace("-", "\\u002d")), unreadable(toolId(1)).replace(toolId(1), toolId(1).replace("u_", "u\\u005f")),
+    ]) {
+      expect(await both(transcript(others + named + call + result), `${id(3)}:0:0`)).toBeNull();
+    }
+  }, 30_000);
+
+  it("serves a picture while Claude keeps appending to the file, and goes on from that read's scan instead of reading it again", async () => {
+    const call = line({ type: "assistant", uuid: id(2), message: { content: [{ type: "tool_use", id: toolId(1), name: "Read" }] } });
+    const result = line({ type: "user", uuid: id(3), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [picture] }] } });
+    let text = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: "look" } }) + call + result;
+    for (let at = 0; at < 24; at += 1) text += line({ type: "progress", uuid: id(100 + at), data: "x".repeat(1024 * 1024) });
+    const path = transcript(text);
+    let appends = 0;
+    const read = fs.readSync;
+    let bytes = 0;
+    const watch = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+      const value = read(...args);
+      bytes += value;
+      // Claude writes again during every pass over the file, however many there are
+      if (bytes > 20 * 1024 * 1024 * (appends + 1)) {
+        appends += 1;
+        appendFileSync(path, line({ type: "progress", uuid: id(200 + appends), data: "working" }));
+      }
+      return value;
+    }) as typeof fs.readSync);
+    try { exact(await transcriptImageAsync(path, `${id(3)}:0:0`)); } finally { watch.mockRestore(); }
+    // once in the scan and once in the check
+    expect(appends).toBeGreaterThanOrEqual(2);
+    appendFileSync(path, line({ type: "progress", uuid: id(300), data: "more" }));
+    quiet();
+    const next = await readBytes(async () => exact(await transcriptImageAsync(path, `${id(3)}:0:0`)));
+    // only the check that the kept scan's bytes still stand reads the file
+    expect(next).toBeLessThan(Buffer.byteLength(text) * 1.2);
+  });
+
+  it("reads a transcript twice at the most for a picture asked for while Claude keeps appending", async () => {
+    let text = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
+    for (let at = 0; at < 24; at += 1) text += line({ type: "progress", uuid: id(100 + at), data: "x".repeat(1024 * 1024) });
+    const path = transcript(text);
+    const size = Buffer.byteLength(text);
+    let appends = 0;
+    const append = () => appendFileSync(path, line({ type: "progress", uuid: id(200 + ++appends), data: "working" }));
+    const stat = fs.fstatSync;
+    // it has grown at every look at the file
+    const watch = spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const value = stat(...args); append(); return value; }) as typeof fs.fstatSync);
+    try {
+      expect(await readBytes(async () => exact(await transcriptImageAsync(path, `${id(1)}:0`)))).toBeLessThan(size * 2.2);
+      // the next one goes on from it: it checks what was kept, and once more what it answers from
+      expect(await readBytes(async () => exact(await transcriptImageAsync(path, `${id(1)}:0`)))).toBeLessThan(size * 2.2);
+    } finally { watch.mockRestore(); }
+    expect(appends).toBeGreaterThan(4);
+  });
+
+  it("keeps the picture index when a page read goes on over the appended bytes at any place in a lookup", async () => {
+    let text = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
+    for (let at = 0; at < 3; at += 1) text += line({ type: "progress", uuid: id(100 + at), data: "x".repeat(1024 * 1024) });
+    /** a lookup with an append and a page read put at its `place`-th read or look at the file; how many places it had */
+    const paged = async (place: number, warm: boolean): Promise<number> => {
+      const path = transcript(text);
+      transcriptPage("claude-transcript", path);
+      if (warm) { exact(await transcriptImageAsync(path, `${id(1)}:0`)); appendFileSync(path, line({ type: "progress", data: "working" })); }
+      let places = 0;
+      let paging = false;
+      const step = () => {
+        if (paging || places++ !== place) return;
+        paging = true;
+        appendFileSync(path, line({ type: "progress", uuid: id(200), data: "working" }));
+        transcriptPage("claude-transcript", path);
+        paging = false;
+      };
+      const [read, stat] = [fs.readSync, fs.fstatSync];
+      const watches = [
+        spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => { const value = read(...args); step(); return value; }) as typeof fs.readSync),
+        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const value = stat(...args); step(); return value; }) as typeof fs.fstatSync),
+      ];
+      try { exact(await transcriptImageAsync(path, `${id(1)}:0`)); } finally { for (const watch of watches) watch.mockRestore(); }
+      expect({ place, warm, blind: clearScans.get(path)!.pictures!.blind }).toEqual({ place, warm, blind: null });
+      return places;
+    };
+    for (const warm of [false, true]) {
+      const places = await paged(-1, warm);
+      expect(places).toBeGreaterThan(5);
+      for (let place = 0; place < places; place += 1) await paged(place, warm);
+    }
+  }, 30_000);
+
+  it("serves a picture whose record Claude was still writing as the lookup began", async () => {
+    const record = line({ type: "user", uuid: id(2), parentUuid: id(1), message: { content: [picture] } });
+    const path = transcript(line({ type: "user", uuid: id(1), parentUuid: null, message: { content: "look" } }) + record.slice(0, 200));
+    let written = false;
+    const read = fs.readSync;
+    const watch = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+      const value = read(...args);
+      if (!written) { written = true; appendFileSync(path, record.slice(200)); }
+      return value;
+    }) as typeof fs.readSync);
+    try { exact(await transcriptImageAsync(path, `${id(2)}:0`)); } finally { watch.mockRestore(); }
+    exact(await both(path, `${id(2)}:0`));
+  });
+
+  it("keeps no more than a bounded number of the ids in records it cannot judge, and refuses past them as the search does", async () => {
+    const many = (from: number) => line({ type: "file-history-snapshot", snapshot: Array.from({ length: 60_000 }, (_, at) => id(from + at)), more: Array.from({ length: 1_000_000 }, () => "a") });
+    const drawn = line({ type: "user", uuid: id(1), message: { content: [picture] } });
+    const last = line({ type: "user", uuid: id(2), message: { content: [picture] } });
+    const path = transcript(many(1_000_000) + many(2_000_000) + drawn + many(3_000_000) + last);
+    quiet();
+    exact(await both(path, `${id(1)}:0`));
+    const index = clearScans.get(path)!.pictures!;
+    expect(index.unreadIds.map((ids) => ids?.length ?? null)).toEqual([60_000, 60_000, null]);
+    expect(index.unreadMarks).toBe(120_000);
+    exact(await both(path, `${id(2)}:0`));
+    expect(await both(transcript(many(1_000_000) + many(2_000_000) + many(1) + last), `${id(2)}:0`)).toBeNull();
+  });
+
+  it("refuses a picture a rewind hides by a record before the /clear that is rewritten during the lookup", async () => {
+    const before = (n: number) => line({ type: "user", uuid: id(n), parentUuid: null, message: { content: "before" } });
+    const rest = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } })
+      + line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } })
+      + line({ type: "assistant", uuid: id(2), parentUuid: id(1), message: { content: [{ type: "text", text: "seen" }] } })
+      + line({ type: "user", uuid: id(3), parentUuid: id(8), message: { content: "again" } });
+    const path = transcript(before(7) + rest);
+    exact(await both(path, `${id(1)}:0`));
+    forgetTranscriptState();
+    const record = Buffer.byteLength(before(7) + rest.split("\n")[0]! + "\n");
+    let rewritten = false;
+    const read = fs.readSync;
+    const watch = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+      const value = read(...args);
+      const at = args as unknown as [number, Uint8Array, number, number, number];
+      if (!rewritten && at[4] === record) { rewritten = true; writeFileSync(path, before(8) + rest + line({ type: "progress", data: "appended" })); }
+      return value;
+    }) as typeof fs.readSync);
+    try { expect(await transcriptImageAsync(path, `${id(1)}:0`)).toBeNull(); } finally { watch.mockRestore(); }
+    expect(rewritten).toBe(true);
+    expect(await both(path, `${id(1)}:0`)).toBeNull();
+  });
+
+  /**
+   * Every place a lookup lets the file change, tried one by one: after each read and each look at the file. A rewrite is
+   * put there alone, and with its undoing at every later place, both with an append, so that no size and no time tells.
+   */
+  it.each(["an ordinary", "a long"])("serves no picture %s file does not hold, wherever it is rewritten, cut, replaced or cleared during a lookup, and always one of a file that only grows", async (length) => {
+    if (length === "a long") asLong();
+    // past the first marks of the index's digest in a long one
+    const start = line({ type: "progress", data: length === "a long" ? "before".repeat(12_000) : "before" });
+    const call = line({ type: "assistant", uuid: id(2), parentUuid: id(1), message: { content: [{ type: "tool_use", id: toolId(1), name: "Read" }] } });
+    const result = (image: unknown) => line({ type: "user", uuid: id(3), parentUuid: id(2), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [image] }] } });
+    const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
+    const ref = `${id(3)}:0:0`;
+    const root = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: "look" } });
+    const grown = line({ type: "progress", data: "appended" });
+    const changes: Record<string, (path: string, held: string) => void> = {
+      grow: (path) => appendFileSync(path, grown),
+      page: (path) => { appendFileSync(path, grown); transcriptPage("claude-transcript", path); },
+      clear: (path) => appendFileSync(path, clear),
+      rewind: (path) => appendFileSync(path, line({ type: "user", uuid: id(9), parentUuid: null, message: { content: "again" } })),
+      rewrite: (path, held) => writeFileSync(path, held.replace(result(picture), result(otherPicture)) + grown),
+      cut: (path) => truncateSync(path, Buffer.byteLength(start)),
+      ...(process.platform === "win32" ? {} : { replace: (path: string, held: string) => { writeFileSync(`${path}.new`, held.replace(result(picture), result(otherPicture)) + grown); renameSync(`${path}.new`, path); } }),
+    };
+    const dir = mkdtempSync(join(tmpdir(), "ovis-claude-orders-"));
+    roots.push(dir);
+    let files = 0;
+    async function run(held: string, warm: boolean, at: (place: number, path: string) => void) {
+      const path = join(dir, `${files++}.jsonl`);
+      writeFileSync(path, held);
+      if (warm) { exact(await transcriptImageAsync(path, ref)); appendFileSync(path, grown); }
+      let place = 0, busy = false, looked = 0;
+      const here = <T,>(value: T): T => { if (!busy) { busy = true; at(place++, path); busy = false; } return value; };
+      const { readSync, fstatSync } = fs;
+      const watches = [
+        spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => here(readSync(...args))) as typeof fs.readSync),
+        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const stat = fstatSync(...args); looked = place; return here(stat); }) as typeof fs.fstatSync),
+      ];
+      let image: Awaited<ReturnType<typeof transcriptImageAsync>>;
+      try { image = await transcriptImageAsync(path, ref); } finally { for (const watch of watches) watch.mockRestore(); }
+      const shown = (found: typeof image) => found === null ? "none" : Buffer.from(found.bytes).equals(png) ? "first" : "other";
+      const served = shown(image);
+      // what is kept answers the next lookup as a search of the file as it is now does
+      const next = [shown(await transcriptImageAsync(path, ref)), shown(await asMain(path, ref))] as const;
+      rmSync(path, { force: true });
+      return { served, next, places: place, looked };
+    }
+    const wrong: string[] = [];
+    let tried = 0;
+    // a /clear before it all: what lies before one is checked apart
+    const plain = start + root + call + result(picture);
+    for (const held of [plain, start + clear + root + call + result(picture)]) for (const warm of [false, true]) {
+      const text = warm ? held + grown : held;
+      // a lookup of a file that grows at every place goes through every part there is
+      const always = await run(held, warm, (_, path) => changes["grow"]!(path, text));
+      const { places } = always;
+      if (always.served !== "first") wrong.push(`growing at every place: ${always.served}`);
+      for (const [name, change] of Object.entries(changes)) for (let first = 0; first < places; first += 1) {
+        const { served, next, looked } = await run(held, warm, (place, path) => { if (place === first) change(path, text); });
+        tried += 1;
+        if ((name === "clear" || name === "rewind") && first < looked && served !== "none") wrong.push(`${name} at ${first} before the look at ${looked}: ${served}`);
+        if (name === "grow" || name === "page" ? served !== "first" : served === "other" && next[1] !== "other") wrong.push(`${name} at ${first}: ${served}`);
+        if (next[0] !== next[1]) wrong.push(`after ${name} at ${first}: ${next.join(" for ")}`);
+      }
+      for (let first = 0; first < places; first += 1) for (let undone = first + 1; undone <= places + 1; undone += 1) {
+        const { served, next } = await run(held, warm, (place, path) => {
+          if (place === first) changes["rewrite"]!(path, text);
+          else if (place === undone) writeFileSync(path, text + grown + grown);
+        });
+        tried += 1;
+        if (served === "other" && next[1] !== "other") wrong.push(`rewritten at ${first}, undone at ${undone}: ${served}`);
+        if (next[0] !== next[1]) wrong.push(`after a rewrite at ${first} undone at ${undone}: ${next.join(" for ")}`);
+        if (held !== plain) continue;
+        // what hides the picture counts up to the lookup's last look at the file's size
+        for (const name of ["clear", "rewind"]) {
+          const hidden = await run(held, warm, (place, path) => { if (place === first) changes["grow"]!(path, text); else if (place === undone) changes[name]!(path, text); });
+          if (undone < hidden.looked && hidden.served !== "none") wrong.push(`grown at ${first}, ${name} at ${undone} before the look at ${hidden.looked}: ${hidden.served}`);
+          if (hidden.next[0] !== hidden.next[1]) wrong.push(`after ${name} at ${undone}, grown at ${first}: ${hidden.next.join(" for ")}`);
+        }
+        const paged = await run(held, warm, (place, path) => { if (place === first || place === undone) changes["page"]!(path, text); });
+        if (paged.served !== "first" || paged.next[0] !== paged.next[1]) wrong.push(`pages at ${first} and ${undone}: ${paged.served}, then ${paged.next.join(" for ")}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(tried).toBeGreaterThan(300);
+  }, 60_000);
+
+  /** Past 16 MiB only the first 64 KiB and the last bytes tell the file's revision, so a record rewritten in place between them goes unseen. */
+  const clearedInPlace = () => {
+    const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
+    const head = line({ type: "progress", data: "p".repeat(64 * 1024) }) + line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
+    const text = head + "p".repeat(clear.length - 1) + "\n" + line({ type: "progress", data: "x".repeat(1024 * 1024) }).repeat(17) + line({ type: "progress", data: "the last bytes, longer than sixty-four of them, as they stay" });
+    const append = (path: string) => appendFileSync(path, line({ type: "progress", data: "appended" }));
+    const rewrite = (path: string) => {
+      const fd = fs.openSync(path, "r+");
+      fs.writeSync(fd, Buffer.from(clear), 0, clear.length, Buffer.byteLength(head));
+      fs.closeSync(fd);
+      append(path);
+    };
+    return { text, append, rewrite, ref: `${id(1)}:0` };
+  };
+
+  it.each(["an ordinary", "a long"])("starts over from %s transcript's kept scan when a record before its end was rewritten in place to a /clear", async (length) => {
+    if (length === "a long") asLong();
+    const { text, append, rewrite, ref } = clearedInPlace();
+    const path = transcript(text);
+    exact(await transcriptImageAsync(path, ref));
+    append(path);
+    exact(await transcriptImageAsync(path, ref));
+    rewrite(path);
+    expect(await transcriptImageAsync(path, ref)).toBeNull();
+    expect(clearScans.get(path)!.floor).toBeGreaterThan(0);
+    expect(clearScans.get(path)!.pictures!.blind).toBeNull();
+  });
+
+  it.each(["an ordinary", "a long"])("keeps no scan of %s transcript that missed a /clear rewritten in place at any place of a lookup", async (length) => {
+    if (length === "a long") asLong();
+    const { text, append, rewrite, ref } = clearedInPlace();
+    const wrong: string[] = [];
+    for (let at = 0, places = 1; at < places; at += 1) {
+      const path = transcript(text);
+      let place = 0, busy = false;
+      const here = <T,>(value: T): T => {
+        if (busy) return value;
+        busy = true;
+        if (place === at) rewrite(path); else if (place === 1) append(path);
+        place += 1;
+        busy = false;
+        return value;
+      };
+      const { readSync, fstatSync } = fs;
+      const watches = [
+        spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => here(readSync(...args))) as typeof fs.readSync),
+        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => here(fstatSync(...args))) as typeof fs.fstatSync),
+      ];
+      try { await transcriptImageAsync(path, ref); } finally { for (const watch of watches) watch.mockRestore(); }
+      places = Math.max(places, place);
+      if (at < place && await transcriptImageAsync(path, ref) !== null) wrong.push(`cleared at ${at} of ${place}`);
+      forgetTranscriptState();
+      rmSync(path, { force: true });
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  describe("in a long transcript, by the bytes from the picture on", () => {
+    const call = line({ type: "assistant", uuid: id(2), parentUuid: id(1), message: { content: [{ type: "tool_use", id: toolId(1), name: "Read" }] } });
+    const result = line({ type: "user", uuid: id(3), parentUuid: id(2), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [picture] }] } });
+    const ref = `${id(3)}:0:0`;
+    const root = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: "look" } });
+    const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
+    const filler = (bytes: number) => line({ type: "progress", data: "x".repeat(bytes) });
+    const working = line({ type: "progress", data: "working" });
+    const shown = (found: Awaited<ReturnType<typeof transcriptImageAsync>>) => found === null ? "none" : Buffer.from(found.bytes).equals(png) ? "first" : "other";
+
+    it("serves the newest picture without reading the transcript again after each append, and also while it grows", async () => {
+      const restore = longTranscriptForTests(24 * 1024 * 1024, 1024 * 1024);
+      try {
+        const head = root + filler(1024 * 1024).repeat(32);
+        const path = transcript(head + call + result);
+        transcriptPage("claude-transcript", path);
+        for (let time = 0; time < 3; time += 1) {
+          appendFileSync(path, working);
+          expect(await readBytes(async () => exact(await transcriptImageAsync(path, ref)))).toBeLessThan(6 * 1024 * 1024);
+        }
+        const stat = fs.fstatSync;
+        const watch = spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const value = stat(...args); appendFileSync(path, working); return value; }) as typeof fs.fstatSync);
+        try { expect(await readBytes(async () => exact(await transcriptImageAsync(path, ref)))).toBeLessThan(12 * 1024 * 1024); } finally { watch.mockRestore(); }
+      } finally { restore(); }
+    });
+
+    it("hides a picture a /clear or a rewind after it left behind, and lets the first record of its uuid decide", async () => {
+      asLong();
+      const answer = line({ type: "assistant", uuid: id(4), parentUuid: id(3), message: { content: [{ type: "text", text: "seen" }] } });
+      const rewind = line({ type: "user", uuid: id(5), parentUuid: id(1), message: { content: "again" } });
+      const second = line({ type: "user", uuid: id(3), parentUuid: id(2), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [otherPicture] }] } });
+      for (const [after, expected] of [[working, "first"], [second, "first"], [clear, "none"], [rewind, "none"]] as const) {
+        const path = transcript(root + filler(200_000) + call + result + answer);
+        transcriptPage("claude-transcript", path);
+        exact(await transcriptImageAsync(path, ref));
+        appendFileSync(path, after);
+        expect([after, shown(await transcriptImageAsync(path, ref)), shown(await asMain(path, ref))]).toEqual([after, expected, expected]);
+      }
+    });
+
+    it.each(["just before", "while the file grew", "at the same time"])("hides an older picture when a record between it and the newest became a /clear, though the newest was answered for %s", async (when) => {
+      asLong();
+      const older = line({ type: "user", uuid: id(9), parentUuid: id(1), message: { content: [picture] } });
+      const blank = "p".repeat(clear.length - 1) + "\n";
+      const text = (between: string) => root + filler(200_000) + older + between + filler(200_000) + call + result;
+      const path = transcript(text(blank));
+      transcriptPage("claude-transcript", path);
+      exact(await transcriptImageAsync(path, `${id(9)}:0`));
+      const fd = fs.openSync(path, "r+");
+      fs.writeSync(fd, Buffer.from(clear), 0, clear.length, Buffer.byteLength(text(blank).split(blank)[0]!));
+      fs.closeSync(fd);
+      appendFileSync(path, working);
+      // what the first lookup checked then answers for the next one too
+      quiet();
+      let grow = when === "while the file grew";
+      const read = fs.readSync;
+      const watch = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => { const value = read(...args); if (grow) { grow = false; appendFileSync(path, working); } return value; }) as typeof fs.readSync);
+      let hidden: Awaited<ReturnType<typeof transcriptImageAsync>> | undefined;
+      try {
+        const newest = transcriptImageAsync(path, ref);
+        if (when === "at the same time") hidden = await transcriptImageAsync(path, `${id(9)}:0`);
+        exact(await newest);
+      } finally { watch.mockRestore(); }
+      expect(hidden === undefined ? await transcriptImageAsync(path, `${id(9)}:0`) : hidden).toBeNull();
+    });
+
+    it("leaves the kept scan as it was when a lookup that went on from it keeps nothing", async () => {
+      asLong();
+      const path = transcript(root + filler(100_000) + call + result);
+      transcriptPage("claude-transcript", path);
+      const kept = clearScans.get(path)!, before = structuredClone(kept);
+      const more = (n: number) => line({ type: "user", uuid: id(n), parentUuid: id(n - 1), message: { content: [picture] } }) + line({ type: "assistant", uuid: id(n + 1), parentUuid: id(n), effort: "high", message: { model: `claude-${n}`, content: [] } });
+      appendFileSync(path, more(4) + filler(200_000));
+      let at = 10;
+      const stat = fs.fstatSync;
+      const watch = spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => { const value = stat(...args); appendFileSync(path, more(at += 2)); return value; }) as typeof fs.fstatSync);
+      try { exact(await transcriptImageAsync(path, ref)); } finally { watch.mockRestore(); }
+      expect(clearScans.get(path)).toBe(kept);
+      expect(kept).toEqual(before);
+    });
+
+    /** A page read keeps `kept`, then the file is `held`, `changed` from one place of a lookup on and back, longer, from a later one: where that lookup, and where the next one, served another picture than the search does then. */
+    async function throughEveryChange(kept: string, held: string, changed: string): Promise<{ wrong: string[]; after: string[] }> {
+      const wrong: string[] = [], after: string[] = [];
+      const run = async (at: (place: number, path: string) => void) => {
+        const path = transcript(kept);
+        transcriptPage("claude-transcript", path);
+        writeFileSync(path, held);
+        let place = 0, busy = false;
+        const here = <T,>(value: T): T => { if (!busy) { busy = true; at(place++, path); busy = false; } return value; };
+        const { readSync, fstatSync } = fs;
+        const watches = [
+          spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => here(readSync(...args))) as typeof fs.readSync),
+          spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => here(fstatSync(...args))) as typeof fs.fstatSync),
+        ];
+        let served: string;
+        try { served = shown(await transcriptImageAsync(path, ref)); } finally { for (const watch of watches) watch.mockRestore(); }
+        const next = shown(await transcriptImageAsync(path, ref)), searched = shown(await asMain(path, ref));
+        rmSync(path, { force: true });
+        return { served, next, searched, places: place };
+      };
+      const { places } = await run((_, path) => appendFileSync(path, working));
+      for (let first = 0; first < places; first += 1) for (let back = first + 1; back <= places; back += 1) {
+        const { served, next, searched } = await run((place, path) => {
+          if (place === first) writeFileSync(path, changed + working);
+          else if (place === back) writeFileSync(path, held + working + working);
+        });
+        if (served !== "none" && served !== searched) wrong.push(`changed at ${first}, back at ${back}: ${served} for ${searched}`);
+        if (next !== searched) after.push(`changed at ${first}, back at ${back}: ${next} for ${searched}`);
+      }
+      return { wrong, after };
+    }
+
+    it("serves no picture by a call the file held only during the lookup, however far before the picture it lies", async () => {
+      asLong();
+      const uncalled = call.replace(toolId(1), toolId(2));
+      const text = (made: string) => root + filler(100_000) + made + filler(200_000) + result;
+      expect(await throughEveryChange(text(uncalled), text(uncalled) + working, text(call) + working)).toEqual({ wrong: [], after: [] });
+    }, 30_000);
+
+    it("keeps no index that missed the first record of the uuid among the records appended before the picture", async () => {
+      asLong();
+      const earlier = line({ type: "user", uuid: id(3), parentUuid: id(2), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [otherPicture] }] } });
+      const blank = "p".repeat(earlier.length - 1) + "\n";
+      const kept = root + filler(100_000) + call;
+      // the lookup itself may answer from the file as it was when it checked it, changed back only then
+      expect((await throughEveryChange(kept, kept + earlier + filler(200_000) + call + result, kept + blank + filler(200_000) + call + result)).after).toEqual([]);
+    }, 30_000);
+  });
+
   it("refuses as the forward search does when a record it cannot judge names the call before the call", async () => {
     const call = line({ type: "assistant", uuid: id(2), message: { content: [{ type: "tool_use", id: "read", name: "Read" }] } });
     const result = line({ type: "user", uuid: id(3), message: { content: [{ type: "tool_result", tool_use_id: "read", content: [picture] }] } });
@@ -1026,7 +1468,9 @@ describe("the index against the search, on random transcripts", () => {
     return next;
   }
 
-  it("serves what the search serves for every lookup, through appends and rewrites in place", async () => {
+  it.each(["through appends and rewrites in place", "through appends to a long transcript"])("serves what the search serves for every lookup, %s", async (through) => {
+    const long = through.endsWith("a long transcript");
+    if (long) asLong();
     const rng = random(2627);
     const refs = uuids.flatMap((uuid) => [`${uuid}:0`, `${uuid}:1`, `${uuid}:0:0`, `${uuid}:1:0`, `${uuid}:0:1`]);
     const digest = (image: Awaited<ReturnType<typeof transcriptImageAsync>>) => image === null ? "none" : Bun.hash.xxHash3(image.bytes).toString(16);
@@ -1063,11 +1507,14 @@ describe("the index against the search, on random transcripts", () => {
         }
         state.last = null;
       }
+      // past the first marks of the index's digest
+      if (long) first.unshift(line({ type: "progress", data: "x".repeat(150_000) }));
       let lines = [...first, ...records(rng, 4 + rng.int(20), state), tail()];
       write(lines.join(""));
       for (let step = 0; step < 3; step += 1) {
         if (step > 0) {
-          const change = rng.int(3);
+          // a line rewritten in place before a picture is not seen in a long one (longTranscript)
+          const change = long ? 0 : rng.int(3);
           if (change === 0) lines = [...lines, ...records(rng, 1 + rng.int(4), state), tail()];
           else {
             lines = rewrite(rng, lines);

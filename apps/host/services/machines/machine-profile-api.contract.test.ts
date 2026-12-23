@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn } from "bun:test";
-import { chmodSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { files, read, stripComments } from "../../../../scripts/source-scan.ts";
@@ -12,6 +12,8 @@ import { cleanup, cookieRow, headers, herdrConfig, it, launch, owner, root, scra
 import { RelayService } from "../../relay/service.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
 import { connectUpdater } from "../updates/update-api.ts";
+import { PcAccountState } from "../../account/pc-binding.ts";
+import { DeviceStore } from "../access/devices.ts";
 
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
@@ -441,6 +443,23 @@ function profileServer(prepare: (stateDir: string) => void = () => {}) {
   cleanup.push(() => server.stop());
   return { stateDir, base: `http://127.0.0.1:${server.port}` };
 }
+
+it("keeps a new, closed device list by itself when its own is gone: nobody is at the machine to start one", async () => {
+  const said = [spyOn(console, "error").mockImplementation(() => {}), spyOn(console, "warn").mockImplementation(() => {})];
+  cleanup.push(() => { for (const spy of said) spy.mockRestore(); });
+  const { stateDir, base } = profileServer((dir) => {
+    const pc = PcAccountState.open(dir);
+    new DeviceStore(dir, null, null, { pc }).closeGate();
+    pc.bindByService("acct_1", "1".repeat(32));
+    rmSync(join(dir, "devices.json"));
+  });
+  const post = { method: "POST", headers: { origin: "http://localhost", "x-herdr-machine": "1", "x-herdr-update": "1" } };
+  expect((await owner(stateDir, "/api/devices")).status).toBe(200);
+  expect(JSON.parse(readFileSync(join(stateDir, "devices.json"), "utf8"))).toEqual({ gate_closed_at: expect.any(String), devices: [] });
+  expect(PcAccountState.open(stateDir).account()).toBe("acct_1");
+  expect((await fetch(`${base}/api/devices`)).status).toBe(401);
+  expect((await owner(stateDir, "/api/devices/revoke-all", post)).status).toBe(200);
+});
 
 it("answers only liveness on TCP to every caller: the token, a device paired at the machine's own address, the command line's headers", async () => {
   const secret = "machine-contract-cookie";

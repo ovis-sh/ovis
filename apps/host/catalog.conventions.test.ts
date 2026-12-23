@@ -44,11 +44,20 @@ function stripExpr(expression: ts.Expression): ts.Expression {
   return expression;
 }
 
+/** The names no source may declare, as written: any letter of an identifier may be a \u escape. */
+const FORBIDDEN_NAMES = ["unrepresentable", "TERMINAL_ONLY_COMMANDS"];
+const FORBIDDEN_NAME = new RegExp(FORBIDDEN_NAMES.join("|").replace(/\w/g, (letter) => {
+  const code = letter.charCodeAt(0).toString(16);
+  return `(?:${letter}|\\\\u(?:00${code}|\\{0*${code}\\}))`;
+}), "i");
+
 function forbiddenDeclarations(source: string, fileName?: string): string[] {
+  // a file that has neither name declares neither: parsing every source took a loaded runner past the test's limit
+  if (!FORBIDDEN_NAME.test(source)) return [];
   const violations: string[] = [];
   const checkBinding = (name: ts.BindingName): void => {
     if (ts.isIdentifier(name)) {
-      if (name.text === "unrepresentable" || name.text === "TERMINAL_ONLY_COMMANDS") {
+      if (FORBIDDEN_NAMES.includes(name.text)) {
         violations.push(name.text);
       }
     } else {
@@ -298,6 +307,7 @@ describe("agent command catalog conventions", () => {
 
   it("finds forbidden variable declarations", () => {
     expect(forbiddenDeclarations("const unrepresentable = [];")).toEqual(["unrepresentable"]);
+    expect(forbiddenDeclarations("const un\\u0072epresentable = [], TERMINAL\\u{5F}ONLY_COMMANDS = [];")).toEqual(["unrepresentable", "TERMINAL_ONLY_COMMANDS"]);
   });
 
   it("finds a Bun spawn call but not a socket connection", () => {

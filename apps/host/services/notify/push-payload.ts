@@ -24,6 +24,8 @@
  *   both, so a subscription its push service retired can still say why alerts stopped (#1039).
  *   Bounded like the retired list, and expired (`DELIVERY_TTL_MS`) on every read and write; an explicit unsubscribe or
  *   the device's revocation removes it together with the endpoint's retired mark.
+ * - push-questions.json: the questions panes wait on, and which devices (by endpoint hash) are still to hear of each
+ *   (question-book.ts).
  *
  * Requests are built by web-push's generateRequestDetails (RFC 8291 aes128gcm + RFC
  * 8292 VAPID) and sent with fetch; its sendNotification path goes through node:https
@@ -39,9 +41,33 @@
  * waits `long`, and only one after a turn that worked `longTurn` or more is worth it,
  * unless the device asked for every finish (which then waits `short`).
  *
- * A window of the app in use (`inUse`: a connected page that is visible and has focus)
- * holds back alerts when they would go out (#751). If a question or finish is still
- * waiting five minutes after the status changed, it goes out even with a focused window (#4201).
+ * A question is told once to each device, also when nobody listened as it was asked: Ovis was down, a remote PC's link
+ * was lost, herdr's events had a gap. The next roster shows the pane waiting, and the book says whether that question
+ * is known. A finish found that way stays silent: by then it says little, and the sidebar shows it.
+ *
+ * A window of the app in use (`inUse`: a connected page that is visible, has focus and had a key or
+ * pointer in the last two minutes) holds back alerts when they would go out (#751). They go out about ten
+ * seconds after the last such window was left (alert-run.ts LEFT_MS). A question, a finish or an error still
+ * waiting five minutes after it came goes out even with a window in use (#4201); a terminal's end does not,
+ * as the person was there all along. A finish that was read in a page meanwhile calls its alert off (`finishRead`).
+ *
+ * The finish of an agent that works on another agent's task waits, unless the device asked for it, while that other agent
+ * has the report and a finish of its own to come (`finishAlert`, packages/protocol/notify-policy.ts `FinishAlert`). It goes
+ * to nobody once the other has told its own, which counts as one after a long turn, as it is all that is told of the work.
+ * If the other will not, it goes out as if it came then. A PC that is out of reach says nothing new, so what waits on its
+ * word waits as under a window in use, at most the same five minutes.
+ *
+ * A push that found no push service, or a busy or broken one (429, 5xx), is tried again (alert-run.ts,
+ * AlertTiming `retries`), as long as its Retry-After asks. Each try reads anew what the pane says and
+ * who may be told, so a question answered since, a pane muted, or a device removed or no longer
+ * allowed hears nothing more. A try that got through although no answer came is told twice, under one tag.
+ *
+ * The phone app registers at the push relay with one key pair for the whole phone (push-phone.ts), a
+ * browser with one per subscription. Each address its app came by keeps a record here, so that all of
+ * them find their alerts in order, but only one of those that want an alert rings, the last one registered
+ * (`oncePerPhone`). A choice at one of them, and turning alerts off there, holds for all that its sign-in
+ * reaches (`reaches`): never for those of another pairing. It shows the alerts of all its PCs together, so the tags it
+ * gets name this PC (push.ts `pcMark`).
  *
  * A pane on the shared mute list (`muted`, packages/protocol/preferences.ts `muted_panes`) gets no alert
  * on any device: none is scheduled for it, one already waiting is called off when the list
@@ -57,10 +83,11 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { AgentStatus, DevicePairedEvent, HerdrPane, InteractivePrompt, PushAction, PushDeliveryFailure, PushPayload, PushSubscriptionStatus, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import {
+  alertKindAllowed,
   type AlertKind,
   type AlertPrefs,
   ENDED_NOTIFICATION_BODY,
@@ -68,14 +95,25 @@ import {
   PERMISSION_NOTIFICATION_BODY,
   paneNotificationTag,
   statusNotificationBody,
+  parseAlerts,
 } from "../../../../packages/protocol/notify-policy.ts";
 import { cleanLine, isDivider, parsedByPublicPrompt } from "../../dialogs/shared.ts";
 import { isLoopbackHost } from "../access/access.ts";
+import type { AlertClock } from "./alert-run.ts";
 import type { AlertWebhook } from "./alert-webhook.ts";
+import { parseQuestions, type QuestionMark, type SavedQuestion } from "./question-book.ts";
 import { privateStateRefusal } from "../../platform/private-state.ts";
 
-/** A blocked agent is still blocked when the phone gets signal back; a newer push for the pane replaces it anyway. */
-export const PUSH_TTL_SECONDS = 12 * 60 * 60;
+/**
+ * How long a push service keeps an alert for a device that is away. A blocked agent is still blocked when the phone gets
+ * signal back; that an agent finished is old news after an hour. An iPhone's keeps one alert for the whole app, most often the
+ * last: a finish that came later stands in for a question until its hour is over.
+ */
+const PUSH_TTL_SECONDS = 12 * 60 * 60;
+const FINISH_TTL_SECONDS = 60 * 60;
+export const pushTtlSeconds = (kind: AlertKind | undefined): number => kind === "done" ? FINISH_TTL_SECONDS : PUSH_TTL_SECONDS;
+/** `high` may wake a sleeping phone: for what waits for the person. */
+export const pushUrgency = (kind: AlertKind): "normal" | "high" => kind === "done" || kind === "ended" ? "normal" : "high";
 export const PUSH_TIMEOUT_MS = 10_000;
 export const PROMPT_LOOKUP_MS = 3_000;
 export const FOCUSED_ALERT_WAIT_MS = 5 * 60_000;
@@ -84,7 +122,14 @@ const ACTION_LABEL_MAX = 24;
 
 /** What a roster gives `seed` beside its panes: whether a refresh raced the observer, and the windows (tabs) they are in. */
 export interface SeedOptions {
+  /** no event raced this roster: it tells a question, its end, and a pane that went, where no event did */
   reconcileDeferrals?: boolean;
+  /** a change may have gone unheard before this roster: a pane that still waits may ask something else by now, which its mark tells */
+  unheard?: boolean;
+  /** panes heard of since this roster was read: it says nothing of what they ask */
+  newer?: ReadonlySet<string>;
+  /** what tells one question of a waiting pane from the next (question-book.ts questionMarks) */
+  marks?: ReadonlyMap<string, QuestionMark> | undefined;
   tabs?: readonly Pick<TabInfo, "tab_id" | "workspace_id" | "label" | "number">[];
   /** each pane's reported status before card-wait overlay, used to measure long-turn alert timing */
   reported?: ReadonlyMap<string, AgentStatus>;
@@ -96,8 +141,8 @@ export const DEFAULT_SUBJECT = "https://github.com/ovis-sh/ovis";
 /**
  * The largest encrypted body the phone app's push relay passes on (apps/push-relay/worker.ts `push`): it
  * base64s the body into `{"aps":{"alert":{"body":FALLBACK_BODY},"mutable-content":1},"ovis":"…"}`,
- * 74 bytes besides the base64, and answers 413 when that is over MAX_APNS_BYTES, 4,096 (FCM's
- * limit too). floor((4096 - 74) / 4) * 3 = 3,015.
+ * 73 bytes besides the base64, and answers 413 when that is over MAX_APNS_BYTES, 4,096 (FCM's
+ * limit too). floor((4096 - 73) / 4) * 3 = 3,015.
  */
 export const RELAY_MAX_BODY_BYTES = 3015;
 export const RELAY_ENDPOINT_PATH = /^\/v1\/push\/[^/]+$/;
@@ -113,8 +158,19 @@ export interface AlertTiming {
   short: number;
   long: number;
   longTurn: number;
+  /** How long after each failed try the next one follows, a longer Retry-After aside: as many more tries as there are entries. */
+  retries: readonly number[];
 }
-export const DEFAULT_ALERT_TIMING: AlertTiming = { short: 10_000, long: 60_000, longTurn: 60_000 };
+/** Five more tries in about 13 minutes: a push service's bad minute, or a PC whose network comes back. */
+export const DEFAULT_ALERT_TIMING: AlertTiming = { short: 10_000, long: 60_000, longTurn: 60_000, retries: [2_000, 10_000, 30_000, 120_000, 600_000] };
+
+/** How long an alert of the status waits on a device that chose `prefs`, or null where that hears nothing of it. `worked`: the turn, where its length is known. */
+export const alertDelays = (timing: AlertTiming) => (prefs: AlertPrefs, status: AgentStatus, worked: number | null): number | null => {
+  if (status === "blocked") return alertKindAllowed(prefs, "input") || alertKindAllowed(prefs, "permission") ? timing.short : null;
+  if (status !== "done" || prefs.done === "off") return null;
+  if (prefs.done === "always") return timing.short;
+  return worked === null || worked >= timing.longTurn ? timing.long : null;
+};
 
 export interface PushSubscriptionRecord {
   endpoint: string;
@@ -162,6 +218,18 @@ export function classifyFailure(status: number | null): PushDeliveryFailure {
   return "rejected";
 }
 
+/** A push service that is busy or broken, and none that answered, may take the same push later: no other refusal changes. */
+export const mayTakeLater = (status: number | null): boolean => status === null || status === 429 || status >= 500;
+
+/** What a Retry-After header asks for, in ms from `now`: seconds or a date (RFC 9110 10.2.3), 0 for none. */
+export function retryAfterMs(header: string | null, now: number): number {
+  const value = header?.trim() ?? "";
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  // Date.parse reads much that is no date ("-5", "1e3"): an HTTP date names its month
+  const at = /[a-z]{3}/i.test(value) ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(at) ? Math.max(0, at - now) : 0;
+}
+
 export interface PushService {
   publicKey(): string;
   parse(value: unknown): PushSubscriptionRecord | null;
@@ -189,7 +257,10 @@ export interface PushService {
    * the windows those panes are in, whose own names the alerts add (packages/protocol/notify-policy.ts).
    */
   seed(panes: readonly HerdrPane[], machineId?: string, machineName?: string, serverId?: string, options?: SeedOptions): void;
-  resync(panes: readonly HerdrPane[], newer: ReadonlySet<string>, machineId?: string, reported?: ReadonlyMap<string, AgentStatus>): void;
+  /** The panes after a time herdr's events were lost: a question asked meanwhile is told, any other change is taken silently. */
+  resync(panes: readonly HerdrPane[], newer: ReadonlySet<string>, machineId?: string, reported?: ReadonlyMap<string, AgentStatus>, marks?: ReadonlyMap<string, QuestionMark>): void;
+  /** This PC's questions known only by the card they were read from, which no roster shows: whether they still wait is for a read of the screen to say. */
+  cardsLeft(): readonly { pane: string; card: string; terminal: string | undefined }[];
   /**
    * A status the pane already had, where nothing was heard of it yet: nothing is announced, and the change after it (a
    * card's wait, apps/host/panes/card-waits.ts) is news rather than a first sighting.
@@ -199,6 +270,8 @@ export interface PushService {
   gone(panes: readonly HerdrPane[], newer: ReadonlySet<string>, machineId?: string): void;
   /** a pane closed with no exit of its own: its alerts are called off, silently (an exit's alert is `onEnded`'s) */
   closed(paneId: string, machineId?: string): void;
+  /** whether the pane asks and no alert for it is still to go out: one that no device has got yet, and is tried again, is */
+  toldQuestion(paneId: string, machineId?: string): boolean;
   /**
    * Another conversation runs in the pane, as this row of it says. What the former one asked is called off. If the pane
    * asks now, a question not sent yet is alerted for anew, so that what it says is read from here on. A finish still goes
@@ -206,6 +279,8 @@ export interface PushService {
    */
   newConversation(pane: HerdrPane, machineId?: string): void;
   resetLocal(): void;
+  /** Every pane of this PC as just read, asked for at `askedAt`: said before any reading of it, so that each alert finds its mute. */
+  roster(panes: readonly HerdrPane[], askedAt: number): void;
   /** herdr gave a pane a new ID: carry its alert unless the move says it resumed work after a question */
   moved(from: string, to: string, status: AgentStatus, machineId?: string): void;
   /** A local roster shows the same terminal waiting under a new pane ID, not a lifecycle move for other alerts. */
@@ -217,7 +292,17 @@ export interface PushService {
    */
   firstStatus(paneId: string, created: AgentStatus, status: AgentStatus, machineId?: string, reported?: AgentStatus): Promise<void>;
   onStatus(paneId: string, status: AgentStatus, machineId?: string, reported?: AgentStatus): Promise<void>;
-  onEnded(paneId: string, machineId?: string): Promise<void>;
+  /**
+   * A page reports the pane's last finish as read. `shown`: somebody saw it there, which calls off an alert still waiting
+   * for it. Else the page only had the pane in front, with somebody there or nobody, and the alert stands. `marked`:
+   * herdr-core is told that the finish is seen, and answers with a status.
+   */
+  finishRead(paneId: string, how: { shown: boolean; marked: boolean }, machineId?: string): void;
+  /**
+   * The pane's terminal ended by itself: told of a pane an agent runs or ran in, not of a plain shell (agent-panes.ts).
+   * `finish`: how a finish of the pane was alerted when it ended (`finishAlert`), as nothing knows the pane any more.
+   */
+  onEnded(paneId: string, machineId?: string, finish?: string): Promise<void>;
   /** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, as an ended one */
   onTerminalsLost(machineId?: string): Promise<void>;
   onFailed(paneId: string, machineId?: string, failedBeforeQueuedTurn?: true): Promise<void>;
@@ -231,19 +316,29 @@ export interface PushServiceOptions {
   localLifetime?: () => () => boolean;
   lookupPane?: (paneId: string) => Promise<{ title: string; agent_kind?: string } | undefined>;
   lookupPrompt?: (paneId: string, signal: AbortSignal) => Promise<{ prompt: InteractivePrompt; screen?: string } | null>;
+  /** the content id of the card this PC's pane waits on, where its question was read from one */
+  cardOf?: (paneId: string) => string | undefined;
   /** whether a subscription's device may answer a prompt (not one paired to watch only): only it gets the buttons */
   canAnswer?: (deviceId: string | null | undefined) => boolean;
   localName?: string;
   serverId?: (() => string | undefined) | undefined;
   timing?: Partial<AlertTiming> | undefined;
   now?: (() => number) | undefined;
+  /** the timers of the alerts: only for tests, which move them by hand (alert-clock.fake.ts) */
+  clock?: AlertClock;
   canDeliver?: (deviceId: string | null | undefined) => boolean;
   inUse?: () => boolean;
   muted?: (machineId: string, paneId: string) => boolean;
+  /** how a finish of the pane is alerted, where that is not as anybody's (HerdrPane `finish_alert`) */
+  finishAlert?: (machineId: string, paneId: string) => string | undefined;
+  /** whether what `finishAlert` says of that PC's panes is news and not the last word of a lost connection */
+  linked?: (machineId: string) => boolean;
+  /** what `muted` asks keeps each mute on its terminal (pane-mutes.ts) */
+  mutes?: { roster(machineId: string, panes: readonly HerdrPane[], askedAt: number): void };
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */
   loopbackHttp?: boolean;
   onAlertDelivered?: () => void;
-  webhook?: Pick<AlertWebhook, "prefs" | "wants" | "generation" | "send">;
+  webhook?: Pick<AlertWebhook, "prefs" | "wants" | "generation" | "destination" | "send">;
 }
 
 /** readJson for the key pair and the subscriptions: one another account could write is refused, and no key is made in its place */
@@ -251,6 +346,40 @@ export function readPrivateJson(path: string): unknown {
   const refused = privateStateRefusal(path);
   if (refused !== null) throw new Error(`${path} is not trusted: ${refused}`);
   return readJson(path);
+}
+
+/** The endpoints of push-keys.json, each with the key pair it was made for. */
+export function readExtraKeys(stateDir: string): Map<string, VapidKeys> {
+  const keys = new Map<string, VapidKeys>();
+  const path = join(stateDir, PUSH_EXTRA_KEYS);
+  try {
+    const stored = readJson(path) as { keys?: unknown } | undefined;
+    for (const entry of Array.isArray(stored?.keys) ? stored.keys as unknown[] : []) {
+      const { publicKey, privateKey, endpoints } = (entry ?? {}) as { publicKey?: unknown; privateKey?: unknown; endpoints?: unknown };
+      if (typeof publicKey !== "string" || typeof privateKey !== "string" || !Array.isArray(endpoints)) continue;
+      for (const at of endpoints) if (typeof at === "string") keys.set(at, { publicKey, privateKey });
+    }
+  } catch (error) {
+    // those subscriptions are then signed with vapid.json's key, which their push service refuses
+    console.error(`Cannot read ${path} (${(error as NodeJS.ErrnoException).code ?? "not JSON"}); subscriptions taken over from another state dir get no alerts until their devices subscribe again`);
+  }
+  return keys;
+}
+
+export function readQuestions(path: string): SavedQuestion[] {
+  // an unreadable file only means that what waits now is told once more
+  try { return parseQuestions(readJson(path)); } catch { return []; }
+}
+
+/** Drops the entries of `cutoff` or before; whether there were any. */
+export function expire<T>(entries: Map<string, T>, at: (entry: T) => number, cutoff: number): boolean {
+  let changed = false;
+  for (const [key, entry] of entries) {
+    if (at(entry) > cutoff) continue;
+    entries.delete(key);
+    changed = true;
+  }
+  return changed;
 }
 
 export function readJson(path: string): unknown {
@@ -320,8 +449,33 @@ export function parseSubscription(value: unknown, options: { loopbackHttp?: bool
   return { endpoint, keys: { p256dh: keys!.p256dh as string, auth: keys!.auth as string } };
 }
 
+/** A subscription as the state folder keeps it: with who registered it and what it is told. */
+export function storedSubscription(entry: unknown, options: Parameters<typeof parseSubscription>[1]): PushSubscriptionRecord | null {
+  const parsed = parseSubscription(entry, options);
+  if (!parsed) return null;
+  const { alerts, device_id: owner, browser_keys: browser } = entry as Partial<Record<keyof PushSubscriptionRecord, unknown>>;
+  const browserKeys = Array.isArray(browser) ? browser.filter((key): key is string => typeof key === "string" && /^[0-9a-f]{32}$/.test(key)).slice(0, 8) : [];
+  return {
+    ...parsed, ...(alerts === undefined ? {} : { alerts: parseAlerts(alerts) }),
+    ...(owner === null || typeof owner === "string" ? { device_id: owner } : {}),
+    ...(browserKeys.length > 0 ? { browser_keys: browserKeys } : {}),
+  };
+}
+
+/**
+ * An alert's title as it is sent, here and to a chat service: a program names its terminal as long as it likes, and past
+ * 4,096 bytes a push service takes nothing at all. This many characters leave room for the prompt's text and, to the phone app, the PC's name.
+ */
+const ALERT_TITLE_MAX = 200;
+export function alertTitle(name: string): string {
+  // most names are far shorter than what could be over in characters, which are up to two units each
+  if (name.length <= ALERT_TITLE_MAX) return name;
+  const chars = Array.from(name);
+  return chars.length > ALERT_TITLE_MAX ? `${chars.slice(0, ALERT_TITLE_MAX - 1).join("")}…` : name;
+}
+
 export function statusMessage(paneId: string, title: string, status: AgentStatus, kind: AlertKind = status === "blocked" ? "input" : "done"): PushPayload {
-  return { pane_id: paneId, title, body: kind === "permission" ? PERMISSION_NOTIFICATION_BODY : statusNotificationBody(status), tag: paneNotificationTag(paneId), kind };
+  return { pane_id: paneId, title: alertTitle(title), body: kind === "permission" ? PERMISSION_NOTIFICATION_BODY : statusNotificationBody(status), tag: paneNotificationTag(paneId), kind };
 }
 
 /**
@@ -378,11 +532,41 @@ export function promptSummary(prompt: InteractivePrompt): string | null {
 }
 
 export function endedMessage(paneId: string, title: string): PushPayload {
-  return { pane_id: paneId, title, body: ENDED_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "ended" };
+  return { pane_id: paneId, title: alertTitle(title), body: ENDED_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "ended" };
 }
 
 export function failedMessage(paneId: string, title: string): PushPayload {
-  return { pane_id: paneId, title, body: ERROR_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "error" };
+  return { pane_id: paneId, title: alertTitle(title), body: ERROR_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "error" };
+}
+
+/** What the question a pane asks says, and the buttons that answer it; null where it has none. */
+export async function readActions(lookupPrompt: PushServiceOptions["lookupPrompt"], paneId: string): Promise<{ promptId: string; body: string; actions: PushAction[] } | null> {
+  if (!lookupPrompt) return null;
+  const signal = AbortSignal.timeout(PROMPT_LOOKUP_MS);
+  try {
+    const read = await Promise.race([
+      lookupPrompt(paneId, signal),
+      new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null), { once: true })),
+    ]);
+    const prompt = read?.prompt ?? null;
+    const actions = promptActions(prompt, read?.screen);
+    const body = prompt && actions ? promptSummary(prompt) : null;
+    return prompt && actions && body !== null ? { promptId: prompt.id, body, actions } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Which keys (paneStorageId) name a pane of this PC. */
+export function onPc(machineId: string): (key: string) => boolean {
+  const prefix = `remote:${encodeURIComponent(machineId)}:`;
+  return machineId === "local" ? (key) => !key.startsWith("remote:") : (key) => key.startsWith(prefix);
+}
+
+/** The PC and the pane a key (paneStorageId) names. */
+export function placeOf(key: string): [machineId: string, paneId: string] {
+  const [, machine, pane] = /^remote:([^:]*):(.*)$/.exec(key) ?? [];
+  return machine === undefined || pane === undefined ? ["local", key] : [decodeURIComponent(machine), decodeURIComponent(pane)];
 }
 
 export interface Scheduled {
@@ -396,5 +580,10 @@ export interface Scheduled {
   /** a question's alert went out: another conversation's row does not ask for it again, as it may be that one's */
   sent?: boolean;
   cancel: () => void;
-  cancelDeferrals: () => void;
+  /** a roster says that what it tells of is over: what waits past its first due time goes */
+  dropLate: () => void;
+  /** a finish's: a page says that somebody saw it (alert-run.ts `read`) */
+  read?: () => void;
+  /** a page reported it as read and Ovis told herdr-core so: the core's idle that follows says no more than the page did */
+  marked?: boolean;
 }

@@ -1,5 +1,5 @@
 import { machineReadError, machineRoster } from "../services/machines/machine-profile.ts";
-import { connectionData } from "../core/index.ts";
+import { connectionData, markSdkConnection } from "../core/index.ts";
 import { bearerMatches, isSecureRequest, unauthorizedJson } from "../services/access/auth.ts";
 import { newStreamKey, streamCookie, streamKeys } from "../services/access/devices.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
@@ -9,6 +9,7 @@ import type { MachineRelay } from "../services/machines/machine-relay.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { auditConnection } from "../services/access/audit-log.ts";
+import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
@@ -157,13 +158,15 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     manager: machines, viewer: permissions, preferences, herdrSidebar, seen, browserPanels: ctx.services.browserPanels ?? undefined, pairings: events.pairings,
   } : undefined;
   const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-  const upgraded = ctx.upgrade(request, { headers, data: auditConnection(connectionData({
+  const data = connectionData({
     ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),
     ...(commandBrowser === undefined ? {} : { commandBrowser }),
     ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}),
     ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }),
-  }), ctx.services.auditLog, route.actor) });
+  });
+  if (fromSdkCaller(request.headers)) markSdkConnection(data);
+  const upgraded = ctx.upgrade(request, { headers, data: auditConnection(data, ctx.services.auditLog, route.actor) });
   if (upgraded) return undefined;
   return new Response("websocket upgrade required", { status: 426 });
 }

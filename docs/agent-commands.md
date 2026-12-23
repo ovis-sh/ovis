@@ -123,6 +123,8 @@ Every agent has a source in [`apps/host/skills/`](../apps/host/skills/), registe
 upstream release (the pin is in the file header), and a scan of the skill and command folders the
 agent itself reads. A row is `verified` only when the pane's agent version, read from its own
 store by [`apps/host/agents/common/agent-version.ts`](../apps/host/agents/common/agent-version.ts), matches the pin.
+Antigravity's store names no version: on Linux it is read from the log its running process writes
+([`agy-version.ts`](../apps/host/agents/agy/agy-version.ts)), for these rows only.
 [`resolveAgent`](../apps/host/agents/common/pane-context.ts) is the one place that decides a pane's agent and
 version.
 
@@ -151,6 +153,10 @@ Some listed commands only work with an argument: their row has forms, none of th
 opens its own picker in the pane, so the send is marked `terminal-required` from the start
 ([`commandSendFrom`](../apps/host/panes/command-sends.ts)). It still goes to the agent. A send the
 agent took as data opened no picker, and is never `terminal-required`.
+
+A subcommand can open a view of the agent's own too. A source names those in `views`: Antigravity's
+`/swarm board` opens the full-screen live board, so it is `terminal-required` from the start as
+well, while `/swarm <task>` is an ordinary send.
 
 Chat picks the argument of some commands itself. A row with a `picker` (Antigravity's `/model`
 and `/effort`) names a part of the pane's model switch

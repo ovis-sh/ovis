@@ -28,44 +28,86 @@ function idePillChars(afterPrompt: string): number {
  * step of 64–200 (238–251), or a truecolor grey (r = g = b, 64–200). Claude Code 2.1.350 draws its
  * new-session tip as `38;2;95;95;95` instead of dim; typed text keeps the default color.
  */
-function greyForeground(codes: number[], index: number): boolean {
-  if (codes[index] === 90) return true;
-  if (codes[index] !== 38) return false;
-  if (codes[index + 1] === 5) { const n = codes[index + 2]!; return n === 8 || (n >= 238 && n <= 251); }
-  if (codes[index + 1] !== 2) return false;
-  const [r, g, b] = [codes[index + 2], codes[index + 3], codes[index + 4]];
-  return r === g && g === b && r! >= 64 && r! <= 200;
+function greyForeground(color: string): boolean {
+  if (color === "90") return true;
+  const [, mode, r, g, b] = color.split(";").map(Number);
+  if (mode === 5) return r === 8 || (r! >= 238 && r! <= 251);
+  return mode === 2 && r === g && g === b && r! >= 64 && r! <= 200;
 }
 
-/**
- * [text, grey, inverse] runs of an ANSI line: grey is dim (SGR 2) or a grey foreground
- * (greyForeground). SGR 38/48/58 colors are skipped whole: the 2 of `38;2;r;g;b` is a color mode, not dim.
- */
-function sgrRuns(line: string): [string, boolean, boolean][] {
-  const runs: [string, boolean, boolean][] = [];
+/** One stretch of an ANSI line in one style; `color`, its foreground as SGR writes it (`38;2;95;95;95`, `35`), null for the terminal's own. */
+interface SgrRun { readonly text: string; readonly dim: boolean; readonly color: string | null; readonly inverse: boolean }
+
+/** The runs of an ANSI line. SGR 38/48/58 colors are read whole: the 2 of `38;2;r;g;b` is a color mode, not dim. */
+function sgrRuns(line: string): SgrRun[] {
+  const runs: SgrRun[] = [];
   let dim = false;
-  let greyFg = false;
+  let color: string | null = null;
   let inverse = false;
   let offset = 0;
   const escape = /\u001b(?:\[([0-?]*)[ -/]*([@-~])|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
   for (const match of line.matchAll(escape)) {
-    if (match.index! > offset) runs.push([line.slice(offset, match.index), dim || greyFg, inverse]);
+    if (match.index! > offset) runs.push({ text: line.slice(offset, match.index), dim, color, inverse });
     offset = match.index! + match[0].length;
     if (match[2] !== "m") continue;
     const codes = (match[1] || "0").split(";").map((code) => Number(code || 0));
     for (let index = 0; index < codes.length; index++) {
       const code = codes[index]!;
-      if (code === 38 || (code >= 30 && code <= 37) || (code >= 90 && code <= 97) || code === 39) greyFg = greyForeground(codes, index);
-      if (code === 38 || code === 48 || code === 58) index += codes[index + 1] === 5 ? 2 : codes[index + 1] === 2 ? 4 : 0;
-      else if (code === 0) { dim = false; greyFg = false; inverse = false; }
+      if (code === 38 || code === 48 || code === 58) {
+        const length = codes[index + 1] === 5 ? 3 : codes[index + 1] === 2 ? 5 : 1;
+        if (code === 38) color = codes.slice(index, index + length).join(";");
+        index += length - 1;
+      } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) color = String(code);
+      else if (code === 39) color = null;
+      else if (code === 0) { dim = false; color = null; inverse = false; }
       else if (code === 22) dim = false;
       else if (code === 2) dim = true;
       else if (code === 27) inverse = false;
       else if (code === 7) inverse = true;
     }
   }
-  if (offset < line.length) runs.push([line.slice(offset), dim || greyFg, inverse]);
+  if (offset < line.length) runs.push({ text: line.slice(offset), dim, color, inverse });
   return runs;
+}
+
+/** The colors of the rows under the input box, Claude's footer: one of them is the color it gives its own words in the box. */
+function footerColors(rows: readonly string[]): ReadonlySet<string> {
+  return new Set(rows.flatMap((row) => sgrRuns(row).flatMap(({ text, color }) => color === null || text.trim() === "" ? [] : [color])));
+}
+
+/**
+ * The words Claude Code draws itself in its empty input box (a suggested prompt, its new-session tip), null when anything
+ * there is typed. `rows`: the box's, in ANSI, the first with its `❯`; `footer`: the colors under the box.
+ *
+ * Claude 2.1.350 and later draws them dim in a dark theme and, in a light one, in the color of its footer, which a theme of the
+ * person's own may set to any color (#7034). Its cursor sits inverse on their first character, or nowhere in a terminal
+ * without focus. Typed text keeps the terminal's color but for a command (`/compact`), whose color a theme may
+ * set to the same one. Its cursor stands behind it, where herdr-core leaves the empty cell out: a `/` in color with no
+ * cursor on it is typed.
+ */
+function claudeOwnWords(rows: readonly string[], footer: ReadonlySet<string>): string | null {
+  let text = "";
+  let prompt = false;
+  let pill = idePillChars(Bun.stripANSI(rows[0] ?? "").replace(/^[^❯]*❯/, ""));
+  let cursor = false, laterCursor = false;
+  let own = false, colored = false;
+  for (const run of rows.flatMap((row) => sgrRuns(row))) {
+    const byColor = !run.dim && run.color !== null && (greyForeground(run.color) || footer.has(run.color));
+    for (const character of run.text) {
+      if (!prompt) { prompt = character === "❯"; continue; }
+      if (pill > 0) { pill--; continue; }
+      const blank = character.trim() === "" || character === "\u00a0";
+      const first = text.trim() === "";
+      text += character;
+      if (run.inverse && !first) laterCursor = true;
+      if (blank) continue;
+      if (run.dim || byColor) { own = true; colored ||= byColor; }
+      else if (first && run.inverse) cursor = true;
+      else return null;
+    }
+  }
+  const words = text.replace(/\u00a0/g, " ").trim();
+  return !own || (colored && (laterCursor || (!cursor && words.startsWith("/")))) ? null : words;
 }
 
 /**
@@ -96,26 +138,7 @@ function claudeGreyInput(ansi: string): string | null {
   // a named session's label takes the place of rule characters: the top rule is as wide as the bottom one
   const labeled = BOX_LABELED_RULE_RE.test(top) && displayWidth(top) >= displayWidth(plain[index + 1]!.trim());
   if (!labeled && !SOLID_RULE_RE.test(top.trim())) return null;
-  let text = "";
-  let seenPrompt = false;
-  let cursor = false;
-  // Claude's IDE pill before the grey text is neither typed nor suggested
-  let pill = idePillChars(plain[index]!.slice(plain[index]!.indexOf("❯") + 1));
-  for (const [run, dim, inverse] of sgrRuns(lines[index]!)) {
-    for (const character of run) {
-      if (!seenPrompt) { if (character === "❯") seenPrompt = true; continue; }
-      if (pill > 0) { pill--; continue; }
-      const blank = character.trim() === "" || character === "\u00a0";
-      // the cursor Claude draws itself sits inverse on the first grey character
-      if (!dim && !blank && !(inverse && text.trim() === "" && !cursor)) return null;
-      if (!dim && !blank) cursor = true;
-      text += character;
-    }
-  }
-  // a cursor over typed text has nothing grey after it
-  if (cursor && !sgrRuns(lines[index]!).some(([run, dim]) => dim && run.trim() !== "")) return null;
-  const suggestion = text.replace(/\u00a0/g, " ").trim();
-  return suggestion === "" ? null : suggestion;
+  return claudeOwnWords([lines[index]!], footerColors(lines.slice(index + 2)));
 }
 
 /**
@@ -128,12 +151,20 @@ const isRule = (line: string): boolean => SOLID_RULE_RE.test(line.trim()) || BOX
 
 const boxRowText = (line: string) => Bun.stripANSI(line);
 
+interface ClaudeBoxRows { plain: string[]; raw: string[]; below: string[]; width: number }
+
 /**
  * Claude Code's input box: the rows between the screen's last two rules (a named session labels
  * its rule). "clipped" when only the bottom rule is on screen, as under a draft taller than the
  * pane; null when the screen has no rule at all.
  */
-function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number } | "clipped" | null {
+function claudeInputBox(screen: string): ClaudeBoxRows | "clipped" | null {
+  const box = claudeBoxParts(screen);
+  return box?.cut ? "clipped" : box;
+}
+
+/** claudeInputBox with the rows of a clipped one too: `cut`, those from the edge of the screen down. */
+function claudeBoxParts(screen: string): ClaudeBoxRows & { cut: boolean } | null {
   const raw = screen.split("\n").map((line) => line.replace(/\r$/, ""));
   const plain = raw.map(line => boxRowText(line).trimEnd());
   let end = plain.length - 1;
@@ -143,8 +174,7 @@ function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width
   const boxRule = (line: string): boolean => isRule(line) && !/^\s/.test(line) && displayWidth(line.trim()) >= width;
   let start = end - 1;
   while (start >= 0 && !boxRule(plain[start]!)) start--;
-  if (start < 0) return "clipped";
-  return { plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), width };
+  return { plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), below: raw.slice(end + 1), width, cut: start < 0 };
 }
 
 const CLAUDE_TIP_ROW_RE = /^Try "[^"]+"$/;
@@ -185,27 +215,7 @@ export function claudeInputDraft(live: string, colors: string | null): boolean {
   // Under NO_COLOR (#926) the tip is not dim: only its exact form as the box's whole one row, on a
   // screen drawn without any color, tells it from typed words. Typed `Try "…"` reads the same there.
   if (box.plain.length === 1 && CLAUDE_TIP_ROW_RE.test(afterPill.replace(/\u00a0/g, " ").trim()) && colorless(colors)) return false;
-  let prompt = false;
-  let pill = idePillChars(box.plain[0]!.slice(1));
-  let first = true;
-  let cursor = false;
-  let grey = false;
-  for (const row of shown.raw) {
-    for (const [run, dim, inverse] of sgrRuns(row)) {
-      for (const character of run) {
-        if (!prompt) { prompt = character === "❯"; continue; }
-        if (pill > 0) { pill--; continue; }
-        if (character.trim() === "" || character === "\u00a0") continue;
-        if (dim) grey = true;
-        // the cursor Claude draws itself sits inverse on the first grey character
-        else if (first && inverse) cursor = true;
-        else return true;
-        first = false;
-      }
-    }
-  }
-  // a cursor over a typed character has nothing grey after it
-  return cursor && !grey;
+  return claudeOwnWords(shown.raw, footerColors(shown.below)) === null;
 }
 
 export function claudeInputEmpty(live: string, colors: string | null): boolean {
@@ -500,6 +510,33 @@ export function claudePasteEndMatches(live: string, pasted: string): boolean {
   const rows = unindented(drawnRows(box));
   const laid = claudeLayout(pasted.trimEnd(), box.width).rows;
   return rows !== null && rows.length < laid.length && drawnAs(rows, { rows: laid.slice(-rows.length), full: false });
+}
+
+/**
+ * For a clipped box whose rows on screen are the last ones of `pasted`: `lines`, how many of the terminal's rows hold the
+ * whole of it, and `words`, what it then holds. Null for any other screen. Claude's classic display never scrolls its box: it
+ * draws every row, and the first of them leave a low pane at the top. Never enough by itself, as claudePasteEndMatches.
+ */
+export function claudePasteCut(live: string, pasted: string): { lines: number; words: string } | null {
+  const box = claudeBoxParts(live);
+  if (!box?.cut) return null;
+  const laid = claudeLayout(pasted.trimEnd(), box.width).rows;
+  const drawn = drawnRows(box);
+  // only the rule itself may have left
+  const rows = unindented([drawn[0]?.replace(/^❯ ?/, "  ") ?? "", ...drawn.slice(1)]);
+  while (rows?.at(-1)?.trim() === "") rows.pop();
+  if (!rows?.length || !drawnAs(rows, { rows: laid.slice(-rows.length), full: false })) return null;
+  return { lines: live.split("\n").length + laid.length + 2, words: `❯ ${laid.join("\n")}` };
+}
+
+/**
+ * The screen `live` under the rows that left it at the top, from a read of the terminal's stored rows, which end in the
+ * screen. Null when `stored` does not: Claude has drawn between the two reads, or the pane has another size since.
+ */
+export function claudeTallScreen(live: string, stored: string): string | null {
+  const screen = screenLines(live).split("\n"), rows = screenLines(stored).split("\n");
+  const above = rows.slice(0, -screen.length);
+  return rows.slice(above.length).join("\n") === screen.join("\n") ? [...above, live].join("\n") : null;
 }
 
 /**

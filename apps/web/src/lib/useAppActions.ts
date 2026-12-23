@@ -15,6 +15,7 @@ import { adjacentTabPane, adjacentWorkspacePane, agentStepOrder, drawnAgentList,
 import { lastViewedPane } from "./lastViewedPane.ts";
 import { currentSidebarPins, pinnedWorkspaceIds } from "./sidebarPins.ts";
 import { pinnedTabIds } from "./tabPins.ts";
+import { collieTabs } from "./collie.ts";
 import { sortWorkspacesByName } from "./workspaceOrder.ts";
 import type { AppActions, PaneView, PaneControls } from "./actions.ts";
 import { selectionStill } from "./selectionMark.ts";
@@ -166,17 +167,18 @@ export function useAppActions({
       selectAdjacentTab: (direction) => {
         const roster = snapshotRef.current;
         const viewed: ViewedPane = (scope, id) => lastViewedPane(scope, selectedMachineId, id);
-        const next = roster ? adjacentTabPane(roster, selectedPaneId, direction, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes)) : null;
+        const next = roster ? adjacentTabPane(roster, selectedPaneId, direction, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes), collieTabs(latestSettings.current, roster)) : null;
         if (next) selectPane(next);
       },
       selectTabNumber: (number) => {
         const roster = snapshotRef.current;
         const viewed: ViewedPane = (scope, id) => lastViewedPane(scope, selectedMachineId, id);
-        const next = roster ? numberedTabPane(roster, selectedPaneId, number, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes)) : null;
+        const next = roster ? numberedTabPane(roster, selectedPaneId, number, viewed, pinnedTabIds(latestSettings.current.pinnedTabs, selectedMachineId, roster.panes), collieTabs(latestSettings.current, roster)) : null;
         if (next) selectPane(next);
       },
       selectAdjacentWorkspace: (direction) => {
-        const roster = snapshotRef.current;
+        // the roster as it is now: a workspace that just became blocked moves in the list without the app drawing again
+        const roster = machinesRef.current.find((machine) => machine.id === selectedMachineId)?.snapshot;
         if (!roster) return;
         const unfolded = (): string[] => {
           const byId = new Map(roster.workspaces.map((workspace) => [workspace.workspace_id, workspace]));
@@ -218,7 +220,7 @@ export function useAppActions({
         const { machineId, workspace, cwd } = found;
         setDrawerOpen(false);
         setNewSessionMachineId(machineId);
-        setNewTab({ workspaceId: workspace.workspace_id, workspaceLabel: workspace.label, cwd, number: workspace.tab_count + 1 });
+        setNewTab({ workspaceId: workspace.workspace_id, workspaceLabel: workspace.label, cwd, number: workspace.tab_count + 1, collie: target?.collie === true });
         setNewSessionOpen(true);
       },
       renameTab: () => {
@@ -256,7 +258,7 @@ export function useAppActions({
           });
         }
         afterTabCreate(() => optimisticRoster.isProvisionalPane(found.machineId, created.pane_id)
-          || !machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id));
+          || !machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id), found.machineId);
         const still = selectionStill(asked, selectionRef.current);
         ahead?.handTo(found.machineId, created.pane_id, still);
         if (still) selectTargetRef.current(found.machineId, created.pane_id);

@@ -60,6 +60,7 @@ export interface AccountMoveStatus {
   readonly aborted?: AccountMoveAborted;
 }
 
+import type { FinishAlert } from "./notify-policy.ts";
 import type { AgentStatus, PaneInfo, SessionSnapshot as HerdrSnapshot, TabInfo, WorkspaceInfo, WorkspaceWorktreeInfo } from "./runtime-api.ts";
 
 /** GET /api/herdr-ui: the herdr client preferences of the PC serving the web UI, never the rest of its config. */
@@ -84,6 +85,7 @@ export type PaneContext = { used: number; window: number | null };
  * `background_tasks`: an OmO pane's `task` children, a Claude Code or OpenCode pane's subagents and background commands, or an agy or grok pane's background tasks, still running, counted by the server; absent when none.
  * `background_wait`: the pane is at rest while work its turn started still runs, and the turn goes on when it ends (apps/host/panes/background-wait.ts); absent when not.
  * `turn_failed`: the pane is at rest (`idle`) because its last turn ended in a failure the agent's own records name (Claude Code, Codex, OmO, GJC, Letta), until it works, asks or answers again; absent when not, and for an agent that records none. The status stays `idle`, so a client that does not know the field draws what it drew.
+ * `finish_alert`: how a finish of the pane is alerted where that is not as anybody's: the agent works for another agent, or speaks for the ones it gave tasks to (packages/protocol/notify-policy.ts FinishAlert); absent when it is, and from older servers. It is about alerts alone: no status, mark or count goes by it.
  * `plan`: how far the pane's agent's task list or checklist has progressed; absent when it keeps none.
  * `context`: how much of its context a Claude Code or Codex pane's last request filled, read from its transcript as the chat's ring reads it; absent before one reports it.
  *
@@ -103,7 +105,7 @@ export type HerdrPane = PaneInfo & {
   core_status_time?: CoreStatusTime;
   /** Latest verified Copilot UI activity sample, for badges only. */
   copilot_processing?: boolean;
-  background_tasks?: number; background_wait?: true | undefined; turn_failed?: true; plan?: PlanSummary; context?: PaneContext;
+  background_tasks?: number; background_wait?: true | undefined; turn_failed?: true; finish_alert?: FinishAlert; plan?: PlanSummary; context?: PaneContext;
   parent_pane_id?: string;
   own_tab?: true;
   agent_kind?: string;
@@ -149,6 +151,8 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
    */
   order_epoch?: string;
   read_seq?: number;
+  /** The panes that run a project's Collie (apps/host/core/collies.ts), one of each project. Absent from a server that cannot call one. */
+  collies?: string[];
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
@@ -376,6 +380,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         Copilot page reads that fail while fresh ownership, file generation and the requested
  *         history_id (or bound cursor) still match answer 503 conversation_read_pending:
  *         retain the displayed view and retry, not fallback. A mismatched history_id answers 409.
+ *         A Codex known by its screen answers alike, 503 while it writes on through every read.
  *         Grok requires exact live process/session evidence, Agy live process/session evidence;
  *         rewinds invalidate cursors.
  *         Grok/Agy optional activity describes the latest native turn, independently of pane status.)
@@ -480,7 +485,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         invalid_scope / invalid_revision / invalid_cwd / missing_directory, 404
  *         revision_not_found, 409 not_a_repository / unborn_head (branch: no commit to compare
  *         from) / no_common_ancestor (branch: `base` and HEAD share no history; nothing is
- *         compared in its place), 503 git_unavailable, 504 git_timeout; 403 read_only for a
+ *         compared in its place) / repository_not_trusted (another account owns the folder: git's
+ *         safe.directory), 503 git_unavailable, 504 git_timeout; 403 read_only for a
  *         watching device, as a file read)
  *  GET    /api/workspace/diff/file?pane_id=&directory=&scope=&base=&head=&comparison=&path=&old_path=
  *         -> RepoDiffFilePatch (one file of that comparison as a standard `diff --git` unified
@@ -516,8 +522,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         PC's own `gh` sign-in: title, state, checks failing first with their Actions job ids,
  *         the unresolved review threads, whether GitHub would merge now and with which default
  *         method. 400 invalid_pr_number / invalid_pr_repo, 409 gh_missing / gh_signed_out /
- *         no_github_remote / not_a_repository, 404 no_pull_request, 502 gh_failed, 504 gh_timeout.
- *         A watching device is refused, as for diffs)
+ *         no_github_remote / not_a_repository / repository_not_trusted, 404 no_pull_request,
+ *         502 gh_failed, 504 gh_timeout. gh missing or signed out is told only for a repository that
+ *         may be on GitHub: for any other folder the reason is the folder's. A watching
+ *         device is refused, as for diffs)
  *  GET    /api/workspace/pr/log?pane_id=&directory=&job_id=&host=&pr_repo= -> PullRequestCheckLog
  *         (the last lines of that Actions job's log, timestamps and colour codes removed, asked of
  *         the pull request's host: github.com when absent; optional `pr_repo` scopes the repository
@@ -538,9 +546,13 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
  *         omo, gjc, dsh-tui and cmd, which herdr cannot start, are typed into the root pane's shell)
- *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env? }
+ *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env?, collie? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
+ *         `collie: true` (with an agent) calls the project's Collie: SessionSnapshot.collies then names its pane;
+ *         409 collie_exists while the project has one or gets one.
+ *         Both creates refuse a `cwd` where no folder is with 400 invalid_cwd, and one that is there or may
+ *         be, but cannot be reached, with 400 permission_denied (older servers: invalid_cwd for both).
  *         Both creates trim `label`; a blank one counts as not given, one over MAX_LABEL_CHARS
  *         (packages/protocol/labels.ts) is refused with 400 label_too_long. `env` ({ NAME: value }) is set in the
  *         new pane's shell, and so in an agent it starts: names are shell identifiers, values text

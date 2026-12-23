@@ -34,7 +34,8 @@ import { startLine } from "../../herdr-core/core-wire-parts.ts";
 import { powershellNativeArgs, shellCommandLine } from "../../platform/shell-quote.ts";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { isAgyProcessName } from "../../agents/agy/agy-store.ts";
-import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
+import { windowsLockedFilesAsync } from "../../platform/windows-locked-files.ts";
+import { windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
 import { ancestorsToRepoRoot } from "../../skills/walk.ts";
 import { startInteractiveWindowsHerdr } from "../../herdr-host/windows-herdr-start.ts";
 import * as ts from "typescript/ast";
@@ -293,20 +294,43 @@ it.skipIf(!onWindows)("stops skill discovery at the user's home whatever its let
   }
 }, 30_000);
 
-it.skipIf(!onWindows)("finds this process holding an open file through Restart Manager, then observes its release", () => {
+it.skipIf(!onWindows)("finds this process holding an open file through Restart Manager, then observes its release", async () => {
   const root = mkdtempSync(join(tmpdir(), "herdr-agy-native-"));
   const path = join(root, "conversation.lock");
   let fd: number | undefined;
   try {
     fd = openSync(path, "w+");
-    expect(windowsFileUsers([path])?.map(({ pid }) => pid)).toContain(process.pid);
+    expect((await windowsFileUsersAsync([path]))?.map(({ pid }) => pid)).toContain(process.pid);
     closeSync(fd);
     fd = undefined;
-    const after = windowsFileUsers([path]);
+    const after = await windowsFileUsersAsync([path]);
     expect(after).not.toBeNull();
     expect(after!.map(({ pid }) => pid)).not.toContain(process.pid);
   } finally {
     if (fd !== undefined) closeSync(fd);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+it.skipIf(!onWindows)("tells a file somebody locked, as Codex locks a thread's, from one that is only open", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ovis-locked-native-"));
+  const kernel = dlopen("kernel32.dll", {
+    CreateFileW: { args: [FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr], returns: FFIType.ptr },
+    LockFileEx: { args: [FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.u32, FFIType.u32, FFIType.ptr], returns: FFIType.i32 },
+    CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+  });
+  const path = join(root, "thread.lock");
+  writeFileSync(path, "");
+  const whole = 0xffffffff, exclusive = 3; // LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, as Rust's File::try_lock
+  const handle = kernel.symbols.CreateFileW(Buffer.from(`${path}\0`, "utf16le"), 0xc0000000, 7, null, 3, 0x80, null);
+  try {
+    expect(await windowsLockedFilesAsync(root)).toEqual([]);
+    expect(kernel.symbols.LockFileEx(handle, exclusive, 0, whole, whole, Buffer.alloc(32))).toBe(1);
+    expect(await windowsLockedFilesAsync(root)).toEqual([{ name: "thread.lock", changed: lstatSync(path).ctimeMs }]);
+    kernel.symbols.CloseHandle(handle);
+    expect(await windowsLockedFilesAsync(root)).toEqual([]);
+  } finally {
+    kernel.close();
     rmSync(root, { recursive: true, force: true });
   }
 }, 30_000);

@@ -269,7 +269,7 @@ describe("push delivery", () => {
 
   it("measures the first change after a restart against the seeded baseline", async () => {
     const push = subscribed();
-    await push.onStatus("w1:p9", "blocked");
+    await push.onStatus("w1:p9", "done");
     expect(fake.received).toHaveLength(0);
     push.seed([pane("w1:p1", "working", "claude")]);
     await push.onStatus("w1:p1", "done");
@@ -344,6 +344,40 @@ describe("push delivery", () => {
     expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis"]);
   });
 
+  it("says nothing of a plain shell that was exited, as a person does all day in their own terminal", async () => {
+    const push = subscribed();
+    push.seed([pane("w1:p1", "unknown", "zsh")]);
+    await push.onEnded("w1:p1");
+    // nor of one nothing was heard of yet
+    await push.onEnded("w1:p2");
+    await push.settled();
+    expect(fake.received).toHaveLength(0);
+  });
+
+  it("tells of the terminal an agent ran in, also after the agent quit or the pane moved, and not of a new shell under its ID", async () => {
+    const push = subscribed();
+    push.seed([{ ...pane("w1:p1", "unknown", "claude"), agent: "claude" }]);
+    push.seed([pane("w1:p1", "unknown", "zsh")]);
+    push.moved("w1:p1", "w2:p1", "unknown");
+    await push.onEnded("w1:p1");
+    expect(fake.received).toHaveLength(0);
+    await push.onEnded("w2:p1");
+    expect(fake.received.map((received) => received.payload.pane_id)).toEqual(["w2:p1"]);
+    push.seed([{ ...pane("w2:p1", "unknown", "zsh"), terminal_id: "term_new" }]);
+    await push.onEnded("w2:p1");
+    expect(fake.received).toHaveLength(1);
+  });
+
+  it("tells of the next agent's terminal under the ID of one that ended, whose status came before any roster", async () => {
+    const push = subscribed();
+    push.seed([{ ...pane("w1:p1", "unknown", "claude"), agent: "claude", terminal_id: "term_1" }]);
+    await push.onEnded("w1:p1");
+    await push.onStatus("w1:p1", "working");
+    push.seed([{ ...pane("w1:p1", "unknown", "zsh"), terminal_id: "term_2" }]);
+    await push.onEnded("w1:p1");
+    expect(fake.received.map((received) => received.payload.kind)).toEqual(["ended", "ended"]);
+  });
+
   it("tells the device a pane's terminal ended, under its last known title", async () => {
     const push = subscribed();
     push.seed([pane("w1:p1", "working", "vim notes.md")]);
@@ -386,15 +420,16 @@ describe("push delivery", () => {
     const push = subscribed({ serverId: () => "0123456789abcdef0123456789abcdef", onAlertDelivered: () => { delivered += 1; } }, app);
     const sent = spyOn(globalThis, "fetch");
     try {
-      // the relay takes a 2,790-character title without the fields, about 2,660 with them on this endpoint
-      for (const [length, named] of [[2600, true], [2740, false]] as const) {
+      // a title is cut, so a long workspace ID stands for whatever else may be long: the relay takes one of about
+      // 2,740 characters without the fields, 2,600 with them on this endpoint
+      for (const [length, named] of [[2540, true], [2680, false]] as const) {
         sent.mockClear();
         fake.received.length = 0;
-        push.seed([pane("w1:p1", "working", "x".repeat(length))]);
+        push.seed([{ ...pane("w1:p1", "working", "claude"), workspace_id: "x".repeat(length) }]);
         await push.onStatus("w1:p1", "working");
         await push.onStatus("w1:p1", "blocked");
         const payload = fake.received[0]!.payload;
-        expect(payload.title).toBe("x".repeat(length));
+        expect(payload.workspace_id).toBe("x".repeat(length));
         expect(payload.endpoint).toBe(named ? app.endpoint : undefined);
         expect(payload.server_id).toBe(named ? "0123456789abcdef0123456789abcdef" : undefined);
         const [[, init]] = sent.mock.calls as unknown as [[string, { body: Uint8Array }]];
@@ -785,15 +820,16 @@ describe("alert timing and each device's choice", () => {
     expect(await ask({ input: false, done: "off", permission: true })).toEqual([]);
   });
 
-  it("tells a turn that stopped on an error only to a device that asked, unless the pane moves on first", async () => {
-    const off = timed({ input: true, done: "always" });
+  it("tells a turn that stopped on an error unless the device turned that off, or the pane moves on first", async () => {
+    const off = timed({ input: true, done: "always", error: false });
     await off.push.onStatus("w1:p1", "working");
     await off.push.onStatus("w1:p1", "idle");
     await off.push.onFailed("w1:p1");
     await off.push.settled();
     expect(fake.received).toHaveLength(0);
 
-    const on = timed({ input: true, done: "off", error: true });
+    // a device that never chose hears of errors
+    const on = timed({ input: true, done: "off" });
     await on.push.onStatus("w1:p1", "working");
     await on.push.onStatus("w1:p1", "idle");
     await on.push.onFailed("w1:p1");
@@ -933,6 +969,7 @@ it("persists device ownership and refuses revoked and legacy subscriptions after
   expect(JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8"))[0].device_id).toBe("device-a");
   active.clear();
   const restarted = createPushService({ loopbackHttp: true, stateDir, canDeliver });
+  restarted.seed([pane("w1:p1", "working", "claude")]);
   await restarted.onEnded("w1:p1");
   expect(fake.received).toHaveLength(0);
   restarted.revokeDevice("device-a");
@@ -943,6 +980,7 @@ it("persists device ownership and refuses revoked and legacy subscriptions after
   await migrated.onEnded("w1:p1");
   expect(fake.received).toHaveLength(0);
   migrated.subscribe(fake.subscription, undefined, null);
+  migrated.seed([pane("w1:p1", "working", "claude")]);
   await migrated.onEnded("w1:p1");
   expect(fake.received).toHaveLength(1);
 });
@@ -1069,6 +1107,7 @@ it("keeps a subscription made through the open LAN only while the LAN stays open
   });
   expect((await handlePushRequest(request, "/api/push/subscribe", push, undefined))?.status).toBe(204);
   expect(JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8"))[0]).not.toHaveProperty("device_id");
+  push.seed([pane("w1:p1", "working", "claude"), pane("w1:p2", "working", "claude")]);
   await push.onEnded("w1:p1");
   expect(fake.received).toHaveLength(1);
   // pairing a device closes the open LAN: its earlier subscriber hears nothing more
@@ -1544,16 +1583,20 @@ describe("push resync after lost status events", () => {
     expect(fake.received.map((r) => r.payload.title)).toEqual(["new"]);
   });
 
-  it("takes a clean pane's snapshot status as its baseline and announces nothing", async () => {
+  // It announced nothing before: a person whose agent asked while events were lost was never told, and the agent waited
+  // for them until they looked. A finish says little by then, so it stays silent.
+  it("tells a question the snapshot shows, once, and takes a finish as the pane's baseline", async () => {
     const push = subscribed();
-    push.seed([pane("w1:p1", "working", "claude")]);
-    push.resync([pane("w1:p1", "blocked", "claude")], new Set());
+    push.seed([pane("w1:p1", "working", "claude"), pane("w1:p2", "working", "codex")]);
+    push.resync([pane("w1:p1", "blocked", "claude"), pane("w1:p2", "done", "codex")], new Set());
     await push.settled();
-    expect(fake.received).toHaveLength(0);
+    expect(fake.received.map((r) => r.payload)).toMatchObject([{ pane_id: "w1:p1", kind: "input" }]);
     await push.onStatus("w1:p1", "blocked");
-    expect(fake.received).toHaveLength(0);
+    push.resync([pane("w1:p1", "blocked", "claude"), pane("w1:p2", "done", "codex")], new Set());
+    await push.settled();
+    expect(fake.received).toHaveLength(1);
     await push.onStatus("w1:p1", "done");
-    expect(fake.received.map((r) => r.payload.body)).toHaveLength(1);
+    expect(fake.received.map((r) => r.payload.pane_id)).toEqual(["w1:p1", "w1:p1"]);
   });
 
   it("calls off an alert still waiting for a pane that is at rest by the snapshot", async () => {
@@ -1885,7 +1928,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
       };
       const push = createPushService({ loopbackHttp: true, stateDir, timing: { short, long: short, longTurn: 0 },
         lookupPane: () => read({ title: "the old one" }, { title: "the new one" }), lookupPrompt: () => read(onScreen(former), onScreen(own)),
-        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, send: ({ title }) => { hooks.push(title); } } });
+        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook", send: ({ title }) => { hooks.push(title); } } });
       push.subscribe(fake.subscription);
       push.seed([pane("w1:p1", "working", "the old one")]);
       await push.onStatus("w1:p1", "blocked");

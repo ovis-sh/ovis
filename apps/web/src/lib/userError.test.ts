@@ -3,10 +3,24 @@ import { ApiError } from "@ovis/sdk/host";
 import { errorFrom, fetchSession } from "./api.ts";
 import { withChatReadDeadline } from "./chatReadDeadline.ts";
 import { setCurrentLanguage, translate } from "./i18n.ts";
+import { HERDR_TOO_OLD, HOME_REFUSALS, homeUnsafe, toolMissing } from "../../../host/services/machines/machine-setup.ts";
+import { UNSUPPORTED_HOST } from "../../../host/services/machines/remote-host.ts";
+import { MIN_HERDR_VERSION } from "../../../host/herdr/version.ts";
 import { RemoteResponseInvalid, RemoteResponseTooLarge } from "../../../host/platform/remote-json.ts";
-import { failureReason, machineErrorText, offersRetry, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
+import { failureReason, machineErrorText, offersRetry, saidReason, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
 
 const api = (status: number, detail = "herdr said no") => new ApiError("/api/x", status, detail, null);
+
+describe("saidReason", () => {
+  afterEach(() => setCurrentLanguage("en"));
+  it("words a code in the language of the notice it goes into, also once the app's has changed", () => {
+    const closed = new ApiError("/api/tab/create", 400, "cwd cannot be opened (EACCES)", "permission_denied");
+    setCurrentLanguage("ko");
+    expect(saidReason(closed, (key, vars) => translate("en", key, vars))).toBe("This folder cannot be opened.");
+    expect(saidReason(closed, (key, vars) => translate("ko", key, vars))).toBe("이 폴더를 열 수 없습니다.");
+    expect(saidReason(api(404), (key, vars) => translate("ko", key, vars))).toBe("herdr said no");
+  });
+});
 
 describe("userErrorMessage", () => {
   afterEach(() => setCurrentLanguage("en"));
@@ -94,12 +108,19 @@ describe("machineErrorText", () => {
     expect(shown).toContain(path);
   });
 
-  it("shows a home folder Ovis did not trust in the UI language, the path as it is", () => {
+  it.each(HOME_REFUSALS)("shows a home folder Ovis did not trust (%s) in the UI language, the path as it is", (why) => {
     const path = "/home/u";
-    const shown = machineErrorText(`This PC's home folder ${path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.`, (key, vars) => translate("ko", key, vars));
-    expect(shown).toBe(translate("ko", "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }));
+    const shown = machineErrorText(homeUnsafe(path, why), (key, vars) => translate("ko", key, vars));
+    expect(shown).toBe(translate("ko", homeUnsafe("{path}", why), { path }));
     expect(shown).toContain(path);
-    expect(shown).not.toContain("can be changed by other accounts");
+    expect(shown).not.toContain("home folder");
+  });
+
+  it.each([toolMissing("awk, stat"), HERDR_TOO_OLD, UNSUPPORTED_HOST])("shows why a PC stays refused in the UI language: %s", (words) => {
+    const shown = machineErrorText(words, (key, vars) => translate("ko", key, vars));
+    expect(shown).toMatch(/[가-힣]/);
+    expect(shown).not.toMatch(/Ovis could not|incompatible|supported/);
+    for (const kept of ["awk, stat", MIN_HERDR_VERSION]) expect(shown.includes(kept)).toBe(words.includes(kept));
   });
 
   it("shows the server's sentences for an unusable PC answer in the UI language", () => {

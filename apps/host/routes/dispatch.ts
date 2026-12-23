@@ -51,6 +51,7 @@ import { healthRoutes } from "./health-routes.ts";
 import { localRoutes } from "./local-routes.ts";
 import { askedRoutes } from "./asked-routes.ts";
 import { browserRoutes } from "./browser-routes.ts";
+import { askRoutes } from "./ask-routes.ts";
 import { delegationRoutes } from "./delegation-routes.ts";
 import { machineExecRoute } from "./machine-exec.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
@@ -71,6 +72,8 @@ export interface RequestServices {
   /** this server's route table (handleRequest), which a relay session hands each request it does not refuse itself */
   readonly dispatch: typeof handleRequest;
   readonly options: ServerOptions;
+  /** this server's state folder, taken once as it started: `options.stateDir` where given, else the default of that moment */
+  readonly stateDir: string;
   readonly hostname: string;
   readonly token: string;
   readonly bridgeToken: string;
@@ -162,7 +165,7 @@ export interface ServerContext {
 /** the route groups in the order handleRequest asks them */
 const ROUTE_GROUPS: readonly ((route: RouteRequest) => RouteAnswer | Promise<RouteAnswer>)[] = [
   pcRoutes, deviceRoutes, updateRoutes, accountRoutes, serviceRoutes, usageRoutes, notifyRoutes, healthRoutes, runtimeRoutes, moveSuggestionRoutes,
-  browserRoutes, auditRoutes, delegationRoutes, nativeTaskRoutes, machineExecRoute, localRoutes, askedRoutes,
+  browserRoutes, auditRoutes, delegationRoutes, askRoutes, nativeTaskRoutes, machineExecRoute, localRoutes, askedRoutes,
 ];
 
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {

@@ -5,7 +5,9 @@ import type { LeaseClientFrame, LeaseServerFrame } from "./typing-lease.ts";
 import type { MachineAction, MachineEvent } from "./machines.ts";
 import type { CoreStatusTime, PaneContext, PlanSummary, SessionSnapshot } from "./protocol.ts";
 import type { TaskReceipt } from "./session-turn.ts";
+import type { AsksFrame } from "./ask.ts";
 import type { DelegationsFrame } from "./delegation.ts";
+import type { FinishAlert } from "./notify-policy.ts";
 import type { AgentStatus } from "./runtime-api.ts";
 
 /** WebSocket at /ws
@@ -117,13 +119,16 @@ export type ClientMessage =
    * text was written or refused. Without it no input-result comes, as on an older bridge. */
   | { type: "input"; pane_id: string; text: string; stop?: true; automatic?: true; id?: number }
   /** `id` (feature "keys-receipt"): numbered with `input`'s ids, and answered with an input-result the same way once
-   * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. */
+   * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. An
+   * empty list is answered at once, ahead of keys sent before it. */
   | { type: "keys"; pane_id: string; keys: string[]; id?: number }
   /** a composer message, sent to servers whose snapshot lists "submit": the server types it and
    * its own Enter after a short gap, and answers with a submit-result of the same id. `text` is
    * the message as written (agent.prompt pastes it itself), `payload` the same shaped for the
-   * pane's bracketed-paste mode, typed when no agent is in front. `typed`: the terminal's own
-   * input line, which types `payload` like the keyboard would even into an agent's open menu.
+   * pane's bracketed-paste mode, typed where the runtime cannot prompt the agent. With only a plain
+   * shell in front nothing is typed (agent_not_ready), with or without `agent_only`. `typed`: the
+   * terminal's own input line, which types `payload` like the keyboard would, into a shell and even
+   * into an agent's open menu.
    * An immediate submit (no `delivery`, or `immediate`) is canonical or refused with invalid_submit_text before
    * anything is typed or a draft cleared: `text` holds no terminal control character but tab and newline (so no
    * paste marker), at most 20000 characters (32768 with `typed`) once trailing newlines are dropped and CRLF or a
@@ -379,7 +384,7 @@ export type ServerMessage =
   /** this PC's clock (ms) as it sent a frame with held IDs: their ends are reckoned on the page's clock from it */ server_time?: number }
   | { type: "secret-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** agent-status push for ANY pane, attached or not (server-side status collector) */
-  | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number | undefined; finish_epoch?: string | undefined; /** a pane's running background tasks (OmO's, or a Claude Code pane's subagents and commands), when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** every frame says it: absent, the pane does not rest on a failed turn (HerdrPane.turn_failed) */ turn_failed?: true; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null; /** the hub's time of this status change (HerdrPane.changed_at), when the frame changes the status */ changed_at?: number }
+  | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number | undefined; finish_epoch?: string | undefined; /** a pane's running background tasks (OmO's, or a Claude Code pane's subagents and commands), when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** every frame says it: absent, the pane does not rest on a failed turn (HerdrPane.turn_failed) */ turn_failed?: true; /** every frame says it: absent, a finish of the pane is alerted as anybody's (HerdrPane.finish_alert) */ finish_alert?: FinishAlert; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null; /** the hub's time of this status change (HerdrPane.changed_at), when the frame changes the status */ changed_at?: number }
     & { core_status_time?: CoreStatusTime }
   /** Native transcript invalidation for an interested attached pane; signature is opaque, not a REST ETag. Refetch the existing conversation endpoint. */
   | { type: "conversation-changed"; pane_id: string; signature: string }
@@ -403,6 +408,8 @@ export type ServerMessage =
   | { type: "session-changed" }
   /** every delegated task the PC keeps, whole, after each change (delegation.ts); never sent while there is none */
   | DelegationsFrame
+  /** every question a project's Collie asked its person, whole, after each change (ask.ts); never sent while there is none */
+  | AsksFrame
   /**
    * The browser panels this PC's own Ovis keeps changed (browser-panel.ts): a window that shows them through another
    * Ovis, one this PC is paired with, reads them again there. It says nothing of what changed. Older PCs never send it;

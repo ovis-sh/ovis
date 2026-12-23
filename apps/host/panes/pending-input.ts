@@ -3,6 +3,7 @@ import type { AgentStatus, PendingMessage } from "../../../packages/protocol/pro
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import type { CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
+import type { CodexChat } from "../dialogs/codex-side-chat.ts";
 
 export interface PendingIdentity {
   agent: string | null;
@@ -10,6 +11,8 @@ export interface PendingIdentity {
   session: string | null;
   /** Undefined is unbound, null an unproven binding. A known selection never follows a new thread. */
   codexSelection?: string | null | undefined;
+  /** Which of Codex's two chats Chat showed when the message was accepted (panes/codex-chat-shown.ts). It is typed into no other. */
+  codexChat?: CodexChat | undefined;
   /** A clear and return can repeat the same UUID and timestamp. Keep the report object as a veto only. */
   readonly codexReport?: CodexResumeHint | undefined;
   requireEmptyCodexEditor?: true;
@@ -25,6 +28,8 @@ export interface PendingIdentity {
   readonly unverifiedLaunch?: Fault | undefined;
   processPid?: number | null | undefined;
   processBirth?: number | null | undefined;
+  /** Of a pane on another PC, the program's pid there (core/far-program.ts), null where a shell is in front; undefined where it is not asked for. */
+  farPid?: number | null | undefined;
   omoSession?: string | null | undefined;
   /** True when `omoSession` was verified from a live foreground holder record, so losing it fails closed. */
   omoSessionHeld?: boolean | undefined;
@@ -81,7 +86,7 @@ export function samePendingIdentity(before: PendingIdentity, after: PendingIdent
     && before.claudeSelection === after.claudeSelection
     && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
     && !changed(before.claudeSession, after.claudeSession)
-    && !changed(before.processPid, after.processPid)
+    && !changed(before.processPid, after.processPid) && !changed(before.farPid, after.farPid)
     && (before.processBirth == null
       || (after.processBirth == null ? before.processPid == null || before.processPid !== after.processPid : sameProcessBirth(before.processBirth, after.processBirth, platform)));
 }
@@ -335,6 +340,7 @@ export class PendingInputs<Owner, Lease> {
 
   unverifiedLaunch(id: string): Fault | undefined { return this.records.get(id)?.identity.unverifiedLaunch; }
   resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
+  resendCodexChat(id: string): CodexChat | undefined { return this.records.get(id)?.identity.codexChat; }
   resendAgySelection(id: string): string | undefined { return this.records.get(id)?.identity.agySelection; }
   /** The identity a held Pi copy was pinned to (agent, terminal, process, herdr's report, branch), for a resend of that copy. */
   resendPi(id: string): PendingIdentity | undefined {

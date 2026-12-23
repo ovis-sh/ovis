@@ -87,10 +87,8 @@ export const KEY = {
   left: "left",
   backtab: "shift+tab",
   backspace: "backspace",
-  // opens Codex's queue on its first question, and closes it back to the main prompt
-  // (herdr's own alt+arrow bindings apply to the keyboard, not to keys sent to the pane)
+  // Opens OmO's pending form. Codex displays its own queue shortcuts.
   openQueue: "alt+up",
-  closeQueue: "alt+down",
 } as const;
 
 type Responder =
@@ -158,6 +156,7 @@ export type ParsedPrompt = InteractivePrompt & {
   resultText?: string;
   catalogChanged?: true;
   responder: Responder;
+  codexCloseKey?: string | null;
   omoQuestion?: { call: string; index: number } | undefined;
   /**
    * An OmO question its call asks alone, and does not wait on: the key OmO files its answer under and its options' labels
@@ -227,6 +226,8 @@ export type ParsedPrompt = InteractivePrompt & {
   /** the pending request in the agent's own record whose command the card shows (dialogs/record.ts), checked again before each key */
   record?: RecordRequest;
   copilotAsk?: RecordRequest;
+  /** a generic card's rows as its id covers them, each with its number on the screen: which of them changed is what a refusal's log line names */
+  idRows?: readonly (readonly [row: number, text: string])[];
   /** A Codex request bound to this card. A paged question can only be answered on the same live selection, never by keys. */
   servedAsk?: { key: string; pageSelection?: string | undefined };
   menuLabels: string[];

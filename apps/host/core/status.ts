@@ -1,6 +1,6 @@
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
 import { createAlertWebhook } from "../services/notify/alert-webhook.ts";
-import { isAgentAtRest, isAgentBusy, knownStatus } from "../../../packages/protocol/agent-status.ts";
+import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
 import { statusViews, type StatusDetails } from "./status-views.ts";
 import { StatusFailures } from "./status-failures.ts";
 import { StatusRoster } from "./status-roster.ts";
@@ -23,12 +23,15 @@ import type { TurnEvent } from "../approvals/hub.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge.ts";
-import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
-import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
+import { coreConnection, coreIdentity, hcMachine } from "../herdr-core/runtime.ts";
+import { capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
-import { Finishes } from "../panes/finishes.ts";
+import { type CollieBook, namingCollies } from "./collies.ts";
+import { Finishes, type FinishOwners, herdrLifetime } from "../panes/finishes.ts";
+import { LOCAL_MACHINE } from "../../../packages/protocol/machines.ts";
+import type { SeenFinish } from "../../../packages/protocol/seen.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
 import { paneTranscript } from "../panes/transcript-paths.ts";
@@ -41,7 +44,7 @@ import type { DeviceStore } from "../services/access/devices.ts";
 import { createGjcStatus, gjcPanes, gjcTurnAfter, readOmoSnapshot, reconcileProviderStatus } from "../agents/gjc/gjc-status.ts";
 import { createLettaStatus, lettaPanes, lettaTitleName } from "../agents/letta/letta-status.ts";
 import type { HerdrMachineProfile } from "../services/machines/herdr-profiles.ts";
-import { paneGet, paneRead, sessionSnapshot } from "../herdr/client.ts";
+import { herdrSocketPath, paneGet, paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { AgyStatus } from "../agents/agy/agy-status.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
 import { versionSourceOf } from "../panes/pane-agent.ts";
@@ -60,6 +63,7 @@ import { onChatSubmitted } from "../panes/command-sends.ts";
 import { forgetPromptAsking, type OmpLookups, promptWaitEnded } from "../panes/prompt-askings.ts";
 import { currentPrompt, onPromptAnswering, waitingCard } from "../panes/prompt-read.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { keepPaneMutes } from "../services/notify/pane-mutes-file.ts";
 import { createPushService, defaultStateDir } from "../services/notify/push.ts";
 import type { AlertTiming } from "../services/notify/push-payload.ts";
 import { SessionPlans } from "../panes/session-plan.ts";
@@ -93,7 +97,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -136,12 +140,17 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   observed?: (message: ServerMessage) => void;
   /** a pane exited or closed (a close tells its pages nothing: delegations.ts ends the tasks it ran by this) */
   paneGone?: (paneId: string) => void;
+  /** whose finish each one on this PC is (worker-finish.ts) */
+  workers?: FinishOwners;
   usage: UsageService;
   usageLogin: UsageLoginService;
+  collies?: Pick<CollieBook, "marked"> | undefined;
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
   const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver });
+  const mutes = lifetime.register(keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences,
+    () => lifetime.known === null ? undefined : { place: coreIdentity()?.socket ?? herdrSocketPath(), life: herdrLifetime(lifetime.known) }), kept => kept.resetLocal());
   const push = lifetime.register(createPushService({
     stateDir: options.stateDir ?? defaultStateDir(),
     webhook: alertWebhook,
@@ -155,7 +164,13 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     lookupPrompt: (paneId, signal) => currentPrompt(paneId, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: options.openCodeState, signal }),
     inUse: () => present.size > 0,
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
+    // another PC says it with its rows, as it says it to the pages
+    finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? workers?.alertOf(paneId)
+      : machines?.list().find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.finish_alert,
+    linked: (machineId): boolean => machineId === LOCAL_MACHINE || machines?.list().find((machine) => machine.id === machineId)?.state === "connected",
+    mutes,
     localLifetime: () => lifetime.capture(),
+    cardOf: (paneId) => cards.cardOf(paneId),
     lookupPane: async (paneId) => {
       const pane: Pick<HerdrPane, "agent_kind"> & Parameters<typeof pushPaneTitle>[0] = await paneGet(paneId);
       // or what the card it waits on asks, where the agent itself did not say (apps/host/panes/card-waits.ts)
@@ -169,7 +184,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   // on herdr-core every status is the program's own report (completion.ts reportedOnly)
   const alertRoster = lifetime.map<string, string | null>();
   const completions = lifetime.register(new CompletionTracker(join(options.stateDir ?? defaultStateDir(), "completions.json"), () => lifetime.known, () => capabilities().agents === "reported"), tracker => tracker.reset());
-  const finishes = new Finishes(lifetime);
+  const finishes = new Finishes(lifetime, workers);
   lifetime.register(pending, input => input.replaced(holdPendingPane));
   lifetime.register(usageLogin, login => login.forgetPanes());
   const remoteHc = hcMachine() !== null;
@@ -238,9 +253,15 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     (pane, panes) => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp }),
     (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
   ), next => { cards = next; });
+  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane);
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
-    push.onStatus(paneId, cards.status(paneId, reported), "local", reported).catch(logPushError);
+    push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
+  };
+  /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
+  const uncarry = (paneId: string): void => {
+    const status = cards.uncarry(paneId);
+    if (status !== undefined) alert(paneId, alertStatus(status, waitingOn(paneId)));
   };
   lifetime.onReplace(() => options.openCodeState?.clear());
   let settling: string | null = null;
@@ -249,17 +270,24 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   /** Codex finishes whose alert waits for a look at how the turn ended (reportStatus): what tells one at once */
   const codexTells = lifetime.map<string, () => void>();
   const roster = lifetime.register(new StatusRoster((id, change, pane) => {
+    if (change === "absent" && pane) workers?.moved(id, pane.pane_id);
+    else workers?.left(id);
     if (change !== "session") launchedAgents.left(id, roster.agent(id));
     copilotActivity.forget(id);
     // An unanswered card belongs to its previous selection. A finish told before
     // this read may be either conversation's, and a missed alert costs more than a spare one.
     // An absence alone may be a move whose new ID has yet to be announced.
+    let carried = false;
     if (change === "session" && pane) {
       codexTells.get(id)?.();
       codexTells.delete(id);
-      push.newConversation(pane);
-    } else if (change === "terminal" || (change === "agent" && cards.waiting(id))) push.closed(id);
-    cards.forget(id);
+      // A question found on the screen may be the new conversation's own. Alerted for already, it is not news to push
+      // until a read of the screen says otherwise (apps/host/panes/card-waits.ts).
+      carried = cardsReadOn(pane) && push.toldQuestion(id) && cards.carry(id, pane.agent_status);
+      push.newConversation(carried ? { ...pane, agent_status: "blocked" } : pane);
+    } else if (change === "terminal" || (change === "agent" && cards.asks(id))) push.closed(id);
+    else if (change === "absent") uncarry(id);
+    if (!carried) cards.forget(id);
     turns.forget(id);
     plans.forget(id, change === "absent" ? "retired" : "handoff");
     agy.forget(id);
@@ -419,7 +447,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }), next => { plans = next; if (!remoteHc) next.start(); }, old => old.stop());
   const failures = lifetime.register(new StatusFailures({
     roster, turns, completions,
-    waiting: id => waitingOn(id) || cards.waiting(id),
+    waiting: id => waitingOn(id) || cards.asks(id),
     promptAt: id => waits.promptAt(id),
     show: broadcastDisplayStatus,
     clearAlert: id => alert(id, "idle"),
@@ -574,8 +602,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }
   const paneStatus = (id: string, status: AgentStatus, about?: StatusDetails) =>
     views.frame(id, status, finishes.status(id, status), about);
-  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
+  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, namingCollies(collies, clientSnapshot, () => lifetime.epoch), { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
+  machines?.subscribe((event) => { mutes.heard(event); }, { internal: true });
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 
   const desktopActivity = options.desktopActivity === true ? trackDesktopActivity({
@@ -689,6 +718,19 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   function contextChanged(paneId: string, context: PaneContext | null): void {
     const status = completions.current(paneId);
     if (status !== undefined) broadcastAll(paneStatus(paneId, status, { context }));
+  }
+
+  /** Whether the agent in the pane has a finish still to come: it works, asks, or waits on its own background work. */
+  const atWork = (paneId: string): boolean => cards.waiting(paneId) || isAgentBusy(alertStatus(completions.current(paneId) ?? "unknown", waitingOn(paneId)));
+
+  /** Another word on how the pane's finish is alerted. It can come amid the frame that brought it about, so it is told after that one. */
+  function finishAlertChanged(paneId: string): void {
+    const valid = lifetime.capture();
+    queueMicrotask(() => {
+      if (stopped || !valid()) return;
+      const status = completions.current(paneId);
+      if (status !== undefined) broadcastAll(paneStatus(paneId, status));
+    });
   }
 
   let bridgeAgents: AgentNews = lifetime.store(() => new AgentNews(), next => { bridgeAgents = next; });
@@ -814,14 +856,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     }
     // OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before
     // its tracker found the pane ends there
-    const runtime = capabilities();
-    // Classic herdr already detects most prompts. Supplement just Claude and Codex using
-    // detection text from the running program, independent of a viewer's scroll position.
-    const run = cards.tick(cardRoster, (pane) => {
-      if (!checksPromptCards(runtime, pane.agent)) return false;
-      const status = knownStatus(pane.agent_status);
-      return status === "working" || status === "unknown";
-    }, (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
+    const run = cards.tick(cardRoster, cardsReadOn, (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
       .catch(() => undefined).then(() => {
         if (!valid()) return;
         cardReading = null;
@@ -860,6 +895,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const valid = lifetime.capture();
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
+    cards.reported(paneId, raw);
     turns.get(paneId)?.report(agent, raw);
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.
@@ -1052,6 +1088,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 
   function moveStatus(from: string, to: string): void {
     if (from === to) return;
+    uncarry(from);
     roster.moved(from, to);
     launchedAgents.moved(from, to);
     const destination = completions.moved(from, to);
@@ -1151,6 +1188,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     desktopActivity?.stop();
     untrackOpenCode();
     stopMutes();
+    mutes.stop();
     stopSubmitted();
     stopAnswered();
     stopServed();
@@ -1170,7 +1208,18 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (claudeAgents.loopHoldsNow(paneId)) return true;
     return (turns.get(paneId)?.restedOnTranscript || restingClaude(paneId, "claude", "working") !== "working") && !claudeAgents.restsOnNow(paneId);
   };
-  return { push, alertWebhook,
+  /** A page reports a finish as read (services/notify/seen.ts): the alert of the pane's last one hears of it, and a late report of an earlier one is nothing to it. */
+  function finishRead(finish: SeenFinish, shown: boolean): void {
+    const local = finish.pc === LOCAL_MACHINE;
+    const remote = local ? undefined : machines?.list().find((machine) => machine.id === finish.pc)?.snapshot;
+    const epoch = local ? finishes.epoch : remote?.finish_epoch;
+    const id = local ? finishes.current(finish.pane) : remote?.panes.find((pane) => pane.pane_id === finish.pane)?.finish_id;
+    if (epoch !== finish.epoch || id !== finish.id) return;
+    // an older page says so of a pane in front of nobody too, as push hears of it (alert-run.ts `read`)
+    if (local && shown && present.size > 0) workers?.seen(finish.pane);
+    push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
+  }
+  return { push, alertWebhook, finishRead, atWork, finishAlertChanged,
     get omo() { return omo; },
     get gjc() { return gjc; },
     get letta() { return letta; },

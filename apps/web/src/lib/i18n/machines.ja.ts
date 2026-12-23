@@ -7,11 +7,6 @@
 export const MACHINES_JA: Record<string, string> = {
   "1 PC off": "オフの PC 1 台",
   "{count} PCs off": "オフの PC {count} 台",
-  "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where} が SSH 接続を拒否しました。PC の電源が切れているか、そのポートで応答するものがない可能性があります。",
-  "{where} is not a name this web server can look up: check the address.": "{where} はこのウェブサーバーが解決できない名前です。アドレスを確認してください。",
-  "{where} did not answer in time: check that the PC is on and reachable.": "{where} が時間内に応答しませんでした。PC の電源が入っていて到達できるか確認してください。",
-  "{where} cannot be reached from this web server: check the network.": "このウェブサーバーから {where} に到達できません。ネットワークを確認してください。",
-  "{where} did not accept this web server's SSH key or password.": "{where} がこのウェブサーバーの SSH 鍵またはパスワードを受け付けませんでした。",
   "Reconnect or change its address from its menu: right-click its name, or press and hold it.": "再接続やアドレスの変更は、名前を右クリックまたは長押しして開くメニューから行えます。",
   "A herdr session is already running on this PC": "この PC ではすでに herdr セッションが実行されています",
   "The chosen herdr session is no longer running": "選んだ herdr セッションはもう実行されていません",

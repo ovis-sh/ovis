@@ -1,10 +1,18 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
 import { AGENT_PERMISSIONS, launchModeArgs } from "../../../packages/protocol/launch-rules.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
+import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { AgentController, SessionManager } from "../core/index.ts";
 import * as herdr from "../herdr/client.ts";
+import * as launcher from "../panes/agent-launch.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
+import { CollieBook } from "../core/collies.ts";
+
+const noCollies = new CollieBook({ rows: [], save() {} }, { roster: () => { throw new Error("No Collie is called"); }, front: async () => undefined, launched: async () => null, gone: () => false });
 
 function fixture() {
   let runtime = "first";
@@ -16,7 +24,7 @@ function fixture() {
     const url = new URL(path, "http://test.invalid");
     const request = new Request(url, { method: "POST", body: JSON.stringify(body) });
     const response = await handleWorkspaceRequest(request, url, path, { timeout() {} }, {
-      sessions, agents, broadcastAll: unexpected,
+      sessions, agents, collies: noCollies, broadcastAll: unexpected,
       askFirstMessage: () => ({ at() {}, end() {} }),
       queueFirstMessage: async (_pane, text) => {
         replace();
@@ -38,6 +46,42 @@ it("returns the accepted first-message receipt without an obsolete pane after a 
   spyOn(agents, "launch").mockResolvedValue({ agent_started: true });
   const result = await post("/api/workspace/create", { agent: { kind: "claude" }, first_message: "hello" });
   expect(result).toMatchObject({ error: { code: "first_message_interrupted" }, first_message: { id: "accepted" } });
+});
+
+/** Calls the Collie of a workspace whose agent starts as process 1, and gives way to `later` as its first message is queued. */
+function collieFixture(later: number) {
+  const sessions = new SessionManager(() => "live");
+  const agents = new AgentController({}, sessions);
+  let front = 1;
+  const roster = { workspaces: [{ workspace_id: "w" }], panes: [{ pane_id: "p", terminal_id: "t", workspace_id: "w", agent: "agy" }] } as unknown as SessionSnapshot;
+  const collies = new CollieBook({ rows: [], save() {} }, { roster: async () => roster, front: async () => ({ pids: [front], agent: front, job: null }), launched: async () => ({ roster, pane: roster.panes[0]!, pid: front }), gone: () => false });
+  const path = "/api/tab/create";
+  const url = new URL(path, "http://test.invalid");
+  const body = { workspace_id: "w", agent: { kind: "agy" }, first_message: "hello", collie: true };
+  const call = async () => (await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify(body) }), url, path, { timeout() {} }, {
+    sessions, agents, collies, broadcastAll() {},
+    askFirstMessage: () => ({ at() {}, end() {} }),
+    queueFirstMessage: async (_pane, text) => { front = later; return { id: "m", text, request_id: 1, state: "queued", created_at: "" }; },
+  }, () => { throw new Error("unused"); }))?.status;
+  return { sessions, call, shown: async () => (await collies.marked(roster)).collies };
+}
+
+it.each([1, 2])("calls the agent it started the Collie, never one that took its place as the first message was queued (process %d)", async (later) => {
+  const { sessions, call, shown } = collieFixture(later);
+  using _create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+  using _launch = spyOn(launcher, "agentLaunch").mockResolvedValue({ agent_started: true });
+  expect(await call()).toBe(200);
+  expect(await shown()).toEqual(later === 1 ? ["p"] : []);
+});
+
+it("leaves the project free for its Collie where no tab could be opened", async () => {
+  const { sessions, call, shown } = collieFixture(1);
+  using _create = spyOn(sessions, "create").mockRejectedValueOnce(new Error("no tab")).mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+  using _launch = spyOn(launcher, "agentLaunch").mockResolvedValue({ agent_started: true });
+  expect(await call()).not.toBe(200);
+  expect(await shown()).toEqual([]);
+  expect(await call()).toBe(200);
+  expect(await shown()).toEqual(["p"]);
 });
 
 it.each(["created", "launched"])("keeps the checkout details if the runtime changes after the worktree is %s", async step => {
@@ -64,7 +108,7 @@ it("broadcasts session-changed immediately on POST /api/tab/close", async () => 
     new Request(url, { method: "POST", body: JSON.stringify({ tab_id: "w1:t1" }) }),
     url, "/api/tab/close", { timeout() {} },
     {
-      sessions, agents,
+      sessions, agents, collies: noCollies,
       broadcastAll: (message) => sent.push(message),
       askFirstMessage: () => ({ at() {}, end() {} }),
       queueFirstMessage: async () => { throw new Error("unused"); },
@@ -106,7 +150,7 @@ it("runs GET /api/worktree/inventory with bounded concurrency and reuses listing
   const pending = handleWorkspaceRequest(
     new Request(url), url, "/api/worktree/inventory", { timeout() {} },
     {
-      sessions, agents, broadcastAll() {},
+      sessions, agents, collies: noCollies, broadcastAll() {},
       askFirstMessage: () => ({ at() {}, end() {} }),
       queueFirstMessage: async () => { throw new Error("unused"); },
     },
@@ -143,7 +187,7 @@ async function launchedWith(path: string, body: object, saved: SharedPreferences
   const url = new URL(path, "http://test.invalid");
   const headers = caller === "sdk" ? { [SDK_CLIENT_HEADER]: "ovis-sdk" } : undefined;
   const response = await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify(body), ...(headers && { headers }) }), url, path, { timeout() {} }, {
-    sessions, agents, broadcastAll() {},
+    sessions, agents, collies: noCollies, broadcastAll() {},
     askFirstMessage: () => ({ at() {}, end() {} }),
     queueFirstMessage: async () => { throw new Error("unused"); },
   }, () => { throw new Error("unused"); });
@@ -300,5 +344,69 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
   it("leaves an Ovis page's launch as the dialog sent it: Agent default there is a choice", async () => {
     expect(await open({ kind: "claude" }, { claudeLaunchMode: "bypassPermissions" }, "page")).toEqual({ kind: "claude" });
     expect(await open({ kind: "agy" }, { agentPermissions: { agy: "on" } }, "page")).toEqual({ kind: "agy" });
+  });
+});
+
+describe.each([["/api/workspace/create", {}], ["/api/tab/create", { workspace_id: "w" }]] as const)("the folder %s is asked for", (path, target) => {
+  async function asked(cwd: string) {
+    const sessions = new SessionManager(() => "live");
+    using create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+    const url = new URL(path, "http://test.invalid");
+    const response = await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify({ ...target, cwd }) }), url, path, { timeout() {} }, {
+      sessions, agents: new AgentController({}, sessions), collies: noCollies, broadcastAll() {},
+      askFirstMessage: () => ({ at() {}, end() {} }),
+      queueFirstMessage: async () => { throw new Error("unused"); },
+    }, () => { throw new Error("unused"); });
+    const body = (await response!.json()) as { error?: { code: string } };
+    return { status: response!.status, code: body.error?.code, started: create.mock.calls.length };
+  }
+  const missing = { status: 400, code: "invalid_cwd", started: 0 };
+  const closed = { status: 400, code: "permission_denied", started: 0 };
+
+  it("is missing when nothing, or no folder, is there", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    try {
+      writeFileSync(join(root, "file"), "");
+      for (const cwd of [join(root, "gone"), join(root, "gone", "deeper"), join(root, "file"), join(root, "file", "under"), join(root, "n".repeat(300)), `${root}\0`]) {
+        expect([cwd, await asked(cwd)]).toEqual([cwd, missing]);
+      }
+      expect(await asked(root)).toEqual({ status: 200, code: undefined, started: 1 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is refused, not missing, behind a folder this user may not enter (#6612)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    const parent = join(root, "closed");
+    mkdirSync(join(parent, "project"), { recursive: true });
+    chmodSync(parent, 0o000);
+    try {
+      expect(await asked(join(parent, "project"))).toEqual(closed);
+    } finally {
+      chmodSync(parent, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is refused when this user may not enter the folder itself, and opens one that can be entered but not listed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    try {
+      for (const mode of [0o000, 0o600]) {
+        chmodSync(root, mode);
+        expect([mode, await asked(root)]).toEqual([mode, closed]);
+      }
+      chmodSync(root, 0o100);
+      expect(await asked(root)).toEqual({ status: 200, code: undefined, started: 1 });
+    } finally {
+      chmodSync(root, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("is refused, not missing, when the system cannot follow its path (#6612)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    try {
+      symlinkSync(join(root, "loop"), join(root, "loop"));
+      expect(await asked(join(root, "loop"))).toEqual(closed);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

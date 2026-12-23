@@ -239,6 +239,43 @@ describe("inputRowState on recorded screens", () => {
     expect(inputRowState("codex", await screenOf(swapped, 120))).toBe("gone");
   });
 
+  test("Codex 0.179's composer is free under the hints that stand in for `? for shortcuts`, and under no other screen's", async () => {
+    const read = (name: string): string => readFileSync(join(FIXTURES, "codex-0.179.0", `${name}.ansi`), "utf8");
+    for (const [name, expected] of [
+      // an answer streams: `← for agents · esc to interrupt`
+      ["composer-streaming-120", "ready"],
+      // a narrow pane keeps `← for agents` alone
+      ["composer-empty-53", "ready"],
+      ["model-list-120", "gone"],
+    ] as const) {
+      expect(inputRowState("codex", await screenOf(read(name), columnsOf(`${name}.ansi`))), name).toBe(expected);
+      expect(inputRowState("codex", screenFromAnsi(read(name))), name).toBe(expected);
+      expect(typedDraft("codex", screenFromAnsi(read(name))), name).toBeFalse();
+    }
+    const titled = (title: string, row: string, ...hints: string[]): InputRowState | null =>
+      inputRowState("codex", screenFromAnsi([row, "", `  stub default · ~/work · ${title}`, ...hints].join("\n")));
+    const under = (row: string, ...hints: string[]): InputRowState | null => titled("a talk", row, ...hints);
+    const empty = "› \u001b[2mAsk Codex to do anything\u001b[0m";
+    // the narrowest rows leave one blank between the hint and the warnings, as recorded on Windows
+    expect(under(empty, "  ← for agents ⚠ 1 · f2")).toBe("ready");
+    expect(under(empty, "  ← for agents", "  ctrl+x to interrupt")).toBe("ready");
+    expect(under("› typed", "  tab to queue message · esc to interrupt")).toBe("draft");
+    // a draft whose first row is blank looks empty there: `esc to interrupt` stands over a draft too, and the talk's
+    // title, its first message, ends the row above in any words
+    expect(under("›", "  esc to interrupt")).toBe("covered");
+    for (const title of ["skills for agents", "UI for agents", "how to interrupt", "← for agents"]) {
+      expect(titled(title, "›\n  second row"), title).toBe("covered");
+      expect(titled(title, "›\n  second row", "  tab to queue message · esc to interrupt"), title).toBe("covered");
+      expect(titled(title, empty, "  reverse-i-search:"), title).toBe("covered");
+    }
+    // the search through earlier prompts takes what is typed
+    expect(under(empty, "  reverse-i-search:  enter accept · esc cancel")).toBe("gone");
+    expect(under(empty, "  reverse-i-search:")).toBe("covered");
+    // a question's hints, and its own text field, which would take the message as the answer
+    expect(under(empty, "  tab to add notes | enter to submit answer | esc to interrupt")).toBe("covered");
+    expect(under("  › \u001b[2mType your answer (optional)\u001b[0m", "  esc to interrupt")).toBe("gone");
+  });
+
   test("a blank screen says nothing, and an agent without a recognizer is not read", async () => {
     const blank = await screenOf("", 40);
     expect(inputRowState("codex", blank)).toBe("unknown");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type ClaudeInputLook, type ClaudeLook, claudeLookSays, ClaudeRedraw, REDRAW_POLL_MS, REDRAW_WAIT_MS } from "./claude-redraw.ts";
+import { type ClaudeInputLook, type ClaudeLook, claudeLookSays, ClaudeRedraw, PASTE_DRAW_MS, REDRAW_POLL_MS, REDRAW_WAIT_MS } from "./claude-redraw.ts";
 
 /** A clock that moves only while the send pauses, and `late` ms more each time. */
 function clocked(late = 0) {
@@ -29,6 +29,32 @@ it("shares one second among all the checks of a send", async () => {
   expect(await redraw.passes(async () => { looks++; return "redrawing"; }, () => true)).toBe(false);
   expect(looks).toBe(1);
   expect(waited()).toBe(REDRAW_WAIT_MS);
+});
+
+it("waits longer for a paste that is not drawn at all, and for its Enter alone", async () => {
+  const { redraw, waited } = clocked();
+  redraw.untyped("❯ run the tests");
+  expect(await redraw.passes(over(600, waited), () => true)).toBe(true);
+  redraw.pasted();
+  const drawn = async (): Promise<ClaudeInputLook> => { redraw.shows("❯ run the tests"); return over(600 + PASTE_DRAW_MS, waited)(); };
+  expect(await redraw.passes(drawn, () => true)).toBe(true);
+  expect(waited()).toBe(600 + PASTE_DRAW_MS);
+});
+
+it("gives up on a paste that is never drawn", async () => {
+  const { redraw, waited } = clocked();
+  redraw.pasted();
+  expect(await redraw.passes(async () => "redrawing", () => true)).toBe(false);
+  expect(waited()).toBe(PASTE_DRAW_MS);
+});
+
+it("gives a paste that began to show what is left of the second", async () => {
+  const { redraw, waited } = clocked();
+  expect(await redraw.passes(over(600, waited), () => true)).toBe(true);
+  redraw.pasted();
+  const half = async (): Promise<ClaudeInputLook> => { if (waited() >= 2_600) redraw.shows("❯ half of"); return "redrawing"; };
+  expect(await redraw.passes(half, () => true)).toBe(false);
+  expect(waited()).toBe(2_600 + REDRAW_WAIT_MS - 600);
 });
 
 it("counts what a slow PC's timers and looks take, not how often it looked", async () => {

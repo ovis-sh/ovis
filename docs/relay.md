@@ -270,9 +270,10 @@ the relay saw is therefore no use later, or with another PC.
 headers ([below](#requests-through-the-mux)), never `Cookie`, `Authorization`, `Host`, `Origin` or
 forwarding headers, and signing in with the token answers 403 `device_key_required`. A phone on the
 relay can't start or stop the relay, show its QR code or reset its identity (403 `local_required`). A pairing
-code admits whoever holds it. On a PC linked to an account, only a phone linked to that account
-with drive access may start one through the relay; any other gets 403 `account_required`
-(`read_only` for a watch device). On a PC in no account, any paired relay device that can type
+code admits whoever holds it. On a PC linked to an account, only a paired phone that is linked to that
+account, with drive access, may start one through the relay; any other, a phone that came in by its
+account sign-in alone included, gets 403 `account_required` (`read_only` for a watch device), and its
+page offers no code. On a PC in no account, any paired relay device that can type
 may still start one under Devices, as before.
 
 **Who controls the relay.** Start, stop, pairing offers and identity reset require drive access
@@ -447,7 +448,8 @@ command was not let in as the owner. `waiting_for_add` is true while a run of `a
 (or the PC's own window) asked for its admission in the last 30 seconds and found none yet (null
 from an older Ovis). `problem` is null unless the PC answered that it cannot read
 its own account state and lets only itself in: then it is what the PC could not read (a file, a
-folder), and the other account fields are unknown. `server_id` comes from this PC's own window or CLI only (`GET /api/relay`
+folder), and the other account fields are unknown. Where the command's shell may not open network connections (an agent's
+sandbox), `running` is null, as it is not known, and `problem` says so. `server_id` comes from this PC's own window or CLI only (`GET /api/relay`
 names `server_id`, `public_key`, `name`, and `relay_account` to no other caller). Nothing in it is a token, a key or an e-mail address.
 
 **Which copy runs.** An in-app update (**Settings → About**) installs a new release beside the
@@ -479,7 +481,8 @@ and anyone who can forward a port to it. On a PC that others log in to, set `OVI
   still need a valid one.
 - A relay identity file that can't be read is never replaced silently, since a new identity cuts
   off every paired phone: the relay stays off (`identity_unreadable`) until **Reset relay identity**
-  makes a new one. That includes an identity made by a prerelease build, from before the PC proved
+  makes a new one. A link that leads nowhere counts as such a file: bring its target back (mount the
+  disk, say) and the phones stay paired. That includes an identity made by a prerelease build, from before the PC proved
   its key to the relay: reset it, then scan a new QR code on each phone. The identity lives in `relay/identity.json` under `OVIS_STATE_DIR`, readable by
   your user only.
 
@@ -516,7 +519,8 @@ it, and the identity reset is refused.
    `1008` and `replaced by a newer control socket`. Consecutive replacements within a minute
    of each sync use their own increasing delay on that relay. A network loss, a different
    close or a connection that lasted a minute clears the streak. From the second consecutive
-   replacement, the PC waits for a pong before opening a warm socket. Clients arriving
+   replacement, the PC waits for a pong before opening a warm socket, and until it dials again its relay status says that
+   another Ovis uses this PC's relay identity. Clients arriving
    earlier get a data socket on demand. A wall-clock vs
    monotonic-clock wake detector ([`packages/mux/relay-wake.ts`](../packages/mux/relay-wake.ts)) watches for OS
    sleep/wake jumps. On wake the PC gives an open, proven control socket 3 seconds to answer a
@@ -560,8 +564,10 @@ it, and the identity reset is refused.
    sleep/wake clock-jump detector ([`packages/mux/relay-wake.ts`](../packages/mux/relay-wake.ts)) also closes
    half-open channels and cancels backoff on OS resume so reconnects start immediately without
    waiting for a keepalive timeout. After an
-   attempt the relay held for a PC that is away, a page on screen asks again after 1 second; a hidden
-   one keeps its growing wait ([`apps/web/src/lib/relay/transport.ts`](../apps/web/src/lib/relay/transport.ts)).
+   attempt that waited its whole time at the relays for a PC that is away, a page on screen asks again
+   after 1 second; a hidden one, and one a relay turned away because too many wait there, keep their
+   growing wait. A resume waits by the same rule
+   ([`apps/web/src/lib/relay/transport.ts`](../apps/web/src/lib/relay/transport.ts)).
 3. **Handshake.** The phone and the PC run the Noise NK handshake over those sockets, with the PC's
    public key from the QR code.
 4. **Admission.** Inside the encrypted channel they speak Ovis Mux v1. The phone sends `HELLO`
@@ -575,8 +581,18 @@ it, and the identity reset is refused.
    closes a connection that has not signed in or paired within 15 seconds of opening its data socket;
    completing the protected handshake alone does not cancel that deadline. Verification already in progress gets at most 5 more seconds
    to finish and send its acknowledgment. Only signed-in sessions count in Settings: at most eight
-   on the PC, with at most four for one device key. A fifth session for that device closes its oldest
-   by sign-in order with `resource_exhausted`, not by the order their sockets opened.
+   on the PC, with at most four for one device key. A fifth session for that device closes one with
+   `resource_exhausted`: first one the PC holds for a resume, then the oldest by sign-in order, not by the order their sockets opened.
+   Every window of a browser is the same device, so a fifth window takes the place of another
+   ([`apps/web/src/lib/relay/pcPlace.ts`](../apps/web/src/lib/relay/pcPlace.ts)). A window in the background
+   that lost its place waits until it is shown. A window on screen comes back by itself after 1 to 3 seconds, at most
+   once in two minutes: it takes the place of the next one, until that is a window in the background. Hidden before it is back,
+   it waits as well.
+   Pushed out again, it says that the PC is open in too many windows and waits for **Use this window**.
+   One whose session the PC closed while it held it for a resume only hears `4011`, as after a restart of the PC, so it signs in
+   again from the background too.
+   So windows on screen never go on pushing each other out, however many there are. The four places are not more, since the relay
+   lets in eight sessions for a PC in all: a browser with more of them would shut out the person's phone.
 5. **Requests.** Every request, event stream and WebSocket the app opens becomes a stream of the
    mux. The PC runs it through the same handler as a browser's request (`handleRequest` in
    [`apps/host/routes/dispatch.ts`](../apps/host/routes/dispatch.ts)), with the paired device as the one asking, so every
@@ -639,13 +655,19 @@ while that carrier is still attached and unconfirmed and before both the session
 carrier's cutoff. That never makes a second accept.
 
 **Attempts and the wait.** One attempt has one deadline on the phone: 5 s for the answer and the
-proof together, whichever carriers race. An attempt misses when it reached the PC (the relay said
+proof together, whichever carriers race. When the relays say the PC is away and the phone holds
+nothing the PC hasn't confirmed, that deadline moves on 5 s at a time while no answer came, up to 25 s:
+the request waits at the relays and goes through the moment the PC is there. Once an answer is taken
+the deadline moves no more, so the proof is never due later than 5 s after it. Asking every few
+seconds instead would open ten sockets a minute on each relay, whose limit is 30 a minute for one
+address. An attempt misses when it reached the PC (the relay said
 the PC is there, a direct socket opened, or an answer passed its checks) and didn't resume the
 session. An attempt that never reached the PC isn't a miss. After two misses the phone does a full
 handshake, with one exception that comes first: one recovery attempt per suspension, over the
 direct carriers alone. It follows the first miss in which a direct socket opened, or a second miss
 that cut a direct lane still opening, and it's the suspension's last attempt. A single `4011` ends
-only its lane; the phone goes to a full handshake at once when every lane of an attempt that reached
+only its lane, and those that wait at a relay for a PC that is away, since the PC is there; the phone
+goes to a full handshake at once when every lane of an attempt that reached
 the PC got `4011`, and at least one did. A lane that never reached it, such as a direct socket that
 failed, says nothing about the session. A lane that reached the PC is one with its answer, its
 refusal or a direct carrier's `assigned`; a relay's word that the PC is there doesn't count for this.
@@ -668,7 +690,7 @@ attached: the channel takes no new input or request from then on, and closes the
 `packages/mux/relay-channel.ts`). A carrier that is already detached, or a `GOAWAY` that doesn't
 arrive, leaves the PC holding the session until its deadline or one of the ends below. A closed tab, a killed app and a
 reload send nothing either; the PC holds those sessions for the window too, and the limit of 4
-sessions per device bounds how many. A suspended session keeps its place in the PC's session table and gives way before any live one is refused. Revoking the
+sessions per device bounds how many. A suspended session keeps its place in the PC's session table and gives way before any live one is refused, and before any live one of its own device. Revoking the
 device, a role change, a link to another key or stopping the relay ends a suspended session at once,
 and a later resume gets `4011`. Turning direct connections off ends every session whose last confirmed carrier was a direct one, one a
 resume moved there and one held since that carrier was lost included: the PC drops its resume state before
@@ -702,7 +724,8 @@ a draft, and the draft says a line break was left out. Nothing typed crosses a f
 from the old session may already have run, or may have been a password for a prompt that's gone.
 
 So an action on its way is released at most a few seconds late: the gap the check accepted, up to
-2 s, and one attempt of up to 5 s. These bound when the app releases it, not when the PC runs it.
+2 s, and one attempt of up to 5 s. An attempt that waits longer for a PC that is away holds no such
+action. These bound when the app releases it, not when the PC runs it.
 
 ## Ovis Mux v1
 
@@ -741,7 +764,7 @@ For reviewers and other clients: `FrameType` and the payload types in
 | `0x05` | `SESSION_ERROR` | either | a `code` from [Errors](#errors-and-close-codes) and a short `message` |
 | `0x06` | `GOAWAY` | either | `shutdown` or `id_exhausted`, the last stream ID taken, how long to drain (up to 5 seconds) |
 | `0x07`, `0x08` | `PING`, `PONG` | either | a 64-bit number, echoed |
-| `0x09` | `RECEIVED` | either | how many bytes have arrived so far (the receipt budget) |
+| `0x09` | `RECEIVED` | either | how many frames have arrived so far, `RECEIVED` itself not counted (the receipt budget) |
 | `0x10` | `HTTP_OPEN` | phone | method, path and query, headers, whether a body follows |
 | `0x11` | `HTTP_ACCEPT` | PC | nothing: the PC takes the request body |
 | `0x12` | `HTTP_HEADERS` | PC | status and headers |
@@ -816,7 +839,8 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   [`scripts/shell-build.ts`](../scripts/shell-build.ts)), in a frame sandboxed with `allow-scripts`
   alone. Until you press **Run scripts** above the page, the host draws it in a frame of its own
   that allows no script (`sandbox=""`), so nothing in the page runs; after the press it writes the
-  page into its own document. The host's Content-Security-Policy is the PC's policy for rendered
+  page into its own document. A tab beside a pane remembers the press for that file in this browser
+  until **Stop scripts** (`apps/web/src/lib/pageScripts.ts`). The host's Content-Security-Policy is the PC's policy for rendered
   pages (`pagePolicy(null)`), so the page's inline scripts run once you asked for them, while the
   sandbox's opaque origin keeps it away from the app, its device keys and the relay connection.
   As on a direct connection, the PC puts the page's own pictures, scripts and media into it, up to
@@ -875,7 +899,7 @@ the engine's limits in [`packages/mux/relay-mux-engine.ts`](../packages/mux/rela
 | Request body | 64 MiB | `413` |
 | WebSocket message | 1 MiB; 3 MiB from the PC to a phone that offered `large-ws-messages` | the socket closes with `1009` |
 | Queued to send | 4 MiB, at most 3 MiB of it outside terminals | that stream is reset (`resource_exhausted`) |
-| Admission | `AUTH_OK` within 10 seconds | the session ends (`timeout`) |
+| Admission | `AUTH_OK` within 10 seconds of the protected channel opening, and within 15 seconds of the PC opening its data socket ([how a connection is made](#how-a-connection-is-made) says what a verification under way gets) | the session ends (`timeout`), or the socket closes |
 | Keepalive | the PC sends `PING` after 20 seconds without traffic and waits 60 seconds for `PONG` | the session ends (`timeout`) |
 | Request time | 60 seconds unless the route sets another, none for the PC list's event stream | the stream is reset (`upstream_lost`) |
 | A reader that takes nothing | 30 seconds | the stream is reset (`slow_consumer`) |
@@ -896,13 +920,13 @@ app whose `HELLO` offered `account-opens-all-1`: an older one hears `auth_failed
 | `unsupported_extension` | one side requires a feature the other lacks |
 | `unsupported_transport` | the connection can't carry a full-size frame |
 | `protocol_error` | a malformed frame, or one out of order, such as a request before `AUTH_OK` |
-| `auth_failed` | a wrong, spent or expired pairing code, an unknown device or a bad signature, a pairing while the PC takes none after too many failures, and every admission on a serve-only PC |
+| `auth_failed` | a wrong, spent or expired pairing code, an unknown device or a bad signature, a pairing while the PC takes none after too many failures, every admission on a serve-only PC, and an app up to 0.5.17 that asks to pair without a code: it then asks for a new QR code or link |
 | `auth_revoked` | the device was revoked |
 | `auth_changed` | the device's role changed while it was connected; its terminal sockets close with 1008 and the app reconnects by itself with the new role. Also when a link moved the device's row to another key (every session of the old key but the linking one ends), and when a revoke left the row in place. Renaming a device ends no session |
 | `flow_control_error` | data past a stream's window |
-| `resource_exhausted` | too many new streams or frames a second, or a queue over its limit |
+| `resource_exhausted` | too many new streams or frames a second, a queue over its limit, or no place among the PC's signed-in sessions (eight on the PC, four for one device key, whose oldest gives way) |
 | `timeout` | admission or a keepalive took too long |
-| `internal_error` | something failed on the other side |
+| `internal_error` | something failed on the other side. Also a device's sign-in or session while the PC cannot tell who its devices are: `devices.json` cannot be read or is gone from a PC that noted it kept one (`registry_written` in `account-pc.json`; without that note the PC reads as a new one), or a removal could not be written. The app keeps its key and tries again. While only `devices.json` cannot be read, a device the account lists still gets in, unless it was removed on this PC. While only the install's other state folder could not be merged, a sign-in with the account's key hears `auth_failed` as ever, so the app opens by the pairing it saved |
 | `held` | the PC keeps this device waiting (older PCs); the app shows a neutral waiting line and retries |
 | `not_listed` | this device is not on the account's list this PC read (removed, or signed out) |
 | `admission` | this PC no longer admits this device |
@@ -959,17 +983,22 @@ What the app on the phone shows when a connection doesn't come up, for the commo
 
 | Screen | When |
 | --- | --- |
-| Could not reach this machine | no answer from the relay within 10 seconds, or the connection to it failed (the words say the relay); or the PC answered but admission didn't finish within 10 seconds (the words say so) |
+| Could not reach this machine | no answer from the relay within 10 seconds, or the connection to it failed (the words say the relay); or the PC answered but admission didn't finish within 10 seconds (the words say so). A page that could not reach the relay tries again once by itself when the network comes back |
 | Machine offline | the relay answered, but the PC didn't within 15 seconds (25 on a reconnect): its Ovis is stopped or not connected to the relay |
 | That pairing code no longer works | the code was wrong, spent or expired |
 | This device was removed from … | the device was revoked; the phone has deleted its key |
 | … has a new identity | the PC's key isn't the one the phone paired with, or the saved key isn't the one the PC's `server_id` is worked out from |
 | This link is not …'s | the link's key isn't the one its `server_id` is worked out from: refused before any connection every time it's opened, Forget or not, with only **Back**; nothing is saved or removed |
 | This phone forgot … | **Forget this PC** on the new-identity screen removed the saved key; it pairs with nothing, so pairing again needs a new QR code from the PC itself. Forget never makes a forged link pairable: opened again, it is refused again |
-| Update needed | the PC speaks another relay protocol or mux version |
+| … is not ready to connect | the words say which: the PC's account service did not answer it (`account_unreachable`); the PC has to be added to the account again (`account_readd_required`); or every connection the PC takes at once is open, 8 at the relay (`1013`, `too many clients for this server`) or 8 signed-in sessions on the PC (`resource_exhausted`), and one has to close (when an Ovis relay is the full one, the page asks the other Ovis relay too, and says that the PC is off if it is not there). For the first two a PC's own page does not end here: it keeps waiting and trying, with the reason under **Waiting for …** |
+| Your Ovis account did not answer | this device asked the account service itself and got no answer within 8 seconds |
+| … is not in your account yet | the PC refused the account's sign-in, and its version (0.5.9 or later) takes one: so it is in no account. The phone app offers its scanner |
+| … did not accept your account | the PC refused the account's sign-in and told no version, so whether it is too old or in no account isn't known; the words say so |
+| Update needed | the PC speaks another relay protocol or mux version, or is too old for the account's sign-in. The words name the PC when it runs the older Ovis, and neither side when the versions don't tell |
+| This page is out of date | the browser page and the PC don't fit together and the PC runs the newer Ovis; the page offers a reload |
 | Connection blocked | the relay (or, on a direct path, the network) changed the security offer (`4012`), and the one direct try didn't connect. **Try again** and **Back**; nothing retries by itself ([What you see](#what-you-see-when-security-changes)) |
 | Update Ovis on … | the PC is older than the app supports ([Versions](#versions)) |
-| Update the app | the phone app's own copy of the client is older than the PC supports ([Versions](#versions)) |
+| Update the app | the phone app's own copy of the client is older than the PC supports, or the two don't fit together and the PC runs the newer Ovis ([Versions](#versions)) |
 | This pairing link is damaged | the link's offer doesn't parse or names another PC than its path |
 
 ## Versions
@@ -979,7 +1008,7 @@ can be apart.
 
 - **Relay protocol.** `RELAY_PROTOCOL` in [`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts), now 1, is
   the envelope's first byte and `WELCOME`'s `relay_protocol`. An app and a PC on different ones can't
-  talk, and the app stops at **Update needed**. The relay service has a wire version of its own in
+  talk, and the app stops at the screen that names the older side, or at **Update needed** when it can't tell. The relay service has a wire version of its own in
   its address (`v=1`) and closes a socket that asks for another with 1008.
 - **Oldest PC.** The app connects to any PC from `MIN_SERVER_VERSION` in `packages/mux/relay-mux.ts` on:
   0.4.21, just below 0.4.22, the first release with the relay, so every PC that has the relay passes. A PC below
@@ -1057,7 +1086,9 @@ the same network or Tailscale, SSH, and a relay you run yourself need no account
   renewal a minute on a socket and drops any sooner unanswered, so a pass that follows another
   within that minute goes out once it has passed (65 s after the one before), and one that came
   while a control socket was still being let in goes out as soon as that socket is. The file names the
-  account service the pass came from, and a pass from another one (a staging one) is never sent.
+  account service the pass came from, and a pass from another one (a staging one) is never sent. It
+  names the account the pass was asked for under too: a PC that starts in another one (it moved and
+  stopped before the new pass came) asks for a new pass at once, not after the 12 hours.
   While `OVIS_ACCOUNT_SERVICE_URL` cannot be used, the saved pass still holds until it runs out.
 - **Sending it.** In the `x-ovis-relay-pass` header of every socket the PC opens to Ovis's relays,
   never in the address, and never to any other relay (`OVIS_RELAY_URL` naming your own). A pass only
@@ -1118,7 +1149,8 @@ stalled peer past its outbound queue budget closes with `1013`. Tune the limits 
 `--max-queued-per-address-bytes` (or their `RELAY_*` environment variables;
 [apps/relay/README.md](../apps/relay/README.md#running-your-own)). Behind a TLS proxy on the same machine every
 connection comes from the proxy's address, so size the per-address limit for the whole deployment
-and limit addresses at the proxy instead.
+and limit addresses at the proxy instead, or name the proxy with `--trusted-proxy` so that the relay
+counts the addresses it forwards.
 
 To run your own relay, or your own copy of the app, see
 [Running your own relay](guide.md#running-your-own-relay) and
@@ -1138,23 +1170,37 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   answering, is cached in `relay/region.json` under `OVIS_STATE_DIR` for 24 hours and becomes the
   PC's primary active relay advertised in pairing offers and its account directory listing; otherwise
   it stays on `relay.ovis.sh`. While the primary relay is regional, the PC keeps a transitional
-  global `relay.ovis.sh` fallback link open and returns `[activeRelay, globalRelay]` in `AUTH_OK`
+  global `relay.ovis.sh` link open and returns `[activeRelay, globalRelay]` in `AUTH_OK`
   when a client offers `relay-hints`, so released `v0.5.17` mobile builds with global-only saved
-  pairings remain reachable and learn the regional relay. If a non-pinned regional relay hits three
-  consecutive `relay_unreachable` failures, the PC promotes the global fallback link (or opens
-  `relay.ovis.sh`) as its primary link. Setting `OVIS_RELAY_URL` pins the PC to that relay alone (no
-  measuring, no fallback link, and no failover).
+  pairings remain reachable and learn the regional relay. Setting `OVIS_RELAY_URL` pins the PC to that
+  relay alone (no measuring, no second link, and no failover).
+- **Both links stay open, and only their roles change**
+  ([`apps/host/relay/primary-relay.ts`](../apps/host/relay/primary-relay.ts), checked by
+  `formal/relay-primary.tla.ts`). After three `relay_unreachable` failures of the regional relay in a
+  row, the global one is the primary one. A failure counts only while the global link is online: with
+  both down, nothing tells a broken regional relay from a PC without a network, and there is no
+  better relay to change to. The link to the regional relay goes on trying as every control link does:
+  1 second longer per failed attempt up to 30 seconds, each wait varied by up to 20%. After a refusal
+  for the pass it waits for a new pass, or for 30 minutes, and after a permanent refusal of the PC's
+  key it stops. Once it was online for a minute without a break, or
+  at once when the global relay is away, the regional relay is the primary one again. No link is
+  closed for a change, so a session goes on over the relay it is on, and one that waits to be resumed
+  can be resumed over either.
 - **The client discovers Ovis relays in both directions.** A client (phone app, desktop app, or
   browser) tries Direct first when supported, then opens the PC's advertised relay (`offer.relay`).
-  If that relay is unreachable or reports the PC offline (`RelayUnreachableError` or
-  `RelayPcOfflineError`, before the PC answers), `openRelayChannelWithFallback` in
-  [`packages/mux/relay-channel.ts`](../packages/mux/relay-channel.ts) tries the remaining Ovis-owned
-  relays from `relayFallbacks(offer.relay)` (global <-> regional) in order and persists the working
-  Ovis relay on the saved pairing after `AUTH_OK`. If `offer.relay` was left early on
-  `pc_online: false` and every fallback also reports the PC offline, the client rechecks
-  `offer.relay` once and waits for the PC to come online instead of abandoning it during startup
-  measurement. A client never falls back from a self-hosted relay, so a self-hosted one is never
-  traded for Ovis's.
+  If that relay says the PC is not there, can't be reached, or brings nothing from the PC within 2
+  seconds, the client asks the remaining Ovis-owned relays from `relayFallbacks(offer.relay)`
+  (global <-> regional) beside it (`searchRelays` in
+  [`packages/mux/relay-search.ts`](../packages/mux/relay-search.ts)). A relay says once whether it has
+  the PC and nothing when the PC comes later, so the client keeps waiting on every relay that has
+  nobody for it: the PC may come back on any of them. A relay that can't be reached is asked again
+  after about 1, 4 and then every 16 seconds while another one waits; one that turned the client away
+  because too many wait there is asked again only by the next try. The first relay the PC is heard
+  on goes on and the others are closed, before anything that counts is sent, so a pairing code is
+  used once. A resume asks the relays in the same way, within one attempt, and so does a reconnect;
+  each begins with the relay that worked last. After `AUTH_OK` the working Ovis relay is saved with
+  the pairing. The PC is called offline only when every relay was asked and none has it. A client
+  never falls back from a self-hosted relay, so a self-hosted one is never traded for Ovis's.
 - **Single app origin.** Every hosted-app link uses `https://app.ovis.sh` regardless of which relay
   carries the session.
 
@@ -1207,7 +1253,7 @@ plugin; a browser stays on the relay.
   back by itself; 5 s to finish the handshake and
   15 s to sign in, and no message larger than one protected mux frame. Signed-in sessions count
   against one set of limits whichever way they came (relay link and direct carriers together):
-  eight at once and four per device key, whose oldest gives way once the new one is used (its first stream): until
+  eight at once and four per device key, of which one held for a resume, else the oldest, gives way once the new one is used (its first stream): until
   then it may be one of the app's racing carriers, which makes nothing give way, and past three of those for one
   device key the oldest of them does. With every place taken, a device already at its share still gets its racing
   carriers in (used, one replaces its own oldest), three past every place for each such device at most, so another

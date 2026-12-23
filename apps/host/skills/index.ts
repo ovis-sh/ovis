@@ -42,6 +42,8 @@ export interface AgentCommandSource {
   readonly chatPaletteHidden?: readonly string[];
   /** the builtins whose argument Chat picks in the pane's model switch (SlashCommand.picker) */
   readonly pickers?: Readonly<Record<string, NonNullable<SlashCommand["picker"]>>>;
+  /** `<command> <subcommand>`: opens a full-screen view of the agent's own, which only its terminal shows, whatever follows it */
+  readonly views?: readonly string[];
   readonly pin?: string | readonly string[];
   readonly skillsOverrideBuiltins?: boolean;
 }

@@ -30,7 +30,8 @@ import { cmdTranscriptPath } from "../agents/cmd/cmd.ts";
 import { defaultDevinDbPath } from "../agents/devin/devin.ts";
 import { resolveGrokSession } from "../agents/grok/grok-store.ts";
 import { AgyUnavailable, agyCatalogOffThread } from "../agents/agy/agy.ts";
-import { resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
+import { sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
+import { agyShownStore, type AgyReading } from "../agents/agy/agy-windows-reading.ts";
 import { MuseLogUnreadable, resolveMuseSession } from "../agents/muse/muse-store.ts";
 import { programName } from "../../../packages/hc/agent-identity.ts";
 import { kimiTranscriptForPane } from "../agents/kimi/kimi.ts";
@@ -40,6 +41,7 @@ import type { ToldSession } from "../approvals/hub.ts";
 import { processInDeepSleep, readProcessBirth } from "../platform/process-owner.ts";
 import { ConversationNotStarted, ConversationReadPending, ConversationUnavailable, openBound, readBound, type StreamSource } from "../agents/common/conversation-shared.ts";
 import { hermesTranscriptForPane } from "../agents/hermes/hermes.ts";
+import { isHermesForeground } from "../agents/hermes/hermes-process.ts";
 import { geminiResolveTranscript, isGeminiProcess } from "../agents/gemini/index.ts";
 import { isContextClear } from "../agents/common/transcript-records.ts";
 import { opencodeStartScreenUnused } from "../agents/common/start-screen.ts";
@@ -91,11 +93,21 @@ const NPM_ENTRIES: Partial<Record<string, RegExp>> = {
   pi: PI_NPM_ENTRY,
 };
 
+/**
+ * The agents whose own check reads the whole command, where a script's name alone does not tell. A Map: a program may
+ * give its pane any agent name, `toString` too, and that must find no check here.
+ */
+const OWN_CHECKS = new Map<string, (entry: { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }) => boolean>([
+  ["omo", ({ argv }) => isOmoProcess(argv ?? [])],
+  ["hermes", isHermesForeground],
+]);
+
 export function agentProcesses<T extends { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }>(processes: readonly T[], agent: string): T[] {
   const native = processes.filter((entry) => programName(entry.argv?.[0] ?? entry.argv0 ?? entry.name ?? "") === agent);
+  const ownCheck = OWN_CHECKS.get(agent);
   const interpreted = processes.filter((entry) => {
+    if (ownCheck) return ownCheck(entry);
     const argv = entry.argv ?? [];
-    if (agent === "omo") return isOmoProcess(argv);
     const runtime = programName(argv[0] ?? "");
     return ["node", "bun", "python", "python3"].includes(runtime) && programName(argv[1] ?? "") === agent
       || ["node", "bun"].includes(runtime) && NPM_ENTRIES[agent]?.test(argv[1] ?? "") === true;
@@ -551,13 +563,15 @@ export async function copilotTranscriptPath(pane: HerdrPane, panes: readonly Her
 }
 
 export type ResolvedTranscript =
-  | ({ path: string; codexHome?: string; agy?: AgyStore; piAgentDir?: string | null; ompBlobs?: string | null;
+  | ({ path: string; codexHome?: string; agy?: AgyStore | AgyReading; piAgentDir?: string | null; ompBlobs?: string | null;
     ompFile?: string | undefined;
     piFile?: string;
     piSelection?: PiBranchSelection | undefined;
     gjcFile?: string;
     omoFile?: string;
     claudeFile?: string;
+    /** the config dir its process proved to run in; absent where the server's stands in for it */
+    claudeStore?: string;
     codexFile?: string; kimiOwner?: string } & (
     | { source: Exclude<StreamSource, "copilot-transcript" | "grok-transcript"> }
     | { source: "grok-transcript"; grokDatabase?: string }
@@ -646,7 +660,7 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
       return { source: "muse-transcript", path };
     }
     if (agent === "agy") {
-      const found = await resolveAgyStore(pane);
+      const found = await agyShownStore(pane);
       if (!found) throw new ConversationUnavailable("no_session_path");
       let transcriptExists: boolean;
       try { transcriptExists = !!statSync(found.path, { throwIfNoEntry: false }); }
@@ -658,7 +672,7 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
         // greeting already shown for this session or its unused process, but never infer one.
         const firstTurn = pane.agent_status === "working" && catalog.indices.size === 1 && catalog.indices.has(0)
           && (agyHistoryId === `unwritten:${found.session}` || agyHistoryId === `unwritten:agy:${pane.pane_id}:${found.pid}:${found.started}`);
-        if ((catalog.indices.size !== 0 && !firstTurn) || !sameAgyStore(found, await resolveAgyStore(pane))) throw new ConversationUnavailable("transcript_missing");
+        if ((catalog.indices.size !== 0 && !firstTurn) || !sameAgyStore(found, await agyShownStore(pane))) throw new ConversationUnavailable("transcript_missing");
         throw new ConversationNotStarted(found.session, "agy-transcript", found.path);
       }
       return { source: "agy-transcript", path: found.path, agy: found };
@@ -673,9 +687,10 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
     }
     if (agent === "claude") {
       const proofs = new Map<string, string>();
-      const path = await claudeTranscriptPath(paneId, [cwd, pane.foreground_cwd], undefined, known, proofs);
+      let store: string | undefined;
+      const path = await claudeTranscriptPath(paneId, [cwd, pane.foreground_cwd], undefined, known, proofs, undefined, (dir) => { store = dir; });
       const claudeFile = proofs.get(path);
-      return { source: "claude-transcript", path, ...(claudeFile === undefined ? {} : { claudeFile }) };
+      return { source: "claude-transcript", path, ...(claudeFile === undefined ? {} : { claudeFile }), ...(store === undefined ? {} : { claudeStore: store }) };
     }
     if (agent === "omp") {
       const authorized = await ompTranscriptPath(paneId, sessionCwd, known);

@@ -3,16 +3,19 @@
  * its own window and only with its own binding's account; the added PC answers its owner's recovery socket with its public
  * relay fields, and binds only on its own admission for that account.
  */
-import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { startBunRelay, type BunRelay } from "../../relay/bun.ts";
 import { importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
+import { privateStateFs } from "../platform/private-state.ts";
 import { handleRequest } from "../routes/dispatch.ts";
 import { pairingPc, setUpFor, type Pc } from "./pairing.test-helpers.ts";
 import { askRecovery } from "./recovery.ts";
+import { DeviceStore } from "../services/access/devices.ts";
+import { PcAccountState } from "./pc-binding.ts";
 
 const pcs: Pc[] = [];
 const relays: BunRelay[] = [];
@@ -92,6 +95,33 @@ test.skipIf(process.platform === "win32")("a PC already in that account whose re
   expect(existsSync(join(b.stateDir, "relay", "state.json"))).toBe(false);
   expect(await askRecovery(b.stateDir, { act: "account_add_take", account: "acct_1", server_id })).toEqual({ account: "acct_1", relay: { phase: "online", blocked: null } });
   expect(await relayPhase(b)).toBe("online");
+});
+
+/** A PC in acct_1 whose device list is gone, as its next start finds it. */
+function inAccountWithoutList(stateDir: string): void {
+  const state = PcAccountState.open(stateDir);
+  new DeviceStore(stateDir, null, null, { pc: state }).closeGate();
+  state.bindByService("acct_1", "1".repeat(32));
+  rmSync(join(stateDir, "devices.json"));
+}
+
+test.skipIf(process.platform === "win32")("a PC still in that account whose device list is gone gets a new one by a re-add, and one the disk does not take is told", async () => {
+  const quiet = [spyOn(console, "error").mockImplementation(() => {}), spyOn(console, "warn").mockImplementation(() => {})];
+  const b = await pc({ relayPort: localRelay(), startRelay: false, prepare: inAccountWithoutList });
+  b.closes.push(() => { for (const spy of quiet) spy.mockRestore(); });
+  const list = join(b.stateDir, "devices.json");
+  expect(b.devices.error).toContain("devices.json is gone");
+  const rename = privateStateFs.renameSync;
+  const fault = spyOn(privateStateFs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).endsWith("devices.json")) throw new Error("disk full");
+    rename(from, to);
+  });
+  try { expect(await inspectAndTake(b, "acct_1", false)).toEqual({ error: expect.stringContaining("disk full") }); }
+  finally { fault.mockRestore(); }
+  expect(existsSync(list)).toBe(false);
+  expect(await inspectAndTake(b, "acct_1", false)).toEqual({ account: "acct_1", relay: { phase: "online", blocked: null } });
+  expect([b.devices.error, b.devices.account(), b.devices.gated]).toEqual([null, "acct_1", true]);
+  expect(JSON.parse(readFileSync(list, "utf8"))).toEqual({ gate_closed_at: expect.any(String), devices: [] });
 });
 
 test.skipIf(process.platform === "win32")("a take refused as another account's PC, for another identity, or on a bridge turns nothing on", async () => {

@@ -11,6 +11,12 @@ interface CapacitorBridge {
   PluginHeaders?: ReadonlyArray<{ name?: unknown; methods?: ReadonlyArray<{ name?: unknown }> }>;
 }
 
+/**
+ * What the Android app asks its page on Back, before the step back or the way out of the app that Back is otherwise
+ * (MainActivity.java pageBack). A page with a way back that no history entry holds takes the press: it cancels the event.
+ */
+export const APP_BACK_EVENT = "ovis-back";
+
 export const PUSH_PLUGIN = "OvisPush";
 export const CLIPBOARD_PLUGIN = "OvisClipboard";
 

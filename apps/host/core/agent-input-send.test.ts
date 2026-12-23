@@ -11,6 +11,7 @@ import type { CommandAnswer } from "../agents/codex/codex-command.ts";
 import type { CodexCommand } from "../agents/common/command-driver.ts";
 import { HerdrError } from "../herdr/client.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import { noteCodexChat } from "../panes/codex-chat-shown.ts";
 import { createSubmitText } from "./composer.ts";
 
 const FIXTURES = join(import.meta.dir, "../../web/src/lib/fixtures-input-rows");
@@ -367,6 +368,54 @@ it("judges Codex's own screens and its composer on the same last read: a dialog 
   next = { visible: effort, live: effort };
   expect((await refused()).code).toBe("agent_blocked");
   expect(prompted()).toBeFalse();
+});
+
+it("sends to Codex's side chat only what was written in it, and to the main one only what was written there", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  const layouts = readFileSync(join(import.meta.dir, "../fixtures/codex-side-chat-layouts-0.179.0.txt"), "utf8").split(/^## /m);
+  const layout = (name: string) => layouts.find((section) => section.startsWith(`${name}\n`))!.slice(name.length + 1).trimEnd();
+  const inFront = { side: ["herdr-core, 90 columns: side", "herdr-core, 160 columns: side at work"].map(layout), main: [layout("herdr-core, 90 columns: main")] };
+  try {
+    for (const shown of ["main", "side"] as const) for (const front of ["main", "side"] as const) for (const screen of inFront[front]) {
+      noteCodexChat("w:p1", "t1", shown);
+      screens = { visible: screen }; calls = [];
+      if (shown === front) { await submit(); expect(prompted()).toBeTrue(); }
+      else { expect(await refused()).toMatchObject({ code: "pending_target_changed", check: "codex-other-chat-in-front" }); expect(prompted()).toBeFalse(); }
+    }
+    // Chat showed neither, or another terminal's: sent to the one in front, as before
+    for (const note of [() => noteCodexChat("w:p1", "t1", null), () => noteCodexChat("w:p1", "t0", "main")]) {
+      note(); calls = []; screens = { visible: inFront.side[0]! };
+      await submit();
+      expect(prompted()).toBeTrue();
+    }
+  } finally { noteCodexChat("w:p1", "t1", null); }
+});
+
+it("keeps the Codex chat a message came from, though Chat goes over to the other one while the send waits", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  const layouts = readFileSync(join(import.meta.dir, "../fixtures/codex-side-chat-layouts-0.179.0.txt"), "utf8").split(/^## /m), name = "herdr-core, 90 columns: side";
+  screens.visible = layouts.find((section) => section.startsWith(`${name}\n`))!.slice(name.length + 1).trimEnd();
+  noteCodexChat("w:p1", "t1", "main");
+  try {
+    const sent = createSubmitText({
+      options: { submitDelayMs: 0 }, lastTyped: new Map([["w:p1", Date.now()]]), attachments: new Map(), terminalAttach: async () => false,
+      SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 50, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+    })("w:p1", "for main", "for main", Date.now(), false);
+    noteCodexChat("w:p1", "t1", "side");
+    await expect(sent).rejects.toMatchObject({ code: "pending_target_changed", check: "codex-other-chat-in-front" });
+    expect(prompted()).toBeFalse();
+  } finally { noteCodexChat("w:p1", "t1", null); }
+});
+
+it("does not send to a side chat of a narrow pane though the read has a row more above it", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  const layouts = readFileSync(join(import.meta.dir, "../fixtures/codex-side-chat-layouts-0.179.0.txt"), "utf8").split(/^## /m), name = "herdr-core, 50 columns: side";
+  screens.visible = `a row above\n${layouts.find((section) => section.startsWith(`${name}\n`))!.slice(name.length + 1).trimEnd()}`;
+  noteCodexChat("w:p1", "t1", "main");
+  try {
+    expect(await refused()).toMatchObject({ code: "pending_target_changed" });
+    expect(prompted()).toBeFalse();
+  } finally { noteCodexChat("w:p1", "t1", null); }
 });
 
 it("takes no colours from a viewport that is not the live screen: a draft shown there, over an empty live composer, is no draft", async () => {

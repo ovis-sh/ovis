@@ -59,6 +59,9 @@ export type ConfigExpectation =
   | { readonly kind: "pass"; readonly cfg: string }
   | { readonly kind: "violate"; readonly cfg: string; readonly invariant: string };
 
+/** Part `index` of `total`, from 1. */
+export interface Part { readonly index: number; readonly total: number }
+
 export interface VerifyTlaOptions {
   readonly suites: readonly TlaSuiteName[];
   readonly tsModels: readonly TsModel[];
@@ -66,6 +69,8 @@ export interface VerifyTlaOptions {
   readonly full: boolean;
   /** of `tsModels`, only those that read a file changed since this commit (scripts/verify-tla-touched.ts) */
   readonly since?: string | undefined;
+  /** of what the other options select, only this part's share of the configs and the runs (`partOf`) */
+  readonly part?: Part | undefined;
   readonly engine: TlaEngine;
   readonly workers: number;
   readonly configFilter: string | null;
@@ -332,6 +337,7 @@ export function parseCliArgs(
   let full = false;
   let fast = false;
   let since: string | undefined;
+  let part: Part | undefined;
   let engine: TlaEngine = "tla-ts";
   let workers = defaultWorkers;
   let configFilter: string | null = null;
@@ -401,6 +407,13 @@ export function parseCliArgs(
       if (!since) throw new Error("--since requires a commit (in a pull request's CI run, RATCHET_BASE).");
       continue;
     }
+    if (arg === "--part") {
+      const value = argv[++i] ?? "";
+      const [index, total] = (/^(\d+)\/(\d+)$/.exec(value)?.slice(1) ?? []).map(Number);
+      if (!index || !total || index > total || !Number.isSafeInteger(total)) throw new Error(`--part must be "k/n" with 1 <= k <= n, got "${value}".`);
+      part = { index, total };
+      continue;
+    }
     if (arg === "--config") {
       const value = argv[++i];
       if (!value) throw new Error("--config requires a .cfg file name.");
@@ -426,11 +439,11 @@ export function parseCliArgs(
     throw new Error(`--engine tlc (Java TLC) checks .tla specs only, not TypeScript formal/*.tla.ts models.`);
   }
 
-  return { suites: finalSuites, tsModels: finalTsModels, full: full || !explicitSelection, since, engine, workers, configFilter, help };
+  return { suites: finalSuites, tsModels: finalTsModels, full: full || !explicitSelection, since, part, engine, workers, configFilter, help };
 }
 
 const usage = (): string => [
-  "Usage: bun run verify:tla [--fast | --full | all | composer | pending | ts | <model>...] [--since <commit>] [--workers <n>] [--engine tla-ts|tlc] [--config <file.cfg>]",
+  "Usage: bun run verify:tla [--fast | --full | all | composer | pending | ts | <model>...] [--since <commit>] [--part <k/n>] [--workers <n>] [--engine tla-ts|tlc] [--config <file.cfg>]",
   "",
   "Runs Ovis's TLA+ specifications and TypeScript-native formal/*.tla.ts models.",
   "  --fast    ComposerLease.tla (13 configs) + the formal/*.tla.ts models under about 15 s, at their smaller bounds, and",
@@ -441,6 +454,7 @@ const usage = (): string => [
   `  <model>   One or more of: ${loadTsModels().map(({ name }) => name).join(", ")}`,
   "  --since   Of those models, with --fast the slow ones too, only the ones that read a file changed since the commit; all",
   "            but the slow ones where a changed file may affect them all",
+  "  --part    Of the configs, models and mutants, only every n-th, from the k-th on: the parts 1/n to n/n check each once",
   "",
   "A mutant is one break of a model's target, listed in the model's formal/<name>.model.json; the model must violate the rule it names.",
 ].join("\n");
@@ -468,6 +482,14 @@ export function tsRuns(models: readonly TsModel[]): TsRun[] {
     ...models.map(({ name, file }) => ({ name, file })),
     ...models.flatMap(({ name, file, target, mutants }) => mutants.map((mutant) => ({ name: `${name}::${mutant.name}`, file, mutant: { ...mutant, target } }))),
   ];
+}
+
+/**
+ * Every n-th of `items`, from the k-th on, or all where there is no part. Each item is in exactly one part, a new one with no
+ * list to add it to. The mutants of a model stand beside each other and take about as long, so the parts' times come out alike.
+ */
+export function partOf<Item>(items: readonly Item[], part: Part | undefined): Item[] {
+  return items.filter((_, at) => part === undefined || at % part.total === part.index - 1);
 }
 
 export const TLA_TOOLS_DIR = ".claude/tla-tools";
@@ -892,11 +914,12 @@ export async function runTsPool(runs: readonly TsRun[], poolSize: number, comman
   }
 }
 
-async function runTsModels(models: readonly TsModel[], workers: number, tlaIndexPath: string, full: boolean): Promise<boolean> {
-  const runs = tsRuns(models);
+async function runTsModels(models: readonly TsModel[], { workers, full, part }: VerifyTlaOptions, tlaIndexPath: string): Promise<boolean> {
+  const all = tsRuns(models);
+  const runs = partOf(all, part);
   const poolSize = Math.min(4, workers, runs.length);
   const label = poolSize === 1 ? "1 persistent Node worker" : `${poolSize} persistent Node workers`;
-  console.log(`\n[ts] formal/*.tla.ts (${models.length} models${full ? " at their larger bounds" : ""}, ${runs.length - models.length} mutants, ${label})`);
+  console.log(`\n[ts] formal/*.tla.ts (${models.length} models${full ? " at their larger bounds" : ""}, ${all.length - models.length} mutants, ${label})${part ? `, part ${part.index} of ${part.total}: ${runs.length} of the ${all.length} runs` : ""}`);
   return runTsPool(runs, poolSize, workerCommand(tlaIndexPath, 1, full));
 }
 
@@ -934,6 +957,7 @@ if (import.meta.main) {
         process.exit(2);
       }
     }
+    expectations = partOf(expectations, options.part);
     const ok =
       options.engine === "tla-ts"
         ? await runSuiteInProcess(suite, expectations, options, tlaTools!.indexPath)
@@ -942,7 +966,7 @@ if (import.meta.main) {
   }
 
   if (tsModels.length > 0) {
-    if (!(await runTsModels(tsModels, options.workers, tlaTools!.indexPath, options.full))) allOk = false;
+    if (!(await runTsModels(tsModels, options, tlaTools!.indexPath))) allOk = false;
   }
 
   const totalSecs = ((performance.now() - startedAt) / 1000).toFixed(2);

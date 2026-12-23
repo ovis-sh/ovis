@@ -284,32 +284,53 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     };
   }, [load, loadHealth]);
 
-  const afterCreate = useRef(new Set<() => boolean>());
+  /** the tabs made whose rows did not come yet, each with the PC it was made on and when that PC is asked for it */
+  const afterCreate = useRef(new Map<() => boolean, { readonly machineId: string; readonly due: number }>());
   const refetchWanted = useRef({ full: false, plain: false });
-  const scheduleRefetch = useCallback((full = false, missing?: () => boolean) => {
-    if (missing) afterCreate.current.add(missing);
-    else refetchWanted.current[full ? "full" : "plain"] = true;
+  const armRefetch = useCallback((ms: number) => {
     if (refetchTimer.current !== null) return;
     refetchTimer.current = window.setTimeout(() => {
       refetchTimer.current = null;
       const wanted = refetchWanted.current;
       refetchWanted.current = { full: false, plain: false };
       const fullRead = wanted.full && recovery.current.size > 0;
-      const missingTab = [...afterCreate.current].some((missing) => missing());
-      afterCreate.current.clear();
-      if (lockedRef.current !== true && (fullRead || wanted.plain || missingTab)) void read(fullRead);
-    }, REFETCH_DEBOUNCE_MS);
+      const now = Date.now();
+      const missingOn = new Set<string>();
+      let next = Infinity;
+      for (const [missing, { machineId, due }] of afterCreate.current) {
+        // more than the whole wait: the clock was set back meanwhile
+        const left = due - now > REFETCH_DEBOUNCE_MS ? 0 : due - now;
+        if (left > 0) { next = Math.min(next, left); continue; }
+        afterCreate.current.delete(missing);
+        if (missing()) missingOn.add(otherPcServer(machineId) === null ? "local" : machineId);
+      }
+      if (next !== Infinity) armRefetch(next);
+      if (lockedRef.current === true) return;
+      const missingHere = missingOn.delete("local");
+      if (fullRead || wanted.plain || missingHere) void read(fullRead);
+      for (const machineId of missingOn) currentOtherPcs()?.readRoster(machineId);
+    }, ms);
   }, [read]);
+  const scheduleRefetch = useCallback((full = false) => {
+    refetchWanted.current[full ? "full" : "plain"] = true;
+    armRefetch(REFETCH_DEBOUNCE_MS);
+  }, [armRefetch]);
 
   useEffect(() => () => {
     if (refetchTimer.current !== null) window.clearTimeout(refetchTimer.current);
     carrierBack();
   }, [carrierBack]);
-  const afterTabCreate = useCallback((missing: () => boolean) => {
+  /** A tab was made on `machineId`: that PC is asked for its roster unless its own push brings the row in time. */
+  const afterTabCreate = useCallback((missing: () => boolean, machineId = "local") => {
     if (!missing()) return;
-    if (stream.current.open && !stream.current.polling) scheduleRefetch(false, missing);
-    else void load();
-  }, [load, scheduleRefetch]);
+    const other = otherPcServer(machineId) === null ? null : currentOtherPcs();
+    const pushed = other === null ? stream.current.open && !stream.current.polling : other.pushes(machineId);
+    if (pushed) {
+      afterCreate.current.set(missing, { machineId, due: Date.now() + REFETCH_DEBOUNCE_MS });
+      armRefetch(REFETCH_DEBOUNCE_MS);
+    } else if (other === null) void load();
+    else other.readRoster(machineId);
+  }, [load, armRefetch]);
   return { ledger, recovery, reorderCoordinator, load, afterTabCreate, scheduleRefetch, onRosterStream, rosterConnection };
 }
 
@@ -319,7 +340,7 @@ function shownAfter(previous: Machine[], answer: RosterAnswer): Machine[] {
   return sameData(previous, next) ? previous : next;
 }
 
-export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef }: {
+export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef }: {
   machineSessions: MachineSessionRegistry;
   locked: boolean | null;
   onRosterStream: (update: RosterStreamUpdate, pollingOnly?: boolean) => void;
@@ -327,6 +348,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   ledger: RefObject<RosterLedger>;
   recovery: RefObject<Set<string>>;
   onRoster: ReturnType<typeof useAlertSignals>["onRoster"];
+  onPcRoster: ReturnType<typeof useAlertSignals>["onPcRoster"];
   reorderCoordinator: ReorderCoordinator;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
   rosterIn: () => void;
@@ -335,6 +357,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   onPaneStatus: ReturnType<typeof useAlertSignals>["onPaneStatus"];
   onPaneExited: ReturnType<typeof useAlertSignals>["onPaneExited"];
   onTerminalsLost: ReturnType<typeof useAlertSignals>["onTerminalsLost"];
+  /** the roster feed is connected, the first time or again: its first roster follows */
+  onRosterOpened: () => void;
   /** herdr moved a pane of a PC under a new ID (the server's pane-moved, #1503) */
   onPaneMoved: (machineId: string, from: string, to: string) => void;
   followFocusRef: RefObject<boolean>;
@@ -343,6 +367,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   splitRef: RefObject<SplitState | null>;
   pendingLink: RefObject<AppLink | null>;
   selectionHint: RefObject<{ machine: string; pane: string; workspace: string } | null>;
+  /** herdr's focus is followed to this pane, wherever it is drawn now */
+  onGo?: (machineId: string, paneId: string) => void;
   setSelectedPaneId: Dispatch<SetStateAction<string | null>>;
   setNotificationViewTarget: Dispatch<SetStateAction<NotificationTarget | null>>;
   setTerminalPeek: Dispatch<SetStateAction<TerminalPeek | null>>;
@@ -441,7 +467,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         pruneWaitingSends(rows);
         docPanels.observe(rows);
         observePaneSessions(rows);
-        onRoster(withOtherPcs(listed));
+        onRoster(withOtherPcs(listed), kept);
         reorderCoordinator.roster(withOtherPcs(listed), { kind: "event" });
         optimisticRoster.reconcileMachines(rows);
         setMachines((previous) => answer === undefined ? (sameData(previous, payload.machines) ? previous : payload.machines) : shownAfter(previous, answer));
@@ -479,6 +505,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         busy: deviceInUse(selectionRef.current), ownMove: movingHerdrFocusOn(machine.id),
       })) {
         selectionHint.current = null;
+        onGo?.(machine.id, message.pane_id);
         setSelectedPaneId(message.pane_id);
         setNotificationViewTarget(null); setTerminalPeek(null);
         setAutoSelected(true);
@@ -501,6 +528,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       pruneWaitingSends([row]);
       docPanels.observe([row]);
       observePaneSessions([row], readAfter);
+      onPcRoster(row);
       optimisticRoster.reconcileMachines([row]);
       reorderCoordinator.roster(withOtherPcs(pageRoster(machinesRef.current)), { kind: "event" });
     });
@@ -510,7 +538,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       ledger: ledger.current,
       polling: (on) => { pollingOnly = on; },
       // a paired PC's word about its own browser panels sent while the stream was down was lost: each of their lists is read again
-      opened: () => { flushPaneStatuses(); onRosterStream("opened", pollingOnly); preferencesResubscribedRef.current(); browserPanels.changedOnPcs(); },
+      opened: () => { flushPaneStatuses(); onRosterOpened(); onRosterStream("opened", pollingOnly); preferencesResubscribedRef.current(); browserPanels.changedOnPcs(); },
       // lost (the browser reconnects by itself): a shared-settings save waits for that instead of retrying
       lost: () => { flushPaneStatuses(); onRosterStream("lost"); preferencesDisconnectedRef.current(); },
       // the browser gave up on it (a proxy's 502 during a restart): a save nobody refused stops waiting for

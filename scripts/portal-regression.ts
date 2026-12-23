@@ -74,7 +74,10 @@ const reopenPhoneSettings = async (page: Page, portalOffered = true): Promise<vo
   await openPhoneSettings(page, portalOffered);
 };
 
-await withLiveBrowser({ tempPrefix: "herdr-portal-browser-", server: false }, async ({ root, browser }) => {
+await withLiveBrowser({ tempPrefix: "herdr-portal-browser-", server: false }, async (live) => {
+  const { root, browser } = live;
+  // a page opened without a pane shows the one herdr has in focus: beside another script on the lane's session, that script's, whose attach it then takes
+  const query = `/?pane=${encodeURIComponent((await live.createWorkspace({ cwd: root, label: "ovis-test-portal" })).root_pane.pane_id)}`;
   const portalBin = join(root, "portal");
   const exposeLog = join(root, "expose.log");
   const exposed = (): number[] => existsSync(exposeLog) ? readFileSync(exposeLog, "utf8").trim().split("\n").map(Number) : [];
@@ -137,7 +140,7 @@ await withLiveBrowser({ tempPrefix: "herdr-portal-browser-", server: false }, as
       language: "en",
       timeoutMs: 10_000,
       beforeGoto: async (_page, context) => { await portalFetchPage(context); },
-      url: origin,
+      url: `${origin}${query}`,
       waitUntil: "domcontentloaded",
     }, async ({ context: ownerContext, page: ownerPage, errors: ownerErrors }) => {
       await waitForFirstLoad(ownerPage.getByTestId("token-gate"));
@@ -176,7 +179,7 @@ await withLiveBrowser({ tempPrefix: "herdr-portal-browser-", server: false }, as
           await context.addCookies([{ name: DEVICE_COOKIE, value: watchToken, url: origin, httpOnly: true, sameSite: "Strict" }]);
           await portalFetchPage(context);
         },
-        url: origin,
+        url: `${origin}${query}`,
         waitUntil: "domcontentloaded",
         waitForLive: true,
         waitForLiveState: "attached",
@@ -376,7 +379,7 @@ await withLiveBrowser({ tempPrefix: "herdr-portal-browser-", server: false }, as
       language: "en",
       timeoutMs: 10_000,
       beforeGoto: async (_page, context) => { await portalFetchPage(context); },
-      url: `http://127.0.0.1:${blockedServer.port}`,
+      url: `http://127.0.0.1:${blockedServer.port}${query}`,
       waitUntil: "domcontentloaded",
       waitForLive: true,
       waitForLiveState: "attached",

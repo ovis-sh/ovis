@@ -1,8 +1,8 @@
 import { isRemoteRosterPc } from "../lib/relay/pcSession.ts";
 import { rowOnline, rowSessionUp, type PcRow } from "../lib/relay/pcRow.ts";
 import { CheckOpenAgain, AddBack, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
-import { pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { pcRefusalReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 
 import type { AddPcPreset } from "../lib/actions.ts";
@@ -47,7 +47,7 @@ import { accountServiceHere } from "../lib/account/ownWindow.ts";
 import { sshAddListed } from "../lib/account/sshAdd.ts";
 import { apiFetch } from "../lib/host.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
-import { closedBySignIn, ConnectPhoneDialog, relayOffered, relayPending } from "./ConnectPhoneDialog.tsx";
+import { closedBySignIn, ConnectPhoneDialog, relayOffered, relayPending, startsCodes } from "./ConnectPhoneDialog.tsx";
 import { ACCOUNT_QR_WATCH_EVENT, accountQrNoticeWaiting } from "../lib/accountQrWatch.ts";
 import { ADD_CONNECTION_EVENT, takeAddConnection, type AddConnectionTab } from "../lib/addConnectionRequest.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -168,9 +168,11 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const readAccountAgain = useCallback(() => setAccountChecks((count) => count + 1), []);
   const touchPhone = useMediaQuery("(pointer: coarse)");
   const selfRelay = touchPhone && relayOffered(relay) && relay.status?.phase === "online" && !relayReadOnly ? <UseRelayHere /> : null;
+  const [pairedDevices] = useState(createDeviceListStore);
+  const ownRow = useSyncExternalStore(pairedDevices.subscribe, pairedDevices.get)?.find((device) => device.current);
   const connectProps = {
     asked: connectAsked, plan, tailscale, platform: access?.platform, pairUrl,
-    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "portal",
+    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "portal" && (auth?.via !== "relay" || startsCodes(ownRow, pcAccount)),
     signedIn: account.signedIn, accountId: account.account, provider: account.provider, joinBySignIn,
     pcAddFromAccount, onAccountSetup: openAccount,
     account: accountService !== null && account.reachable ? { service: accountService, onOpen: openAccount, onSignedIn: (home: boolean) => {
@@ -184,7 +186,6 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     onPairingHeld: holdPairing, onRevokedAll,
   };
   const watching = auth?.role === "watch";
-  const [pairedDevices] = useState(createDeviceListStore);
   const [selectedOrbit, selectOrbit] = useOrbitSelection();
   const devicesGroup = useRef<HTMLElement>(null);
   const showDevices = useCallback(() => {
@@ -505,6 +506,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
   const dot = machineStatusDot(machine, row, directory);
   // the row recedes unless it is On, the word its green dot is drawn from, as the map counts it and as this list's link rows recede
   const online = rowOnline(row);
+  const refusal = pcRefusalReason(machine, t);
   const runtime = rowSessionUp(machine, row) && machine.runtime !== undefined ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
   return (
     <>
@@ -525,6 +527,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
         <span className="settings-description">{pcWordText(row.word, t)}</span>
         {row.route !== undefined && <span className="settings-description">{pcRouteText(row.route, row.routeWay ?? way, t)}</span>}
         <RemovalReason row={row} />
+        {refusal !== null && <span className="settings-description">{refusal}</span>}
         {runtime !== null && <span className="settings-description">{runtime}</span>}
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>

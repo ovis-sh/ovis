@@ -44,7 +44,7 @@ import { shownSidebarLists, showsWorkspaceTree } from "../lib/settings.ts";
 import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { useNow } from "../lib/liveClock.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
-import { machineErrorText, saysHerdrAway, sshFailure } from "../lib/userError.ts";
+import { machineErrorText, saysHerdrAway, sshFailure, sshFailureText } from "../lib/userError.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
@@ -59,7 +59,7 @@ import { MachineOffLine, retryDeadline, SpokenBreak, useRecheck } from "./Machin
 import { ProgressLine } from "./ProgressBar.tsx";
 import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { asksWhatToConnect, machineStatusDot } from "./machineStatusDot.ts";
-import { carrierLostWords, outOfReachReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
+import { carrierLostWords, outOfReachReason, pcRefusalReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
 import { pcWay } from "../lib/pcWay.ts";
 import { useUnreached } from "../lib/headerConnection.ts";
 import { SidebarPullRequestsContext, type WorkspacePrSelection } from "../lib/useSidebarPullRequests.ts";
@@ -569,18 +569,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;
-  const sshWords = ssh === null ? null : (() => {
-    const where = ssh.host === null ? machine.name : ssh.port === null ? ssh.host : `${ssh.host}:${ssh.port}`;
-    switch (ssh.reason) {
-      case "refused": return t("{where} refused the SSH connection: the PC may be off, or nothing answers on that port.", { where });
-      case "unknown-host": return t("{where} is not a name this web server can look up: check the address.", { where });
-      case "timeout": return t("{where} did not answer in time: check that the PC is on and reachable.", { where });
-      case "unreachable": return t("{where} cannot be reached from this web server: check the network.", { where });
-      case "auth": return t("{where} did not accept this web server's SSH key or password.", { where });
-    }
-  })();
+  const sshWords = ssh === null ? null : sshFailureText(ssh, machine.name, t);
   const away = session.away;
   const awayReason = pcRemovalReason(row, t) ?? (row.failure ? relayFailureText(t, row.failure, machine.name).copy : away === null ? null
+    : away === "refused" ? pcRefusalReason(machine, t)
     : away === "unresponsive" ? relayFailureText(t, "pc-unresponsive", machine.name).copy
     : machine.kind === "ssh" ? sshWords
     // the relay said it had nobody for this PC (RELAY_PC_SILENT)

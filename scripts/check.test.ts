@@ -2173,7 +2173,7 @@ describe("check CLI", () => {
     expect(readFileSync(join(cwd, "node_modules", "tla-args"), "utf8"), "fast mode runs verify:tla --fast").toBe("--fast");
   }, 60_000);
 
-  it.skipIf(process.platform !== "linux" || process.arch !== "x64")("fails fast mode when tla verification fails and skips it on later unit shards", () => {
+  it.skipIf(process.platform !== "linux" || process.arch !== "x64")("fails fast mode when tla verification fails, on every unit shard, each with its own part of the models", () => {
     const cwd = scratch();
     git(cwd, "init", "-q");
     git(cwd, "config", "user.name", "check test");
@@ -2187,7 +2187,7 @@ describe("check CLI", () => {
         "generate:themes": noOp,
         typecheck: noOp,
         lint: noOp,
-        "verify:tla": 'node -e "process.exit(3)" --',
+        "verify:tla": 'node -e "require(\'node:fs\').writeFileSync(\'node_modules/tla-args\',process.argv.slice(1).join(\' \'));process.exit(3)" --',
         build: 'node -e "const fs=require(\'node:fs\');fs.mkdirSync(\'dist\',{recursive:true});fs.writeFileSync(\'dist/index.html\',\'fixture\')"',
         "test:unit": noOp,
       },
@@ -2195,20 +2195,25 @@ describe("check CLI", () => {
     git(cwd, "add", ".gitignore", "package.json");
     git(cwd, "commit", "-qm", "fixture");
     const script = checkWithActionlintFixture(cwd);
+    const tlaArgs = () => readFileSync(join(cwd, "node_modules", "tla-args"), "utf8");
     const baseEnv: Record<string, string | undefined> = { ...process.env, CHECK_DIR: ".check" };
     for (const name of ["CHECK_REPORT", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "UNIT_SHARD"]) delete baseEnv[name];
 
     const first = spawnSync(process.execPath, [script, "fast"], { cwd, env: baseEnv, encoding: "utf8", timeout: 30_000 });
     expect(first.status).toBe(3);
+    expect(tlaArgs(), "without a shard, as on a PC, every model").toBe("--fast");
     const firstReport = JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { name: string; status: string; exitCode: number | null }[]; errors: string[] };
     expect(firstReport.steps.find((candidate) => candidate.name === "tla verification")).toMatchObject({ status: "failure", exitCode: 3 });
     expect(firstReport.errors).toEqual(["tla verification exited with code 3"]);
 
-    const second = spawnSync(process.execPath, [script, "fast"], { cwd, env: { ...baseEnv, UNIT_SHARD: "2/3" }, encoding: "utf8", timeout: 30_000 });
-    expect(second.status).toBe(0);
-    const secondReport = JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { name: string; status: string }[] };
-    expect(secondReport.steps.find((candidate) => candidate.name === "tla verification")).toMatchObject({ status: "skipped" });
-    expect(secondReport.steps.find((candidate) => candidate.name === "unit tests")).toMatchObject({ status: "success" });
+    for (const shard of ["1/3", "2/3"]) {
+      const part = spawnSync(process.execPath, [script, "fast"], { cwd, env: { ...baseEnv, UNIT_SHARD: shard }, encoding: "utf8", timeout: 30_000 });
+      expect([shard, part.status]).toEqual([shard, 3]);
+      expect(tlaArgs()).toBe(`--fast --part ${shard}`);
+      const report = JSON.parse(readFileSync(join(cwd, ".check", "report.json"), "utf8")) as { steps: { name: string; status: string }[] };
+      const status = (name: string) => report.steps.find((candidate) => candidate.name === name)?.status;
+      expect([status("lint"), status("tla verification"), status("unit tests")]).toEqual([shard === "1/3" ? "success" : "skipped", "failure", "success"]);
+    }
   }, 60_000);
 });
 

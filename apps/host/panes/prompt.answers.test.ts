@@ -24,7 +24,7 @@ import * as recordCards from "./record-cards.ts";
 
 import { labels, CLAUDE_EFFORT_HINT, CLAUDE_MODEL_CLOSED, claudeEffort, claudeModelList, CODEX_OPENS, codexLevels, codexModels } from "./prompt.fixture.ts";
 
-import { answer, card, dismiss, expectAnswer, withCard, withPane, heldScreen, menu, RESUME, gjcSelector, moving, gjcCustomScreen, QUESTION, DATASETS, editorCases, dialog, ALLOW, OMP, TARGETS, input, type Pane } from "./prompt.answers.fixture.ts";
+import { answer, card, codexQueueColors, dismiss, expectAnswer, withCard, withPane, heldScreen, menu, RESUME, gjcSelector, moving, gjcCustomScreen, QUESTION, DATASETS, editorCases, dialog, ALLOW, OMP, TARGETS, input, type Pane } from "./prompt.answers.fixture.ts";
 
 describe("an answer and the menu it was made for (1/4)", () => {
   test.each([false, true])("a late Claude screen read cannot replace the refreshed approval (live scope changed: %s)", async (changed) => {
@@ -222,7 +222,7 @@ describe("an answer and the menu it was made for (1/4)", () => {
       const result = await answer(prompt.id, { custom_text: "card words" });
       expect([result, pane.sent]).toEqual(status === 200
         ? [{ status: 200, code: undefined }, ["text:card words", "enter"]]
-        : [{ status: 409, code: "prompt_changed" }, ["text:card words"]]);
+        : [{ status: 409, code: "prompt_changed", answerTyped: true }, ["text:card words"]]);
     });
   });
 
@@ -281,7 +281,7 @@ describe("an answer and the menu it was made for (1/4)", () => {
       const sent = ["down", "down", "enter", "text:card words"];
       expect([result, pane.sent]).toEqual(status === 200
         ? [{ status: 200, code: undefined }, [...sent, "enter"]]
-        : [{ status: 409, code: "prompt_changed" }, sent]);
+        : [{ status: 409, code: "prompt_changed", answerTyped: true }, sent]);
     });
   });
 
@@ -377,7 +377,7 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         const prompt = (await card())!;
         pane.onSent = () => { pane.screen = "Working…\n"; };
         const result = await answer(prompt.id, choice);
-        expect(result).toEqual(verifiesEditor ? { status: 409, code: "prompt_changed" } : { status: 200, code: undefined });
+        expect(result).toEqual(verifiesEditor ? { status: 409, code: "prompt_changed", answerTyped: true } : { status: 200, code: undefined });
         expect(pane.sent).toEqual(verifiesEditor ? keys.slice(0, -1) : keys);
       });
     }
@@ -531,10 +531,18 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
     });
   }, 6_000);
 
-  test("answers a question of Codex's collapsed queue, and opens no queue for a request given up", async () => {
+  test.each([
+    ["alt+↑", "alt+up"],
+    ["shift+←", "shift+left"],
+    ["⇧←", "shift+left"],
+    ["alt+q", "alt+q"],
+    ["⌥q", "alt+q"],
+    ["alt+7", "alt+7"],
+    ["^shift+→", "ctrl+shift+right"],
+  ] as const)("answers Codex's collapsed queue only while the request and shortcut are current (%s)", async (hint, openKey) => {
     // the conversation's earlier answer on screen ties the pane to its rollout (herdr's report alone does not)
     const said = "The training data is split by date, so the evaluation never sees a later example.";
-    const collapsed = `\n\u2022 ${said}\n` + "\n• WAITING\n• Queued follow-up inputs\n  ? 2 questions · 8s\n    alt+↑ to answer\n› Ask Codex to do anything\n  GPT-6-Sol xhigh · ~/lab · Context 97% left\n";
+    const collapsed = `\n\u2022 ${said}\n` + `\n• WAITING\n• Queued follow-up inputs\n  ? 2 questions · 8s\n    ${hint} to answer\n› Ask Codex to do anything\n  GPT-6-Sol xhigh · ~/lab · Context 97% left\n`;
     const open = (at: number) => `\n• Queued follow-up inputs\n  1 of 2\n  Which split?\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n  ${at === 2 ? "›" : " "} 3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
     const item = (payload: unknown) => `${JSON.stringify({ type: "response_item", payload })}\n`;
     const ask = (call: string, count = 1) => item({ type: "function_call", name: "request_user_input_async", call_id: call, arguments: JSON.stringify({ questions: Array.from({ length: count }, () => ({ title: "Which split?", options: ["train", "test"] })) }) });
@@ -543,7 +551,17 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       mkdirSync(join(home, "sessions"), { recursive: true });
       pane.rollout = join(home, "sessions", "rollout.jsonl");
       pane.cwd = pane.root;
+      pane.colors = codexQueueColors;
       writeFileSync(pane.rollout, `${JSON.stringify({ type: "session_meta", payload: { id: "t", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1", 2)}`);
+      const original = (await card(home))!;
+      pane.screen = collapsed.replace(hint, openKey === "alt+q" ? "alt+↑" : "alt+q");
+      expect((await answer(original.id, { option_index: 1 }, { codexHome: home })).status).toBe(409);
+      expect(pane.sent).toEqual([]);
+      pane.screen = collapsed.replace(hint, "ctrl+c");
+      const unsupported = (await card(home))!;
+      expect((await answer(unsupported.id, { option_index: 1 }, { codexHome: home })).status).toBe(409);
+      expect(pane.sent).toEqual([]);
+      pane.screen = collapsed;
       const queued = (await card(home))!;
       expect(queued.queued).toBe("collapsed");
       let reads = 0;
@@ -562,7 +580,7 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       expect((await card(home))!.id).toBe(queued.id);
       let at = 0;
       pane.onSent = (sent) => {
-        if (sent === "alt+up") pane.screen = `• ${said}\n` + open(0);
+        if (sent === openKey) pane.screen = `• ${said}\n` + open(0);
         if (sent === "down") {
           at += 1;
           pane.screen = `• ${said}\n` + open(at);
@@ -573,16 +591,16 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         }
       };
       expect(await answer(queued.id, { option_index: 1 }, { codexHome: home })).toEqual({ status: 200, code: undefined });
-      expect(pane.sent).toEqual(["alt+up", "down", "enter"]);
+      expect(pane.sent).toEqual([openKey, "down", "enter"]);
 
       pane.sent.length = 0;
       pane.screen = collapsed;
       const later = (await card(home))!;
       const other = `• ${said}\n` + open(0).replace("Which split?", "Which metric?");
       pane.replyLostOn = "alt+down";
-      pane.onSent = (sent) => { pane.screen = sent === "alt+up" || sent === "alt+down" ? other : pane.screen; };
+      pane.onSent = (sent) => { pane.screen = sent === openKey || sent === "alt+down" ? other : pane.screen; };
       expect((await answer(later.id, { option_index: 0 }, { codexHome: home })).status).not.toBe(200);
-      expect(pane.sent).toEqual(["alt+up", "alt+down"]);
+      expect(pane.sent).toEqual([openKey, "alt+down"]);
     });
   });
 
@@ -707,10 +725,14 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         if (key === "enter") shown = "answered";
         redraw();
       };
+      const logged: string[] = [];
+      using log = spyOn(console, "log").mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
       const response = await answer(queued.id, { option_index: 1 }, { codexHome: home });
+      log.mockRestore();
       expect(response.status).toBe(status);
       expect(pane.sent.filter(key => key === "enter")).toHaveLength(status === 200 ? 1 : 0);
       if (status === 200) expect(pane.sent).toEqual(["alt+up", "down", "enter"]);
+      else expect(logged.join("\n")).toEndWith('prompt_matched=true outcome=prompt_changed changed="queue or conversation"');
     });
   });
 
@@ -1062,6 +1084,45 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       expect(await answer(first.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
       await expectAnswer(pane, first.id, { option_index: 0 }, 409, ["enter"]);
       expect((await card())!.id).not.toBe(first.id);
+    });
+  });
+
+  test("says in the log which part of a card changed when it refuses its answer, and no word of the screen", async () => {
+    const logged: string[] = [];
+    using _log = spyOn(console, "log").mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
+    // `at`: the read of the answer that first sees the change; none: it is there before the answer
+    const changed = async (agent: string, before: string, after: string, at?: number): Promise<string | undefined> => {
+      let line: string | undefined;
+      await withPane(agent, "blocked", before, async (pane) => {
+        const prompt = (await card())!;
+        if (at !== undefined) {
+          let reads = 0;
+          pane.onRead = () => { if (++reads === at) pane.screen = after; };
+        } else pane.screen = after;
+        logged.length = 0;
+        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+        line = logged.find((entry) => entry.includes("[prompt/answer]"));
+      });
+      return line?.replace("[prompt/answer] pane=\"p_1\" ", "").replace("outcome=prompt_changed ", "");
+    };
+    const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
+    const edit = recorded("copilot-1.0.121-approve-edit-a");
+    expect(await changed("copilot", edit, edit.replace("beta", "zeta"))).toBe('prompt_matched=false changed="body, rows 29"');
+    expect(await changed("copilot", edit, edit.replace("beta", "zeta"), 3)).toBe('prompt_matched=true changed="body, rows 29"');
+    expect(await changed("copilot", edit, edit.replace("❯ 1. Yes", "  1. Yes").replace("  2. Yes", "❯ 2. Yes"))).toBe('prompt_matched=false changed="rows 35 36"');
+    const question = recorded("copilot-1.0.109-ask-32s");
+    expect(await changed("copilot", question, question.replace("Copilot v1.0.109", "Copilot v1.0.110"))).toBe('prompt_matched=false changed="rows 6"');
+    expect(await changed("codex", menu(RESUME), "$ ")).toBe('prompt_matched=false changed="dialog, title, question, body, options, 0 rows now 1"');
+    // answered already, the same words are asked anew
+    await withPane("codex", "blocked", menu(RESUME), async () => {
+      const prompt = (await card())!;
+      expect((await answer(prompt.id, { option_index: 0 })).status).toBe(200);
+      logged.length = 0;
+      expect((await answer(prompt.id, { option_index: 0 })).status).toBe(409);
+      expect(logged.join("\n")).toEndWith('prompt_matched=false outcome=prompt_changed changed="asking"');
+      logged.length = 0;
+      expect((await answer("0123456789ab", { option_index: 0 })).status).toBe(409);
+      expect(logged.join("\n")).toEndWith('changed="a card no longer known"');
     });
   });
 
