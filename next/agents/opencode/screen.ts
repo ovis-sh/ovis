@@ -1,0 +1,113 @@
+import type { Asked, Choice, Press, Screen } from "../agent.ts";
+import { type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, unwrapped } from "../screen.ts";
+
+/** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. */
+interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; page: string; keys: (string | null)[] }
+
+const options = (labels: readonly string[], details: readonly (string | null)[] = []): Asked["options"] =>
+  labels.map((label, at) => ({ id: String(at + 1), label, detail: details[at] ?? null }));
+const words = (row: readonly Cell[]): string => row.map(({ char }) => char).join("").trimEnd();
+const OWN = "Type your own answer";
+
+/** What OpenCode asks stands at the bottom, behind a line at its left, in place of the line to write on. */
+function boxOn(screen: Screen): Cell[][] {
+  const rows = screen.split(/\r?\n/).map(cells);
+  while (rows.length > 0 && !words(rows.at(-1)!)) rows.pop();
+  const at = rows.findLastIndex((row) => !/^ *┃/.test(words(row)));
+  return rows.slice(at + 1).map((row) => {
+    const line = row.findIndex(({ char }) => char === "┃"), outside = row[line - 1]?.back, inside = row.slice(line + 1);
+    // beside a wide conversation stands another column
+    const end = outside ? inside.findIndex(({ back }) => back === outside) : -1;
+    return inside.slice(0, end < 0 ? inside.length : end);
+  });
+}
+
+function dialogOn(screen: Screen): Dialog | null {
+  const box = boxOn(screen), rows = box.map((row) => words(row).replace(/^ {1,2}/, "")), parts = paragraphs(rows);
+  if (parts[0]?.[0] === "△ Permission required") return permission(box, parts);
+  if (parts[0]?.[0] === "△ Reject permission") return reason(parts);
+  return form(parts, Math.max(0, ...box.map((row) => row.length)));
+}
+
+/** Whether a tool may run. Which of its buttons the keys are on, only the colours tell. */
+function permission(box: readonly Cell[][], [[, title = ""] = [], ...parts]: string[][]): Dialog | null {
+  const line = box.findLast((row) => /^ +Allow once +(?:Always allow +)?Reject(?: |$)/.test(words(row)));
+  if (!line) return null;
+  const labels = words(line).match(/Allow once|Always allow|Reject/g)!, text = words(line);
+  const under = labels.map((label) => line[text.indexOf(label)]!.back), on = under.findIndex((back) => under.indexOf(back) === under.lastIndexOf(back) && back !== line[0]!.back);
+  const body = parts.slice(0, parts.findIndex((part) => /^ *Allow once /.test(part[0]!))).map((part) => unwrapped(part, box[0]!.length - 4).join("\n")).join("\n\n");
+  // it goes no higher than this unless somebody has it fill the screen, and says nothing of what is left out
+  const at = box.indexOf(line), cut = box.length >= 15 && box.slice(at - 3, at).some((row) => words(row));
+  return {
+    asked: { text: title.replace(/^ *\S+ /, "") || "Permission required", about: body.replace(/^\$ /, "") || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) },
+    ticks: [], own: null, page: String(on),
+    keys: labels.map((label, to) => to === on ? "enter" : on < 0 ? label === "Reject" && /fullscreen/.test(words(box.at(-2) ?? []) + text) ? "escape" : null : (to - on + labels.length) % labels.length === 1 ? "right" : "left"),
+  };
+}
+
+/** Why a subagent may not: words for it, or none. */
+function reason([, [text = ""] = [], ...parts]: string[][]): Dialog | null {
+  const keys = parts.pop();
+  if (!/^enter confirm +esc cancel$/.test(keys?.join(" ").trim() ?? "")) return null;
+  const own = parts.flat().map((line) => line.trim());
+  return { asked: { text, about: null, many: false, write: true, options: options(["Reject"]) }, ticks: [], own, page: "why", keys: [own.length > 0 ? null : "enter"] };
+}
+
+/** The questions of its question tool. A number takes an answer wherever the pointer is. */
+function form(parts: string[][], columns: number): Dialog | null {
+  // in a narrow terminal the words stand under their keys
+  const keys = parts.pop()?.join(" ").replace(/\s+/g, " ").trim() ?? "";
+  const does = /^(?:⇆ tab )?(?:↑↓ select )?enter (submit|confirm|toggle|done) esc (?:dismiss|close)$/.exec(keys)?.[1]
+    ?? /^(?:⇆ )?(?:↑↓ )?enter esc (?:tab )?(?:select )?(submit|confirm|toggle|done) (?:dismiss|close)$/.exec(keys)?.[1];
+  if (!does || parts.length === 0) return null;
+  const several = keys.includes("⇆"), writing = keys.endsWith("close");
+  const [title] = parts[0]!, head = parts.length > 1 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift() : [];
+  if (several && does === "submit" && !writing) {
+    return { asked: { text: "Submit these answers?", about: head.flat().map((line) => line.trim()).join("\n") || null, many: false, write: false, options: options(["Submit"]) }, ticks: [], own: null, page: "submit", keys: ["enter"] };
+  }
+  const answers = numbered(head.pop() ?? []);
+  if (!answers || head.length === 0) return null;
+  const many = /^\[[ ✓]\] /.test(answers[0]!.label), rows = answers.map(({ label, more }) => ({ taken: label.startsWith("[✓]"), label: many ? label.slice(4) : label, more }));
+  // the last line is for own words; once some stand there, only while they are being written
+  const last = rows.at(-1)!, write = last.label === OWN || writing;
+  if (write) rows.pop();
+  const texts = rows.map(({ label, more }) => unwrapped([label, ...more], columns - (many ? 13 : 9)));
+  const lines = head.map((part) => joined(part, columns - 6)), text = lines.pop()!;
+  return {
+    asked: { text, about: lines.join("\n\n") || null, many, write, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
+    ticks: rows.map(({ taken }) => taken), own: !writing ? null : last.label === OWN && last.more.length === 0 ? [] : [last.label, ...last.more],
+    page: `${pages} ${text}`, keys: rows.map((_, at) => at < 9 ? String(at + 1) : null),
+  };
+}
+
+export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;
+
+export function press(screen: Screen, { options: ids, text }: Choice): Press | null {
+  const dialog = dialogOn(screen);
+  if (!dialog) return null;
+  const { asked, ticks, own, page, keys } = dialog, at = JSON.stringify([page, ticks, own]);
+  const chosen = ids.map((id) => asked.options.findIndex((option) => option.id === id));
+  if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : (chosen.length === 1) === Boolean(text))) return null;
+  const to = (key: string | null | undefined, last: boolean): Press | null => key ? { at, key, ...last ? { last: true } : {} } : null;
+  const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;
+  // while words are being written, a number is one of them
+  if (other >= 0) return own ? null : to(keys[other], false);
+  if (!text) return own && page !== "why" ? null : asked.many ? to("tab", true) : to(keys[chosen[0]!], !/^(?:left|right)$/.test(keys[chosen[0]!] ?? ""));
+  if (!own) return to(asked.options.length < 9 ? String(asked.options.length + 1) : null, false);
+  return own.length === 0 ? { at, text } : showsText(own, text) ? to(asked.many ? "tab" : "enter", true) : null;
+}
+
+/** The line to write on: a box closed by `╹▀▀▀`, its last line saying who works with which model. */
+export function input(screen: Screen): "empty" | "draft" | null {
+  const lines = linesOf(screen), end = lines.findLastIndex((line) => /^ *╹▀{8,}/.test(line));
+  // a list that is laid over it closes with Escape, and says so in its corner
+  if (end < 0 || lines.some((line) => /\S {3,}esc(?: {3}|$)/.test(line))) return null;
+  const box = boxOn(screen.split(/\r?\n/).slice(0, end).join("\n")), who = box.pop() ?? [], dot = who.find(({ char }) => char === "·");
+  // behind `!` a message would be a command for the shell
+  if (box.length === 0 || /^ *(?:Shell)?$/.test(words(who))) return null;
+  const typed = box.flat().filter(({ char }) => char !== " ");
+  if (typed.length === 0) return "empty";
+  // its own example is as grey as that dot
+  if (dot?.color) return typed.every(({ color }) => color === dot.color) ? "empty" : "draft";
+  return /^Ask anything…/.test(box.map(words).join("").trim()) ? null : "draft";
+}

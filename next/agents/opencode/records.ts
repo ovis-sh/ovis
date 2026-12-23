@@ -1,0 +1,108 @@
+import { Database } from "bun:sqlite";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Records, Stretch } from "../agent.ts";
+import { givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+
+/**
+ * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
+ * twice; the answer being written is changed in its row. `/undo` hides the rows from a message on, and the next message
+ * removes them. A record is named `<database>#<conversation>`.
+ */
+const STORE = resolve(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode", process.env["OPENCODE_DB"] || "opencode.db");
+
+const of: Records["of"] = ({ folder, processes, session }) => {
+  try {
+    using store = new Database(STORE, { readonly: true });
+    const argv = processes.flatMap(({ argv }) => argv), named = [session, ...argv.filter((_, at) => /^(?:-s|--session)$/.test(argv[at - 1] ?? ""))];
+    const rows = store.query<{ id: string }, [string, string]>(
+      "SELECT id FROM session_v2 ORDER BY id IN (SELECT value FROM json_each(?)) DESC, directory = ? DESC, parent_id IS NULL DESC, time_updated DESC LIMIT 40",
+    ).all(JSON.stringify(named), folder);
+    return Promise.resolve(rows.map(({ id }) => `${STORE}#${id}`));
+  } catch { return Promise.resolve([]); }
+};
+
+/** What a row says to a person. A call is told where it stands, its answer after all else, so that each keeps its place. */
+function tell(line: Json): Told[] {
+  const at: number | null = line["time"]?.created ?? null;
+  const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
+  switch (line["type"]) {
+    case "user": {
+      const text: string = line["metadata"]?.displayText ?? line["text"] ?? "", files = ((line["files"] ?? []) as Json[]).map((file) => String(file["name"] ?? file["mime"] ?? "file"));
+      return text.trim() || files.length > 0 ? [{ type: "user", at, text: text.trim(), files }] : [];
+    }
+    case "assistant": {
+      const content = (line["content"] ?? []) as Json[];
+      return [
+        ...content.map((block): Told => block["type"] === "tool"
+          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {} }
+          : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
+        ...content.flatMap(({ id, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state) }]
+          : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
+        ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message),
+      ];
+    }
+    // a command of the person's own, behind `!`
+    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [] }, ...note(line["output"]?.output)];
+    // what woke the model: work in the background that ended. The person's own command comes this way too, and was told
+    case "synthetic": return line["metadata"]?.source === "shell" && line["metadata"].jobID === undefined ? []
+      : note([line["description"], String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim()].filter(Boolean).join("\n"));
+    case "compaction": return line["status"] === "completed" ? note(`Conversation summarized\n\n${line["summary"] ?? ""}`) : [];
+    default: return [];
+  }
+}
+const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
+
+interface Row { id: string; seq: number; type: string; data: string }
+
+function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
+  const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
+  using store = new Database(record.slice(0, cut), { readonly: true });
+  const undone = JSON.parse(store.query<{ revert: string | null }, [string]>("SELECT revert FROM session_v2 WHERE id = ?").get(id)?.revert ?? "null")?.messageID as string | undefined;
+  const end = undone && store.query<{ seq: number }, [string]>("SELECT seq FROM session_message WHERE id = ?").get(undone)?.seq || Infinity;
+  const apart = store.query("SELECT 1 FROM sqlite_master WHERE name = 'session_part'").get() !== null;
+  const line = ({ id: message, seq, type, data }: Row): Line => {
+    const value = JSON.parse(data) as Json;
+    // since 2.4 what the model said may stand in rows of its own
+    if (apart && type === "assistant" && !value["content"]?.length) {
+      value["content"] = store.query<{ data: string }, [string]>("SELECT data FROM session_part WHERE message_id = ? ORDER BY ordinal").all(message).map((part) => JSON.parse(part.data));
+    }
+    return { at: seq, end: seq + 1, value: { ...value, type } };
+  };
+  return read((from, to, most) => store.query<Row, [string, number, number, number]>(
+    "SELECT id, seq, type, data FROM session_message WHERE session_id = ? AND seq >= ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+  ).all(id, from, Math.min(to, end, Number.MAX_SAFE_INTEGER), most).reverse().map(line));
+}
+
+export const records: Records = {
+  of,
+  read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
+    const page = (lines: readonly Line[], before: string | null, next = 0, seen = -1): Stretch => {
+      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next);
+      // the answer still being written is read again
+      const writing = last?.value["type"] === "assistant" && !last.value["time"]?.completed ? last.at : Infinity;
+      return { ...told, after: `${Math.min(Number(told.after), writing)}.${last?.at ?? seen}` };
+    };
+    if ("after" in from) {
+      // where to go on, and the last row that was seen: one that is gone was taken back
+      const [next, seen] = from.after.split(".").map(Number) as [number, number];
+      return seen >= 0 && rows(seen, seen + 1, 1).length === 0 ? null : page(rows(next, Infinity, -1), null, next, seen);
+    }
+    const lines: Line[] = [];
+    for (let to = from.before === undefined ? Infinity : Number(from.before); ;) {
+      const older = rows(0, to, PAGE);
+      lines.unshift(...older);
+      if (older.length < PAGE) return page(lines, null);
+      to = older[0]!.at;
+      const read = page(lines, String(to));
+      if (read.entries.length >= PAGE) return read;
+    }
+  })),
+  detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
+    const [at, index] = entry.split(".").map(Number) as [number, number];
+    const told = rows(at, at + 1, 1).flatMap(({ value }) => tell(value)), call = told[index];
+    if (call?.type !== "call") return null;
+    const answer = told.find((item) => item.type === "answer" && item.call === call.call);
+    return [givenOf(call.input), answer?.type === "answer" ? answer.text : ""].filter(Boolean).join("\n\n");
+  })),
+};
