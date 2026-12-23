@@ -656,10 +656,11 @@ export function piTranscriptImage(path: string, ref: string, leaf?: string): { m
  * (omoFile), which every open is then held to instead of the file the path names as the lookup begins.
  */
 export async function ompTranscriptImage(path: string, ref: string, anchor?: string | null, source: "omp-transcript" | "omo-transcript" = "omp-transcript", exact?: FileIdentity): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
-  // every open of the transcript, after each await too, is held to the file the path names as the lookup begins
+  // every open of the transcript, after each await too, is held to the file the path names as the lookup begins,
+  // not one put there while it waited its turn
   const authorized = authorizedFile(path);
   if (authorized === null) return null;
-  try { return await finishAsync(boundSteps([[path, exact ?? authorized]], ompTranscriptImageSteps(path, ref, anchor, source))); } catch { return null; }
+  try { return await scanTurn(path, () => finishAsync(boundSteps([[path, exact ?? authorized]], ompTranscriptImageSteps(path, ref, anchor, source)))); } catch { return null; }
 }
 
 /**

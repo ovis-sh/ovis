@@ -10,7 +10,7 @@ import { paneConversation } from "./conversation.ts";
 import { transcriptPage } from "./transcript-pages.ts";
 import { clearScans, forgetPaneTranscriptState, forgetTranscriptState, transcriptRevisions } from "./transcript-state.ts";
 import { longTranscriptForTests, readSettled, scanAheadForTests } from "./transcript-stream.ts";
-import { transcriptImageAsync } from "./transcript-images.ts";
+import { ompTranscriptImage, transcriptImageAsync } from "./transcript-images.ts";
 
 const MB = 1024 * 1024;
 const roots: string[] = [];
@@ -401,6 +401,32 @@ describe("other agents' transcripts", () => {
       forgetTranscriptState();
       expect(shown(await look(path, { source }))).toEqual(whole);
       expect(clearScans.get(path)!).toMatchObject(kept);
+    });
+  }
+  for (const source of ["omp-transcript", "omo-transcript"] as const) {
+    it(`${source}: serves the picture the page shows to a lookup asked for while it is scanned`, async () => {
+      const png = (text: string) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(text)]).toString("base64");
+      const prompt = (text: string, data: string) => `${JSON.stringify({ type: "message", id: "u1", message: { role: "user", content: [{ type: "text", text }, { type: "image", mimeType: "image/png", data }] } })}\n`;
+      const path = sessionPath();
+      writeFileSync(path, prompt("before", png("old")) + Array.from({ length: 300 }, (_, n) => said(n, n % 2 === 0 ? "user" : "assistant", "x".repeat(20_000))).join(""));
+      const handle = await open(path);
+      const reads = Object.getPrototypeOf(handle) as { read: (into: Buffer, offset: number, length: number, position: number) => Promise<{ bytesRead: number }> };
+      await handle.close();
+      const readFile = reads.read;
+      let lookup: ReturnType<typeof ompTranscriptImage> | undefined;
+      const spy = spyOn(reads, "read").mockImplementation(async function (this: typeof reads, ...at) {
+        const done = await readFile.apply(this, at);
+        // the first read of the scan: what settles the revision reads less at a time
+        if (lookup === undefined && at[2] === MB) {
+          lookup = ompTranscriptImage(path, "pi-prompt:u1:0", null, source);
+          appendFileSync(path, `${JSON.stringify({ type: "custom", customType: "context_clear" })}\n${prompt("after", png("new"))}`);
+        }
+        return done;
+      });
+      const page = await look(path, { source }).finally(() => spy.mockRestore());
+      expect(lookup).toBeDefined();
+      expect(page!.turns.map((turn) => turn.parts.flatMap((part) => part.kind === "text" ? [part.text.slice(0, 20)] : []))).toEqual([["after"]]);
+      expect(Buffer.from((await lookup)!.bytes).toString("base64")).toBe(png("new"));
     });
   }
 });
