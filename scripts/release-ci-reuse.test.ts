@@ -709,7 +709,7 @@ describe("ci.yml", () => {
     // covered: a push run whose commit a merge queue run passed skips them (scripts/ci-queue-covered.ts); a release then
     // finds a skipped job in main's run and runs CI in full, as for any other no
     const met = [undefined, "needs.changes.outputs.covered == ''", "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()",
-      // only a pull request's own run has a list of parts, or leaves the integration tests out (scripts/ci-browser-select.test.ts)
+      // only a pull request's own run has a list of parts; it and a merge queue run may leave the integration tests out
       "needs.changes.outputs.code == 'true' && needs.changes.outputs.integration != 'false'",
       "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false' && needs.changes.outputs.browser_parts != '[]'"];
     const conditional = Object.entries(ci.jobs).filter(([, job]) => !met.includes(job.if)).map(([id, job]) => `${id}: ${job.if}`);
@@ -763,6 +763,8 @@ describe("ci.yml", () => {
     "jobs.changes.steps.filter.env.EVENT_NAME": "${{ github.event_name }}",
     "jobs.changes.steps.filter.env.PR_DRAFT": "${{ github.event.pull_request.draft }}",
     "jobs.changes.steps.filter.env.BASE_SHA": "${{ github.event.pull_request.base.sha }}",
+    // which files a merge queue run changes: it may leave jobs out, and is no push run a release could take
+    "jobs.changes.steps.filter.env.QUEUE_BASE": "${{ github.event.merge_group.base_sha }}",
     // which pull request's installer Native Windows install runs for real: empty for a push to main and a Release run alike
     "jobs.changes.steps.filter.env.HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
     "jobs.changes.steps.filter.env.HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
@@ -817,6 +819,8 @@ describe("ci.yml", () => {
     // only CI's own run of a pull request leaves the integration tests and browser scripts out; main's push run and a
     // Release run take them all
     "scripts/ci-browser-select.test.ts",
+    // the test of full-ci.yml, which calls ci.yml and is no run a release could take
+    "scripts/full-ci-workflow.test.ts",
   ];
 
   it("reads the event from the runner's environment only where a push run may differ from Release's own", () => {
@@ -829,7 +833,7 @@ describe("ci.yml", () => {
   it.skipIf(process.platform === "win32")("runs CI for pushes and server fixture changes and skips heavy checks for docs-only PRs", async () => {
     const filter = ci.jobs["changes"]!.steps!.find((step) => step.id === "filter")!;
     expect(filter.env).toEqual({ COVERED: "${{ steps.covered.outputs.run }}", EVENT_NAME: "${{ github.event_name }}", PR_DRAFT: "${{ github.event.pull_request.draft }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}",
-      HEAD_SHA: "${{ github.event.pull_request.head.sha }}", HEAD_REPO: "${{ github.event.pull_request.head.repo.full_name }}", REPOSITORY: "${{ github.repository }}" });
+      QUEUE_BASE: "${{ github.event.merge_group.base_sha }}", HEAD_SHA: "${{ github.event.pull_request.head.sha }}", HEAD_REPO: "${{ github.event.pull_request.head.repo.full_name }}", REPOSITORY: "${{ github.repository }}" });
     const dir = mkdtempSync(join(tmpdir(), "release-ci-reuse-filter-"));
     try {
       const git = (...args: string[]): string => {
@@ -843,6 +847,7 @@ describe("ci.yml", () => {
       mkdirSync(join(dir, "scripts"));
       copyFileSync(join(root, "scripts/ci-browser-reach.sh"), join(dir, "scripts/ci-browser-reach.sh"));
       copyFileSync(join(root, "scripts/ci-server-reach.sh"), join(dir, "scripts/ci-server-reach.sh"));
+      copyFileSync(join(root, "scripts/ci-next-only.sh"), join(dir, "scripts/ci-next-only.sh"));
       mkdirSync(join(dir, "docs"));
       writeFileSync(join(dir, "docs/guide.md"), "# Guide\n");
       git("add", "docs/guide.md");
@@ -904,6 +909,28 @@ describe("ci.yml", () => {
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=false\nbrowser=true\nserver=true\n");
       merged("client-code", "apps/web/src/Mine.tsx", "docs/theirs.md");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=true\nbrowser=true\nserver=false\n");
+
+      // A merge queue run leaves the browser and integration tests out for a change to next/ alone, and takes everything
+      // for any other, also for a file moved from the old code into next/ and for a base it cannot compare with
+      const put = (...paths: string[]): string => {
+        const from = git("rev-parse", "HEAD");
+        for (const path of paths) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), `${from}\n`); }
+        git("add", ...paths);
+        git("commit", "-q", "-m", paths.join(" "));
+        return from;
+      };
+      const queued = (QUEUE_BASE: string): Promise<string> => decided({ EVENT_NAME: "merge_group", PR_DRAFT: "", BASE_SHA: "", QUEUE_BASE });
+      const [LEFT_OUT, ALL] = ["draft=false\ncode=true\nbrowser=false\nintegration=false\n", "draft=false\ncode=true\nbrowser=true\n"];
+      const old = put("next/server/list.ts");
+      put("next/client/page.tsx");
+      expect(await queued(old)).toBe(LEFT_OUT);
+      for (const base of ["", "a".repeat(40), git("rev-parse", "HEAD")]) expect(await queued(base)).toBe(ALL);
+      expect(await decided({ EVENT_NAME: "push", PR_DRAFT: "", BASE_SHA: "", QUEUE_BASE: old })).toBe(ALL);
+      for (const beside of ["package.json", "bun.lock", ".github/workflows/ci.yml", "apps/host/next.ts", "docs/next/a.md"]) expect(await queued(put("next/server/list.ts", beside)), beside).toBe(ALL);
+      const unmoved = git("rev-parse", "HEAD");
+      git("mv", "apps/host/next.ts", "next/moved.ts");
+      git("commit", "-q", "-m", "moved in");
+      expect(await queued(unmoved)).toBe(ALL);
 
       // A pull request that changes the Windows installer has Native Windows install run it at its head (installer: that
       // commit); a fork's head is not among the repository's refs herdr's plugin install clones, and other changes run none
@@ -1094,6 +1121,35 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
   it("refuses a queue run with any job skipped, cancelled or missing", async () => {
     const plants: Array<Record<string, Fields | null>> = [{ "Fast checks (1/3)": { conclusion: "skipped" } }, { "Native Windows install": { conclusion: "cancelled" } }, { "Hook kill tests (container)": null }];
     for (const changed of plants) expect(await verdict({ [jobsPath(commit, QUEUE)]: queueJobs(changed) })).toBe("no");
+  });
+
+  it("takes a queue run that skipped the browser and integration jobs only for a change to next/ alone, and only those", async () => {
+    // a matrix job that was skipped is listed once, under its name as ci.yml writes it
+    const SKIPPED = ["Integration tests (${{ matrix.shard }}/${{ strategy.job-total }})", "Browser regression (ui-regression)",
+      "Browser regression (other scripts${{ (((strategy.job-total > 1) && format(' {0}/{1}', matrix.shard, strategy.job-total)) || '') }})"];
+    const ran = NAMES.filter((name) => !/^(Integration tests|Browser regression) /.test(name));
+    const job = (name: string, conclusion: string) => listedJob(name, { run_id: QUEUE, conclusion });
+    const answer = async (list: unknown[], nextOnly: boolean) => {
+      const asked: string[][] = [];
+      const finding = await queueCovers(commit, github(answers({ [jobsPath(commit, QUEUE)]: jobs(list) })).read, (...range) => { asked.push(range); return nextOnly; });
+      expect(asked).toEqual([[BASE, SHA]]);
+      return finding.answer;
+    };
+    const left = SKIPPED.map((name) => job(name, "skipped"));
+    const passing = ran.map((name) => job(name, "success"));
+    expect(await answer([...passing, ...left], true)).toBe("yes");
+    expect(await answer([...passing, ...left], false)).toBe("no");
+    // Detect changes could not tell, so everything ran
+    expect(await answer(queueJobs().jobs, true)).toBe("yes");
+    for (const conclusion of ["failure", "cancelled"]) {
+      expect(await answer([...passing, job(SKIPPED[0]!, conclusion), ...left.slice(1)], true)).toBe("no");
+      expect(await answer([...passing.slice(1), job(ran[0]!, conclusion), ...left], true)).toBe("no");
+    }
+    // another job skipped with them, instead of one of them or missing, and one of them neither skipped nor run
+    expect(await answer([...passing.slice(1), job(ran[0]!, "skipped"), ...left], true)).toBe("no");
+    expect(await answer([...passing.slice(1), job(ran[0]!, "skipped"), ...left.slice(1)], true)).toBe("no");
+    expect(await answer([...passing.slice(1), ...left], true)).toBe("no");
+    expect(await answer([...passing, ...left.slice(1)], true)).toBe("no");
   });
 
   it("refuses a group with a fork's pull request, one not merged into main, a commit that is no pull request's merge commit, or a range it cannot read whole", async () => {

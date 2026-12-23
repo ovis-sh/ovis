@@ -6,8 +6,8 @@ on:
   push:
     branches: [main]
   # a merge queue's run of the queued change on top of main: the checks branch protection requires report on it. It
-  # validates in full like a Release run (Detect changes skips nothing outside a pull request; the ratchets, which the
-  # pull request's own run compared, have no base here)
+  # validates in full like a Release run, but for a change to the new Ovis (next/) alone, which leaves the browser and
+  # integration tests to the daily run (Detect changes' filter, full-ci.yml)
   merge_group:
   workflow_dispatch:
   # hosted_only (pages.yml's validation and the Release's, through release-validate.yml): every job GitHub-hosted and no
@@ -49,7 +49,7 @@ jobs:
       browser: ${{ steps.filter.outputs.browser }}
       browser_scripts: ${{ steps.related.outputs.scripts }}
       browser_parts: ${{ steps.related.outputs.parts }}
-      integration: ${{ steps.queue.outputs.integration }}
+      integration: ${{ steps.filter.outputs.integration || steps.queue.outputs.integration }}
       installer: ${{ steps.filter.outputs.installer }}
       draft: ${{ steps.filter.outputs.draft }}
       server: ${{ steps.filter.outputs.server }}
@@ -146,6 +146,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPOSITORY: ${{ github.repository }}
@@ -158,6 +159,15 @@ jobs:
           # the commit a merge queue run passed (above): nothing runs again
           if [ -n "$COVERED" ]; then
             printf '%s\n' code=false browser=false server=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The merge queue leaves the Browser regression jobs and the integration tests out for a change to the new Ovis
+          # (next/) alone; full-ci.yml runs them on main once a day. What such a change can break in the old one still runs:
+          # the host starts with it and answers under /v1 (Fast checks' apps/host/routes/next-routes.test.ts), and on a real
+          # herdr and hc it does what it promises and what the old Ovis does (herdr-core live contract). Main's push run
+          # takes this run for its own only by the same script (scripts/ci-queue-covered.ts).
+          if [ "$EVENT_NAME" = merge_group ] && bash scripts/ci-next-only.sh "$QUEUE_BASE" HEAD; then
+            printf '%s\n' code=true browser=false integration=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Only a pull request may skip the heavy jobs as docs-only. Every other event validates in
@@ -207,7 +217,8 @@ jobs:
           cache: none
       # CI's own run of a pull request leaves the integration tests to the merge queue, and the browser scripts its change
       # does not relate to (related, below). Where this step says nothing (any other event, a workflow that calls this
-      # one, a failure here) they all run: so the merge queue runs them for every change before it merges.
+      # one, a failure here) they all run: so the merge queue runs them for every change before it merges, but for one of
+      # next/ alone (filter, above).
       - id: queue
         name: Ask whether the merge queue has let the pull request go
         continue-on-error: true
@@ -492,6 +503,7 @@ jobs:
           # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
           herdr_files=(
             ./apps/host/services/machines/runtime-move-service.contract.test.ts
+            ./scripts/compare/compare.contract.test.ts
           )
           export OVIS_TEST_HC_BIN="$RUNNER_TEMP/hc/$HC_VERSION/herdr-core"
           "$OVIS_TEST_HC_BIN" --version | grep -Fx "hc $HC_VERSION"
@@ -904,13 +916,13 @@ jobs:
             echo "::error::Draft PR: integration and browser tests did not run. Mark the PR ready for review to run them."
             exit 1
           fi
-          # A pull request's own run leaves the integration tests to the merge queue (Detect changes): only a skip counts
-          # then, never a job that failed or was cancelled.
+          # A pull request's own run leaves the integration tests to the merge queue, and the merge queue's run of a change
+          # to next/ alone to the daily one (Detect changes): only a skip counts then, never a job that failed or was cancelled.
           if [ "$INTEGRATION_RESULT" != "$([ "$INTEGRATION" = "false" ] && echo skipped || echo success)" ]; then
             echo "Integration tests failed: they ended as $INTEGRATION_RESULT"
             exit 1
           fi
-          if [ "$INTEGRATION" = "false" ]; then echo "Integration tests skipped: the merge queue runs them"; fi
+          if [ "$INTEGRATION" = "false" ]; then echo "Integration tests skipped: the merge queue runs them, or for a change to next/ alone the daily run"; fi
           # A change that cannot reach the browser jobs skipped them (Detect changes): only a skip counts
           # then, never a job that failed or was cancelled.
           if [ "$BROWSER" = "false" ]; then

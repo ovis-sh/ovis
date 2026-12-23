@@ -80,7 +80,8 @@ bun scripts/verify-ui.ts
 
 In CI, a PR's own run leaves out the integration tests, and takes the UI suites and the browser scripts that
 relate to its change ([scripts/ci-browser-select.ts](scripts/ci-browser-select.ts)). The merge queue runs the
-integration tests and every script before it merges. To run them all on a branch first:
+integration tests and every script before it merges, but for a change to `next/` alone, which leaves both to the
+[daily run](.github/workflows/full-ci.yml) on `main`. To run them all on a branch first:
 `gh workflow run ci.yml --ref <branch>`.
 
 The **herdr-core live contract** job runs once against the hc Ovis ships. To run a live test
