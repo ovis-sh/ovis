@@ -20,15 +20,21 @@ const KEYS: Record<string, number> = { enter: 13, tab: 9, esc: 27, space: 32, ba
 const ARROWS: Record<string, string> = { up: "A", down: "B", right: "C", left: "D" };
 const WITH: Record<string, number> = { shift: 1, alt: 2, ctrl: 4 };
 
-/** The bytes of a key (`s`, `down`, `ctrl+u`) as a program in these modes reads it: the paint sets them as the program did. */
+/**
+ * The bytes of a key (`s`, `down`, `ctrl+u`) as a program in these modes reads it: the paint sets them as the program did.
+ * Only keys that every terminal sends alike: for another one it fails, and types nothing that means something else.
+ */
 function bytesOf(key: string, paint: string): string {
-  if (ARROWS[key]) return `\x1b${paint.includes("\x1b[?1h") ? "O" : "["}${ARROWS[key]}`;
-  const [, modifiers, name] = /^((?:(?:shift|alt|ctrl)\+)*)(.+)$/.exec(key)!, held = modifiers!.split("+").filter(Boolean);
-  const code = KEYS[name!] ?? (/^.$/su.test(name!) ? name!.codePointAt(0)! : undefined), mask = held.reduce((sum, one) => sum + WITH[one]!, 0);
-  if (code === undefined) throw new Error(`No key ${key}`);
+  const [, modifiers, name] = /^((?:(?:shift|alt|ctrl)\+)*)(.+)$/su.exec(key)!, held = modifiers!.split("+").filter(Boolean);
+  const mask = held.reduce((sum, one) => sum + WITH[one]!, 0), arrow = ARROWS[name!];
+  if (arrow) return mask ? `\x1b[1;${mask + 1}${arrow}` : `\x1b${paint.includes("\x1b[?1h") ? "O" : "["}${arrow}`;
+  const code = KEYS[name!] ?? (/^.$/su.test(name!) ? name!.codePointAt(0)! : undefined);
+  // a letter with shift is a key of its own ("A")
+  const shiftable = !held.includes("shift") || name! in KEYS;
   // kitty's way, where a program asks for it: the keys whose old bytes mean two things
-  if (paint.split("\x1b").some((part) => /^\[=[1-9]\d*;1u/.test(part)) && (mask || name === "esc")) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
+  if (code !== undefined && shiftable && paint.split("\x1b").some((part) => /^\[=[1-9]\d*;1u/.test(part)) && (mask || name === "esc")) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
   if (key === "shift+tab") return "\x1b[Z";
+  if (code === undefined || held.includes("shift") || (held.includes("ctrl") && !/^[a-z]$/.test(name!))) throw new Error(`No key ${key}`);
   return `${held.includes("alt") ? "\x1b" : ""}${String.fromCodePoint(held.includes("ctrl") ? code & 31 : code)}`;
 }
 
