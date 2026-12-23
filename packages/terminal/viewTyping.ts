@@ -42,6 +42,7 @@ export function keyBytes(key: string, held: StickyModifiers, { arrows, otherKeys
 const TAKES_BURSTS_FOR_PASTES: ReadonlySet<string> = new Set(["codex"]);
 const BURST = /^[\p{L}\p{M}\p{N} ]{2,64}$/u, BURST_MS = 8;
 const mouse = (data: string): boolean => data.startsWith("\x1b[<") || data.startsWith("\x1b[M");
+const KOREAN = /\p{Script=Hangul}/u;
 const HANGUL = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]$/u;
 
 /** An agent takes an Enter right behind a text for one more line of it. */
@@ -57,6 +58,8 @@ export interface TypingOptions {
   /** Ctrl, Alt and Shift held on a key bar for the next key; `used` when that was pressed */
   held: () => StickyModifiers;
   used: () => void;
+  /** something was typed with Ctrl or Alt held that is no key, as a whole Korean syllable: it went nowhere, and they are held still */
+  noKey: () => void;
   /** where the lines sent here are remembered (sentHistory.ts); a password never is */
   pc: string;
   pane: string;
@@ -83,12 +86,14 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
   /** what the key just pressed is typed as instead */
   let instead: { of: string; by: string } | null = null;
   let syllable = 0;
-  const said = (data: string): string => {
+  const said = (data: string): string | null => {
     const by = instead?.of === data ? instead.by : null;
     instead = null;
     if (by !== null) return by === "\x1b\r" && bursts() ? bracketTextForPaste("\r", true) : by;
     if (raw || pasting) return data;
-    const held = options.held(), key = hasModifiers(held) ? keyFromData(data) : null;
+    const held = options.held();
+    if ((held.ctrl || held.alt) && KOREAN.test(data) && twoSetKey(data) === undefined) { options.noKey(); return null; }
+    const key = hasModifiers(held) ? keyFromData(data) : null;
     if (key !== null) {
       options.used();
       const letter = twoSetKey(key) ?? key, small = letter.length === 1 ? letter.toLowerCase() : letter;
@@ -104,6 +109,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     if (!byPerson) return;
     byPerson = false;
     const typed = said(data);
+    if (typed === null) return;
     if (!mouse(typed)) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
     options.typed(utf8.encode(typed));
   });

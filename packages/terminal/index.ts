@@ -13,6 +13,7 @@ import { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import { createTerminalFold } from "./terminalFold.ts";
 import { fitLineHeight } from "./terminalLineHeight.ts";
 import { terminalScreen, viewRows } from "./terminalScreen.ts";
+import { bareNameLinks, terminalFileLinkProvider, terminalFileLinks } from "./terminalSelection/fileLinks.ts";
 import { webLinkProvider } from "./terminalSelection/webLinks.ts";
 import { attachTerminalWheel, canPanTerminalGrid, oneRowWheel } from "./terminalWheel.ts";
 import { computeHandleRects, extractNativeSelectText, touchSelectionLength, touchWord, type TouchCell, type TouchSelectionHandles, type TouchSelectionRange } from "./touchSelection.ts";
@@ -108,10 +109,18 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   };
   term.registerLinkProvider(hyperlinkProvider(() => viewRows(term), opens, open));
   term.registerLinkProvider(webLinkProvider(() => viewRows(term), open));
+  const openFile = (file: string, event: MouseEvent): void => { if (plainPress(event)) options.link({ file }); };
+  // `design.md` without a folder is a link only while Ctrl is held, or Cmd on a Mac
+  const names = bareNameLinks(isMacPlatform());
+  term.registerLinkProvider(terminalFileLinkProvider(() => viewRows(term), openFile, names));
+  for (const type of ["keydown", "keyup", "mousemove"] as const) on(window, type, names.update, { capture: true });
+  on(window, "blur", names.reset);
   term.open(host);
   // an Android keyboard shows its strip of words unless the field says this
   term.textarea?.setAttribute("autocomplete", "off");
-  const typing = attachTyping(term, host, () => secret !== null, { ...options, typed: (bytes) => { inputs++; options.typed(bytes); } });
+  // a prompt that was printed and not read yet counts for the key that is typed now
+  const isSecret = (): boolean => { reads.now(); return secret !== null; };
+  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes) => { inputs++; options.typed(bytes); } });
   off.push(typing.detach);
   const grid = term.element!.querySelector<HTMLElement>(".xterm-screen")!;
 
@@ -152,10 +161,13 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     onDrawn: () => follow(),
     onTap: () => term.focus(),
     onLink: (target, event) => {
-      const uri = "url" in target ? target.url : text.hyperlinkAt(viewRows(term).viewportY + target.row, target.col);
-      if (uri === null || !opens(uri)) return false;
-      open(event, uri);
-      return true;
+      const rows = viewRows(term), uri = "url" in target ? target.url : text.hyperlinkAt(rows.viewportY + target.row, target.col);
+      if (uri !== null && opens(uri)) { open(event, uri); return true; }
+      if ("url" in target) return false;
+      const y = rows.viewportY + target.row + 1, x = target.col + 1;
+      const file = terminalFileLinks(rows, y, openFile).find(({ range: { start, end } }) => (y > start.y || x >= start.x) && (y < end.y || x <= end.x));
+      file?.activate(event);
+      return file !== undefined;
     },
     onPan: () => { moved = true; },
   });
@@ -276,6 +288,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** the grid shown now */
     get columns() { return term.cols; },
     get rows() { return term.rows; },
+    /** the pixels of a cell on this device, across and down */
+    get cell(): [number, number] { const { width, height } = term.pixelCell(); return [width, height]; },
     /** the grid that would fill the box with letters of this size */
     room: (): { columns: number; rows: number } | null => {
       const room = term.proposeDimensions();
