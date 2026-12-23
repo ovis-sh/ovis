@@ -113,6 +113,9 @@ export class Talk {
       // Enter only where the words stand in the line: in a dialog that came up meanwhile it would be an answer
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
+      // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
+      const chat = conversation ? (await this.chats.find(pane)).chat : null;
+      if (chat && chat.conversation !== conversation) return { result: "unclear" };
       access?.throwIfAborted();
       await this.runtime.type(pane, { key: state.status === "working" && agent?.queueKey || "enter" });
 

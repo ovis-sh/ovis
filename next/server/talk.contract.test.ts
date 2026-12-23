@@ -182,6 +182,11 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect((await ovis.agent()).typed).toBe("");
     expect(await ovis.message("Go on", { conversation: moved.conversation })).toMatchObject({ result: "delivered" });
 
+    // it goes on with another one just when the words went in: they stand there, and nobody sent them
+    await other.agent({ moves: login });
+    expect(await other.message("Go on", { conversation: theirs.conversation })).toMatchObject({ result: "unclear" });
+    expect(await other.agent({ draft: "" })).toMatchObject({ typed: pasted("Go on"), messages: [] });
+
     // a long answer that is not written down yet hides all of it: within one turn it is the same
     await until(() => ovis.listed(), ({ status }) => status === "working");
     expect((await ovis.chat()).conversation).toBe(moved.conversation);

@@ -3,6 +3,7 @@ import { belongs, holds } from "./belongs.ts";
 
 const login = ["Fix the login", "npm test -- login", "**The login** works again, see [the test](login.test.ts)."];
 const invoice = ["Write the invoice", "npm test -- login", "The invoice is in out/invoice.pdf."];
+const PLAN = "Read the plan in ~/workspace/shop/plans/2026/december/the-";
 const shown = (...lines: string[]): string => lines.join("\n");
 const loginShown = ["❯ Fix the login", "● Bash(npm test -- login)", "  ⎿  2 pass", "● The login works", "  again, see the test."];
 
@@ -13,6 +14,8 @@ it.each([
   ["a conversation of one line", ["❯ Write the invoice"], [login, invoice.slice(0, 1)], 1],
   ["short words only as a line of their own", ["❯ yes", "● ok", "yes, the token is okay"], [["on", "token"], ["yes", "ok"]], 1],
   ["one that ends the same but has more that is not there", ["❯ hi", "● Hello!"], [["Fix it", "Done.", "hi", "Hello!"], ["hi", "Hello!"]], 1],
+  ["of two that begin alike the one that goes on as it does there", ["❯ Read the plan in ~/workspace/shop/plans/2026/december/the-", "  login.md and carry it out"], [[`${PLAN}invoice.md and carry it out`], [`${PLAN}login.md and carry it out`]], 1],
+  ["also where both go on for long, and one ends sooner", ["❯ Read the plan in ~/workspace/shop/plans/2026/december/the-", "  login.md and carry it out"], [[`${PLAN}login.md`], [`${PLAN}login.md and carry it out`]], 1],
   ["nothing to compare", ["Welcome back!"], [[], login], -1],
 ] as const)("knows a terminal's record: %s", (_, lines, records, expected) => {
   expect(belongs(shown(...lines), records)).toBe(expected);
