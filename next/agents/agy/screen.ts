@@ -41,7 +41,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const rule = lines.findLastIndex((line, at) => at > 0 && at < keysAt && /^─{8,}$/.test(line) && /^[A-Z][^.:]{0,62}$/.test(lines[at - 1]!));
   const folder = lines.findLastIndex((line) => line === "Accessing workspace:");
   // of a file higher than the pane the title is gone, and what is left is a part
-  const low = rule < 0 && folder < 0 && /f full diff/.test(keys);
+  const file = /· f/.test(keys), low = rule < 0 && folder < 0 && file;
   if (rule < 0 && folder < 0 && !low) return null;
   const body = lines.slice(Math.max(rule, folder) + 1, keysAt);
   const editor = body.findLastIndex((line) => line === "  Your answer:"), open = keys.trimStart().startsWith("enter");
@@ -83,10 +83,11 @@ function dialogOn(screen: Screen): Dialog | null {
   if (!text.endsWith("?")) return null;
   const about = head.slice(0, asks).filter((line) => line.trim() !== TIP && line !== "Requesting permission for:");
   while (about.at(-1) === "") about.pop();
-  // the dots stand for the rest of a long command; a path is cut where the pane ends, which leaves out the counts behind it
-  const path = about.find(Boolean) ?? "", dots = !/f full/.test(keys) && about.at(-1)?.endsWith("...");
+  // Dots stand for the rest of a command that fills its part of the pane: those of `go test ./...` are its own. A path is cut
+  // where the pane ends, which leaves out the counts behind it
+  const path = about.find(Boolean) ?? "", dots = !file && about.filter(Boolean).length > 2 && about.at(-1)!.endsWith("...");
   if (dots) about.push(about.pop()!.slice(0, -3));
-  const short = dots || /f full/.test(keys) && Bun.stringWidth(path) >= pane && !/\S {2}[+-]/.test(path);
+  const short = dots || file && Bun.stringWidth(path) >= pane && !/\S {2}[+-]/.test(path);
   const cut = low || short || about.some((line) => HIDDEN.test(line));
   return {
     ...on,
