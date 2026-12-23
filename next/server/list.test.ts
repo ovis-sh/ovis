@@ -55,7 +55,7 @@ it("shows a dialog that a message opened, however long the agent worked before, 
     setSystemTime(Date.now() + 60_000);
     await list.refresh();
   } finally { setSystemTime(); }
-  expect(list.all()).toMatchObject({ entities: [{}, {}, {}, { kind: "question", pane: "p" }] });
+  expect(list.all()).toMatchObject({ entities: [{}, {}, {}, {}, { kind: "question", pane: "p" }] });
 });
 
 it("ends the stream with the right to read it", async () => {
