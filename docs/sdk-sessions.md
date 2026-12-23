@@ -87,7 +87,8 @@ Examples include a Codex turn on a verified thread and commands bound to a speci
 
 For Claude Code, Pi and Antigravity, the host decides the target itself. For Claude Code, it checks the
 foreground process against its current session record. For Pi, the running extension must
-confirm the selected branch of a saved session file. For Antigravity the host checks the
+confirm the selected branch of a saved session file, or, before the first message, the file it is about to
+save its new session in. A target read before that first message stays good after it. For Antigravity the host checks the
 foreground owner and the current conversation visit before the paste and Enter. A hook report or a file path alone is
 not enough, so an older host gives these agents no target. Neither does a pane on a
 herdr-core machine bridge, a machine this PC's core reaches (`hc machine add`): its
@@ -394,7 +395,7 @@ A task can end without a report. Its `reason` says what the host saw:
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
 | `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed, its time ran out, or a Codex on a server of its own ended. |
-| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. |
+| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. A Pi that was new when it got the task counts as gone even then. |
 | `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
 None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery

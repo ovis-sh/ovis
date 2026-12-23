@@ -48,6 +48,8 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     /** the ID of the worker's pane now, whether another pane has "B" since it moved, the agent in it, and Agy's ledger */
     at: "B", given: false, front: worker, ledger: null as string | null, session: "first", selection: "", named: true, runtime: "r1", creates: 0, launches: 0, bridge: false,
     /** the process in front of B: its pid, its start, a bound on when it began, and whether the runtime lists it now */
+    /** a Pi whose first message is not written yet */
+    unused: false,
     pid: 456, start: 1 as number | null, begun: null as number | null, processes: "listed" as "listed" | "shell" | "empty" | "fails", roster: true, shown: true, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {},
     saved: {} as SharedPreferences["settings"] };
   const orders: string[] = [];
@@ -95,7 +97,11 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
   spyOn(claude, "claudeSelectionCurrent").mockReturnValue(true);
   spyOn(agy, "agySelection").mockImplementation(async () => state.selection || state.session);
   spyOn(agy, "agyLedger").mockImplementation(() => state.ledger);
-  spyOn(pi, "piTarget").mockImplementation(async () => ({ seen: { path: state.session, named: state.session, fileIdentity: "1:1", selection: state.selection || "branch", terminalId: "terminal-B" }, found: null, reads: [] }));
+  spyOn(pi, "piTarget").mockImplementation(async () => {
+    const seen = { path: state.session, named: state.session, terminalId: "terminal-B" }, branch = state.selection || "branch";
+    return { found: null, reads: [], seen: state.unused ? { ...seen, fileIdentity: null, unwritten: { pid: state.pid, started: 1, generation: branch } }
+      : { ...seen, fileIdentity: "1:1", selection: branch } };
+  });
   // as Herdr does: a moved pane answers to its old ID until another one has it
   spyOn(herdr, "paneGet").mockImplementation(async id => {
     const pane = roster().panes.find(row => row.pane_id === (id === "B" && !state.given ? state.at : id));
@@ -699,6 +705,38 @@ describe("native task lifecycle", () => {
     }
   });
 
+  it("sends a new Pi its task as the first message of the session it shows, and into no other", async () => {
+    for (const [then, sent] of [["still unused", true], ["written by a message of its person", true], ["/new", false], ["another branch", false]] as const) {
+      const { client, state, orders, created, handedOff } = host(undefined, "codex", "pi");
+      Object.assign(state, { unused: true, status: "unknown" });
+      const { look, paused } = stepLooks();
+      created.resolve();
+      const task = await client.tasks.start({ ...input, agent: "pi" });
+      await paused();
+      expect(orders).toEqual([]);
+      Object.assign(state, { status: "idle", unused: then === "still unused" || then === "/new", session: then === "/new" ? "second" : "first", selection: then === "another branch" ? "sibling" : "" });
+      await look();
+      await handedOff(task.id);
+      expect([then, await client.tasks.read(task.id)]).toMatchObject([then, sent ? { state: "accepted" } : { state: "needs_terminal", reason: "task_target_unconfirmed" }]);
+      expect(orders).toHaveLength(sent ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  it("assigns to a Pi by the target it had before its first message, for as long as it shows that session", async () => {
+    for (const [then, sent] of [["unused", true], ["written", true], ["another session", false]] as const) {
+      const { client, state, orders, snapshot, handedOff } = host(undefined, "codex", "pi");
+      state.unused = true;
+      const { binding } = (await pinTarget(await snapshot(), "B"))!.pin;
+      Object.assign(state, { unused: then === "unused", session: then === "another session" ? "second" : "first" });
+      const task = await client.tasks.assign({ ...assignment, agent: "pi", target: { ...assignment.target, binding } });
+      await handedOff(task.id);
+      expect([then, await client.tasks.read(task.id)]).toMatchObject([then, sent ? { state: "accepted" } : { state: "needs_terminal", reason: "task_target_changed" }]);
+      expect(orders).toHaveLength(sent ? 1 : 0);
+      mock.restore();
+    }
+  });
+
   it("returns an opened worker once it is ready, or as it is after a bounded time", async () => {
     for (const tells of [true, false]) {
       const { client, state, created } = host(undefined, "codex", "claude");
@@ -763,9 +801,10 @@ describe("native task lifecycle", () => {
   });
 
   describe("a worker whose process ended in its open pane", () => {
-    async function killed(worker: Harness) {
+    async function killed(worker: Harness, unused = false) {
       const made = host(undefined, "codex", worker);
       const { client, state, created, accepted, delegations } = made;
+      state.unused = unused;
       created.resolve();
       const task = await client.tasks.start({ ...input, agent: worker });
       await accepted;
@@ -782,8 +821,7 @@ describe("native task lifecycle", () => {
         for (let turn = 0; turn < 50; turn++) await Promise.resolve();
         return client.tasks.read(task.id);
       };
-      state.processes = "shell";
-      state.shown = false;
+      Object.assign(state, { processes: "shell", shown: false, unused: false });
       return { ...made, task, later, back: (pid: number) => Object.assign(state, { processes: "listed", shown: true, pid, start: pid }) };
     }
 
@@ -807,6 +845,20 @@ describe("native task lifecycle", () => {
       back(state.pid + 1);
       for (const ms of [6_000, WORKER_GONE_MS, 5 * 60_000]) expect(await later(ms, "idle")).toMatchObject({ state: "working" });
       expect((await later(6 * 60_000, "working")).reason).toBeUndefined();
+    });
+
+    // Pi names its branch anew in each process: nothing proves that a new one shows the branch that got the task
+    it.each([["a Pi in use, and keeps its task on its session file only", false], ["a new Pi, and ends its task", true]])("takes no report of another branch once its person started again %s", async (_which, unused) => {
+      // the new process shows that session, written, or is still unused itself and would write it to the same file
+      for (const [session, empty] of [["first", false], ["second", false], ["first", true]] as const) {
+        const { client, state, task, later, back } = await killed("pi", unused);
+        await later(0, "unknown");
+        back(state.pid + 1);
+        Object.assign(state, { session, selection: "sibling", unused: empty });
+        expect([session, empty, await later(WORKER_GONE_MS, "idle")]).toMatchObject([session, empty, session === "first" && !unused && !empty ? { state: "working" } : { state: "unknown", reason: "task_worker_gone" }]);
+        await expect(client.tasks.report(task.id, { by: "B", outcome: "completed", summary: "of another branch" })).rejects.toMatchObject({ code: "task_target_changed" });
+        mock.restore();
+      }
     });
 
     it("ends it when another conversation, or another agent, has the pane now", async () => {
@@ -984,6 +1036,27 @@ describe("native task lifecycle", () => {
       await expect(client.tasks.report(id, { by: "C", ...report })).rejects.toMatchObject({ code: "task_target_changed" });
       proof.mockResolvedValue(first.orders[0]!);
       expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ to: "C", report: { summary: "done" } });
+    }));
+
+    it("is taken from a Pi whose first message was the task, once Ovis restarted and its tab moved", () => withTempDir("task-report-", async dir => {
+      const first = host(dir, "codex", "pi");
+      first.state.unused = true;
+      first.created.resolve();
+      const { id } = await first.client.tasks.start({ ...input, agent: "pi" });
+      await first.accepted;
+      expect(first.orders).toHaveLength(1);
+      first.nativeTasks.stop();
+      mock.restore();
+      const { client, state } = host(dir, "codex", "pi");
+      state.at = "C";
+      for (const change of [{ session: "second" }, { selection: "sibling" }, { unused: true, session: "second" }]) {
+        Object.assign(state, change);
+        await expect(client.tasks.report(id, { by: "C", ...report })).rejects.toMatchObject({ code: "task_target_changed" });
+        Object.assign(state, { session: "first", selection: "", unused: false });
+      }
+      expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ to: "C", report: { summary: "done" } });
+      // the same report again, as after a lost answer
+      expect(await client.tasks.report(id, { by: "C", ...report })).toMatchObject({ report: { summary: "done" } });
     }));
 
     it("is taken again from an Agy whose ledger was not seen yet as it reported first", async () => {
