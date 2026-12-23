@@ -962,6 +962,44 @@ describe("PeerUsageSync", () => {
     expect((await send("x".repeat(70 * 1024))).status).toBe(413);
   });
 
+  it("passes over a provider or recorder only the other PC's Ovis version knows and exchanges the rest", async () => {
+    const keyHash = usageAccountHash("claude:acct-1");
+    const reading = (used: number, recorded?: { by: string; stale: boolean }) => ({
+      obs_id: `obs-known-${used}`, origin_pc: "Desk", age_ms: MINUTE, plan: "max", windows: [win(used)], ...(recorded ? { recorded } : {}),
+    });
+    const unknownAccount = { id: "someday", key_hash: usageAccountHash("someday:acct-9") };
+    const local: UsageReport = { server_time: new Date(START).toISOString(), providers: [account({ windows: [win(20)] })] };
+
+    // Inbound: the request's other accounts still match and their readings are still accepted.
+    const receiver = new PeerUsageSync({ peers: () => [], localName: () => "Host", bootId: "host-boot-1", now: () => START });
+    const send = async (accounts: readonly unknown[]) => {
+      const response = await receiver.handleSync(
+        new Request("http://127.0.0.1/api/usage/peer", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pc: "Desk", boot_id: "desk-boot-1", accounts }),
+        }),
+        { senderId: "peer-desk", isEnabled: () => true, report: async () => local, cachedReport: () => local },
+      );
+      expect(response.status).toBe(200);
+      return await response.json() as PeerUsageSyncResponse;
+    };
+    const unknownRecorder = await send([unknownAccount, { id: "claude", key_hash: keyHash, reading: reading(90, { by: "someday", stale: false }) }]);
+    expect(unknownRecorder).toMatchObject({ matched: [keyHash], accepted: [] });
+    expect(unknownRecorder.readings[0]?.reading.windows[0]?.used_percent).toBe(20);
+    expect(await send([unknownAccount, { id: "claude", key_hash: keyHash, reading: reading(66) }])).toMatchObject({ matched: [keyHash], accepted: [keyHash] });
+
+    // Outbound: the answer's other readings are still taken.
+    const pull = async (readings: readonly unknown[]) => {
+      const peer: UsagePeer = { id: "peer-desk", name: "Desk", endpoint: { url: "http://127.0.0.1:41021", token: "tok" } };
+      const client = clientFor(peer, "Host", "host-boot-2", () => START, async () => Response.json({
+        boot_id: "desk-boot-1", enabled: true, matched: [keyHash], accepted: [], readings,
+      }));
+      return (await client.merge(local)).providers[0]?.windows[0]?.used_percent;
+    };
+    const unknownReading = { ...unknownAccount, reading: reading(5) };
+    expect(await pull([unknownReading, { id: "claude", key_hash: keyHash, reading: reading(66) }])).toBe(66);
+    expect(await pull([{ id: "claude", key_hash: keyHash, reading: reading(90, { by: "someday", stale: false }) }])).toBe(20);
+  });
+
   it("evicts a peer's pushed readings when that peer removes the account or reboots before opting out", async () => {
     let now = START;
     const hash = usageAccountHash("claude:acct-1");
