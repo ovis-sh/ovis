@@ -9,12 +9,14 @@ export interface PcView {
 /** The PC says something every 15 seconds; one this quiet is gone, though the browser may not have noticed. */
 const SILENT_MS = 40_000;
 
-/** One PC, kept current over its event stream for as long as the page lives. */
+/** One PC, kept current over its event stream until it is closed. */
 export class PcConnection {
   #view: PcView = { connection: "connecting", entities: new Map() };
   #changed = new Set<() => void>();
   #stream: AbortController | undefined;
+  /** when the open stream last said something; 0 between two streams */
   #heard = 0;
+  #closed = false;
   #goOn = (): void => {};
 
   /** `address` is where the PC answers; the empty one is where the page came from. */
@@ -29,8 +31,14 @@ export class PcConnection {
   /** For a page that is looked at again: connects at once unless the stream spoke just now. */
   wake(): void {
     if (Date.now() - this.#heard < SILENT_MS / 2) return;
-    this.#stream?.abort();
     this.#goOn();
+    this.#stream?.abort();
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#goOn();
+    this.#stream?.abort();
   }
 
   #show(view: Partial<PcView>): void {
@@ -38,11 +46,13 @@ export class PcConnection {
     for (const changed of this.#changed) changed();
   }
 
-  async #run(): Promise<never> {
-    for (;;) {
+  async #run(): Promise<void> {
+    while (!this.#closed) {
+      // also a wake that ends the stream spares the wait after it
+      const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
       const connection = await this.#listen().catch((error: unknown) => { console.warn(error); return "lost" as const; });
       if (connection !== this.#view.connection) this.#show({ connection });
-      await new Promise<void>((resolve) => { this.#goOn = resolve; setTimeout(resolve, this.retryMs); });
+      await Promise.race([woken, new Promise((resolve) => { setTimeout(resolve, this.retryMs); })]);
     }
   }
 
@@ -68,6 +78,7 @@ export class PcConnection {
     } finally {
       clearInterval(silence);
       stream.abort();
+      this.#heard = 0;
     }
   }
 
