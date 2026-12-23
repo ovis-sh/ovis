@@ -10,12 +10,20 @@ export class Drafts {
   #changed = new Set<() => void>();
   /** Counts what did not come from the box itself: then the box takes the draft over. */
   #given = 0;
+  /** By pane, counts its changes: what was read is worth something only while nothing newer came. */
+  #turn = new Map<string, number>();
 
   private constructor(all: Map<string, Draft>) {
     this.#all = all;
     onKept((key) => {
       if (!key.startsWith("draft:")) return;
-      void kept<Draft>(key).then((draft) => { this.#set(key.slice("draft:".length), draft ?? NONE); this.#given += 1; this.#tell(); });
+      const pane = key.slice("draft:".length), turn = this.#next(pane);
+      void kept<Draft>(key).then((draft) => {
+        if (this.#turn.get(pane) !== turn) return;
+        this.#set(pane, draft ?? NONE);
+        this.#given += 1;
+        this.#tell();
+      });
     });
   }
 
@@ -31,6 +39,7 @@ export class Drafts {
 
   /** What the box holds now. */
   write(pane: string, draft: Draft): void {
+    this.#next(pane);
     this.#set(pane, draft);
     void keep(`draft:${pane}`, draft.text || draft.files.length > 0 ? draft : undefined);
     this.#tell();
@@ -43,6 +52,11 @@ export class Drafts {
     this.write(pane, { text: [now.text, text].filter(Boolean).join("\n"), files: [...now.files, ...files] });
   }
 
+  #next(pane: string): number {
+    const turn = (this.#turn.get(pane) ?? 0) + 1;
+    this.#turn.set(pane, turn);
+    return turn;
+  }
   #set(pane: string, draft: Draft): void { if (draft.text || draft.files.length > 0) this.#all.set(pane, draft); else this.#all.delete(pane); }
   #tell(): void { for (const changed of this.#changed) changed(); }
 }

@@ -52,7 +52,7 @@ async function startHerdr(): Promise<Live> {
   const end = async (): Promise<void> => { await kill(); rmSync(root, { recursive: true, force: true }); };
   await until(() => ask(socket, "ping")).catch(async (error: unknown) => { await end(); throw error; });
   return {
-    runtime: herdr(socket), root, env, socket, kill,
+    runtime: herdr(socket, [HERDR!]), root, env, socket, kill,
     async open(folder, argv) {
       const { root_pane: { pane_id } } = await ask(socket, "workspace.create", { cwd: folder }) as { root_pane: { pane_id: string } };
       const line = argv.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");

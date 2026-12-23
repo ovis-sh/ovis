@@ -91,7 +91,7 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
   const { asked, ticks, cursor, own } = dialog, write = asked.options.length;
   const at = JSON.stringify([cursor, ticks, own]);
   const chosen = ids.map((id) => asked.options.findIndex((option) => option.id === id));
-  if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : (chosen.length === 1) === Boolean(text))) return null;
+  if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
   const to = (row: number, key: string, last?: true): Press => row === cursor ? { at, key, ...last ? { last } : {} } : { at, key: row > cursor ? "down" : "up" };
 
   const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;

@@ -1,5 +1,5 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
-import { type FileHandle, open } from "node:fs/promises";
+import { type FileHandle, open, stat } from "node:fs/promises";
 import type { Entry } from "../protocol/v1.ts";
 import type { Records, Stretch } from "./agent.ts";
 
@@ -168,5 +168,7 @@ export function jsonlRecords({ of, tell: told, place = () => null }: {
       }
       return call ? givenOf(call.input) : null;
     }),
+    // it only grows
+    mark: async (record) => String((await stat(record)).size),
   };
 }

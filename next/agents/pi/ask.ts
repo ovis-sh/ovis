@@ -67,7 +67,7 @@ export function dialogOn(screen: Screen): Dialog | null {
 function press({ options, text }: Choice, { rows, many, ticks, cursor, own }: { rows: number; many: boolean; ticks: boolean[]; cursor: number; own: string | null }): Press | null {
   const at = JSON.stringify([cursor, ticks, own]);
   const chosen = options.map((id) => Number(id) - 1);
-  if (chosen.some((row) => !(row >= 0 && row < rows)) || (many ? chosen.length === 0 || text : (chosen.length === 1) === Boolean(text))) return null;
+  if (chosen.some((row) => !(row >= 0 && row < rows)) || (many ? chosen.length === 0 || text : chosen.length !== (text ? 0 : 1))) return null;
   const to = (row: number, key: string, last?: true): Press => row === cursor ? { at, key, ...last ? { last } : {} } : { at, key: row > cursor ? "down" : "up" };
   if (many) {
     const other = ticks.findIndex((tick, row) => tick !== chosen.includes(row));

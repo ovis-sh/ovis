@@ -3,6 +3,7 @@ import { agentNamed, isAgent } from "../agents/index.ts";
 import type { Pane, Status } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
+import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
 const text = z.nullish(z.string());
@@ -104,6 +105,9 @@ const Single = z.extend(Terminal, {
   foreground: z.nullish(z.object({ name: text, pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
 });
 
+/** The size of a terminal nobody looks at, where herdr-core's own configuration names no other. */
+const UNWATCHED = { cols: 200, rows: 120 };
+
 /** herdr-core, over its socket. */
 export function core(socket: string): Runtime {
   let first: FirstTurns = new Map();
@@ -138,6 +142,17 @@ export function core(socket: string): Runtime {
     async running(pane) {
       const { cwd, foreground } = await single(pane);
       return { folder: foreground?.cwd || cwd, session: null, processes: foreground?.pid ? [{ pid: foreground.pid, argv: foreground.argv ?? [] }] : [] };
+    },
+    async open(pane, wanted) {
+      const [{ cols: columns, rows }, status] = await Promise.all([single(pane), ask(socket, "server.status")]);
+      const { version } = status as { version: string };
+      // an older one does not tell who looks that the size has changed
+      if (Bun.semver.order(version, "0.1.17") < 0) throw new Error(`herdr-core ${version} is too old to show a terminal here: 0.1.17 or later does`);
+      return coreTerminal(socket, pane, { columns, rows }, wanted);
+    },
+    async watched(pane) {
+      const { cols, rows } = await single(pane);
+      return cols !== UNWATCHED.cols || rows !== UNWATCHED.rows;
     },
   };
 }
