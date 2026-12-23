@@ -1,0 +1,96 @@
+import { afterAll, expect, it, spyOn } from "bun:test";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
+import { join } from "node:path";
+import { Folder } from "../protocol/v1.ts";
+import { Files, Refused } from "./files.ts";
+import { createNext } from "./index.ts";
+import type { Runtime } from "./runtime.ts";
+
+const root = realpathSync(mkdtempSync(join(os.tmpdir(), "files-"))), home = join(root, "home"), shop = join(home, "shop"), own = join(root, "ovis");
+const at = spyOn(os, "homedir").mockReturnValue(home);
+afterAll(() => { at.mockRestore(); rmSync(root, { recursive: true, force: true }); });
+
+function put(path: string, text: string | Uint8Array = "secret"): string {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, text);
+  return path;
+}
+const files = new Files([own]);
+const pay = put(join(shop, "src/pay.ts"), "one\n"), tag = async (path: string) => (await files.read(path, shop)).headers.get("etag")!;
+const why = async (work: Promise<unknown>): Promise<unknown> => work.then(() => "given", (error: unknown) => error instanceof Refused ? error.code : (error as NodeJS.ErrnoException).code);
+
+it("gives nobody a key, a password or Ovis's own records, whatever the path looks like", async () => {
+  const key = put(join(home, ".ssh/id"));
+  for (const path of [join(own, "device"), join(shop, ".env.local"), join(shop, ".git/config"), join(shop, "tls.key"), join(home, ".claude/x/y.jsonl")]) put(path);
+  symlinkSync(join(home, ".ssh"), join(shop, "docs"));
+  symlinkSync(key, join(shop, "notes.md"));
+  symlinkSync(join(shop, ".env.local"), join(shop, "settings.txt"));
+  linkSync(key, join(shop, "second.md"));
+  for (const path of ["../.ssh/id", key, "~/.ssh/id", "~/.ssh", "docs/id", "docs", "notes.md", "settings.txt", ".env.local", "src/../.ENV.local", ".git/config", "tls.key", own, join(own, "device"), "~/.claude/x/y.jsonl", `/proc/${process.pid}/environ`, "/proc/self/environ"].filter((path) => process.platform === "linux" || !path.startsWith("/proc")))
+    expect([path, await why(files.read(path, shop))]).toEqual([path, "secret"]);
+  expect(await why(files.read("second.md", shop))).toBe("linked");
+  expect(await why(files.read("src/pay.ts", ""))).toBe("invalid");
+  expect(await why(files.read("nothing.md", shop))).toBe("ENOENT");
+});
+
+it("never waits for a pipe, nor reads a device", async () => {
+  Bun.spawnSync(["mkfifo", join(shop, "pipe")]);
+  expect([await why(files.read("pipe", shop)), await why(files.read("/dev/zero", shop))]).toEqual(["no_file", "no_file"]);
+});
+
+it("gives a page, a script and a picture that is one to nobody as something that runs", async () => {
+  for (const [name, type] of [["a.html", "text/plain"], ["a.js", "text/plain"], ["a.svg", "image/svg+xml"], ["a.md", "text/plain"]] as const) {
+    const { headers } = await files.read(put(join(shop, name), "<script>1</script>"), shop);
+    expect([name, headers.get("content-type")!.split(";")[0], headers.get("x-content-type-options"), headers.get("content-security-policy")!.split(";")[0]]).toEqual([name, type, "nosniff", "sandbox"]);
+  }
+  const { headers } = await files.read(put(join(shop, "a.bin"), new Uint8Array([1, 0, 2])), shop);
+  expect([headers.get("content-type"), headers.get("content-disposition")!.split(";")[0]]).toEqual(["application/octet-stream", "attachment"]);
+});
+
+it("gives a folder, a file and the part of a film that is asked for", async () => {
+  const folder = Folder.parse(await (await files.read("~/shop/src", "")).json());
+  expect([folder.path, folder.entries.map(({ name, folder: is, size }) => [name, is, size])]).toEqual([join(shop, "src"), [["pay.ts", false, 4]]]);
+  const film = Uint8Array.from({ length: 3 * 1024 * 1024 }, (_, i) => i % 251), path = put(join(shop, "film.mp4"), film);
+  expect(await (await files.read(path, shop)).bytes()).toEqual(film);
+  const some = await files.read(path, shop, { range: "bytes=2000000-2000009" });
+  expect([some.status, some.headers.get("content-range"), await some.bytes()]).toEqual([206, `bytes 2000000-2000009/${film.length}`, film.subarray(2_000_000, 2_000_010)]);
+  expect((await files.read(path, shop, { range: "bytes=9000000-" })).status).toBe(416);
+  const long = put(join(shop, "long.log"), "line\n".repeat(500_000));
+  expect(await why(files.read(long, shop))).toBe("too_large");
+  expect(await (await files.read(long, shop, { range: "bytes=-5" })).text()).toBe("line\n");
+});
+
+it("writes over the text somebody read and over no other", async () => {
+  const text = (words: string) => new TextEncoder().encode(words);
+  chmodSync(pay, 0o750);
+  const first = await tag(pay), { ino } = statSync(pay);
+  // both began with the same text: one of them has to look again
+  const two = await Promise.allSettled([files.write("src/pay.ts", shop, first, text("mine, and longer\n")), files.write(pay, shop, `W/${first}`, text("yours\n"))]);
+  expect(two.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+  expect((two[1] as PromiseRejectedResult).reason).toMatchObject({ code: "changed", tag: await tag(pay) });
+  await files.write(pay, shop, await tag(pay), text("짧게\n"));
+  expect([readFileSync(pay, "utf8"), statSync(pay).mode & 0o777, statSync(pay).ino]).toEqual(["짧게\n", 0o750, ino]);
+});
+
+it("writes only text, and only below the pane's folder", async () => {
+  const other = put(join(home, "other/a.md"), "a"), hook = put(join(shop, ".git/hooks/pre-commit"), "a");
+  symlinkSync(other, join(shop, "away.md"));
+  const words = new TextEncoder().encode("b");
+  for (const [path, folder] of [[other, shop], ["../other/a.md", shop], ["away.md", shop], [hook, shop], [pay, home], [pay, "/"], [pay, ""]] as const) {
+    expect([path, folder, await why(files.write(path, folder, await tag(path), words))]).toEqual([path, folder, "outside"]);
+    expect((await files.read(path, folder || shop)).headers.get("allow")).toBe(folder ? "GET" : "GET, PUT");
+  }
+  expect(await why(files.write(pay, shop, await tag(pay), new Uint8Array([98, 0])))).toBe("no_text");
+  expect([readFileSync(other, "utf8"), readFileSync(hook, "utf8")]).toEqual(["a", "a"]);
+});
+
+it("answers over /v1 with the tag to save with, refuses a stale one with the new tag, and other pages altogether", async () => {
+  const none = (): never => { throw new Error("Only files"); };
+  const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, open: none, watched: none, seen: none, running: async () => ({ folder: shop, processes: [], session: null }) };
+  const next = createNext(runtime), ask = async (init: RequestInit = {}) => (await next.fetch(new Request("http://pc/v1/files?pane=p&path=src/pay.ts", init)))!;
+  const etag = (await ask()).headers.get("etag")!, save = (tag: string, body: string) => ask({ method: "PUT", headers: { "if-match": tag }, body });
+  const saved = await save(etag, "new\n"), stale = await save(etag, "old\n");
+  expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
+  expect([(await ask({ method: "PUT", body: "x" })).status, (await ask({ method: "DELETE" })).status, (await ask({ headers: { "sec-fetch-site": "same-site" } })).status]).toEqual([428, 405, 403]);
+});

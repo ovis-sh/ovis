@@ -1,0 +1,263 @@
+import { constants } from "node:fs";
+import { type FileHandle, lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import type { Folder } from "../protocol/v1.ts";
+
+/** Why a file is not given or not written; `message` names no path. */
+export class Refused extends Error {
+  constructor(readonly status: number, readonly code: string, message: string, readonly tag?: string) { super(message); }
+}
+
+/** As much text as can be edited, and as is shown at once. */
+export const MOST_EDITED = 1024 * 1024;
+const MOST_TEXT = 2 * 1024 * 1024;
+const MOST_ENTRIES = 2_000;
+const PART = 256 * 1024;
+
+/** Where programs keep their keys and records, in the person's own folder. */
+const KEYS = [".ssh", ".aws", ".gnupg", ".claude", ".codex"];
+const SECRET = /^(?:\.env(?:\..*)?|.*\.key|devices\.json)$/i;
+/** The account's folder, and the one this process was told of where that is another. */
+const homes = (): string[] => [homedir(), process.env["HOME"]].filter((home) => home !== undefined && isAbsolute(home)) as string[];
+const WINDOWS = process.platform === "win32";
+
+const secret = (): Refused => new Refused(403, "secret", "Ovis does not open keys, passwords and its own records");
+const inside = (folder: string, path: string): boolean => {
+  const way = relative(folder, path);
+  return way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way);
+};
+const parts = (path: string): string[] => path.toLowerCase().split(/[\\/]/);
+/** Names that hold secrets wherever they lie. A remote's address in `.git/config` often has a token. */
+const isSecret = (path: string): boolean => parts(path).some((name) => SECRET.test(name)) || (parts(path).includes(".git") && parts(path).at(-1) === "config");
+
+/**
+ * The files of this PC as its person may see and edit them. Whoever asks may type into its terminals too, so what is
+ * kept from them here is kept from accidents: an agent, a repository or a page writes a path, and a tap opens it. All
+ * rules are about where a path really leads and about the very file that was opened, never about how it was written.
+ */
+export class Files {
+  #saving: Promise<unknown> = Promise.resolve();
+
+  /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
+  constructor(private readonly kept: readonly string[] = []) {}
+
+  /** The folder's entries, or the file, whole or the part that `range` wants. `folder` is the pane's, for a path that begins nowhere. */
+  async read(path: string, folder: string, { range = null, download = false }: { range?: string | null; download?: boolean } = {}): Promise<Response> {
+    const real = await this.#place(path, folder);
+    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store" } });
+    const file = await this.#open(real, constants.O_RDONLY);
+    let streams = false;
+    try {
+      const info = await file.stat({ bigint: true }), size = Number(info.size);
+      const start = await part(file, 0, Math.min(size, MOST_EDITED)), text = isText(start, start.length < size);
+      const type = typeOf(real, text), whole = start.length === size;
+      if (type === "text/plain" && size > MOST_TEXT && !range && !download) throw new Refused(413, "too_large", "This text is too long to show at once");
+      const wanted = range === null ? null : rangeOf(range, size);
+      const headers = new Headers({
+        "content-type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
+        "content-disposition": `${download || type === "application/octet-stream" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(basename(real)).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}`,
+        etag: text && whole ? tagOf(start) : `"${info.mtimeNs}-${size}"`,
+        allow: text && whole && await this.#editable(real, folder) ? "GET, PUT" : "GET",
+        "accept-ranges": "bytes", "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
+      });
+      // opened by its own address it is a page of this origin, which could do all that the person can: it gets none, and no
+      // script. A browser's own PDF viewer does not start under this, and runs no script of the PDF on this origin
+      if (type !== "application/pdf") headers.set("content-security-policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
+      if (wanted === "none") return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+      const [from, to] = wanted ?? [0, size];
+      if (wanted) headers.set("content-range", `bytes ${from}-${to - 1}/${size}`);
+      headers.set("content-length", String(to - from));
+      const init = { status: wanted ? 206 : 200, headers };
+      if (to <= start.length) return new Response(start.subarray(from, to), init);
+      streams = true;
+      return new Response(stream(file, from, to), init);
+    } finally { if (!streams) await file.close(); }
+  }
+
+  /**
+   * Writes `text` over the file, which must still be the one that `tag` names, and answers its new tag. Only a text below
+   * the pane's folder. It is written into the file as it stands, so that its owner, its rights and its lists stay too.
+   */
+  async write(path: string, folder: string, tag: string, text: Uint8Array): Promise<string> {
+    if (text.length > MOST_EDITED) throw new Refused(413, "too_large", "This text is too long to edit here");
+    if (!isText(text)) throw new Refused(415, "no_text", "Only text can be written here");
+    // one after the other: two that began with the same text would both find it unchanged
+    const saved = this.#saving.then(async () => {
+      const real = await this.#place(path, folder);
+      if (!await this.#editable(real, folder)) throw new Refused(403, "outside", "Only a file below the pane's folder can be edited");
+      const file = await this.#open(real, constants.O_RDWR);
+      try {
+        const { size } = await file.stat();
+        const before = await part(file, 0, Math.min(size, MOST_EDITED + 1));
+        if (before.length > MOST_EDITED || !isText(before)) throw new Refused(415, "no_text", "Only a short text can be edited here");
+        if (tagOf(before) !== tag.replace(/^W\//, "")) throw new Refused(412, "changed", "The file has changed since it was opened", tagOf(before));
+        try { await put(file, text); } catch (error) {
+          await put(file, before).catch(() => { /* the first fault is the one to tell */ });
+          throw error;
+        }
+        return tagOf(text);
+      } finally { await file.close(); }
+    });
+    this.#saving = saved.catch(() => {});
+    return await saved;
+  }
+
+  /** Where `path` really leads, if a person may go there. */
+  async #place(path: string, folder: string): Promise<string> {
+    const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
+    if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
+    const named = resolve(folder, written);
+    if (isSecret(named)) throw secret();
+    if (WINDOWS) await onThisPc(named, folder);
+    const real = await realpath(named);
+    if (isSecret(real) || (process.platform === "linux" && /^\/(?:proc|sys)(?:\/|$)/.test(real))) throw secret();
+    const kept = await this.#kept();
+    for (const name of [real, ...await otherNames(real)]) {
+      for (let at = name; ; at = dirname(at)) {
+        const id = await identity(at);
+        if (id && kept.has(id)) throw secret();
+        if (dirname(at) === at) break;
+      }
+    }
+    return real;
+  }
+
+  /** What the folders are that nobody reaches into, by the disk's own numbers: a link or another spelling leads to the same. */
+  async #kept(): Promise<Set<string>> {
+    const ids = await Promise.all([...this.kept, ...homes().flatMap((home) => KEYS.map((name) => join(home, name)))].map(identity));
+    return new Set(ids.filter((id) => id !== null));
+  }
+
+  /** Not in Git's own folder, whose hooks are programs, and nowhere while the pane stands above the folders with keys. */
+  async #editable(real: string, folder: string): Promise<boolean> {
+    if (!isAbsolute(folder)) return false;
+    const own = await realpath(folder), above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
+    return own !== real && inside(own, real) && !above.includes(true) && !parts(real).includes(".git");
+  }
+
+  /** Opens the file that stands at `real`: one with a second name may be a secret by that, and a pipe or a device is none. */
+  async #open(real: string, how: number): Promise<FileHandle> {
+    if (!(await lstat(real)).isFile()) throw new Refused(403, "no_file", "This is no ordinary file");
+    const file = await open(real, how | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const [mine, there, now] = await Promise.all([file.stat({ bigint: true }), lstat(real, { bigint: true }), realpath(real)]);
+      if (!mine.isFile() || mine.dev !== there.dev || mine.ino !== there.ino || now !== real) throw new Refused(409, "moved", "The file was moved just now");
+      if (mine.nlink > 1n) throw new Refused(403, "linked", "This file has a second name on the disk");
+      return file;
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  }
+}
+
+/** What stands at `path`, by the disk's own numbers; null for nothing. */
+async function identity(path: string): Promise<string | null> {
+  try {
+    const { dev, ino } = await stat(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  }
+}
+
+/** The other paths that lead to the same place where Linux has a part of a disk mounted twice. */
+async function otherNames(path: string): Promise<string[]> {
+  if (process.platform !== "linux") return [];
+  const mounts = (await readFile("/proc/self/mountinfo", "utf8")).trim().split("\n").map((line) => {
+    const [, , disk, root, at] = line.split(" ").map((field) => field.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8))));
+    return { disk: disk!, root: root!, at: at! };
+  });
+  // of two at one place the later one is on top
+  const own = mounts.filter(({ at }) => inside(at, path)).reduce((found, mount) => mount.at.length >= found.at.length ? mount : found);
+  const onDisk = join(own.root, relative(own.at, path));
+  return mounts.filter(({ disk, root }) => disk === own.disk && inside(root, onDisk)).map(({ root, at }) => join(at, relative(root, onDisk)));
+}
+
+/** Windows signs in to whatever host a path names, with the person's password: so none but the pane's own, also behind a link. */
+async function onThisPc(path: string, folder: string): Promise<void> {
+  const { root } = parse(path);
+  if (!/^[a-z]:\\$/i.test(root) && root.toLowerCase() !== parse(resolve(folder)).root.toLowerCase()) throw new Refused(403, "elsewhere", "This path leads to another PC");
+  // `file:name` is a second content of the file, and one way more to write its name
+  if (path.slice(root.length).includes(":")) throw new Refused(400, "invalid", "This is no path");
+  let at = root;
+  for (const name of path.slice(root.length).split("\\")) {
+    at = join(at, name);
+    if ((await lstat(at)).isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
+  }
+}
+
+async function list(path: string): Promise<Folder> {
+  const names = (await readdir(path)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const entries = await Promise.all(names.slice(0, MOST_ENTRIES).map(async (name) => {
+    const at = join(path, name);
+    // a link says what it leads to; one that leads nowhere is left out
+    const info = await lstat(at).then((own) => own.isSymbolicLink() && !WINDOWS ? stat(at) : own).catch(() => null);
+    return info && { name, folder: info.isDirectory(), size: info.size, changed: Math.round(info.mtimeMs) };
+  }));
+  return { path, entries: entries.filter((entry) => entry !== null).sort((a, b) => Number(b.folder) - Number(a.folder)), cut: names.length > MOST_ENTRIES };
+}
+
+/** UTF-8 without a NUL; the last letter may be missing where it is only the start of a file. */
+function isText(bytes: Uint8Array, start = false): boolean {
+  if (bytes.includes(0)) return false;
+  try { new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: start }); return true; } catch { return false; }
+}
+
+/** Pictures, sound, films and PDFs are what their name says; any other text is only text, a page and a script too. */
+function typeOf(path: string, text: boolean): string {
+  const [type] = Bun.file(path).type.split(";");
+  return /^(?:image|audio|video)\/|^application\/pdf$/.test(type!) ? type! : text ? "text/plain" : "application/octet-stream";
+}
+
+const tagOf = (bytes: Uint8Array): string => `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}"`;
+
+/** The bytes from the first to before the second; null for a header that means nothing, "none" for a part there is not. */
+function rangeOf(header: string, size: number): [number, number] | "none" | null {
+  const [, first, last] = /^bytes=(\d*)-(\d*)$/.exec(header.trim()) ?? [];
+  if (first === undefined || (!first && !last)) return null;
+  const from = first ? Number(first) : Math.max(0, size - Number(last)), to = first && last ? Math.min(size, Number(last) + 1) : size;
+  return from < to ? [from, to] : "none";
+}
+
+async function part(file: FileHandle, from: number, length: number): Promise<Buffer<ArrayBuffer>> {
+  const bytes = Buffer.alloc(length);
+  let read = 0;
+  while (read < length) {
+    const { bytesRead } = await file.read(bytes, read, length - read, from + read);
+    if (bytesRead === 0) break;
+    read += bytesRead;
+  }
+  return bytes.subarray(0, read);
+}
+
+async function put(file: FileHandle, bytes: Uint8Array): Promise<void> {
+  for (let at = 0; at < bytes.length;) at += (await file.write(bytes, at, bytes.length - at, at)).bytesWritten;
+  await file.truncate(bytes.length);
+  await file.sync();
+}
+
+/** The file from one place to before another, closed at the end and when nobody reads on. */
+function stream(file: FileHandle, from: number, to: number): ReadableStream<Uint8Array> {
+  let at = from;
+  return new ReadableStream<Uint8Array>({
+    async pull(reader) {
+      try {
+        const bytes = await part(file, at, Math.min(PART, to - at));
+        at += bytes.length;
+        if (bytes.length > 0) reader.enqueue(bytes);
+        // cut short meanwhile: an end before the length that was told is a fault to who reads
+        if (bytes.length === 0) throw new Error("The file ended early");
+        if (at < to) return;
+        await file.close();
+        reader.close();
+      } catch (error) {
+        await file.close().catch(() => {});
+        reader.error(error);
+      }
+    },
+    cancel: () => file.close().catch(() => {}),
+  }, { highWaterMark: 0 });
+}
