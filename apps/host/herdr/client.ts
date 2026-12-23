@@ -588,8 +588,8 @@ export function processInfoAskedAt(info: ProcessInfo): number | undefined {
   return processInfoAsks.get(info);
 }
 
-export async function agentGet(paneId: string, socketPath?: string): Promise<AgentInfo> {
-  return (await herdrRpc("agent.get", { target: paneId }, socketPath)).agent;
+export async function agentGet(paneId: string, socketPath?: string, timeoutMs?: number): Promise<AgentInfo> {
+  return (await herdrRpc("agent.get", { target: paneId }, socketPath, timeoutMs)).agent;
 }
 
 /**

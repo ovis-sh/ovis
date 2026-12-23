@@ -20,17 +20,17 @@ import * as herdr from "../herdr/client.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { TaskOutcome } from "../../../packages/protocol/session-turn.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
-import { PendingInputs } from "../panes/pending-input.ts";
+import { LOOK_TIMEOUT_MS, PendingInputs } from "../panes/pending-input.ts";
 import * as runtime from "../runtime/capabilities.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
 import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { serialLane } from "./pending.fake.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { useStatusFixtures, claude, collectorRefreshes, handlers, originalCollector } from "./status.fake.ts";
+import { useStatusFixtures, claude, handlers, originalCollector } from "./status.fake.ts";
 import { createTurnLooks } from "./turn-looks.ts";
 
-const { hub, root } = useStatusFixtures();
+const { hub, root, workingClaude } = useStatusFixtures();
 
 afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); setSystemTime(); });
 
@@ -504,27 +504,100 @@ describe("the queue's turn gate (#4118)", () => {
     expect(answers).toHaveBeenCalledTimes(3);
   });
 
-  it("goes on by the collector's own read where herdr does not answer the second look", async () => {
-    const { PANE, pending, reads, row, wait } = late("Herdr 1");
+  it("goes by herdr's events once herdr refused a look, and asks it again only for the next Enter", async () => {
+    const { PANE, pending, reads, row, enter } = late("Herdr 1");
     pending.observe(PANE, "idle", pending.mark(PANE));
     const x = row(1, "X"), y = row(2, "Y");
-    const answers = herdr.agentGet as unknown as Mock<typeof herdr.agentGet>;
-    answers.mockRejectedValueOnce(new herdr.HerdrError("timeout", "herdr did not answer"));
+    const answers = (herdr.agentGet as unknown as Mock<typeof herdr.agentGet>).mockRejectedValueOnce(new herdr.HerdrError("internal", "no"));
+    const looks = (): number => answers.mock.calls.filter(([, , timeoutMs]) => timeoutMs === LOOK_TIMEOUT_MS).length;
+    enter(x);
+    await looked();
+    reads("working")();
+    expect(pending.next(PANE)).toBeNull();
+    reads("idle")();
+    expect(pending.next(PANE)).toBe(y);
+    expect(looks()).toBe(1);
+    enter(y);
+    await looked();
+    expect(looks()).toBe(2);
+  });
+
+  /** herdr gives no answer: the call ends at the time limit it was made with, the client's own 10 s where it names none */
+  const silent = (): void => {
+    spyOn(herdr, "agentGet").mockImplementation((_pane, _socket, timeoutMs = 10_000) => new Promise((_, reject) => {
+      setTimeout(reject, timeoutMs, new herdr.HerdrError("timeout", `herdr agent.get timed out after ${timeoutMs}ms`)).unref();
+    }));
+  };
+  it.each(RUNTIMES.flatMap((name) => (["the first look", "a later look"] as const).map((from) => [name, from] as const)))("goes by herdr's events a second after a look herdr is slow to answer (%s, from %s on)", async (name, from) => {
+    const { PANE, pending, reads, row, enter } = late(name);
+    pending.observe(PANE, "idle", pending.mark(PANE));
+    const x = row(1, "X"), y = row(2, "Y");
+    if (from === "the first look") silent();
+    enter(x);
+    if (from === "a later look") { await looked(); silent(); }
+    reads("working")(); reads("idle")();
+    expect(pending.next(PANE)).toBeNull();
+    // long before the start timeout, and before the client's own time limit for a call
+    const deadline = Date.now() + LOOK_TIMEOUT_MS + 2_000;
+    while (pending.next(PANE) === null && Date.now() < deadline) await Bun.sleep(25);
+    expect(pending.next(PANE)).toBe(y);
+  });
+
+  /** Claude's turn is over by its transcript while a background subagent works on, so herdr goes on reading it at work (#2069) */
+  it.each(["with it", "after it"] as const)("goes on after a Send now where herdr's late idle comes and Ovis finds the turn over %s, though herdr reads work on", async (when) => {
+    let clock = 1_000;
+    const pending = new PendingInputs<string, null>(() => {}, () => clock);
+    const h = await workingClaude(pending);
+    const PANE = h.pane.pane_id;
+    const row = (id: number, text: string) => pending.enqueue("a", PANE, id, text, null, { agent: "claude", terminalId: "t1", session: null });
+    const x = row(1, "X"), y = row(2, "Y");
+    expect(pending.claim(x, false)).toBe(true);
+    pending.committing(x, true);
+    pending.settle(x);
+    await looked();
+    if (when === "with it") h.rest();
+    handlers.onStatus(PANE, "idle", "claude");
+    await looked();
+    h.rest();
+    h.poll();
+    await looked();
+    clock += 11_000;
+    pending.expire();
+    expect(pending.next(PANE)).toBe(y);
+  });
+
+  it("holds nothing at the start timeout while a look is under way, and no longer than a look may take", () => {
+    let clock = 0;
+    const pending = new PendingInputs<string, null>(() => {}, () => clock, 10_000);
+    const identity = { agent: "codex", terminalId: "p", session: null };
+    pending.status("p", "idle");
+    const x = pending.enqueue("a", "p", 1, "X", null, identity);
+    const y = pending.enqueue("a", "p", 2, "Y", null, identity);
     expect(pending.claim(x, true)).toBe(true);
     pending.committing(x);
-    await looked();
-    // the Enter is still on its way: a snapshot asked for now would tell nothing of its turn
-    expect(collectorRefreshes).toBe(0);
     pending.settle(x);
-    reads("working")(); await looked();
-    answers.mockRejectedValue(new herdr.HerdrError("timeout", "herdr did not answer"));
-    reads("idle")(); await looked();
-    expect(collectorRefreshes).toBe(1);
-    expect(pending.next(PANE)).toBeNull();
-    // status-collector.ts: that read reaches the queue as the pane's baseline
-    wait(5);
-    pending.baseline(PANE, "idle", 1_003);
-    expect(pending.next(PANE)).toBe(y);
+    pending.reread("p", pending.look("p")!, "idle", 1);
+    clock = 9_500;
+    pending.heard("p", "working"); pending.heard("p", "idle");
+    const look = pending.look("p")!;
+    clock = 10_400;
+    pending.expire();
+    expect(y.message.state).toBe("queued");
+    pending.reread("p", look, "idle", 2);
+    expect(pending.next("p")).toBe(y);
+    // nobody answers: the wait ends as without the look
+    expect(pending.claim(y, true)).toBe(true);
+    const z = pending.enqueue("a", "p", 3, "Z", null, identity);
+    pending.committing(y);
+    pending.settle(y);
+    pending.heard("p", "idle");
+    expect(pending.look("p")).not.toBeNull();
+    clock = 20_400;
+    pending.expire();
+    expect(z.message.state).toBe("queued");
+    clock = 21_400;
+    pending.expire();
+    expect(z.message).toMatchObject({ state: "held", error: { code: "pending_turn_unconfirmed" } });
   });
 
   it("takes an agent that left the pane for no end of its turn, and hands back what waits after the start timeout", async () => {
@@ -848,7 +921,7 @@ describe("the queue's turn gate (#4118)", () => {
   it("takes herdr's word in an event told while the Enter is on its way as that event did, and forgets it at the next Enter", async () => {
     const pending = new PendingInputs<string, null>(() => {});
     const answer = spyOn(herdr, "agentGet").mockImplementation(async () => ({ agent: "codex", agent_status: "idle" }) as Awaited<ReturnType<typeof herdr.agentGet>>);
-    const turnLooks = createTurnLooks({ pending, lifetime: new HerdrLifetime(() => null), stopped: () => false, queued: (_pane, _agent, read) => read, refresh: () => {}, drain: () => {} });
+    const turnLooks = createTurnLooks({ pending, lifetime: new HerdrLifetime(() => null), stopped: () => false, queued: (_pane, _agent, read) => read, drain: () => {} });
     const told = spyOn(pending, "reread");
     const send = async (id: number, during: () => void): Promise<void> => {
       const item = pending.enqueue("a", "p", id, `message ${id}`, null, { agent: "codex", terminalId: "p", session: null });
@@ -925,7 +998,7 @@ describe("the queue's turn gate (#4118)", () => {
     spyOn(herdr, "agentGet").mockImplementation(async () => ({ agent: "gemini", agent_status: d.now.status, revision: 0 }) as Awaited<ReturnType<typeof herdr.agentGet>>);
     const reread = pending.reread.bind(pending);
     spyOn(pending, "reread").mockImplementation((...told) => { seen.push(`herdr answered ${told[2]}`); reread(...told); answered.resolve(); });
-    createTurnLooks({ pending, lifetime: new HerdrLifetime(() => null), stopped: () => false, queued: (_pane, _agent, read) => read, refresh: () => {}, drain: d.delivery.drainPending });
+    createTurnLooks({ pending, lifetime: new HerdrLifetime(() => null), stopped: () => false, queued: (_pane, _agent, read) => read, drain: d.delivery.drainPending });
     const reached = (): void => { seen.push("an Enter is at the terminal"); };
     return {
       seen,

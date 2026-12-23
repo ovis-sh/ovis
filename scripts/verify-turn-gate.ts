@@ -21,10 +21,10 @@ const PENDING_INPUT_MEMBERS = new Set([
   "typedAtOnce", "settle", "confirmRecorded", "discard", "mark", "current", "status", "baseline",
   "observe", "read", "waiting", "forget", "apply", "hold", "holdItem", "rehold", "holdPane",
   "move", "replaced", "close", "expire", "blocksQueue", "awaitTurn", "turnOver", "finished",
-  "heard", "toldNow", "wanted", "awaitSent", "sending", "sent", "look", "reread", "evidence",
+  "heard", "toldNow", "wanted", "awaitSent", "sending", "sent", "look", "reread", "unanswered", "evidence",
 ]);
 
-const PENDING_INPUT_VARS = new Set(["PENDING_START_TIMEOUT_MS"]);
+const PENDING_INPUT_VARS = new Set(["PENDING_START_TIMEOUT_MS", "LOOK_TIMEOUT_MS"]);
 
 const CODEX_STEERING_DECLS = new Set([
   "codexSteeringPending", "agySteeringPending", "SEND_NOW", "interruptCodexSteering",
@@ -48,7 +48,7 @@ const CALLER_FILES = [
   "apps/host/herdr-host/collector.ts",
 ] as const;
 
-const GATE_CALL_PATTERN = /\bpending\.(?:status|observe|baseline|mark|current|waiting|next|claim|committing|typedAtOnce|settle|confirmRecorded|discard|enqueue|hold|holdQueued|holdItem|rehold|holdPane|move|forget|expire|resend|close|awaitTurn|turnOver|heard|wanted|sending|sent|look|reread)\b|\b(?:committing|behindCodexTurn|createPendingTextDispatch|createPendingFrames|interruptCodexSteering|pendingContext|holdPending|holdPendingPane|movePendingPane|drainPending|deliverySnapshot|clientSnapshot|reconcileCodexDeliveries|steerMark|enterMark)\b|\bhandlers\.onBaseline\b|\bonBaseline\b|\bdeps\.snapshot\b|\bgate\.(?:status|baseline|drain)\b|\bstatusCollectorArgs\b|\bcreateTurnLooks\b|\bturnLooks\.heard\b/;
+const GATE_CALL_PATTERN = /\bpending\.(?:status|observe|baseline|mark|current|waiting|next|claim|committing|typedAtOnce|settle|confirmRecorded|discard|enqueue|hold|holdQueued|holdItem|rehold|holdPane|move|forget|expire|resend|close|awaitTurn|turnOver|heard|wanted|sending|sent|look|reread|unanswered)\b|\b(?:committing|behindCodexTurn|createPendingTextDispatch|createPendingFrames|interruptCodexSteering|pendingContext|holdPending|holdPendingPane|movePendingPane|drainPending|deliverySnapshot|clientSnapshot|reconcileCodexDeliveries|steerMark|enterMark)\b|\bhandlers\.onBaseline\b|\bonBaseline\b|\bdeps\.snapshot\b|\bgate\.(?:status|baseline|drain)\b|\bstatusCollectorArgs\b|\bcreateTurnLooks\b|\bturnLooks\.heard\b/;
 
 const sha256 = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 

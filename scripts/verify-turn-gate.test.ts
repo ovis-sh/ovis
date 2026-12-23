@@ -54,6 +54,8 @@ describe("verify-turn-gate enforcement", () => {
       .not.toBe(pendingInputSlice);
     expect(extractPendingInputGateSlice(pendingInput.replace("PENDING_START_TIMEOUT_MS = 10_000", "PENDING_START_TIMEOUT_MS = 1_000")))
       .not.toBe(pendingInputSlice);
+    expect(extractPendingInputGateSlice(pendingInput.replace("LOOK_TIMEOUT_MS = 1_000", "LOOK_TIMEOUT_MS = 10_000")))
+      .not.toBe(pendingInputSlice);
     // the Enter's wait ending when the turn's end can no longer be told, with no status that showed it
     expect(extractPendingInputGateSlice(pendingInput.replace("else if (!turn.gate.sawWorking) turn.gate.deadline = this.now() + this.startTimeoutMs;", "else this.gates.delete(paneId);")))
       .not.toBe(pendingInputSlice);
@@ -148,8 +150,10 @@ describe("verify-turn-gate enforcement", () => {
 
     // the second look: asked before its wait is taken, told as evidence without one, or taking a mark that is not herdr's
     for (const [file, before, after] of [
-      ["turn-looks", "const read = await agentGet(paneId);", "await Promise.resolve(); const read = await agentGet(paneId);"],
-      ["turn-looks", "else if (!pending.sending(paneId)) refresh();", ""],
+      ["turn-looks", "const read = await agentGet(", "await Promise.resolve(); const read = await agentGet("],
+      // herdr's own time limit for it, and what an answer that did not come ends in
+      ["turn-looks", ", LOOK_TIMEOUT_MS);", ");"],
+      ["turn-looks", "if (reading === null) pending.unanswered(paneId, look); else ", "if (reading !== null) "],
       ["turn-looks", "if (pane && pending.sending(paneId)) pane.reading = false;\n    else ", ""],
       ["pending-frames", "\n                  .finally(() => { pending.sent(message.pane_id); })", ""],
       ["turn-looks", "turnMark(read, ", "turnMark({ ...read, revision: 0 }, "],
@@ -204,7 +208,9 @@ describe("verify-turn-gate enforcement", () => {
     lateEvents: false,
     pastTimeout: false,
     looks: "none",
+    noAnswers: 0,
     marks: "turn",
+    sendNow: true,
     steerPastEnd: true,
     sendNowDuringRestart: true,
     baseline: true,

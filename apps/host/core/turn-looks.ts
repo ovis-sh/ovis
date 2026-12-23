@@ -3,7 +3,7 @@ import type { AgentStatus } from "../../../packages/protocol/protocol.ts";
 import type { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { agentGet, HerdrError } from "../herdr/client.ts";
-import type { PendingInputs } from "../panes/pending-input.ts";
+import { LOOK_TIMEOUT_MS, type PendingInputs } from "../panes/pending-input.ts";
 import { turnMark } from "../panes/turn-mark.ts";
 
 /** A live event of herdr's: herdr's own word in it (`heard`), and what the queue took that as. */
@@ -13,17 +13,15 @@ type Heard = { heard: AgentStatus; status: AgentStatus; agent: string | null };
  * The panes herdr is asked again for, for the turn the queue waits for (PendingInputs.look): one read at a time each, with
  * the latest event since the Enter was committed. An event told before that Enter's send is over is kept for the read after it.
  */
-export function createTurnLooks<Owner, Lease>({ pending, lifetime, stopped, queued, refresh, drain }: {
+export function createTurnLooks<Owner, Lease>({ pending, lifetime, stopped, queued, drain }: {
   pending: PendingInputs<Owner, Lease>;
   lifetime: HerdrLifetime;
   stopped: () => boolean;
   /** what the queue is told of the pane where herdr says `read` */
   queued: (paneId: string, agent: string | null, read: AgentStatus) => AgentStatus;
-  /** the collector reads herdr again */
-  refresh: () => void;
   drain: (paneId: string) => void;
 }) {
-  const looks = lifetime.map<string, { reading: boolean; event: Heard | null }>();
+  const looks = new Map<string, { reading: boolean; event: Heard | null }>();
   pending.wanted = (paneId, committed) => {
     const pane = looks.get(paneId) ?? { reading: false, event: null };
     looks.set(paneId, pane);
@@ -41,26 +39,28 @@ export function createTurnLooks<Owner, Lease>({ pending, lifetime, stopped, queu
     const valid = lifetime.capture();
     const current = (): boolean => !stopped() && valid();
     for (let look = pending.look(paneId); look !== null; look = pending.look(paneId)) {
+      let reading: AgentStatus | null = null, mark: number | null = null;
       try {
-        const read = await agentGet(paneId);
-        if (!current()) return;
+        const read = await agentGet(paneId, undefined, LOOK_TIMEOUT_MS);
         const event = looks.get(paneId)?.event ?? null;
-        const reading = event?.heard === read.agent_status ? event.status : queueReading(paneId, event?.agent ?? read.agent ?? null, read.agent_status);
-        if (reading !== null) pending.reread(paneId, look, reading, turnMark(read, capabilities().agents === "reported"));
+        reading = event?.heard === read.agent_status ? event.status : queueReading(paneId, event?.agent ?? read.agent ?? null, read.agent_status);
+        mark = turnMark(read, capabilities().agents === "reported");
       } catch (error) {
-        if (!current()) return;
         // no agent is in the pane any more: its turn's end is not to be read there
-        if (error instanceof HerdrError && error.code === "agent_not_found") pending.reread(paneId, look, "unknown", null);
-        // herdr did not answer: the collector asks until it does, and its snapshot is a reading as well (pending.baseline), which
-        // must not be made before the Enter is at the terminal either
-        else if (!pending.sending(paneId)) refresh();
+        if (error instanceof HerdrError && error.code === "agent_not_found") reading = "unknown";
       }
+      if (!current()) return;
+      if (reading === null) pending.unanswered(paneId, look); else pending.reread(paneId, look, reading, mark);
       drain(paneId);
     }
     const pane = looks.get(paneId);
     if (pane && pending.sending(paneId)) pane.reading = false;
     else looks.delete(paneId);
   }
-  /** An event the queue was just told (`pending.heard`): the look for it takes the same word of herdr's as the event did. */
-  return { heard: (paneId: string, event: Heard): void => { const pane = looks.get(paneId); if (pane) pane.event = event; } };
+  return {
+    /** An event the queue was just told (`pending.heard`): the look for it takes the same word of herdr's as the event did. */
+    heard: (paneId: string, event: Heard): void => { const pane = looks.get(paneId); if (pane) pane.event = event; },
+    /** herdr was replaced: no pane of the one before is left. */
+    reset: (): void => { looks.clear(); },
+  };
 }

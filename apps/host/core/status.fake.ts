@@ -19,8 +19,6 @@ import { SessionManager } from "./session-manager.ts";
 type Handlers = { onStatus: collector.StatusCollectorHandlers["onStatus"]; onBaseline: (panes: readonly unknown[], newer?: ReadonlySet<string>, askedAt?: number, created?: ReadonlyMap<string, AgentStatus>, tabs?: readonly Pick<TabInfo, "tab_id" | "workspace_id" | "label" | "number">[]) => void; onReconciled: NonNullable<collector.StatusCollectorHandlers["onReconciled"]>; onResync: NonNullable<collector.StatusCollectorHandlers["onResync"]>; onPaneEnded: (paneId: string) => void; onPaneClosed: (paneId: string) => void; onPaneMoved: (from: string, to: string, status?: AgentStatus) => void; onHolderLost: () => void; onStructureChange: () => void; herdrLive?: { identity: () => string | null; onChange: (identity: string | null) => void } };
 export let handlers: Handlers;
 export let collectorSnapshot: () => Promise<{ panes: HerdrPane[] }>;
-/** How often the hub built last asked its collector to read herdr again. */
-export let collectorRefreshes = 0;
 export const originalCollector = collector.startStatusCollector;
 /**
  * The hubs here take a collector that only hands them its handlers. It is put in place for each hub and taken away as
@@ -34,8 +32,7 @@ function fakeCollector() {
     collectorSnapshot = deps.snapshot;
     // Tests supply partial roster rows and use the hub handlers' default arguments.
     handlers = seen as collector.StatusCollectorHandlers & Handlers;
-    collectorRefreshes = 0;
-    return { ready: Promise.resolve(), structureReady: Promise.resolve(), focusReady: Promise.resolve(), trackPane() {}, refresh() { collectorRefreshes++; }, stop() {} };
+    return { ready: Promise.resolve(), structureReady: Promise.resolve(), focusReady: Promise.resolve(), trackPane() {}, refresh() {}, stop() {} };
   });
 }
 const { createStatusHub } = await import("./status.ts");

@@ -16,8 +16,8 @@
     },
     {
       "name": "a-look-of-an-earlier-enter-counts",
-      "before": "    if (!gate?.looking || gate.looking !== look) return;\n    const { evidence } = gate.looking;\n",
-      "after": "    if (!gate?.committed) return;\n    const evidence = !gate.sending;\n",
+      "before": "    if (!gate?.looking || gate.looking !== look) return;\n    const { evidence, told } = gate.looking;\n",
+      "after": "    if (!gate?.committed) return;\n    const evidence = !gate.sending, told = 0;\n",
       "breaks": "queueWaitsForTurnEvidence"
     },
     {
@@ -52,9 +52,33 @@
     },
     {
       "name": "a-turn-told-over-before-the-enter-is-not-looked-for",
-      "before": "    if (gate.sawWorking && this.statuses.get(paneId) !== \"working\") gate.wants = true;\n",
+      "before": "    if (gate.sawWorking && status !== \"working\") { gate.wants = true; gate.told = [{ status, at: this.now() }]; }\n",
       "after": "",
       "breaks": "queueGoesOn"
+    },
+    {
+      "name": "a-look-without-an-answer-is-thrown-away",
+      "before": "    const told = gate.told ?? [];\n    gate.byEvents = true;\n",
+      "after": "    const told = gate.told ?? [];\n    if (told.length >= 0) return;\n    gate.byEvents = true;\n",
+      "breaks": "queueGoesOn"
+    },
+    {
+      "name": "what-was-told-before-a-look-without-an-answer-is-lost",
+      "before": "    for (const { status, at } of told) if (!gate.completed) this.evidence(paneId, status, at);\n",
+      "after": "",
+      "breaks": "queueGoesOn"
+    },
+    {
+      "name": "a-rest-ovis-finds-behind-a-late-one-is-no-news",
+      "before": "    if (status === \"working\" && !gate.wants) this.statuses.set(paneId, status);\n",
+      "after": "",
+      "breaks": "queueGoesOn"
+    },
+    {
+      "name": "the-start-timeout-does-not-wait-for-a-look",
+      "before": "const looks = gate.wants || gate.looking ? LOOK_TIMEOUT_MS : 0;",
+      "after": "const looks = 0;",
+      "breaks": "nothingHeldForALook"
     }
   ]
 }

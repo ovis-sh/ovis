@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 
 export const ROOT = resolve(import.meta.dir, "../../..");
 const SOURCE = join(ROOT, "apps", "host", "panes", "pending-input.ts");
+const { LOOK_TIMEOUT_MS } = (await import(SOURCE)) as { LOOK_TIMEOUT_MS: number };
 
 export const RULES = ["QueueWaitsForTurnEvidence", "NoAutomaticEnterIntoQueuedTurn", "NativeQueuePreservesOrder", "QueueGoesOn"] as const;
 export type Rule = (typeof RULES)[number];
@@ -16,7 +17,7 @@ type Fault = { code: string; message: string };
 type Reply = { ok: boolean; code?: string; message?: string };
 type Resend = { id: string; paneId: string; fingerprint: string; reply: Promise<Reply>; settledAt: number | null; uncertain: boolean };
 interface Rec { owner: string; paneId: string; lease: null; identity: object; inFlight: boolean; message: { id: string; request_id: number; text: string; state: string; created_at: string; error?: Fault } }
-interface Gate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; restart?: "interruption" | "working"; joined?: number; lenient?: true; since?: number; sending?: true; marks?: true; wants?: true; looking?: { evidence: boolean }; mark?: number | null; passed?: true; asked?: true }
+interface Gate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; restart?: "interruption" | "working"; joined?: number; lenient?: true; since?: number; sending?: true; marks?: true; wants?: true; looking?: { evidence: boolean; told: number }; mark?: number | null; passed?: true; asked?: true; told?: { status: St; at: number }[]; byEvents?: true }
 /** The class under test, with the fields the explorer saves and puts back between steps. */
 interface Inst {
   records: Map<string, Rec>; statuses: Map<string, St>; events: Map<string, number>; gates: Map<string, Gate>;
@@ -36,6 +37,7 @@ interface Inst {
   wanted: (paneId: string, committed: boolean) => void;
   look(paneId: string): object | null;
   reread(paneId: string, look: object, status: St, mark: number | null): void;
+  unanswered(paneId: string, look: object): void;
   observe(paneId: string, status: St, mark: number, source?: "snapshot" | "dialog"): void;
   baseline(paneId: string, status: St, askedAt: number): void;
   typedAtOnce(paneId: string, steeringWorkingTurn: boolean): void;
@@ -82,12 +84,16 @@ export interface Config {
    * never answers and sends no event, and only the statuses Ovis reads itself and a send's reads tell of the turn (a free run)
    */
   looks: "apart" | "at once" | "none";
+  /** with looks `apart`: how many of them get no answer in time (LOOK_TIMEOUT_MS), or one Ovis's own evidence overrules */
+  noAnswers: number;
   /**
    * the turn mark herdr's readings carry (apps/host/panes/turn-mark.ts): `turn`, herdr-core's count of the times the agent
    * left its work; `change`, Herdr 1's number of the last change at work and of the finish at rest; `none`, a runtime
    * that gives neither
    */
   marks: "none" | "turn" | "change";
+  /** Send now is pressed */
+  sendNow: boolean;
   /** a Send now that read the agent at work may land its Enter after that turn has ended */
   steerPastEnd: boolean;
   /** a Send now may be pressed on another message while an earlier Send now's Codex restart has not been seen to start its turn */
@@ -134,8 +140,8 @@ export const VARIANTS: Record<string, { what: string; find: string; put: string 
   },
   "look-of-another-wait": {
     what: "reread() takes the answer to a look the wait no longer goes by: one for an earlier Enter, or one another reading overtook",
-    find: "    if (!gate?.looking || gate.looking !== look) return;\n    const { evidence } = gate.looking;\n",
-    put: "    if (!gate?.committed) return;\n    const evidence = !gate.sending;\n",
+    find: "    if (!gate?.looking || gate.looking !== look) return;\n    const { evidence, told } = gate.looking;\n",
+    put: "    if (!gate?.committed) return;\n    const evidence = !gate.sending, told = 0;\n",
   },
   "older-look-counts": {
     what: "a second look answered before a reading already counted is told after it, and still counts",
@@ -154,7 +160,7 @@ export const VARIANTS: Record<string, { what: string; find: string; put: string 
   },
   "told-end-not-looked": {
     what: "a Send now over a turn that has been told over is waited for by events alone, though none may come",
-    find: "    if (gate.sawWorking && this.statuses.get(paneId) !== \"working\") gate.wants = true;\n",
+    find: "    if (gate.sawWorking && status !== \"working\") { gate.wants = true; gate.told = [{ status, at: this.now() }]; }\n",
     put: "",
   },
   "timeout-from-the-commit": {
@@ -164,8 +170,18 @@ export const VARIANTS: Record<string, { what: string; find: string; put: string 
   },
   "rest-not-looked": {
     what: "heard() asks herdr nothing for a rest it is told, so a turn seen to start is never seen to end",
-    find: "    if (isAgentAtRest(status) || (gate.sawWorking ? ",
-    put: "    if ((gate.sawWorking ? ",
+    find: "    const wanted = isAgentAtRest(status) || (gate.sawWorking ? ",
+    put: "    const wanted = (gate.sawWorking ? ",
+  },
+  "no-answer-forgotten": {
+    what: "unanswered() throws the look away, so nothing asks herdr again and no event ends the wait",
+    find: "    gate.byEvents = true;\n    delete gate.looking; delete gate.marks; delete gate.wants; delete gate.told;\n    for (const { status, at } of told) if (!gate.completed) this.evidence(paneId, status, at);\n",
+    put: "    delete gate.looking;\n    void told;\n",
+  },
+  "told-before-no-answer-lost": {
+    what: "unanswered() goes by the events to come alone, though the last one of the turn may be the one the look was asked for",
+    find: "    for (const { status, at } of told) if (!gate.completed) this.evidence(paneId, status, at);\n",
+    put: "    void told;\n",
   },
   "rest-without-mark": {
     what: "reread() takes any rest for the end of the turn, though its mark is still that of the turn before",
@@ -301,7 +317,9 @@ interface World {
    * (`counts`), and what herdr answered once it has. `own`: no Enter was committed since herdr was asked, and in a free run,
    * which has no times, the last Enter's send was over by then and nothing else was read either
    */
-  looks: { p: string; current: boolean; counts: boolean; own: boolean; got?: Reading }[];
+  looks: { p: string; current: boolean; counts: boolean; own: boolean; got?: Reading; /** what the class keeps with it (`told`), while a look may still get no answer */ told?: number }[];
+  /** how many looks got no answer (Config.noAnswers) */
+  noAnswers: number;
   /** a reconcile's snapshot, read and not yet told to the queue as its baseline */
   base: null | { s: St; at: number; p: string; stale?: true }; baselines: number;
   /** counts the readings of the agent and the commits, so that which came first can be told */
@@ -381,6 +399,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
   const checks = (rule: Rule): boolean => config.rules.includes(rule);
   if (config.free ? config.looks === "at once" : config.looks === "none") throw new Error(`${config.name}: a free run has no reading of herdr's to answer with at once, and with an agent described its turns show by the looks alone`);
   if (config.lateEvents && config.looks !== "apart") throw new Error(`${config.name}: where events come late, so do the looks`);
+  if (config.noAnswers > 0 && (config.free || config.looks !== "apart")) throw new Error(`${config.name}: a look can get no answer only where it is a step of its own, and what was told meanwhile has a bound only with an agent described`);
   if (config.free && checks("NoAutomaticEnterIntoQueuedTurn")) throw new Error(`${config.name}: a free run has no agent to ask NoAutomaticEnterIntoQueuedTurn of`);
 
   /** the looks under way as the class knows them, by pane, and the panes it asked to be read since the state was restored */
@@ -400,11 +419,11 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
     }
     for (const [pane, status] of c.statuses) inst.statuses.set(pane, status);
     for (const [pane, count] of c.events) inst.events.set(pane, count);
-    for (const [pane, gate] of c.gates) inst.gates.set(pane, { ...gate });
+    for (const [pane, gate] of c.gates) inst.gates.set(pane, { ...gate, ...(gate.told ? { told: gate.told.map((one) => ({ ...one })) } : {}) });
     for (const [pane, of] of c.turns) inst.turns.set(pane, { gate: (of === "gate" ? inst.gates.get(pane) : undefined) ?? { by: "", committed: true, sawWorking: false, completed: false, deadline: null } });
     const asks = { tokens: new Map<string, object>(), wanted: new Set<string>() };
     for (const look of looks) {
-      const token = { evidence: look.counts }, gate = inst.gates.get(look.p);
+      const token = { evidence: look.counts, told: look.told ?? 0 }, gate = inst.gates.get(look.p);
       asks.tokens.set(look.p, token);
       if (look.current && gate) gate.looking = token;
     }
@@ -463,6 +482,9 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       asks.tokens.set(pane, token);
       w.looks.push({ p: pane, current: true, counts: (token as { evidence: boolean }).evidence, own: !config.free || !onItsWay(w, pane) });
     }
+    // what was told since herdr's last answer decides something only where a look may still get none (PendingInputs.unanswered)
+    const mayMiss = w.noAnswers < config.noAnswers;
+    for (const look of w.looks) { delete look.told; if (mayMiss && inst.gates.get(look.p)?.looking === asks.tokens.get(look.p)) look.told = (asks.tokens.get(look.p) as { told: number }).told; }
     for (const look of w.looks) { look.current = inst.gates.get(look.p)?.looking === asks.tokens.get(look.p); look.counts &&= look.current; }
     w.looks.sort((a, b) => a.p.localeCompare(b.p));
     // turn marks are only ever compared as the same or not: they are named by where they stand first
@@ -487,6 +509,9 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         ...(gate.wants && (config.looks === "apart" || (gate.sending && config.looks === "at once")) ? { wants: true as const } : {}),
         // expire() alone reads both, while a restart is awaited, and `asked` only beside `passed`, which only an interruption's wait can get
         ...(gate.asked && gate.restart && (gate.passed || gate.restart === "interruption") ? { asked: true as const } : {}),
+        // told before or after the window of a turn a Send now joined, which starts again as its send is over (`sent`)
+        ...(gate.told && mayMiss ? { told: gate.told.map(({ status, at }) => ({ status, at: gate.joined !== undefined && (gate.sending || at < gate.joined) ? -1 : 2 * TIMEOUT })) } : {}),
+        ...(gate.byEvents ? { byEvents: true as const } : {}),
       }]),
       // a turn's wait that is gone or was replaced decides nothing more when the turn is over: only whether the pane still has it
       turns: [...inst.turns].sort(([a], [b]) => a.localeCompare(b)).map(([pane, turn]) => [pane, inst.gates.get(pane) === turn.gate ? "gate" : "gone"]),
@@ -714,8 +739,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       }]);
     }
 
-    // ---- turn-looks.ts readTurnAgain: agent.get, answered and then told to the queue. One herdr does not answer is asked
-    // again (collector.refresh, and its snapshot is a reading as well): here the answer only takes longer ----
+    // ---- turn-looks.ts readTurnAgain: agent.get, answered and then told to the queue, or that no answer came to go by ----
     w0.looks.forEach((look0, at) => {
       const tell = (w: World, inst: Inst, status: St, mark: number): void => {
         const asks = looking.get(inst)!, look = w.looks.splice(at, 1)[0]!;
@@ -723,6 +747,12 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         // the same read goes on while the class wants one
         asks.wanted.add(look.p);
       };
+      if (w0.noAnswers < config.noAnswers) out.push(["the second look gets no answer the queue can go by", (w, inst) => {
+        const asks = looking.get(inst)!, look = w.looks.splice(at, 1)[0]!;
+        inst.unanswered(look.p, asks.tokens.get(look.p)!);
+        w.noAnswers++;
+        asks.wanted.add(look.p);
+      }]);
       if (config.free) for (const status of EVENTS) for (const moved of [false, true]) {
         out.push([`the second look says ${status}${moved ? ", under another mark" : ""}`, (w, inst) => {
           tell(w, inst, status, moved ? 2 : 1);
@@ -793,9 +823,11 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
     if ([...inst0.gates.values()].some((gate) => gate.deadline !== null && gate.deadline > 0) || w0.waits.some((wait) => wait.timed)) {
       // here the whole start timeout passes at once
       // and herdr reads what the agent does, and its status event is applied, well within it
-      if (config.free || (!starting && (arrived || config.pastTimeout) && w0.h === statusOf(w0))) out.push(["the start timeout passes", (w, inst) => {
+      // a look asked for or under way is waited for a little longer (expire): herdr has answered it by then, or not in time
+      const asked = [...inst0.gates.values()].some((gate) => gate.wants || gate.looking);
+      if (config.free || (!starting && (arrived || config.pastTimeout) && w0.h === statusOf(w0))) for (const more of asked ? [0, LOOK_TIMEOUT_MS] : [0]) out.push([`the start timeout passes${more ? ", and what a look may take" : ""}`, (w, inst) => {
         w.expiredGate = inst.gates.get(w.pane)?.deadline != null;
-        clock = TIMEOUT; inst.expire();
+        clock = TIMEOUT + more; inst.expire();
         for (const wait of w.waits) if (wait.timed) wait.late = true;
         // codex-steering.ts gives a Send now 1.5 s and asks that deadline of its key as it is written (`fresh`)
         if (!config.free) for (const task of w.tasks) if (task.pc === "escaping") task.pc = "escape_late";
@@ -822,7 +854,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
     // ---- Send now and Discard: pending.ts pendingFrames["pending-action"] ----
     if (live && !starting && told && free(w0.pane)) for (const r of inst0.records.values()) {
       if (r.paneId !== w0.pane || r.inFlight) continue;
-      if ((r.message.state === "queued" || r.message.state === "held") && (config.sendNowDuringRestart || !w0.waits.some((wait) => wait.restart && wait.need.includes("W")))) {
+      if (config.sendNow && (r.message.state === "queued" || r.message.state === "held") && (config.sendNowDuringRestart || !w0.waits.some((wait) => wait.restart && wait.need.includes("W")))) {
         out.push([`Send now on ${r.message.id}`, (w) => { w.tasks.push(fresh("steer", r.message.id, r.owner, "s0", w.pane)); }]);
       }
       out.push([`Discard ${r.message.id}`, (_w, inst) => { inst.discard(item(inst, r.message.id)); }]);
@@ -1169,7 +1201,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
   };
 
   // ---- search -----------------------------------------------------------------------------------------------
-  const init: World = { c: { records: [], statuses: [], events: [], gates: [], turns: [] }, told: null, via: 0, turn: "base", aq: [], blocked: false, h: config.rest, q: [], mark: config.marks === "turn" ? 1 : 0, worked: 0, rested: 0, looks: [], base: null, baselines: 0, seq: 0, pane: "p", gone: false, moved: false, tasks: [], used: 0, others: 0, blocks: 0, waits: [], asked: false, expiredGate: false, dialog: null };
+  const init: World = { c: { records: [], statuses: [], events: [], gates: [], turns: [] }, told: null, via: 0, turn: "base", aq: [], blocked: false, h: config.rest, q: [], mark: config.marks === "turn" ? 1 : 0, worked: 0, rested: 0, looks: [], noAnswers: 0, base: null, baselines: 0, seq: 0, pane: "p", gone: false, moved: false, tasks: [], used: 0, others: 0, blocks: 0, waits: [], asked: false, expiredGate: false, dialog: null };
   const take = async (from: string, step: Step): Promise<World> => {
     const next = JSON.parse(from) as World;
     next.via = taken(next.via, step[0]);

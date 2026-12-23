@@ -15,7 +15,7 @@ import { cleanup, type Config, explore, type Result, type Rule, RULES, VARIANTS 
 // `turns-late-*` runs, with the count of each runtime and with none: with them, the main runs would not end.
 // A Codex on the server Ovis started for it (`served`) is asked in runs of its own: with it, the Codex runs that ask with two
 // messages already ran close to their bounds.
-const described = { free: false, rest: "idle" as const, overtake: false, lateEvents: false, pastTimeout: false, looks: "at once" as const, marks: "turn" as const, steerPastEnd: true, sendNowDuringRestart: true, baseline: true, atOnce: true, slowEnter: false, ownQueue: false, others: 0, served: false };
+const described = { free: false, rest: "idle" as const, overtake: false, lateEvents: false, pastTimeout: false, looks: "at once" as const, noAnswers: 0, marks: "turn" as const, sendNow: true, steerPastEnd: true, sendNowDuringRestart: true, baseline: true, atOnce: true, slowEnter: false, ownQueue: false, others: 0, served: false };
 const all: Rule[] = [...RULES];
 const gate: Rule[] = ["QueueWaitsForTurnEvidence"];
 const turn: Rule[] = ["NoAutomaticEnterIntoQueuedTurn"];
@@ -50,6 +50,14 @@ export const CONFIGS: Config[] = [
   // the Enter reaches the terminal some time after its commit, and herdr answers, reads the agent and tells its events meanwhile
   { ...late, name: "turns-late-slow-enter", agent: "claude", slowEnter: "herdr alone", pastTimeout: true, baseline: false, expect: "holds" },
   { ...late, name: "turns-late-asks", agent: "codex", blocks: 1, baseline: false, expect: "holds" },
+  // a look gets no answer in time: herdr's events count from then on. Where they come in time every rule holds for the queue's
+  // own Enters; after a Send now the queue may be offered a message early, and no Enter of its follows into a turn. Where they
+  // come late the wait still ends, though as before the second look, maybe by the turn before (README.md, "What the check assumes")
+  ...(["claude", "codex"] as const).flatMap((agent): Config[] => {
+    const unanswered = { ...small, looks: "apart" as const, noAnswers: 1, messages: 2, agent, marks: agent === "claude" ? "turn" as const : "change" as const, expect: "holds" as const };
+    return [{ ...unanswered, sendNow: false, messages: 3, rules: all, name: `turns-no-answer-${agent}` }, { ...unanswered, rules: [...turn, "QueueGoesOn"], name: `turns-no-answer-send-now-${agent}` }];
+  }),
+  { ...late, noAnswers: 1, baseline: false, rules: ["QueueGoesOn"], name: "turns-late-no-answer", agent: "claude", pastTimeout: true, expect: "holds" },
   // each rule can fail: a broken copy of the class
   broken("claim-replaces-wait", "QueueWaitsForTurnEvidence", { ...free }),
   broken("sent-ends-wait", "QueueWaitsForTurnEvidence", { ...free }),
@@ -74,6 +82,8 @@ export const CONFIGS: Config[] = [
   broken("rest-without-mark", "QueueWaitsForTurnEvidence", { free: true, looks: "apart" }),
   broken("question-for-a-restart", "QueueWaitsForTurnEvidence", { free: true, looks: "apart" }),
   broken("rest-not-looked", "QueueGoesOn", { agent: "claude", messages: 2 }),
+  broken("no-answer-forgotten", "QueueGoesOn", { agent: "claude", messages: 2, looks: "apart", noAnswers: 1 }),
+  broken("told-before-no-answer-lost", "QueueGoesOn", { agent: "claude", messages: 2, looks: "apart", noAnswers: 1 }),
   // what status evidence cannot tell: see README.md, "What the check assumes"
   { ...small, name: "limit-slow-enter", agent: "claude", slowEnter: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
   { ...small, name: "limit-own-queue", agent: "claude", ownQueue: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },

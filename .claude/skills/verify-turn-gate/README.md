@@ -44,7 +44,7 @@ has since committed another message, the old status cannot prove that the new tu
 
 - **Real.** The class. `explore.ts` imports `PendingInputs` from `apps/host/panes/pending-input.ts` and
   every step calls its methods. Nothing of `next`, `claim`, `committing`, `settle`, `apply`,
-  `observe`, `heard`, `look`, `reread`, `expire`, `hold`, `holdPane`, `move`, `forget` or `resend` is written twice.
+  `observe`, `heard`, `look`, `reread`, `unanswered`, `expire`, `hold`, `holdPane`, `move`, `forget` or `resend` is written twice.
 - **Described: the callers.** Which methods are called in which order, and where an `await` lets
   something else in, is copied from `apps/host/core/pending.ts`, `pending-dispatch.ts`, `pending-frames.ts`, `status.ts`, `turn-looks.ts`, `status-collector.ts`,
   `status-raw-snapshot.ts`, `server-core.ts`, `session-manager.ts`, `agent-controller.ts` and
@@ -149,6 +149,13 @@ Three things make an answer count, and each has a planted fault that breaks a ru
 An answer that counts also overtakes a submit's read still on its way, as an event does: that read may be
 of the turn before. `turns-late-asks` finds the early offer where it does not.
 
+A look has a second (`LOOK_TIMEOUT_MS`; herdr answers in about 10 ms). One that gets no answer in that time, an error, or an
+answer Ovis's own evidence overrules (`queueReading` in `turn-looks.ts`) is as if it had not been asked
+(`PendingInputs.unanswered`): what was told since herdr's last answer counts, in its order, and for the rest of that wait so
+does each event of herdr's as it comes, as before the second look. Nothing further has to come for the wait to end. A look
+thrown away instead (`broken-no-answer-forgotten`), or what was told before it lost (`broken-told-before-no-answer-lost`),
+leaves a message waiting for ever. The start timeout waits for a look that is wanted or under way, a second at most.
+
 A rest that asked for no look would leave the queue waiting (`broken-rest-not-looked`). The
 `turns-late-*` runs let events come late, with each runtime's marks and with none (`marks`); taking
 events for evidence again breaks a rule there (`broken-event-counts`).
@@ -175,8 +182,9 @@ old delivery leases. It does not count a replacement as evidence that a turn fin
   say `unknown` at any time (a turn seen to start then waits for its start timeout again, #4144); no
   read says it, and the `turns-*` runs describe no agent that leaves.
 - **What is saved of the class between steps.** Its rows in order (owner, pane, state, on its way,
-  overtaken by a move), `statuses`, `events`, and `gates` (with `joined`, `lenient`, `mark`, `sending`, `marks`, `wants`, `passed` and
-  `asked`). A look under way is saved with whether it was asked after the send and what herdr answered it. Readings from before the first Enter
+  overtaken by a move), `statuses`, `events`, and `gates` (with `joined`, `lenient`, `mark`, `sending`, `marks`, `wants`, `passed`,
+  `asked` and `byEvents`). A look under way is saved with whether it was asked after the send and what herdr answered it, and,
+  while a look may still get no answer, with how much had been told by then (`told`). Readings from before the first Enter
   still waited for are one, as none of them says anything of a wait. Not saved, because no step here reads
   them: the outcomes of rows that are gone (`removed`), held-copy sends once settled (their row is
   then gone or uncertain, and no step sends that copy again), a row's fault and times. A new step
@@ -210,10 +218,10 @@ old delivery leases. It does not count a replacement as evidence that a turn fin
   any time after it was asked, with what it reads and its mark at that moment, and the queue is told
   later still (before the start timeout, except in the runs whose events may come after it), with
   events, a submit's read and another Enter between any two of these. One pane has one look at a time; a look wanted meanwhile follows it. The other `turns-*` runs
-  answer it in the step that wanted it, or they would not end. A look herdr does not answer is asked
-  again by the collector, whose snapshot is a reading as well: here such an answer only takes longer.
-  The look of a pane that moved or ended is left out: its wait is gone with it (`PendingInputs.forget`).
-  What Ovis's own evidence makes of an answer (`queueReading`) is not described.
+  answer it in the step that wanted it, or they would not end. In the
+  `*-no-answer*` runs one look gets no answer the queue can go by, at any time after it was asked; in the others an answer
+  only takes longer. The look of a pane that moved or ended is left out: its wait is gone with it (`PendingInputs.forget`).
+  Which answers Ovis's own evidence overrules (`queueReading`) is not described: any one may be.
 - **The second look with no agent described.** In the `gate-looks` runs it says any status at any time,
   under the same mark or another. Work under another mark stands there for a rest in between, unless an
   event has told a question, or no agent, since the last commit. In the other `gate-*` runs herdr
@@ -229,6 +237,15 @@ old delivery leases. It does not count a replacement as evidence that a turn fin
   turn. Also assumed: the agent begins a turn it has in its own queue, and herdr reads a turn's
   start, well within the 10 s start timeout, counted from the end of the send. After that timeout the wait is over, and a message
   queued later goes by herdr's status alone.
+- **A look without an answer.** From then on that wait goes by herdr's events, as every wait did before the second look. Two
+  things follow, and the runs ask for what is left:
+  - Where the turn a Send now was to join was told over before its Enter, that rest is all there is to go by. The Enter then
+    counts as having joined that turn once the start timeout passes with no work told, as with a rest told after it, and the
+    queue is offered its next message, though nothing read since the Enter shows its turn. So the `turns-no-answer-send-now-*`
+    runs ask `NoAutomaticEnterIntoQueuedTurn` and `QueueGoesOn`, which hold: the queue reads the pane before it types. The
+    `turns-no-answer-*` runs without a Send now hold every rule.
+  - Where events come late too, the end of the turn before may end the wait too early. `turns-late-no-answer` therefore asks
+    `QueueGoesOn` alone. That takes a herdr that is silent for a second and then tells an old event.
 - **What the first rule does not ask.** It takes the last read of a later send as a reading of the
   agent, as the gate does (a steering `committing` starts with work seen). It ends a wait when no
   row of the pane is left queued, and does not ask that those rows were held rather than dropped.

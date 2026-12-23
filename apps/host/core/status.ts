@@ -891,8 +891,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     };
   });
 
-  const turnLooks = createTurnLooks({ pending, lifetime, stopped: () => stopped, queued: (paneId, agent, read) => queueStatus(paneId, resting(paneId, agent, read)),
-    refresh: () => { collector.refresh(); }, drain: drainPending });
+  const turnLooks = lifetime.register(createTurnLooks({ pending, lifetime, stopped: () => stopped, queued: (paneId, agent, read) => queueStatus(paneId, resting(paneId, agent, read)), drain: drainPending }), looks => looks.reset());
 
   /**
    * `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`).
