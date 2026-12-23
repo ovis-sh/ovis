@@ -180,13 +180,21 @@ export async function readSettled<T>(target: RevisionTarget, read: () => T): Pro
   }
 }
 
+/** The window a scan reads, and the longest file whose revision is told by a digest of the whole. */
+let scanWindowBytes = TRANSCRIPT_WINDOW_BYTES;
+export function scanWindowForTests(bytes: number): () => void {
+  const was = scanWindowBytes;
+  scanWindowBytes = bytes;
+  return () => { scanWindowBytes = was; };
+}
+
 /** Whether the file still holds what the scan of `stream` read of it, digested in the windows it was read in, each in its turn. */
 export function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
   const raw = { ...stream, hidden: undefined };
   let digest = 0n;
-  for (let position = stream.seen!.from; position < stream.length; position += TRANSCRIPT_WINDOW_BYTES) {
+  for (let position = stream.seen!.from; position < stream.length; position += scanWindowBytes) {
     if (stream.turn) yield* awaited(stream.turn());
-    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES)), digest);
+    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + scanWindowBytes)), digest);
     yield;
   }
   return digest === stream.seen!.digest;
@@ -304,8 +312,8 @@ function* transcriptRevisionSteps(path: string, stat: RevisionStat, read: boolea
     if (!head || head.copy().digest("base64") !== prefix.digest) { rewritten = true; head = undefined; }
   }
   if (read && same && !rewritten && prefix === undefined && previous.size > 0 && stat.size > previous.size) rewritten = true;
-  if (rewritten || stat.size > TRANSCRIPT_WINDOW_BYTES) { hash = undefined; hashed = 0; }
-  if (read && stat.size <= TRANSCRIPT_WINDOW_BYTES && (hash === undefined || hashed < stat.size)) {
+  if (rewritten || stat.size > scanWindowBytes) { hash = undefined; hashed = 0; }
+  if (read && stat.size <= scanWindowBytes && (hash === undefined || hashed < stat.size)) {
     hash = yield* hashRange(opened, path, stat, hash?.copy() ?? createHash("sha256"), hash === undefined ? 0 : hashed, stat.size);
     hashed = hash ? stat.size : 0;
   }
@@ -513,8 +521,8 @@ export interface PictureIndex { at: Map<string, IndexedPicture>; loose: UuidMark
 export interface PictureRead { began: number; wall: number; from: number }
 /** `marks`: `digest` as it was at each pictureMarkBytes of the file, for a read of what lies after one alone (pictureBytesStandSteps). */
 export interface PictureBytes { from: number; hashed: number; digest: bigint; marks: [number, bigint][]; pending: Uint8Array; through: number }
-const PICTURE_DIGEST_BYTES = 64 * 1024;
-/** A multiple of PICTURE_DIGEST_BYTES. */
+let pictureDigestBytes = 64 * 1024;
+/** A multiple of pictureDigestBytes. */
 let pictureMarkBytes = 8 * 1024 * 1024;
 /**
  * In a transcript at least this long a picture the index knows is answered for by the bytes from its record to the
@@ -522,10 +530,10 @@ let pictureMarkBytes = 8 * 1024 * 1024;
  * is a line before that record rewritten in place, which Claude does not do.
  */
 export let longTranscript = 64 * 1024 * 1024;
-export function longTranscriptForTests(bytes: number, marks = PICTURE_DIGEST_BYTES): () => void {
-  const was = [longTranscript, pictureMarkBytes] as const;
-  [longTranscript, pictureMarkBytes] = [bytes, marks];
-  return () => { [longTranscript, pictureMarkBytes] = was; };
+export function longTranscriptForTests(bytes: number, marks = pictureDigestBytes): () => void {
+  const was = [longTranscript, pictureMarkBytes, pictureDigestBytes] as const;
+  [longTranscript, pictureMarkBytes, pictureDigestBytes] = [bytes, marks, Math.min(marks, pictureDigestBytes)];
+  return () => { [longTranscript, pictureMarkBytes, pictureDigestBytes] = was; };
 }
 export interface IndexedPicture { start: number; end: number }
 
@@ -628,7 +636,7 @@ const noPictures = (from: number, stream: TranscriptStream): PictureIndex => ({
   bytes: { from, hashed: from, digest: 0n, marks: [], pending: new Uint8Array(0), through: from },
   vouched: stream.version ? { key: stream.version.key, began: performance.now(), wall: Date.now(), from } : null,
 });
-export const pieceEnd = (at: number): number => (Math.floor(at / PICTURE_DIGEST_BYTES) + 1) * PICTURE_DIGEST_BYTES;
+export const pieceEnd = (at: number): number => (Math.floor(at / pictureDigestBytes) + 1) * pictureDigestBytes;
 function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): void {
   const skip = bytes.through - at;
   if (skip >= data.length) return;
@@ -636,7 +644,7 @@ function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): 
   if (skip < 0) { bytes.through = Number.POSITIVE_INFINITY; return; }
   let rest = data.subarray(skip);
   let pending = bytes.pending;
-  for (let need = pieceEnd(bytes.hashed) - bytes.hashed - pending.length; rest.length >= need; need = PICTURE_DIGEST_BYTES) {
+  for (let need = pieceEnd(bytes.hashed) - bytes.hashed - pending.length; rest.length >= need; need = pictureDigestBytes) {
     bytes.digest = Bun.hash.xxHash3(pending.length > 0 ? Buffer.concat([pending, rest.subarray(0, need)]) : rest.subarray(0, need), bytes.digest);
     bytes.hashed = pieceEnd(bytes.hashed);
     if (bytes.hashed % pictureMarkBytes === 0) bytes.marks.push([bytes.hashed, bytes.digest]);
@@ -650,14 +658,14 @@ function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): 
 function mayBeUnread(line: Buffer): boolean {
   if (line.length > PICTURE_TEXT_BYTES) return true;
   const longest = SHAPE_STRING_BYTES + 64;
-  if (line.length * (longest / SHAPE_STRING_BYTES) <= SHAPE_MAX_BYTES) return false;
+  if (line.length * (longest / SHAPE_STRING_BYTES) <= shapeMaxBytes) return false;
   let shape = line.length;
   let slash = line.indexOf(0x5c);
   for (let open = line.indexOf(0x22); open !== -1; open = line.indexOf(0x22, open)) {
     let at = open + 1;
     for (;;) {
       const quote = line.indexOf(0x22, at);
-      if (quote === -1) return shape > SHAPE_MAX_BYTES;
+      if (quote === -1) return shape > shapeMaxBytes;
       if (slash !== -1 && slash < at) slash = line.indexOf(0x5c, at);
       if (slash === -1 || quote < slash) { at = quote; break; }
       at = slash + (line[slash + 1] === 0x75 ? 6 : 2);
@@ -666,7 +674,7 @@ function mayBeUnread(line: Buffer): boolean {
     if (length >= SHAPE_STRING_BYTES) shape += longest - length;
     open = at + 1;
   }
-  return shape > SHAPE_MAX_BYTES;
+  return shape > shapeMaxBytes;
 }
 
 function holdsPicture(block: unknown): boolean {
@@ -788,7 +796,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   };
   while (position < stream.length) {
     if (stream.turn && !(yield* awaited(stream.turn()))) { stream.length = position; break; }
-    const end = Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES);
+    const end = Math.min(stream.length, position + scanWindowBytes);
     const read = yield* streamBytes(stream, position, end);
     if (stream.seen) stream.seen.digest = Bun.hash.xxHash3(read, stream.seen.digest);
     const bytes = Buffer.concat([carry, read]);
@@ -924,7 +932,12 @@ export function sameOverlap(before: { start: number; end: number; digests: BigUi
 
 export const SHAPE_STRING_BYTES = 1024;
 /** The most of one record's shape the endpoint holds: past it the record is not judged, and nothing it could decide is served. */
-export const SHAPE_MAX_BYTES = 4 * 1024 * 1024;
+export let shapeMaxBytes = 4 * 1024 * 1024;
+export function shapeLimitForTests(bytes: number): () => void {
+  const was = shapeMaxBytes;
+  shapeMaxBytes = bytes;
+  return () => { shapeMaxBytes = was; };
+}
 export const PICTURE_TEXT_BYTES = Math.floor((MAX_IMAGE_BYTES + 3) * 4 / 3);
 
 /**

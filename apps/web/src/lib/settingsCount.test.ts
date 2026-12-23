@@ -297,6 +297,26 @@ describe("when a page tells its server which settings are changed", () => {
     expect(page.sent.length).toBeGreaterThan(1);
   });
 
+  test("tells nothing while the server's events are lost, and then what they brought", async () => {
+    const page = tab();
+    page.arrive({ theme: "light" });
+    page.count.reached(false);
+    await page.pass(10 * SETTLED_MS);
+    expect(page.sent).toEqual([]);
+    page.count.reached(true);
+    page.arrive({});
+    await page.pass(OPENED_MS);
+    expect(page.told()).toEqual([[true, {}]]);
+    // looked away before they came back: that was no opening
+    const left = tab();
+    left.count.reached(false);
+    await left.pass(OPENED_MS);
+    left.show(false);
+    left.count.reached(true);
+    await left.pass(OPENED_MS);
+    expect(left.told()).toEqual([[false, {}]]);
+  });
+
   test("an opening lost as its day ends is not one of the next day", async () => {
     let offline = true;
     const page = tab({ fail: () => offline ? new Error("offline") : undefined });
