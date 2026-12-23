@@ -10,11 +10,11 @@ function frame(channel: number, kind: number, payload: string | Uint8Array): Buf
   return Buffer.concat([head, body]);
 }
 
-/** Where a first paint ends, and what stands before each screen of it: a clear for the main one, a switch for the alternate one. */
-const END = "\x1b[?9001";
-const SCREEN = /^[\s\S]*(?:\x1b\[H\x1b\[2J|\x1b\[\?1049h)/;
-/** Any escape sequence but a colour or a style. */
-const NOT_STYLE = /\x1b(?:\[(?![\d;:]*m)[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-Z\\^-~])/g;
+/** Where a first paint ends, and what stands before its screen: a clear for the main one, a switch for the alternate one. */
+const END = "\x1b[?9001", CLEAR = "\x1b[H\x1b[2J", ALTERNATE = "\x1b[?1049h";
+/** Without the escape sequences that are no colour and no style. */
+const styled = (paint: string): string => paint.split("\x1b").map((part, at) =>
+  at === 0 ? part : /^\[[\d;:]*m/.test(part) ? `\x1b${part}` : part.replace(/^(?:\[[0-?]*[ -/]*[@-~]|\][^\p{Cc}]*\p{Cc}?|[PX^_].*|[ -/]*[0-Z\\^-~])/su, "")).join("");
 
 const KEYS: Record<string, number> = { enter: 13, tab: 9, esc: 27, space: 32, backspace: 127 };
 const ARROWS: Record<string, string> = { up: "A", down: "B", right: "C", left: "D" };
@@ -27,7 +27,7 @@ function bytesOf(key: string, paint: string): string {
   const code = KEYS[name!] ?? ([...name!].length === 1 ? name!.codePointAt(0)! : undefined), mask = held.reduce((sum, one) => sum + WITH[one]!, 0);
   if (code === undefined) throw new Error(`No key ${key}`);
   // kitty's way, where a program asks for it: the keys whose old bytes mean two things
-  if (/\x1b\[=[1-9]\d*;1u/.test(paint) && (mask || name === "esc")) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
+  if (paint.split("\x1b").some((part) => /^\[=[1-9]\d*;1u/.test(part)) && (mask || name === "esc")) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
   if (key === "shift+tab") return "\x1b[Z";
   return `${held.includes("alt") ? "\x1b" : ""}${String.fromCodePoint(held.includes("ctrl") ? code & 31 : code)}`;
 }
@@ -70,8 +70,8 @@ export function attach(
       paint += decoder.decode(payload, { stream: true });
       const end = paint.indexOf(END);
       if (end < 0) return;
-      const all = paint.slice(0, end), shown = all.replace(SCREEN, "");
-      seen = { screen: shown.replace(NOT_STYLE, "").replaceAll("\r\n", "\n"), alternate: all.includes("\x1b[?1049h") };
+      const all = paint.slice(0, end), alternate = all.includes(ALTERNATE), shown = all.split(alternate ? ALTERNATE : CLEAR).at(-1)!;
+      seen = { screen: styled(shown).replaceAll("\r\n", "\n"), alternate };
       if (write) connection.write(frame(channel, DATA, write((key) => bytesOf(key, shown))));
       connection.write(frame(channel, CLOSE, ""));
     };
