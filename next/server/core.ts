@@ -68,7 +68,8 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   for (const terminal of live.values()) {
     const { address, labels } = terminal, workspace = workspaceOf(terminal);
     const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
-    const id = named && (homes.get(named)?.workspace ?? workspace) === workspace ? named : `${workspace}:${address}`;
+    // an id another workspace has already is one more tab here, of all that name it
+    const id = named && (homes.get(named)?.workspace ?? workspace) === workspace ? named : `${workspace}:${named ?? address}`;
     const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [] };
     homes.set(id, home);
     home.members.push(terminal);

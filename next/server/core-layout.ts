@@ -29,20 +29,20 @@ function ownShape(node: Node | undefined): Shape | null {
 }
 const ownNode = (shape: Shape): Node => "pane" in shape ? { leaf: shape.pane } : { split: shape.split, ratio: shape.share, first: ownNode(shape.first), second: ownNode(shape.second) };
 
-/** The app says a width in pixels and not of how many: about those of its window. */
-const WIDE_PX = 1_000;
-/** A tab of the app's: a terminal, or a column or a row of nodes with a weight or a width each. What it stacks or hides stands beside the rest here, in reach. */
-function appShape(node: Node): Shape | null {
+/** The app says some widths and heights in pixels and not of how many: about those of its window. */
+const WINDOW = { right: 1_000, down: 700 };
+/** A tab of the app's: a terminal, or a column or a row of nodes with a weight or a size each. What it stacks or hides stands beside the rest here, in reach. */
+function appShape(node: Node, size = WINDOW): Shape | null {
   const pane = textOf((node["content"] as Node | undefined)?.["terminal"]);
   if (pane) return { pane };
-  const parts = listOf(node["children"]).flatMap((child) => {
-    const shape = appShape(child), { px, weight } = (child["size"] ?? {}) as { px?: number; weight?: number };
-    return shape ? [{ shape, fixed: px ? px / WIDE_PX : 0, weight: px ? 0 : weight ?? 1 }] : [];
-  });
-  const sum = (of: "fixed" | "weight"): number => parts.reduce((all, part) => all + part[of], 0);
-  // those with a width take it, and the others share out what it leaves
-  const left = Math.max(0.1, 1 - sum("fixed")) / (sum("weight") || 1);
-  return row(parts.map(({ shape, fixed, weight }) => ({ shape, weight: fixed || weight * left })), node["type"] === "column" ? "down" : "right");
+  const split = node["type"] === "column" ? "down" : "right";
+  const children = listOf(node["children"]).map((child) => ({ child, px: 0, weight: 1, ...child["size"] as { px?: number; weight?: number } | undefined }));
+  // those with a size take it, and the others share out what it leaves
+  const left = children.reduce((rest, { px }) => rest - px, size[split]), weights = children.reduce((sum, { px, weight }) => px ? sum : sum + weight, 0);
+  return row(children.flatMap(({ child, px, weight }) => {
+    const length = px || Math.max(left, size[split] / 10) * weight / (weights || 1), shape = appShape(child, { ...size, [split]: length });
+    return shape ? [{ shape, weight: length }] : [];
+  }), split);
 }
 
 /** null where no Herdr app arranges this core. */

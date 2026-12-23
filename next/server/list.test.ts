@@ -115,6 +115,12 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   // a width in pixels is one of about a window's, and the rest is shared by weight
   const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
   expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
+  // and inside such a part, of that part
+  const inside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 500 }, type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { content: { terminal: "t2" } }] }, { content: { terminal: "t3" } }] } }] }] });
+  expect(inside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.5, first: { split: "right", share: 0.6, first: { pane: "t1" }, second: { pane: "t2" } }, second: { pane: "t3" } });
+  // the terminals of a tab whose id another workspace has too stay together
+  const twice = arrange(["t1", "t2", "t3"].map((address) => terminal(address, { labels: { "herdr.space": address === "t1" ? "b" : "c", "herdr.tab": "b1" } })), null, own);
+  expect(twice.workspaces.map(({ tabs, panes }) => [tabs, panes])).toEqual([[["b1"], ["t1"]], [["c:b1"], ["t2", "t3"]]]);
   // a newer Ovis's document says nothing to this one
   expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toEqual([]);
 });

@@ -34,15 +34,11 @@ export async function changeCore(
     await ask("terminal.kill", { terminal });
     await ask("terminal.rm", { terminal });
   }));
-  const tabWith = (pane: string): Tab => {
-    const tab = seen.tabs.find(({ shape }) => panesOf(shape).includes(pane));
-    if (!tab) throw new Error(`There is no pane ${pane}`);
-    return tab;
-  };
-  const tabOf = (id: string): Tab => {
-    const tab = seen.tabs.find((one) => one.id === id);
-    if (!tab) throw new Error(`There is no tab ${id}`);
-    return tab;
+  /** The tab a change is of, by its own name or by that of a pane in it. */
+  const tabOf = (now: Seen, { tab, pane }: { tab?: string; pane?: string }): Tab => {
+    const found = now.tabs.find(({ id, shape }) => pane ? panesOf(shape).includes(pane) : id === tab);
+    if (!found) throw new Error(`There is no ${pane ? `pane ${pane}` : `tab ${tab}`}`);
+    return found;
   };
   const run = async (cwd: string, labels: Record<string, string>): Promise<string> => {
     const colours: Record<string, string> = process.platform === "win32" ? {} : { TERM: "xterm-256color", COLORTERM: "truecolor" };
@@ -55,8 +51,7 @@ export async function changeCore(
   };
   const mayArrange = (now: Seen, id: string): void => {
     mayChange(now);
-    const tab = now.tabs.find((one) => one.id === id);
-    if (!tab || !isMade(now, tab)) throw new Error("This terminal is in no tab that can be divided");
+    if (!isMade(now, tabOf(now, { tab: id }))) throw new Error("This terminal is in no tab that can be divided");
   };
   /** Writes the document with one tab changed; from the start again where somebody else has written it in between. */
   const arrange = async (id: string, edit: (tab: Tab) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
@@ -82,7 +77,7 @@ export async function changeCore(
       });
     }
     case "split": {
-      const tab = tabWith(change.pane), labels = labelsOf(seen, change.pane);
+      const tab = tabOf(seen, change), labels = labelsOf(seen, change.pane);
       mayArrange(seen, tab.id);
       const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, pick(labels, [...SHARED, "ovis.tab", "herdr.space", "herdr.tab"]));
       const edit = ({ shape }: Tab): Partial<Tab> => {
@@ -96,14 +91,14 @@ export async function changeCore(
       return made;
     }
     case "close": await end([change.pane]); break;
-    case "close_tab": await end(panesOf(tabOf(change.tab).shape)); break;
+    case "close_tab": await end(panesOf(tabOf(seen, change).shape)); break;
     case "name": await label([change.pane], { "ovis.pane": change.name }); break;
     case "name_tab":
       mayChange(seen);
-      await label(panesOf(tabOf(change.tab).shape), { "ovis.tab": change.name });
+      await label(panesOf(tabOf(seen, change).shape), { "ovis.tab": change.name });
       break;
     case "share": await arrange(change.tab, ({ shape }) => ({ shape: shareAt(shape, change.path, change.share) }), seen); break;
-    case "alone": await arrange(tabWith(change.pane).id, () => ({ alone: change.on ? change.pane : null }), seen); break;
+    case "alone": await arrange(tabOf(seen, change).id, () => ({ alone: change.on ? change.pane : null }), seen); break;
   }
   return null;
 }
