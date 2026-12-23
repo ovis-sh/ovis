@@ -698,7 +698,7 @@ describe("ci.yml", () => {
   it("splits the browser matrix into as many parts as the check requires", () => {
     const browser = ci.jobs["browser-other"];
     expect(browser?.name, UPDATE).toBe(CI_MATRIX_JOB);
-    expect(browser?.strategy?.matrix?.["shard"], UPDATE).toEqual(Array.from({ length: CI_BROWSER_SHARDS }, (_, index) => index + 1));
+    expect(evaluateValue(browser?.strategy?.matrix?.["shard"], { needs: { changes: { outputs: {} } } }), UPDATE).toEqual(Array.from({ length: CI_BROWSER_SHARDS }, (_, index) => index + 1));
   });
 
   it("calls no other workflow, whose jobs a run would list under another name", () => {
@@ -708,7 +708,9 @@ describe("ci.yml", () => {
   it("gives a job only a condition that a push run meets", () => {
     // covered: a push run whose commit a merge queue run passed skips them (scripts/ci-queue-covered.ts); a release then
     // finds a skipped job in main's run and runs CI in full, as for any other no
-    const met = [undefined, "needs.changes.outputs.covered == ''", "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()"];
+    const met = [undefined, "needs.changes.outputs.covered == ''", "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()",
+      // only a pull request's own run has a list of parts (scripts/ci-browser-select.test.ts)
+      "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false' && needs.changes.outputs.browser_parts != '[]'"];
     const conditional = Object.entries(ci.jobs).filter(([, job]) => !met.includes(job.if)).map(([id, job]) => `${id}: ${job.if}`);
     expect(conditional, "A push run of main may skip these jobs, and a skipped job is not a passed one: a Release run would then never take main's run. Give the job a condition a push always meets, or teach scripts/release-ci-reuse.ts which jobs a push run skips").toEqual([]);
     expect(ci.jobs["changes"]!.if).toBeUndefined();
@@ -811,6 +813,8 @@ describe("ci.yml", () => {
     // only CI's own push run of main looks for the merge queue run that covers it; a Release run's own ci.yml finds none
     // and validates in full, and a release never takes a covered push run (scripts/release-ci-reuse.ts)
     "scripts/ci-queue-covered.ts", "scripts/ci-queue-covered.test.ts",
+    // only CI's own run of a pull request leaves browser scripts out; main's push run and a Release run take every one
+    "scripts/ci-browser-select.test.ts",
   ];
 
   it("reads the event from the runner's environment only where a push run may differ from Release's own", () => {

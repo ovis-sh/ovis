@@ -8,9 +8,7 @@
 # native apps' own folders, the installers, the runner launcher, changelog fragments, and every workflow but
 # ci.yml. Any other path keeps the jobs, and so does a path this script cannot read: a new folder runs them
 # until it is added here, and scripts/ci-browser-reach.test.ts fails when a browser script names a path left out.
-# A change whose other paths are all under server/ (its fixtures aside) prints browser=live: the jobs run, but
-# without the scripts that check the static demo alone and load no file of the server (scripts/ci-browser-parallel.ts's
-# demoOnlyScripts, BROWSER_LIVE_ONLY).
+# Which of their scripts a change that keeps the jobs then runs is scripts/ci-browser-select.ts's to say.
 set -euo pipefail
 
 apart='^(apps/push-relay|ovis-site|apps/mobile/(android|ios|store)|apps/desktop/assets|scripts/self-hosted-runner|changelog\.d)/.'
@@ -19,17 +17,14 @@ tests='^((apps/host|apps/cli|server|packages/(protocol|crypto|mux|ghostty-wasm|h
 ci='^\.github/(workflows/ci\.yml$|actions/)'
 
 seen=0
-server=0
 while IFS= read -r path || [ -n "$path" ]; do
   [ -n "$path" ] || continue
   seen=1
   if [[ $path == apps/host/fixtures/* ]]; then echo "browser=true"; exit 0; fi
   if [[ $path =~ $ci ]]; then echo "browser=true"; exit 0; fi
   if [[ $path == .github/* ]] || [[ $path =~ $apart ]] || [[ $path =~ $files ]] || [[ $path =~ $tests ]]; then continue; fi
-  if [[ $path == server/?* || $path == apps/host/?* || $path == apps/cli/?* || $path == packages/hc/?* ]]; then server=1; continue; fi
   echo "browser=true"; exit 0
 done
 if [ "$seen" = 0 ]; then echo "browser=true"
-elif [ "$server" = 1 ]; then echo "browser=live"
 else echo "browser=false"
 fi

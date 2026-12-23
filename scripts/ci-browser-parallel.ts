@@ -137,7 +137,7 @@ export function longestFirst(scripts: string[], timings: Record<string, number>)
   return mostFirst(scripts, (script) => Number.isFinite(timings[script]) ? timings[script]! : Infinity);
 }
 
-function timingEstimate(timings: Record<string, number>): (script: string) => number {
+export function timingEstimate(timings: Record<string, number>): (script: string) => number {
   const known = Object.values(timings).filter((seconds) => Number.isFinite(seconds)).sort((a, b) => a - b);
   const middle = Math.floor(known.length / 2);
   const typical = known.length === 0 ? 0 : known.length % 2 === 1 ? known[middle]! : (known[middle - 1]! + known[middle]!) / 2;
@@ -598,20 +598,11 @@ async function main(): Promise<void> {
   const shard = process.env.BROWSER_SHARD?.trim();
   const selected = selectBrowserScripts(serialBrowserScripts(), process.env.BROWSER_SCRIPTS, process.env.BROWSER_EXCLUDE);
   if (selected.length === 0) throw new Error("No browser scripts selected");
-  // a pull request that changed the server alone (scripts/ci-browser-reach.sh's browser=live)
-  const demoOnly = new Set(process.env.BROWSER_LIVE_ONLY === "true" ? demoOnlyScripts(selected) : []);
-  if (demoOnly.size > 0) console.log(`[setup] Only the server changed: ${demoOnly.size} scripts that check the static demo alone are left out`);
   const imports = new Map<string, FileImports>();
   const needs = new Map<string, BuildNeed>();
   const need = (script: string): BuildNeed => needs.get(script) ?? needs.set(script, buildNeed(script, repo, imports)).get(script)!;
-  const scripts = partScripts(selected.filter((script) => !demoOnly.has(script)), timings, shard, need);
-  if (scripts.length === 0) {
-    // only a part the demo-only scripts alone would have filled passes empty
-    if (partScripts(selected, timings, shard, need).length === 0) throw new Error(`No browser scripts selected${shard ? ` for shard ${shard}` : ""}`);
-    console.log(`Browser lane: no script left for this part${shard ? ` (shard ${shard})` : ""} once the demo-only ones are left out`);
-    reportResources("browser", clock.since());
-    return;
-  }
+  const scripts = partScripts(selected, timings, shard, need);
+  if (scripts.length === 0) throw new Error(`No browser scripts selected${shard ? ` for shard ${shard}` : ""}`);
 
   const requested = Number(process.env.BROWSER_WORKERS);
   const workers = Math.max(1, Math.min(

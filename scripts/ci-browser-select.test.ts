@@ -1,0 +1,162 @@
+import { describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
+import { BROWSER_SURFACES } from "./browser-checks.ts";
+import { buildNeed, demoOnlyScripts, type FileImports, partScripts, selectBrowserScripts, serialBrowserScripts } from "./ci-browser-parallel.ts";
+import { otherScripts, partsFor, relatedScripts } from "./ci-browser-select.ts";
+import { CI_BROWSER_SHARDS } from "./release-ci-reuse.ts";
+import { root, runScript } from "./shell-workflow-rules.ts";
+import { evaluateValue } from "./workflow-expression.ts";
+
+const all = otherScripts();
+const timings = JSON.parse(readFileSync(join(root, "scripts/ci-browser-timings.json"), "utf8")) as Record<string, number>;
+const chosen = (...paths: string[]): string[] => {
+  const result = relatedScripts(paths);
+  if ("every" in result) throw new Error(`${result.every} takes every script`);
+  return result.scripts;
+};
+const ofSurface = (id: string): string[] => all.filter((script) => BROWSER_SURFACES.find((surface) => surface.id === id)!.scripts.test(script));
+
+describe("the browser scripts a pull request's change relates to", () => {
+  it.each([
+    "bun.lock", "package.json", "tsconfig.json", "apps/web/package.json", "apps/web/vite.config.ts", "apps/web/index.html", "apps/web/site/demo/transport.ts",
+    "crates/pty-sidecar/src/main.rs", ".github/workflows/ci.yml", ".github/actions/setup-ci/action.yml",
+    "scripts/check.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page.ts", "scripts/compressed-assets.ts", "scripts/ci-chromium.sh",
+    "packages/ghostty-wasm/ghostty-vt.wasm", "apps/web/src/fonts/JetBrainsMono-Regular.woff2",
+  ])("are all of them for %s", (path) => {
+    expect(existsSync(join(root, path)), "the file has moved: name it where it is now").toBe(true);
+    expect(relatedScripts(["docs/guide.md", path])).toEqual({ every: path });
+  });
+
+  it("are all of them for a folder nobody has placed and a name git quotes", () => {
+    for (const path of ["plugins/new/index.ts", "\"docs/\\303\\251.md\""]) expect(relatedScripts([path])).toEqual({ every: path });
+  });
+
+  it("are none for what no browser script runs: tests and what they alone load, the docs, the desktop and phone apps, the SDK, another workflow, recordings, a client file that is gone", () => {
+    expect(chosen(
+      "apps/web/src/App.test.tsx", "apps/web/src/lib/appWindow.fixture.ts", "docs/guide.md", "README.md", "changelog.d/fix.md", "apps/desktop/src/main.ts", "apps/mobile/src/shell.ts", "packages/sdk/core.ts",
+      ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json", "apps/web/src/components/NoLongerThere.tsx",
+    )).toEqual([]);
+  });
+
+  it("are a feature's own for one of its files, and most of the others are left to the merge queue", () => {
+    const sidebar = chosen("apps/web/src/components/WorkspaceSidebar.tsx");
+    expect(sidebar).toEqual(expect.arrayContaining(ofSurface("sidebar")));
+    expect(sidebar.length).toBeLessThan(all.length / 2);
+  });
+
+  it("are those of every feature that uses a file whose own name says none", () => {
+    // the HTTP client, which nearly every part of the app loads
+    const api = chosen("apps/web/src/lib/api.ts");
+    for (const id of ["chat", "files", "settings", "sidebar", "terminal"]) expect(api, id).toEqual(expect.arrayContaining(ofSurface(id)));
+  });
+
+  it("are the changed script itself and what reads a changed file by its name, never a UI suite", () => {
+    const script = all.at(-1)!;
+    expect(chosen(script)).toContain(script);
+    expect(chosen("docs/themes.md")).toEqual(["scripts/theme-file-demo-regression.ts"]);
+    expect(chosen("scripts/ui-regression.ts", "apps/web/src/App.tsx")).not.toContain("scripts/ui-regression.ts");
+    expect(serialBrowserScripts().filter((entry) => !all.includes(entry))).toEqual(["scripts/ui-regression.ts", "scripts/ui-queue-regression.ts", "scripts/ui-uploads-regression.ts"]);
+  });
+
+  it("hold no script that checks the static demo alone for a server file, beside a client file either", () => {
+    const demoOnly = demoOnlyScripts(all);
+    const server = chosen("apps/host/index.ts");
+    expect(server.length).toBeGreaterThan(0);
+    expect(server.filter((script) => demoOnly.includes(script))).toEqual([]);
+    const relay = chosen("apps/web/src/components/WorkspaceSidebar.tsx");
+    expect(chosen("apps/host/index.ts", "apps/web/src/components/WorkspaceSidebar.tsx").sort()).toEqual([...new Set([...server, ...relay])].sort());
+  });
+});
+
+describe("the parts they run in", () => {
+  it("each take about the time a part of the whole set takes", () => {
+    const seconds = Object.fromEntries(Array.from({ length: 90 }, (_, index) => [`scripts/${index}.ts`, 10]));
+    const names = Object.keys(seconds);
+    expect(partsFor([], names, seconds)).toEqual([]);
+    expect(partsFor(names.slice(0, 1), names, seconds)).toEqual([1]);
+    expect(partsFor(names.slice(0, 10), names, seconds)).toEqual([1]);
+    expect(partsFor(names.slice(0, 11), names, seconds)).toEqual([1, 2]);
+    expect(partsFor(names, names, seconds)).toHaveLength(CI_BROWSER_SHARDS);
+    // no more parts than scripts, so that none is empty
+    expect(partsFor(["a", "b"], ["a", "b", "c"], { a: 500, b: 500, c: 1 })).toEqual([1, 2]);
+  });
+
+  it("leave no part of the lane without a script, and no script without a part", () => {
+    const imports = new Map<string, FileImports>();
+    const needs = new Map(all.map((script) => [script, buildNeed(script, undefined, imports)]));
+    for (const step of [1, 2, 3, 7, 40, 200]) {
+      const scripts = all.filter((_, index) => index % step === 0);
+      const parts = partsFor(scripts, all, timings);
+      const dealt = parts.map((part) => partScripts(scripts, timings, `${part}/${parts.length}`, (script) => needs.get(script)!));
+      expect(dealt.filter((part) => part.length === 0), `${scripts.length} scripts in ${parts.length} parts`).toEqual([]);
+      expect(dealt.flat().sort()).toEqual([...scripts].sort());
+    }
+  });
+});
+
+describe("ci.yml's use of them", () => {
+  type Step = { id?: string; name?: string; run?: string; env?: Record<string, string>; "continue-on-error"?: boolean };
+  type Job = { if?: string; outputs?: Record<string, string>; strategy?: { matrix?: { shard?: unknown } }; steps?: Step[] };
+  const ci = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, Job> };
+  const step = ci.jobs["changes"]!.steps!.find(({ id }) => id === "related")!;
+  const job = ci.jobs["browser-other"]!;
+  const lane = job.steps!.find(({ name }) => name === "Browser regression (parallel)")!;
+  const run = (outputs: Record<string, string>) => {
+    const contexts = { needs: { changes: { outputs: { code: "true", browser: "true", ...outputs } } } };
+    return { runs: evaluateValue(job.if, contexts, true), parts: evaluateValue(job.strategy!.matrix!.shard, contexts), scripts: String(evaluateValue(lane.env!["BROWSER_SCRIPTS"], contexts) ?? "") };
+  };
+
+  it("runs every script in every part where Detect changes named none, and a pull request's own in its parts", () => {
+    for (const nothing of [{}, { browser_scripts: "", browser_parts: "" }]) {
+      const whole = run(nothing);
+      expect(whole).toEqual({ runs: true, parts: Array.from({ length: CI_BROWSER_SHARDS }, (_, index) => index + 1), scripts: "" });
+      expect(selectBrowserScripts(serialBrowserScripts(), whole.scripts, lane.env!["BROWSER_EXCLUDE"])).toEqual(all);
+    }
+    expect(run({ browser_scripts: "scripts/a.ts,scripts/b.ts", browser_parts: "[1,2]" })).toEqual({ runs: true, parts: [1, 2], scripts: "scripts/a.ts,scripts/b.ts" });
+    expect(run({ browser_scripts: "", browser_parts: "[]" }).runs).toBe(false);
+    expect(ci.jobs["changes"]!.outputs).toMatchObject({ browser_scripts: "${{ steps.related.outputs.scripts }}", browser_parts: "${{ steps.related.outputs.parts }}" });
+  });
+
+  it("names some only in CI's own run of a pull request that the merge queue has not turned back", () => withTempDir("ci-related-", async (dir) => {
+    const git = (...args: string[]): void => {
+      const result = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir } });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    };
+    const commit = (path: string): void => {
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), "");
+      git("add", path);
+      git("commit", "-q", "-m", path);
+    };
+    git("init", "-q", "-b", "main");
+    commit("base.ts");
+    git("switch", "-q", "-c", "topic");
+    commit("apps/one.ts");
+    commit("apps/two.ts");
+    git("switch", "-q", "main");
+    commit("another-pull-request.ts");
+    git("merge", "-q", "--no-ff", "-m", "the run's merge commit", "topic");
+    // a gh that lists the queue's failed runs, and a bun that prints the paths it was given
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin/gh"), '#!/bin/sh\n[ -z "$GH_DOWN" ] || exit 1\ncase "$2" in *event=merge_group*status=failure*) echo gh-readonly-queue/main/pr-12-0abc;; esac\n', { mode: 0o755 });
+    writeFileSync(join(dir, "bin/bun"), '#!/bin/sh\necho "$1 $(tr \'\\n\' \' \')"\n', { mode: 0o755 });
+    const output = join(dir, "output");
+    const own = { PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request", GITHUB_WORKFLOW: "CI", BROWSER: "true", NUMBER: "1", REPOSITORY: "o/r" };
+    const said = async (env: Record<string, string>): Promise<[number, string]> => {
+      writeFileSync(output, "");
+      const { code } = await runScript(step.run!, dir, { ...own, ...env });
+      return [code, readFileSync(output, "utf8")];
+    };
+    expect(await said({})).toEqual([0, "scripts/ci-browser-select.ts apps/one.ts apps/two.ts \n"]);
+    // the merge queue, main, a run by hand, a Release's call of this workflow, a change that cannot reach the jobs
+    for (const other of [{ GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }, { GITHUB_WORKFLOW: "Release" }, { BROWSER: "false" }]) expect(await said(other)).toEqual([0, ""]);
+    expect(await said({ NUMBER: "12" })).toEqual([0, ""]);
+    // a failure names nothing, and does not fail the job
+    expect(step["continue-on-error"]).toBe(true);
+    expect(await said({ GH_DOWN: "1" })).toEqual([1, ""]);
+    git("commit", "-q", "--allow-empty", "-m", "no merge commit");
+    expect((await said({}))[1]).toBe("");
+  }));
+});
