@@ -15,7 +15,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   };
   const talk = new Talk(runtime, new Questions(runtime), new Receipts(null));
   return {
-    typed, stop: () => talk.stop("p", { request: "a" }),
+    typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
   };
 }
@@ -23,8 +23,19 @@ const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.di
 
 it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
   const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
-  expect(await stop()).toEqual({ request: "a", result: "unclear" });
+  expect(await stop()).toBe("unclear");
   expect(typed).toEqual([{ key: "esc" }]);
+}, 10_000);
+
+it("lets 2 s pass before it presses again what stops an agent, as twice quits Hermes", async () => {
+  // it works until a key comes, and again after what the test puts in
+  const { stop, typed } = pane("claude", () => "", (after) => ({ status: after % 2 ? "idle" : "working" }));
+  const start = Date.now();
+  expect(await stop()).toBe("delivered");
+  typed.push({ text: "Go on" });
+  expect(await stop()).toBe("delivered");
+  expect(typed.at(-1)).toEqual({ key: "esc" });
+  expect(Date.now() - start).toBeGreaterThanOrEqual(2_000);
 }, 10_000);
 
 it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
