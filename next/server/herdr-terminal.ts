@@ -13,16 +13,18 @@ const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
  * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on, or in xterm's. `ctrl+b q`
  * leaves it, and twice is the key itself for the program. Held or let go of, it is a key like others.
  */
-const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:98(?::\\d*)*;(?:5|69|133|197)(?::1)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
+const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
+/** Kitty's way names the letter, and where it is on an English keyboard. That place counts where the letter is not Latin: ctrl+ㅠ is ctrl+b. */
+const isB = (letter: number, place: number): boolean => letter === 98 || (place === 98 && letter >= 0x370 && !/\p{Script=Latin}/u.test(String.fromCodePoint(letter)));
 /** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
 function typing(): (bytes: Uint8Array) => Buffer {
   let before = "", pasting = false;
   return (bytes) => {
     const text = before + Buffer.from(bytes).toString("latin1");
-    const typed = text.replace(KEYS, (key: string, edge: string | undefined, at: number) => {
+    const typed = text.replace(KEYS, (key: string, edge: string | undefined, letter: string | undefined, place: string | undefined, at: number) => {
       if (at + key.length <= before.length) return key;
       if (edge) pasting = edge === "0";
-      return edge || pasting ? key : key + key;
+      return edge || pasting || (letter && !isB(Number(letter), Number(place))) ? key : key + key;
     }).slice(before.length);
     // more than any of them is long
     before = text.slice(-24);

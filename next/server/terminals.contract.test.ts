@@ -4,8 +4,8 @@ import { type Live, LIVE, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
-/** ctrl+b, which is herdr's own key, in kitty's way: pressed, let go of, with Caps Lock on. And in xterm's. */
-const KEYS = ["\x1b[98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[27;5;98~"];
+/** ctrl+b, which is herdr's own key, in kitty's way: pressed, as the Korean letter on it, let go of, with Caps Lock on. And in xterm's. */
+const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[27;5;98~"];
 
 type Say = Extract<TerminalWord, { type: "screen" }>;
 
@@ -60,7 +60,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
     for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
-    await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B^[[98;5u^[[98;5:3u^[[98;69u^[[27;5;98~!");
+    await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B^[[98;5u^[[12640::98;5u^[[98;5:3u^[[98;69u^[[27;5;98~!");
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
   }, 30_000);
 
@@ -85,6 +85,11 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const back = look(terminals, pane, { columns: "70", rows: "25", fit: "always" });
     expect(await back.size()).toBe("70x25");
     back.leave();
+    // no more than who thinks better of it before it is open
+    const hasty = look(terminals, pane, { columns: "50", rows: "20", fit: "always" });
+    hasty.say({ type: "own" });
+    expect(await hasty.size()).not.toBe("50x20");
+    hasty.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {

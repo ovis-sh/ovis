@@ -27,8 +27,8 @@ const DONE = 1000, AGAIN = 1012;
 /** A terminal that is open here, and who looks at it. The last of `sizing` sizes it. */
 interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
 
-/** Where a viewer is. `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
-interface Place { room: Room; grid: Grid; told: (string | Uint8Array)[]; seen: number; look?: Look }
+/** Where a viewer is. `sizes`: it wants to size it; `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
+interface Place { room: Room; grid: Grid; sizes: boolean; told: (string | Uint8Array)[]; seen: number; look?: Look }
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
@@ -36,13 +36,12 @@ interface Viewer {
   /** Its connection, and whether it was greeted on it: it is told nothing before. */
   wire: Wire | null;
   greeted: boolean;
-  /** Kept for a while when the connection was lost. */
+  /** Kept for a while when the connection was lost, and what it typed is counted for longer. */
   place: Place | null;
   leaving?: ReturnType<typeof setTimeout>;
   /** How many of the bytes it sent are typed. `last`: until all that came are. */
   typed: number;
   last: Promise<unknown>;
-  lastHere: number;
 }
 
 /** The terminals people look at and type into, each open once for all of them. */
@@ -72,9 +71,8 @@ export class Terminals {
   }
 
   #enter(wire: Wire, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
-    for (const [id, old] of this.#viewers) if (!old.wire && Date.now() - old.lastHere > COUNTED_MS) this.#viewers.delete(id);
     const key = `${types} ${pane} ${query.viewer}`, known = this.#viewers.get(key), before = known?.wire;
-    const viewer = known ?? { key, wire, greeted: false, place: null, typed: 0, last: Promise.resolve(), lastHere: 0 };
+    const viewer = known ?? { key, wire, greeted: false, place: null, typed: 0, last: Promise.resolve() };
     this.#viewers.set(key, viewer);
     clearTimeout(viewer.leaving);
     Object.assign(viewer, { wire, greeted: false });
@@ -84,10 +82,10 @@ export class Terminals {
     const goesOn = place !== null && query.seen !== undefined && this.#saw(place, query.seen);
     if (goesOn) {
       place.grid = grid;
-      if (place.room.sizing.at(-1) === place) this.#size(place);
+      if (place.room.sizing.at(-1) === place) this.#size(place, true);
     } else {
       viewer.place = this.#place(pane, grid, query, types);
-      if (place?.room === viewer.place.room && place.room.sizing.includes(place)) this.#size(viewer.place);
+      if (place?.room === viewer.place.room && place.room.sizing.includes(place)) this.#size(viewer.place, true);
       this.#giveUp(viewer, place);
       void this.#look(viewer, viewer.place, query.history);
     }
@@ -104,14 +102,15 @@ export class Terminals {
   #place(pane: string, grid: Grid, { fit, take }: z.output<typeof TerminalQuery>, types: boolean): Place {
     const there = this.#rooms.get(pane);
     const room: Room = there ?? { pane, places: new Set(), sizing: [], terminal: Promise.resolve(this.#leaving.get(pane)).then(async () => {
-      // before those who came while it was asked
-      if (types && (fit === "always" || (fit === "alone" && !await this.runtime.watched(pane)))) room.sizing.unshift(place);
+      const free = !place.sizes || fit === "always" || !await this.runtime.watched(pane);
+      // before those who came while it was asked, and not if it said otherwise or left meanwhile
+      if (free && place.sizes && !room.sizing.includes(place)) room.sizing.unshift(place);
       return this.runtime.open(pane, room.sizing.at(-1)?.grid ?? null, types && take !== undefined);
     }) };
-    const place: Place = { room, grid, told: [], seen: 0 };
+    const place: Place = { room, grid, sizes: types && fit !== undefined, told: [], seen: 0 }, first = !room.places.size;
     this.#rooms.set(pane, room);
-    if (there && types && (fit === "always" || (fit === "alone" && !room.places.size))) this.#size(place);
     room.places.add(place);
+    if (there) this.#size(place, place.sizes && (fit === "always" || first));
     return place;
   }
 
@@ -151,7 +150,7 @@ export class Terminals {
       const terminal = await room.terminal.catch(() => null);
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
-      if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place);
+      if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
         const { wire } = viewer;
@@ -171,9 +170,9 @@ export class Terminals {
     if (!types) return;
     if (word?.type === "size") {
       place.grid = { columns: word.columns, rows: word.rows };
-      this.#size(place);
+      this.#size(place, true);
     }
-    if (word?.type === "own") this.#unsize(place);
+    if (word?.type === "own") this.#size(place, false);
   }
 
   /** Whether that can be: it was told so many, and has not said to have seen more. */
@@ -185,29 +184,22 @@ export class Terminals {
     return true;
   }
 
-  #size(place: Place): void {
-    const { room } = place;
-    room.sizing = [...room.sizing.filter((other) => other !== place), place];
-    this.#resize(room);
-  }
-
-  /** The size goes back to who wanted one before, or to what it is without anybody here. */
-  #unsize(place: Place): void {
+  /** It sizes the terminal from now on; or not any more, and the size goes back to who wanted one before, or to what it is without anybody here. */
+  #size(place: Place, sizes: boolean): void {
     const { room } = place, sized = room.sizing.at(-1) === place;
-    room.sizing = room.sizing.filter((other) => other !== place);
-    if (sized && room.places.size) this.#resize(room);
+    place.sizes = sizes;
+    room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
+    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
   }
-
-  #resize(room: Room): void { void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {}); }
 
   #leave(viewer: Viewer, lost: boolean): void {
     viewer.wire = null;
-    viewer.lastHere = Date.now();
     clearTimeout(viewer.leaving);
     const go = (): void => {
       const { place } = viewer;
       viewer.place = null;
       this.#giveUp(viewer, place);
+      viewer.leaving = setTimeout(() => { if (this.#viewers.get(viewer.key) === viewer) this.#viewers.delete(viewer.key); }, COUNTED_MS).unref();
     };
     if (lost) viewer.leaving = setTimeout(go, LOST_MS);
     else go();
@@ -220,7 +212,7 @@ export class Terminals {
     void viewer.last.then(() => {
       const { room } = place;
       room.places.delete(place);
-      this.#unsize(place);
+      this.#size(place, false);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
       const gone = room.terminal.then((terminal) => terminal.leave(), () => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
