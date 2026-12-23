@@ -1,4 +1,42 @@
 {
+  "0.5.20": {
+    "en": {
+      "improved": [
+        "Ovis now also counts which settings people change and which features they use.",
+        "Only fixed names and ranges are sent, never text you typed, file names or paths.",
+        "A line under the header tells you before any of it is counted, with Turn off beside it.",
+        "To turn the counts off any time: Settings > About > Anonymous usage counts.",
+        "Everything else works as in 0.5.19."
+      ]
+    },
+    "ko": {
+      "improved": [
+        "이제 Ovis가 어떤 설정을 바꾸고 어떤 기능을 쓰는지도 셉니다.",
+        "정해진 이름과 대략적인 범위만 익명으로 보냅니다. 입력한 글, 파일 이름, 경로는 보내지 않습니다.",
+        "세기 전에 화면 위쪽 안내 줄로 먼저 알리고, 그 옆의 '끄기'로 바로 끌 수 있습니다.",
+        "설정 > 정보 > 익명 사용 집계에서 언제든 끌 수 있습니다.",
+        "나머지는 0.5.19와 똑같습니다."
+      ]
+    },
+    "ja": {
+      "improved": [
+        "Ovis は、変更された設定と使われた機能も集計するようになりました。",
+        "送るのは決まった名前とおおよその範囲だけです。入力した文章、ファイル名、パスは送りません。",
+        "集計を始める前に画面上部の案内でお知らせし、その横の「オフにする」ですぐに止められます。",
+        "設定 > 情報 > 匿名の利用集計 で、いつでもオフにできます。",
+        "そのほかは 0.5.19 と同じです。"
+      ]
+    },
+    "zh": {
+      "improved": [
+        "Ovis 现在还会统计用户更改了哪些设置、使用了哪些功能。",
+        "只匿名发送固定名称和大致范围，不发送您输入的文字、文件名或路径。",
+        "开始统计前，页面顶部会先显示提示，点按旁边的“关闭”即可停用。",
+        "也可随时在“设置 > 关于 > 匿名使用统计”中关闭。",
+        "其他功能与 0.5.19 完全相同。"
+      ]
+    }
+  },
   "0.5.19": {
     "en": {
       "new": [

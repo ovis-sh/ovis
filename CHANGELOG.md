@@ -7,6 +7,30 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 
 ## [Unreleased]
 
+## [0.5.20] - 2026-12-24
+
+### Changed
+- The anonymous usage counts now also say which settings people change and whether they keep them:
+  for phones and computers apart, each changed setting is told as tried, given up, new or kept, with
+  the choice itself only where it is one of a few fixed words, such as a theme's name. No text you
+  typed goes along, nor when you changed a setting. How often some optional controls are used is
+  counted with the other buttons. The line under the header says so again before any of it is
+  counted, the whole message is under **Settings → About → Anonymous usage counts → What is sent**,
+  and the same switch, `OVIS_TELEMETRY=0` and `DO_NOT_TRACK=1` turn it off.
+  ([#7716](https://github.com/ovis-sh/ovis/pull/7716))
+- The anonymous usage counts now also say how often Ovis's features are used, such as the command
+  palette, worktrees, pull requests or earlier sessions, and which of those that show by themselves
+  were there to be seen. What agents and programs do without the app open is counted too: SDK and MCP
+  calls, tasks between agents, the browser an agent drives, and messages that waited in Ovis's queue.
+  Each is a fixed name with a range, such as 3-9 times a day; never a message, a name, a path, an
+  address or a time. The same line under the header says so before any of it is counted, and the same
+  switch turns it off.
+  ([#7722](https://github.com/ovis-sh/ovis/pull/7722))
+
+### Maintenance
+- This release is 0.5.19 with these counts and nothing else: it is made beside `main`, whose other changes come
+  with a later release. An install from source goes on from it to that later release as from any other.
+
 ## [0.5.19] - 2026-12-22
 
 ### Added
@@ -6438,7 +6462,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - Full release notes: https://github.com/devswha/ovis/releases/tag/v0.1.0
 
 [0.5.15]: https://github.com/devswha/ovis/compare/v0.5.14...v0.5.15
-[Unreleased]: https://github.com/ovis-sh/ovis/compare/v0.5.19...HEAD
+[Unreleased]: https://github.com/ovis-sh/ovis/compare/v0.5.20...HEAD
+[0.5.20]: https://github.com/ovis-sh/ovis/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/ovis-sh/ovis/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ovis-sh/ovis/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ovis-sh/ovis/compare/v0.5.16...v0.5.17
