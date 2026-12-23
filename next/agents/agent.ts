@@ -1,7 +1,9 @@
+import type { Answer, Entry, Limit, Question } from "../protocol/v1.ts";
+
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
  * this shape, and does without what an agent leaves out: its terminal's text is the chat, and a question is answered in
- * the terminal.
+ * the terminal. Everything here only reads. Who reads the terminal, and who types into it, is the server.
  */
 export interface Agent {
   /** The folder's name, which the protocol carries. */
@@ -10,4 +12,75 @@ export interface Agent {
   name: string;
   /** The names herdr and herdr-core have for it, where they differ from `id`. */
   reportedAs?: readonly string[];
+
+  /** The command that starts it, or goes on with the conversation `resume` names. */
+  start?(how: { model?: string; resume?: string }): string[];
+  /** The command that signs in, for a terminal of its own. */
+  signIn?: readonly string[];
+
+  /** The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read. */
+  question?(screen: Screen): Asked | null;
+  /**
+   * The next key on the way to `answer`, by what the screen shows now: one at a time, and a look after each. The same
+   * press again means that the last one has not arrived yet. null where this dialog does not take that answer.
+   */
+  press?(screen: Screen, answer: Choice): Press | null;
+  /**
+   * What the line it takes messages in holds now: nothing (its own grey words are nothing), or something typed. null
+   * where that cannot be told, or the line is not on the screen: nothing may be typed then. Without this function
+   * nobody knows, and a message is typed without a look.
+   */
+  input?(screen: Screen): "empty" | "draft" | null;
+  /** The next message it proposes by itself. */
+  suggestion?(screen: Screen): string | null;
+  /** The key that keeps a message for after this turn, where Enter does something else with it while it works. */
+  queueKey?: string;
+
+  /** Its own record of what was said. */
+  records?: Records;
+  /** What is left of its accounts' allowance, as the program tells it. */
+  limits?(): Promise<Omit<Limit, "kind" | "id" | "agent">[]>;
+}
+
+/** What a terminal shows, a line per row, with its colours (SGR) as far as the runtime gives them. */
+export type Screen = string;
+
+/**
+ * A question as far as its screen tells it: which time it was asked is the server's to know. `cut`: the screen shows only
+ * a part of `about`. The whole is the `detail` of the record's call that has no answer yet, and holds that part; where
+ * none does, the question is for the terminal.
+ */
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked"> & { cut?: true };
+export type Choice = Pick<Answer, "options" | "text">;
+
+/**
+ * One key by its name (`enter`, `down`, `space`, `s`), or text to paste. `at` is how the dialog stands before it, so that
+ * two keys down in a row are two presses. `last` hands the answer in.
+ */
+export type Press = { at: string } & ({ key: string; last?: true } | { text: string });
+
+export interface Records {
+  /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
+  of(running: Running): Promise<string[]>;
+  /** A stretch of a record: the newest entries, those before `before`, or what came after `after`. */
+  read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch>;
+  /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
+  detail(record: string, entry: string): Promise<string | null>;
+}
+
+/** What the runtime knows of the program in a pane. */
+export interface Running {
+  folder: string;
+  /** The processes in front, the program's own first. */
+  processes: readonly { pid: number; argv: readonly string[] }[];
+  /** The conversation herdr reports for it: an id, or a file. */
+  session: string | null;
+}
+
+export interface Stretch {
+  /** Oldest first. One with an id that was told before replaces it: a tool call that has ended meanwhile. */
+  entries: Entry[];
+  /** Where older entries end; null at the record's beginning. */
+  before: string | null;
+  after: string;
 }
