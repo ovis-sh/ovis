@@ -82,7 +82,8 @@ export function misfit(shape: Shape, value: unknown, at = "the answer"): string 
   for (const [name, held] of Object.entries(shape)) {
     const field = name.replace(/\?$/, "");
     const found = (value as Record<string, unknown>)[field];
-    if (found === undefined) { if (field === name) return `${at} has no ${field}`; continue; }
+    if (field !== name && (found === undefined || found === null)) continue;
+    if (found === undefined) return `${at} has no ${field}`;
     const fault = misfit(held, found, `${at}.${field}`);
     if (fault) return fault;
   }

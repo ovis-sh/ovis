@@ -43,7 +43,11 @@ export interface Pc {
 
 export async function openPc(distDir?: string): Promise<Pc> {
   const undo: (() => unknown)[] = [];
-  const stop = async (): Promise<void> => { for (const back of undo.splice(0).reverse()) await back(); };
+  const stop = async (): Promise<void> => {
+    const failed: unknown[] = [];
+    for (const back of undo.splice(0).reverse()) try { await back(); } catch (error) { failed.push(error); }
+    if (failed.length > 0) throw new AggregateError(failed, "The made-up PC did not close");
+  };
   try { return { ...await openedPc(distDir, undo), stop }; } catch (error) { await stop(); throw error; }
 }
 
