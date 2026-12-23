@@ -70,7 +70,8 @@ const CODEX_ON_HERDR: TargetRefusal = {
  * Why no task can ever reach a local Codex on this host, which is known before one is opened. On herdr-core a Codex
  * conversation is confirmed only through the private app server its shell launches it on (codex-servers.ts), which the
  * host must opt in to and which needs a POSIX shell, a Unix socket and a folder only this account owns: none of these
- * exists on Windows.
+ * exists on Windows. OVIS_CODEX_APP_SERVER=1 alone starts that server without the viewer that tells which conversation the
+ * terminal shows (codex-shell.ts), so Chat can send there and a task cannot.
  */
 export function codexHostRefusal(platform: NodeJS.Platform = process.platform, runtime: RuntimeCapabilities = capabilities(),
   optedIn = process.env["OVIS_CODEX_SHELL"]): TargetRefusal | null {
