@@ -16,12 +16,18 @@ export const LOOK_MS = 5_000;
 /** `looked`: when the last read that said something of it began. `failed`: how many said nothing */
 interface Rest { looked?: number; failed: number; tell?: (() => void) | undefined; cancel?: () => void }
 
+const later = (ms: number, run: () => void): () => void => {
+  const timer = setTimeout(run, ms);
+  timer.unref?.();
+  return () => { clearTimeout(timer); };
+};
+
 export class RestLooks {
   private readonly rests = new Map<string, Rest>();
   /** when a card of the pane was last answered, until its agent is told at work */
   private readonly answers = new Map<string, number>();
 
-  constructor(private readonly schedule: (ms: number, run: () => void) => () => void, private readonly now: () => number = () => performance.now()) {}
+  constructor(private readonly schedule: (ms: number, run: () => void) => () => void = later, private readonly now: () => number = () => performance.now()) {}
 
   /** A card of the pane is being answered, or was just now. */
   answered(paneId: string): void {
@@ -36,7 +42,7 @@ export class RestLooks {
     this.rests.set(paneId, rest);
   }
 
-  /** The pane has another address. What nobody was told of its rest is told there by `tell`, after a look, and as late after an answer. */
+  /** The pane has another address. What nobody was told of its rest is told there by `tell`, after a look by the next sweep that lists it, and as late after an answer. */
   moved(from: string, to: string, tell: () => void): void {
     const answered = this.answers.get(from);
     if (answered !== undefined) this.answers.set(to, answered);
@@ -55,6 +61,14 @@ export class RestLooks {
     const began = this.now();
     this.rests.set(paneId, rest);
     return (said) => { if (said) rest.looked = began; else rest.failed += 1; };
+  }
+
+  /** Reads the screen of the resting pane. */
+  async look<Found>(paneId: string, read: () => Promise<Found | undefined>): Promise<Found | undefined> {
+    const said = this.begin(paneId);
+    const found = await read();
+    said(found !== undefined);
+    return found;
   }
 
   /** Whether a rest told of the pane waits for its look. */

@@ -94,6 +94,14 @@ const nameOf = (task: NativeTask) => `Task ${task.id} (${task.agent}${task.to ? 
 const conversation = (task: NativeTask) => task.to ? call("sessions.read", { paneId: task.to }) : "ovis sdk call sessions.list";
 const RECOVERY = "`ovis sdk guide recovery`";
 
+/** Why this Ovis hands no task to Codex. A second try ends the same way. */
+const NO_CODEX: Readonly<Record<string, string>> = {
+  codex_target_off: "Codex takes no task from this Ovis as it is set up. Its host would need OVIS_CODEX_SHELL=1, which is the person's choice",
+  codex_herdr_unsupported: "Codex takes no task from Ovis on Herdr, also not after a first message in its tab",
+  codex_version_unsupported: "Ovis cannot hand a task to the version of Codex that is installed",
+  platform_unsupported: "Ovis cannot hand a task to this agent on Windows",
+};
+
 /** What an ended task without a report says, and the next step. A reason this command does not know is told as it is. */
 function endOf(task: NativeTask): string {
   const { state, reason } = task;
@@ -104,13 +112,28 @@ function endOf(task: NativeTask): string {
     case "task_worker_gone":
       return `died: its process ended in its open tab, and nobody started it again.\nNext: read what it left in its folder and its conversation, then give the rest to a new worker (${RECOVERY}).`;
     case "task_turn_unknown":
-      return `was lost sight of: its tab closed, or its time ran out. It may have worked.\nNext: do not send it again. See what it left first (${RECOVERY}).`;
+      return `was lost sight of: its agent ended, its tab closed, or its time ran out. It may have worked.\nNext: do not send it again. See what it left first (${RECOVERY}).`;
     case "task_delivery_unknown":
       return `may never have got its prompt: Ovis cannot tell.\nNext: do not send it again. Read its conversation first (${RECOVERY}).`;
   }
   const why = reason ? ` (${reason})` : "";
+  const never = reason && NO_CODEX[reason];
+  if (never) {
+    return `was not sent${why}: ${task.to ? "nothing was typed" : "no tab was opened"}. ${never}.\nNext: give the work to another agent, such as claude, with a new key, and tell the person why.`;
+  }
   if (state === "needs_terminal") {
-    return `was not sent${why}: nothing was typed.\nNext: ${task.to ? `see what its tab asks (${call("sessions.prompt", { paneId: task.to })}), then` : "then"} use tasks.assign with a new key. The table in the skill ovis-workspace has each reason.`;
+    return `was not sent${why}: nothing was typed.\nNext: ${task.to ? `see what its tab asks (${call("sessions.prompt", { paneId: task.to })}), then use tasks.assign` : "start it again"} with a new key. The table in the skill ovis-workspace has each reason.`;
+  }
+  // its send was refused, and the tab is still there: a second tab would only be refused as well, or leave this one behind
+  if (state === "failed" && reason && task.delegationId && task.to) {
+    const again = `use tasks.assign to that same tab with a new key, not tasks.start`;
+    if (reason === "agent_blocked") {
+      return `was not sent${why}: nothing was typed. Its tab shows a question.\nNext: \`ovis sdk guide orchestration\` says who answers it. After that, ${again}.`;
+    }
+    if (reason === "pending_target_changed") {
+      return `was not sent${why}: nothing was typed. At that moment Ovis could not prove which conversation its tab shows.\nNext: read the row of ${task.to} (ovis sdk call sessions.list). Where it is the worker you meant, at rest and with a target, ${again}.`;
+    }
+    return `was not sent${why}: nothing was typed.\nNext: see what its tab shows (${call("sessions.prompt", { paneId: task.to })}), then ${again}.`;
   }
   if (state === "failed") return `failed${why}.\nNext: look at its tab, then start it once more with a new key.`;
   if (state === "cancelled") return "was cancelled before anything was sent.";
@@ -257,10 +280,8 @@ class Follow {
     const what = unsent
       ? `is not sent yet: its new tab asks its person something first (${task.reason ?? "no reason given"}).`
       : "asks its person something:";
-    const next = task.reason === "codex_first_prompt" ? "the person sends Codex a first message in that tab"
-      : "`ovis sdk guide orchestration` says who answers it";
     return { kind: "news", told: { kind: "prompt", at: task.updatedAt, card: key },
-      text: `${nameOf(task)} ${what}\n${cardOf(card)}\nNext: ${next}.${unsent ? " The task is sent by itself after that: do not start it again." : ""}` };
+      text: `${nameOf(task)} ${what}\n${cardOf(card)}\nNext: \`ovis sdk guide orchestration\` says who answers it.${unsent ? " The task is sent by itself after that: do not start it again." : ""}` };
   }
 
   /**

@@ -8,6 +8,7 @@ import type { PairedDevice } from "../../../../packages/protocol/access.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { RelayStatus } from "../../../../packages/protocol/protocol.ts";
 import { useT } from "../lib/i18n.ts";
+import { useLoadFailureText } from "../lib/pageBehind.ts";
 import { lazyComponent } from "../lib/lazyChunk.ts";
 import { usePageLinksRead } from "../lib/relay/pcLinksReach.ts";
 import type { PcLinksRead } from "../lib/relay/pcLinksCache.ts";
@@ -151,9 +152,10 @@ function useMapDialog(onShowList: RelayOrbitMapProps["onShowList"]) {
 /** In the drawing's place when its chunk did not come: it is not asked for again (lazyChunk), so the way out is offered. */
 function StageFailed() {
   const t = useT();
+  const reason = useLoadFailureText();
   return (
     <div className="relay-orbit-stage is-failed relative flex flex-col flex-1 min-w-0 min-h-0 overflow-clip bg-surface-raised items-center justify-center gap-3 p-4 text-center [&>*]:relative [&>*]:m-0 before:content-[''] before:absolute before:inset-0 before:pointer-events-none before:[background:radial-gradient(circle_at_50%_50%,color-mix(in_srgb,var(--accent)_6%,transparent),transparent_48%)]" role="alert">
-      <p className="settings-hint">{t("Ovis could not load. Check your connection, then try again.")}</p>
+      <p className="settings-hint">{reason}</p>
       <button type="button" className="btn" onClick={() => window.location.reload()}>{t("Reload app")}</button>
     </div>
   );
@@ -200,6 +202,7 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
 /** What a search of the settings finds: one row by the map's name and its words, whose button opens the map over the app. */
 function OrbitRow({ selectedTarget, onSelectTarget, onShowList, openGate = false, ...roster }: RelayOrbitMapProps) {
   const t = useT();
+  const failure = useLoadFailureText();
   const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
   const pcLinks = useOrbitPcLinks(roster.accountDevices);
 
@@ -215,7 +218,7 @@ function OrbitRow({ selectedTarget, onSelectTarget, onShowList, openGate = false
   return (
     <SettingsGroup section="connection-map">
       {/* a chunk that did not come is not asked for again (lazyChunk): the row says so and offers the way out */}
-      <SettingsRow label={t("Connection map")} description={map === "failed" ? t("Ovis could not load. Check your connection, then try again.") : undefined} keywords={t("connection map orbit topology network relay direct")}>
+      <SettingsRow label={t("Connection map")} description={map === "failed" ? failure : undefined} keywords={t("connection map orbit topology network relay direct")}>
         {map === "failed" ? (
           <button type="button" className="btn" onClick={() => window.location.reload()}>{t("Reload app")}</button>
         ) : (

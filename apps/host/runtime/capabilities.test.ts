@@ -19,12 +19,14 @@ for (const [runtime, core] of [[HERDR, false], [HERDR_CORE, true]] as const) {
   });
 }
 
-test("a pane at rest is read for a card only where its rest may be a question nobody looked at", () => {
-  const reads = (runtime: typeof HERDR, agent: string, agent_status: string, unlooked: boolean) => readsPromptCards(runtime, { agent, agent_status }, unlooked);
+test("a pane at rest is read for a card only where its rest may be a question still to be looked at", () => {
+  const reads = (runtime: typeof HERDR, agent: string, agent_status: string, rested: boolean) => readsPromptCards(runtime, { agent, agent_status }, rested);
   for (const rest of ["idle", "done"]) {
-    expect(reads(HERDR, "pi", rest, true)).toBe(true);
-    expect(reads(HERDR, "pi", rest, false)).toBe(false);
-    for (const [runtime, agent] of [[HERDR, "claude"], [HERDR, "codex"], [HERDR_CORE, "pi"]] as const) expect(reads(runtime, agent, rest, true)).toBe(false);
+    for (const agent of ["pi", "claude"]) {
+      expect(reads(HERDR, agent, rest, true)).toBe(true);
+      expect(reads(HERDR, agent, rest, false)).toBe(false);
+    }
+    for (const [runtime, agent] of [[HERDR, "codex"], [HERDR_CORE, "claude"], [HERDR_CORE, "pi"]] as const) expect(reads(runtime, agent, rest, true)).toBe(false);
   }
   expect(reads(HERDR, "pi", "working", false)).toBe(true);
   expect(reads(HERDR, "pi", "blocked", true)).toBe(false);

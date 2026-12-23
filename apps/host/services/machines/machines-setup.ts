@@ -9,13 +9,14 @@ import { validateTarget } from "../access/machine-security.ts";
 import { readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
 import { SshConnection } from "./ssh.ts";
 import { appRelease, samePc, type InstallConnect } from "./pc-install.ts";
+import { HELPER_LATER, HELPER_UNAVAILABLE, helperMissed, helperSettled, HelperUnavailable, updateCancelled, updatesUnasked } from "./helper-retry.ts";
 import { BRIDGE_ANSWER_MS, bridgeUnreachable, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, setupStepWords } from "./machine-setup.ts";
 import type { MachineManager } from "./machines.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { actionStep, ADDRESS_PC_UPDATES, HC_MACHINE_MANAGED, JOBS_FULL, type JobState, pastThisApp, PcUpdateRefused, PREVIEW_INSTALLS_NOTHING, PREVIEW_NO_ACCOUNT_ADD, type Runtime, sameRelease, SETUP_JOBS_AT_ONCE, type SetupRun, SSH_REFUSED, TERMINAL, UNREAD_RELEASE, verificationFailure, waitsOnApproval } from "./machines-parts.ts";
 
 /** How a setup was asked for (MachineManager.setup): by the server for an update, or as an install's own connect. */
-export interface SetupOptions { auto?: boolean; expectedRevision?: string; keysOnly?: boolean; fromInstall?: boolean }
+export interface SetupOptions { auto?: boolean; scheduled?: boolean; expectedRevision?: string; keysOnly?: boolean; fromInstall?: boolean }
 
 /**
  * The MachineManager this group belongs to, as far as the group uses it. Each member is read or called on the manager
@@ -23,10 +24,10 @@ export interface SetupOptions { auto?: boolean; expectedRevision?: string; keysO
  * Of the manager's collections only the writes the group makes are open to it.
  */
 export type SetupManager = Readonly<Pick<MachineManager,
-  | "stopped" | "previewProfile" | "sshDir" | "now" | "installer" | "profileState" | "remoteDiagnostics" | "sshRuntimes"
+  | "stopped" | "preferences" | "previewProfile" | "sshDir" | "now" | "installer" | "profileState" | "remoteDiagnostics" | "sshRuntimes"
   | "setup" | "cancelJob" | "stage" | "step" | "wait" | "showUpdate" | "tunnel" | "inspectForAccount"
   | "updateOffer" | "updateRunning" | "updateOwn" | "nextOwn" | "watchOwnOffer"
-  | "runtime" | "disconnect" | "prepare" | "observe" | "checkLeftovers" | "publish" | "retryLater" | "persist" | "emit">> & {
+  | "mayConnect" | "mayManageBridge" | "runtime" | "disconnect" | "prepare" | "observe" | "checkLeftovers" | "publish" | "retryLater" | "persist" | "emit">> & {
   readonly machines: ReadonlyMap<string, Runtime> & Pick<Map<string, Runtime>, "set">;
   readonly jobs: ReadonlyMap<string, JobState> & Pick<Map<string, JobState>, "set" | "delete">;
   readonly updateQueued: Pick<ReadonlyMap<string, symbol>, "has">;
@@ -173,6 +174,7 @@ export class MachineSetups {
     const job: JobState = { update: request.update_remote === true, auto, public: { id, machine_id: machineId, target, phase: "connecting", step: setupStepWords({ code: "connecting" }), step_code: { code: "connecting" }, challenge: null, installations: [], error: null, ssh_output: null, progress: null }, abort: new AbortController(), timer: setTimeout(() => this.manager.cancelJob(id, true), 600_000), stageStartedAt: Date.now(), finished: Promise.resolve() };
     if (options.expectedRevision) job.expectedRevision = options.expectedRevision;
     if (options.fromInstall) job.fromInstall = true;
+    if (options.scheduled) job.scheduled = true;
     if (accountAdd) job.accountAdd = {};
     if (job.update && existing) { job.runtime = existing; existing.machine.update_error = null; }
     if (job.update && existing && !auto) existing.updateCancelled = false;
@@ -262,7 +264,15 @@ export class MachineSetups {
       if (ownsRuntime && !this.manager.stopped && !job.abort.signal.aborted && job.public.phase !== "cancelled") {
         this.manager.remoteDiagnostics.failed(machineId, e instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: machineId });
       }
-      const error = e instanceof Error ? e.message : String(e);
+      // the helper of an update that nobody has to be asked for again is tried for by itself (a new PC's has no such try,
+      // nor one a password signed in to: the try has the saved key only, and that is registered after the helper)
+      let helperLater = e instanceof HelperUnavailable && !ssh.usedSecret && ownsRuntime && job.update && !!existing && !moving && !job.fromInstall
+        && runtime.machine.enabled && !this.manager.stopped && this.manager.mayConnect(runtime) && this.manager.mayManageBridge(runtime);
+      if (helperLater) {
+        helperMissed(runtime, !job.scheduled);
+        helperLater = updatesUnasked(runtime, this.manager.preferences.auto_update_bridges);
+      }
+      const error = helperLater ? HELPER_LATER : e instanceof Error ? e.message : String(e);
       const unreachable = ownsRuntime && job.update && !!existing && !(e instanceof MachineActionRequired)
         && (error === OWN_OVIS_AWAY || error === OWN_OVIS_GONE || error === OWN_OVIS_UNANSWERED || error === OWN_CHECK_RUNNING || (reached ? !ssh.connected() : !SSH_REFUSED.test(error)));
       if (job.cancelling) await job.cancelling;
@@ -271,7 +281,7 @@ export class MachineSetups {
         if (ownsRuntime && !moving && runtime.machine.action_required === "windows_start_failed") { runtime.machine.state = "error"; this.manager.emit(); }
         else if (ownsRuntime && !switchingSession && (job.update || moving || resumeRetry || runtime.machine.action_required === "windows_login") && existing && runtime.machine.enabled && !this.manager.stopped) {
           runtime.machine.error = null; runtime.machine.action_required = null;
-          if (job.update && !moving && !job.timedOut) runtime.updateCancelled = true;
+          if (job.update && !moving && !job.timedOut) updateCancelled(runtime);
           this.manager.retryLater(runtime);
         }
         else if (ownsRuntime && runtime.machine.action_required === "windows_login") { runtime.machine.action_required = null; runtime.machine.error = null; this.manager.emit(); }
@@ -281,16 +291,23 @@ export class MachineSetups {
         job.public.error_code = e instanceof MachineActionRequired ? e.code ?? null : null;
         if (moving) { if (!switchingSession && ownsRuntime && runtime.machine.enabled && !this.manager.stopped) { runtime.machine.error = null; runtime.machine.action_required = null; this.manager.retryLater(runtime); } }
         else if (ownsRuntime && existing && runtime.machine.enabled && !this.manager.stopped && e instanceof MachineActionRequired && e.action === "windows_login") { runtime.machine.error = error; runtime.machine.action_required = e.action; this.manager.retryLater(runtime); }
+        else if (helperLater) {
+          // the PC answered: it is not one that does not respond
+          runtime.failingSince = undefined;
+          runtime.machine.error = error; runtime.machine.action_required = null;
+          this.manager.retryLater(runtime);
+        }
         else if (ownsRuntime && existing && runtime.machine.enabled && !this.manager.stopped && !(e instanceof MachineActionRequired) && (unreachable || resumeRetry || runtime.machine.action_required === "windows_login")) {
           runtime.machine.error = error;
           if (!waitsOnApproval(runtime, error)) { runtime.machine.action_required = null; runtime.failingSince ??= this.manager.now(); }
           this.manager.retryLater(runtime);
         }
-        else if (ownsRuntime) { runtime.machine.state = "error"; runtime.machine.error = error; runtime.machine.action_required = e instanceof MachineActionRequired ? e.action : job.update && existing ? "update_bridge" : null; runtime.machine.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined; runtime.machine.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined; }
+        else if (ownsRuntime) { helperSettled(runtime); runtime.machine.state = "error"; runtime.machine.error = error; runtime.machine.action_required = e instanceof MachineActionRequired ? e.action : job.update && existing ? "update_bridge" : null; runtime.machine.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined; runtime.machine.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined; }
         job.public.action_required = e instanceof MachineActionRequired ? e.action : job.update ? "update_bridge" : null;
         job.public.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined;
         job.public.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined;
-        if (ownsRuntime && job.runtime) job.runtime.machine.update_error = error;
+        // why it failed stays there after the tries end, so it promises none
+        if (ownsRuntime && job.runtime) job.runtime.machine.update_error = helperLater ? HELPER_UNAVAILABLE : error;
         this.manager.emit();
       }
     } finally {

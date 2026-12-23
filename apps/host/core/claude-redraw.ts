@@ -73,24 +73,58 @@ const pause = (ms: number): Promise<void> => Bun.sleep(ms);
 const EMPTY_BOX = "❯";
 const compact = (box: string): string => box.replace(/\s+/gu, "");
 
+/** One wait for an agent to finish drawing its screen: every check that waits on the same one draws on the same time. */
+export class RedrawWait {
+  /** An earlier look met a redraw: to a later one, a missing box is no answer. */
+  waited = false;
+  private readonly left = { redraw: REDRAW_WAIT_MS, paste: PASTE_DRAW_MS };
+
+  constructor(private readonly now: () => number = () => performance.now(), private readonly wait: (ms: number) => Promise<void> = pause) {}
+
+  /** Which time the next look spends. */
+  protected spends(): "redraw" | "paste" {
+    return "redraw";
+  }
+
+  /**
+   * `check` is every check the write rests on, asked whole each time. `still` says whether the send may go on: asked
+   * before each new look, and once a write that waited passes. False (cancelled, another target, somebody typed) ends it.
+   */
+  async passes(check: () => Promise<ClaudeInputLook>, still: () => boolean): Promise<boolean> {
+    let look = await check();
+    if (look !== "redrawing") return look === "ready" && (!this.waited || still());
+    this.waited = true;
+    let since = this.now();
+    while (look === "redrawing") {
+      const of = this.spends();
+      if (this.left[of] <= 0 || !still()) break;
+      await this.wait(Math.min(REDRAW_POLL_MS, this.left[of]));
+      if (!still()) break;
+      look = await check();
+      this.left[of] -= this.now() - since;
+      since = this.now();
+    }
+    return look === "ready" && still();
+  }
+}
+
 /**
  * One send's wait for Claude to finish drawing, and what the input box showed meanwhile. herdr-core asks a write's
  * check up to three times, and all of a send's checks draw on the same time.
  */
-export class ClaudeRedraw {
-  /** An earlier look of this write met a redraw: to a later one, a missing box is no answer. */
-  waited = false;
+export class ClaudeRedraw extends RedrawWait {
   /** What stood above the empty prompt before the paste, of a Claude that draws for a screen reader (claudeReaderPast). */
   past: readonly string[] | undefined;
   /** The paste went into a box, seen whole and with nothing typed in it, and not to a Claude whose box was not on the screen. */
   intoBox = false;
-  private readonly left = { redraw: REDRAW_WAIT_MS, paste: PASTE_DRAW_MS };
   private atEnter = false;
   private bare = EMPTY_BOX;
   /** The words the box showed since the paste: null for none, false for more than one kind. */
   private words: string | false | null = null;
 
-  constructor(private readonly now: () => number = () => performance.now(), private readonly wait: (ms: number) => Promise<void> = pause) {}
+  protected override spends(): "redraw" | "paste" {
+    return this.atEnter && this.words === null ? "paste" : "redraw";
+  }
 
   /** The box as the paste found it, with nothing typed in it: empty, or Claude's own tip. */
   untyped(box: string | null): void {
@@ -118,26 +152,5 @@ export class ClaudeRedraw {
    */
   only(box: string | null): boolean {
     return box !== null && this.words === compact(box);
-  }
-
-  /**
-   * `check` is every check the write rests on, asked whole each time. `still` says whether the send may go on: asked
-   * before each new look, and once a write that waited passes. False (cancelled, another target, somebody typed) ends it.
-   */
-  async passes(check: () => Promise<ClaudeInputLook>, still: () => boolean): Promise<boolean> {
-    let look = await check();
-    if (look !== "redrawing") return look === "ready" && (!this.waited || still());
-    this.waited = true;
-    let since = this.now();
-    while (look === "redrawing") {
-      const of = this.atEnter && this.words === null ? "paste" : "redraw";
-      if (this.left[of] <= 0 || !still()) break;
-      await this.wait(Math.min(REDRAW_POLL_MS, this.left[of]));
-      if (!still()) break;
-      look = await check();
-      this.left[of] -= this.now() - since;
-      since = this.now();
-    }
-    return look === "ready" && still();
   }
 }

@@ -11,7 +11,7 @@ import type { BackgroundWait } from "../panes/background-wait.ts";
 import type { CardWaits } from "../panes/card-waits.ts";
 import type { startStatusCollector } from "../herdr-host/collector.ts";
 import type { CompletionTracker } from "../panes/completion.ts";
-import { capabilities, readsPromptCards } from "../runtime/capabilities.ts";
+import { asksAtRest, capabilities, readsPromptCards } from "../runtime/capabilities.ts";
 import type { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { herdrLifetime, type Finishes } from "../panes/finishes.ts";
@@ -70,7 +70,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
   const restoreCards = (panes: readonly HerdrPane[]): void => {
     for (const { pane: paneId, card, terminal } of push.cardsLeft()) {
       const pane = panes.find((listed) => terminal === undefined ? listed.pane_id === paneId : listed.terminal_id === terminal);
-      if (pane && readsPromptCards(capabilities(), pane, true) && !hub.ownStatus.tracks(pane.pane_id)) hub.cards.restore(pane.pane_id, card, pane.agent_status);
+      if (pane && readsPromptCards(capabilities(), pane, asksAtRest(capabilities(), pane.agent)) && !hub.ownStatus.tracks(pane.pane_id)) hub.cards.restore(pane.pane_id, card, pane.agent_status);
     }
   };
   return [{

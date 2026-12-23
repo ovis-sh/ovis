@@ -142,8 +142,9 @@ On Windows, Ovis cannot confirm which conversation a local Codex terminal shows,
 An Antigravity terminal on Windows has the same code: Chat can read its conversation there, but
 Ovis cannot confirm where a message would go.
 On Linux and macOS the code is `codex_target_off` on herdr-core without
-[`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell), and `codex_first_prompt` on Herdr until Codex has had its
-first prompt with Herdr's Codex integration installed.
+[`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell), and `codex_herdr_unsupported` on Herdr. There a Codex gets
+a target from its first prompt on when Herdr's Codex integration is installed, but a message bound to it is
+refused with `session_target_unsupported`: use Terminal.
 Run `/statusline` in local Codex and enable `thread-id` to show the ID.
 When two panes show the same answer, Chat can use the visible ID to find the matching
 conversation. With `/side` open, Chat checks which editor has focus. A new thread
@@ -300,7 +301,7 @@ const own = await pc.sessions.self({
 })
 const key = crypto.randomUUID()
 const task = await pc.tasks.start({
-    from: own.paneId, agent: "codex", label: "Review", key,
+    from: own.paneId, agent: "claude", label: "Review", key,
     prompt: "Review the current diff. Do not edit. Report the checks you ran.",
 })
 const latest = await pc.tasks.wait(task.id, { waitMs: 60000 })
@@ -346,7 +347,8 @@ retries by sending to an unbound occupant.
 A new agent can stop first at a question only a person may answer, such as folder trust or a
 sign-in. The task then stays `opening` with `waiting: true`, and its `reason` is `task_folder_trust`
 for Antigravity's trust prompt or `task_target_unconfirmed` for anything else that keeps the
-conversation unconfirmed, or for a confirmed agent that is not shown ready after 10 seconds.
+conversation unconfirmed, for a question a new Claude Code opens with, or for a confirmed agent that is not shown
+ready after 10 seconds.
 A wait already open returns at once. Ask the person to answer in that tab. The host answers nothing.
 Once the same process in the same tab shows a verified conversation at rest, the host sends the
 prompt, once, under the same task ID. While that agent works on what the person asked it there,
@@ -359,15 +361,16 @@ until the prompt is sent. The host follows the tab for 30 minutes, then ends the
 its verified target a new `tasks.assign` with a new key. The wait also ends if the caller
 loses access (`task_access`), and a host restart ends it as `unknown`.
 
-A new Codex whose conversation was never confirmed can have a reason of its own. The host gives it after 10 seconds:
+A task for a Codex that Ovis could never send to ends as `needs_terminal`, with a reason of its own:
 
-| `reason` | `state` | What to tell the person |
+| `reason` | When | What to tell the person |
 | --- | --- | --- |
-| `codex_target_off` | `needs_terminal` | herdr-core needs the Ovis host to run with `OVIS_CODEX_SHELL=1`. Set it, restart Ovis, then start a new task. |
-| `codex_version_unsupported` | `needs_terminal` | herdr-core needs Codex 0.169.0 or later, below 0.179.1. The tab's first lines name the version it runs. |
-| `platform_unsupported` | `needs_terminal` | Ovis cannot confirm a Codex conversation on Windows. |
-| `codex_first_prompt` | `opening`, `waiting` | On Herdr, Codex names its conversation only with its first prompt, and only with Herdr's integration (`herdr integration install codex`). After the person sends a first message in that tab, the task sends itself. |
+| `codex_herdr_unsupported` | At once | On Herdr, Codex takes no task from Ovis: a task needs the app server Ovis starts for a Codex on herdr-core. A first message or Herdr's Codex integration does not change that. |
+| `codex_target_off` | At once | herdr-core needs the Ovis host to run with `OVIS_CODEX_SHELL=1`. Set it, restart Ovis, then start a new task. `OVIS_CODEX_APP_SERVER=1` alone lets Chat send to a Codex, but no task. |
+| `platform_unsupported` | At once | Ovis cannot confirm a Codex conversation on Windows. |
+| `codex_version_unsupported` | After 10 seconds, in the new tab | herdr-core needs Codex 0.169.0 or later, below 0.179.1. The tab's first lines name the version it runs. |
 
+The first three are known before a tab opens: the answer of `tasks.start` has the reason already, and no `to`.
 Nothing was sent in any of these. An agent without this limit, such as Claude Code, can take the work instead.
 
 Each wait returns on a question, report or end state, or after at most 60 seconds. A timeout
@@ -391,7 +394,7 @@ A task can end without a report. Its `reason` says what the host saw:
 | `working` | none | The worker's turn is running, or resting on its own background work. |
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
-| `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
+| `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed, its time ran out, or a Codex on a server of its own ended. |
 | `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. |
 | `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
@@ -519,7 +522,7 @@ The launch answers once the new agent is shown ready, or 10 seconds after its co
 ```ts
 const destination = client.machine(machineId)
 const worker = await destination.sessions.spawn({
-    workspaceId, agent: "codex", label: "Review", prompt: "Review the current diff",
+    workspaceId, agent: "claude", label: "Review", prompt: "Review the current diff",
 })
 if (worker.receipt?.ok) {
     const live = destination.sessions.get(worker.paneId)
@@ -543,11 +546,13 @@ Preview the two requests offline from an Ovis checkout. Replace the four IDs bel
 selected destinations. The first reviewer checks `apps/host` and the second checks `apps/web/src`.
 
 ```sh
-bun scripts/remote-reviews.ts codex HOST_PC HOST_WORKSPACE WEB_PC WEB_WORKSPACE
+bun scripts/remote-reviews.ts claude HOST_PC HOST_WORKSPACE WEB_PC WEB_WORKSPACE
 ```
 
 To launch, set `OVIS_URL` to the local controlling Ovis origin and append `--live RUN_ID` using
-the preview's `runId`. Choose `codex`, `claude` or `agy`. This starts up to two visible tabs
+the preview's `runId`. Choose `claude` or `agy`, or `codex` where both are Linux
+or macOS PCs that run Ovis on herdr-core with [`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell)
+and a Codex version it supports. This starts up to two visible tabs
 and can consume account usage. Each PC gets one `sessions.spawn` call. A `submitted` result
 confirms the send and leaves the tab open. For a lost response, inspect that PC's tabs.
 

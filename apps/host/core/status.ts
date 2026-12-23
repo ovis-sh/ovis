@@ -97,6 +97,8 @@ const VERSION_RETRY_MS = 60 * 60_000;
  */
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
+/** how long after it came to rest a screen is still looked at (readsPromptCards): two rounds of the panes nobody watches */
+const CARD_RESTED_MS = 2 * CARD_UNWATCHED_EVERY * CARD_READ_MS;
 
 export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies }: {
   options: {
@@ -250,21 +252,19 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   /** Panes whose agent asks on screen what it did not report (apps/host/panes/card-waits.ts); read with state of their own, as a prompt watch is */
   let cardOpenCode: OpenCodePromptState = lifetime.store(() => new OpenCodePromptState(), next => { cardOpenCode = next; });
   let cardOmp: OmpLookups = lifetime.store(() => new Map(), next => { cardOmp = next; });
-  const rests = lifetime.register(new RestLooks((ms, run) => {
-    const timer = setTimeout(run, ms);
-    timer.unref?.();
-    return () => { clearTimeout(timer); };
-  }), looks => { looks.clear(); });
+  const rests = lifetime.register(new RestLooks(), looks => { looks.clear(); });
   let cards: CardWaits = lifetime.store(current => new CardWaits(
-    async (pane, panes) => {
-      const looked = asksAtRest(capabilities(), pane.agent) && isAgentAtRest(pane.agent_status) ? rests.begin(pane.pane_id) : undefined;
-      const found = await waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp });
-      looked?.(found !== undefined);
-      return found;
+    (pane, panes) => {
+      const read = () => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp });
+      return asksAtRest(capabilities(), pane.agent) && isAgentAtRest(pane.agent_status) ? rests.look(pane.pane_id, read) : read();
     },
     (paneId, waiting, next) => { if (current()) cardChanged(paneId, waiting, next); },
   ), next => { cards = next; });
-  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, rests.owes(pane.pane_id));
+  /** when each agent at rest came to it */
+  const restedAt = lifetime.map<string, number>();
+  const statusNow = options.statusNow ?? Date.now;
+  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, asksAtRest(capabilities(), pane.agent)
+    ? rests.owes(pane.pane_id) : statusNow() - (restedAt.get(pane.pane_id) ?? -Infinity) < CARD_RESTED_MS);
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
     push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
@@ -306,6 +306,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     agy.forget(id);
     codex.working(id, false);
     claudeEnds.forget(id);
+    restedAt.delete(id);
     if (change === "absent") {
       failures.forget(id);
       codexChoices.delete(id);
@@ -321,7 +322,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     }
   }, pane => completions.restoredChange(pane)), state => state.reset());
   completions.ownerOf = id => roster.finishOwner(id);
-  const statusNow = options.statusNow ?? Date.now;
   function newLifetime(paneId: string, keep: string | null): void {
     const held = waits.waiting(paneId);
     const seen = roster.lastEvent(paneId);
@@ -811,11 +811,11 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
    */
   function cardChanged(paneId: string, waiting: boolean, next?: true): void {
     const status = completions.current(paneId) ?? roster.pane(paneId)?.agent_status ?? "unknown";
-    // its agent went from one question to the next at work, whatever rest it was called at over the first
+    // at work between the two questions, whatever rest was told over the first
     if (next && isAgentAtRest(status)) { alert(paneId, "working"); return; }
     if (!waiting) drainPending(paneId);
     if (status === "blocked") return;
-    // called at rest since, maybe over its next question: that rest is told after a look of its own
+    // at rest since, maybe over its next question: told after a look of its own
     if (!waiting && isAgentAtRest(status) && rests.waits(paneId)) { alert(paneId, "working"); return; }
     const told = alertStatus(status, waitingOn(paneId));
     if (waiting) push.assume(paneId, told);
@@ -859,13 +859,13 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     pane: (paneId) => { const pane = cardsStopped ? undefined : roster.pane(paneId); return pane && cardPane(pane); },
     lifetime: (paneId) => roster.lifetime(paneId),
   };
-  /** OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before its tracker found the pane ends there */
+  /** OmO, GJC and Letta panes have trackers whose status stands: none is read, and a wait from before ends */
   const ownTracker = (paneId: string): boolean => omo.runs(paneId) || ownStatus.tracks(paneId);
   /**
    * Read: a pane whose agent works or has reported nothing (Codex's question, Claude Code's folder trust), and one that
-   * waits; never one that reports blocked itself, and one at rest only once where that may be a question (Pi's, rest-looks.ts).
-   * The panes are the newest snapshot's, with each
-   * agent and status as its own reports made them since, so no snapshot is taken for a read.
+   * waits; never one that reports blocked itself or an agent at rest, but for a Claude that just came to it on Herdr, and
+   * a Pi there until looked at (rest-looks.ts). The panes are the newest snapshot's, with each agent and status as
+   * its own reports made them since, so no snapshot is taken for a read.
    */
   function cardTick(only?: ReadonlySet<string>, followUp = false): Promise<void> {
     const valid = lifetime.capture();
@@ -916,7 +916,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
     cards.reported(paneId, raw);
-    if (!isAgentAtRest(raw)) rests.forget(paneId);
+    if (!isAgentAtRest(raw)) {
+      rests.forget(paneId);
+      restedAt.delete(paneId);
+    } else if (!restedAt.has(paneId)) restedAt.set(paneId, statusNow());
     turns.get(paneId)?.report(agent, raw);
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.
@@ -1104,6 +1107,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     codexChoices.delete(id);
     lettaTitled.delete(id);
     lettaRests.delete(id);
+    restedAt.delete(id);
     forgetPromptAsking(id);
     options.openCodeState?.forget(id);
     releaseOpenCodePane(id);
@@ -1123,13 +1127,16 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       codex.moved(from, to);
       claudeEnds.moved(from, to);
       waits.moved(from, to);
+      // The wait for an open question ends with the old address (cards.forget): read from now on, it is found again.
+      // With none open the old time goes along: a rest that is over stays over.
+      const rested = restedAt.get(from);
+      if (rested !== undefined) restedAt.set(to, cards.waiting(from) ? statusNow() : rested);
     } else {
       // A report from the new address beat the move. Its new turn must not
       // inherit a delayed stop, failure or wait from the old address.
       forgetTurn(from);
       if (isAgentBusy(destination)) finishes.status(to, destination);
     }
-    // read at the new address, by the next sweep that lists it
     rests.moved(from, to, () => {
       const status = completions.current(to);
       if (stopped || !isAgentAtRest(status)) return;
