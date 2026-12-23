@@ -27,6 +27,8 @@ export const Pc = z.object({
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
   workspaces: z.array(id),
+  /** The other PCs this one passes requests on to: each answers all of /v1 under /pc/:id. */
+  others: z.optional(z.array(z.object({ id, name: z.string() }))),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -47,6 +49,14 @@ export const Pane = z.object({
   status: Status,
   title: z.string(),
   folder: z.string(),
+  /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
+  chat: z.optional(z.string()),
+  /** When its status became what it is, where that is known. */
+  since: z.optional(time),
+  /** The last words of an agent that is `done`, one line. */
+  said: z.optional(z.string()),
+  /** The next message the program proposes by itself. */
+  suggestion: z.optional(z.string()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -116,8 +126,12 @@ const request = z.uuid();
 export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()) });
 export type Answer = z.infer<typeof Answer>;
 
-/** POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. */
-export const Message = z.object({ request, text: z.string(), files: z.array(z.string()) });
+/**
+ * POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. `conversation` is the chat's
+ * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
+ * is the terminal's text, asks for nothing: a new agent has no record before its first message.
+ */
+export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()) });
 export type Message = z.infer<typeof Message>;
 
 /** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
@@ -133,20 +147,21 @@ export type Stop = z.infer<typeof Stop>;
  *   delivered  the program took it
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing was typed, and why: a question waits; somebody's own words stand in the line for messages; that
- *              line is not on the screen, as another view is open in the terminal; no agent runs there
+ *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
+ *              on with another conversation
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
   z.object({ request, result: z.literal("delivered") }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
-  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "failed"]) }),
+  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "failed"]) }),
   z.object({ request, result: z.literal("unclear") }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
 
 // ── Reading ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** One entry of a conversation. `detail` is what to ask for when a folded entry is opened. */
+/** One entry of a conversation. `detail`: there is more to ask for when it is opened. */
 export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()) }),
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
@@ -158,18 +173,31 @@ export const Entry = z.discriminatedUnion("type", [
 export type Entry = z.infer<typeof Entry>;
 
 /**
- * GET /v1/panes/:pane/chat, the newest entries, or those before `?before=` or after `?after=`. `from` says whether the
- * entries are the agent's own record or, where none agrees with the screen, the terminal's text.
+ * GET /v1/panes/:pane/chat, the newest entries. With `?conversation=` of the last answer and its `&after=`, what came
+ * since; with its `&before=`, a page of older ones. An entry with a known id replaces that one.
  */
 export const Chat = z.object({
+  /** Whether the entries are the agent's own record or, where none agrees with the screen, the terminal's text. */
   from: z.enum(["record", "screen"]),
-  /** Changes when the pane goes on with another conversation. */
-  conversation: id,
+  /** Another one when the pane goes on with another conversation; null for the terminal's text. */
+  conversation: z.nullable(id),
+  /** These are the newest and take the place of all that was read before. So it is also where the pane has moved on to another conversation, or somebody went back to an earlier message. */
+  fresh: z.boolean(),
   entries: z.array(z.unknown()),
+  /** Where older ones end; null at the beginning, and in what came `after`. */
   before: z.nullable(z.string()),
+  /** Where to go on; null in a page of older ones, and for the terminal's text. */
   after: z.nullable(z.string()),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
+
+/** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */
+export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string() })) });
+export type Commands = z.infer<typeof Commands>;
+
+/** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
+export const Detail = z.object({ text: z.string() });
+export type Detail = z.infer<typeof Detail>;
 
 /**
  * The words on the WebSocket /v1/panes/:pane/terminal. Binary frames are the terminal's own bytes: output one way, what
