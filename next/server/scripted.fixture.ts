@@ -22,7 +22,7 @@ export interface Orders {
   draft?: string;
   /** What it does with the next Enter or paste: nothing at all. */
   deaf?: "enter" | "paste";
-  /** Asks about these commands the moment words are pasted. */
+  /** Asks about these commands the moment words are pasted, or with `deaf: "enter"` in place of taking them. */
   interrupt?: string[];
   working?: boolean;
 }
@@ -58,10 +58,11 @@ if (import.meta.main) {
     draw();
     openedAt = Date.now();
   };
+  const surprise = (): void => { if (interrupt.length) { asks = interrupt; interrupt = []; void show(); } };
   const press = (key: string): void => {
     // as Claude does, lest somebody answers by accident what has just come up
     if (open && Date.now() - openedAt < 150) return;
-    if (key === "\r" && deaf === "enter") { deaf = undefined; return; }
+    if (key === "\r" && deaf === "enter") { deaf = undefined; surprise(); return; }
     if (!open) {
       if (key === "\r" && draft) { told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
       else if (key === "\x1b" && working) { working = false; report(); }
@@ -89,7 +90,8 @@ if (import.meta.main) {
       else if (deaf === "paste") deaf = undefined;
       else if (!open) {
         draft += input.slice(6, -6).replaceAll("\r", "\n");
-        if (interrupt.length) { asks = interrupt; interrupt = []; void show(); } else draw();
+        draw();
+        if (deaf !== "enter") surprise();
       }
     }
   });

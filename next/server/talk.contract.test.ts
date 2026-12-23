@@ -92,6 +92,14 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await ovis.agent()).toMatchObject({ typed: pasted("Fix it") + ENTER + pasted("Fix it") + pasted("Fix it"), messages: [], answers: [] });
   }, 60_000);
 
+  it("takes no earlier message for the one it sent, when a question came up over that", async () => {
+    await using ovis = await open();
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "delivered" });
+    await ovis.agent({ working: false, deaf: "enter", interrupt: ["rm -r build"] });
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "unclear" });
+    expect(await ovis.agent()).toMatchObject({ messages: ["Fix it"], answers: [] });
+  }, 60_000);
+
   it("gives no answer to another question, also not to the same one asked again at once", async () => {
     await using ovis = await open();
     await ovis.agent({ ask: ["ls", "ls", "rm -r build"], after: 100 });
