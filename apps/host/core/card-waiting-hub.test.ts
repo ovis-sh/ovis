@@ -716,6 +716,44 @@ describe("a card's first sighting, and which panes are read", () => {
     expect(await reads(false, "codex", 0)).toBe(0);
     expect(await reads(true, "claude", 0)).toBe(0);
   });
+
+  it("finds the question of a Claude at rest again after its pane moved, though it came to rest long before", async () => {
+    serving(false);
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    spies.push(now);
+    const h = await started(pane("claude", "working"));
+    const shown = screen({ kind: null, id: "auto-check" });
+    h.herdrSays(pane("claude", "idle"));
+    handlers.onStatus("t1", "idle", "claude");
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("blocked");
+    now.mockReturnValue(1_060_000);
+    h.herdrSays(pane("claude", "idle", { pane_id: "t2" }));
+    // herdr tells of the move alone: the status is the one it told of before
+    handlers.onPaneMoved("t1", "t2", "idle");
+    await h.snapshot();
+    await h.status.cardTick();
+    expect(shown.read.at(-1)).toBe("t2");
+    expect((await h.snapshot()).panes[0]).toMatchObject({ pane_id: "t2", agent_status: "blocked" });
+  });
+
+  it.each([
+    ["closed", () => handlers.onPaneClosed("t1")],
+    ["moved away", () => handlers.onPaneMoved("t1", "t2", "idle")],
+  ])("reads a Claude that comes to rest where one at rest had %s, as any that just did", async (_how, leave) => {
+    serving(false);
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    spies.push(now);
+    const h = await started(pane("claude", "idle"));
+    leave();
+    now.mockReturnValue(1_060_000);
+    h.herdrSays(pane("claude", "idle", { terminal_id: "another" }));
+    handlers.onStatus("t1", "idle", "claude");
+    await h.snapshot();
+    const shown = screen({ kind: null, id: "auto-check" });
+    await h.status.cardTick();
+    expect(shown.read).toEqual(["t1"]);
+  });
 });
 
 describe("a card's wait across a resync of herdr's events, and across an exit", () => {

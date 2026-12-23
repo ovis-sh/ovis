@@ -5,6 +5,6 @@
 - Claude Code's **Make auto mode your default permission mode?** and **Auto mode can't check actions in this session**
   are cards with Claude's own answers, and the pane reads as waiting for you. So is the **Do you want to proceed?**
   Claude asks after you stay in auto mode.
-- The plain card for a Claude Code question Ovis does not know takes the first press while a dot blinks or a clock
-  counts above the question.
+- The plain card for a Claude Code question Ovis does not know takes the first press while a dot blinks above the
+  question.
 - An approval of a file taller than the terminal offers its numbered answers.

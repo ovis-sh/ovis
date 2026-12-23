@@ -1085,6 +1085,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     codexChoices.delete(id);
     lettaTitled.delete(id);
     lettaRests.delete(id);
+    restedAt.delete(id);
     forgetPromptAsking(id);
     options.openCodeState?.forget(id);
     releaseOpenCodePane(id);
@@ -1104,6 +1105,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       codex.moved(from, to);
       claudeEnds.moved(from, to);
       waits.moved(from, to);
+      // read again from now on: the wait for a question found at the old address ends there (cards.forget)
+      if (restedAt.has(from)) restedAt.set(to, statusNow());
     } else {
       // A report from the new address beat the move. Its new turn must not
       // inherit a delayed stop, failure or wait from the old address.

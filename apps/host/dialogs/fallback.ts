@@ -261,12 +261,13 @@ function claudeDialog(lines: string[], shown: number[]): number[] | null {
 
 /**
  * A row above a dialog of Claude Code's, without what Claude draws again while it waits: the dot of a call that has not
- * ended blinks ("● Run the tests" is "  Run the tests" half of the time), its spinner turns, and calls beside it count
- * their time. Only marks in the pane's first column, where no dialog has its rows.
+ * ended blinks ("● Run the tests" is "  Run the tests" half of the time), and its working line counts. Only marks in the
+ * pane's first column, where no dialog has its rows. The time of a call beside it stays, as nothing tells it from the
+ * words of a command: "⎿  $ sleep 45 (3s)".
  */
 const claudeRowOver = (line: string): string => cleanLine(line)
   .replace(WORKING_LINE_RE, (_all, doing: string, hint: string | undefined) => `${doing} (<time> · <tokens>${hint ?? ""})`)
-  .replace(/^[●⏺·✢✳✶✻✽*]\s+/u, (mark) => line.startsWith(mark) ? "" : mark).replace(/\((?:\d+h )?(?:\d+m )?\d+s(?=[ )])/gu, "(<time>");
+  .replace(/^[●⏺·✢✳✶✻✽*]\s+/u, (mark) => line.startsWith(mark) ? "" : mark);
 
 /** An agent whose dialog has a frame of its own to tell it by: its rows, which a card is then made of alone, and how the id reads a row above them. */
 interface OwnDialog { rows(lines: string[], shown: number[]): number[] | null; over(line: string): string }

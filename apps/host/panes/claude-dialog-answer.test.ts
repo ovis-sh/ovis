@@ -6,7 +6,7 @@ import { answer, card, withPane } from "./prompt.answers.fixture.ts";
 const labels = (prompt: InteractivePrompt) => prompt.options.map((option) => option.label);
 
 // Claude Code's dialogs, recorded: one its reader knows, and the same under words no reader knows. The dot of the call that
-// asks blinks as long as the dialog waits, and a call beside it counts its time: neither is what the person answers.
+// asks blinks as long as the dialog waits, and the working line counts: neither is what the person answers.
 const claudeDialogs = JSON.parse(readFileSync(new URL("../fixtures/claude-dialogs-2.1.356.json", import.meta.url), "utf8")) as Record<string, string[]>;
 const claudeScreen = (name: string): string => `${claudeDialogs[name]!.join("\n")}\n`;
 const UNKNOWN = claudeScreen("auto-check").replace("Auto mode can't check actions in this session", "Something new asks for your word");
@@ -31,8 +31,8 @@ test("takes the first answer to Claude's approval while the dot over it blinks",
   });
 });
 
-test("takes an answer to a dialog of Claude's no reader knows while the dot over it blinks and a call beside it counts its time", async () => {
-  const at = (seconds: number) => UNKNOWN.replace("● I'll run the tests first.", `● Bash(sleep 45)\n  ⎿  Running… (${seconds}s)\n\n✻ Cogitating… (${seconds}s · ↓ ${seconds}00 tokens)`);
+test("takes an answer to a dialog of Claude's no reader knows while the dot over it blinks and its working line counts", async () => {
+  const at = (seconds: number) => UNKNOWN.replace("● I'll run the tests first.", `● Bash(sleep 45)\n\n✻ Cogitating… (${seconds}s · ↓ ${seconds}00 tokens)`);
   await withPane("claude", "blocked", at(3), async (pane) => {
     const prompt = (await card())!;
     expect(prompt).toMatchObject({ kind: "menu", fallback: true });
@@ -46,13 +46,15 @@ test("takes an answer to a dialog of Claude's no reader knows while the dot over
 test.each([
   ["the dialog's own words", (screen: string) => screen.replace("This turn stops", "This turn goes on")],
   ["what a key of it does", (screen: string) => screen.replace("enter to stay in", "enter to leave")],
-  ["the call that asks", (screen: string) => screen.replace("npm test --silent", "npm publish")],
+  ["the call that asks", (screen: string) => screen.replace("npm test", "npm publish")],
+  ["a time in the command that asks", (screen: string) => screen.replace("'(1s)'", "'(2s)'")],
   ["a time the dialog itself names", (screen: string) => screen.replace("This turn stops,", "This turn stops (3s left),")],
 ])("still refuses the answer once %s changed", async (_what, change) => {
-  await withPane("claude", "blocked", UNKNOWN, async (pane) => {
+  const before = UNKNOWN.replace("npm test --silent", "npm test '(1s)'");
+  await withPane("claude", "blocked", before, async (pane) => {
     const prompt = (await card())!;
-    pane.screen = change(UNKNOWN);
-    expect(pane.screen).not.toBe(UNKNOWN);
+    pane.screen = change(before);
+    expect(pane.screen).not.toBe(before);
     expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Enter") })).toMatchObject({ status: 409, code: "prompt_changed" });
     expect(pane.sent).toEqual([]);
   });
