@@ -56,9 +56,9 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await one.shows("30 90 ");
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
-    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "!"]) one.type(part);
-    await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~!");
-    expect(one.typed()).toBe(new TextEncoder().encode(start + "\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~!").length);
+    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", "!"]) one.type(part);
+    await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B!");
+    expect(one.typed()).toBe(new TextEncoder().encode(start + "\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02!").length);
   }, 30_000);
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {

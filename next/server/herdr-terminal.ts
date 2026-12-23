@@ -9,10 +9,23 @@ const LEFT = "\x1b[?1049l";
 const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* q)`, "g");
 /** The first part of a sequence whose rest is still to come. */
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
-/** Its own key. `ctrl+b q` leaves it, and twice is the key itself for the program, typed plainly or in kitty's way. In a paste it is text. */
-const PREFIX = new RegExp(`(${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~)|${"\x02"}|${"\x1b"}\\[98;5(?::\\d+)?u`, "g"), LEAVE = "\x02q";
-const typedAs = (bytes: Uint8Array): Buffer =>
-  Buffer.from(Buffer.from(bytes).toString("latin1").replace(PREFIX, (key, paste) => paste ? key : key + key), "latin1");
+/** Its own key, typed plainly or in kitty's way: `ctrl+b q` leaves it, and twice is the key itself for the program. */
+const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[98;5(?::\\d+)?u`, "g"), LEAVE = "\x02q";
+/** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
+function typing(): (bytes: Uint8Array) => Buffer {
+  let before = "", pasting = false;
+  return (bytes) => {
+    const text = before + Buffer.from(bytes).toString("latin1");
+    const typed = text.replace(KEYS, (key: string, edge: string | undefined, at: number) => {
+      if (at + key.length <= before.length) return key;
+      if (edge) pasting = edge === "0";
+      return edge || pasting ? key : key + key;
+    }).slice(before.length);
+    // more than any of them is long
+    before = text.slice(-12);
+    return Buffer.from(typed, "latin1");
+  };
+}
 /** How long a whole screen is waited for before it is asked for again, a size needs to reach herdr, and its window to give its panes theirs. */
 const AGAIN_MS = 300, SIZED_MS = 100, LAID_OUT_MS = 250;
 /** How often it is seen whether herdr's window has given the pane another place. */
@@ -180,6 +193,7 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     place = now;
     follow();
   };
+  const typedAs = typing();
   /** Settles once herdr has all that was typed. */
   let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
