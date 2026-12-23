@@ -103,29 +103,18 @@ describe("omo command completion", () => {
     expect(slashCommandReplacement(skill, "pi", slash)).toBe("/skill:mass-ulw ");
   });
 
-  it("only offers Gemini and Grok slash skills at the start of a prompt", () => {
-    for (const agent of ["gemini", "grok"]) {
-      expect(commandsForTrigger(commands, agent, slash)).toEqual(commands);
-      expect(commandsForTrigger(commands, agent, { ...slash, start: 4, end: 5 })).toEqual([]);
-    }
+  it("only offers Grok slash skills at the start of a prompt", () => {
+    expect(commandsForTrigger(commands, "grok", slash)).toEqual(commands);
+    expect(commandsForTrigger(commands, "grok", { ...slash, start: 4, end: 5 })).toEqual([]);
   });
 
   it("keeps a namespaced skill menu open past the colon", () => {
     const options = (agent: string) => ({ skills: skillSyntax(agent).skillTriggers.includes("$"), namespaced: skillSyntax(agent).namespaced });
     expect(activeTrigger("/plugin:bra", 11, options("claude"))).toEqual({ kind: "slash", query: "plugin:bra", start: 0, end: 11 });
-    expect(activeTrigger("/plugin:bra", 11, options("gemini"))).toEqual({ kind: "slash", query: "plugin:bra", start: 0, end: 11 });
     expect(activeTrigger("/prompts:rev", 12, options("codex"))).toEqual({ kind: "slash", query: "prompts:rev", start: 0, end: 12 });
     expect(activeTrigger("/skill:pd", 9, options("pi"))).toEqual({ kind: "slash", query: "skill:pd", start: 0, end: 9 });
     expect(activeTrigger("x $", 3, options("pi"))).toBeNull();
     expect(applyCompletion("/skill:pd", activeTrigger("/skill:pd", 9, options("pi"))!, slashCommandReplacement(skill, "pi", slash))).toEqual({ text: "/skill:mass-ulw ", caret: 16 });
-  });
-
-  it("keeps Command Code mode completion open after a colon", () => {
-    const syntax = skillSyntax("cmd");
-    const options = { skills: syntax.skillTriggers.includes("$"), namespaced: syntax.namespaced };
-    for (const text of ["/mode:", "/mode:pl"]) {
-      expect(activeTrigger(text, text.length, options)).toEqual({ kind: "slash", query: text.slice(1), start: 0, end: text.length });
-    }
   });
 
   it("offers omp inline /skill: but not /model or dollar triggers", () => {
@@ -231,8 +220,8 @@ describe("composerMessage and submitNote", () => {
 
   it("offers to send anyway only when the server showed the box and named no draft", () => {
     // a refusal over another agent's box keeps its note where herdr labels the pane Claude Code (an OmO with its SDK child)
-    expect(submitNote("input_draft", AGENT_INPUT_DRAFT_MESSAGE, "claude")).toBe(submitNote("input_draft", "x", "gjc"));
-    expect(submitNote("input_draft", "x", "claude")).not.toBe(submitNote("input_draft", "x", "gjc"));
+    expect(submitNote("input_draft", AGENT_INPUT_DRAFT_MESSAGE, "claude")).toBe(submitNote("input_draft", "x", "pi"));
+    expect(submitNote("input_draft", "x", "claude")).not.toBe(submitNote("input_draft", "x", "pi"));
     // Claude Code's box holding a folded paste has a note of its own, saying why nothing can be sent over it
     expect(submitNote("input_draft", CLAUDE_FOLDED_DRAFT_MESSAGE, "claude")).not.toBe(submitNote("input_draft", "x", "claude"));
     expect(submitRefusal("input_draft", "x", undefined, "! ls")).toEqual({ note: "Not sent: Claude Code's input box in the terminal may not be empty. It shows “! ls”.", anyway: true });

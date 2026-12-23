@@ -53,8 +53,7 @@ export function asksFrame({ data }: Client, asks: readonly Ask[]): AsksFrame {
   return { type: "asks", asks: data.readOnly || data.bridge || data.managedReceipts ? asks.map(watchedAsk) : asks };
 }
 
-export function createSocket({ typingLease = () => false, clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, delegations = () => [], asks = () => [], accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0" }: {
-  chatLeft?: (() => void) | undefined;
+export function createSocket({ typingLease = () => false, clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, delegations = () => [], asks = () => [], accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0" }: {
   /** the delegated tasks a page is told when it connects, after its snapshot; none, nothing is sent */
   delegations?: () => readonly Delegation[];
   /** the questions a project's Collie asked its person, told the same way (ask.ts) */
@@ -237,12 +236,6 @@ export function createSocket({ typingLease = () => false, clients, present, stop
           const observing = connectionOf(client).mode === "observe";
           await frame?.(client, message);
           connectionAudit(client.data)?.(message, false, observing);
-          if (message.type === "conversation-watch" && !message.detached) {
-            const attached = client.data.attached.get(message.pane_id);
-            if (attached) attached.visibleCards = message.enabled && message.visible_cards === true;
-          }
-          if (message.type === "detach" || (message.type === "role" && message.mode === "observe")
-            || ((message.type === "conversation-watch" || message.type === "prompt-watch") && !message.enabled)) { if (!hostConnection(client.data)) chatLeft?.(); }
         } catch (error) {
           connectionAudit(client.data)?.(message, true);
           const code = error instanceof HerdrError ? error.code : "command_failed";
@@ -264,7 +257,6 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         websocketDiagnostics.failed(operation, "closed", { operation, close_code: code });
       }
       end(client, "closed");
-      if (!hostConnection(client.data)) chatLeft?.();
     },
   };
 }

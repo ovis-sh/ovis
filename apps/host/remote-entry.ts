@@ -172,7 +172,7 @@ try {
   if (problem) throw new Error(problem);
   const token = randomBytes(32).toString("hex");
   // a folder a machine profile marked is its own: createServer refuses it (apps/host/platform/profile-marker.ts)
-  // started over SSH with a bare PATH: omo and gjc are often only on the login shell's
+  // started over SSH with a bare PATH: omo is often only on the login shell's
   // the app reaches this bridge only through its protected channel, with a key of this process's alone that its
   // registration names (bridge-channel.ts); its token opens nothing on its plain port
   const bridgeKey = newBridgeKey();

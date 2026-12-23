@@ -3,7 +3,6 @@ import { alignStatusRows, type PaneStatusMessage } from "../../../packages/proto
 import type { AgentStatus, HerdrPane, PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { CardWaits } from "../panes/card-waits.ts";
 import type { CompletionTracker } from "../panes/completion.ts";
-import type { CopilotActivity } from "../panes/copilot-activity.ts";
 import type { Finishes } from "../panes/finishes.ts";
 import type { SessionPlans } from "../panes/session-plan.ts";
 import type { StatusFailures } from "./status-failures.ts";
@@ -19,7 +18,6 @@ interface ViewSources {
   readonly failures: Pick<StatusFailures, "told" | "tracked" | "display">;
   readonly plans: Pick<SessionPlans, "known" | "summaryOf" | "contextOf">;
   readonly cards: Pick<CardWaits, "apply" | "status">;
-  readonly copilot: Pick<CopilotActivity, "apply">;
   named(raw: SessionSnapshot): SessionSnapshot;
   reportedOnly(): boolean;
   resting(id: string, agent: string | null | undefined, status: AgentStatus): AgentStatus;
@@ -101,8 +99,7 @@ export function statusViews(source: ViewSources) {
     return alignStatusRows({ ...named, finish_epoch: finishes.epoch, panes });
   }
 
-  function display(raw: SessionSnapshot): SessionSnapshot {
-    const snapshot = source.copilot.apply(raw, applies);
+  function display(snapshot: SessionSnapshot): SessionSnapshot {
     const failed = (pane: HerdrPane) => pane.agent_status !== "blocked" && pane.agent != null
       && failures.told(pane.pane_id)?.agent === pane.agent && applies(pane);
     const visible = snapshot.panes.some(failed) ? {

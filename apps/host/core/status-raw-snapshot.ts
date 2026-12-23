@@ -14,7 +14,7 @@ import type { CompletionTracker } from "../panes/completion.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import type { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
 import type { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagents.ts";
-import { readOmoSnapshot } from "../agents/gjc/gjc-status.ts";
+import { readOmoSnapshot } from "../agents/omo/omo-status.ts";
 import { lettaTitleStatus } from "../agents/letta/letta-status.ts";
 import { HerdrError, sessionSnapshot } from "../herdr/client.ts";
 import { noteReportsAnswered } from "../herdr/report-clock.ts";
@@ -57,7 +57,6 @@ async function readRuntime(hub: RawSnapshotHub, current: () => boolean, read: nu
     const hasClaude = snapshot.panes.some((pane) => pane.agent === "claude");
     const [claudePanes] = await Promise.all([
       hasClaude ? Promise.all(snapshot.panes.map(currentClaudePane)) : Promise.resolve(null),
-      hub.gjc.refresh(snapshot.panes),
       hub.letta.refresh(snapshot.panes),
     ]);
     if (!live()) return overtaken(snapshot);
@@ -149,7 +148,6 @@ export type RawSnapshotHub = {
   readonly codex: CodexTurnEnds;
   readonly opencodeAgents: OpencodeSubagentStatus;
   readonly omo: OmoStatus;
-  readonly gjc: OmoStatus;
   readonly letta: OmoStatus;
   readonly ownStatus: ReturnType<typeof ownStatuses>;
   readonly claudeEnds: ClaudeTurnEnds;

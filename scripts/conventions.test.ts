@@ -770,8 +770,8 @@ describe("server layers", () => {
     const table = (...rows: string[]): string => `export const PENDING: Record<string, string> = {\n${rows.map((row) => `  ${row},\n`).join("")}};\n`;
     const base = table('"claude-store.ts": "agents/claude"', '"gone.ts": "platform"');
     expect(pendingGrowth(base, table('"claude-store.ts": "agents/claude"'))).toEqual([]);
-    expect(pendingGrowth(base, table('"claude-store.ts": "agents/copilot"', '"new.ts": "panes"'))).toEqual([
-      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/copilot"',
+    expect(pendingGrowth(base, table('"claude-store.ts": "agents/grok"', '"new.ts": "panes"'))).toEqual([
+      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/grok"',
       'new.ts: a new row, to "panes"',
     ]);
   });

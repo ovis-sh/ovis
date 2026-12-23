@@ -95,8 +95,8 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     if (next !== null) screenHeldRef.current = true;
     setStillOpenState(next);
   }, []);
-  // A watched command whose screen had not opened when its peek was ended by hand (gjc's /sessions
-  // keeps its empty box for seconds while it loads): no notice yet, and the first frame that shows
+  // A watched command whose screen had not opened when its peek was ended by hand (one that
+  // keeps its empty box while it loads): no notice yet, and the first frame that shows
   // its screen (the agent's arm set) turns it into one.
   const pendingOpenRef = useRef<StillOpen | null>(null);
   const undecidedOpenRef = useRef<StillOpen | null>(null);

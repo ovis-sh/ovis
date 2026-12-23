@@ -141,7 +141,6 @@
   "scripts/deep-link-part1-demo-regression.ts": 22,
   "scripts/chat-request-details-demo-regression.ts": 22,
   "scripts/alignment-demo-regression.ts": 21,
-  "scripts/copilot-chat-browser-qa.ts": 20,
   "scripts/file-viewer-part4-regression.ts": 20,
   "scripts/sidebar-declutter-part2-demo-regression.ts": 20,
   "scripts/ui-contexts-sizes-regression.ts": 19,

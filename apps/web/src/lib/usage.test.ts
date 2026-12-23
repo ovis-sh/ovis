@@ -62,7 +62,7 @@ describe("usage meters", () => {
 
   it("looks up a pi-family pane's plan by the provider its conversation runs at", () => {
     const accounts = [provider("claude", [window(40)], "c@x"), provider("codex", [window(20)], "a@x"), provider("codex", [window(80)], "b@x")];
-    for (const agent of ["gjc", "omp", "omo", "pi"]) {
+    for (const agent of ["omp", "omo", "pi"]) {
       expect(planForPane(agent, "anthropic-subscription")).toBe("claude");
       expect(planForPane(agent, "openai-codex")).toBe("codex");
       expect(composerUsage(accounts, agent, [], [], "anthropic-subscription")?.account).toBe("c@x");
@@ -83,7 +83,6 @@ describe("usage meters", () => {
     expect(statusWindows(provider("codex", [window(84)]))).toEqual([window(84)]);
     expect(statusWindows(provider("claude", [window(22, "session", "Opus"), window(84)]))).toEqual([window(84)]);
     expect(statusWindows(provider("cursor", [window(80, "month")]))).toEqual([]);
-    expect(statusWindows(provider("devin", [window(40, "day"), window(84)]))).toEqual([window(40, "day"), window(84)]);
   });
   it("keeps Codex's weekly status chip even when it has a daily window", () => {
     expect(statusWindows(provider("codex", [window(40, "day"), window(84)]))).toEqual([window(84)]);
@@ -138,7 +137,7 @@ describe("usage meters", () => {
     const record = (minutesBefore: number, by: string, stale = false): ProviderUsage => ({ ...provider("claude", [window(40)], `${by}-${minutesBefore}`), checked_at: new Date(PC - minutesBefore * 60_000).toISOString(), recorded: { by: by as "omp", stale, signed_in: false } });
     const own: ProviderUsage = { ...provider("claude", [window(40)], "own"), checked_at: new Date(PC - 180 * 60_000).toISOString() };
     const heardAt: DeviceTime = { wall: NOW, running: 5_000 };
-    const held: HeldReport = { report: { providers: [record(4, "omp"), record(10, "gjc"), record(10, "a-tool-not-known-yet"), record(180, "omp", true), own] }, serverTime: new Date(PC).toISOString(), heardAt };
+    const held: HeldReport = { report: { providers: [record(4, "omp"), record(10, "pi"), record(10, "a-tool-not-known-yet"), record(180, "omp", true), own] }, serverTime: new Date(PC).toISOString(), heardAt };
     const stale = (from: HeldReport, minutes: number) => agedReport(from, minutes * 60_000).providers.map((usage) => usage.recorded?.stale ?? null);
     expect(stale(held, 0)).toEqual([false, false, false, true, null]);
     expect(stale(held, 5)).toEqual([false, false, false, true, null]);

@@ -265,7 +265,7 @@ beforeAll(async () => {
   copyFileSync(process.execPath, join(root, "agent-wrapper"));
   chmodSync(join(root, "agent-wrapper"), 0o755);
   wrapped = await recorder("wrapped", join(root, "agent-wrapper"));
-  await herdrRpc("pane.report_agent", { pane_id: wrapped.pane, source: "manual", agent: "gemini", state: "idle" });
+  await herdrRpc("pane.report_agent", { pane_id: wrapped.pane, source: "manual", agent: "cline", state: "idle" });
   const store = `CLAUDE_CONFIG_DIR='${root}'`;
   agent = await recorder("agent", join(root, "claude"), "", store);
   resumeClaude = await sessionRecord(agent.pane);

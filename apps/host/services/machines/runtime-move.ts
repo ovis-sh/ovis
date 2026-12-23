@@ -11,7 +11,7 @@ export const RUNTIME_MOVE_ROUTE = /^\/api\/runtime\/move(?:\/(?:stop|stop-all|in
 
 export const EXIT_COMMANDS: Readonly<Record<string, string>> = {
   claude: "/exit", codex: "/quit", opencode: "/exit", pi: "/quit", omo: "/quit", omp: "/exit",
-  gjc: "/exit", cmd: "/quit", hermes: "/quit", grok: "/exit", agy: "/exit",
+  hermes: "/quit", grok: "/exit", agy: "/exit",
 };
 
 /**

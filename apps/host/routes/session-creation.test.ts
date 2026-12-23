@@ -216,25 +216,20 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
   });
 
   it("starts every other agent on the choice saved for it", async () => {
-    const saved = { agentPermissions: { agy: "on", copilot: "on", kiro: "on", omp: "write", grok: "plan" } };
+    const saved = { agentPermissions: { agy: "on", omp: "write", grok: "plan", qwen: "auto" } };
     expect(await open({ kind: "agy" }, saved)).toEqual({ kind: "agy", args: ["--dangerously-skip-permissions"] });
-    expect(await open({ kind: "copilot", args: ["--model", "gpt-5"] }, saved)).toEqual({ kind: "copilot", args: ["--allow-all", "--model", "gpt-5"] });
+    expect(await open({ kind: "qwen", args: ["--model", "m"] }, saved)).toEqual({ kind: "qwen", args: ["--approval-mode", "auto", "--model", "m"] });
     expect(await open({ kind: "omp" }, saved)).toEqual({ kind: "omp", args: ["--approval-mode", "write"] });
     expect(await open({ kind: "grok" }, saved)).toEqual({ kind: "grok", args: ["--permission-mode", "plan"] });
-    // Kiro takes its flag on chat only: a call that names chat gets one chat, and another command stays that command
-    expect(await open({ kind: "kiro" }, saved)).toEqual({ kind: "kiro", args: ["chat", "--trust-all-tools"] });
-    expect(await open({ kind: "kiro", args: ["chat", "--resume"] }, saved)).toEqual({ kind: "kiro", args: ["chat", "--trust-all-tools", "--resume"] });
-    expect(await open({ kind: "kiro", args: ["doctor"] }, saved)).toEqual({ kind: "kiro", args: ["doctor"] });
   });
 
   it("leaves another agent's own mode alone, in each spelling it takes", async () => {
     const own: Record<string, string[][]> = {
-      agy: [["--mode", "plan"], ["-mode=plan"], ["--dangerously-skip-permissions"]], copilot: [["--plan"], ["--allow-all-tools"], ["--yolo"]],
-      kiro: [["chat", "--trust-tools=fs_read"], ["chat", "-a"]], grok: [["--always-approve"], ["--permission-mode=default"]],
-      omp: [["--approval-mode=always-ask"], ["--auto-approve"]], gemini: [["--yolo"], ["-y"], ["--approvalMode", "plan"]], cmd: [["--accept-edits"]],
-      muse: [["--permission-profile", "strict"]], droid: [["--use-spec"]], kimi: [["--plan"]], omo: [["--permission", "bash=ask"]],
+      agy: [["--mode", "plan"], ["-mode=plan"], ["--dangerously-skip-permissions"]], grok: [["--always-approve"], ["--permission-mode=default"]],
+      omp: [["--approval-mode=always-ask"], ["--auto-approve"]], qwen: [["--yolo"], ["-y"], ["--approval-mode", "plan"]],
+      droid: [["--use-spec"]], omo: [["--permission", "bash=ask"]],
     };
-    const saved = { agentPermissions: { agy: "on", copilot: "on", kiro: "on", grok: "bypassPermissions", omp: "yolo", gemini: "auto_edit", cmd: "yolo", muse: "never", droid: "high", kimi: "on", omo: "full-access" } };
+    const saved = { agentPermissions: { agy: "on", grok: "bypassPermissions", omp: "yolo", qwen: "auto-edit", droid: "high", omo: "full-access" } };
     for (const [kind, calls] of Object.entries(own)) for (const args of calls) expect(await open({ kind, args }, saved)).toEqual({ kind, args });
     // --model is no spelling of --mode
     expect(await open({ kind: "agy", args: ["-model", "gemini-3"] }, saved)).toEqual({ kind: "agy", args: ["--dangerously-skip-permissions", "-model", "gemini-3"] });
@@ -242,29 +237,20 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
 
   it("adds nothing to a call that chooses what the agent may do in any other way, in both spellings", async () => {
     const saved = { claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess", agentPermissions: {
-      copilot: "on", opencode: "on", devin: "dangerous", grok: "bypassPermissions", agy: "on", kiro: "on", omp: "yolo", omo: "full-access",
-      cmd: "yolo", muse: "never", droid: "high", gemini: "yolo", qwen: "yolo", kimi: "on" } };
+      opencode: "on", grok: "bypassPermissions", agy: "on", omp: "yolo", omo: "full-access", droid: "high", qwen: "yolo" } };
     // each from the agent's own --help: the version is beside its row in saved-launch-mode.ts
     const own: Record<string, { flags?: string; valued?: string }> = {
       claude: { flags: "--allow-dangerously-skip-permissions --restricted --strict-mcp-config --safe-mode --bare",
         valued: "--allowedTools=Read --allowed-tools=Read --disallowedTools=Bash --disallowed-tools=Bash --tools=Read --permission-mode=manual --setting-sources=project --agent=reviewer --plugin-dir=p" },
       codex: { flags: "--approve-for-me --dangerously-bypass-hook-trust --search --full-auto", valued: "--sandbox=read-only --ask-for-approval=on-request --profile=strict --enable=f --disable=f" },
-      copilot: { flags: "--allow-all-paths --allow-all-tools --allow-all-urls --assisted-approval --autopilot --plan --disallow-temp-dir --no-ask-user --disable-builtin-mcps --trust-folder",
-        valued: "--allow-tool=write --allow-url=github.com --deny-tool=shell --deny-url=x.test --available-tools=view --excluded-tools=bash --mode=plan --agent=reviewer" },
       opencode: { flags: "--standalone", valued: "--server=http://x.test" },
-      devin: { flags: "--sandbox --cloud", valued: "--config=c.json --respect-workspace-trust=true" },
       grok: { flags: "--always-approve --no-plan --no-subagents --disable-web-search",
         valued: "--allow=Read --allowedTools=Read --allowed-tools=Read --deny=Bash --disallowedTools=Bash --disallowed-tools=bash --tools=read --sandbox=strict --agent=reviewer" },
       agy: { flags: "--sandbox -sandbox", valued: "--mode=plan -mode=plan --settings={} --agent=reviewer" },
-      kiro: { flags: "-a --trust-workspace --cloud", valued: "--trust-tools=fs_read --mode=spec --agent=reviewer" },
       omp: { flags: "--auto-approve --plan-yolo --no-tools --no-pty", valued: "--tools=read --approval-mode=always-ask --config=c.yml --profile=work --hook=h.ts" },
       omo: { flags: "--no-tools -nt --no-builtin-tools --approve --no-approve --no-ask-user", valued: "--permission=bash=ask --permission-preset=ask --tools=read --exclude-tools=bash --extension=e.ts" },
-      cmd: { flags: "--trust --plan --accept-edits --yolo --safe-mode --no-plugins", valued: "--permission-mode=plan --config=theme=dark --mod=m" },
-      muse: { flags: "--yolo --disable-approval --disable-sandbox --disable-write --disable-shell --trust-workspace", valued: "--approval-mode=untrusted --permission-profile=strict --approval-judge=on --sandbox-network=restricted --config=a=1 -c=a=1" },
       droid: { flags: "--use-spec", valued: "--auto=low --settings=s.json" },
-      gemini: { flags: "--yolo -y --sandbox -s --skip-trust", valued: "--allowed-tools=read --allowed-mcp-server-names=a --policy=p.toml --admin-policy=p.toml --approval-mode=plan --approvalMode=plan --extensions=e" },
       qwen: { flags: "--yolo -y --bare --safe-mode", valued: "--allowed-tools=read --exclude-tools=bash --core-tools=read --allowed-mcp-server-names=a --disable-mcp-server=a --sandbox=docker --approval-mode=plan --max-tool-calls=3" },
-      kimi: { flags: "--yolo -y --plan --auto", valued: "--agent=reviewer --agent-file=a.md --skills-dir=s" },
     };
     expect(Object.keys(own).sort()).toEqual(["claude", "codex", ...Object.keys(AGENT_PERMISSIONS)].sort());
     for (const [kind, { flags = "", valued = "" }] of Object.entries(own)) {
@@ -281,12 +267,11 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
     const ordinary: Record<string, string[][]> = {
       claude: [["--model", "opus", "--effort", "high"], ["--model=opus", "--add-dir", "/a", "/b"], ["-c"], ["--resume"], ["--resume", "id", "--fork-session"], ["--settings", '{"ultracode":true}'], ["Fix it"]],
       codex: [["--model", "gpt-6", "-c", "model_reasoning_effort=high"], ["-m", "gpt-6", "--config=model_reasoning_effort=high"], ["--add-dir=/a"], ["resume", "--last"], ["--model", "gpt-6", "--", "--yolo"]],
-      copilot: [["--model=m", "--reasoning-effort", "high"], ["--add-dir", "/a", "--continue"]],
-      agy: [["--model", "m", "--effort=high"], ["-model", "m"], ["--continue"]], grok: [["-m", "m", "--effort", "high"]], muse: [["--model", "m", "--reasoning-effort=high"]],
-      cmd: [["--model", "m", "--effort", "high"]], omp: [["--model=m", "--thinking=high"]], omo: [["--model", "m", "--thinking", "high"]], devin: [["--model", "m"]],
-      gemini: [["-m", "m"], ["--resume", "latest"]], qwen: [["--model", "m", "--add-dir", "/a"]], kimi: [["--model", "m", "--continue"]], opencode: [["--continue"]], droid: [["--resume", "id"]],
+      agy: [["--model", "m", "--effort=high"], ["-model", "m"], ["--continue"]], grok: [["-m", "m", "--effort", "high"]],
+      omp: [["--model=m", "--thinking=high"]], omo: [["--model", "m", "--thinking", "high"]],
+      qwen: [["--model", "m", "--add-dir", "/a"]], opencode: [["--continue"]], droid: [["--resume", "id"]],
     };
-    const saved = { claudeLaunchMode: "plan", codexLaunchMode: "readOnly", agentPermissions: { copilot: "on", agy: "on", grok: "plan", muse: "untrusted", cmd: "plan", omp: "write", omo: "ask", devin: "auto", gemini: "plan", qwen: "plan", kimi: "on", opencode: "on", droid: "low" } };
+    const saved = { claudeLaunchMode: "plan", codexLaunchMode: "readOnly", agentPermissions: { agy: "on", grok: "plan", omp: "write", omo: "ask", qwen: "plan", opencode: "on", droid: "low" } };
     for (const [kind, calls] of Object.entries(ordinary)) {
       const mode = launchModeArgs(kind, saved);
       expect(mode.length).toBeGreaterThan(0);
@@ -298,9 +283,9 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
     for (const args of [["--system-prompt", "--dangerously-skip-permissions"], ["--append-system-prompt", "--permission-mode=bypassPermissions"], ["--", "--dangerously-skip-permissions"]]) {
       expect(await open({ kind: "claude", args }, { claudeLaunchMode: "plan" })).toEqual({ kind: "claude", args: ["--permission-mode", "plan", ...args] });
     }
-    // Gemini's parser takes no option for a value: --yolo is the call's own there
+    // another agent's parser may read --yolo as the next option: it may be the call's own there
     const own = ["--prompt-interactive", "--yolo"];
-    expect(await open({ kind: "gemini", args: own }, { agentPermissions: { gemini: "plan" } })).toEqual({ kind: "gemini", args: own });
+    expect(await open({ kind: "qwen", args: own }, { agentPermissions: { qwen: "plan" } })).toEqual({ kind: "qwen", args: own });
   });
 
   it("still finds the call's own mode behind other options", async () => {
@@ -319,7 +304,7 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
       expect(await open({ kind: "claude" }, saved)).toEqual({ kind: "claude" });
     }
     expect(await open({ kind: "pi" }, { claudeLaunchMode: "auto", codexLaunchMode: "auto", agentPermissions: { agy: "on", pi: "on" } })).toEqual({ kind: "pi" });
-    for (const agentPermissions of [{}, { agy: "off" }, { agy: ["on"] }, { copilot: "on" }, ["agy"], "on", null]) {
+    for (const agentPermissions of [{}, { agy: "off" }, { agy: ["on"] }, { grok: "plan" }, ["agy"], "on", null]) {
       expect(await open({ kind: "agy" }, { agentPermissions })).toEqual({ kind: "agy" });
     }
     expect(await open({ kind: "grok" }, { agentPermissions: { grok: "yolo" } })).toEqual({ kind: "grok" });

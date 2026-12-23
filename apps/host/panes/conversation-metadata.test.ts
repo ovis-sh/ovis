@@ -69,10 +69,10 @@ describe("recorded conversation model settings", () => {
       .toEqual({ model: "local-model", reasoning_effort: null });
   });
 
-  it("names the provider an omp, omo, gjc or pi conversation runs at, by the rules of its model", () => {
+  it("names the provider an omp, omo or pi conversation runs at, by the rules of its model", () => {
     const answer = (provider?: string) => ({ type: "message", message: { role: "assistant", model: "m", ...(provider ? { provider } : {}) } });
     const clear = { type: "custom", customType: "context_clear" };
-    for (const source of ["omp-transcript", "omo-transcript", "gjc-transcript", "pi-transcript"] as const) {
+    for (const source of ["omp-transcript", "omo-transcript", "pi-transcript"] as const) {
       const provider = (...entries: unknown[]) => parseConversationMetadata(jsonl(...entries), source).provider;
       expect(provider({ type: "model_change", provider: "anthropic", modelId: "claude-opus-5-5" })).toBe("anthropic");
       expect(provider({ type: "model_change", model: "openai-codex/gpt-5.6-sol" })).toBe("openai-codex");
@@ -85,7 +85,6 @@ describe("recorded conversation model settings", () => {
       expect(parseConversationMetadata(jsonl({ type: "thinking_level_change", thinkingLevel: "high" }), source, before).provider).toBe("anthropic");
       expect(parseConversationMetadata(jsonl(clear), source, before).provider).toBeUndefined();
     }
-    expect(parseConversationMetadata(jsonl(answer("anthropic")), "cmd-transcript").provider).toBeUndefined();
     expect(parseConversationMetadata(jsonl({ type: "assistant", message: { role: "assistant", model: "claude-test", provider: "anthropic" } }), "claude-transcript").provider).toBeUndefined();
   });
 

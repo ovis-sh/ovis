@@ -1,7 +1,7 @@
 /**
  * The agent skills this Ovis ships (skills/<name>/SKILL.md, embedded in every build so a copy always matches the
  * running ovis), installed where coding agents read a person's skills: ~/.agents/skills, which Codex, OpenCode, pi,
- * Gemini CLI, omo, omp, Copilot, Grok and Hermes read (apps/host/skills/*.ts), and Claude Code's own skills folder
+ * omo, omp, Grok and Hermes read (apps/host/skills/*.ts), and Claude Code's own skills folder
  * (CLAUDE_CONFIG_DIR, else ~/.claude), where Claude Code's folder exists. Antigravity uses ~/.gemini/config/skills.
  *
  * Each copy is stamped with the app's version (metadata.version), and .ovis-skill.json beside it names that version and

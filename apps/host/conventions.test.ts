@@ -847,7 +847,7 @@ describe("a sink decides its write only once the write gate admitted it", () => 
     [`${host}/core/server-core.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "inputEmpty"],
     [`${host}/core/input.ts`]: ["paneRead"],
     [`${host}/core/agent-controller.ts`]: ["claudeRewindOpen", "paneProcessInfo"],
-    [`${host}/agents/shell-agents.ts`]: ["plainPosixShell", "paneShell"],
+    [`${host}/agents/shell-agents.ts`]: ["paneShell"],
     [`${host}/services/usage/usage-login.ts`]: ["paneShell"],
     [`${host}/panes/agent-catalog-install.ts`]: ["shellOf"],
   };
@@ -935,7 +935,6 @@ describe("test servers", () => {
   const FROM_INDEX = new RegExp(`import\\s*\\{[^}]*\\bcreateServer\\b[^}]*\\}\\s*from\\s*["'](?:\\.\\.?/)+(?:${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/)?index\\.ts["']`);
   const CALL = /(?<![.\w$])createServer\(/g;
   const OWN: Record<string, { calls: number; why: string }> = {
-    [`${host}/agents/copilot/copilot.contract.test.ts`]: { calls: 1, why: "node's net.createServer, inside the text of the stand-in Copilot script" },
     [`${host}/device-access.contract.test.ts`]: { calls: 1, why: "the default state folder, under an XDG_CONFIG_HOME the test made" },
     [`${host}/ipv6-loopback.contract.test.ts`]: { calls: 1, why: "a port the test took itself, to see the start fail" },
   };

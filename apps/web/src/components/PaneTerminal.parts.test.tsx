@@ -108,26 +108,6 @@ describe("PaneTerminal parts (characterisation)", () => {
     await act(async () => { await Promise.resolve(); });
   };
   const text = (selector: string) => [...page.container.querySelectorAll(selector)].map((node) => node.textContent ?? "");
-  const waitForText = async (selector: string, expected: string): Promise<void> => {
-    if (text(selector).includes(expected)) return;
-    await new Promise<void>((resolve, reject) => {
-      let observer: MutationObserver;
-      const timer = setTimeout(() => {
-        observer.disconnect();
-        reject(new Error(`Timed out waiting for ${expected} in ${selector}`));
-      }, 4_000);
-      const finish = () => {
-        clearTimeout(timer);
-        observer.disconnect();
-        resolve();
-      };
-      observer = new MutationObserver(() => {
-        if (!text(selector).includes(expected)) return;
-        finish();
-      });
-      observer.observe(page.container, { childList: true, subtree: true, characterData: true });
-    });
-  };
 
   it("draws the empty and the restore-error placeholders without a pane", async () => {
     await draw(pane({ paneId: null }));
@@ -172,26 +152,6 @@ describe("PaneTerminal parts (characterisation)", () => {
       socket.emit("message", { data: JSON.stringify({ type: "pty-exit", pane_id: "p1", code: 0 }) });
     });
     expect(page.container.querySelectorAll(".composer-text").length).toBe(0);
-  });
-
-  it("offers namespaced skills for a Gemini transcript even when herdr reports no agent", async () => {
-    const before = getTransport();
-    setTransport({ ...before, fetch: async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("pane/conversation?")) return Response.json({ source: "gemini-transcript", turns: [] });
-      if (url.includes("pane/model?")) return Response.json({ error: { code: "no_model_control" } }, { status: 404 });
-      if (url.includes("pane/commands?")) return Response.json({ commands: [
-        { name: "superpowers:brainstorming", source: "skill", origin: "plugin", description: "Brainstorm ideas" },
-      ] });
-      return Response.json({ prompt: null });
-    } });
-    try {
-      await draw(pane({ paneId: "unlabeled-gemini", view: "chat" }));
-      const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
-      await page.type(box, "/superpowers:");
-      await waitForText(".composer-menu .menu-item-main", "/superpowers:brainstorming");
-      expect(text(".composer-menu .menu-item-main")).toEqual(["/superpowers:brainstorming"]);
-    } finally { setTransport(before); }
   });
 
   it("counts the key bar class on the shared terminal host across split panes", async () => {

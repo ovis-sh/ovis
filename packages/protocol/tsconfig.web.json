@@ -31,7 +31,6 @@
     "**/*test-helpers.ts",
     "**/*.fixture.ts",
     "package.json",
-    "gjc-native.ts",
     "user-home.ts"
   ]
 }

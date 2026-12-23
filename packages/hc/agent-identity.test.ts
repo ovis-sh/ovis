@@ -9,8 +9,6 @@ describe("which agent a pane runs", () => {
     expect(paneAgent({ reported: "codex" }, "linux")).toBe("codex");
     expect(paneAgent({ reported: "claude-code" }, "linux")).toBe("claude");
     expect(paneAgent({ reported: "antigravity" }, "linux")).toBe("agy");
-    expect(paneAgent({ reported: "kimi-code" }, "linux")).toBe("kimi");
-    expect(paneAgent({ reported: "command-code" }, "linux")).toBe("cmd");
     expect(paneAgent({ reported: "qwen-code", foreground: ["qwen-payg"] }, "linux")).toBe("qwen");
     // Grok Build 1.0.67 reports itself as `grok-build` (old-desktop, 2026-11-08)
     expect(paneAgent({ reported: "grok-build" }, "linux")).toBe("grok");
@@ -23,9 +21,6 @@ describe("which agent a pane runs", () => {
   it("names an agent that reports nothing from its process in front", () => {
     // Letta Code 0.34.44 as npm installs it: node running the bin script (hc's foreground, old-desktop 2026-11-08)
     expect(paneAgent({ foreground: ["node", "/home/u/.npm-global/lib/node_modules/.bin/letta", "--backend", "local"] }, "linux")).toBe("letta");
-    expect(paneAgent({ foreground: ["devin"] }, "linux")).toBe("devin");
-    expect(paneAgent({ foreground: ["command-code"] }, "linux")).toBe("cmd");
-    expect(paneAgent({ foreground: ["node", "/opt/bin/command-code"] }, "macos")).toBe("cmd");
     expect(paneAgent({ foreground: ["/home/u/.local/bin/hermes", "chat"] }, "macos")).toBe("hermes");
     expect(paneAgent({ foreground: ["C:\\Users\\u\\AppData\\Roaming\\npm\\letta.cmd"] }, "windows")).toBe("letta");
     expect(paneAgent({ foreground: ["bun", "/opt/x/node_modules/.bin/dsh-tui"] }, "linux")).toBe("dsh-tui");
@@ -170,9 +165,9 @@ describe("which agent a pane runs", () => {
   });
 
   it("names nothing a platform would decide when it is unknown, and no shim off Windows", () => {
-    expect([["claude"], ["node", "/home/u/.bin/letta"], ["cmd"], ["C:\\Users\\u\\letta.cmd"], ["C:\\Program Files\\Claude\\Claude.EXE"]].map((foreground) => paneAgent({ foreground }, null)))
-      .toEqual(["claude", "letta", null, null, null]);
-    expect([["cmd"], ["/mnt/c/Users/u/letta.cmd"]].map((foreground) => paneAgent({ foreground }, "posix"))).toEqual(["cmd", null]);
+    expect([["claude"], ["node", "/home/u/.bin/letta"], ["C:\\Users\\u\\letta.cmd"], ["C:\\Program Files\\Claude\\Claude.EXE"]].map((foreground) => paneAgent({ foreground }, null)))
+      .toEqual(["claude", "letta", null, null]);
+    expect(paneAgent({ foreground: ["/mnt/c/Users/u/letta.cmd"] }, "posix")).toBeNull();
   });
 
   // a backslash is part of a POSIX file name: only Windows reads it as a separator (#3319 review)
@@ -243,8 +238,7 @@ describe("which agent a pane runs", () => {
   });
 
   it("does not take a binary whose name proves nothing on that platform", () => {
-    // Windows' own command prompt is cmd.exe; elsewhere `cmd` is the agent
+    // Windows' own command prompt
     expect(paneAgent({ foreground: ["C:\\Windows\\System32\\cmd.exe"] }, "windows")).toBeNull();
-    expect(paneAgent({ foreground: ["cmd"] }, "linux")).toBe("cmd");
   });
 });

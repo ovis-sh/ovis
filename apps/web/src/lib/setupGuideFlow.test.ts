@@ -95,8 +95,8 @@ describe("the setup screen after the PC check", () => {
   });
 
   it("lists every coding agent: Claude Code and Codex first, then the others installed, then the rest", () => {
-    const catalog = [row("codex"), installed("pi"), row("claude"), installed("hermes"), row("opencode"), row("devin", { installed: null })];
-    expect(agentRows(catalog, []).map((agent) => agent.id)).toEqual(["claude", "codex", "pi", "opencode", "devin"]);
+    const catalog = [row("codex"), installed("pi"), row("claude"), installed("hermes"), row("opencode"), row("qwen", { installed: null })];
+    expect(agentRows(catalog, []).map((agent) => agent.id)).toEqual(["claude", "codex", "pi", "opencode", "qwen"]);
     expect(agentRows(null, [])).toEqual([]);
   });
 

@@ -85,14 +85,6 @@ the test sequences of
 2026 Nathan Brake. The MIT license text below applies. Ovis asserts them against its own xterm
 preedit and commit handling, not that project's hidden-input model.
 
-## Collie Muse record mapping
-
-`apps/host/agents/muse/muse.ts` adapts the choice of Muse Code session records that carry a conversation, and
-the reading of a tool result's JSON envelope and `tool denied:` / `tool failed:` verdicts, from
-[`AltanS/collie`](https://github.com/AltanS/collie), `bridge/journal/muse.ts`, under MIT,
-Copyright (c) 2026 Altan Sarisin. The MIT license text below applies. The session binding in
-`apps/host/agents/muse/muse-store.ts` is Ovis's own.
-
 ## oh-my-pi figure tokens
 
 `src/lib/svgFigure.ts` adapts the figure token vocabulary and the token and root-tag resolution of

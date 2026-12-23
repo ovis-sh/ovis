@@ -170,13 +170,13 @@ describe("a status belongs to the selected conversation", () => {
 
   it("does not revive a forgotten agent when an older read arrives after an empty roster", async () => {
     const h = hub();
-    h.herdrSays(pane("working", "old", "cmd"));
+    h.herdrSays(pane("working", "old"));
     await h.snapshot();
     const release = await h.heldSnapshot();
     h.herdrSays();
     await h.snapshot();
     await release();
-    h.status.hookTurn("p", "cmd", { turn: "ended", prompt: null });
+    h.status.hookTurn("p", "codex", { turn: "ended", prompt: null, failed: true });
     expect(h.last().status).toBeUndefined();
   });
 
@@ -399,13 +399,13 @@ it.each(["unknown", "paused"])("does not lend stale readiness to %s in a passive
 
 it("stops once and accepts no late hook or read as proof of a finish after shutdown", async () => {
   const h = hub();
-  h.herdrSays(pane("working", "a", "cmd"));
+  h.herdrSays(pane("working", "a"));
   await h.snapshot();
-  h.herdrSays(pane("idle", "a", "cmd"));
+  h.herdrSays(pane("idle", "a"));
   const release = await h.heldSnapshot();
   h.status.collector.stop();
   h.status.collector.stop();
-  h.status.hookTurn("p", "cmd", { turn: "ended", prompt: null });
+  h.status.hookTurn("p", "codex", { turn: "ended", prompt: null, failed: true });
   const answer = await release();
   expect(answer.panes[0]?.agent_status).toBe("idle");
   expect(answer.panes[0]?.finish_id).toBeUndefined();

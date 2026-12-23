@@ -98,8 +98,8 @@ export type PendingItem = PendingRecord<PendingOwner, PendingLease | null>;
 export type SubmitReply = { ok: boolean; pending?: PendingMessage; sending_at?: string; code?: string; message?: string; /** the code-owned name of the check that refused (log only; never sent) */ check?: string; refusal?: { draft: string | null; box: string | null; identity: PendingIdentity };
   unannounced?: true; keepTurnGate?: true };
 /**
- * A picker of the agent's own that has the input of an agent no reader knows (registry agentPickerWaits: Devin's or
- * Copilot's folder trust). herdr reports the agent at rest under it and says nothing when it is answered, so a queued
+ * A picker of the agent's own that has the input of an agent no reader knows (registry agentPickerWaits: a
+ * folder trust). herdr reports the agent at rest under it and says nothing when it is answered, so a queued
  * message refused for it is held as one refused for Codex's own screens is.
  */
 const agentPickerRefusal = (): HerdrError => new CodexOwnScreenRefusal(AGENT_PICKER_MESSAGE);

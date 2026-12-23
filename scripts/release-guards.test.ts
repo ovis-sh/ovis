@@ -35,8 +35,8 @@ describe("bundleProblems", () => {
   });
 
   it("counts what the bundle runs, not its tests, docs or fixtures", () => {
-    expect(["apps/host/index.ts", "packages/protocol/machines.ts", "apps/host/integrations/gjc.ts", "bun.lock", "patches/x.patch", "scripts/build-remote-bundle.ts", "scripts/server-artifact.ts", "scripts/install-gjc-integration.ts", "scripts/install-pi-integration.ts", "apps/host/integrations/pi-ask.ts", "scripts/pty-sidecar.ts", "crates/pty-sidecar/src/main.rs", "crates/pty-sidecar/Cargo.lock"].every(bundleInput)).toBe(true);
-    expect(["apps/host/index.test.ts", "apps/host/integrations/gjc.test.ts", "scripts/install-gjc-integration.test.ts", "scripts/install-pi-integration.test.ts", "apps/host/AGENTS.md", "apps/host/fixtures/a.json", "apps/web/src/App.tsx", "serverless.ts", "scripts/release-notes.ts", "crates/pty-sidecar/README.md"].some(bundleInput)).toBe(false);
+    expect(["apps/host/index.ts", "packages/protocol/machines.ts", "bun.lock", "patches/x.patch", "scripts/build-remote-bundle.ts", "scripts/server-artifact.ts", "scripts/install-pi-integration.ts", "apps/host/integrations/pi-ask.ts", "scripts/pty-sidecar.ts", "crates/pty-sidecar/src/main.rs", "crates/pty-sidecar/Cargo.lock"].every(bundleInput)).toBe(true);
+    expect(["apps/host/index.test.ts", "scripts/install-pi-integration.test.ts", "apps/host/AGENTS.md", "apps/host/fixtures/a.json", "apps/web/src/App.tsx", "serverless.ts", "scripts/release-notes.ts", "crates/pty-sidecar/README.md"].some(bundleInput)).toBe(false);
   });
 });
 

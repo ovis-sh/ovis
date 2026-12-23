@@ -613,7 +613,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       panes: [
         { pane_id: "api:agy", workspace_id: "api", tab_id: "api:t1", terminal_id: "t1", revision: 1, focused: true, agent: "agy", agent_status: "idle", title: "agy", terminal_title: "agy", cwd: "/work/prj_ovis" },
         { pane_id: "api:resumed", workspace_id: "api", tab_id: "api:t2", terminal_id: "t2", revision: 1, focused: false, agent: "agy", agent_status: "idle", title: "cd '/work/prj_ovis' && agy --conversation ", terminal_title: "cd '/work/prj_ovis' && agy --conversation ", cwd: "/work/prj_ovis" },
-        { pane_id: "api:gemini", workspace_id: "api", tab_id: "api:t3", terminal_id: "t3", revision: 1, focused: false, agent: "gemini", agent_status: "idle", title: "\u25c7  Ready (prj_ovis)", terminal_title: "\u25c7  Ready (prj_ovis)", cwd: "/work/prj_ovis" },
+        { pane_id: "api:droid", workspace_id: "api", tab_id: "api:t3", terminal_id: "t3", revision: 1, focused: false, agent: "droid", agent_status: "idle", title: "Factory Droid", terminal_title: "Factory Droid", cwd: "/work/prj_ovis" },
         { pane_id: "api:codex", workspace_id: "api", tab_id: "api:t4", terminal_id: "t4", revision: 1, focused: false, agent: "codex", agent_status: "idle", title: "Investigate flaky retry | prj_ovis", terminal_title: "Investigate flaky retry | prj_ovis", cwd: "/work/prj_ovis" },
       ],
     };
@@ -622,7 +622,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       setTabLabels({
         "api:agy|t1": "First prompt summary\u2026",
         "api:resumed|t2": "Resumed task summary\u2026",
-        "api:gemini|t3": "Gemini task summary\u2026",
+        "api:droid|t3": "Droid task summary\u2026",
         "api:codex|t4": "Should not cover codex",
       });
       page.window.localStorage.setItem("ovis:sidebar-agent-tree", "true");
@@ -630,7 +630,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       expect(titles()).toEqual([
         "First prompt summary\u2026",
         "Resumed task summary\u2026",
-        "Gemini task summary\u2026",
+        "Droid task summary\u2026",
         "Investigate flaky retry | prj_ovis",
       ]);
       // Hover tooltip preserves the original generic title alongside the learned one.
@@ -652,7 +652,7 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       expect(titles()).toEqual([
         "Custom tab",
         "cd '/work/prj_ovis' && agy --conversation",
-        "\u25c7  Ready (prj_ovis)",
+        "Factory Droid",
         "Investigate flaky retry | prj_ovis",
       ]);
 

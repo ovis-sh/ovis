@@ -207,11 +207,9 @@ function validCredits(raw: unknown): UsageCredits | undefined | null {
   if (raw["kind"] === "balance") {
     const balance = raw["balance"];
     const unlimited = raw["unlimited"];
-    const currency = raw["currency"] === undefined ? undefined : shortText(raw["currency"], MAX_CURRENCY_LEN);
     if (balance !== null && (typeof balance !== "number" || !Number.isFinite(balance))) return null;
     if (typeof unlimited !== "boolean") return null;
-    if (raw["currency"] !== undefined && currency === null) return null;
-    return { kind: "balance", balance, unlimited, ...(currency ? { currency } : {}) };
+    return { kind: "balance", balance, unlimited };
   }
   return null;
 }

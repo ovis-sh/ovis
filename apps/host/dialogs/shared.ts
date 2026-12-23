@@ -92,7 +92,6 @@ export const KEY = {
 } as const;
 
 type Responder =
-  | "copilot-question"
   | "codex-question"
   | "codex-async-question"
   | "codex-queued-question"
@@ -133,10 +132,8 @@ type Responder =
   | "agy-question"
   | "agy-approval"
   | "agy-trust"
-  | "devin-trust"
   | "hermes-approval"
   | "dsh-question"
-  | "kiro-approval"
   | "hermes-help"
   | "hermes-status"
   | "hermes-version"
@@ -149,9 +146,7 @@ type Responder =
   | "opencode-permission"
   | "opencode-v1-question"
   | "fallback-menu"
-  | "fallback-gjc-menu"
-  | "fallback-keys"
-  | "cmd-question";
+  | "fallback-keys";
 
 export type ParsedPrompt = InteractivePrompt & {
   resultText?: string;
@@ -202,12 +197,6 @@ export type ParsedPrompt = InteractivePrompt & {
   ompFormPositionUnverified?: true;
   /** The uniquely matched radio group in the bound omp form call, stable as the box scrolls. */
   ompFormRadioGroup?: number;
-  /** gjc's selector: its title's rows as drawn, top to bottom, which the card splits into a question and a body (apps/host/panes/gjc-ask.ts) */
-  gjcTitleRows?: string[];
-  /** gjc's selector: the width of its outer border rule, when framed, for width-consistent soft-wrap checks (apps/host/panes/gjc-ask.ts) */
-  gjcTitleWidth?: number;
-  /** gjc: the pane's one open ask call and question index this card was bound to (apps/host/panes/gjc-ask.ts), rechecked before committing keys */
-  gjcCall?: string;
   claudeUltracode?: boolean | null;
   /**
    * the shell command of an approval dialog the approval hub binds a held request to (apps/host/approvals/hub.ts): Claude's
@@ -226,7 +215,6 @@ export type ParsedPrompt = InteractivePrompt & {
   approvalHeldOnly?: true;
   /** the pending request in the agent's own record whose command the card shows (dialogs/record.ts), checked again before each key */
   record?: RecordRequest;
-  copilotAsk?: RecordRequest;
   /** a generic card's rows as its id covers them, each with its number on the screen: which of them changed is what a refusal's log line names */
   idRows?: readonly (readonly [row: number, text: string])[];
   /** A Codex request bound to this card. A paged question can only be answered on the same live selection, never by keys. */

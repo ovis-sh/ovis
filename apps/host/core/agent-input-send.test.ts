@@ -331,7 +331,7 @@ it.each([
   ["pi", ["pi"], "pi/draft-typed-119.ansi"],
   ["codex", ["codex"], "codex-0.167.0/composer-ultra-draft-100.ansi"],
   ["codex", ["codex"], "codex/mention-closed-120.ansi"],
-  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-typed-119.ansi`]),
+  ...["qwen", "cline", "dsh-tui", "letta", "maki", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-typed-119.ansi`]),
   ["opencode", ["opencode"], "opencode/draft-session-typed-119.ansi"],
   ["opencode", ["opencode"], "opencode/draft-session-typed-120.ansi"],
   ["omp", ["omp"], "omp/draft-lines-119.ansi"],
@@ -348,7 +348,7 @@ it.each([
   // pi's autocomplete pushes its box up past the footer: the box is not made out, so the send goes as before
   ["pi", ["pi"], "pi/draft-slash-119.ansi"],
   ["codex", ["codex"], "codex-0.167.0/composer-ultra-empty-100.ansi"],
-  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-empty-119.ansi`]),
+  ...["qwen", "cline", "dsh-tui", "letta", "maki", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-empty-119.ansi`]),
   ["opencode", ["opencode"], "opencode/draft-session-empty-119.ansi"],
   // omp 18.8.7's framed editor was recorded only empty: its box reports no typed cells, so it is sent to as before
   ["omp", ["omp"], "omp/settings-idle-119.ansi"],
@@ -436,9 +436,9 @@ it("reads again when text is typed between the viewport's read and the live one,
   expect(prompted()).toBeFalse();
 });
 
-it("takes the viewport for the live screen when the live read only holds a row more above it, as Gemini's does", async () => {
-  pane = { agent: "gemini", argv: ["gemini"] };
-  screens.visible = recorded("gemini/draft-typed-119.ansi");
+it("takes the viewport for the live screen when the live read only holds a row more above it", async () => {
+  pane = { agent: "qwen", argv: ["qwen"] };
+  screens.visible = recorded("qwen/draft-typed-119.ansi");
   screens.live = `a row above the viewport\n${stripVTControlCharacters(screens.visible)}`;
   expect((await refused()).code).toBe("input_draft");
   expect(prompted()).toBeFalse();

@@ -1,6 +1,4 @@
-/** The usage providers clients before Devin know. */
-const LEGACY_USAGE_PROVIDER_IDS = ["claude", "codex", "cursor", "copilot", "grok", "antigravity", "opencode"] as const;
-export const USAGE_PROVIDER_IDS = [...LEGACY_USAGE_PROVIDER_IDS, "devin", "kimi"] as const;
+export const USAGE_PROVIDER_IDS = ["claude", "codex", "cursor", "copilot", "grok", "antigravity", "opencode"] as const;
 
 /** The subscriptions whose plan limits GET /api/usage can read from a CLI's own sign-in. */
 export type UsageProviderId = typeof USAGE_PROVIDER_IDS[number];
@@ -13,7 +11,6 @@ export type UsageProviderId = typeof USAGE_PROVIDER_IDS[number];
  */
 export function isSharedUsageKey(usage: Pick<ProviderUsage, "id" | "key">): boolean {
   if (!usage.key.startsWith(`${usage.id}:`) || usage.key.startsWith(`${usage.id}:cliproxy:`)) return false;
-  if (usage.id === "devin") return /^devin:[0-9a-f]{64}:.+$/u.test(usage.key);
   if (usage.id === "codex") {
     const rest = usage.key.slice("codex:".length);
     const sep = rest.indexOf("__");
@@ -30,7 +27,7 @@ export function isSharedUsageKey(usage: Pick<ProviderUsage, "id" | "key">): bool
 
 /**
  * Subset of shared keys safe to advertise in peer discovery hashes: excludes guessable usernames
- * (`copilot:<login>`) and email-derived identifiers (`devin:<email>`) so an unmatched peer cannot
+ * (`copilot:<login>`) and email-derived identifiers so an unmatched peer cannot
  * probe or link low-entropy identities outside the intersection.
  */
 export function isPeerDiscoverableUsageKey(usage: Pick<ProviderUsage, "id" | "key">): boolean {
@@ -42,7 +39,7 @@ export function isPeerDiscoverableUsageKey(usage: Pick<ProviderUsage, "id" | "ke
 
 export function knownUsageProviders(query: URLSearchParams): ReadonlySet<UsageProviderId> {
   const providers = query.get("providers");
-  if (providers === null) return new Set(LEGACY_USAGE_PROVIDER_IDS);
+  if (providers === null) return new Set(USAGE_PROVIDER_IDS);
   const advertised = new Set(providers.split(","));
   return new Set(USAGE_PROVIDER_IDS.filter((id) => advertised.has(id)));
 }
@@ -83,13 +80,11 @@ export interface UsageResets {
  * Usage paid for beyond the plan's limits, as the provider states it. `spend`: money spent this
  * billing period, in `currency` (ISO 4217) and its major units, against a monthly `limit` (null when
  * uncapped; Claude's extra usage). `balance`: credits left to spend (Codex); `balance` is null when
- * the provider says only that there are some, and `unlimited` when they do not run out. A `currency`
- * (ISO 4217) marks the balance as money in its major units rather than credits (Devin's extra-usage
- * wallet, which can go negative when the account owes).
+ * the provider says only that there are some, and `unlimited` when they do not run out.
  */
 export type UsageCredits =
   | { readonly kind: "spend"; readonly currency: string; readonly used: number | null; readonly limit: number | null; readonly used_percent: number | null }
-  | { readonly kind: "balance"; readonly balance: number | null; readonly unlimited: boolean; readonly currency?: string };
+  | { readonly kind: "balance"; readonly balance: number | null; readonly unlimited: boolean };
 
 /**
  * Why a provider's numbers are missing or old: its sign-in expired or was refused; the provider
@@ -106,15 +101,15 @@ export type UsageProblem = "expired" | "rate_limited" | "failed" | "locked";
  */
 export type UsageFailure = "upstream" | "timeout" | "bad_response" | "network" | "hub";
 
-/** A tool on the server's PC whose own record of an account's limits the server reads: Oh My Pi, Gajae Code. */
-export type UsageRecorder = "omp" | "gjc";
+/** A tool on the server's PC whose own record of an account's limits the server reads: Oh My Pi. */
+export type UsageRecorder = "omp";
 
 /**
- * How long a tool may go without reading an account's limits before its record is one it has stopped updating. Either
- * tool reads again five minutes after its last read, give or take a quarter: this is three reads missed. The server
+ * How long a tool may go without reading an account's limits before its record is one it has stopped updating. Oh My Pi
+ * reads again five minutes after its last read, give or take a quarter: this is three reads missed. The server
  * says so in `stale` with each report; a page ages the records of the report it holds against the same time.
  */
-export const RECORDED_STALE_AFTER_MS: Readonly<Record<UsageRecorder, number>> = { omp: 15 * 60_000, gjc: 15 * 60_000 };
+export const RECORDED_STALE_AFTER_MS: Readonly<Record<UsageRecorder, number>> = { omp: 15 * 60_000 };
 
 /**
  * Numbers the server did not read itself: another tool on its PC read them with that tool's own sign-in and kept

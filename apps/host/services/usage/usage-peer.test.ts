@@ -1217,15 +1217,11 @@ describe("PeerUsageSync", () => {
     expect(merged.windows[0]?.checked_at).toBe(new Date(START - 2 * MINUTE).toISOString());
   });
 
-  it("never sends discovery hashes for guessable logins (copilot) or email-keyed accounts (devin:<email>)", async () => {
-    const devinKey = `devin:${"a".repeat(64)}:usr_9f8e7d6c`;
+  it("never sends discovery hashes for guessable logins (copilot) or email-keyed accounts (cursor:<email>)", async () => {
     expect(isPeerDiscoverableUsageKey({ id: "copilot", key: "copilot:octocat" })).toBe(false);
-    expect(isPeerDiscoverableUsageKey({ id: "devin", key: "devin:alice@example.com" })).toBe(false);
+    expect(isPeerDiscoverableUsageKey({ id: "cursor", key: "cursor:alice@example.com" })).toBe(false);
     expect(isPeerDiscoverableUsageKey({ id: "claude", key: "claude:uuid-1" })).toBe(true);
     expect(isPeerDiscoverableUsageKey({ id: "codex", key: "codex:user-1__ws-1" })).toBe(true);
-    expect(isPeerDiscoverableUsageKey({ id: "devin", key: "devin:usr_9f8e7d6c" })).toBe(false);
-    expect(isPeerDiscoverableUsageKey({ id: "devin", key: devinKey })).toBe(true);
-    expect(isPeerDiscoverableUsageKey({ id: "kimi", key: "kimi:u-1" })).toBe(true);
     expect(isPeerDiscoverableUsageKey({ id: "grok", key: "grok:u-1" })).toBe(true);
     expect(isPeerDiscoverableUsageKey({ id: "cursor", key: "cursor:sub-1" })).toBe(true);
 
@@ -1239,15 +1235,14 @@ describe("PeerUsageSync", () => {
       server_time: new Date(START).toISOString(),
       providers: [
         account({ id: "copilot", key: "copilot:octocat", account: "octocat" }),
-        account({ id: "devin", key: "devin:alice@example.com", account: "alice@example.com" }),
-        account({ id: "devin", key: "devin:usr_9f8e7d6c", account: "alice@example.com" }),
-        account({ id: "devin", key: devinKey, account: "alice@example.com" }),
+        account({ id: "cursor", key: "cursor:alice@example.com", account: "alice@example.com" }),
+        account({ id: "cursor", key: "cursor:sub-1", account: "alice@example.com" }),
         account({ id: "claude", key: "claude:acct-1", account: "me@example.com" }),
       ],
     });
     expect(sentOffers).toHaveLength(1);
     expect(sentOffers[0]!.accounts.map((a) => [a.id, a.key_hash])).toEqual([
-      ["devin", usageAccountHash(devinKey)],
+      ["cursor", usageAccountHash("cursor:sub-1")],
       ["claude", usageAccountHash("claude:acct-1")],
     ]);
     // OpenCode org-only / row-only keys are never shared or peer-discoverable; only verified account__org keys are

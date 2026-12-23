@@ -84,8 +84,8 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   }, agents);
   if (paneResponse) return paneResponse;
 
-  const { omo, gjc, claudeAgents, opencodeAgents, taskAgents, plans } = ctx.services.core.readPaneServices();
-  const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents, gjc });
+  const { omo, claudeAgents, opencodeAgents, taskAgents, plans } = ctx.services.core.readPaneServices();
+  const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents });
   if (tasksResponse) return tasksResponse;
 
   // a GET a watching device may make on purpose: a subagent's prose and tool-call arguments (which can carry file

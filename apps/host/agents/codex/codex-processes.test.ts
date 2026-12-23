@@ -235,7 +235,7 @@ it.skipIf(process.platform !== "linux").each(["caller", "lookup"])(
       processReads = [previous, previous];
       await expect(paneTranscript(root, undefined, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
     } else {
-      const read = () => paneTranscript(root, undefined, labelledSnapshot(), undefined, undefined, undefined, undefined, undefined, { pane_id: root, foreground_processes: previous });
+      const read = () => paneTranscript(root, undefined, labelledSnapshot(), undefined, undefined, undefined, { pane_id: root, foreground_processes: previous });
       await expect(read()).rejects.toMatchObject({ message: "no_session_path" });
       foreground = previous;
       expect(await read()).toMatchObject({ source: "codex-transcript", path });
@@ -275,7 +275,7 @@ it("reads no conversation when the read that decides the Kiro guard fails and a 
   const known = { shell_pid: 2147483647, foreground_processes: [{ pid: 2147483647, argv: ["zsh (kiro-cli-term)"] }] };
   using _nested = spyOn(kiro, "kiroCodexProcess").mockResolvedValue(nestedCodex());
   using _mac = asOnMac();
-  await expect(paneTranscript(root, home, labelledSnapshot(), undefined, undefined, undefined, undefined, undefined, known as never)).rejects.toMatchObject({ message: "no_session_path" });
+  await expect(paneTranscript(root, home, labelledSnapshot(), undefined, undefined, undefined, known as never)).rejects.toMatchObject({ message: "no_session_path" });
 });
 
 it("asks again when herdr answers the lookup's own read without process facts, and resolves the nested Codex then", async () => {
@@ -295,7 +295,7 @@ it("keeps the Kiro guard when the pane became a Kiro wrapper after an earlier re
   using _nested = spyOn(kiro, "kiroCodexProcess").mockResolvedValue(nestedCodex());
   using _mac = asOnMac();
   const known = { foreground_processes: [{ pid: 2147483646, argv: ["codex"] }] };
-  await expect(paneTranscript(root, home, labelledSnapshot(), undefined, undefined, undefined, undefined, undefined, known as never)).rejects.toMatchObject({ message: "no_session_path" });
+  await expect(paneTranscript(root, home, labelledSnapshot(), undefined, undefined, undefined, known as never)).rejects.toMatchObject({ message: "no_session_path" });
 });
 
 it("reads an unlabelled pane only when the Kiro foreground check proves its nested Codex", async () => {

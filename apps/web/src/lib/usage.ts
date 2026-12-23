@@ -76,7 +76,7 @@ export const WARN_PERCENT = 65;
 export const HIGH_PERCENT = 80;
 
 export const PROVIDER_MARK: Readonly<Record<UsageProviderId, string>> = {
-  claude: "claude", codex: "codex", cursor: "cursor", copilot: "copilot", grok: "grok", antigravity: "agy", opencode: "opencode", devin: "devin", kimi: "kimi",
+  claude: "claude", codex: "codex", cursor: "cursor", copilot: "copilot", grok: "grok", antigravity: "agy", opencode: "opencode",
 };
 
 export const WINDOW_LABEL: Readonly<Record<UsageWindow["kind"], string>> = {
@@ -86,7 +86,7 @@ export const WINDOW_LABEL: Readonly<Record<UsageWindow["kind"], string>> = {
   month: "Monthly",
 };
 
-export const RECORDER_NAME: Readonly<Record<UsageRecorder, string>> = { omp: "Oh My Pi", gjc: "Gajae Code" };
+export const RECORDER_NAME: Readonly<Record<UsageRecorder, string>> = { omp: "Oh My Pi" };
 
 function recorderName(by: string): string {
   return (RECORDER_NAME as Readonly<Record<string, string | undefined>>)[by] ?? by;
@@ -97,7 +97,7 @@ export function providerForAgent(agent: string | null | undefined): UsageProvide
 }
 
 /**
- * The providers a pi-family harness (gjc, omp, omo, pi) names that only a subscription signs in to:
+ * The providers a pi-family harness (omp, omo, pi) names that only a subscription signs in to:
  * `openai-codex` is ChatGPT's sign-in, `anthropic-subscription` OmO's Claude one (it runs Claude
  * Code). A plain `anthropic` is recorded the same for a Claude sign-in and an API key, so it, like
  * any other provider, is no plan.
@@ -136,7 +136,7 @@ export function composerUsage(
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {
-  return (usage.id === "devin" ? ["session", "day", "week"] as const : ["session", "week"] as const)
+  return (["session", "week"] as const)
     .map((kind) => usage.windows.find((window) => window.kind === kind && window.scope === null))
     .filter((window): window is UsageWindow => window !== undefined);
 }
@@ -300,9 +300,7 @@ export function creditsText(credits: UsageCredits): string {
   if (credits.kind === "balance") {
     if (credits.unlimited) return t("Unlimited");
     if (credits.balance === null) return t("Available");
-    return credits.currency === undefined
-      ? t("{n} credits", { n: new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(credits.balance) })
-      : money(credits.balance, credits.currency);
+    return t("{n} credits", { n: new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(credits.balance) });
   }
   if (credits.limit !== null) return `${credits.used === null ? "—" : money(credits.used, credits.currency)} / ${money(credits.limit, credits.currency)}`;
   return credits.used === null ? t("Unlimited") : t("{amount} spent", { amount: money(credits.used, credits.currency) });

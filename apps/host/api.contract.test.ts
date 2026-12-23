@@ -5,7 +5,7 @@ import { DEVICE_COOKIE_CLEARED } from "./services/access/auth.ts";
 import { Database } from "bun:sqlite";
 import { appendFileSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, mkdirSync, mkdtempSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, openSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { ConversationMonitor } from "./panes/conversation-monitor.ts";
 import { FakeAccountService } from "../../packages/mux/account-service-fake.ts";
@@ -273,80 +273,6 @@ describe("Agy conversation API", () => {
   }, 20_000);
 });
 
-describe("Muse conversation API", () => {
-  it.skipIf(process.platform === "win32")("binds the session whose lock names the pane's Muse process, and follows a switch to another session", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ovis-muse-contract-"));
-    // the session Muse 1.4.13 recorded, live: without the `session.end` that its /exit wrote
-    const recorded = readFileSync(join(import.meta.dir, "fixtures", "muse", "recorded-1.4.13.jsonl"), "utf8").split("\n");
-    const end = recorded.at(-2)!;
-    const live = `${recorded.slice(0, -2).join("\n")}\n`;
-    const sessions = join(root, "data", "sessions", "2026", "10", "25");
-    // each session's folder is named after it, as Muse names it
-    const first = join(sessions, "01a17441-bc95-7e23-b488-988dceb829cd");
-    const second = join(sessions, "01a17445-0000-7000-8000-000000000002");
-    mkdirSync(first, { recursive: true }); mkdirSync(second);
-    // a link, not a copy: macOS kills a copied system binary, and argv keeps the name it was run by
-    const executable = join(root, "muse");
-    symlinkSync(SLEEP, executable);
-    const created = await workspaceCreate({ cwd: root, label: "ovis-test-muse-api" });
-    let app: ReturnType<typeof createServer> | undefined;
-    try {
-      const paneId = created.root_pane.pane_id;
-      await herdrRpc("pane.send_text", { pane_id: paneId, text: `${executable} 600\n` });
-      let pid: number | undefined;
-      for (const deadline = Date.now() + 10_000;;) {
-        const pane = (await sessionSnapshot()).panes.find((candidate) => candidate.pane_id === paneId);
-        const info = await herdrRpc<{ process_info?: { foreground_processes?: { pid: number; argv?: string[] }[] } }>("pane.process_info", { pane_id: paneId });
-        pid = info.process_info?.foreground_processes?.find((process) => process.argv?.[0] === executable)?.pid;
-        if (pane?.agent === "muse" && pid !== undefined) break;
-        if (Date.now() > deadline) throw new Error(`fixture Muse process did not start: ${pane?.agent} ${JSON.stringify(info.process_info?.foreground_processes)}`);
-        await Bun.sleep(50);
-      }
-      app = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "state"), museData: join(root, "data") });
-      const url = `http://127.0.0.1:${app.port}/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`;
-      // a session no lock ties to this process is never shown, whatever its folder or age
-      writeFileSync(join(first, "session.jsonl"), live);
-      writeFileSync(join(first, ".session.lock"), `pid=${pid! + 1}\nhost=${hostname()}\n`);
-      expect(await (await fetch(url)).json()).toEqual({ source: "scrollback", turns: [], unavailable: "not_found" });
-      writeFileSync(join(first, ".session.lock"), `pid=${pid}\nhost=${hostname()}\n`);
-      // the scan that found nothing stands for 2 s, as for a fresh Muse that has written no log yet
-      let response: Response, body;
-      for (const deadline = Date.now() + 5000;;) {
-        response = await fetch(url); body = await response.json();
-        if (body.source === "muse-transcript" || Date.now() > deadline) break;
-        await Bun.sleep(100);
-      }
-      expect(body.source).toBe("muse-transcript");
-      expect(body.turns.map((turn: { role: string }) => turn.role)).toEqual(["user", "assistant", "user", "assistant", "user", "assistant"]);
-      expect(body.metadata.model).toBe("muse-spark-1.2");
-      expect((await fetch(url, { headers: { "if-none-match": response.headers.get("etag")! } })).status).toBe(304);
-      const outputUrl = `http://127.0.0.1:${app.port}/api/pane/conversation/tool-output?${new URLSearchParams({ pane_id: paneId, ref: "call_01a1744243497078923c0e3306f4900d" })}`;
-      expect(await (await fetch(outputUrl)).text()).toBe("ls: missing-folder: No such file or directory\n");
-      appendFileSync(join(first, "session.jsonl"), `${end}\n`);
-      const prompt = recorded.find((line) => line.includes('"runtime.user_intent.accepted"'))!.replace("01a17441-bc95-7e23-b488-988dceb829cd", "01a17445-0000-7000-8000-000000000002");
-      writeFileSync(join(second, "session.jsonl"), `${prompt}\n`);
-      writeFileSync(join(second, ".session.lock"), `pid=${pid}\nhost=${hostname()}\n`);
-      const switched = await (await fetch(url)).json();
-      expect(switched.turns).toHaveLength(1);
-      expect(switched.history_id).not.toBe(body.history_id);
-      expect((await fetch(outputUrl)).status).toBe(404);
-      const log = join(second, "session.jsonl");
-      appendFileSync(log, `${prompt.replace('"runtime.user_intent.accepted"', '"runtime.user_intent.renamed"')}\n`);
-      expect(await (await fetch(url)).json()).toEqual({ source: "scrollback", turns: [], unavailable: "unreadable" });
-      writeFileSync(log, `${prompt}\n`);
-      expect((await (await fetch(url)).json()).source).toBe("muse-transcript");
-      // root reads a file whatever its mode
-      if (process.getuid?.() !== 0) {
-        chmodSync(log, 0);
-        expect(await (await fetch(url)).json()).toEqual({ source: "scrollback", turns: [], unavailable: "unreadable" });
-      }
-    } finally {
-      await app?.stop(); await workspaceClose(created.workspace.workspace_id);
-      forgetTranscriptState(); rmSync(root, { recursive: true, force: true });
-    }
-  }, 20_000);
-});
-
 describe("single-pane context lookup", () => {
   for (const route of ["commands", "files"] as const) {
     it(`rejects an unknown pane on /api/pane/${route} with the shared error envelope`, async () => {
@@ -392,36 +318,6 @@ describe("/api/pane/model", () => {
     expect(await code(await post({ model: "opus" }))).toEqual([400, "missing_pane_id"]);
     expect(await code(await post({ pane_id: "w9999:p9999", model: "opus", effort: "high" }))).toEqual([400, "invalid_model_change"]);
     expect(await code(await fetch(`${base()}/api/pane/model?pane_id=w9999:p9999`, { method: "PUT" }))).toEqual([400, "method_not_allowed"]);
-  });
-});
-
-describe("Devin conversation API", () => {
-  it("keeps the terminal fallback rather than guessing a shell pane's session", async () => {
-    const state = mkdtempSync(join(tmpdir(), "ovis-devin-contract-"));
-    const created = await workspaceCreate({ cwd: state, label: "ovis-test-devin-identity" });
-    const dbPath = join(state, "sessions.db");
-    let bridge: ReturnType<typeof createServer> | undefined;
-    try {
-      const paneId = created.root_pane.pane_id;
-      const snapshot = await sessionSnapshot();
-      const pane = snapshot.panes.find((entry) => entry.pane_id === paneId)!;
-      const cwd = pane.foreground_cwd || pane.cwd;
-      if (!cwd) throw new Error("test pane has no working directory");
-      const db = new Database(dbPath);
-      try {
-        db.exec("CREATE TABLE sessions(id TEXT, working_directory TEXT, main_chain_id INTEGER, hidden INTEGER, model TEXT)");
-        db.query("INSERT INTO sessions VALUES ('synthetic', ?, NULL, 0, NULL)").run(cwd);
-      } finally { db.close(); }
-      await herdrRpc("pane.report_agent", { pane_id: paneId, source: "manual", agent: "devin", state: "idle" });
-      bridge = createServer({ port: 0, stateDir: state, devinDbPath: dbPath });
-      const response = await fetch(`http://localhost:${bridge.port}/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ source: "scrollback", turns: [] });
-    } finally {
-      await bridge?.stop();
-      await workspaceClose(created.workspace.workspace_id);
-      rmSync(state, { recursive: true, force: true });
-    }
   });
 });
 
@@ -1690,7 +1586,7 @@ describe("tab creation", () => {
       [{ label: false }, "missing_label"],
       [{ label: "T".repeat(81) }, "label_too_long"],
       [{ agent: {} }, "invalid_agent"],
-      [{ agent: { kind: "muse", args: "--help" } }, "invalid_agent"],
+      [{ agent: { kind: "maki", args: "--help" } }, "invalid_agent"],
     ] as const) {
       const res = await post({ workspace_id: "unknown", ...fields });
       expect(res.status).toBe(400);
@@ -1793,14 +1689,14 @@ describe("tab creation", () => {
   it("shares unique agent names across concurrent tabs and preserves a tab when an explicit name collides", async () => {
     const first = await fetch(`${base()}/api/workspace/create`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd: tmpdir(), label: "ovis-test-tab-agents", agent: { kind: "muse" } }),
+      body: JSON.stringify({ cwd: tmpdir(), label: "ovis-test-tab-agents", agent: { kind: "maki" } }),
     });
     const owned = await first.json() as WorkspaceCreated;
     const nameOf = async (paneId: string) => (await herdrRpc<{ agent: { name: string } }>("agent.get", { target: paneId })).agent.name;
     try {
       expect(owned.agent_started).toBeTrue();
       const names = [await nameOf(owned.pane_id)];
-      const tabs = await Promise.all([post({ workspace_id: owned.workspace_id, agent: { kind: "muse" } }), post({ workspace_id: owned.workspace_id, agent: { kind: "muse" } })]);
+      const tabs = await Promise.all([post({ workspace_id: owned.workspace_id, agent: { kind: "maki" } }), post({ workspace_id: owned.workspace_id, agent: { kind: "maki" } })]);
       for (const res of tabs) {
         expect(res.status).toBe(200);
         const tab = await res.json() as WorkspaceCreated;
@@ -1809,7 +1705,7 @@ describe("tab creation", () => {
         names.push(await nameOf(tab.pane_id));
       }
       expect(new Set(names).size).toBe(3);
-      const collision = await post({ workspace_id: owned.workspace_id, agent: { kind: "muse", name: names[0] } });
+      const collision = await post({ workspace_id: owned.workspace_id, agent: { kind: "maki", name: names[0] } });
       const failed = await collision.json() as WorkspaceCreated;
       expect(collision.status).toBe(200);
       expect(failed).toMatchObject({ workspace_id: owned.workspace_id, agent_started: false, error: { code: "agent_name_taken" } });
@@ -1825,10 +1721,10 @@ describe("tab creation", () => {
       const before = (await sessionSnapshot()).tabs.length;
       for (const [body, reason] of [
         [{ workspace_id: owned.workspace.workspace_id, agent: null, first_message: "a shell takes no message" }, "no agent"],
-        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "gjc" }, first_message: "   " }, "blank"],
-        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "gjc" }, first_message: "x".repeat(20_001) }, "too long"],
-        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "gjc" }, first_message: "run \u001b[2J this" }, "control characters"],
-        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "gjc" }, first_message: 42 }, "not a string"],
+        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "omo" }, first_message: "   " }, "blank"],
+        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "omo" }, first_message: "x".repeat(20_001) }, "too long"],
+        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "omo" }, first_message: "run \u001b[2J this" }, "control characters"],
+        [{ workspace_id: owned.workspace.workspace_id, agent: { kind: "omo" }, first_message: 42 }, "not a string"],
       ] as const) {
         const res = await post(body);
         expect(res.status, reason).toBe(400);
@@ -1867,11 +1763,11 @@ describe("tab creation", () => {
     const path = process.env["PATH"];
     try {
       process.env["PATH"] = bin;
-      const res = await post({ workspace_id: owned.workspace.workspace_id, agent: { kind: "gjc" }, first_message: "Plan the config file" });
+      const res = await post({ workspace_id: owned.workspace.workspace_id, agent: { kind: "omo" }, first_message: "Plan the config file" });
       const failed = await res.json() as WorkspaceCreated;
       expect(res.status).toBe(200);
       expect(failed).toMatchObject({ workspace_id: owned.workspace.workspace_id, agent_started: false, error: { code: "agent_start_failed" }, first_message: null });
-      expect(failed.error?.message).toContain("gjc is not on this server's PATH");
+      expect(failed.error?.message).toContain("omo is not on this server's PATH");
       expect(failed.pane_id).not.toBe(owned.root_pane.pane_id);
     } finally {
       process.env["PATH"] = path;
@@ -1885,7 +1781,7 @@ describe("tab creation", () => {
     const made: string[] = [];
     const text = spyOn(PendingInputs.prototype, "enqueue").mockImplementation(() => { throw new HerdrError("invalid_submit_text", "refused by the queue"); });
     try {
-      const res = await post({ workspace_id: owned.workspace.workspace_id, agent: { kind: "muse" }, first_message: "Plan the config file" });
+      const res = await post({ workspace_id: owned.workspace.workspace_id, agent: { kind: "maki" }, first_message: "Plan the config file" });
       expect(res.status).toBe(200);
       const tab = await res.json() as WorkspaceCreated;
       expect(tab).toMatchObject({ agent_started: true, first_message: { error: { code: "invalid_submit_text", message: "refused by the queue" } } });
@@ -1893,7 +1789,7 @@ describe("tab creation", () => {
     } finally { text.mockRestore(); }
     const enqueue = spyOn(PendingInputs.prototype, "enqueue").mockImplementation(() => { throw new PendingInputError("pending_limit", "the list is full"); });
     try {
-      const res = await fetch(`${base()}/api/workspace/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: tmpdir(), label: "ovis-test-ws-first-not-queued", agent: { kind: "muse" }, first_message: "Plan the config file" }) });
+      const res = await fetch(`${base()}/api/workspace/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: tmpdir(), label: "ovis-test-ws-first-not-queued", agent: { kind: "maki" }, first_message: "Plan the config file" }) });
       expect(res.status).toBe(200);
       const created = await res.json() as WorkspaceCreated;
       made.push(created.workspace_id);
@@ -1946,17 +1842,16 @@ describe("workspace and discovery endpoints", () => {
     expect(((await post.json()) as ApiError).error.code).toBe("method_not_allowed");
   });
 
-  it("offers omo and gjc, which herdr cannot start, exactly when they are on PATH", async () => {
+  it("offers omo, which herdr cannot start, exactly when it is on PATH", async () => {
     const bin = mkdtempSync(join(tmpdir(), "ovis-shell-agents-"));
     const path = process.env["PATH"];
     const kinds = async () => ((await (await fetch(`${base()}/api/agents`)).json()) as { agents: AgentKind[] }).agents;
     try {
       process.env["PATH"] = bin;
-      expect((await kinds()).map((agent) => agent.kind)).not.toContain("gjc");
-      for (const name of ["omo", "gjc"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+      expect((await kinds()).map((agent) => agent.kind)).not.toContain("omo");
+      writeFileSync(join(bin, "omo"), "#!/bin/sh\n", { mode: 0o755 });
       const offered = await kinds();
       expect(offered).toContainEqual({ kind: "omo", label: "OmO", installed: true });
-      expect(offered).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
       expect(offered).toContainEqual({ kind: "claude", label: "Claude Code", installed: false });
     } finally {
       process.env["PATH"] = path;
@@ -1968,11 +1863,11 @@ describe("workspace and discovery endpoints", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-login-path-"));
     const home = join(root, "home"), serviceBin = join(root, "service bin"), loginBin = join(root, "login bin");
     for (const dir of [home, serviceBin, loginBin]) mkdirSync(dir);
-    const gjc = join(loginBin, "gjc");
+    const omo = join(loginBin, "omo");
     const alive = join(root, "alive"), release = join(root, "release");
     await Bun.$`mkfifo ${alive} ${release}`;
-    const writeGjc = () => writeFileSync(gjc, `#!/bin/bash\nexec 3>'${alive}'\necho "$$" >&3\nexec -a "$0" cat '${release}'\n`, { mode: 0o755 });
-    writeGjc();
+    const writeOmo = () => writeFileSync(omo, `#!/bin/bash\nexec 3>'${alive}'\necho "$$" >&3\nexec -a "$0" cat '${release}'\n`, { mode: 0o755 });
+    writeOmo();
     const shell = join(root, "login-shell");
     writeFileSync(shell, `#!/bin/sh\nif [ "$1" = "-l" ]; then PATH='${loginBin}:/usr/bin:/bin'; export PATH; shift; echo 'fixture motd'; fi\n[ "$1" = "-c" ] && exec /bin/sh -c "$2"\nexit 64\n`, { mode: 0o755 });
     const real = loginPathProbe({ shell, env: { HOME: home, PATH: serviceBin } });
@@ -2008,28 +1903,28 @@ describe("workspace and discovery endpoints", () => {
       expect(runs).toBe(0);
       const reads = await Promise.all(Array.from({ length: 6 }, kinds));
       for (const agents of reads) {
-        expect(agents).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
-        expect(agents.map((agent) => agent.kind)).not.toContain("omo");
+        expect(agents).toContainEqual({ kind: "omo", label: "OmO", installed: true });
+        expect(agents.map((agent) => agent.kind)).not.toContain("dsh-tui");
         for (const agent of agents) expect(Object.keys(agent).sort()).toEqual(["installed", "kind", "label"]);
       }
       expect(JSON.stringify(reads)).not.toContain(root);
       expect(runs).toBe(1);
 
-      const res = await fetch(`${url}/api/tab/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspace_id: owned.workspace.workspace_id, agent: { kind: "gjc" } }) });
+      const res = await fetch(`${url}/api/tab/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspace_id: owned.workspace.workspace_id, agent: { kind: "omo" } }) });
       expect(res.status).toBe(200);
       const tab = await res.json() as WorkspaceCreated;
       expect(tab).toMatchObject({ agent_started: true });
       launchedPid = Number(await within(firstLine, 10_000, "the fixture never said it was up"));
       const info = await herdrRpc<{ process_info: { foreground_processes: { pid: number; argv?: string[] }[] } }>("pane.process_info", { pane_id: tab.pane_id });
-      expect(info.process_info.foreground_processes).toContainEqual(expect.objectContaining({ pid: launchedPid, argv: [gjc, release] }));
+      expect(info.process_info.foreground_processes).toContainEqual(expect.objectContaining({ pid: launchedPid, argv: [omo, release] }));
       expect(runs).toBe(1);
 
-      rmSync(gjc);
-      expect((await kinds()).map((agent) => agent.kind)).not.toContain("gjc");
+      rmSync(omo);
+      expect((await kinds()).map((agent) => agent.kind)).not.toContain("omo");
       clock += 60_000;
-      expect((await kinds()).map((agent) => agent.kind)).not.toContain("gjc");
-      writeGjc();
-      expect(await kinds()).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
+      expect((await kinds()).map((agent) => agent.kind)).not.toContain("omo");
+      writeOmo();
+      expect(await kinds()).toContainEqual({ kind: "omo", label: "OmO", installed: true });
       expect(runs).toBe(2);
 
       releaseFixture();
@@ -2285,7 +2180,7 @@ describe("workspace and discovery endpoints", () => {
       const missing = await post("/api/worktree/create", { workspace_id: parent.workspace.workspace_id });
       expect(missing.status).toBe(400);
       expect(((await missing.json()) as ApiError).error.code).toBe("missing_branch");
-      const badAgent = await post("/api/worktree/create", { workspace_id: parent.workspace.workspace_id, branch: "ovis-test-feature", path: checkout, agent: { kind: "muse", args: "--help" } });
+      const badAgent = await post("/api/worktree/create", { workspace_id: parent.workspace.workspace_id, branch: "ovis-test-feature", path: checkout, agent: { kind: "maki", args: "--help" } });
       expect(badAgent.status).toBe(400);
       expect(((await badAgent.json()) as ApiError).error.code).toBe("invalid_agent");
       expect(existsSync(checkout)).toBeFalse();
@@ -2325,11 +2220,11 @@ describe("workspace and discovery endpoints", () => {
       expect(existsSync(checkout)).toBeFalse();
       expect((await sessionSnapshot()).workspaces.some((workspace) => workspace.workspace_id === opened.workspace_id)).toBeFalse();
 
-      const second = (await (await post("/api/worktree/create", { workspace_id: parent.workspace.workspace_id, branch: "ovis-test-second", path: join(checkouts, "second"), agent: { kind: "muse" } })).json()) as WorktreeOpened;
+      const second = (await (await post("/api/worktree/create", { workspace_id: parent.workspace.workspace_id, branch: "ovis-test-second", path: join(checkouts, "second"), agent: { kind: "maki" } })).json()) as WorktreeOpened;
       owned.push(second.workspace_id);
       expect(second.error).toBeUndefined();
       expect(second.agent_started).toBeTrue();
-      expect((await herdrRpc<{ agent: { name: string } }>("agent.get", { target: second.pane_id })).agent.name).toStartWith("muse");
+      expect((await herdrRpc<{ agent: { name: string } }>("agent.get", { target: second.pane_id })).agent.name).toStartWith("maki");
       const closedGroup = await post("/api/workspace/close", { workspace_id: parent.workspace.workspace_id, close_group: true });
       expect(closedGroup.status).toBe(200);
       const left = (await sessionSnapshot()).workspaces.map((workspace) => workspace.workspace_id);
@@ -2423,9 +2318,9 @@ describe("workspace and discovery endpoints", () => {
   }, 30_000);
 
   it("starts another agent of a kind whose name is already taken", async () => {
-    // muse stands in for the agent: herdr answers agent.start once the launch is typed into the
+    // maki stands in for the agent: herdr answers agent.start once the launch is typed into the
     // pane, so the kind needs no program behind it and no real agent runs
-    const kind = "muse";
+    const kind = "maki";
     const explicit = `given-${Math.random().toString(36).slice(2, 10)}`;
     const owned: string[] = [];
     const start = async (agent: { kind: string; name?: string }) => {
@@ -2444,8 +2339,8 @@ describe("workspace and discovery endpoints", () => {
     try {
       const first = await start({ kind });
       const second = await start({ kind });
-      expect(first).toMatch(/^muse(-\d+)?$/);
-      expect(second).toMatch(/^muse-\d+$/);
+      expect(first).toMatch(/^maki(-\d+)?$/);
+      expect(second).toMatch(/^maki-\d+$/);
       expect(second).not.toBe(first);
       expect(await start({ kind, name: explicit })).toBe(explicit);
     } finally {

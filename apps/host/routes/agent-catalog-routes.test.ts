@@ -68,8 +68,14 @@ describe("GET /api/agent-catalog", () => {
     expect(claude.state).toEqual({ installed: true, binary: "claude", on_path: true, version: "2.1.311", version_error: null, meets_min_version: true });
     expect(body.agents.filter((agent) => Object.hasOwn(agent.state, "auth_mode")).map((agent) => [agent.id, agent.state.auth_mode])).toEqual([["agy", "gemini-api-key"]]);
     expect(body.agents.find((agent) => agent.id === "grok")!.state.installed).toBe(false);
-    const muse = body.agents.find((agent) => agent.id === "muse")!;
-    expect([muse.install, typeof muse.no_install]).toEqual([null, "string"]);
+  });
+
+  it("says why an agent has no command on a platform", async () => {
+    const detector = new AgentDetector({ home: root, env: {}, locate: async () => null });
+    const response = await handleAgentCatalogRequest(new Request("http://x/api/agent-catalog"), "/api/agent-catalog", detector, "windows");
+    const body = await response!.json() as AgentCatalogResponse;
+    const dsh = body.agents.find((agent) => agent.id === "dsh-tui")!;
+    expect([dsh.install, typeof dsh.no_install]).toEqual([null, "string"]);
   });
 
   it("answers a watch device and the connection server's bridge token, and refuses no credential and a write", async () => {
@@ -119,11 +125,11 @@ describe("GET /api/agent-catalog", () => {
     expect(await response.json()).toEqual(direct);
   });
 
-  it.each([["", null], ["?providers=devin", "devin"]] as const)("only advertises Devin usage to catalog clients that know it (%s)", async (query, provider) => {
+  it.each([["", "codex"], ["?providers=claude", null], ["?providers=codex", "codex"]] as const)("only advertises Codex usage to catalog clients that know it (%s)", async (query, provider) => {
     const response = await fetch(url(`/api/agent-catalog${query}`), { headers: bearer(BROWSER_TOKEN) });
     expect(response.status).toBe(200);
     const catalog: AgentCatalogResponse = await response.json();
-    expect(catalog.agents.find(({ id }) => id === "devin")?.sign_in?.provider).toBe(provider);
+    expect(catalog.agents.find(({ id }) => id === "codex")?.sign_in?.provider).toBe(provider);
   });
 });
 
@@ -208,7 +214,7 @@ it("serves the first agent catalog GET from the startup warm cache without anoth
 
 it("a GET during the warm-up joins its version reads: no agent's --version runs twice, queued ones included", async () => {
   const root = mkdtempSync(join(tmpdir(), "ovis-catalog-warm-join-"));
-  const ids = ["claude", "codex", "copilot", "opencode", "grok", "pi"];
+  const ids = ["claude", "codex", "omp", "opencode", "grok", "pi"];
   const executables = new Map(ids.map((id) => [id, join(root, id)]));
   for (const path of executables.values()) writeFileSync(path, "fixture executable");
   const runs = new Map<string, number>();

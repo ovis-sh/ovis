@@ -1,7 +1,7 @@
 /**
  * What only a real Windows PC can show: its process table as PowerShell answers it, and a
  * session store on its own file system with its own path rules. Everything else about the
- * Windows branches is tested with rows and paths handed in (gjc-runtime.test.ts); these run
+ * Windows branches is tested with rows and paths handed in (omo.test.ts); these run
  * on the Windows runners of reusable CI and the remote-bundle workflow (#271).
  */
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
@@ -21,7 +21,7 @@ import { Database } from "bun:sqlite";
 
 import { processAlive } from "../../platform/process-start.ts";
 import { directoryKey, sameDirectory } from "../../platform/directory-key.ts";
-import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcript.ts";
+import { ompSessionFile, storeRelative } from "../../agents/common/held-transcript.ts";
 import { descendantArgv, windowsProcessStarted, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
 import { bridgeRegistry, descriptorPath, ensureBridgeRegistry, legacyRegistry, registerBridge } from "./bridge.ts";
@@ -766,26 +766,26 @@ it.skipIf(!onWindows)("reads this PC's process table: this process, its parent, 
   expect(descendantArgv(rows, process.ppid).some((argv) => (argv[0] ?? "").toLowerCase() === (self!.path ?? "").toLowerCase())).toBe(true);
 }, 40_000);
 
-it.skipIf(!onWindows)("keeps a session file inside its store on a real Windows file system", () => withTempDir("herdr-gjc-native-", (rawFolder) => {
+it.skipIf(!onWindows)("keeps a session file inside its store on a real Windows file system", () => withTempDir("herdr-omp-native-", (rawFolder) => {
   const home = realpathSync(rawFolder);
-  const root = join(home, ".gjc", "agent", "sessions");
+  const root = join(home, ".omp", "agent", "sessions");
   const store = join(root, "v2-project");
   mkdirSync(join(store, "2026-10-01_session"), { recursive: true });
   const session = join(store, "2026-10-01_session.jsonl");
   writeFileSync(session, "{}\n");
   writeFileSync(join(store, "2026-10-01_session", "task.jsonl"), "{}\n");
   expect(root).toContain("\\");
-  expect(gjcSessionFile(root, session)).toBe(session);
+  expect(ompSessionFile(root, session)).toBe(session);
   // the drive letter's case is not another place, and a subagent's file stands for its session
   const lower = session[0]!.toLowerCase() + session.slice(1);
   const upper = session[0]!.toUpperCase() + session.slice(1);
-  expect(gjcSessionFile(root, lower)).toBe(lower);
-  expect(gjcSessionFile(root, upper)).toBe(upper);
-  expect(gjcSessionFile(root, join(store, "2026-10-01_session", "task.jsonl"))).toBe(session);
+  expect(ompSessionFile(root, lower)).toBe(lower);
+  expect(ompSessionFile(root, upper)).toBe(upper);
+  expect(ompSessionFile(root, join(store, "2026-10-01_session", "task.jsonl"))).toBe(session);
   expect(storeRelative(root, session)).toEqual(["v2-project", "2026-10-01_session.jsonl"]);
   for (const outside of [`${root}-evil\\v2-project\\session.jsonl`, `${root}\\..\\sessions-evil\\v2-project\\session.jsonl`, `\\\\server\\share\\session.jsonl`, root]) {
     expect(storeRelative(root, outside)).toBeNull();
-    expect(gjcSessionFile(root, outside)).toBeNull();
+    expect(ompSessionFile(root, outside)).toBeNull();
   }
 }), 30_000);
 

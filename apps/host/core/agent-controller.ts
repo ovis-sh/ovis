@@ -39,9 +39,7 @@ export interface AgentStores {
   codexHome?: string;
   codexStatuslineHome?: () => string;
   grokHome?: string;
-  museData?: string;
   opencodeDb?: string;
-  devinDbPath?: string;
   hermesHome?: string;
   openCodeStateDir?: string;
 }
@@ -211,13 +209,13 @@ export class AgentController {
   }
 
   transcript(paneId: string) {
-    const { codexHome, devinDbPath, opencodeDb, hermesHome, grokHome, museData } = this.stores;
-    return paneTranscript(paneId, codexHome, undefined, devinDbPath, opencodeDb, hermesHome, grokHome, museData);
+    const { codexHome, opencodeDb, hermesHome, grokHome } = this.stores;
+    return paneTranscript(paneId, codexHome, undefined, opencodeDb, hermesHome, grokHome);
   }
 
   conversation(paneId: string, page: ConversationPage, signal?: AbortSignal) {
-    const { codexHome, devinDbPath, opencodeDb, hermesHome, grokHome, museData } = this.stores;
-    return paneConversation(paneId, codexHome, page, devinDbPath, opencodeDb, hermesHome, grokHome, museData, signal);
+    const { codexHome, opencodeDb, hermesHome, grokHome } = this.stores;
+    return paneConversation(paneId, codexHome, page, opencodeDb, hermesHome, grokHome, signal);
   }
 
   commands(agent: string, cwd: string | null, signal: AbortSignal) {

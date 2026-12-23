@@ -27,7 +27,7 @@ Install, connect and use Ovis on your desktop and phone.
   <img src="screenshots/demo-mobile.gif" width="219" alt="Phone demo: scrolling a chat, opening the session list, approving a Codex command, the terminal with its key bar, and typing a message.">
   <img src="screenshots/mobile-chat.png" width="200" alt="Phone chat view of a Claude Code pane.">
   <img src="screenshots/mobile-terminal.png" width="200" alt="Phone terminal view with the Esc, Tab, Ctrl, arrow and Ctrl+C key bar.">
-  <img src="screenshots/mobile-sessions.png" width="200" alt="Phone session list with Claude Code, Codex, gjc, omo and shell panes and their live status.">
+  <img src="screenshots/mobile-sessions.png" width="200" alt="Phone session list with Claude Code, Codex, omo and shell panes and their live status.">
 </p>
 
 <details>
@@ -165,7 +165,7 @@ Ovis replaces none of them. The terminals it shows from herdr or the Herdr app a
 
 ## Supported agents
 
-Every agent herdr runs shows up with its live status, terminal and alerts. How much of the chat works depends on the agent: all of it for Claude Code; most of it for Codex, omp and omo; part of it for pi, OpenCode, Hermes, Devin CLI, Antigravity, Grok, gjc and the rest of the table, with fewer prompt cards and extras. Any other agent shows the terminal's text where the chat would be, and the real terminal always works.
+Every agent herdr runs shows up with its live status, terminal and alerts. How much of the chat works depends on the agent: all of it for Claude Code; most of it for Codex, omp and omo; part of it for pi, OpenCode, Hermes, Antigravity, Grok and the rest of the table, with fewer prompt cards and extras. Any other agent shows the terminal's text where the chat would be, and the real terminal always works.
 
 The chat view reads the agent's own session files wherever it knows where they are:
 
@@ -175,18 +175,12 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Codex** | Native rollout, with live reply previews, tool results and commentary | ✓ approvals and questions, including queued ones, and the `/model` lists |
 | **omp** | Native session file, in the store the pane's omp writes to (`~/.omp/agent`, a profile's, or its `--session-dir`; on Windows only `~/.omp` and its profiles) | ✓ approvals, questions, and the model picker of `/model` and `/switch` |
 | **omo** | Native session file | ✓ the `/model` list; other menus — use Terminal |
-| **gjc** | Native session file, with the GJC extension installed (below) | — use Terminal |
 | **pi** | Native session file; after `/tree`, the branch in play | ✓ its dialogs: a question, a confirmation, an answer typed in |
-| **Command Code** (`cmd`) | Native session under `~/.commandcode/projects/` (below). Start it from **New workspace**, **New tab with agent…** or **New worktree** on Linux and macOS | ✓ allow once, deny, or answer a question in Chat; hand it back to Terminal |
 | **OpenCode** | Native session in OpenCode 2's database: `~/.local/share/opencode/opencode.db` (`%USERPROFILE%\.local\share\opencode\opencode.db` on Windows), or where `XDG_DATA_HOME` or `OPENCODE_DB` puts it | ✓ on OpenCode 2, its questions and its permission requests (Allow once, Always allow or Deny); other prompts, and OpenCode 1 — use Terminal |
-| **Devin CLI** | Native session when herdr or the live process names it (`devin --resume <id>`); otherwise terminal text | — use Terminal |
 | **Grok** | Native update log on Linux and macOS; Windows uses Terminal | — use Terminal |
 | **Hermes** | Native SQLite session store | — use Terminal |
-| **Muse Code** | **Linux untested with real Muse.** Native session log on macOS and Linux; Windows uses Terminal | — use Terminal |
 | **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger. On Windows, Chat only reads it, while the runtime or `agy --conversation <id>` names the conversation; send from Terminal | — use Terminal |
 | **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** or the setup guide (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | — use Terminal |
-| **GitHub Copilot CLI** | Linux native transcript: run `herdr integration install copilot` before starting the pane, and resume the session in the CLI (`/resume`) if Chat cannot verify it. macOS and Windows use Terminal | ✓ named options of single-choice questions; use Terminal for **Other** and approvals |
-| **Kimi Code** | **Experimental; tested on Linux and Windows, expected on macOS.** Native wire log of the pane's own Kimi process | — use Terminal |
 | **Anything else**, Letta Code and Prime Agent included | The terminal's text | — use Terminal |
 
 While Claude Code writes a reply, Chat can preview the lines visible in its terminal.
@@ -194,35 +188,25 @@ Line breaks and formatting may change when Claude saves the original Markdown.
 For replies longer than 16 KiB, the preview stops growing until the full text is saved.
 If Ovis can't confirm the active session or identify the reply on screen, Chat waits for the saved text.
 
-GJC chat and GJC done alerts need the web UI's GJC extension, and pi needs the web UI's pi
-extension to answer the `ask_user` form of [`@eko24ive/pi-ask`](https://www.npmjs.com/package/@eko24ive/pi-ask)
+pi needs the web UI's pi extension to answer the `ask_user` form of [`@eko24ive/pi-ask`](https://www.npmjs.com/package/@eko24ive/pi-ask)
 from the chat, to suggest the slash commands pi's extensions register, to switch pi's model and
 thinking level from the composer's model pill, to open pi's native Chat view on `herdr-core`
-(including Windows), and to send messages from Chat. Nothing installs them for you: on each PC that runs
-the agent, from a checkout, run
+(including Windows), and to send messages from Chat. Nothing installs it for you: on each PC that runs
+pi, from a checkout, run
 
 ```sh
-bun scripts/install-gjc-integration.ts
 bun scripts/install-pi-integration.ts
 ```
 
-then restart the agent's running sessions. Run it again after an update, and with `--remove` to
-take the extension out. Each writes only its own file (pi's is `~/.pi/agent/extensions/herdr-web-ui.js`, or under
+then restart pi's running sessions. Run it again after an update, and with `--remove` to
+take the extension out. It writes only its own file (`~/.pi/agent/extensions/herdr-web-ui.js`, or under
 `PI_CODING_AGENT_DIR`). A remote PC with only the runtime bundle runs the installer the bundle
-carries with its own server, `cd ~/.local/share/herdr-web-ui/remote-vN && BUN_BE_BUN=1 ./ovis-server scripts/install-gjc-integration.js`
-(or `install-pi-integration.js`; on Windows, in `%LOCALAPPDATA%\herdr-web-ui\remote-vN`, `set BUN_BE_BUN=1`
-then `ovis-server.exe scripts\install-gjc-integration.js` or `ovis-server.exe scripts\install-pi-integration.js`), where `N` is the bundle version. Without
-the extension a GJC pane uses Terminal, and its status can stay on working after a turn ends; a pi-ask
-form stays in Terminal, and a pi pane on `herdr-core` stays in Terminal. [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)
+carries with its own server, `cd ~/.local/share/herdr-web-ui/remote-vN && BUN_BE_BUN=1 ./ovis-server scripts/install-pi-integration.js`
+(on Windows, in `%LOCALAPPDATA%\herdr-web-ui\remote-vN`, `set BUN_BE_BUN=1`
+then `ovis-server.exe scripts\install-pi-integration.js`), where `N` is the bundle version. Without
+the extension a pi-ask form stays in Terminal, and a pi pane on `herdr-core` stays in Terminal. [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)
 runs pi under a home of its own: on Linux, install the pi extension there with
 `PI_CODING_AGENT_DIR=~/.gentle-shell/agent bun scripts/install-pi-integration.ts`.
-
-When Ovis starts Command Code 1.93.4 or later in the 1.x series on local herdr-core, it passes a
-session-only `--mod` that lets a connected device answer a permission request or
-`ask_user_question` in Chat, changing no Command Code settings; **Answer in terminal**, or five
-minutes, returns a prompt to the terminal. For a `cmd` you start yourself, copy
-`apps/host/integrations/cmd-session.ts` to `~/.commandcode/mods/ovis-session.ts` and restart Command Code, so
-Chat follows that session.
 
 **Settings → Chat → Collapse work** controls how work appears on this device. **Off** shows
 commands as they run. **Commands only** folds commands, file reads and edits while keeping
@@ -289,9 +273,9 @@ check its queue in **Terminal** before you send the same message again.
 | Agent | Queue shortcut |
 | --- | --- |
 | Claude Code, Grok, Antigravity | Enter |
-| Codex, Gemini CLI | Tab |
+| Codex | Tab |
 | Pi | Alt+Enter |
-| Oh My Pi, GitHub Copilot CLI | Ctrl+Q |
+| Oh My Pi | Ctrl+Q |
 | OpenCode 2 with a known session | Ctrl+X then Enter |
 | Hermes CLI | Tab or Enter, as indicated by the active prompt |
 
@@ -321,15 +305,14 @@ The strip beside the **Settings** gear shows the plan limits of the AI tools sig
 | Grok | Every account in `~/.grok/auth.json` |
 | Antigravity | None: its own CLI gives its Gemini and other-model quota (`agy usage --json` on 1.5.22 or later, `agy --print /usage` on earlier versions). Its sign-in is never read, as [Antigravity's terms](https://antigravity.google/docs/faq) let only its own CLI use it. The email the CLI prints for `agy login --status` (1.6.1 or later); an earlier CLI's account is not named |
 | OpenCode | OpenCode Go: the `opencode-go` key, else the `opencode` key, and the active console sign-in (`opencode auth login`'s device or browser flow), from `opencode.db` (`~/.local/share/opencode/opencode.db`, or where `XDG_DATA_HOME` and `OPENCODE_DB` put it). An active key takes precedence over the console sign-in; an imported key does not hide it. With no OpenCode 2 store, keys come from `~/.local/share/opencode/auth.json` (`opencode/auth.json` under `XDG_DATA_HOME` when set). If there is no stored key or usable console sign-in, `OPENCODE_API_KEY` can supply the rolling, weekly and monthly limits. A key without Go is left out; a console sign-in without Go is listed without limits |
-| Kimi | Kimi Code: `credentials/kimi-code.json` in `~/.kimi-code` (or the directory `KIMI_CODE_HOME` names), or the global region's `kimi-code-env-*.json` beside it. A sign-in the CLI scoped to another API base (`KIMI_CODE_BASE_URL`) is not read. The nickname or email from the account's profile |
 
 Only providers with a sign-in, or with another tool's record of one (below), are shown, each account named by its email (a login for Copilot). Where each sign-in lives and which endpoint states its limits follows [OpenUsage](https://github.com/robinebers/openusage).
 
 - **Read only.** The server never refreshes a token: Claude, Codex, Cursor and Grok rotate refresh tokens, and a refresh the tool did not make would sign it out. An expired or refused sign-in says so; using the tool once may renew it, and otherwise sign in again (**Sign in again** for Claude and Codex).
-- **Accounts used through another tool.** Ovis never reads another tool's sign-in. Where **Oh My Pi** or **Gajae Code** keeps its own record of Claude's limits in its `agent.db`, Ovis shows that record, marked **Recorded by Oh My Pi** or **Recorded by Gajae Code** with how long ago.
+- **Accounts used through another tool.** Ovis never reads another tool's sign-in. Where **Oh My Pi** keeps its own record of Claude's limits in its `agent.db`, Ovis shows that record, marked **Recorded by Oh My Pi** with how long ago.
 - **Asked only while someone looks.** Nothing runs in the background, and the server asks a provider at most every five minutes.
 - **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version, its sign-in and, opened, its accounts; **Settings → Permissions** and **Settings → Models** set how New workspace starts each agent. An agent that another agent or a script starts through `ovis sdk` uses the saved permission too. Within each provider you order the accounts and hide any, and **Plan limits** picks the limit the strip shows.
-- **Add an account.** **Other accounts → Add account** signs in to Claude, Codex, Cursor, GitHub Copilot, Grok, Antigravity, OpenCode or Kimi in a new terminal tab, or connects a CLIProxyAPI **Hub** by its URL and server-saved management key. For Claude Code and Codex a dialog shows the sign-in page to open (only on the provider's own address) and takes the code Claude's page shows, which Ovis types into the login and keeps nowhere.
+- **Add an account.** **Other accounts → Add account** signs in to Claude, Codex, Cursor, GitHub Copilot, Grok, Antigravity or OpenCode in a new terminal tab, or connects a CLIProxyAPI **Hub** by its URL and server-saved management key. For Claude Code and Codex a dialog shows the sign-in page to open (only on the provider's own address) and takes the code Claude's page shows, which Ovis types into the login and keeps nowhere.
 - **The server's PC only.** Remote PCs are not included.
 - **Claude's limits from its own status line.** Where Anthropic's usage endpoint is refused (it
   answers 403 from some networks), turn on **Read Claude's limits from its status line** in

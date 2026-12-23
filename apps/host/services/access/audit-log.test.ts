@@ -157,7 +157,7 @@ describe("what the log keeps of a command", () => {
     for (const token of ["ghp_abcdefghijklmnopqrstuvwxyz0123456789", "sk-live-abcdefghijklmnop", "xoxb-1234-5678-abcdef", "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9.e30.x", "Zk3s9QpL2mN8vR4tY7uW1xA6cE0bH5jD"]) {
       expect(firstWord(`${token} --flag`)).toBe("[redacted]");
     }
-    for (const command of ["claude", "codex", "/model", "opencode", "gemini-cli"]) expect(firstWord(`${command} x`)).toBe(command);
+    for (const command of ["claude", "codex", "/model", "opencode", "prime-agent"]) expect(firstWord(`${command} x`)).toBe(command);
   });
 
   it("reads a quoted assignment whole, and skips what env's own options take", () => {

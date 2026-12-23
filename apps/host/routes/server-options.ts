@@ -55,12 +55,9 @@ export type ServerOptions = {
   /** Only the local host opts into editing this home. A transcript store alone is read-only. */
   codexStatuslineHome?: () => string;
   grokHome?: string;
-  /** Muse Code's data directory; defaults to XDG_DATA_HOME/muse or ~/.local/share/muse. Tests use an isolated store. */
-  museData?: string;
   /** OpenCode's database; defaults to where OpenCode finds it (OPENCODE_DB, XDG_DATA_HOME). Tests use an isolated store. */
   opencodeDb?: string;
   openCodeStateDir?: string;
-  devinDbPath?: string;
   hermesHome?: string;
   /** whose agent skill folders Settings → Agents shows and changes (agent-skills.ts); unset, this account's home and environment. Tests pass a throwaway one. */
   agentSkillsUser?: { home: string; env: Readonly<Record<string, string | undefined>> };

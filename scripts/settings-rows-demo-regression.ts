@@ -336,7 +336,7 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       // Models lists, after Claude Code and Codex, every catalog agent whose launch takes a model; "effort" finds those
       // with an effort select (agentLaunchMode.ts CAPABILITIES), in the catalog's order
       assert.deepEqual(await found.locator("[data-section='agent-models'] .settings-row .settings-label").allTextContents(),
-        ["Claude Code", "Codex", "GitHub Copilot", "Antigravity", "Command Code", "Hermes"], `${width}px: a found agent's model and effort sit on its own row, under its name`);
+        ["Claude Code", "Codex", "Antigravity", "Hermes"], `${width}px: a found agent's model and effort sit on its own row, under its name`);
       await closeSettings(page);
 
       const chatSettings = `${url}?settings=chat&section=chat-more`;

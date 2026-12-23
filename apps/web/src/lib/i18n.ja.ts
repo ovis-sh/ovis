@@ -722,7 +722,7 @@ const BASE: Record<string, string> = {
   "Any turn finished": "毎ターンの完了",
   "Any turn finished takes in the long ones.": "毎ターンの完了をオンにすると、長いターンも含めて通知します。",
   "Stopped on an error": "エラーで停止",
-  "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "エラーで終わったターン。Claude Code、Codex、OmO、GJC、Letta が報告します",
+  "A turn that ended on an error, as Claude Code, Codex, OmO and Letta report it": "エラーで終わったターン。Claude Code、Codex、OmO、Letta が報告します",
   "Task for another agent finished": "ほかのエージェントのタスク完了",
   "An agent finished a task another agent gave it. When off, you hear once the agent that gave it finishes.": "エージェントが、ほかのエージェントから受けたタスクを終えたとき。オフにすると、依頼したエージェントが終わったときに通知します。",
   "Next": "次へ",

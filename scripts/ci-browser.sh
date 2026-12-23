@@ -152,7 +152,6 @@ run_script scripts/chat-virtual-part4-browser-qa.ts
 run_script scripts/chat-hold-visible-row-regression.ts
 run_script scripts/chat-fallback-browser-qa.ts
 run_script scripts/grok-chat-browser-qa.ts
-run_script scripts/copilot-chat-browser-qa.ts
 run_script scripts/omo-plan-browser-regression.ts
 run_script scripts/tap-targets-demo-regression.ts
 run_script scripts/agent-skill-menu-part1-demo-regression.ts

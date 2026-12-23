@@ -309,7 +309,7 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
     return page.fresh ? { ...known.body } : body;
   }
   const etag = response.headers.get("etag");
-  if (!polled || body.recovery === "waiting") return body;
+  if (!polled) return body;
   conversationAnswers.delete(url);
   if (etag !== null) {
     const bytes = conversationAnswerBytes(body, response.headers.get("content-length"), response.headers.get("content-encoding"));

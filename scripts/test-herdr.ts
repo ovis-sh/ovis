@@ -122,13 +122,13 @@ async function startingAlone<T>(socket: string, run: () => Promise<T>): Promise<
 }
 
 /**
- * The agent kinds a contract test launches with no program behind it ("muse"). On a PC where that CLI
+ * The agent kinds a contract test launches with no program behind it ("cline"). On a PC where that CLI
  * is installed, a pane would run the real one, which checks for updates and writes beside itself in
  * the user's bin: these stand-ins, first on the test server's PATH, exit as a missing command does.
  */
 export function agentStandIns(dir: string): string {
   mkdirSync(dir, { recursive: true });
-  for (const name of ["muse"]) {
+  for (const name of ["cline"]) {
     const path = join(dir, name);
     writeFileSync(path, "#!/bin/sh\nexit 127\n");
     chmodSync(path, 0o755);
@@ -278,7 +278,7 @@ async function serveTestHerdr(herdr: string, socket: string, spawned: (child: Bu
   // a server left running from before any of these directories existed has panes reading those files, the
   // user's agents on their PATH, or the user's plugins, as has one an older checkout started since: it is
   // stopped, and started again below
-  if ((!existsSync(zdotdir) || !existsSync(config) || (standIns !== null && !existsSync(join(standIns, "muse"))) || await runsPlugins(socket)) && await answers(socket)) {
+  if ((!existsSync(zdotdir) || !existsSync(config) || (standIns !== null && !existsSync(join(standIns, "cline"))) || await runsPlugins(socket)) && await answers(socket)) {
     Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own } });
     for (const deadline = Date.now() + 15_000; await answers(socket);) {
       if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not stop`);

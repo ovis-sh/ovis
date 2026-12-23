@@ -27,10 +27,10 @@ function sessionPath(): string {
   return join(root, "session.jsonl");
 }
 
-type Source = "claude-transcript" | "omp-transcript" | "omo-transcript" | "kimi-transcript";
+type Source = "claude-transcript" | "omp-transcript" | "omo-transcript";
 const look = async (path: string, more: { source?: Source; live?: () => boolean; signal?: AbortSignal } = {}) => {
   const source = more.source ?? "claude-transcript";
-  return (await readSettled({ path, checkWindow: false, ...more, source }, () => transcriptPage(source, path, { prompts: 10 })))?.value;
+  return (await readSettled({ path, ...more, source }, () => transcriptPage(source, path, { prompts: 10 })))?.value;
 };
 /** What a reader that starts afresh finds in the file as it is, in one go: the rules a scan ahead must keep to. */
 const afresh = (path: string, source: Source = "claude-transcript") => {
@@ -199,7 +199,7 @@ describe("the first look at a long transcript", () => {
     process.env["CLAUDE_CONFIG_DIR"] = home;
     try {
       const gone = new AbortController();
-      const asked = await judged(async () => expect(await paneConversation(pane.pane_id, undefined, {}, undefined, undefined, undefined, undefined, undefined, gone.signal).catch((error: Error) => error.message)).toBe("the page that asked is gone"), () => gone.abort());
+      const asked = await judged(async () => expect(await paneConversation(pane.pane_id, undefined, {}, undefined, undefined, undefined, gone.signal).catch((error: Error) => error.message)).toBe("the page that asked is gone"), () => gone.abort());
       expect(asked.all).toBeGreaterThan(MB);
       expect(clearScans.has(path)).toBe(true);
       forgetPaneTranscriptState(pane.pane_id);
@@ -414,7 +414,7 @@ describe("other agents' transcripts", () => {
   const said = (n: number, role: string, text: string) => `${JSON.stringify({ type: "message", id: String(n), message: { role, content: [{ type: "text", text }] } })}\n`;
   const lines = (clearType: string) => Array.from({ length: 300 }, (_, n) => n === 150 ? `${JSON.stringify({ type: clearType, customType: clearType })}\n` : said(n, n % 2 === 0 ? "user" : "assistant", `text ${n} ${"x".repeat(300)}`)).join("")
     + `${JSON.stringify({ type: "model_change", provider: "p", modelId: "m2" })}\n${said(301, "user", "last")}`;
-  for (const source of ["omp-transcript", "omo-transcript", "kimi-transcript"] as const) {
+  for (const source of ["omp-transcript", "omo-transcript"] as const) {
     it(`${source}: a scan ahead finds what one go finds`, async () => {
       threshold = scanAheadForTests(4096);
       const path = sessionPath();

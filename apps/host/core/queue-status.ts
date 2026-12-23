@@ -20,7 +20,6 @@ interface TurnEvidence {
  */
 export function statusForQueue(paneId: string, status: AgentStatus, { roster, turns, claudeAgents }: TurnEvidence): AgentStatus {
   if (!isAgentAtRest(status)) return status;
-  if (roster.agent(paneId) === "copilot" && turns.get(paneId)?.stopped?.kind === "copilot") return "working";
   if (roster.agent(paneId) !== "claude") return status;
   // nor one at rest on its Stop hook's word alone: another Stop hook may keep the turn going (turns.checkStops), and a
   // queued message typed into it would be taken in mid-turn. herdr's own rest releases it

@@ -86,9 +86,9 @@ it("asks the pane's PC to move it beside another pane, holding that PC's focus f
   expect(movingHerdrFocusOn("office")).toBe(false);
 });
 
-it("offers installed Copilot in agent menus while filtering missing and unsupported agents", async () => {
+it("offers an installed agent in agent menus while filtering missing and unsupported agents", async () => {
   const agents = [
-    { kind: "copilot", label: "GitHub Copilot", installed: true },
+    { kind: "opencode", label: "OpenCode", installed: true },
     { kind: "hermes", label: "Hermes", installed: false },
     { kind: "unknown", label: "Unknown", installed: true },
     { kind: "claude", label: "Claude Code" },
@@ -100,15 +100,15 @@ it("offers installed Copilot in agent menus while filtering missing and unsuppor
   expect(await fetchAgentKinds()).toEqual([agents[3]!]);
 });
 
-it("offers Copilot from an older remote bridge without installation metadata", async () => {
+it("offers an agent from an older remote bridge without installation metadata", async () => {
   const requests: string[] = [];
-  const copilot = { kind: "copilot", label: "GitHub Copilot" };
+  const opencode = { kind: "opencode", label: "OpenCode" };
   globalThis.fetch = (async (url: string) => {
     requests.push(url);
-    return Response.json({ agents: [copilot, { kind: "hermes", label: "Hermes", installed: false }] });
+    return Response.json({ agents: [opencode, { kind: "hermes", label: "Hermes", installed: false }] });
   }) as typeof fetch;
 
-  expect(await fetchAgentKinds("remote-pc")).toEqual([copilot]);
+  expect(await fetchAgentKinds("remote-pc")).toEqual([opencode]);
   expect(requests).toEqual(["/api/machines/remote-pc/agents"]);
 });
 

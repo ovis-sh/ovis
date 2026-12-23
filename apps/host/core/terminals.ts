@@ -44,7 +44,7 @@ export function validGeometry(cols: unknown, rows: unknown): { cols: number; row
 
 export function createTerminalRegistry({ options, clients, stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending, holdPendingPane, attached, transcriptChanged, inputReady, end }: {
   nativeControl?: ((socket: string) => Promise<string | null>) | undefined;
-  options: { codexHome?: string; devinDbPath?: string; opencodeDb?: string; hermesHome?: string; grokHome?: string; museData?: string;
+  options: { codexHome?: string; opencodeDb?: string; hermesHome?: string; grokHome?: string;
     herdrFailure?: HerdrFailureView };
   clients: Set<Client>;
   stopped: () => boolean;
@@ -105,7 +105,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   const conversations = new ConversationMonitor((paneId, signature) => {
     transcriptChanged?.(paneId);
     notifyConversation(paneId, signature);
-  }, options.codexHome, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome, options.museData, notifyConversationDelta);
+  }, options.codexHome, options.opencodeDb, options.hermesHome, options.grokHome, notifyConversationDelta);
 
   function releaseConversation(paneId: string): void {
     let followed = false;

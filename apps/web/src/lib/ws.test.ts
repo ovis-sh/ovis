@@ -377,11 +377,11 @@ it.each(["queued", "held", "unsupported", "sent"] as const)("keeps Stop's second
   let stop: (() => void) | undefined;
   function Composer() {
     const { abortTurn, dropSecondEscape } = useTypedKeys({
-      agent: "devin", agentStatus: "working", paneId: pane, socketRef, termRef, stopKeyRef: { current: null },
+      agent: "kilo", agentStatus: "working", paneId: pane, socketRef, termRef, stopKeyRef: { current: null },
     } as TypedKeysDeps);
     stop = abortTurn;
     actions = useComposerSends({
-      agent: "devin", agentStatus: "working", paneId: pane, paneRef, socketRef, queueOwner: pane, machineId: "local",
+      agent: "kilo", agentStatus: "working", paneId: pane, paneRef, socketRef, queueOwner: pane, machineId: "local",
       pendingScopeRef: { current: "scope" }, draftHeldForRef: { current: null }, stillOpenRef: { current: null },
       heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false }, answering: null, pendingAnswer: null,
       stillOpenNotedRef: { current: false }, chatNavigation: { current: 0 }, sessionRef: { current: null },
