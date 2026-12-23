@@ -127,7 +127,10 @@ export function core(socket: string): Runtime {
     async history(terminal, lines) {
       // a program on the alternate screen keeps its own: herdr-core would turn its wheel to read it, in front of whoever looks
       const { screen, alternate } = await attach(socket, await single(terminal));
-      return alternate ? Bun.stripANSI(screen) : z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines })).text;
+      if (alternate) return Bun.stripANSI(screen);
+      // it answers the whole screen, and so many lines from above that
+      const { text } = z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines }));
+      return text.trimEnd().split("\n").slice(-lines).join("\n");
     },
     async type(pane, input) {
       await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : keys(input.key));
