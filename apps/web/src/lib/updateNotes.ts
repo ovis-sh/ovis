@@ -49,6 +49,13 @@ export function rememberReload(storage: Pick<Storage, "getItem" | "setItem">, pa
   storage.setItem(RELOADED_KEY, JSON.stringify([...pairs, pair].slice(-RELOADED_PAIRS)));
 }
 
+/** A page that runs the PC's release was brought by its reload: that pair is one a reload clears, offered again after a way back. */
+export function forgetReloadsTo(storage: Pick<Storage, "getItem" | "setItem">, revision: string): void {
+  const pairs = reloadedPairs(storage);
+  const kept = pairs.filter((pair) => !pair.endsWith(`->${revision}`));
+  if (kept.length < pairs.length) storage.setItem(RELOADED_KEY, JSON.stringify(kept));
+}
+
 /**
  * A check reports nothing available while it runs, so `available` is not asked: the notes must not
  * leave every five minutes under someone reading them.

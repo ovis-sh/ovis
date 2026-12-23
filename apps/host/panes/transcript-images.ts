@@ -11,12 +11,12 @@ import { GROK_IMAGE_REF, grokImage } from "../agents/grok/grok.ts";
 import { AGY_MEDIA_REF, agyImage } from "../agents/agy/agy.ts";
 import { piBranchRecords } from "../agents/pi/pi-tree.ts";
 import { COPILOT_IMAGE_REF, copilotImage } from "../agents/copilot/copilot.ts";
-import { boundSteps, checkBoundFile, ConversationUnavailable, type FileIdentity, readBound, TRANSCRIPT_WINDOW_BYTES } from "../agents/common/conversation-shared.ts";
+import { boundSteps, checkBoundFile, ConversationUnavailable, type FileIdentity, readBound } from "../agents/common/conversation-shared.ts";
 import { isContextClear, omoTaskResults, PI_IMAGE_REF, PI_PROMPT_IMAGE_REF, piImageBlock, piMessage, piNotice, piPromptImages, piResults } from "../agents/common/transcript-records.ts";
 import { skillPromptMessage } from "../agents/common/skill-activity.ts";
 import { CLAUDE_IMAGE_REF, claudeImageType, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { clearScans, rememberPaneRead, pictureChecks } from "./transcript-state.ts";
-import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore } from "./transcript-stream.ts";
+import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore, scanTurn, seenBytesStandSteps } from "./transcript-stream.ts";
 import { type ResolvedTranscript, resolveTranscript } from "./transcript-paths.ts";
 
 export async function conversationImage(paneId: string, ref: string, codexHome?: string, opencodeDb?: string, grokHome?: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
@@ -344,16 +344,7 @@ export async function transcriptImageAsync(path: string, ref: string): Promise<T
   // the file the lease pins is the one the path names as the lookup begins, not one put there while it waited its turn
   const authorized = authorizedFile(path);
   if (authorized === null) return null;
-  try { return await imageTurn(path, () => transcriptReader.read(path, (file) => finishAsync(boundSteps([[path, authorized]], transcriptImageSteps(path, ref, true, file, began))), { follow: true })); } catch { return null; }
-}
-
-const imageTurns = new Map<string, Promise<void>>();
-function imageTurn<T>(path: string, read: () => Promise<T>): Promise<T> {
-  const turn = (imageTurns.get(path) ?? Promise.resolve()).then(read);
-  const done = turn.then(() => {}, () => {});
-  imageTurns.set(path, done);
-  void done.then(() => { if (imageTurns.get(path) === done) imageTurns.delete(path); });
-  return turn;
+  try { return await scanTurn(path, () => transcriptReader.read(path, (file) => finishAsync(boundSteps([[path, authorized]], transcriptImageSteps(path, ref, true, file, began))), { follow: true })); } catch { return null; }
 }
 
 function sameImageFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
@@ -454,17 +445,6 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
 
 const samePicture = (left: TranscriptPicture | null, right: TranscriptPicture | null): boolean => left === null || right === null ? left === right
   : left.mediaType === right.mediaType && Buffer.from(left.bytes).equals(right.bytes);
-
-/** Whether the file still holds what the scan of `stream` read of it, digested in the windows it was read in. */
-function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
-  const raw = { ...stream, hidden: undefined };
-  let digest = 0n;
-  for (let position = stream.seen!.from; position < stream.length; position += TRANSCRIPT_WINDOW_BYTES) {
-    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES)), digest);
-    yield;
-  }
-  return digest === stream.seen!.digest;
-}
 
 /** Where the bytes to check start for a lookup the record at `decided` decides (longTranscript). `undefined`: it searched the file. */
 const checkFrom = (stream: TranscriptStream, bytes: PictureBytes, decided: number | undefined): number =>
@@ -676,10 +656,11 @@ export function piTranscriptImage(path: string, ref: string, leaf?: string): { m
  * (omoFile), which every open is then held to instead of the file the path names as the lookup begins.
  */
 export async function ompTranscriptImage(path: string, ref: string, anchor?: string | null, source: "omp-transcript" | "omo-transcript" = "omp-transcript", exact?: FileIdentity): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
-  // every open of the transcript, after each await too, is held to the file the path names as the lookup begins
+  // every open of the transcript, after each await too, is held to the file the path names as the lookup begins,
+  // not one put there while it waited its turn
   const authorized = authorizedFile(path);
   if (authorized === null) return null;
-  try { return await finishAsync(boundSteps([[path, exact ?? authorized]], ompTranscriptImageSteps(path, ref, anchor, source))); } catch { return null; }
+  try { return await scanTurn(path, () => finishAsync(boundSteps([[path, exact ?? authorized]], ompTranscriptImageSteps(path, ref, anchor, source)))); } catch { return null; }
 }
 
 /**

@@ -6,6 +6,7 @@
 import { countRuntime } from "../runtime/quality.ts";
 import { agyBinding } from "../panes/agy-selection.ts";
 import { claudeNotReady, InputDraftError } from "./claude-live-box.ts";
+import { goesOnceStarted } from "./claude-start.ts";
 import { pendingFault, pendingText, submitFraming, WithheldEnterError, type WithheldAction } from "./composer.ts";
 import { type Client, type SocketLike, connectionOf, send } from "./connections.ts";
 import { hostConnection, personConnection } from "./connection-kinds.ts";
@@ -544,6 +545,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (omoFault) throw new HerdrError(omoFault.code, omoFault.message);
           }
           sendingAt = new Date().toISOString();
+          /** For a Codex on Ovis's own server that takes typed text as keys (keyed-paste.ts), and a send that no other path has to type. */
+          let typeKeys: (() => Promise<void>) | undefined;
           if (current) {
             const cold = await pinPiSession(submitted, current.identity, current.recognized, current.processes);
             if (waitsForOmp()) return queueForOmp();
@@ -575,6 +578,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               await typeGuarded();
               return;
             }
+            const asKeys = () => typeGuarded({ sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols, size: () => paneSize(attachments.get(message.pane_id)) });
             // A Codex that takes its text as keys (keyed-paste.ts); one on the server Ovis started for it takes the text there
             if (takesKeys(current.identity.agent, current.processes) && current.identity.codexSelection === undefined
               && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && !message.send_anyway) {
@@ -582,9 +586,12 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               // an older app's bare /resume, as submitText and the queue above answer it: nothing is typed
               const command = prepareCommandSend(current.pane, framed.text);
               if (command?.withheld) { noteSubmitted(message.pane_id, framed.text, command); return; }
-              await typeGuarded({ sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols, size: () => paneSize(attachments.get(message.pane_id)) });
+              await asKeys();
               return;
             }
+            // what that server does not take is typed as for any other (submitText answers `untyped`)
+            if (takesKeys(current.identity.agent, current.processes)
+              && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && !message.send_anyway) typeKeys = asKeys;
           }
           const authorize = () => {
             authorizeSocket(client);
@@ -603,8 +610,9 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               submittedAgyVisit: current?.identity.agent === "agy" ? arrival.agyVisit : undefined,
               standaloneCodexCommand,
             }), submittedClaude: claude,
-            agySelection: current?.identity.agySelection, agyBound: true, expectedTarget: message.expected_target ?? message.pending_target,
+            agySelection: current?.identity.agySelection, agyBound: true, expectedTarget: message.expected_target ?? message.pending_target, keyed: typeKeys !== undefined,
           });
+          if (turn === "untyped") return typeKeys?.();
           if (turn?.task) started(turn.task);
           if (turn) behindCodexTurn(message.pane_id, turn.over);
         };
@@ -766,6 +774,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             : { ok: false, code: "pending_busy", message: "This message is already being sent" };
           if (item.identity.unverifiedLaunch) return { ok: false, ...item.identity.unverifiedLaunch };
           if (item.message.state === "uncertain") return { ok: false, code: "pending_uncertain", message: "Check the terminal before sending this message again" };
+          // a press while its Claude still starts leaves it as it is: refused, it would be held and wait for another
+          if (goesOnceStarted(item)) return { ok: true };
           let dispatched = false;
           const reply = await pending.resend(item.paneId, item.message.id,
             new Bun.CryptoHasher("sha256").update(item.message.text).digest("hex"), async (): Promise<SubmitReply> => {

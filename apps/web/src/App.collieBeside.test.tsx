@@ -4,13 +4,15 @@ import type { MachineEvent } from "../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot, TabInfo, WorkspaceInfo } from "../../../packages/protocol/protocol.ts";
 import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { App } from "./App.tsx";
+import { AppPaneSlots } from "./AppPaneSlots.tsx";
 import type { ChatTimelineProps, ChatTimelineRow } from "./components/ChatTimeline.tsx";
 import * as timelineLoader from "./components/chatTimelineLoader.ts";
 import { installAppGlobals } from "./lib/appWindow.fixture.ts";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
 import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
-import { actUntil, openPage, type Page } from "./lib/page.fixture.ts";
-import { SettingsProvider } from "./lib/settings.ts";
+import { changedProps, memoProps } from "./lib/memoProps.fixture.ts";
+import { actUntil, openPage, reactProps, type Page } from "./lib/page.fixture.ts";
+import { SettingsProvider, useSettings } from "./lib/settings.ts";
 import { storeSplit, type SplitState, type SplitTarget } from "./lib/split.ts";
 import { rememberViewedPane } from "./lib/lastViewedPane.ts";
 import { storeSelection } from "./lib/useSplitView.ts";
@@ -54,7 +56,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await page.close(); });
 
-interface Shown { push: (snapshot: SessionSnapshot) => Promise<void>; herdrFocus: (pane: string) => Promise<void>; writes: string[] }
+interface Shown { push: (snapshot: SessionSnapshot) => Promise<void>; herdrFocus: (pane: string) => Promise<void>; turn: (collie: boolean) => Promise<void>; writes: string[] }
 
 async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal", pcs = [], follow = false }: { collie?: boolean; start?: string; view?: "chat" | "terminal"; pcs?: (typeof OTHER_PC)[]; follow?: boolean } = {}): Promise<void> {
   const { window } = page;
@@ -91,8 +93,10 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
   window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: view, followHerdrFocus: follow }));
   window.localStorage.setItem("ovis:collie", String(collie));
   storeSelection("local", start);
+  let update: ReturnType<typeof useSettings>["update"];
+  const Switch = () => { ({ update } = useSettings()); return null; };
   try {
-    await page.render(<SettingsProvider><App /></SettingsProvider>);
+    await page.render(<SettingsProvider><Switch /><App /></SettingsProvider>);
     await actUntil(() => sockets.length > 0, "the page's connection");
     await act(async () => { for (const wire of sockets) { wire.open(); wire.snapshot(["machine-events"]); } });
     const listening = () => sockets.find((wire) => wire.sent.some((frame) => frame.type === "machine-events"));
@@ -102,6 +106,7 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
     };
     await check({
       writes,
+      turn: (collie) => act(async () => { update({ collie }); }),
       push: (snapshot) => { now = snapshot; return event({ type: "machines", machines: machines() }); },
       herdrFocus: (pane) => event({ type: "machine-message", machine_id: "local", message: { type: "pane-focused", pane_id: pane } }),
     });
@@ -198,6 +203,13 @@ describe("a worktree's name in its Collie's Chat", () => {
       await shows("c1 o1*");
       await click(close("o1")[0]!);
       await shows("c1*");
+      await press("fix-cart");
+      await shows("c1* o1");
+      // a press on the ✕ takes the focus along, and the ✕ goes with its pane
+      await act(async () => { close("o1")[0]!.focus(); });
+      await click(close("o1")[0]!);
+      await shows("c1*");
+      await actUntil(() => slotOf("c1").querySelector("textarea") === document.activeElement, "the keys to go back to the Collie");
     });
   });
 
@@ -351,5 +363,53 @@ describe("the pane beside a Collie and the rest of the page", () => {
       expect(slotOf("c1").querySelector(".markdown code")?.outerHTML).toBe("<code>fix-cart</code>");
       expect(all(".worktree-name")).toEqual([]);
     }, { collie: false, view: "chat" });
+  });
+
+  it("goes and comes back with the switch, on the open page", async () => {
+    await app(async ({ turn }) => {
+      await press("fix-cart");
+      await shows("c1* o1");
+      await turn(false);
+      await shows("c1*");
+      expect(names()).toEqual([]);
+      await turn(true);
+      await press("fix-tax");
+      await shows("c1* z1");
+    }, { view: "chat" });
+  });
+});
+
+// App draws again for many things the panes do not show. The pane area is memoized so that they cost it nothing, which one
+// prop made anew in App undoes for every person, also with the switch off.
+describe("the pane area while the page draws again with nothing changed", () => {
+  /** The props of the pane area that App makes anew each time it is drawn, none being the page's own change. */
+  const madeAnew = async (): Promise<string[]> => {
+    // what the page still loads changes them too, and is over at some time: only a prop made anew is new every time
+    const deadline = Bun.nanoseconds() + 5e9;
+    for (;;) {
+      const before = memoProps(page.container, AppPaneSlots);
+      const drawn = reactProps(page.one(".app"));
+      await act(async () => { page.window.dispatchEvent(new page.window.PopStateEvent("popstate")); });
+      expect(reactProps(page.one(".app"))).not.toBe(drawn);
+      const changed = changedProps(before, memoProps(page.container, AppPaneSlots));
+      if (changed.length === 0 || Bun.nanoseconds() > deadline) return changed;
+    }
+  };
+
+  it.each<[string, { collie?: boolean; phone?: boolean; name?: string; split?: SplitState; shown?: string }]>([
+    ["the Collie's switch off", { collie: false }],
+    ["a Collie open", {}],
+    ["a Collie open on a phone", { phone: true }],
+    ["a worktree beside its Collie", { name: "fix-cart", shown: "c1* o1" }],
+    ["the person's own split", { split: ownSplit("a", here("z1")), shown: "c1* z1" }],
+  ])("is given the same props with %s", async (_, { collie = true, phone = false, name, split, shown = "c1*" }) => {
+    wide = !phone;
+    if (split) storeSplit(split);
+    await app(async () => {
+      await chatDrawn();
+      if (name) await press(name);
+      await shows(shown);
+      expect(await madeAnew()).toEqual([]);
+    }, { collie, view: "chat" });
   });
 });

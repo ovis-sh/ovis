@@ -1,6 +1,6 @@
 import { isPiQuestionnaireScreen } from "./pi-questionnaire.ts";
 import { readers } from "./index.ts";
-import { claudeAskWaits, claudeModelListWaits, CLAUDE_EFFORT_GUARD_RE } from "./claude.ts";
+import { claudeAskWaits, claudeListWaits } from "./claude.ts";
 import { codexModelListWaits } from "./codex.ts";
 import { copilotOtherEditor } from "./copilot-question.ts";
 import { hermesModalWaits } from "./hermes.ts";
@@ -44,7 +44,7 @@ export const registry = {
    * hold messages for good.
    */
   waits(agent: string, screen: string, atRest = false): boolean {
-    return (agent === "pi" && isPiQuestionnaireScreen(screen)) || claudeModelListWaits(screen) || claudeModelListWaits(screen, CLAUDE_EFFORT_GUARD_RE) || (agent === "codex" && codexModelListWaits(screen))
+    return (agent === "pi" && isPiQuestionnaireScreen(screen)) || claudeListWaits(screen) || (agent === "codex" && codexModelListWaits(screen))
       || (agent === "claude" && claudeAskWaits(screen))
       || (agent === "copilot" && copilotOtherEditor(screen)) || (agent === "hermes" && hermesModalWaits(screen))
       || (agent === "agy" && (agyWriteInWaits(screen) || agyApprovalLeftToTerminal(screen))) || (agent === "kiro" && kiroApprovalLeftToTerminal(screen))

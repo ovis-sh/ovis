@@ -16,6 +16,7 @@ import { flushSync } from "react-dom";
 import "./Composer.css";
 
 import type { AgentStatus, ClientRole, ConversationMetadata, PlanSummary, SlashCommand } from "../../../../packages/protocol/protocol.ts";
+import { useBlockedNote } from "./useBlockedNote.ts";
 import { AttachmentTiles, type ComposerNote } from "./ComposerAttachments.tsx";
 import {
   COMPOSER_MEASURE_CLS,
@@ -360,6 +361,7 @@ export function Composer({
     cardNote.current = null;
     setNote((current) => current === kept.note ? null : current);
   }, [card?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a card is its id
+  const waitOf = useBlockedNote(agentStatus, card !== null, setNote);
   const quickOpen = settings.showQuickReplies;
   const quickReplies = quickReplyButtons(settings);
   textRef.current = text;
@@ -742,7 +744,7 @@ export function Composer({
     const sent = text;
     const sentAttachments = attachments;
     let sendId: number | undefined;
-    const askedOf = openCard.current;
+    const askedOf = openCard.current, waitEnded = waitOf();
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (result === true) {
         try {
@@ -757,7 +759,7 @@ export function Composer({
       if (result === false) turnedAway?.();
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
-      if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
+      if (typeof result === "string" && (!showsAnswer(result, askedOf) || waitEnded(result))) return;
       if (typeof result === "object" && "withheld" in result) {
         if (sentComments.length || sentAttachments.length || message !== sent) {
           setNote(submitNote("submit_partial", result.note));

@@ -37,7 +37,6 @@ export const UPDATES_KO: Record<string, string> = {
   "herdr could not be updated, and it printed nothing to say why.": "herdr를 업데이트하지 못했어요. 이유가 출력되지 않았어요.",
   "The server was updated. Save any unsent drafts, then": "서버가 업데이트되었습니다. 보내지 않은 초안을 저장한 뒤",
   "This tab still runs {version} until it is reloaded.": "이 탭은 새로 고칠 때까지 계속 {version} 버전입니다.",
-  "App updated. Save unsent drafts before reloading.": "앱이 업데이트되었습니다. 새로 고치기 전에 보내지 않은 초안을 저장하세요.",
   "Part of the app could not load. Save unsent drafts, then reload.": "앱 일부를 불러오지 못했습니다. 보내지 않은 초안을 저장한 뒤 새로 고치세요.",
   "Ovis was updated on this PC. Restart it there to load the update.": "PC의 Ovis가 업데이트되었습니다. 업데이트를 적용하려면 PC에서 다시 시작하세요.",
   "A newer release was published after you chose this update, so nothing was installed. Check again to review it.": "이 업데이트를 고른 뒤 새 릴리스가 나와서 설치를 취소했습니다. 업데이트를 다시 확인해서 새 릴리스를 살펴보세요.",

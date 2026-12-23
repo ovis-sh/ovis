@@ -14,7 +14,7 @@ import { agentManifests, agentRename, HerdrError, paneProcessInfo, paneRead } fr
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { requestFault } from "../herdr/worded-errors.ts";
 import { paneControl, terminalModelReason, type PaneLane } from "../pane-models/pane-control.ts";
-import { agentLaunch } from "../panes/agent-launch.ts";
+import { agentLaunch, launchedAs } from "../panes/agent-launch.ts";
 import { withDataRoutes } from "../panes/command-data-send.ts";
 import { rememberPaneCommands, scanPaneCommands } from "../panes/commands.ts";
 import { readCodexHistoryView } from "../panes/codex-history-view.ts";
@@ -96,7 +96,7 @@ export class AgentController {
   delivery({ deliverySnapshot, ...input }: Delivery): ReturnType<typeof createPendingDelivery> {
     const submitText = createSubmitText({ ...input, options: this.stores, currentLifetime: this.sessions.currentHerdrLifetime });
     return createPendingDelivery({
-      ...input, options: { ...this.stores, currentLifetime: this.sessions.currentHerdrLifetime }, submitText,
+      ...input, options: { ...this.stores, currentLifetime: this.sessions.currentHerdrLifetime }, submitText, launchedAs,
       clientSnapshot: deliverySnapshot, captureLifetime: this.sessions.captureLifetime,
     });
   }
