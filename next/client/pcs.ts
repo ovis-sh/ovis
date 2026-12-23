@@ -14,7 +14,7 @@ export class Pcs {
   #written = new Map<string, number>();
 
   /** `before` is what was kept of each PC, by its address. The PC the page came from leads, and names the others. */
-  constructor(private readonly before: ReadonlyMap<string, PcKept>) { this.#look(); }
+  constructor(private readonly before: Map<string, PcKept>) { this.#look(); }
 
   readonly views = (): readonly PcView[] => this.#views;
   readonly subscribe = (changed: () => void): (() => void) => {
@@ -38,7 +38,11 @@ export class Pcs {
   #look = (): void => {
     const own = this.#open("");
     const addresses = ["", ...(pcOf(own.view())?.others ?? []).map(({ id }) => `/pc/${encodeURIComponent(id)}`)];
-    for (const [address, connection] of this.#connections) if (!addresses.includes(address)) { connection.close(); this.#connections.delete(address); void keep(`pc:${address}`, undefined); }
+    for (const [address, connection] of this.#connections) if (!addresses.includes(address)) {
+      connection.close();
+      for (const known of [this.#connections, this.#written, this.before]) known.delete(address);
+      void keep(`pc:${address}`, undefined);
+    }
     this.#views = addresses.map((address) => this.#open(address).view());
     this.#keeping ??= setTimeout(this.keepNow, KEEP_EVERY_MS);
     for (const changed of this.#changed) changed();

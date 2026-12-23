@@ -488,6 +488,7 @@ jobs:
             ./packages/hc/socket-transport.live.test.ts
             ./next/server/runtime.contract.test.ts
             ./next/server/terminal.contract.test.ts
+            ./next/server/talk.contract.test.ts
           )
           # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
           herdr_files=(

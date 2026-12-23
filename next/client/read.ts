@@ -8,7 +8,7 @@ export class ReadMarks {
   #changed = new Set<() => void>();
   private constructor(private all: ReadonlyMap<string, number | null>) {
     // one key for each mark, so that two tabs do not undo each other's
-    onKept((key) => { if (key.startsWith("read:")) void marks().then((all) => this.#set(all)); });
+    onKept((key) => { if (key.startsWith("read:")) void this.#refresh(); });
   }
   static async open(): Promise<ReadMarks> { return new ReadMarks(await marks()); }
 
@@ -35,6 +35,12 @@ export class ReadMarks {
     if (over.length === 0) return;
     this.#set(new Map([...this.all].filter(([key]) => !over.includes(key))));
     for (const key of over) void keep(`read:${key}`, undefined);
+  }
+
+  async #refresh(): Promise<void> {
+    const before = this.all, all = await marks();
+    // a mark made here meanwhile is not in what was read
+    if (this.all === before) this.#set(all); else await this.#refresh();
   }
 
   #set(all: ReadonlyMap<string, number | null>): void {

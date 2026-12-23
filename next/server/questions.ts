@@ -1,0 +1,91 @@
+import type { Agent, Asked, Screen } from "../agents/agent.ts";
+import { agentOf } from "../agents/index.ts";
+import type { Question } from "../protocol/v1.ts";
+import type { Runtime, State } from "./runtime.ts";
+
+/** One look at a pane with an agent: all of it from one moment. */
+export interface Look {
+  state: State;
+  agent: Agent | undefined;
+  screen: Screen;
+  /** What it asks; without options and `write` where only its terminal shows that. */
+  question: Question | null;
+}
+
+/** For a dialog that only the terminal can show: the person is told that there is one. */
+const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
+
+/** Whether two questions read the same: one asked again, or still the same one. */
+export const alike = (one: Question, other: Question): boolean =>
+  JSON.stringify([one.text, one.about, one.options]) === JSON.stringify([other.text, other.about, other.options]);
+
+/** For so many questions it is remembered what became of them. */
+const KEPT = 1_000;
+function keep(map: Map<string, number>, id: string, value: number): void {
+  map.set(id, value);
+  if (map.size > KEPT) map.delete(map.keys().next().value!);
+}
+
+/**
+ * The questions on the screens of the agents. A question's id says which time it was asked: it is made of the runtime's
+ * mark, which moves on with every change of the status, and of what the dialog says. So the same dialog asked again is
+ * another question, and a question keeps its id when Ovis starts again.
+ */
+export class Questions {
+  /** How often an answer was handed in to a dialog that looks like this one and has this mark: what stands there then is another question. */
+  #answered = new Map<string, number>();
+  /** When each was seen here first. */
+  #seen = new Map<string, number>();
+
+  constructor(private readonly runtime: Runtime) {}
+
+  /** null for a pane without an agent. Fails where the status never rests long enough to read a screen. */
+  async look(pane: string): Promise<Look | null> {
+    for (let tries = 0; tries < 10; tries++) {
+      const state = await this.runtime.state(pane);
+      if (!state) return null;
+      const screen = await this.runtime.screen(pane);
+      // the status changed meanwhile: this screen may show the question before or after
+      if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
+      const agent = agentOf(state.agent);
+      const read = agent?.question?.(screen) ?? null;
+      // of a dialog that shows only a part of its command nobody may answer the whole
+      const asked = read && !read.cut ? read : read || state.status === "blocked" ? UNREADABLE : null;
+      return { state, agent, screen, question: asked && this.#question(pane, state, asked) };
+    }
+    throw new Error(`The status of ${pane} does not rest`);
+  }
+
+  /** The same, but given a moment while the screen and the status do not agree: programs tell and draw one a little after the other. */
+  async settled(pane: string): Promise<Look | null> {
+    for (let looks = 1; ; looks++) {
+      const look = await this.look(pane);
+      if (!look?.agent?.question || looks === 5) return look;
+      const { question, state: { status } } = look;
+      // no question is believed at the second look: a program that draws itself anew shows none for a moment
+      if (question ? (status === "blocked" || status === "unknown") && question.options.length > 0 : looks > 1) return look;
+      await Bun.sleep(100);
+    }
+  }
+
+  /** For how long it has been on the screen, as far as anybody looked. */
+  shownFor(id: string): number {
+    return Date.now() - (this.#seen.get(id) ?? Infinity);
+  }
+
+  /** An answer to `id` was handed in: from now on what stands there is another question, whose id this answers. */
+  hand(id: string): string {
+    const [like] = id.split("~") as [string];
+    const times = (this.#answered.get(like) ?? 0) + 1;
+    keep(this.#answered, like, times);
+    return `${like}~${times}`;
+  }
+
+  #question(pane: string, { mark, since }: State, asked: Asked): Question {
+    const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
+    const times = this.#answered.get(like);
+    const id = times ? `${like}~${times}` : like;
+    if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());
+    return { kind: "question", id, pane, asked: since ?? this.#seen.get(id)!, ...asked };
+  }
+}

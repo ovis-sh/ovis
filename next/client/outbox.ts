@@ -47,8 +47,8 @@ export class Outbox {
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
-    await outbox.#read();
     onKept((key) => { if (key.startsWith("sent:")) void outbox.#read(); });
+    await outbox.#read();
     return outbox;
   }
 
@@ -97,7 +97,7 @@ export class Outbox {
   #work(): void {
     for (const sent of this.#items) {
       const lane = JSON.stringify([sent.address, sent.pane, sent.what.kind]);
-      if (!isOpen(sent) || this.#busy.has(lane)) continue;
+      if (!isOpen(sent) || this.#busy.has(lane) || this.#writing.has(sent.request)) continue;
       this.#busy.add(lane);
       void this.#handOver(sent).finally(() => { this.#busy.delete(lane); this.#work(); });
     }
@@ -105,11 +105,14 @@ export class Outbox {
 
   async #handOver(sent: Sent): Promise<void> {
     const { request, what } = sent;
-    while (this.#items.some((item) => item.request === request && isOpen(item))) {
+    // another tab may settle or forget it meanwhile
+    const open = (): boolean => this.#items.some((item) => item.request === request && isOpen(item));
+    while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
       const receipt = await ask(sent, () => { unsure = false; }).catch(() => null);
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why } : {} });
+      if (!open()) return;
       this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
       await new Promise<void>((resolve) => {
         const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
@@ -134,7 +137,7 @@ async function ask({ request, address, pane, what }: Sent, never: () => void): P
     const answer = await post(`${at}/files?name=${encodeURIComponent(attached.name)}`, attached.file, 10 * PATIENCE_MS).catch(() => null);
     if (!answer) { never(); return null; }
     if (!answer.ok) return { request, result: "refused", why: "failed" };
-    attached.path = Uploaded.parse(await answer.json()).path;
+    attached.path = Uploaded.parse(answer.said).path;
   }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text }
@@ -149,17 +152,17 @@ export async function act(url: string, body: { request: string; [more: string]: 
   if (!answer) return null;
   if (!answer.ok) return { request: body.request, result: "refused", why: "failed" };
   // a receipt this client does not know: something was done, and nobody can say what
-  return Receipt.safeParse(await answer.json()).data ?? { request: body.request, result: "unclear" };
+  return Receipt.safeParse(answer.said).data ?? { request: body.request, result: "unclear" };
 }
 
-/** null where another answered in the PC's place, that could not reach it or wants a sign-in first. */
-async function post(url: string, body: BodyInit, patience: number): Promise<Response | null> {
+/** The whole answer, within `patience`; null where another answered in the PC's place, that could not reach it or wants a sign-in first. */
+async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; said: unknown } | null> {
   const over = new AbortController();
   const timer = setTimeout(() => over.abort(), patience);
   try {
     const answer = await fetch(url, { method: "POST", body, signal: over.signal });
     if (answer.status === 504) throw new Error("Nobody knows whether the PC took it");
-    return [401, 403, 429, 502, 503].includes(answer.status) ? null : answer;
+    return [401, 403, 429, 502, 503].includes(answer.status) ? null : { ok: answer.ok, said: answer.ok ? await answer.json() : null };
   } finally { clearTimeout(timer); }
 }
 
