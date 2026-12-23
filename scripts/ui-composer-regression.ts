@@ -641,43 +641,6 @@ export async function uiComposerFiles(m: UiShared, s: UiSetup, a: UiDesktopPage)
     await until(async () => /^@\S*twelfth-\S* 한$/.test(await composer.inputValue()), "the path joins the committed candidate");
     held.clear();
     await composer.fill("");
-    await page.evaluate(() => {
-      class FakeSpeech {
-        lang = ""; continuous = false; interimResults = false;
-        onaudiostart: (() => void) | null = null; onresult: ((event: unknown) => void) | null = null;
-        onerror: ((event: unknown) => void) | null = null; onend: (() => void) | null = null;
-        start() { (window as unknown as { fakeSpeech: FakeSpeech }).fakeSpeech = this; setTimeout(() => this.onaudiostart?.(), 0); }
-        stop() { setTimeout(() => this.onend?.(), 0); }
-        abort() { this.onend?.(); }
-      }
-      const speech = window as unknown as Record<string, unknown>;
-      speech.realSpeech = { SpeechRecognition: speech.SpeechRecognition, webkitSpeechRecognition: speech.webkitSpeechRecognition };
-      Object.assign(window, { SpeechRecognition: FakeSpeech, webkitSpeechRecognition: FakeSpeech });
-    });
-    await selectPane(paneA);
-    await selectPane(paneB);
-    await composer.pressSequentially("/");
-    await pickFiles("thirteenth.txt");
-    await until(() => held.has("thirteenth.txt"), "thirteenth upload in flight");
-    await finish("thirteenth.txt");
-    await Bun.sleep(300);
-    assert.equal(await composer.inputValue(), "/", "the path waits on the lone slash");
-    const mic = page.locator(".composer .voice-mic");
-    await mic.focus();
-    await page.keyboard.press("Enter");
-    await until(() => page.evaluate(() => "fakeSpeech" in window), "dictation listening");
-    await Bun.sleep(1200);
-    await page.evaluate(() => (window as unknown as { fakeSpeech: { onresult: (event: unknown) => void } }).fakeSpeech.onresult({ results: { length: 1, 0: { isFinal: true, 0: { transcript: "review this" } } } }));
-    await page.keyboard.press("Enter");
-    await until(async () => /@\S*thirteenth-\S* /.test(await composer.inputValue()), "the path goes in once dictation ends the command");
-    assert.match(await composer.inputValue(), /review this/);
-    await page.evaluate(() => {
-      const speech = window as unknown as Record<string, unknown>;
-      Object.assign(window, speech.realSpeech as object);
-      delete speech.realSpeech;
-      delete speech.fakeSpeech;
-    });
-    await composer.fill("");
     await selectPane(paneA);
     await selectPane(paneB);
     held.clear();
@@ -694,7 +657,7 @@ export async function uiComposerFiles(m: UiShared, s: UiSetup, a: UiDesktopPage)
     const tileRemove = page.locator(".composer-attachment button");
     while (await tileRemove.count() > 0) await tileRemove.first().click();
     await composer.fill("");
-    console.log("PASS paths wait for a /command, typed or dictated, or an IME composition to finish, and selections keep their direction");
+    console.log("PASS paths wait for a typed /command or an IME composition to finish, and selections keep their direction");
 
     const MAX_COMPOSER_CHARS = 20_000; // apps/web/src/lib/compose.ts; importing it would load the app's modules here
     const statusHint = page.locator(".composer-status-hint");

@@ -411,9 +411,7 @@ const BASE: Record<string, string> = {
   "Held message — review and send": "保留的消息。请检查后发送",
 
 
-  "Dictate (hold)": "听写（按住）",
   "Hold message in chat": "在聊天中暂存消息",
-  "Voice input needs HTTPS": "语音输入需要 HTTPS",
   "This browser is not signed in to this PC any more. Pair it again in Settings → PCs & devices.": "此浏览器已不再登录此电脑。请在设置 → 电脑和设备中重新配对。",
   "That item no longer exists on the PC. Refresh and try again.": "该项目在电脑上已不存在。请刷新后重试。",
   "It changed on the PC while you were acting. Check it and try again.": "你操作期间电脑上的内容已更改。请检查后重试。",

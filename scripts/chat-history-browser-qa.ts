@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { VOICE_DEFAULTS, type VoiceStatus } from "../packages/protocol/voice.ts";
 import type { HerdrUiConfig } from "../packages/protocol/protocol.ts";
 import type {} from "./chat-history-fixture.tsx";
 import { parseAgyTranscript } from "../apps/host/agents/agy/agy.ts";
@@ -42,8 +41,6 @@ try {
     if (path.endsWith("/pane/omo-tasks")) return Response.json({ tasks: [], runs: [] });
     // the composer's model pill asks whether the pane's agent takes a model change; this fictional server's agents do not
     if (path.endsWith("/pane/model")) return Response.json({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } }, { status: 404 });
-    // a desktop's composer asks whether dictation can work here before it shows the mic
-    if (path === "/api/voice") return Response.json({ configured: false, source: null, ...VOICE_DEFAULTS } satisfies VoiceStatus);
     // the app checks the bridge's health; this fictional server has none. Served from the folder below, the read threw
     // ENOENT in this handler, and Bun ends the run with exit 1 after every check passed
     if (path === "/api/health") return new Response(null, { status: 404 });

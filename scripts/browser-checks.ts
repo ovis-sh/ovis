@@ -69,8 +69,8 @@ export const BROWSER_SURFACES: readonly BrowserSurface[] = [
   },
   {
     id: "composer",
-    summary: "Message composer, drafts, attachments, dictation, slash skills and Send / Stop controls",
-    sources: /^(?:apps\/web\/src\/components\/(?:Composer|Voice|Attachment|Skill)|apps\/web\/src\/lib\/(?:composer|draft|voice|i18n\/(?:composer|settings-composer))|server\/core\/composer|packages\/protocol\/voice)/,
+    summary: "Message composer, drafts, attachments, slash skills and Send / Stop controls",
+    sources: /^(?:apps\/web\/src\/components\/(?:Composer|Attachment|Skill)|apps\/web\/src\/lib\/(?:composer|draft|i18n\/(?:composer|settings-composer))|server\/core\/composer)/,
     scripts: /^scripts\/(?:composer-|restored-draft-|agent-skill-menu-|new-session-skills-)/,
   },
   {

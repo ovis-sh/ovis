@@ -30,8 +30,6 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "github", label: t("GitHub"), aliases: [t("Show pull requests"), t("pull requests PR badge gh")].join(" ") },
     { id: "experimental", label: t("Experimental"), aliases: `${t("Start a replaced server again")} ${t("Named agent groups")} ${t("Lock pinned agents")} ${t("Collie")} ${t("Codex panes: let Codex select and scroll")} ${t("OMP: side conversations chip")}` },
     { id: "about", label: t("About"), aliases: t("version update release herdr") },
-    { id: "chat", section: "voice", label: t("Voice input"), aliases: t("dictation microphone speech openai") },
-    { id: "chat", section: "voice-more", label: t("Dictation language"), aliases: "" },
     { id: "environments", section: "devices", label: t("Connected to this PC"), aliases: t("machines computers ssh bridge plugins phone pair relay QR code Remote PCs") },
     { id: "agents", section: "guide", label: t("Setup guide"), aliases: t("onboarding first run getting started welcome") },
     { id: "appearance", section: "typography", label: t("Typography"), aliases: [t("Interface font size"), t("Interface font"), t("Terminal font"), t("Terminal font size"), t("Chat font"), t("Chat font size")].join(" ") },
@@ -41,7 +39,6 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "chat", section: "file-viewer", label: t("Web links"), aliases: t("Browser for links") },
     { id: "chat", section: "quick-replies", label: t("Quick replies"), aliases: t("Show above the message box") },
     { id: "environments", section: "sidebar-pcs", label: t("Show in sidebar"), aliases: t("hide PCs on this device") },
-    { id: "chat", section: "openai-key", label: t("OpenAI API key"), aliases: "" },
     { id: "usage", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
     { id: "usage", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
   ];

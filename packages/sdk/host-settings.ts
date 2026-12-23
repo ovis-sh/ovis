@@ -5,7 +5,6 @@ import { machinePath, type RuntimeName } from "../protocol/machines.ts";
 import type { UpdateInstallRequest, StatuslineState, UsageReport } from "../protocol/protocol.ts";
 import { readInstalledNotes, readUpdateNotes, type HerdrUpdateStatus, type InstalledNotes, type UpdateNotes, type UpdateRequest, type UpdateStatus } from "../protocol/update.ts";
 import type { TelemetryChange, TelemetryStatus } from "../protocol/telemetry.ts";
-import type { VoiceConfigUpdate, VoiceStatus } from "../protocol/voice.ts";
 import type { UsageAccountRemoval, UsageLoginAccounts, UsageLoginCode, UsageLoginFollowed, UsageLoginPrompt, UsageLoginProvider, UsageLoginRequest, UsageLoginStarted } from "../protocol/usage-login.ts";
 import { ApiError, type HostHttp } from "./host-http.ts";
 import { USAGE_PROVIDERS_QUERY } from "./resource-requests.ts";
@@ -225,13 +224,6 @@ export function createSettingsRequests(http: HostHttp) {
     return (await response.json()) as TelemetryStatus;
   }
 
-  /** GET /api/voice: whether the server holds a key; the key itself never comes back. */
-  async function fetchVoiceStatus(): Promise<VoiceStatus> {
-    const response = await apiFetch("/api/voice", { cache: "no-store" });
-    if (!response.ok) throw await errorFrom("/api/voice", response);
-    return (await response.json()) as VoiceStatus;
-  }
-
   /** Settings → Alerts → Also send to: the destination this PC also posts its alerts to, its URL or token masked. */
   function fetchAlertWebhook(): Promise<AlertWebhookView> {
     return getJson<AlertWebhookView>("/api/alerts/webhook", { cache: "no-store" });
@@ -253,13 +245,6 @@ export function createSettingsRequests(http: HostHttp) {
     if (!response.ok) throw await errorFrom("/api/alerts/webhook/test", response);
   }
 
-  /** PUT /api/voice/config: ApiError 409 `key_from_env` when the key comes from OVIS_OPENAI_API_KEY. */
-  async function saveVoiceConfig(update: VoiceConfigUpdate): Promise<VoiceStatus> {
-    const response = await apiFetch("/api/voice/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(update) });
-    if (!response.ok) throw await errorFrom("/api/voice/config", response);
-    return (await response.json()) as VoiceStatus;
-  }
-
   function fetchMovePlan(signal: AbortSignal): Promise<MovePlanResponse> {
     return getJson("/api/runtime/move", { cache: "no-store", signal });
   }
@@ -275,7 +260,7 @@ export function createSettingsRequests(http: HostHttp) {
     requestUpdate, fetchHerdrUpdate, switchRuntime, fetchMoveSuggestion, answerMoveSuggestion, startMove,
     stopMovePane, prepareStopAll, confirmStopAll, prepareEndPrevious, confirmEndPrevious, reopenMoveAgents,
     installHerdrCore, cancelMove, requestHerdrUpdate, fetchPreferences, savePreferences, fetchTelemetry,
-    changeTelemetry, fetchVoiceStatus, fetchAlertWebhook, saveAlertWebhook, removeAlertWebhook, testAlertWebhook,
-    saveVoiceConfig, fetchMovePlan, fetchSystem,
+    changeTelemetry, fetchAlertWebhook, saveAlertWebhook, removeAlertWebhook, testAlertWebhook,
+    fetchMovePlan, fetchSystem,
   };
 }

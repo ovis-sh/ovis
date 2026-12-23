@@ -9,5 +9,4 @@ export const WorkspacePullRequestsDialog = lazyComponent(() => import("./Workspa
 export const NewSessionDialog = lazyComponent(() => import("./NewSessionDialog.tsx").then((m) => m.NewSessionDialog));
 export const PullRequestsOverviewDialog = lazyComponent(() => import("./PullRequestsOverviewDialog.tsx").then((m) => m.PullRequestsOverviewDialog));
 export const WorktreeRequestDialog = lazyComponent(() => import("./WorktreeDialog.tsx").then((m) => m.WorktreeRequestDialog));
-export const KeyBarMic = lazyComponent(() => import("./KeyBarMic.tsx").then((m) => m.KeyBarMic));
 export const SideQuestions = lazyComponent(() => import("./SideQuestions.tsx").then((m) => m.SideQuestions));

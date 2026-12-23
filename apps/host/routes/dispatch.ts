@@ -41,7 +41,6 @@ import type { ServerOptions } from "./server-options.ts";
 import type { CLIProxyRoutes } from "./cliproxy-routes.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
-import { handleVoiceRequest, type VoiceService } from "../services/voice.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { deviceRoutes } from "./device-routes.ts";
 import { runtimeRoutes, updateRoutes } from "./runtime-routes.ts";
@@ -112,7 +111,6 @@ export interface RequestServices {
   readonly systemSampler: SystemSampler | null;
   /** the state folder's fonts/, served to every device that may read this PC (apps/host/services/user-fonts.ts) */
   readonly fontsDir: string;
-  readonly voice: VoiceService;
   readonly browserSnapshot: <S extends SessionSnapshot>(snapshot: S) => S;
   readonly core: ReturnType<typeof createCore>;
   readonly seen: SeenStore;
@@ -231,14 +229,12 @@ function accountRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> 
   return NO_ROUTE;
 }
 
-/** CLIProxy, voice, and where alerts go: a webhook and push. */
+/** CLIProxy and where alerts go: a webhook and push. */
 function notifyRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, permissions } = route;
-  const { cliProxyRoutes, voice } = ctx.services;
+  const { cliProxyRoutes } = ctx.services;
   const { push, alertWebhook } = ctx.services.core;
   if (pathname === "/api/cliproxy" || pathname.startsWith("/api/cliproxy/")) { ctx.timeout(request, 60); return cliProxyRoutes.handle(request); }
-  // a long clip can keep a non-streaming provider silent past Bun's 10 s idle limit before the first line
-  if (pathname === "/api/voice" || pathname.startsWith("/api/voice/")) { ctx.timeout(request, 180); return handleVoiceRequest(request, pathname, voice); }
 
   // Settings → Alerts → Also send to: one destination this PC also posts its alerts to (a watching device: none, above)
   if (pathname === "/api/alerts/webhook" || pathname === "/api/alerts/webhook/test") return (async () => {

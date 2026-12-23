@@ -29,7 +29,6 @@ function fixtureSettings() {
     terminalInputMode: "line",
     terminalFontSize: 17,
     chatFontSize: 19,
-    voiceLanguage: "en-GB",
     terminalFontFamily: "Fixture Terminal Font Canary",
     chatFontFamily: "Fixture Chat Font Canary",
     quickReplies: ["Fixture quick reply canary"],
@@ -138,7 +137,6 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
       assert.equal(event.settings?.terminalInputMode, "line", "the preview shows the selected input-mode enum");
       assert.equal(event.settings?.terminalFontSize, 17, "the preview shows the selected numeric font size");
       assert.equal(event.settings?.chatFontSize, 19);
-      assert.equal(event.settings?.voiceLanguage, "en-GB");
       assert.equal(event.settings?.terminalFontCustom, true);
       assert.equal(event.settings?.chatFontCustom, true);
       assert.equal(event.settings?.quickRepliesCustom, true);

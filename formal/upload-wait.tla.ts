@@ -161,7 +161,7 @@ export const cancels = (): void => {
   asked = null;
   stale = true;
 };
-/** Words that come another way: dictated, or a quote. */
+/** Words that come another way: a quote. */
 export const isWrittenTo = (): void => { if (open && written < 2 && change()) written += 1; };
 export const anotherTabWrites = (): void => { if (open && replacements === 0 && change()) replacements += 1; };
 export const conversationChanges = (): void => { if (conversation !== "two" && change()) conversation = "two"; };

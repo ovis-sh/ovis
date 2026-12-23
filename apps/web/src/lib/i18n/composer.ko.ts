@@ -1,7 +1,7 @@
 /**
  * Korean for the keys only the composer files use:
  * components/Composer.tsx and the parts cut out of it (SOURCE_LABEL in ComposerMenu.tsx; PART_FILES in lib/i18n.test.ts lists them), components/SideQuestions.tsx, components/ComposerModel.tsx, components/ComposerNotices.tsx,
- * components/VoiceInput.tsx, components/SecretInput.tsx, components/TerminalInput.tsx,
+ * components/SecretInput.tsx, components/TerminalInput.tsx,
  * components/PendingMessages.tsx, lib/compose.ts, components/PromptCard.tsx, lib/promptAnswer.ts,
  * and ../../../packages/protocol/card-text.ts (CARD_TEXT, the card text the bridge writes itself).
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
@@ -126,23 +126,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "{name} could not be attached": "{name} 파일을 첨부하지 못했습니다",
   "Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.": "보내지 않음: 터미널에 Claude Code의 되감기 대화상자가 열려 있습니다. 그곳에서 마치거나 닫은(Esc) 뒤 이 메시지를 보내세요.",
   "Not updated: the question on screen may have changed.": "갱신되지 않음: 화면의 질문이 바뀌었을 수 있습니다.",
-  "The dictation does not fit in the box": "받아쓴 내용이 입력창 한도를 넘어 넣지 않았습니다",
-  "No speech was heard": "말소리가 들리지 않았습니다",
-  "Add an OpenAI API key in Settings > Voice input": "설정 > 음성 입력에서 OpenAI API 키를 추가하세요",
-  "Cancel dictation": "받아쓰기 취소",
-  "Insert dictation": "받아쓰기 내용 삽입",
-  "Dictate": "받아쓰기",
-  "No microphone found": "마이크를 찾을 수 없습니다",
-  "Microphone access was denied; allow it in the browser's site settings (the icon beside the address bar), or type your message instead.": "마이크 권한이 거부되어, 브라우저의 사이트 설정(주소창 옆 아이콘)에서 허용하거나 대신 메시지를 입력하세요.",
-  "Speech recognition is off or unavailable on this device": "이 기기의 음성 인식이 꺼져 있거나 사용할 수 없습니다",
-  "No microphone input": "마이크 입력 없음",
-  "Ready…": "준비…",
-  "Recording": "녹음 중",
-  "Recording is too long": "녹음이 너무 깁니다",
-  "The OpenAI key was refused": "OpenAI 키가 거부되었습니다",
-  "This browser cannot record audio": "이 브라우저에서는 오디오를 녹음할 수 없습니다",
-  "Transcribing…": "음성 변환 중…",
-  "Transcription failed": "음성 변환에 실패했습니다",
   "Use the suggestion": "제안 사용",
   "Send “{reply}”": "“{reply}” 보내기",
   "Skills and files": "스킬과 파일",

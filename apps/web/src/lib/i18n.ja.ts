@@ -407,9 +407,7 @@ const BASE: Record<string, string> = {
   "Undo": "元に戻す",
   "Held message — review and send": "保持中のメッセージ。確認して送信してください",
 
-  "Dictate (hold)": "音声入力（長押し）",
   "Hold message in chat": "チャットでメッセージを保留",
-  "Voice input needs HTTPS": "音声入力には HTTPS が必要です",
   "This browser is not signed in to this PC any more. Pair it again in Settings → PCs & devices.": "このブラウザーはもうこの PC にサインインしていません。設定 → PCとデバイスでもう一度ペアリングしてください。",
   "That item no longer exists on the PC. Refresh and try again.": "その項目は PC にもうありません。更新してからもう一度お試しください。",
   "It changed on the PC while you were acting. Check it and try again.": "操作中に PC 側で変更されました。確認してからもう一度お試しください。",

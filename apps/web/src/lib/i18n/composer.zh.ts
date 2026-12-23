@@ -1,7 +1,7 @@
 /**
  * Simplified Chinese for the keys only the composer files use:
  * components/Composer.tsx and the parts cut out of it (SOURCE_LABEL in ComposerMenu.tsx; PART_FILES in lib/i18n.test.ts lists them), components/SideQuestions.tsx, components/ComposerModel.tsx, components/ComposerNotices.tsx,
- * components/VoiceInput.tsx, components/SecretInput.tsx, components/TerminalInput.tsx,
+ * components/SecretInput.tsx, components/TerminalInput.tsx,
  * components/PendingMessages.tsx, lib/compose.ts, components/PromptCard.tsx, lib/promptAnswer.ts,
  * and ../../../packages/protocol/card-text.ts (CARD_TEXT, the card text the bridge writes itself).
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
@@ -126,23 +126,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "{name} could not be attached": "无法附加 {name}",
   "Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.": "未发送：终端中 Claude Code 的回退对话框处于打开状态。请先在那里完成或关闭它（Esc），再发送此消息。",
   "Not updated: the question on screen may have changed.": "未更新：屏幕上的问题可能已经变化。",
-  "The dictation does not fit in the box": "听写内容超出输入框上限，未插入",
-  "No speech was heard": "没有听到语音",
-  "Add an OpenAI API key in Settings > Voice input": "请在设置 > 语音输入中添加 OpenAI API 密钥",
-  "Cancel dictation": "取消听写",
-  "Insert dictation": "插入听写内容",
-  "Dictate": "听写",
-  "No microphone found": "未找到麦克风",
-  "Microphone access was denied; allow it in the browser's site settings (the icon beside the address bar), or type your message instead.": "麦克风权限已被拒绝，请在浏览器的网站设置（地址栏旁的图标）中允许使用，或改为输入消息。",
-  "Speech recognition is off or unavailable on this device": "此设备的语音识别已关闭或不可用",
-  "No microphone input": "没有麦克风输入",
-  "Ready…": "就绪…",
-  "Recording": "录音中",
-  "Recording is too long": "录音时间过长",
-  "The OpenAI key was refused": "OpenAI 密钥被拒绝",
-  "This browser cannot record audio": "此浏览器无法录制音频",
-  "Transcribing…": "正在转录…",
-  "Transcription failed": "转录失败",
   "Use the suggestion": "使用建议",
   "Send “{reply}”": "发送“{reply}”",
   "Skills and files": "技能和文件",

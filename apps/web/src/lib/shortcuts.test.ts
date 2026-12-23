@@ -212,17 +212,15 @@ describe("shortcutDisplayKeys", () => {
     expect(shortcutDisplayKeys("quote-chat", shortcutOverrides)).toEqual([]);
   });
 
-  it("keeps Off for both fixed chords after loading device settings", () => {
-    const overrides = sanitizeShortcutOverrides({ voice: null, "hold-message": null });
-    expect(shortcutDisplayKeys("voice", overrides)).toEqual([]);
+  it("keeps Off for the fixed chord after loading device settings", () => {
+    const overrides = sanitizeShortcutOverrides({ "hold-message": null });
     expect(shortcutDisplayKeys("hold-message", overrides)).toEqual([]);
   });
 
-  it("shows the default chord, custom chord, disabled state, and uncustomizable voice chord", () => {
+  it("shows the default chord, custom chord and disabled state", () => {
     expect(shortcutDisplayKeys("palette", {})).toEqual(["Mod", "Shift", "K"]);
     expect(shortcutDisplayKeys("toggle-view", { "toggle-view": "p" })).toEqual(["Mod", "Shift", "P"]);
     expect(shortcutDisplayKeys("settings", { settings: null })).toEqual([]);
-    expect(shortcutDisplayKeys("voice", { voice: "p" })).toEqual(["Mod", "Shift", "Space"]);
   });
 
   it("lists the composer's Alt+Enter hold, never dispatched or rebound", () => {

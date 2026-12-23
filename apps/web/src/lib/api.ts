@@ -26,8 +26,8 @@ export const {
   setStatusline, cliProxyRequest, fetchUpdateStatus, fetchUpdateNotes, fetchInstalledNotes, requestUpdate,
   fetchHerdrUpdate, switchRuntime, fetchMoveSuggestion, answerMoveSuggestion, startMove, stopMovePane,
   prepareStopAll, confirmStopAll, prepareEndPrevious, confirmEndPrevious, reopenMoveAgents, installHerdrCore,
-  cancelMove, requestHerdrUpdate, fetchPreferences, savePreferences, fetchVoiceStatus, fetchAlertWebhook,
-  saveAlertWebhook, removeAlertWebhook, testAlertWebhook, saveVoiceConfig,
+  cancelMove, requestHerdrUpdate, fetchPreferences, savePreferences, fetchAlertWebhook,
+  saveAlertWebhook, removeAlertWebhook, testAlertWebhook,
 } = host.settings;
 
 export const {

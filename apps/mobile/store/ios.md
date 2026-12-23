@@ -11,8 +11,8 @@ build, the listing, the privacy and age answers, and the review notes. Screensho
 (`MARKETING_VERSION`) and build (`CURRENT_PROJECT_VERSION`) in the project's build settings, which
 the app and its extension share (not a target's General tab). Signing is automatic with no team
 set: the owner picks the team in Xcode (section 3). GitHub Actions signs by hand instead, changing
-only its own checkout (section 3). `Info.plist` holds the camera, microphone and
-speech recognition texts and `ITSAppUsesNonExemptEncryption = false`, so uploads skip the export
+only its own checkout (section 3). `Info.plist` holds the camera
+text and `ITSAppUsesNonExemptEncryption = false`, so uploads skip the export
 compliance question. The privacy manifest is `apps/mobile/ios/App/App/PrivacyInfo.xcprivacy` (section 5).
 
 ## 2. Apple's sites (the owner)
@@ -271,9 +271,7 @@ refuse addresses that are not an Ovis server, which is an app change, not a form
 > no internet the app shows its own screen instead ("Can't connect to the internet"): type demo in
 > its address field and tap Connect. Either way it runs the full
 > interface with made-up agents and terminals, entirely on the phone. "Scan QR code" uses the camera only to read the
-> pairing code a computer shows. The app uses the microphone for voice input the user chooses:
-> turning Voice input on in Settings briefly opens it to ask for access; the mic button or the
-> keyboard shortcut starts dictation.
+> pairing code a computer shows.
 
 ## 8. Guideline 4.2
 

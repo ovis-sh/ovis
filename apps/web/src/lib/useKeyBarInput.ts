@@ -44,7 +44,7 @@ export interface KeyBarInputs {
   toggleDirect: () => void;
 }
 
-/** What the key bar and the input line type: paste, quick replies, History and text keys, dictation, attached files. */
+/** What the key bar and the input line type: paste, quick replies, History and text keys, attached files. */
 export function useKeyBarInput({ machineId, settings, updateSettings, coarse, directTyping, secretActive, t, socketRef, paneRef, stackRef, lineRef, activeRef, presentedRef, secretRef, observeRef, heldRef, endedRef, releasedRef, inputLineRef, selectionSheetGeneration, attachFilesRef, gridPasteRef, noteClipboard, setInputError, commitComposing, sendTerminalLine, insertTerminalText, toggleDirect }: KeyBarInputs) {
   // what a paste into the line is for: this PC's pane on this connection, while it can type there.
   // Read at the tap and once the clipboard answers (TerminalInput.tsx): any difference drops the paste
@@ -168,12 +168,5 @@ export function useKeyBarInput({ machineId, settings, updateSettings, coarse, di
     if (typed === false) setInputError(t("Not sent. Reconnect and try again."));
     else void typed.then((result) => { if (result !== true) setInputError(result); });
   }, [commitComposing, insertTerminalText, putInLine, sendReply, t]);
-  // a terminal asking for a password takes nothing that was said: kept in the draft, it would be
-  // stored in the clear, so it is dropped (the mic is hidden while one asks, but a take can end there)
-  const holdDictation = useCallback((text: string, owner: string) => {
-    const pane = paneRef.current;
-    if (pane !== null && owner === paneStorageId(machineId, pane) && secretActiveRef.current) return;
-    writeTerminalDraft(owner, (readTerminalDraft(owner) + text).slice(0, TERMINAL_LINE_LIMIT));
-  }, [machineId]);
-  return { pasteTarget, attachTarget, sendReply, floatingBar, sendLine, insertLine, pasteFromBar, sentLines, putInLine, typeText, holdDictation };
+  return { pasteTarget, attachTarget, sendReply, floatingBar, sendLine, insertLine, pasteFromBar, sentLines, putInLine, typeText };
 }
