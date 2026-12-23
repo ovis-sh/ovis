@@ -12,7 +12,7 @@ export type { AgentPermission, ClaudeLaunchMode, CodexLaunchMode };
 export type AgentPermissions = Readonly<Record<string, string>>;
 
 /**
- * The permission choices a launch of this agent takes, labelled (Settings → Permissions and the new workspace, tab and
+ * The permission choices a launch of this agent takes, labelled (Settings → Agents and the new workspace, tab and
  * worktree dialogs): Claude Code's modes, Codex's presets, another agent's flag values; null where Ovis sets none.
  */
 export function permissionOptions(kind: string, t: Translate): { value: string; label: string }[] | null {
@@ -162,7 +162,7 @@ export interface LaunchDefaultSettings {
   agentModels: LaunchDefaultsByAgent;
 }
 
-/** Settings → Models for the agents other than Claude Code and Codex: the model and effort each starts with */
+/** Settings → Agents for the agents other than Claude Code and Codex: the model and effort each starts with */
 export type LaunchDefaultsByAgent = Readonly<Record<string, LaunchSelection>>;
 export interface LaunchSelection {
   readonly model: string;

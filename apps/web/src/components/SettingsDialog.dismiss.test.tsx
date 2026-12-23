@@ -48,11 +48,11 @@ describe("what closes Settings", () => {
       <button type="button" data-id="opener" onClick={() => setOpen(true)}>Open settings</button>
       <SettingsDialog open={open} overPreview={overPreview} linkPage={linkPage} onClose={() => { closes += 1; setOpen(false); }} onUsageLogin={noop} onOpenPane={noop}
         actions={{} as AppActions} updates={UPDATES} auth={null} herdrVersion={null} security={{} as SecurityFacts}
-        onEnableNotifications={async () => ({ ok: true }) as never} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
+        onEnableNotifications={async () => "sent"} onDisableNotifications={async () => {}} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
     </SettingsProvider>;
   }
   const opener = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('[data-id="opener"]')!;
-  const settings = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Settings"], [role="dialog"][aria-label="Key bar"]');
+  const settings = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Settings"]');
   const search = (): HTMLInputElement => settings()!.querySelector<HTMLInputElement>('input[type="search"]')!;
   const openSettings = async (props: Parameters<typeof Harness>[0] = {}): Promise<void> => {
     await page.render(<Harness {...props} />);
@@ -95,14 +95,15 @@ describe("what closes Settings", () => {
 
   it("Escape leaves the key bar's page before it closes Settings", async () => {
     start();
-    await openSettings({ linkPage: "terminal" });
-    const edit = [...settings()!.querySelectorAll("button")].find((button) => button.textContent === "Edit key bar")!;
-    await act(async () => { edit.click(); });
-    expect(settings()!.getAttribute("aria-label")).toBe("Key bar");
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to settings");
+    await openSettings({ linkPage: "more-typing" });
+    const shown = (): string | null => settings()!.querySelector("#settings-panel")!.getAttribute("data-page");
+    const edit = (): HTMLButtonElement => settings()!.querySelector<HTMLButtonElement>('[data-opens="key-bar"]')!;
+    await act(async () => { edit().click(); });
+    expect(shown()).toBe("key-bar");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to Typing");
     await escape();
-    expect(settings()!.getAttribute("aria-label")).toBe("Settings");
-    expect(document.activeElement === edit).toBe(true);
+    expect(shown()).toBe("more-typing");
+    expect(document.activeElement === edit()).toBe(true);
     expect(closes).toBe(0);
     await escape();
     expect(closes).toBe(1);
@@ -126,7 +127,7 @@ describe("what closes Settings", () => {
       return <><UiDialog open paused={open} aria-label="Preview" onClose={() => { previewCloses += 1; }}><button type="button" data-id="in-preview">File</button></UiDialog>
         <SettingsProvider><SettingsDialog open={open} overPreview onClose={() => { closes += 1; setOpen(false); }} onUsageLogin={noop} onOpenPane={noop}
           actions={{} as AppActions} updates={UPDATES} auth={null} herdrVersion={null} security={{} as SecurityFacts}
-          onEnableNotifications={async () => ({ ok: true }) as never} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} /></SettingsProvider></>;
+          onEnableNotifications={async () => "sent"} onDisableNotifications={async () => {}} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} /></SettingsProvider></>;
     }
     await page.render(<OverPreview />);
     expect(settings()).not.toBeNull();

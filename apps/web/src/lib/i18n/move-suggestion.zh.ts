@@ -4,10 +4,10 @@
  */
 export const MOVE_SUGGESTION_ZH: Record<string, string> = {
   "Use herdr-core for independent scrolling on each device. Review what would move from herdr.": "herdr-core 支持各设备独立滚动。查看可以从 herdr 迁移的内容。",
-  "Review the move in Settings → Runtime.": "请在设置 → 运行时中查看迁移计划。",
+  "Review the move in Settings → More settings → Terminal.": "请在设置 → 更多设置 → 终端中查看迁移计划。",
   "Install and review": "安装并查看迁移计划",
   "Move…|move suggestion": "迁移…",
-  "herdr-core is installed, but the move is not offered yet. Try it from Settings → Runtime.": "herdr-core 已安装，但暂时还不能迁移。请在设置 → 运行时中再试。",
+  "herdr-core is installed, but the move is not offered yet. Try it from Settings → More settings → Terminal.": "herdr-core 已安装，但暂时还不能迁移。请在设置 → 更多设置 → 终端中再试。",
   "Move to herdr-core?": "迁移到 herdr-core？",
   "Moves": "会迁移",
   "Workspaces, tabs and splits": "工作区、标签页和分屏",
@@ -17,9 +17,9 @@ export const MOVE_SUGGESTION_ZH: Record<string, string> = {
   "Programs running in a shell": "Shell 中运行的程序",
   "Agents at work or waiting for you, and running commands: the move waits for them.": "正在工作或等你回复的 Agent，以及正在运行的命令：迁移会等它们结束。",
   "Agents with input Ovis can't see is empty, or that Ovis can't close: clear or send the draft, or close the agent, and the move goes on.": "Ovis 无法确认输入框为空、或无法关闭的 Agent：清空或发送草稿，或关闭该 Agent，迁移就会继续。",
-  "Settings → Runtime shows the wait.": "可在设置 → 运行时中查看等待状态。",
+  "Settings → More settings → Terminal shows the wait.": "可在设置 → 更多设置 → 终端中查看等待状态。",
   "First installs herdr-core {version} into ~/.local/bin.": "先将 herdr-core {version} 安装到 ~/.local/bin。",
-  "To go back, switch to herdr in Settings → Runtime. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.": "要撤回，请在设置 → 运行时中切换到 herdr。这只会改变 Ovis 显示的引擎，不会把终端移回去，也不会重新打开迁移时关闭的 Agent。",
+  "To go back, switch to herdr in Settings → More settings → Terminal. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.": "要撤回，请在设置 → 更多设置 → 终端中切换到 herdr。这只会改变 Ovis 显示的引擎，不会把终端移回去，也不会重新打开迁移时关闭的代理。",
   "Move to herdr-core": "迁移到 herdr-core",
 
 };

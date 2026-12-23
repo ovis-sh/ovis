@@ -22,7 +22,6 @@ export const SETTINGS_ACCESS_ZH: Record<string, string> = {
   "Last 7 days|relay data": "最近 7 天",
   "Tablet": "平板",
   "machines computers plugins phone pair relay QR code Remote PCs": "机器 电脑 插件 手机 配对 中继 QR 代码 远程 PC",
-  "Connected to this PC": "已连接到此电脑的设备",
   "Remote action log": "远程操作记录",
   "What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.": "其他设备、PC 以及 MCP 或 SDK 客户端在这台 PC 上的操作会写入这台 PC 上只有你能读取的文件，不会发送到任何地方。不记录输入的文字、消息和文件内容，也不记录你在这台 PC 屏幕上的操作。",
   "Run ovis audit on that PC to see it.": "要查看，请在那台 PC 上运行 ovis audit。",

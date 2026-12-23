@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Compass } from "lucide-react";
 
 import { linkBrowsers, type LinkBrowserChoices } from "../lib/externalLink.ts";
 import { useT } from "../lib/i18n.ts";
@@ -7,7 +6,7 @@ import { SettingsRow, SettingsSelect } from "./SettingsControls.tsx";
 
 const SYSTEM_DEFAULT = "";
 
-/** Settings → Chat → Files in the Mac app: the browser a web link opens in. Elsewhere the browser itself shows the link, so there is no row. */
+/** More settings → Files & links in the Mac app: the browser a web link opens in. Elsewhere the browser itself shows the link, so there is no row. */
 export function LinkBrowserRow() {
   const t = useT();
   const [bridge] = useState(linkBrowsers);
@@ -39,7 +38,7 @@ export function LinkBrowserRow() {
     });
   };
   return (
-    <SettingsRow icon={Compass} label={t("Browser for links")} htmlFor="settings-link-browser"
+    <SettingsRow label={t("Browser for links")} htmlFor="settings-link-browser"
       description={t("The browser a web link you click in Ovis opens in, on this computer. Sign-in pages always open in the system's default browser.")}
       onReset={chosen === SYSTEM_DEFAULT ? undefined : () => choose(SYSTEM_DEFAULT)}>
       <SettingsSelect id="settings-link-browser" value={chosen} onChange={(event) => choose(event.target.value)}>

@@ -1,5 +1,5 @@
 import { Suspense, useContext, useEffect, useState } from "react";
-import { Download, FlaskConical, Info, X } from "lucide-react";
+import { X } from "lucide-react";
 import { CHECKOUT_CHANGED_REASON, SUMMARY_GROUPS, type SummaryGroup, type UpdateChannel, type UpdateNotes, type UpdateStatus } from "../../../../packages/protocol/update.ts";
 import { BUN_GONE, readBunRefusal } from "../../../../packages/protocol/bun-requirement.ts";
 import { readHcRefusal } from "../../../../packages/protocol/hc-version.ts";
@@ -141,7 +141,7 @@ function AppUpdateRow({ app }: { app: PhoneAppUpdate }) {
 function BetaUpdatesRow({ channel, setChannel }: { channel: UpdateChannel; setChannel: (channel: UpdateChannel) => void }) {
   const t = useT();
   const label = t("Get beta updates");
-  return <SettingsRow label={label} description={t("When the app opens, it checks for the next beta and offers to install it.")} icon={FlaskConical}>
+  return <SettingsRow label={label} description={t("When the app opens, it checks for the next beta and offers to install it.")}>
     <Toggle label={label} checked={channel === "beta"} onChange={(on) => setChannel(on ? "beta" : "stable")} />
   </SettingsRow>;
 }
@@ -153,7 +153,7 @@ export function PreviewAppUpdate() {
   if (!preview) return null;
   return <section className={SETTINGS_UPDATES_CLASS} data-section="preview-app-update" tabIndex={-1} aria-label={preview.name}>
     <div className="settings-card">
-      <SettingsRow label={preview.name} description={t("This app on this phone. A check downloads a newer build, and Restart to Update installs it.")} icon={Info}>
+      <SettingsRow label={preview.name} description={t("This app on this phone. A check downloads a newer build, and Restart to Update installs it.")}>
         <AppUpdateRow app={preview} />
       </SettingsRow>
       {preview.setChannel && preview.state.channel !== null && <BetaUpdatesRow channel={preview.state.channel} setChannel={preview.setChannel} />}
@@ -176,7 +176,7 @@ export function UpdateControls({ updates }: { updates: UpdatesModel }) {
     return <section className={SETTINGS_UPDATES_CLASS} data-section="updates" tabIndex={-1} aria-labelledby="settings-updates-title">
       <h3 id="settings-updates-title" className="visually-hidden">{t("Updates")}</h3>
       <div className="settings-card">
-        <SettingsRow label="Ovis" description={t("The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.")} icon={Info}>
+        <SettingsRow label="Ovis" description={t("The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.")} keywords={t("newest latest version release upgrade automatic")}>
           <span className="settings-fact">{t("Running {version}", { version: runningAppVersion(status, __APP_VERSION__) })}</span>
           {state && <span className="settings-hint" role="status">{state}</span>}
           {status?.managed && (status.available
@@ -227,7 +227,7 @@ export function HerdrUpdateControls({ enabled, herdrVersion, showVersion = false
   if (bare && !(status?.supported && ((status.stale && !!status.binary_version && !!status.server_version) || error || busy || status.output || status.phase === "error"))) {
     return status?.supported || (showVersion && version) ? <section className={SETTINGS_HERDR_UPDATE_CLASS} data-section="herdr-update" tabIndex={-1}>
       <div className="settings-card">
-        <SettingsRow label="herdr" keywords={status?.supported ? t("Update herdr") : undefined} description={t("Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.")} icon={Download}>
+        <SettingsRow label="herdr" keywords={status?.supported ? t("Update herdr") : undefined} description={t("Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.")}>
           {showVersion && version && <span className="settings-fact">{version}</span>}
           {status?.supported && <button type="button" className="btn" onClick={() => void request()}>{t("Update herdr")}</button>}
         </SettingsRow>

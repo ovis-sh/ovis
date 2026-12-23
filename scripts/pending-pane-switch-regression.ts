@@ -153,7 +153,7 @@ try {
   let delivered = "";
   const automatic = async (enabled: boolean): Promise<void> => {
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Chat");
+    await openSettingsPage(page, "more-typing");
     await page.getByRole("switch", { name: "Send queued messages automatically", exact: true }).setChecked(enabled);
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
   };

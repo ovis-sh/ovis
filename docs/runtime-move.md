@@ -1,9 +1,9 @@
 # Moving herdr's session to herdr-core
 
-In Settings > Runtime, the herdr-core row's button reads "Move…" on a PC whose Ovis serves herdr's
-TUI, has herdr-core 0.1.23 or newer, can switch its runtime (Linux and macOS, started by Ovis's launcher) and has no
-Herdr app installed (the app arranges a core in a document Ovis never writes). It opens "Move
-everything to herdr-core", which moves all of herdr's session or nothing. The plan there also offers
+In Settings > More settings > Terminal, the herdr-core row's button reads "Move…" on a PC whose Ovis serves
+herdr's TUI, has herdr-core 0.1.23 or newer, can switch its runtime (Linux and macOS, started by Ovis's
+launcher) and has no Herdr app installed (the app arranges a core in a document Ovis never writes). It opens
+"Move everything to herdr-core", which moves all of herdr's session or nothing. The plan there also offers
 "Switch the view only, without moving": the plain runtime switch, which leaves the work in herdr.
 Where no move is offered but the runtime can still switch, the row offers that plain switch as "Use this".
 The row has no button when the runtime cannot switch (`OVIS_RUNTIME` in the server's environment,
@@ -103,7 +103,7 @@ the journal settles it, an idle one included. Setting a result aside takes the l
 it showed (a DELETE carries that journal id); another move there now is looked at again, never set aside.
 A new move sets the last result aside only once its plan and the earlier-terminal check hold. A journal that cannot be read is kept and shown
 as a result; a new move sets it aside, never deleted.
-Settings > Runtime keeps the result reachable while an earlier move's terminals still run there.
+Settings > More settings > Terminal keeps the result reachable while an earlier move's terminals still run there.
 
 To go back after a move, switch the runtime to herdr in Settings: herdr's workspaces, tabs and
 shells are where they were, but the agents the move ended there stay ended (their conversations

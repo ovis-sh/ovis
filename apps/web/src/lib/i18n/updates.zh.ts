@@ -4,7 +4,6 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const UPDATES_ZH: Record<string, string> = {
-  "Updates": "更新",
   "Running {version}": "正在运行 {version}",
   "Installing dependencies and building…": "正在安装依赖并构建…",
   "Restarting the bridge…": "正在重启 bridge…",
@@ -75,4 +74,5 @@ export const UPDATES_ZH: Record<string, string> = {
   "Get beta updates": "接收测试版更新",
   "When the app opens, it checks for the next beta and offers to install it.": "打开应用时会检查下一个测试版，并提示安装。",
   "Last checked {when}": "上次检查：{when}",
+  "newest latest version release upgrade automatic": "最新 版本 升级 新版本 发布 自动更新",
 };

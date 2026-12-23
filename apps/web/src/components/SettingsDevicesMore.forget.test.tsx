@@ -1,5 +1,5 @@
 /**
- * Settings → PCs & devices on a PC's page of the relay shell (`/s/<id>/`): Forget this PC deletes this device's saved
+ * More settings → PCs & devices on a PC's page of the relay shell (`/s/<id>/`): Forget this PC deletes this device's saved
  * pairing with that PC through the saved PCs' own module (lib/relay/savedPcs.ts), then leaves for the start page.
  */
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
@@ -13,7 +13,7 @@ import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import { PagePcs } from "./PagePcs.tsx";
-import { DevicesPage } from "./SettingsDevicesPage.tsx";
+import { DevicesMore } from "./SettingsDevicesMore.tsx";
 
 const noop = () => {};
 const here = "d".repeat(32);
@@ -67,8 +67,7 @@ it("forgets this device's saved pairing with the PC whose page it is, and goes t
   await page.render(
     <SettingsProvider><PagePcs machines={[host]} shown>
       <div className="settings-dialog">
-        <DevicesPage auth={null} security={closed} onSignOut={null} onRevokedAll={noop} machines={[host]} pcSettings={null}
-          connectPc={noop} onHome={noop} />
+        <DevicesMore auth={null} security={closed} onSignOut={null} onRevokedAll={noop} machines={[host]} />
       </div>
     </PagePcs></SettingsProvider>,
   );

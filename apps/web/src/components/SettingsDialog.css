@@ -14,10 +14,12 @@
   gap: var(--space-3);
 }
 
-.settings-search-empty {
+.settings-search-empty,
+.settings-search-near {
   display: none;
 }
 
+.settings-search-results:has(> .settings-search-page > [data-found], > .settings-search-page > .settings-section > .settings-card > [data-setting], > .settings-search-page > .settings-section > .settings-card > [data-found]) > .settings-search-near,
 .settings-search-results:not(:has(> .settings-search-page > [data-found], > .settings-search-page > .settings-section > .settings-card > [data-setting], > .settings-search-page > .settings-section > .settings-card > [data-found])) > .settings-search-empty {
   display: block;
 }
@@ -39,6 +41,15 @@
 
 .quick-replies-list:empty {
   display: none;
+}
+
+/* the sample stays in sight of the sizes below it, where the window is tall enough for both */
+@media (min-height: 480px) {
+  .settings-body[data-page="text"] > [data-section="text-sample"] {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+  }
 }
 
 .quick-replies-list li {
@@ -133,10 +144,6 @@
     width: var(--icon-size-md);
     height: var(--icon-size-md);
   }
-}
-
-.settings-row:has(> .settings-font-field .settings-font-picker) {
-  align-items: flex-start;
 }
 
 .settings-fact {

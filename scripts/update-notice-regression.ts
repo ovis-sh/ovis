@@ -138,7 +138,7 @@ export async function checkUpdateNotice(browser: Browser, origin: string, shots?
     await page.getByText(restart, { exact: true }).waitFor();
     assert.equal(await reloadButton.count(), 0, "a reload leaves the restart line, without a reload button");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "About");
+    await openSettingsPage(page, "about");
     const settings = page.locator(".settings-dialog");
     await settings.getByText(restart, { exact: true }).waitFor();
     assert.equal(await settings.getByText(/until it is reloaded/).count(), 0, "Settings does not tell to reload either");
@@ -153,7 +153,7 @@ export async function checkUpdateNotice(browser: Browser, origin: string, shots?
     await page.reload();
     await page.getByText(restart, { exact: true }).waitFor();
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "About");
+    await openSettingsPage(page, "about");
     await settings.getByText(restart, { exact: true }).waitFor();
     await settings.getByText(dirty, { exact: true }).waitFor();
     await page.getByRole("button", { name: "Close settings", exact: true }).click();

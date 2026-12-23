@@ -4,7 +4,6 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const UPDATES_KO: Record<string, string> = {
-  "Updates": "업데이트",
   "Running {version}": "{version} 실행 중",
   "Installing dependencies and building…": "의존성 설치와 빌드 중…",
   "Restarting the bridge…": "브리지 다시 시작 중…",
@@ -75,4 +74,5 @@ export const UPDATES_KO: Record<string, string> = {
   "Get beta updates": "베타 업데이트 받기",
   "When the app opens, it checks for the next beta and offers to install it.": "앱을 열 때 다음 베타가 있는지 확인하고 설치를 제안합니다.",
   "Last checked {when}": "마지막 확인: {when}",
+  "newest latest version release upgrade automatic": "최신 버전 새 버전 업그레이드 릴리스 자동 업데이트",
 };

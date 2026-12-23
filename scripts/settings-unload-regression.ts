@@ -20,7 +20,7 @@ export async function checkSettingSurvivesReload(browser: Browser, origin: strin
     const served = async (): Promise<unknown> => ((await (await fetch(`${origin}/api/preferences`)).json()) as { settings: { showUsage?: unknown } }).settings.showUsage;
     const shown = (target: Page) => target.evaluate(() => (JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as { showUsage?: boolean }).showUsage);
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     const limits = page.locator('.segmented[aria-label="Plan limits"]');
     const choose = (on: boolean) => limits.getByRole("button", { name: on ? "Used" : "Off", exact: true }).click();
 

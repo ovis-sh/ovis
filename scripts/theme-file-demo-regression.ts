@@ -6,6 +6,7 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { readThemeFile } from "../apps/web/src/lib/customThemes.ts";
 import { deriveTheme } from "../apps/web/src/lib/themeDerive.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
+import { openSettingsPage } from "./settings-page.ts";
 
 // All files and HTTP traffic stay in this disposable, loopback-only app; no herdr session is opened.
 const repo = join(import.meta.dir, "..");
@@ -40,7 +41,7 @@ async function waitDrawn<Arg>(page: Page, predicate: (arg: Arg) => unknown, arg?
 }
 
 await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPage, baseUrl }) => {
-  const address = `${baseUrl}?pane=${encodeURIComponent(panes.web)}&settings=appearance`;
+  const address = `${baseUrl}?pane=${encodeURIComponent(panes.web)}&settings=more-appearance`;
   for (const width of [390, 1440]) {
     for (const scheme of ["dark", "light"] as const) {
       const where = `${width}px ${scheme}`;
@@ -58,11 +59,18 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         const other: Scheme = scheme === "dark" ? "light" : "dark";
         const dialog = page.locator(".settings-dialog");
         const picker = dialog.locator('input[type="file"]');
-        const cards = dialog.locator('[data-theme-card^="custom:"]');
+        // a file is imported and removed on More settings' page, and its theme picked with the others on Colors, once for each side
+        const importPage = () => openSettingsPage(page, "more-appearance");
+        const colorsPage = () => openSettingsPage(page, "colors");
+        const imported = dialog.getByRole("list", { name: "Imported themes" }).getByRole("listitem");
+        const themes = (side: Scheme) => dialog.locator(`[data-section="${side}-theme"]`);
+        const cards = themes(scheme).locator('[data-picture^="custom:"]');
+        const checked = themes(scheme).locator('[data-picture][aria-checked="true"]');
+        const fits = () => dialog.locator(".settings-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1);
         await dialog.getByRole("button", { name: "Import", exact: true }).waitFor();
         const builtIn = await palette(page);
         assert.ok(builtIn && builtIn !== "custom", `${where}: a built-in theme is drawn before anything is imported`);
-        assert.equal(await cards.count(), 0);
+        assert.equal(await imported.count(), 0);
         assert.equal(await inline(page, "--bg"), "", `${where}: a built-in theme's colours are the stylesheet's`);
         const format = dialog.getByRole("link", { name: "File format", exact: true });
         assert.ok(await format.isVisible(), `${where}: the link to the file format is in sight`);
@@ -71,7 +79,7 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
 
         await picker.setInputFiles(file("notes.txt", "hello, this is not a theme"));
         await dialog.getByRole("alert").filter({ hasText: "No theme was found in that file." }).waitFor();
-        assert.equal(await cards.count(), 0);
+        assert.equal(await imported.count(), 0);
         assert.equal(await palette(page), builtIn);
 
         await picker.setInputFiles(file("lamplight.json", EXAMPLE));
@@ -83,18 +91,20 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         }
         assert.equal(await page.evaluate(() => document.documentElement.dataset["theme"]), scheme);
         assert.equal(await page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute("content")), want["bg-panel"], `${where}: the browser's bar follows the panel`);
-        assert.equal(await cards.count(), 1);
-        assert.equal(await cards.first().getAttribute("aria-checked"), "true", `${where}: its card is the checked one`);
-        assert.equal((await cards.first().innerText()).trim(), "Lamplight");
-        assert.equal(await dialog.locator('[data-theme-card][aria-checked="true"]').count(), 1, `${where}: one card is checked`);
-        assert.equal(await dialog.getByRole("list", { name: "Imported themes" }).getByRole("listitem").count(), 1);
+        assert.equal(await imported.count(), 1);
         await waitDrawn(page, () => localStorage.getItem("ovis:custom-theme-rows") !== null);
         const saved = await stored(page);
         assert.equal(saved.inMain, false, `${where}: kept in its own key, out of ovis:settings`);
         assert.deepEqual(saved.list?.themes.map((theme) => theme.name), ["Lamplight"]);
         assert.ok(saved.list?.dark !== null && saved.list?.dark === saved.list?.light, `${where}: a theme with both sides is chosen for both`);
         assert.deepEqual(saved.rows.sort(), ["dark", "light"], `${where}: the rows the boot script draws from are stored`);
-        assert.ok(await dialog.locator(".settings-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `${where}: the page stays within its width`);
+        assert.ok(await fits(), `${where}: the page stays within its width`);
+        await colorsPage();
+        assert.equal(await cards.count(), 1);
+        assert.equal(await cards.first().getAttribute("aria-checked"), "true", `${where}: its card is the checked one`);
+        assert.equal((await cards.first().innerText()).trim(), "Lamplight");
+        assert.equal(await checked.count(), 1, `${where}: one card is checked`);
+        assert.ok(await fits(), `${where}: Colors stays within its width`);
         if (evidence) await page.screenshot({ path: join(evidence, `theme-file-imported-${width}-${scheme}.png`) });
 
         await page.route("**/*.js", (route) => route.request().url().includes("theme-bootstrap") ? route.continue() : route.abort());
@@ -132,18 +142,20 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         await waitDrawn(page, () => performance.getEntriesByName("preferences-settled", "mark").length > 0, undefined, "the resent preferences save");
         await picker.setInputFiles(file("lamplight.json", EXAMPLE.replace(example.theme[scheme]!.base00, "#123456")));
         await waitDrawn(page, () => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() === "#123456");
-        assert.equal(await cards.count(), 1, `${where}: an edited file takes its earlier self's place`);
-        assert.equal(await cards.first().getAttribute("aria-checked"), "true");
+        assert.equal(await imported.count(), 1, `${where}: an edited file takes its earlier self's place`);
         assert.deepEqual((await stored(page)).list?.themes.map((theme) => theme.name), ["Lamplight"]);
         await picker.setInputFiles(file("lamplight.json", '{"base00": "#101010", "base05": "#e0e0e0",}'));
         await dialog.getByRole("alert").filter({ hasText: "That file is not valid JSON." }).waitFor();
         assert.equal(await token(page, "--bg"), "#123456");
         await picker.setInputFiles(file("lamplight.json", EXAMPLE));
         await waitDrawn(page, (bg) => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() === bg, want.bg);
-        assert.equal(await cards.count(), 1);
+        assert.equal(await imported.count(), 1);
 
-        const first = dialog.locator('[data-theme-card]:not([data-theme-card^="custom:"])').first();
-        const firstId = await first.getAttribute("data-theme-card");
+        await colorsPage();
+        assert.equal(await cards.count(), 1);
+        assert.equal(await cards.first().getAttribute("aria-checked"), "true");
+        const first = themes(scheme).locator('[data-picture]:not([data-picture^="custom:"])').first();
+        const firstId = await first.getAttribute("data-picture");
         await first.click();
         await waitDrawn(page, (id) => document.documentElement.dataset["palette"] === id, firstId);
         assert.equal(await inline(page, "--bg"), "", `${where}: a built-in theme leaves none of the imported colours on the document`);
@@ -154,11 +166,12 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         await waitDrawn(page, () => document.documentElement.dataset["palette"] === "custom", undefined, "picking the imported theme again");
         assert.equal(await token(page, "--bg"), want.bg);
 
+        await importPage();
         await picker.setInputFiles(file("harbor-night.yaml", SCHEME));
         await dialog.getByRole("status").filter({ hasText: "Imported Harbor Night." }).waitFor();
+        await colorsPage();
         assert.equal(await cards.count(), 2);
-        assert.equal(await dialog.getByRole("radiogroup", { name: "Dark theme", exact: true }).count(), 1, `${where}: Dark is the side shown`);
-        const night = dialog.locator('[data-theme-card^="custom:"]', { hasText: "Harbor Night" });
+        const night = dialog.getByRole("radiogroup", { name: "Dark theme", exact: true }).getByRole("radio", { name: "Harbor Night", exact: true });
         assert.equal(await night.getAttribute("aria-checked"), "true", `${where}: the scheme is the dark side's theme`);
         const after = await stored(page);
         assert.notEqual(after.list?.dark, after.list?.light, `${where}: the light side keeps the theme it had`);
@@ -170,26 +183,32 @@ await withDemoBrowser({ tempPrefix: "herdr-theme-file-demo-" }, async ({ openPag
         if (evidence) await page.screenshot({ path: join(evidence, `theme-file-two-${width}-${scheme}.png`) });
 
         const lone = JSON.stringify({ name: "Lamplight", dark: example.theme.dark });
+        await importPage();
         await picker.setInputFiles(file("lamplight-dark.json", lone));
-        await waitDrawn(page, () => document.querySelectorAll('.settings-dialog [data-theme-card^="custom:"]').length === 3);
-        assert.deepEqual((await cards.allInnerTexts()).map((text) => text.trim()).sort(), ["Harbor Night", "Lamplight · Dark", "Lamplight · Dark · Light"]);
+        await imported.nth(2).waitFor();
         assert.equal(await dialog.getByRole("button", { name: "Remove theme Lamplight · Dark · Light", exact: true }).count(), 1);
+        await colorsPage();
+        assert.deepEqual((await cards.allInnerTexts()).map((text) => text.trim()).sort(), ["Harbor Night", "Lamplight · Dark", "Lamplight · Dark · Light"]);
+        await importPage();
         await dialog.getByRole("button", { name: "Remove theme Lamplight · Dark", exact: true }).click();
-        await waitDrawn(page, () => document.querySelectorAll('.settings-dialog [data-theme-card^="custom:"]').length === 2);
+        await imported.nth(2).waitFor({ state: "detached" });
+        await colorsPage();
         assert.deepEqual((await cards.allInnerTexts()).map((text) => text.trim()).sort(), ["Harbor Night", "Lamplight"], `${where}: alone again, the name stands by itself`);
+        await importPage();
         await picker.setInputFiles(file("two.yaml", 'name: "Two"\ndark:\n  base00: "101010"\n  base05: "e0e0e0"\nlight:\n  base00: "ffffff"\n  base05: "202020"\n'));
         await dialog.getByRole("alert").filter({ hasText: "That file holds more than one side." }).waitFor();
-        assert.equal(await cards.count(), 2);
+        assert.equal(await imported.count(), 2);
 
         await dialog.getByRole("button", { name: "Remove theme Harbor Night", exact: true }).click();
         await dialog.getByRole("button", { name: "Remove theme Lamplight", exact: true }).click();
         await waitDrawn(page, () => document.documentElement.dataset["palette"] !== "custom");
-        assert.equal(await cards.count(), 0);
         assert.equal(await dialog.getByRole("list", { name: "Imported themes" }).count(), 0);
         assert.equal(await inline(page, "--bg"), "");
         await waitDrawn(page, () => localStorage.getItem("ovis:custom-theme-rows") === null);
         assert.deepEqual(await stored(page), { list: { themes: [], dark: null, light: null }, rows: [], inMain: false });
-        assert.equal(await dialog.locator('[data-theme-card][aria-checked="true"]').count(), 1, `${where}: a built-in card is checked again`);
+        await colorsPage();
+        assert.equal(await cards.count(), 0);
+        assert.equal(await checked.count(), 1, `${where}: a built-in card is checked again`);
       });
       console.log(`PASS ${where}: a theme file is imported, drawn, kept for the first frame, picked like a built-in theme and removed`);
     }

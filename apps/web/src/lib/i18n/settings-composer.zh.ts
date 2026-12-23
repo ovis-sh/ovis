@@ -1,5 +1,5 @@
 /**
- * Chinese for the settings keys of Settings → Chat → Composer's optional buttons and chips (and their one row of chips), of Settings → Agents → Other agents herdr knows, of Settings → Chat → Compaction and failed requests, of Settings → Terminal → Codex panes, of Settings → Appearance → Background workspaces apart, and of Settings → Shortcuts → herdr prefix keys: the rest of the
+ * Chinese for the settings keys for the composer's optional buttons and chips (and their one row of chips), other agents herdr knows, compaction and failed requests, Codex panes, background workspaces apart and herdr's prefix keys: the rest of the
  * settings part (./settings.zh.ts), kept apart so each file stays short. Both files are the one settings part,
  * so a key lives in only one of them; its header lists the settings files and the register.
  */

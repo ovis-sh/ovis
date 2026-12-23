@@ -29,7 +29,7 @@ export async function checkSettingsAcrossTabs(browser: Browser, origin: string):
 
     await tabA.bringToFront();
     await tabA.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(tabA, "Chat");
+    await openSettingsPage(tabA, "more-chat");
     await tabA.getByRole("group", { name: "Chat width", exact: true }).getByRole("button", { name: "Wide", exact: true }).click();
     const collapse = (page: Page) => page.getByRole("group", { name: "Collapse work", exact: true });
     // Another tab saved Commands & updates, but its storage event has not reached this tab yet.
@@ -39,7 +39,7 @@ export async function checkSettingsAcrossTabs(browser: Browser, origin: string):
     assert.equal(await tabA.evaluate(() => localStorage.getItem("ovis:fold-updates")), "false", "Commands only replaces the other tab’s stored choice");
     await tabB.bringToFront();
     await tabB.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(tabB, "Chat");
+    await openSettingsPage(tabB, "more-chat");
     await collapse(tabB).getByRole("button", { name: "Commands only", pressed: true }).waitFor();
     await collapse(tabB).getByRole("button", { name: "Commands & updates" }).click();
 
@@ -52,7 +52,7 @@ export async function checkSettingsAcrossTabs(browser: Browser, origin: string):
 
     await tabB.bringToFront();
     await collapse(tabB).getByRole("button", { name: "Off", exact: true, pressed: true }).waitFor();
-    await openSettingsPage(tabB, "Appearance");
+    await openSettingsPage(tabB, "text");
     await tabB.getByRole("button", { name: "Increase terminal font size", exact: true }).click();
     await tabB.waitForFunction((before) => {
       const size = (JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as { terminalFontSize?: number }).terminalFontSize;

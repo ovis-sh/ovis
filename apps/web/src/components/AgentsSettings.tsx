@@ -1,14 +1,15 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpDown, BookOpen, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, History, KeyRound, Monitor, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Users } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, KeyRound, Network, Plus, RotateCw } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../../../packages/protocol/agent-catalog.ts";
 import type { AgentSkill, AgentSkillsChange, AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../../../packages/protocol/protocol.ts";
+import { SUPPORTED_AGENT_KINDS } from "../../../../packages/protocol/supported-agents.ts";
 import type { UsageLoginRequest } from "../../../../packages/protocol/usage-login.ts";
 
 type FollowedSignIn = Extract<UsageLoginRequest, { provider: "claude" | "codex" }>;
+import { launchCapabilities } from "../lib/agentLaunchMode.ts";
 import { agentsPage, signInState, type AgentsPageRow } from "../lib/agentsPage.ts";
-import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, claudeModeName, codexModeName, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { changeAgentSkills, cliProxyRequest, fetchAgentCatalog, fetchAgentSkills } from "../lib/api.ts";
 import { copyText } from "../lib/clipboard.ts";
@@ -19,12 +20,15 @@ import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { useSettings } from "../lib/settings.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
-import { ALL_USAGE_MACHINES, canonicalUsageSourceValue, canSignInAgain, eligibleUsageRemotes, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, refreshUsageStore, resolveUsageSource, startedOver, usageName, useStatuslineSwitch, useUsage, useUsagePc, windowLabel, type ShownUsage, type UsageMachine } from "../lib/usage.ts";
+import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, refreshUsageStore, startedOver, usageName, useUsage, windowLabel, type ShownUsage } from "../lib/usage.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
+import { matchesSettingsQuery } from "../lib/settingsSearch.ts";
 import { AgentMark } from "./AgentMark.tsx";
+import { AgentPermissionRow, takesPermission } from "./AgentPermissionRow.tsx";
 import { AgentTile } from "./AgentTile.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { Segmented, SettingsBare, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
+import { LaunchDefaultRow } from "./LaunchModelFields.tsx";
+import { SettingsGroup, SettingsQuery, SettingsRow, useSettingsFound } from "./SettingsControls.tsx";
 import { badgeClasses } from "./ui/Badge.tsx";
 import { UsageAccountDialog } from "./UsageAccountDialog.tsx";
 import { UsageSignInAgain } from "./UsageLocalLogin.tsx";
@@ -40,51 +44,12 @@ export interface AgentsSettingsProps {
   onLocalLogin: (paneId: string) => void;
   onOpenPane: (machineId: string, paneId: string) => void;
   onOpenGuide: () => void;
-  /** `accounts`: only the plan accounts no listed agent signs in to, with the hub (Settings → Usage); else the agents */
-  view?: "agents" | "accounts";
+  /**
+   * `accounts`: only the plan accounts no listed agent signs in to, with the hub (Settings → Usage); `more`: what is
+   * rarely looked at, the skills Ovis keeps and herdr's integrations of agents not listed; else the agents
+   */
+  view?: "agents" | "accounts" | "more";
 }
-
-/** Whether a pi this PC's server starts asks before each shell command (apps/host/approvals/pi.ts). */
-export function PiApprovalsRow({ name, mark }: { name?: string; mark?: ReactNode }) {
-  const { settings, update } = useSettings();
-  const t = useT();
-  if (useMachineId() !== "local") return null;
-  // on as the other agents' "Run without asking" switches are: on skips asking
-  const label = name ?? t("Run without asking");
-  return (
-    <SettingsRow icon={ShieldCheck} mark={mark} label={label} reset={["piApprovals"]}
-      description={t("On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.")}>
-      <Toggle label={label} checked={!settings.piApprovals} onChange={(skip) => update({ piApprovals: !skip })} />
-    </SettingsRow>
-  );
-}
-
-/** Claude Code's permission mode a launch from Ovis adds (--permission-mode): Settings → Permissions, one row per agent */
-export function ClaudePermissionRow({ name, mark }: { name?: string; mark?: ReactNode }) {
-  const { settings, update } = useSettings();
-  const t = useT();
-  return <>
-    <SettingsRow icon={ShieldCheck} mark={mark} wide label={name ?? t("Permission mode")} description={t("The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.")} keywords={CLAUDE_LAUNCH_MODES.map((mode) => claudeModeName(mode, t)).join(" ")} htmlFor="settings-claude-launch-mode" reset={["claudeLaunchMode"]}>
-      <SettingsSelect id="settings-claude-launch-mode" value={settings.claudeLaunchMode} onChange={(event) => update({ claudeLaunchMode: event.target.value as ClaudeLaunchMode })}>
-        {CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)}
-      </SettingsSelect>
-    </SettingsRow>
-  </>;
-}
-
-/** Codex's sandbox and approvals a launch from Ovis adds (--sandbox, --ask-for-approval) */
-export function CodexPermissionRow({ name, mark }: { name?: string; mark?: ReactNode }) {
-  const { settings, update } = useSettings();
-  const t = useT();
-  return <>
-    <SettingsRow icon={Shield} mark={mark} wide label={name ?? t("Sandbox and approvals")} description={t("The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.")} keywords={CODEX_LAUNCH_MODES.map((mode) => codexModeName(mode, t)).join(" ")} htmlFor="settings-codex-launch-mode" reset={["codexLaunchMode"]}>
-      <SettingsSelect id="settings-codex-launch-mode" value={settings.codexLaunchMode} onChange={(event) => update({ codexLaunchMode: event.target.value as CodexLaunchMode })}>
-        {CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
-      </SettingsSelect>
-    </SettingsRow>
-  </>;
-}
-
 
 /**
  * herdr's integration for one agent (`integration.list`), read only: installing one writes into the
@@ -99,7 +64,7 @@ function IntegrationRow({ integration, label }: { integration: AgentIntegration;
   const name = integration.label;
   if (integration.state === "current") {
     return (
-      <SettingsRow icon={History} label={label} description={t("Installed")}>
+      <SettingsRow label={label} description={t("Installed")}>
         <Check className="settings-integration-check flex-none w-[var(--icon-size)] h-[var(--icon-size)] text-status-done" aria-hidden="true" />
       </SettingsRow>
     );
@@ -114,7 +79,7 @@ function IntegrationRow({ integration, label }: { integration: AgentIntegration;
   };
   const state = integration.state === "outdated" ? t("Installed, but older than this herdr: run this to update it") : t("Not installed");
   return (
-    <SettingsRow icon={History} label={label} description={t("herdr's own integration for resuming this agent's session. Installing it changes the agent's settings, so Ovis shows the command to run and does not install it itself.")} keywords={state} wide condition={<span className="settings-condition">{state}</span>}>
+    <SettingsRow label={label} description={t("herdr's own integration for resuming this agent's session. Installing it changes the agent's settings, so Ovis shows the command to run and does not install it itself.")} keywords={state} wide condition={<span className="settings-condition">{state}</span>}>
       <span className="settings-integration-action flex items-center gap-2 min-w-0">
         <code ref={commandRef} className="settings-integration-command block mt-[var(--space-half)] font-mono text-text-strong min-w-0 [overflow-wrap:anywhere]">{command}</code>
         <button type="button" className="btn" aria-label={t("Copy the command for {name}", { name })} onClick={() => void copy()}>{t(copied ? "Copied" : "Copy")}</button>
@@ -128,11 +93,11 @@ function AgentSkillRow({ skill, appVersion }: { skill: AgentSkill; appVersion: s
   const versions = [...new Set(skill.copies.flatMap((copy) => copy.state === "installed" ? [copy.version ?? "?"] : []))];
   const customized = skill.copies.filter((copy) => copy.state === "customized");
   return (
-    <SettingsRow icon={BookOpen} label={skill.name} keywords={t("Agent skills")}
-      description={versions.length === 0 ? t("Not installed") : t("Installed {version} · this Ovis {app}", { version: versions.join(", "), app: appVersion })}
-      condition={customized.length > 0 ? <span className="settings-condition">{customized.map((copy) => t("Your copy is customized, so Ovis leaves it as it is: {path}", { path: copy.path })).join(" ")}</span> : undefined}>
-      <span />
-    </SettingsRow>
+    <SettingsRow label={skill.name} keywords={t("Agent skills")}
+      condition={<>
+        <span className="settings-hint">{versions.length === 0 ? t("Not installed") : t("Installed {version} · this Ovis {app}", { version: versions.join(", "), app: appVersion })}</span>
+        {customized.length > 0 && <span className="settings-condition">{customized.map((copy) => t("Your copy is customized, so Ovis leaves it as it is: {path}", { path: copy.path })).join(" ")}</span>}
+      </>} />
   );
 }
 
@@ -164,20 +129,18 @@ function AgentSkillsGroup({ watching }: { watching: boolean }) {
   const missing = copies.some((copy) => copy.state === "missing");
   const ours = copies.some((copy) => copy.state === "installed");
   return (
-    <section className="settings-section" data-section="agent-skills" tabIndex={-1} aria-label={t("Agent skills")}>
-      <SettingsGroup>
-        <SettingsRow icon={BookOpen} label={t("Agent skills")} wide
-          description={t("Ovis updates these skills in ~/.agents/skills and in the skills folders of Claude Code and Antigravity when present. Copies you edited or linked stay as they are.")}
-          condition={status?.removed ? <span className="settings-condition">{t("Removed: Ovis installs none until you install them again.")}</span> : undefined}>
-          {!watching && status !== null ? <span className="flex flex-wrap gap-2">
-            {(missing || status.outdated || status.removed) && <button type="button" className="btn" disabled={busy} onClick={() => change("install")}>{status.outdated && !status.removed ? t("Update to {version}", { version: status.app_version }) : t("Install")}</button>}
-            {ours && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => change("remove")}>{t("Remove")}</button>}
-          </span> : <span />}
-        </SettingsRow>
-        {status?.skills.map((skill) => <AgentSkillRow key={skill.name} skill={skill} appVersion={status.app_version} />)}
-      </SettingsGroup>
-      {problem !== null && <p className="settings-hint agents-note mt-2 mb-0 text-status-blocked" role="alert">{problem}</p>}
-    </section>
+    <SettingsGroup section="agent-skills">
+      <SettingsRow label={t("Agent skills")} wide
+        description={t("Ovis updates these skills in ~/.agents/skills and in the skills folders of Claude Code and Antigravity when present. Copies you edited or linked stay as they are.")}
+        condition={status?.removed ? <span className="settings-condition">{t("Removed: Ovis installs none until you install them again.")}</span> : undefined}>
+        {!watching && status !== null ? <span className="flex flex-wrap gap-2">
+          {(missing || status.outdated || status.removed) && <button type="button" className="btn" disabled={busy} onClick={() => change("install")}>{status.outdated && !status.removed ? t("Update to {version}", { version: status.app_version }) : t("Install")}</button>}
+          {ours && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => change("remove")}>{t("Remove")}</button>}
+        </span> : <span />}
+      </SettingsRow>
+      {status?.skills.map((skill) => <AgentSkillRow key={skill.name} skill={skill} appVersion={status.app_version} />)}
+      {problem !== null && <p className="settings-item settings-hint text-status-blocked" role="alert">{problem}</p>}
+    </SettingsGroup>
   );
 }
 
@@ -258,10 +221,12 @@ function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolea
  * One agent: a row that opens its details under it (`accordion`, a phone or a search), or, on a wide page as T3 Code's
  * Providers, a row of the list (`pick`, `open` its being chosen) beside the chosen one's details (`detail`)
  */
-function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow }: {
+function AgentItem({ mode = "accordion", entry, open, found = false, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow }: {
   mode?: "accordion" | "pick" | "detail";
   entry: AgentsPageRow;
   open: boolean;
+  /** a search shows it */
+  found?: boolean;
   onToggle: () => void;
   allProviders: readonly ProviderUsage[];
   removed: readonly ProviderUsage[];
@@ -296,8 +261,15 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
   };
   const summaryClass = "agents-summary flex items-center gap-2 min-h-[var(--touch-target)] pr-4 [@media(max-width:640px)]:pr-3 pl-0 [&:not(:has(>.agents-row-action,>.usage-sign-in-again))]:pr-0 [&_.usage-sign-in-again]:flex-none";
   const toggleBase = "agents-toggle group flex flex-1 items-center gap-3 min-w-0 min-h-[var(--touch-target)] px-4 py-2 [@media(max-width:640px)]:px-3 [.agents-summary:has(>.agents-row-action,>.usage-sign-in-again)>&]:pr-2 border-0 rounded-md bg-transparent text-inherit [font:inherit] text-start [&>.agent-mark]:inline-flex [&>.agent-mark]:flex-none";
+  const launches = SUPPORTED_AGENT_KINDS.has(agent.id);
+  const takesModel = launches && launchCapabilities(agent.id).model;
   const details = <>
       {agent.state.meets_min_version === false && agent.min_version !== null && <p className="agents-detail-note settings-condition m-0 text-text-dim text-sm leading-[var(--lh-base)]">{t("Ovis needs {version} or later.", { version: agent.min_version.version })}</p>}
+      {/* what a new one starts with, first: the same choices stand for every agent at once on More settings → Agents */}
+      {launches && (takesModel || takesPermission(agent.id, local)) && <div className="agents-detail-card agents-launch">
+        <AgentPermissionRow agent={agent.id} />
+        {takesModel && <LaunchDefaultRow own agent={agent.id} name={agent.name} watching={watching} />}
+      </div>}
       {!usesGeminiApiKey && provider !== null && (read ? <>
         {entry.missing !== null && <p className="agents-detail-note settings-condition m-0 text-text-dim text-sm leading-[var(--lh-base)]" role="status">{t("Ovis reads {agent}'s sign-in from the desktop keyring with {command}, which this PC does not have. Install it (the libsecret-tools package on Debian and Ubuntu, libsecret on Fedora and Arch), then open this page again.", { agent: agent.name, command: entry.missing })}</p>}
         <div className="agents-detail-head flex items-center justify-between text-text-dim text-sm [&_.btn]:inline-flex [&_.btn]:items-center [&_.btn]:gap-[var(--space-1-5)] [&_.btn_svg]:w-[var(--icon-size-md)] [&_.btn_svg]:h-[var(--icon-size-md)]">
@@ -330,9 +302,9 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
     </section>
   );
   return (
-    <li className="agents-item group/item [&+.agents-item]:border-t [&+.agents-item]:border-border" data-agent={agent.id} data-section={provider === null ? undefined : `accounts-${provider}`} tabIndex={provider === null ? undefined : -1}>
+    <li className="agents-item group/item [&+.agents-item]:border-t [&+.agents-item]:border-border" data-agent={agent.id} data-section={provider === null ? `agent-${agent.id}` : `accounts-${provider}`} data-found={found ? "" : undefined} tabIndex={-1}>
       <div className={summaryClass}>
-        <button type="button" className={`${toggleBase} cursor-pointer ${mode === "pick" ? "aria-pressed:bg-hover group-first/item:rounded-t-lg group-first/item:rounded-b-none group-last/item:rounded-b-lg group-last/item:rounded-t-none" : ""}`} aria-expanded={mode === "accordion" ? open : undefined} aria-pressed={mode === "pick" ? open : undefined} aria-controls={open ? detailsId : undefined} onClick={onToggle}>
+        <button type="button" data-unfolds="" className={`${toggleBase} cursor-pointer ${mode === "pick" ? "aria-pressed:bg-hover group-first/item:rounded-t-lg group-first/item:rounded-b-none group-last/item:rounded-b-lg group-last/item:rounded-t-none" : ""}`} aria-expanded={mode === "accordion" ? open : undefined} aria-pressed={mode === "pick" ? open : undefined} aria-controls={open ? detailsId : undefined} onClick={onToggle}>
           <AgentMark agent={agent.id} size={22} />
           <span className="agents-summary-text flex flex-1 flex-col gap-[var(--space-half)] min-w-0">
             <span className="agents-summary-name flex flex-wrap items-baseline gap-2"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version text-text-dim text-sm tabular-nums">{agent.state.version}</span>}</span>
@@ -347,69 +319,12 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
   );
 }
 
-/** The status-line switch is Claude's, for networks that refuse its usage API. */
-export function PlanLimits({ watching, machines = [] }: { watching: boolean; machines?: readonly UsageMachine[] }) {
-  const { settings, update } = useSettings();
-  const t = useT();
-  const pc = useUsagePc();
-  const statusline = useStatuslineSwitch(settings.showUsage);
-  const remoteMachines = eligibleUsageRemotes(machines, pc);
-  const resolved = resolveUsageSource(settings.usageSource, pc, machines);
-  const selectedSource = resolved.mode === "all"
-    ? ALL_USAGE_MACHINES
-    : resolved.mode === "local"
-      ? ""
-      : resolved.canonicalId;
-  const hasSavedSource = selectedSource !== "" && selectedSource !== ALL_USAGE_MACHINES
-    && !remoteMachines.some((machine) => canonicalUsageSourceValue(machine) === selectedSource);
-  return (
-    <SettingsGroup section="plan-limits" className="agents-limits">
-      <SettingsRow icon={Gauge} label={t("Plan limits")} description={t("Meters of your plans' limits, on every device: Used shows the share already spent, Remaining what is left, and Off hides them.")}
-        keywords={`${t("Plan limits")} ${t("Show plan limits")} ${t("Meters show")}`} wide reset={settings.showUsage ? ["showUsage", "usageCount"] : ["showUsage"]}>
-        <Segmented label={t("Plan limits")} value={settings.showUsage ? settings.usageCount : "off"} onChange={(shown) => update(shown === "off" ? { showUsage: false } : { showUsage: true, usageCount: shown })} options={[{ value: "off", label: t("Off") }, { value: "used", label: t("Used") }, { value: "left", label: t("Remaining") }] as const} />
-      </SettingsRow>
-      {settings.showUsage && <>
-        {(remoteMachines.length > 0 || (selectedSource !== "" && selectedSource !== ALL_USAGE_MACHINES)) && (
-          <SettingsRow icon={Monitor} label={t("Read usage from")} description={t("Combine connected PCs into one unified view, or pick a single PC. Falls back to this PC while offline.")} htmlFor="settings-usage-source" wide reset={["usageSource"]}>
-            <SettingsSelect id="settings-usage-source" value={selectedSource} disabled={watching} onChange={(event) => update({ usageSource: event.target.value })}>
-              {remoteMachines.length > 0 && <option value={ALL_USAGE_MACHINES}>{t("All PCs")}</option>}
-              <option value="">{t("This PC")}</option>
-              {remoteMachines.map((machine) => {
-                const value = canonicalUsageSourceValue(machine);
-                return (
-                  <option key={value} value={value}>
-                    {machine.state === "connected" ? machine.name : `${machine.name} · ${t("Offline")}`}
-                  </option>
-                );
-              })}
-              {hasSavedSource && <option value={selectedSource}>{`${selectedSource} · ${t("Offline")}`}</option>}
-            </SettingsSelect>
-          </SettingsRow>
-        )}
-        <SettingsRow icon={CalendarClock} label={t("Limit shown")} description={t("Which limit the meter shows first: the week's or the 5-hour session's. An account without that limit shows the one closest to running out.")} wide reset={["usageGlance"]}>
-          <Segmented label={t("Limit shown")} value={settings.usageGlance} onChange={(usageGlance) => update({ usageGlance })} options={[{ value: "week", label: t("Weekly") }, { value: "session", label: t("Session") }]} />
-        </SettingsRow>
-        <SettingsRow icon={ArrowUpDown} label={t("Sort accounts")} description={t("Groups accounts by provider and orders each provider's accounts by saved order, most remaining, or most used.")} wide reset={["usageSort"]}>
-          <Segmented label={t("Sort accounts")} value={settings.usageSort} onChange={(usageSort) => update({ usageSort })} options={[{ value: "manual", label: t("Saved order") }, { value: "remaining", label: t("Most left") }, { value: "used", label: t("Most used") }]} />
-        </SettingsRow>
-        {/* offered where Claude's own limits fail (the popover's Read from Claude's status line instead); here only to turn it off */}
-        {statusline.state?.supported && statusline.state.installed && <SettingsRow icon={SquareTerminal} label={t("Read Claude's limits from its status line")}
-          description={t("For networks that block Claude's usage service. It wraps Claude Code's status line on this PC to read the limits Claude shows there; your own status line keeps drawing as before, and turning this off puts Claude's settings back.")}>
-          <Toggle label={t("Read Claude's limits from its status line")} checked={statusline.state.installed} disabled={statusline.busy || watching}
-            onChange={(enabled) => void statusline.set(enabled)} />
-        </SettingsRow>}
-        {statusline.error && <p className="settings-item settings-hint account-error text-status-blocked" role="alert">{statusline.error}</p>}
-      </>}
-    </SettingsGroup>
-  );
-}
-
 /** the agent's binary and version as this PC found them, read only (T3 Code's provider page) */
 function AgentRuntimeRows({ agent }: { agent: AgentCatalogRow }) {
   const t = useT();
   return (
     <div className="agents-detail-card" data-section={`agent-runtime-${agent.id}`}>
-      <SettingsRow icon={SquareTerminal} label={t("Executable")}><code className="settings-fact agents-binary max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{agent.state.binary ?? "—"}</code></SettingsRow>
+      <SettingsRow label={t("Executable")}><code className="settings-fact agents-binary max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{agent.state.binary ?? "—"}</code></SettingsRow>
     </div>
   );
 }
@@ -419,10 +334,12 @@ function SectionHead({ children }: { children?: ReactNode }) {
 }
 
 export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide, view = "agents" }: AgentsSettingsProps) {
-  const accountsView = view === "accounts";
   const t = useT();
   const { settings, update } = useSettings();
-  const searching = useContext(SettingsQuery).length > 0;
+  const words = useContext(SettingsQuery);
+  const searching = words.length > 0;
+  const foundAgents = useSettingsFound(t("On this PC"), t("install add remove an agent"));
+  const foundAccounts = useSettingsFound(t("Other accounts"));
   const api = useMachineApi();
   const machineId = useMachineId();
   const local = machineId === "local";
@@ -498,20 +415,20 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
       : integrationOutcome.kind === "error" ? <p className="settings-hint agents-note mt-2 mb-0" role="alert">{integrationOutcome.message}</p> : null;
 
   const otherIntegrations = page?.otherIntegrations ?? [];
+  // a search finds an agent by its name, and by what only its details hold: its accounts
+  const found = (entry: AgentsPageRow): boolean => foundAgents || matchesSettingsQuery(words, entry.agent.id, entry.agent.name, entry.provider !== null && `${t("Accounts")} ${t("Sign in")} log in login`);
   const itemProps = { allProviders: providers, removed, read: settings.showUsage && usage.report !== null, limitsOn: settings.showUsage, local, watching, integrationsRead: integrationOutcome?.kind === "list",
     onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn };
   return (
-    <SettingsBare.Provider value={true}>
-      {!accountsView && <>
+    <>
       {/* the first-run guide again (lib/setupGuide.ts): it sets up this PC, and a watching device is never shown it */}
-
-      <section className="settings-section" data-section="agents-installed" tabIndex={-1} aria-label={t("On this PC")}>
-        <SectionHead>
-              {!watching && local && <button type="button" className="btn btn-ghost" data-section="guide" title={t("Opens the first-run guide again, from its first step, to install coding agents on this PC and connect them. What was set up before stays as it is.")}
+      {view === "agents" && <section className="settings-section" data-section="agents-installed" data-found={foundAgents ? "" : undefined} tabIndex={-1} aria-label={t("On this PC")}>
+        {(!searching || foundAgents) && <SectionHead>
+          {!watching && local && <button type="button" className="btn btn-ghost" data-section="guide" title={t("Opens the first-run guide again, from its first step, to install coding agents on this PC and connect them. What was set up before stays as it is.")}
             onClick={() => { onOpenGuide(); openSetupGuide(); }}><Compass aria-hidden="true" />{t("Setup guide")}</button>}
           {/* aria-disabled, not disabled: a press keeps the focus it had instead of dropping it to the page */}
           <button type="button" ref={checkAgain} className="btn btn-ghost agents-check-again min-w-[7.5rem] justify-center aria-disabled:opacity-55 aria-disabled:cursor-default aria-disabled:hover:bg-transparent" aria-disabled={checking || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking) setReads((count) => count + 1); }}><RotateCw aria-hidden="true" />{t(checking ? "Checking…" : "Check again")}</button>
-        </SectionHead>
+        </SectionHead>}
         {catalog !== null && catalog.machineId === machineId && catalog.pathProblem !== null && <p className="settings-hint agents-note mt-2 mb-0" role="status">{t("An agent your shell's startup file (.zshrc) puts on PATH may be missing here: Ovis could not read that PATH. Check again reads it once more.")}<br /><code>{catalog.pathProblem}</code></p>}
         {catalogError !== null && <p className="settings-hint agents-note mt-2 mb-0" role="alert">{catalogError.message}{catalogError.detail !== null && <><br /><code>{catalogError.detail}</code></>}</p>}
         {agents === null ? catalogError === null && <div className="settings-card"><p className="settings-item settings-hint" role="status">{t("Loading…")}</p></div>
@@ -527,25 +444,21 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
                 </div>;
               })()
               : <ul className="settings-card agents-card list-none m-0 p-0">
-                {page.rows.map((entry) => <AgentItem key={entry.agent.id} entry={entry} open={open.has(entry.agent.id)} onToggle={() => toggle(entry.agent.id)} {...itemProps} />)}
+                {page.rows.filter(found).map((entry) => <AgentItem key={entry.agent.id} entry={entry} found={searching} open={open.has(entry.agent.id)} onToggle={() => toggle(entry.agent.id)} {...itemProps} />)}
               </ul>}
         {integrationNote}
-      </section>
+      </section>}
 
-      {otherIntegrations.length > 0 && <details className="settings-section agents-more group [&:not([open])>:not(summary)]:hidden" data-section="integrations" tabIndex={-1} open={searching || undefined}>
-        <summary className="agents-more-toggle inline-flex items-center gap-2 min-h-[var(--control-h)] pointer-coarse:min-h-[var(--touch-target)] px-[calc(var(--space-4)+var(--hairline))] text-text-dim text-sm font-semibold cursor-pointer list-none [&::-webkit-details-marker]:hidden"><ChevronRight className="agents-more-chevron w-[var(--icon-size-md)] h-[var(--icon-size-md)] transition-transform duration-[var(--dur-fast)] ease-in-out motion-reduce:transition-none group-open:rotate-90" aria-hidden="true" />{t("Other agents herdr knows ({count})", { count: otherIntegrations.length })}</summary>
-        {[otherIntegrations.filter((integration) => integration.available), otherIntegrations.filter((integration) => !integration.available)].map((rows, index) => rows.length > 0 &&
-          <div key={index} className="settings-card agents-integrations" data-section={index === 1 ? "integrations-missing" : undefined} tabIndex={index === 1 ? -1 : undefined}>
-            {rows.map((integration) => <IntegrationRow key={integration.target} integration={integration} label={integration.label} />)}
-          </div>)}
-      </details>}
+      {view === "more" && local && <AgentSkillsGroup watching={watching} />}
 
-      {local && <AgentSkillsGroup watching={watching} />}
-      </>}
+      {view === "more" && otherIntegrations.length > 0 && <SettingsGroup title={t("Other agents herdr knows ({count})", { count: otherIntegrations.length })} section="integrations">
+        {/* those this PC has an agent for first */}
+        {[...otherIntegrations].sort((a, b) => Number(b.available) - Number(a.available)).map((integration) => <IntegrationRow key={integration.target} integration={integration} label={integration.label} />)}
+      </SettingsGroup>}
 
-      {accountsView && <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
+      {view === "accounts" && <section className="settings-section" data-section="other-accounts" data-found={foundAccounts ? "" : undefined} tabIndex={-1} aria-label={t("Other accounts")}>
         <SettingsGroup>
-          <SettingsRow icon={Users} label={t("Other accounts")} description={t("Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.")}
+          <SettingsRow label={t("Other accounts")} description={t("Accounts of providers that no agent on this PC signs in to, such as Cursor.")}
             condition={!local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
             {!watching ? <button ref={addButton} className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
           </SettingsRow>
@@ -577,7 +490,7 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
         </SettingsGroup>}
       </section>}
 
-      {!accountsView && !watching && page !== null && page.installable.length > 0 && <details className="settings-section agents-more group [&:not([open])>:not(summary)]:hidden" data-section="install">
+      {view === "agents" && !watching && page !== null && page.installable.length > 0 && <details className="settings-section agents-more group [&:not([open])>:not(summary)]:hidden" data-section="install">
         <summary className="agents-more-toggle inline-flex items-center gap-2 min-h-[var(--control-h)] pointer-coarse:min-h-[var(--touch-target)] px-[calc(var(--space-4)+var(--hairline))] text-text-dim text-sm font-semibold cursor-pointer list-none [&::-webkit-details-marker]:hidden"><ChevronRight className="agents-more-chevron w-[var(--icon-size-md)] h-[var(--icon-size-md)] transition-transform duration-[var(--dur-fast)] ease-in-out motion-reduce:transition-none group-open:rotate-90" aria-hidden="true" />{t("Install another agent ({count})", { count: page.installable.length })}</summary>
         <ul className="setup-found settings-agent-tiles">
           {page.installable.map((agent) => (
@@ -593,7 +506,6 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
         {failed.length > 0 && <p className="settings-hint settings-agent-error mt-2 mb-0 text-status-blocked" role="alert">{failed.join(" ")}</p>}
       </details>}
 
-
       {confirmRemoval && <ConfirmDialog title={t("Remove hub?")}
         body={t("Its accounts disappear from this list. The hub itself is not changed.")}
         confirmLabel={t("Remove")} onClose={() => setConfirmRemoval(false)} onConfirm={async () => {
@@ -603,6 +515,6 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
         }} />}
       {signingIn && <UsageSignInDialog request={signingIn} onOpenTerminal={(paneId) => { setSigningIn(null); onLocalLogin(paneId); }} onSignedIn={() => refreshUsageStore()} onClose={() => setSigningIn(null)} />}
       {dialog && <UsageAccountDialog editHub={dialog.kind === "hub"} provider={dialog.kind === "add" ? dialog.provider : null} hub={hub} onHubChanged={setHub} onAccountsChanged={() => refreshUsageStore()} onLocalLogin={onLocalLogin} onClose={() => setDialog(null)} />}
-    </SettingsBare.Provider>
+    </>
   );
 }

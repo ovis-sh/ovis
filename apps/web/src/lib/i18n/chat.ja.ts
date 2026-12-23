@@ -338,4 +338,5 @@ export const CHAT_JA: Record<string, string> = {
   "Actions for {name}": "{name} の操作",
   "Cancel task": "タスクをキャンセル",
   "Cancelled": "キャンセルしました",
+  "Conversation": "会話",
 };

@@ -8,7 +8,8 @@ import { sanitizeSettings } from "../lib/settings-sanitize.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys } from "../lib/keyBarEdit.ts";
 import { KeyBarEditor } from "./KeyBarEditor.tsx";
-import { TerminalPage } from "./SettingsTerminalPage.tsx";
+import { inputWas } from "./SettingsControls.tsx";
+import { SettingsPagesFixture } from "./SettingsPage.fixture.tsx";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
 const F5: KeyBarItem = { type: "key", key: "F5" };
@@ -199,6 +200,16 @@ describe("the key bar editor", () => {
     // the bar then ends History, Input line, Send, Paste, Attach files: the switch steps before Send
     expect(saved().slice(-5)).toEqual([{ type: "panel", panel: "history" }, DIRECT, SEND, PASTE, ATTACH]);
     expect(barKey("paste").getAttribute("aria-label")).toBe("Paste");
+  });
+
+  it("says which switch Attach files waits for, instead of its place on a bar that does not show it", async () => {
+    await open();
+    await press(barKey("attach"));
+    expect(status()).toBe("“Attach files button” is off.");
+    await page.render(<div />);
+    await open({ saved: { terminalAttachButton: true } });
+    await press(barKey("attach"));
+    expect(status()).toMatch(/^Attach files · /);
   });
 
   it("draws Paste, Attach files and Send on a desktop too, where they can be arranged, but no keyboard key", async () => {
@@ -508,12 +519,12 @@ describe("the Settings key bar layout chooser", () => {
 
   const activeOwn: KeyBarItem = { type: "text", text: "active own", enter: true };
   const asideOwn: KeyBarItem = { type: "text", text: "aside own", enter: true };
-  /** Settings → Terminal, whose Key bar layout row is the chooser */
-  const open = () => page.render(<SettingsProvider><TerminalPage keyBarButtonRef={{ current: null }} onEditKeyBar={() => {}} picturesByDefault={false} picturesArrive={false} herdrTui={false} /></SettingsProvider>);
+  /** More settings → Typing, where the Key bar row is on a screen without touch */
+  const open = (openPage: (page: string) => void = () => {}) => page.render(<SettingsProvider><SettingsPagesFixture pages={["more-typing"]} facts={{ openPage }} /></SettingsProvider>);
   const press = (button: HTMLElement) => act(async () => button.click());
   const layoutButton = (name: "Lean" | "Basic" | "Custom") =>
-    [...page.container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Key bar layout"] button')]
-      .find((button) => button.textContent === name)!;
+    [...page.container.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Key bar"] [role="radio"]')]
+      .find((button) => button.querySelector(".settings-picture-name")?.textContent === name)!;
   const otherTab = async (patch: Record<string, unknown>, heard: string | null) => {
     saveSettings(sanitizeSettings({ ...loadSettings(), ...patch }));
     if (heard !== null) await act(async () => {
@@ -528,6 +539,18 @@ describe("the Settings key bar layout chooser", () => {
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_FULL_ITEMS);
     expect(loadSettings().keyBarCustomItems).toEqual([ESC, activeOwn]);
     expect(loadSettings().keyBarOwnKeys).toEqual([activeOwn, asideOwn]);
+  });
+
+  it("opens the editor for a Custom bar that has no keys yet when it is chosen, not when an arrow comes past it", async () => {
+    const opened: string[] = [];
+    await open((to) => opened.push(to));
+    // a radio group takes the button an arrow moves the focus to
+    inputWas({ key: "ArrowDown" });
+    await press(layoutButton("Custom"));
+    expect([opened, layoutButton("Lean").getAttribute("aria-checked")]).toEqual([[], "true"]);
+    inputWas({ key: " " });
+    await press(layoutButton("Custom"));
+    expect(opened).toEqual(["key-bar"]);
   });
 
   it("deduplicates a bar-only own key shared between active and set-aside custom bars when one My keys slot remains", async () => {
@@ -576,12 +599,12 @@ describe("the Settings key bar layout chooser", () => {
     expect(loadSettings().keyBarCustomItems).toEqual([ESC, asideOwn]);
   });
 
-  it("also protects own keys and reports a full My keys status line from TerminalPage's Key bar layout restore button", async () => {
+  it("also protects own keys and reports a full My keys status line from the Key bar row's restore button", async () => {
     const full: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
     saveSettings(sanitizeSettings({ keyBarItems: [ESC, activeOwn], keyBarCustomItems: [F5, asideOwn], keyBarOwnKeys: full }));
     await open();
 
-    await press(page.one<HTMLButtonElement>('button[aria-label="Restore defaults: Key bar layout"]'));
+    await press(page.one<HTMLButtonElement>('button[aria-label="Restore defaults: Key bar"]'));
     expect(page.one('[role="status"]').textContent).toBe("My keys is full. Delete one first.");
     expect(loadSettings().keyBarItems).toEqual([ESC, activeOwn]);
     expect(loadSettings().keyBarCustomItems).toEqual([F5, asideOwn]);
@@ -589,7 +612,7 @@ describe("the Settings key bar layout chooser", () => {
     // After another tab clears room for both own keys, restoring succeeds and preserves both.
     await otherTab({ keyBarOwnKeys: [] }, KEY_BAR_OWN_STORAGE_KEY);
     expect(page.container.querySelector('[role="status"]')).toBeNull();
-    await press(page.one<HTMLButtonElement>('button[aria-label="Restore defaults: Key bar layout"]'));
+    await press(page.one<HTMLButtonElement>('button[aria-label="Restore defaults: Key bar"]'));
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
     expect(loadSettings().keyBarCustomItems).toEqual([ESC, activeOwn]);
     expect(loadSettings().keyBarOwnKeys).toEqual([activeOwn, asideOwn]);

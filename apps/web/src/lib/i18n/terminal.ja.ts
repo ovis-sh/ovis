@@ -136,7 +136,7 @@ export const TERMINAL_JA: Record<string, string> = {
   "Added to the message draft": "メッセージの下書きに追加しました",
   "Too long for the message draft": "メッセージの下書きには長すぎます",
   "Clear line": "行を消去",
-  "No quick replies yet. Add them in Settings, under Chat.": "クイック返信がまだありません。設定の「チャット」で追加してください。",
+  "No quick replies yet. Add them in Settings, under Typing.": "クイック返信がまだありません。設定の「入力」で追加してください。",
   "Send {reply}": "{reply}を送信",
   "Show keyboard": "キーボードを表示",
   "Hide keyboard": "キーボードを非表示",
@@ -162,4 +162,6 @@ export const TERMINAL_JA: Record<string, string> = {
   "Copy terminal text to this device?": "ターミナルのテキストをこのデバイスにコピーしますか？",
   "Update this PC to send comments on a reply. Your message and comments stayed here.": "返答へのコメントを送るには、このPCを更新してください。メッセージとコメントはここに残っています。",
   "Reconnect": "再接続",
+  "Wrap to screen": "画面の幅で折り返す",
+  "Original width": "元の幅で表示",
 };

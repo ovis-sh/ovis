@@ -4,10 +4,10 @@
  */
 export const MOVE_SUGGESTION_JA: Record<string, string> = {
   "Use herdr-core for independent scrolling on each device. Review what would move from herdr.": "herdr-core なら端末ごとにスクロールできます。herdr から移せる内容を確認してください。",
-  "Review the move in Settings → Runtime.": "設定 → ランタイムで移行を確認してください。",
+  "Review the move in Settings → More settings → Terminal.": "設定 → その他の設定 → ターミナルで移行を確認してください。",
   "Install and review": "インストールして確認",
   "Move…|move suggestion": "移す…",
-  "herdr-core is installed, but the move is not offered yet. Try it from Settings → Runtime.": "herdr-core はインストールされましたが、まだ移せません。設定 → ランタイムから試してください。",
+  "herdr-core is installed, but the move is not offered yet. Try it from Settings → More settings → Terminal.": "herdr-core はインストールされましたが、まだ移せません。設定 → その他の設定 → ターミナルから試してください。",
   "Move to herdr-core?": "herdr-core に移しますか？",
   "Moves": "移るもの",
   "Workspaces, tabs and splits": "ワークスペース、タブ、分割",
@@ -17,9 +17,9 @@ export const MOVE_SUGGESTION_JA: Record<string, string> = {
   "Programs running in a shell": "シェルで動いているプログラム",
   "Agents at work or waiting for you, and running commands: the move waits for them.": "作業中またはあなたの返答を待っているエージェントと、実行中のコマンド: 終わるまで待ってから移します。",
   "Agents with input Ovis can't see is empty, or that Ovis can't close: clear or send the draft, or close the agent, and the move goes on.": "入力欄が空か Ovis が確かめられない、または Ovis が閉じられないエージェント: 書きかけを消すか送信するか、エージェントを閉じれば移動が続きます。",
-  "Settings → Runtime shows the wait.": "設定 → ランタイムで待機状態を見られます。",
+  "Settings → More settings → Terminal shows the wait.": "設定 → その他の設定 → ターミナルで待機状態を見られます。",
   "First installs herdr-core {version} into ~/.local/bin.": "先に herdr-core {version} を ~/.local/bin にインストールします。",
-  "To go back, switch to herdr in Settings → Runtime. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.": "元に戻すには、設定 → ランタイムで herdr に切り替えてください。切り替わるのは Ovis が表示するエンジンだけで、ターミナルを戻したり、移動で閉じたエージェントを開き直したりはしません。",
+  "To go back, switch to herdr in Settings → More settings → Terminal. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.": "元に戻すには、設定 → その他の設定 → ターミナルで herdr に切り替えてください。切り替わるのは Ovis が表示するエンジンだけで、ターミナルを戻したり、移動で閉じたエージェントを開き直したりはしません。",
   "Move to herdr-core": "herdr-core に移す",
 
 };

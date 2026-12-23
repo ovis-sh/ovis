@@ -22,7 +22,6 @@ export const SETTINGS_ACCESS_JA: Record<string, string> = {
   "Last 7 days|relay data": "過去 7 日間",
   "Tablet": "タブレット",
   "machines computers plugins phone pair relay QR code Remote PCs": "マシン コンピューター プラグイン スマートフォン ペアリング リレー QR コード リモート PC",
-  "Connected to this PC": "このPCに接続されたデバイス",
   "Remote action log": "リモート操作の記録",
   "What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.": "ほかのデバイス、PC、MCP・SDK クライアントがこの PC で行った操作を、この PC 上のあなただけが読めるファイルに書き込み、どこにも送りません。入力した文字、メッセージ、ファイルの内容は含めず、この PC の画面で自分で行った操作も含めません。",
   "Run ovis audit on that PC to see it.": "見るには、その PC で ovis audit を実行してください。",

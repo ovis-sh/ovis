@@ -1,11 +1,12 @@
 import type { Translate } from "./i18n.ts";
-
-export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "shortcuts" | "permissions" | "models" | "usage" | "runtime" | "environments" | "github" | "experimental" | "about";
+import { settingsPage, type SettingsPageId } from "./settingsPages.ts";
 
 export interface SettingsPageEntry {
   id: SettingsPageId;
   section?: string;
   label: string;
+  /** the page it is opened from, or the one that holds the group */
+  detail?: string;
   aliases: string;
 }
 
@@ -15,32 +16,42 @@ export interface SettingsPageEntry {
  * settings it holds, a touch screen's and a desktop's alike.
  */
 export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
+  const name = (id: SettingsPageId): string => settingsPage(id)!.label(t);
+  const page = (id: SettingsPageId, ...aliases: string[]): SettingsPageEntry => {
+    const parent = settingsPage(id)!.parent;
+    return { id, label: name(id), ...(parent === undefined ? {} : { detail: name(parent) }), aliases: aliases.join(" ") };
+  };
+  const group = (id: SettingsPageId, section: string, label: string, ...aliases: string[]): SettingsPageEntry => ({ id, section, label, detail: name(id), aliases: aliases.join(" ") });
   return [
-    { id: "appearance", label: t("Appearance"), aliases: t("theme themes palette dark light mode colors density language sidebar logos") },
-    { id: "chat", label: t("Chat"), aliases: `${t("chat message width composer enter send thinking code")} ${t("Expand thinking")} ${t("Collapse work")} ${t("Show delegated tasks")}` },
-    { id: "terminal", label: t("Terminal"), aliases: t("terminal key bar keyboard clipboard") },
-    { id: "alerts", label: t("Alerts"), aliases: t("notifications sound push bell needs input finished") },
-    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("Agent integrations")].join(" ") },
-    { id: "shortcuts", label: t("Shortcuts"), aliases: t("keyboard keys bindings hotkeys") },
-    { id: "permissions", label: t("Permissions"), aliases: [t("Permission mode"), t("Sandbox and approvals"), t("Ask before shell commands"), t("Skip confirmations for every agent")].join(" ") },
-    { id: "models", label: t("Models"), aliases: [t("Model"), t("Effort")].join(" ") },
-    { id: "usage", label: t("Usage"), aliases: [t("Plan limits"), t("Subscription usage"), t("plan limits quota meters")].join(" ") },
-    { id: "runtime", label: t("Runtime"), aliases: [t("Terminal runtime"), t("In use")].join(" ") },
-    { id: "environments", label: t("PCs & devices"), aliases: [t("Connect devices"), t("Other PCs"), t("Add PC"), t("Show in sidebar"), t("phone install keep screen on app")].join(" ") },
-    { id: "github", label: t("GitHub"), aliases: [t("Show pull requests"), t("pull requests PR badge gh")].join(" ") },
-    { id: "experimental", label: t("Experimental"), aliases: `${t("Start a replaced server again")} ${t("Named agent groups")} ${t("Lock pinned agents")} ${t("Collie")} ${t("Codex panes: let Codex select and scroll")} ${t("OMP: side conversations chip")}` },
-    { id: "about", label: t("About"), aliases: t("version update release herdr") },
-    { id: "environments", section: "devices", label: t("Connected to this PC"), aliases: t("machines computers plugins phone pair relay QR code Remote PCs") },
-    { id: "agents", section: "guide", label: t("Setup guide"), aliases: t("onboarding first run getting started welcome") },
-    { id: "appearance", section: "typography", label: t("Typography"), aliases: [t("Interface font size"), t("Interface font"), t("Terminal font"), t("Terminal font size"), t("Chat font"), t("Chat font size")].join(" ") },
-    { id: "appearance", section: "typography-more", label: `${t("Typography")} · ${t("More settings")}`, aliases: "" },
-    { id: "chat", section: "composer", label: t("Composer"), aliases: [t("Enter sends"), t("Return inserts a new line"), t("Composer buttons"), t("Paste and send button"), t("Artifacts chip"), t("Suggestion chip")].join(" ") },
-    { id: "chat", section: "composer-more", label: `${t("Composer")} · ${t("More settings")}`, aliases: t("Send queued messages automatically") },
-    { id: "chat", section: "file-viewer", label: t("Web links"), aliases: t("Browser for links") },
-    { id: "chat", section: "quick-replies", label: t("Quick replies"), aliases: t("Show above the message box") },
-    { id: "environments", section: "sidebar-pcs", label: t("Show in sidebar"), aliases: t("hide PCs on this device") },
-    { id: "usage", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
-    { id: "usage", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
+    page("appearance", t("theme themes palette dark light mode colors density language sidebar logos")),
+    page("typing", t("terminal key bar keyboard clipboard"), t("Composer"), t("Enter sends"), t("Return inserts a new line")),
+    page("sidebar", t("Sidebar rows"), t("Agents order"), t("Status indicators")),
+    page("chat", t("chat message width composer enter send thinking code"), t("Show thinking"), t("Panes open in")),
+    page("usage", t("Plan limits"), t("Subscription usage"), t("plan limits quota meters"), t("Show plan limits"), t("Meters show"), t("Limit shown")),
+    page("alerts", t("notifications sound push bell needs input finished")),
+    page("agents", t("agents hooks claude codex install")),
+    page("environments", t("Connect devices"), t("Other PCs"), t("Add PC"), t("machines computers plugins phone pair relay QR code Remote PCs")),
+    page("about", t("About"), t("version update release herdr")),
+    page("more"),
+    page("colors", t("Dark theme"), t("Light theme")),
+    page("text", t("Typography"), t("Interface font size"), t("Interface font"), t("Terminal font"), t("Terminal font size"), t("Chat font size"), t("Density")),
+    page("key-bar", t("Edit key bar"), t("terminal key bar keyboard clipboard")),
+    page("quick-replies", t("Show above the message box")),
+    page("more-appearance", t("Theme file"), t("Chat font"), t("File text size"), t("Terminal line height"), t("Chat Markdown"), t("Working indicator"), t("Agent logos")),
+    page("more-typing", t("Composer buttons"), t("Paste and send button"), t("Artifacts chip"), t("Suggestion chip"), t("Send queued messages automatically"), t("Attach long pastes"), t("Password field")),
+    page("shortcuts", t("keyboard keys bindings hotkeys")),
+    page("more-sidebar", t("Sidebar filter"), t("Show the sidebar on hover"), t("Agents under workspaces")),
+    page("more-chat", t("Chat width"), t("Collapse work"), t("Show delegated tasks")),
+    page("files", t("Open files"), t("Web links"), t("Browser for links"), t("Wrap long lines"), t("Edit text files")),
+    page("terminal", t("Terminal display mode"), t("Scrollback"), t("Runtime"), t("Terminal runtime"), t("In use"), t("Terminal drawing"), t("herdr window"), "Ghostty"),
+    page("more-alerts", t("Needs permission"), t("Stopped on an error"), t("Alerts from")),
+    page("more-usage", t("Read usage from"), t("Sort accounts")),
+    page("more-agents", t("Permissions"), t("Permission mode"), t("Sandbox and approvals"), t("Skip confirmations for every agent"), t("Models"), t("Model"), t("Effort"), t("Agent integrations"), t("Agent skills")),
+    page("more-environments", t("phone install keep screen on app"), t("GitHub"), t("Show pull requests"), t("pull requests PR badge gh repository"), t("Ovis relay")),
+    page("experimental", t("Named agent groups"), t("Lock pinned agents"), t("Collie"), t("Codex panes: let Codex select and scroll"), t("OMP: side conversations chip")),
+    group("agents", "guide", t("Setup guide"), t("onboarding first run getting started welcome")),
+    group("usage", "other-accounts", t("Other accounts"), t("Add account"), t("Hub")),
+    group("more-environments", "sidebar-pcs", t("Show in sidebar"), t("hide PCs on this device")),
   ];
 }
 

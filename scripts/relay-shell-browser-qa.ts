@@ -271,18 +271,20 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       });
       assert.equal(renamed.status, 200);
       assert.equal((await renamed.json() as { label: string }).label, "Renamed QA phone");
-      const statusesBefore = await relayStatuses();
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "environments");
       await page.getByRole("button", { name: "Rename Renamed QA phone", exact: true }).waitFor();
+      const settings = page.locator(".settings-dialog");
+      assert.equal(await settings.locator('[data-section="devices"]').count(), 1, "the shell's PCs & devices lists the devices");
+      const statusesBefore = await relayStatuses();
+      await openSettingsPage(page, "more-environments");
       // the hosted shell offers no relay at all (a relayed phone can neither pair nor reset there:
       // relayOffered in components/ConnectPhoneDialog.tsx): no Ovis relay group in More settings, checked once the page consumed the relay status the group would follow,
       // plus two frames for its render
       await page.waitForFunction((seen) => ((window as unknown as { qaRelayStatuses?: number }).qaRelayStatuses ?? 0) > seen, statusesBefore);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const settings = page.locator(".settings-dialog");
-      assert.equal(await settings.locator('[data-section="devices"]').count(), 1, "the shell's PCs & devices lists the devices");
-      assert.equal(await settings.locator('[data-section="relay"]').count(), 0, "the hosted shell's PCs & devices has no Ovis relay group");
+      assert.equal(await settings.locator('[data-section="phone-more"]').count(), 1, "More settings of PCs & devices is drawn");
+      assert.equal(await settings.locator('[data-section="relay"]').count(), 0, "in the hosted shell it has no Ovis relay group");
       assert.equal(await settings.getByRole("switch", { name: "Ovis relay", exact: true }).count(), 0, "no relay switch under the shell");
       note(`settings: Phone & devices in the shell lists the phone and has no relay group (relay statuses consumed: ${await relayStatuses()})`);
       await inApp(page);

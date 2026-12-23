@@ -471,7 +471,7 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
         const height = () => box.evaluate((node) => node.clientHeight);
         const chooseSize = async (size: number) => {
           await page.keyboard.press("ControlOrMeta+Shift+Comma");
-          await openSettingsPage(page, "Appearance");
+          await openSettingsPage(page, "text");
           const current = Number.parseInt(await page.locator('.settings-stepper[aria-label="Chat font size"] input').inputValue(), 10);
           const button = page.getByRole("button", { name: size > current ? "Increase chat font size" : "Decrease chat font size", exact: true });
           for (let step = 0; step < Math.abs(size - current); step++) await button.click();

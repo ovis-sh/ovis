@@ -16,18 +16,20 @@ const LANDING_MS = 1000;
 
 export interface SettingsLevel {
   page: string | null;
+  /** the key bar's editor over the page `page`, in an entry written before it had a page of its own */
   keyBar: boolean;
 }
+
+/** the deepest page: the first screen, More settings, a topic of it, a page of that */
+const DEEPEST = 4;
 
 export interface SettingsEntry extends SettingsLevel {
   depth: number;
 }
 
-export function settingsLevels(narrow: boolean, page: string | null, keyBar: boolean): SettingsLevel[] {
-  const levels: SettingsLevel[] = narrow ? [{ page: null, keyBar: false }] : [];
-  if (page !== null) levels.push({ page, keyBar: false });
-  if (page !== null && keyBar) levels.push({ page, keyBar: true });
-  return levels;
+/** One entry per page from the first screen down (lib/settingsPages.ts settingsPath). */
+export function settingsLevels(path: readonly (string | null)[]): SettingsLevel[] {
+  return path.map((page) => ({ page, keyBar: false }));
 }
 
 /** The Settings entry a history state holds, or null: state is whatever another script left there. */
@@ -37,7 +39,7 @@ export function settingsEntry(state: unknown): SettingsEntry | null {
   if (entry === null || typeof entry !== "object") return null;
   const { page, keyBar, depth } = entry as Record<string, unknown>;
   if ((page !== null && typeof page !== "string") || typeof keyBar !== "boolean") return null;
-  if (typeof depth !== "number" || !Number.isInteger(depth) || depth < 1 || depth > 3) return null;
+  if (typeof depth !== "number" || !Number.isInteger(depth) || depth < 1 || depth > DEEPEST) return null;
   return { page, keyBar, depth };
 }
 

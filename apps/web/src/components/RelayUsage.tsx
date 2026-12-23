@@ -4,8 +4,9 @@ import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { useT } from "../lib/i18n.ts";
 import { formatUptime } from "../lib/systemReport.ts";
 import { useRelayUsage } from "../lib/useRelayUsage.ts";
+import { matchesSettingsQuery } from "../lib/settingsSearch.ts";
 import { formatRelayBytes } from "./AccountSection.tsx";
-import { matchesSettingsQuery, SettingsGroup, SettingsQuery } from "./SettingsControls.tsx";
+import { SettingsGroup, SettingsQuery } from "./SettingsControls.tsx";
 
 const NUMBER_HEAD = "min-w-16 p-0 pb-1.5 ps-3 text-end font-medium";
 const NUMBER_CELL = "p-0 py-1.5 ps-3 text-end text-sm font-medium text-text whitespace-nowrap";

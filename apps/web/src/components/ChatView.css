@@ -604,7 +604,7 @@ ol.markdown-list {
   to { transform: rotate(360deg); }
 }
 
-/* Working indicator presets (Settings -> Appearance -> More -> Chat -> Working indicator,
+/* Working indicator presets (Settings → Appearance → More settings → Working indicator,
    data-working-style on <html>). Default is "wool"; "spark", "minimal" and "dot" override below.
    The Wool and the Spark move HTML boxes (transform, and the Spark's opacity), which the compositor
    runs. */

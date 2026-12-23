@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser } from "playwright-core";
 import { openSettingsPage } from "./settings-page.ts";
 import { rosterRead, rosterStream } from "./drained-route.ts";
-
-async function openMoreSettings(page: Page): Promise<void> {
-  const more = page.locator('.settings-body:not([hidden]) .settings-fold[data-fold="more"]');
-  if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
-}
 
 export async function checkWakeLock(browser: Browser, origin: string, paneId: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -35,8 +30,7 @@ export async function checkWakeLock(browser: Browser, origin: string, paneId: st
     await page.goto(`${origin}/?pane=${encodeURIComponent(paneId)}`);
     await page.locator(".conn-live").waitFor();
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "PCs & devices");
-    await openMoreSettings(page);
+    await openSettingsPage(page, "more-environments");
     const toggle = page.getByRole("switch", { name: "Keep screen on", exact: true });
     assert.equal(await toggle.getAttribute("aria-checked"), "false");
     assert.equal(await page.evaluate(() => (window as any).wakeLockStats.requests), 0);
@@ -66,8 +60,7 @@ export async function checkWakeLock(browser: Browser, origin: string, paneId: st
     await page.reload();
     await page.waitForFunction(() => (window as any).wakeLockStats.requests === 1);
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "PCs & devices");
-    await openMoreSettings(page);
+    await openSettingsPage(page, "more-environments");
     assert.equal(await toggle.getAttribute("aria-checked"), "true", "setting survives a reload");
     await toggle.click();
     await page.waitForFunction(() => (window as any).wakeLockStats.releases === 1);
@@ -103,8 +96,7 @@ export async function checkWakeLock(browser: Browser, origin: string, paneId: st
     ]);
     await page.locator(".pane-split").waitFor();
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "PCs & devices");
-    await openMoreSettings(page);
+    await openSettingsPage(page, "more-environments");
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     assert.equal(await page.locator(".pane-frame[data-layout-pane]").count(), 0, "the fixture has no panes");

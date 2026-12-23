@@ -73,22 +73,23 @@ core the Herdr desktop app runs on) already there, or, with no Herdr app, instal
 a user service (`ovis.service` with `systemctl --user` on Linux, the `sh.ovis.server` LaunchAgent on
 macOS), or started once and no service with `--no-service`. The installer starts Ovis once itself before
 it sets up that service; on supported releases (0.5.17 and later) that start has the server save
-herdr-core as **Settings → Runtime**'s choice (`runtime-<port>.json` in its own state folder, for the port
-it serves on), which Settings changes. It writes no `OVIS_RUNTIME` there and leaves one an earlier install
-wrote as it is (that one decides, and Settings cannot change it while it is there). With an earlier
-release it writes `OVIS_RUNTIME=herdr-core`, as before. The traces are the fresh-install rule: a PC an
-earlier install set up on herdr-core stays on it when herdr shows up later. `OVIS_RUNTIME=herdr` or
-`OVIS_RUNTIME=herdr-core` before `sh` picks the runtime for this install instead.
-Where herdr already runs Ovis, it adds no second one and says how to switch that one to herdr-core.
+herdr-core as the runtime to use (`runtime-<port>.json` in its own state folder, for the port it serves
+on), which **Settings → More settings → Terminal** changes. It writes no `OVIS_RUNTIME` there and
+leaves one an earlier install wrote as it is (that one decides, and Settings cannot change it while
+it is there). With an earlier release it writes `OVIS_RUNTIME=herdr-core`, as before. The traces are
+the fresh-install rule: a PC an earlier install set up on herdr-core stays on it when herdr shows up
+later. `OVIS_RUNTIME=herdr` or `OVIS_RUNTIME=herdr-core` before `sh` picks the runtime for this
+install instead. Where herdr already runs Ovis, it adds no second one and says how to switch that
+one to herdr-core.
 
 On Windows x64, use `irm https://ovis.sh/install.ps1 | iex` in PowerShell. It requires Git for
 Windows, installs a missing herdr for the user (no Node or WSL, and Bun only for a source install),
 installs the compiled server into `%LOCALAPPDATA%\ovis` and links it into herdr, which starts it when
 herdr runs. Phone access stays optional: use the **Phone setup** action. Where herdr is installed, it
-links Ovis into herdr, even where herdr-core is installed; **Settings → Runtime** then switches to the
-Herdr app's terminals. On a PC with herdr-core and no herdr, or with `OVIS_RUNTIME=herdr-core`, it
-installs no herdr and links nothing into it, and Ovis starts at every sign-in on herdr-core. To update a
-Windows install, run the installer again.
+links Ovis into herdr, even where herdr-core is installed; **Settings → More settings → Terminal** then
+switches to the Herdr app's terminals. On a PC with herdr-core and no herdr, or with
+`OVIS_RUNTIME=herdr-core`, it installs no herdr and links nothing into it, and Ovis starts at every
+sign-in on herdr-core. To update a Windows install, run the installer again.
 
 Where herdr is not running, the Windows installer starts herdr's server with no window, and the app
 with it, in the user's signed-in desktop, and sets herdr to start at the user's sign-in (shown in Task
@@ -268,12 +269,12 @@ it holds push keys, device subscriptions and saved PCs.
 
 ## Update
 
-- Settings → **About** → **Update and restart** when a new release (`vX.Y.Z`) is out. It works for
-  the Linux or macOS install from step 2 and for a source checkout. The new
-  version is built separately and the app restarts only if the build and health check pass.
-  An install of the compiled server on Linux or macOS downloads the new release's checked binary
-  instead of building it. A new version that keeps stopping in its first minutes is replaced by the
-  previous one by itself, and Settings says so.
+- Settings → **Updates & help** → **Update and restart** when a new release (`vX.Y.Z`) is out. It
+  works for the Linux or macOS install from step 2 and for a source checkout. The new version is
+  built separately and the app restarts only if the build and health check pass. An install of the
+  compiled server on Linux or macOS downloads the new release's checked binary instead of building
+  it. A new version that keeps stopping in its first minutes is replaced by the previous one by
+  itself, and Settings says so.
 - Windows install of the compiled server: run the installer again (`irm https://ovis.sh/install.ps1 | iex`).
 - Source checkout: `git pull` on `main`, then restart `bun run start`. The in-app updater only
   offers published releases (`vX.Y.Z` tags); `main` can be ahead of the latest release.

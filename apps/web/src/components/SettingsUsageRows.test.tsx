@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { act } from "react";
 
+import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { ProviderUsage } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { setUsageMachines } from "../lib/usage.ts";
-import { UsagePage } from "./SettingsAgentTopics.tsx";
+import { SettingsPagesFixture } from "./SettingsPage.fixture.tsx";
 
 const HOUR = 3600_000;
 
@@ -36,7 +37,7 @@ async function show(now: number, providers: ProviderUsage[], hub: boolean, usage
       default: throw new Error(`Unexpected request: ${url.href}`);
     }
   }, { preconnect: globalThis.fetch.preconnect }));
-  await page.render(<SettingsProvider><UsagePage watching={false} /></SettingsProvider>);
+  await page.render(<SettingsProvider><SettingsPagesFixture pages={["usage", "more-usage", "more"]} /></SettingsProvider>);
   await act(async () => { await answer.promise; });
 }
 
@@ -138,11 +139,11 @@ test("Settings → Usage groups accounts by provider and re-sorts within each pr
   expect(listedAccounts()).toEqual(["local@example.com", "spare@example.com", "high@example.com", "low@example.com", "failed@example.com"]);
 });
 
-test("lets UsagePage pick a connected PC as the usage source and shows its limits and status note", async () => {
+test("Settings → Usage reads from the connected PC picked in More settings , and shows its limits and status note", async () => {
   const now = Date.now();
-  const machines = [
-    { id: "local", name: "MacBook", kind: "local" as const, state: "connected" as const, enabled: true, workspaces: 1, agents: 0, waiting: 0, unread: 0, working: 0 },
-    { id: "home-server", name: "Home Server", kind: "address" as const, state: "connected" as const, enabled: true, workspaces: 2, agents: 1, waiting: 0, unread: 0, working: 0 },
+  const machines: Machine[] = [
+    { id: "local", name: "MacBook", kind: "local", state: "connected", enabled: true, error: null, snapshot: null },
+    { id: "home-server", name: "Home Server", kind: "address", state: "connected", enabled: true, error: null, snapshot: null },
   ];
   let waiting = new Set<string>();
   let fetched = Promise.withResolvers<void>();
@@ -174,7 +175,7 @@ test("lets UsagePage pick a connected PC as the usage source and shows its limit
   }, { preconnect: globalThis.fetch.preconnect }));
   setUsageMachines(machines);
   waiting.add("/api/usage");
-  await page.render(<SettingsProvider><UsagePage watching={false} machines={machines} /></SettingsProvider>);
+  await page.render(<SettingsProvider><SettingsPagesFixture pages={["usage", "more-usage"]} facts={{ machines }} /></SettingsProvider>);
   await act(async () => { await fetched.promise; });
   const select = page.container.querySelector<HTMLSelectElement>("#settings-usage-source")!;
   expect(select).not.toBeNull();
@@ -201,4 +202,10 @@ test("lets UsagePage pick a connected PC as the usage source and shows its limit
   expect(select.value).toBe("*");
   expect(page.container.textContent).toContain("85% left");
   expect(page.container.textContent).toContain("39% left");
+});
+
+test("More settings promises nothing its page does not draw: a PC without the status line switch is not told of one", async () => {
+  await show(Date.now(), [], false);
+  expect(page.one('[data-opens="more-usage"] .settings-opens-note').textContent).toBe("Sort accounts");
+  expect(page.container.textContent).not.toContain("Read Claude's limits from its status line");
 });

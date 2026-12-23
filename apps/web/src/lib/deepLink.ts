@@ -50,8 +50,9 @@ export function slugOf(label: string | null | undefined): string {
   return (end > SLUG_MAX / 2 ? cut.slice(0, end) : words.slice(0, SLUG_MAX)).replace(/-+$/, "");
 }
 
-const MOVED_SETTINGS: Readonly<Record<string, string>> = { integrations: "agents", remote: "environments", devices: "environments", browser: "chat" };
-const MOVED_SECTIONS: Readonly<Record<string, string>> = { remote: "remote", browser: "file-viewer" };
+/** the pages Settings had before, by the page that holds them now and the group on it */
+const MOVED_SETTINGS: Readonly<Record<string, string>> = { integrations: "agents", remote: "environments", devices: "environments", browser: "files", permissions: "more-agents", models: "more-agents", runtime: "terminal", github: "more-environments" };
+const MOVED_SECTIONS: Readonly<Record<string, string>> = { remote: "remote", browser: "file-viewer", permissions: "agent-permissions", models: "agent-models", runtime: "runtime", github: "github" };
 
 export function currentSettingsPage(page: string): string;
 export function currentSettingsPage(page: string | null): string | null;

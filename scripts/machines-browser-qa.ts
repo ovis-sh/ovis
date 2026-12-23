@@ -182,14 +182,14 @@ try {
   const create = page.getByRole("dialog", { name: "New workspace · QA second PC", exact: true });
   await create.waitFor(); await create.getByRole("button", { name: "Close dialog", exact: true }).click();
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "PCs & devices");
+  await openSettingsPage(page, "environments");
   const sheet = await openAddressForm();
   await page.screenshot({ path: join(evidence, "desktop-add-pc-dark.png") });
   await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.screenshot({ path: join(evidence, "desktop-dark.png") });
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Light", exact: true }).click();
+  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("radio", { name: "Light", exact: true }).click();
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.screenshot({ path: join(evidence, "desktop-light.png") });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -197,7 +197,7 @@ try {
   await page.waitForFunction(() => Math.abs(document.querySelector(".sidebar.is-open")!.getBoundingClientRect().x) < 1);
   await page.screenshot({ path: join(evidence, "mobile-light.png") });
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "PCs & devices");
+  await openSettingsPage(page, "environments");
   const phoneSheet = await openAddressForm();
   await page.screenshot({ path: join(evidence, "mobile-add-pc-light.png") });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
@@ -206,8 +206,8 @@ try {
   await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
-  await openSettingsPage(page, "Appearance");
-  await settings.getByRole("button", { name: "Dark", exact: true }).click();
+  await openSettingsPage(page, "appearance");
+  await settings.getByRole("radio", { name: "Dark", exact: true }).click();
   await settings.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
   await page.waitForFunction(() => Math.abs(document.querySelector(".sidebar.is-open")!.getBoundingClientRect().x) < 1);

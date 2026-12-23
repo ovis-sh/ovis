@@ -111,7 +111,7 @@ export function ComposerLeftControls({
       >
         <Plus aria-hidden="true" />
       </button>
-      {/* only once this device turned it on (Settings → Chat → Composer): the composer's row stays minimal */}
+      {/* only once this device turned it on (Settings' Composer buttons): the composer's row stays minimal */}
       {pasteSendShown && (
         <button
           type="button"

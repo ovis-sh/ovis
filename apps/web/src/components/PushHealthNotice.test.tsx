@@ -3,16 +3,21 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
-import { dismissPushNotice, refreshPushHealth, resetPushHealth, runPushAction } from "../lib/pushHealth.ts";
+import { dismissPushNotice, refreshPushHealth, resetPushHealth, runPushAction, type PushActionResult } from "../lib/pushHealth.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { repairOutcome, useNotificationSwitch } from "../lib/useNotifications.ts";
 import { PushHealthNotice } from "./PushHealthNotice.tsx";
-import { PushTestControls } from "./PushTestControls.tsx";
+import { AlertsHereRow } from "./SettingsAlertRows.tsx";
+import { SettingsFactsContext } from "./SettingsFacts.tsx";
+import { settingsFacts } from "./SettingsPage.fixture.tsx";
 
 describe("the alerts notice", () => {
   const saved = { PushManager: (globalThis as { PushManager?: unknown }).PushManager, Notification: (globalThis as { Notification?: unknown }).Notification };
   const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
   const render = () => renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(PushHealthNotice, { onRepair: () => undefined, onOpen: () => undefined }) }));
+  /** Settings → Alerts: Alerts on this device */
+  const row = (onEnableNotifications: () => Promise<PushActionResult> = async () => "sent") => renderToStaticMarkup(createElement(SettingsProvider, { children:
+    createElement(SettingsFactsContext.Provider, { value: settingsFacts({ onEnableNotifications }), children: createElement(AlertsHereRow) }) }));
 
   beforeEach(async () => {
     const pushManager = { getSubscription: async () => null };
@@ -47,18 +52,18 @@ describe("the alerts notice", () => {
     expect(render()).toBe("");
   });
 
-  it("says that a device never asked for permission is off, with the button that asks", () => {
-    const settings = () => renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(PushTestControls, { onEnable: async () => "sent" as const }) }));
+  it("shows the switch off on a device never asked for permission, with nothing to mend", () => {
     resetPushHealth();
-    expect(settings()).not.toContain("Off on this device");
+    expect(row()).toContain("aria-checked=\"true\"");
     Object.assign(globalThis, { Notification: { permission: "default" } });
-    expect(settings()).toContain("Off on this device");
-    expect(settings()).toContain("Turn on alerts</button>");
+    expect(row()).toContain("aria-checked=\"false\"");
+    expect(row()).toContain("For now you are told only while Ovis is open.");
+    expect(row()).not.toContain("Turn alerts on again");
   });
 
   it.each([false, true])("keeps reload advice and the Settings repair button after a real worker-ready timeout (prior fault: %s)", async (priorFault) => {
     if (!priorFault) resetPushHealth();
-    let enable: (() => Promise<import("../lib/pushHealth.ts").PushActionResult>) | undefined;
+    let enable: (() => Promise<PushActionResult>) | undefined;
     function Harness() {
       enable = useNotificationSwitch({
         updateSettings: () => undefined, locked: false, notifications: "granted", setNotifications: () => undefined,
@@ -81,9 +86,7 @@ describe("the alerts notice", () => {
     }, timeout));
     try {
       await runPushAction("repair", async () => repairOutcome(await onEnable()), () => true);
-      const settings = renderToStaticMarkup(createElement(SettingsProvider, {
-        children: createElement(PushTestControls, { onEnable }),
-      }));
+      const settings = row(onEnable);
       expect(settings).toContain("Reload the page, then try again.");
       expect(settings).toContain("Turn alerts on again");
       if (priorFault) expect(render()).toContain("Reload the page, then try again.");

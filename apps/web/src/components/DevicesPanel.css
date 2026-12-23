@@ -3,29 +3,43 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 0;
 }
 
-/* the name keeps 10rem: when its buttons would leave it less (a phone's "Use the relay"), they drop to a line of their own */
+/*
+ * One list on Settings' card: this PC, the devices on it and the PCs it reaches, each a row as wide as the card.
+ * The name keeps 10rem: when its buttons would leave it less (a phone's "Use the relay"), they drop to a line of their own.
+ */
 .devices-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1) var(--space-3);
-  min-height: var(--row-h);
-  padding: var(--space-2) 0;
-  border-bottom: var(--hairline) solid var(--border-hairline);
+  min-height: calc(var(--control-h) + var(--space-1-5) * 2);
+  padding: var(--space-1-5) var(--space-4);
 }
 
-.devices-list > .devices-row:last-child,
-.devices-panel .devices-row:last-child {
-  border-bottom: 0;
+.my-devices > .settings-hint,
+.my-devices > * > .settings-hint {
+  padding: var(--space-2) var(--space-4);
 }
 
-.devices-panel .devices-list > .devices-row,
-.devices-panel .devices-self .devices-row {
-  padding-inline: var(--space-3);
+.my-devices .devices-row,
+.my-devices > .settings-hint,
+.my-devices > * > .settings-hint {
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+/* no line over the first, however deep it stands */
+.my-devices > :first-child,
+.my-devices > :first-child > :first-child,
+.my-devices > :first-child > :first-child > :first-child {
+  border-top: 0;
+}
+
+/* an older sign-in stands under the device it is one of */
+.devices-row:is(.devices-older, [data-older-signin]) {
+  padding-inline-start: calc(var(--space-4) * 2);
 }
 
 .devices-name {
@@ -113,18 +127,6 @@ button.devices-kind:focus-visible {
 .devices-kind.is-self {
   background: var(--accent-tint);
   color: var(--accent);
-}
-
-.my-devices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.my-devices > .my-pcs,
-.my-devices > .my-pc-self,
-.my-devices .devices-panel > .devices-list {
-  border-top: 0;
 }
 
 .my-device-self .settings-label {

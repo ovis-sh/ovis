@@ -65,7 +65,7 @@ type StartOutcome = { outcome: "started" } | { outcome: "refused"; code: string;
 async function startMove(manager: MachineManager, id: string, revision: string): Promise<StartOutcome> {
   const machine = manager.list().find((entry) => entry.id === id);
   if (!machine) return { outcome: "refused", code: "machine_not_found", message: "This PC is not in the list." };
-  if (machine.kind === "local") return { outcome: "refused", code: "move_unavailable", message: "Move this PC from Settings > About." };
+  if (machine.kind === "local") return { outcome: "refused", code: "move_unavailable", message: "Move this PC from Settings > More settings > Terminal." };
   if (machine.kind === "hc") return { outcome: "refused", code: "move_unavailable", message: "This PC is a machine of herdr-core: it has no herdr session to move." };
   const endpoint = manager.endpoint(id);
   if (!endpoint) return { outcome: "refused", code: "machine_offline", message: "This PC is disconnected." };

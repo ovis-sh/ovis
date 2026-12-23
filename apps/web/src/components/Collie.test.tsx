@@ -18,7 +18,7 @@ import { until } from "../lib/test-helpers.ts";
 import { ReorderCoordinator } from "../lib/workspaceOrder.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 import { clearNewSessionDrafts, NewSessionDialog } from "./NewSessionDialog.tsx";
-import { ExperimentalPage } from "./SettingsExperimentalPage.tsx";
+import { SettingsPagesFixture } from "./SettingsPage.fixture.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { TabStrip } from "./TabStrip.tsx";
 
@@ -103,7 +103,7 @@ describe("the Collie on this device", () => {
 
   describe("its switch", () => {
     it("is off until chosen, is kept on this device, and asks the PC for nothing", async () => {
-      await show(<ExperimentalPage />);
+      await show(<SettingsPagesFixture pages={["experimental"]} />);
       const toggle = () => page.one('[role="switch"][aria-label="Collie"]');
       expect(toggle().getAttribute("aria-checked")).toBe("false");
       await act(async () => { toggle().click(); });

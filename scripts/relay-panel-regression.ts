@@ -183,7 +183,7 @@ export async function openPhoneSettings(page: Page, origin: string): Promise<voi
     page.off("console", noteConsole);
   }
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await openSettingsPage(page, "PCs & devices");
+  await openSettingsPage(page, "environments");
 }
 
 function relayUi(page: Page) {
@@ -196,14 +196,15 @@ function relayUi(page: Page) {
     dialog,
     connect: dialog.locator('[data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }),
     relayGroup,
-    moreState: relayGroup.locator(".settings-row").first().locator(".settings-description"),
+    moreState: relayGroup.locator(".settings-row").first().locator(".settings-row-condition"),
     moreSwitch: relayGroup.getByRole("switch", { name: "Ovis relay", exact: true }),
     moreReset: relayGroup.getByRole("button", { name: "Reset", exact: true }),
+    /** More settings' PCs & devices, where the relay's own switch and reset are; Add a connection is on the page in front */
     async openMore(): Promise<void> {
-      const fold = dialog.locator('.settings-fold[data-fold="more"]');
-      if (await fold.getAttribute("open") === null) await fold.locator(":scope > summary").click();
+      await openSettingsPage(page, "more-environments");
       await relayGroup.waitFor();
     },
+    async openFront(): Promise<void> { await openSettingsPage(page, "environments"); },
     sheet,
     tabs: sheet.locator(".connect-tabs [data-tab]"),
     async openTab(name: "relay" | "address"): Promise<void> {
@@ -220,6 +221,15 @@ function relayUi(page: Page) {
     pairCode: relayTab.getByTestId("pair-with-code").locator(".compact-pair-code"),
     async closeSheet(): Promise<void> { await page.keyboard.press("Escape"); await sheet.waitFor({ state: "detached" }); },
   };
+}
+
+/** Waits until the PC says that its relay is on: under the sheet, the page in front says nothing of the relay. */
+async function relayOnline(relay: () => Promise<RelayStatus>, what: string): Promise<void> {
+  const until = Date.now() + 15_000;
+  for (let status = await relay(); status.phase !== "online"; status = await relay()) {
+    assert.ok(Date.now() < until, `${what}: ${JSON.stringify(status)}`);
+    await Bun.sleep(50);
+  }
 }
 
 const isPost = (request: Request, path: string): boolean => request.method() === "POST" && new URL(request.url()).pathname === path;
@@ -268,11 +278,12 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await ui.openMore();
     await moreState.filter({ hasText: "Off. Nothing goes through the relay." }).waitFor();
     assert.equal(await dialog.locator('[data-section="phone"]').count(), 0, "no separate phone group");
-    assert.equal(await dialog.getByRole("switch", { name: "Ovis relay", exact: true }).count(), 1, "the settings page's one relay switch is in More settings");
+    assert.equal(await dialog.getByRole("switch", { name: "Ovis relay", exact: true }).count(), 1, "the relay's one switch in Settings is in More settings");
     assert.equal(await moreSwitch.getAttribute("aria-checked"), "false", "the relay starts off");
-    assert.equal(await dialog.getByRole("img").count(), 0, "the settings page itself shows no QR code");
     assert.equal((await relayState()).phase, "off");
-    await dialog.locator('.settings-fold[data-fold="more"] > summary').click();
+    await ui.openFront();
+    assert.equal(await dialog.getByRole("switch", { name: "Ovis relay", exact: true }).count(), 0, "and not on the page in front");
+    assert.equal(await dialog.getByRole("img").count(), 0, "the settings page itself shows no QR code");
 
     await connect.click();
     await sheet.locator('[data-tab-panel="relay"]').waitFor();
@@ -306,7 +317,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     assert.equal(await linkPage.evaluate(() => window.opener), null, "the account page has no opener");
     assert.equal(await sheet.isVisible(), true, "sign-in keeps Add a connection open");
     assert.equal(page.url(), beforeSignIn, "sign-in does not navigate the PC's page");
-    assert.equal(await dialog.locator('.settings-fold[data-fold="more"]').getAttribute("open"), null, "sign-in leaves the Settings account group closed");
+    assert.equal(await dialog.locator(".settings-body").getAttribute("data-page"), "environments", "sign-in leaves Settings on PCs & devices");
     await waiting.getByRole("button", { name: "Cancel", exact: true }).click();
     await linkPage.close();
 
@@ -341,8 +352,9 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await ui.closeSheet();
     await ui.openMore();
     await moreSwitch.click();
-    await moreState.filter({ hasText: "Online · Incoming connections to this PC (0)" }).waitFor({ state: "attached" });
+    await moreState.filter({ hasText: "Online · Incoming connections to this PC (0)" }).waitFor();
     assert.equal((await relayState()).phase, "online", "the server's relay link is online");
+    await ui.openFront();
     await connect.click();
     await ui.openTab("relay");
     await addPlain.waitFor();
@@ -481,6 +493,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     const idBefore = await relayId();
     assert.ok(idBefore !== undefined, "the PC names its relay ID");
     const confirm = page.getByRole("alertdialog", { name: "Reset the relay identity?", exact: true });
+    await ui.openMore();
     await ui.moreReset.click();
     await confirm.getByText("Phones paired through the relay will need to scan a new code.", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -500,7 +513,9 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     // relay tab makes on a press pairs the phone that opened that address
     await page.route("**/api/access", (route) => route.fulfill({ json: TAILNET }));
     await openPhoneSettings(page, fixture.origin);
-    await moreState.filter({ hasText: "Online · Incoming connections to this PC (0)" }).waitFor({ state: "attached" });
+    await ui.openMore();
+    await moreState.filter({ hasText: "Online · Incoming connections to this PC (0)" }).waitFor();
+    await ui.openFront();
     await connect.click();
     await ui.openTab("address");
     assert.equal(await addressTab.locator(".compact-pair, [role='img']").count(), 0, "with the tailnet address too, the Address tab shows no code and no QR code");
@@ -524,6 +539,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await moreState.filter({ hasText: "Off." }).waitFor();
     assert.equal(await moreSwitch.getAttribute("aria-checked"), "false", "the switch shows the relay off");
     assert.equal((await relayState()).phase, "off", "the server's relay link is off");
+    await ui.openFront();
     // the reset took the PC out of the account (a new identity is a new PC): signed in, the tab is its one add again,
     // which turns the relay back on as it adds the PC
     await connect.click();
@@ -544,7 +560,9 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await signIn(tailnet);
     await openPhoneSettings(tailnet, tailnetFixture.origin);
     const net = relayUi(tailnet);
-    await net.moreState.filter({ hasText: "Off." }).waitFor({ state: "attached" });
+    await net.openMore();
+    await net.moreState.filter({ hasText: "Off." }).waitFor();
+    await net.openFront();
     await net.connect.click();
     await net.openTab("relay");
     await net.addRelayOff.waitFor();
@@ -565,8 +583,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await net.openTab("relay");
     await net.addRelayOff.click();
     // this fixture's account service lists no PC: the add stops there, after the relay came on
-    await net.moreState.filter({ hasText: "Online · Incoming connections to this PC" }).waitFor({ state: "attached" });
-    assert.equal((await tailnetRelay()).phase, "online", "the one button turned the server's relay on as it added the PC");
+    await relayOnline(tailnetRelay, "the one button turned the server's relay on as it added the PC");
     await net.closeSheet();
     await tailnetContext.close();
 
@@ -594,11 +611,10 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     assert.ok((await addConnection.boundingBox())!.y > (await deviceRows.last().boundingBox())!.y, "Add a connection follows the list");
     assert.equal(await devicesGroup.getByText("Revoke every device", { exact: true }).count(), 0, "revoking every device is not on the page itself");
     assert.equal(await devicesGroup.locator("details.settings-details").count(), 0, "no explanation folds above the list");
-    const more = dialog.locator('.settings-fold[data-fold="more"]');
-    assert.equal(await more.getByText("Revoke every device", { exact: true }).count(), 1, "revoking every device is in More settings");
-    const accountGroup = dialog.locator('[data-section="account"]');
-    assert.equal(await accountGroup.count(), 1, "the Account group is drawn");
-    assert.equal(await accountGroup.evaluate((group) => group.closest("details") === null), true, "the account is on the page itself, not folded into More settings");
+    assert.equal(await dialog.locator('.settings-body[data-page="environments"] [data-section="account"]').count(), 1, "the account is on the page itself, not in More settings");
+    await ui.openMore();
+    await dialog.getByText("Revoke every device", { exact: true }).waitFor();
+    assert.equal(await dialog.getByText("Revoke every device", { exact: true }).count(), 1, "revoking every device is in More settings");
     await page.unroute("**/api/devices");
 
     // serve-only: no switch anywhere, the reason in More settings, and no reset
@@ -617,6 +633,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await blocked.moreState.filter({ hasText: "Blocked: OVIS_TAILSCALE_SERVE_ONLY" }).waitFor();
     assert.equal(await blocked.moreSwitch.count(), 0, "a serve-only install shows no relay switch in More settings");
     assert.equal(await blocked.relayGroup.getByText("Reset relay identity", { exact: true }).count(), 0, "a serve-only install is offered no reset, which it would refuse");
+    await blocked.openFront();
     await blocked.connect.click();
     await blocked.openTab("relay");
     await blocked.relayTab.getByTestId("connect-signin").waitFor();
@@ -647,8 +664,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     assert.equal((await (await fetch(`${unwritable.origin}/api/relay`)).json() as RelayStatus).phase, "off", "a start that failed leaves the relay off, and the button there to try again");
     rmSync(savedChoice, { recursive: true });
     await failed.addRelayOff.click();
-    await failed.moreState.filter({ hasText: "Online · Incoming connections to this PC" }).waitFor({ state: "attached" });
-    assert.equal((await (await fetch(`${unwritable.origin}/api/relay`)).json() as RelayStatus).phase, "online", "the button turned the relay on once the cause was gone");
+    await relayOnline(async () => (await fetch(`${unwritable.origin}/api/relay`)).json() as Promise<RelayStatus>, "the button turned the relay on once the cause was gone");
     await failed.relayTab.getByRole("alert").filter({ hasText: /relay/i }).waitFor({ state: "detached" });
     assert.deepEqual(pageErrors, [], "the relay panel raises no page error");
     console.log("PASS Add a connection's tabs: Ovis relay and Address, the relay's Pair with a code (a pairing code made on a press that closes the sheet once used) and an Address tab with no phone QR code or code, the relay's (the sign-in, then one Add this PC); the relay turns off from More settings and resets the identity; a serve-only install gets no switch; a relay-paired device says how it reaches the PC now, or that it is offline");

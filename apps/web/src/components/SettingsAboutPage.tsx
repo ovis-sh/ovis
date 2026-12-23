@@ -1,10 +1,9 @@
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { Box, Code, Globe, History, MessagesSquare, Puzzle, SquareTerminal } from "lucide-react";
 
 import { useT } from "../lib/i18n.ts";
 import { awaitRestart, restartState, subscribeRestart } from "../lib/runtimeSwitch.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
-import { SettingsBare, SettingsGroup, SettingsQuery, SettingsRow, Toggle } from "./SettingsControls.tsx";
+import { SettingsGroup, SettingsQuery, SettingsRow, Toggle } from "./SettingsControls.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { useIntervalRead } from "../lib/useIntervalRead.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
@@ -17,12 +16,12 @@ import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { useRuntimeMove } from "./RuntimeMove.tsx";
 import { HerdrUpdateControls, PreviewAppUpdate, UpdateControls } from "./UpdateControls.tsx";
 import { TelemetryControls } from "./TelemetryControls.tsx";
-import { DeviceTimingRow } from "./DeviceTimingRow.tsx";
 import { ExternalLink } from "../lib/externalLink.ts";
 
 const RUNTIME_HELP = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#herdr-app-terminals";
 
-function PluginsGroup() {
+/** the herdr plugins this PC has, to read only: they are installed, enabled and removed in herdr */
+export function PluginsGroup() {
   const t = useT();
   const api = useMachineApi();
   const [plugins, setPlugins] = useState<PluginActions[]>([]);
@@ -31,28 +30,18 @@ function PluginsGroup() {
     void api.fetchPluginActions().then((list) => { if (current) setPlugins(list); }, () => { if (current) setPlugins([]); });
     return () => { current = false; };
   }, [api]);
-  const bare = useContext(SettingsBare);
   if (plugins.length === 0) return null;
-  if (bare) return (
+  return (
     <SettingsGroup className="settings-plugins" section="plugins">
-      <SettingsRow label={t("herdr plugins")} description={t("The herdr plugins on this PC, to read only: a plugin is installed, enabled or removed in herdr.")} icon={Puzzle}>
+      <SettingsRow label={t("herdr plugins")} description={t("The herdr plugins on this PC, to read only: a plugin is installed, enabled or removed in herdr.")}>
         <span className="settings-fact">{plugins.map((plugin) => `${plugin.name} ${plugin.version}${plugin.enabled ? "" : ` (${t("Disabled")})`}`).join(", ")}</span>
       </SettingsRow>
-    </SettingsGroup>
-  );
-  return (
-    <SettingsGroup title={t("herdr plugins")} note={t("The command palette and its plugin actions are not available in the phone touch UI. Use a wider screen or a keyboard's command palette shortcut.")} className="settings-plugins" section="plugins">
-      {plugins.map((plugin) => (
-        <SettingsRow key={plugin.plugin_id} label={`${plugin.name} ${plugin.version}`} description={plugin.actions.length > 0 ? plugin.actions.map((action) => action.title).join(" · ") : t("No actions")}>
-          <span className="settings-hint">{plugin.enabled ? t("Enabled") : t("Disabled")}</span>
-        </SettingsRow>
-      ))}
     </SettingsGroup>
   );
 }
 
 /**
- * the PC's terminal runtime (herdr TUI or the Herdr app's core) and its move: Settings → PCs. `restoreScreen`: this PC's
+ * the PC's terminal runtime (herdr TUI or the Herdr app's core) and its move: More settings → Terminal. `restoreScreen`: this PC's
  * own core takes hc's restore_screen (packages/protocol/machines.ts HerdrIdentity), offered as a switch under it
  */
 export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts, bootId, onServerRestarted, onOpenPane, restoreScreen = false }: { title?: string; version: string | null; runtime: "herdr" | "herdr-core" | null; core: HerdrCoreFacts | null; facts: HerdrRuntimeFacts | null; bootId: string | null; onServerRestarted?: (() => void) | undefined; onOpenPane: (machineId: string, paneId: string) => void; restoreScreen?: boolean }) {
@@ -95,7 +84,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   const toCore = confirming === "herdr-core";
   const coreInstalled = coreVersion !== null;
   const tuiInstalled = facts?.tui.installed ?? !onCore;
-  // herdr's own runtime is its TUI, as Settings → Runtime names it
+  // herdr's own runtime is its TUI, as this page names it
   const name = (runtime: RuntimeName) => runtime === "herdr" ? "herdr TUI" : runtime;
   const versionOf = (runtime: RuntimeName) => (runtime === served ? known ?? (onCore ? coreVersion : null) : runtime === "herdr-core" ? coreVersion : null);
   const installed = (runtime: RuntimeName) => runtime === served || (runtime === "herdr-core" ? coreInstalled : tuiInstalled);
@@ -114,7 +103,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
         const said = isDefault || rest !== "";
         const fact = <span className="settings-fact">{isDefault && <span data-default-runtime={runtime}>{t("Default")}</span>}{isDefault && rest !== "" && " · "}{rest}</span>;
         return (
-          <SettingsRow key={runtime} label={name(runtime)} icon={runtime === "herdr-core" ? Box : SquareTerminal}
+          <SettingsRow key={runtime} label={name(runtime)}
             description={runtime === "herdr-core" ? t("The Herdr app's core: terminals run with no herdr window open.") : t("herdr's own terminal app: Ovis shows the terminals it runs.")}
             condition={runtime === "herdr-core" && moves ? move.condition
               : runtime === "herdr" && !onCore && facts?.tui.running === false ? <span className="settings-hint">{t("herdr's TUI server is not running.")}</span> : undefined}>
@@ -126,7 +115,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
           </SettingsRow>
         );
       })}
-      {onCore && restoreScreen && <SettingsRow label={t("Keep the last screen")} icon={History} description={t("When a crash stops the terminals, each comes back as a shell under what it showed. The Herdr app's setting too.")} reset={["restoreLostScreen"]}>
+      {onCore && restoreScreen && <SettingsRow label={t("Keep the last screen")} description={t("When a crash stops the terminals, each comes back as a shell under what it showed. The Herdr app's setting too.")} reset={["restoreLostScreen"]}>
         <Toggle label={t("Keep the last screen")} checked={settings.restoreLostScreen} onChange={(restoreLostScreen) => update({ restoreLostScreen })} />
       </SettingsRow>}
       {onCore && core?.login_env_missing === true && <p className="settings-item settings-hint" data-login-env>{t("Terminals pick up your login environment the next time the engine starts.")}</p>}
@@ -165,25 +154,23 @@ export function AboutPage({ updates, herdrVersion, herdrRuntime, herdrRuntimeFac
     <UpdateControls updates={updates} />
     {/* herdr's own version and update: on herdr-core there is no herdr TUI here, and Terminals names the core */}
     {herdrRuntime !== "herdr-core" && <HerdrUpdateControls enabled herdrVersion={herdrVersion} showVersion={(herdrRuntimeFacts?.serving ?? herdrRuntime) === null} />}
-    <PluginsGroup />
     <TelemetryControls />
   </>;
   return (
-    <SettingsBare.Provider value={true}>
+    <>
       {/* the facts read as one list, as herdr-app's About; search unwraps it so matched sections stay direct children */}
       {searching ? joined : <div className="settings-joined">{joined}</div>}
-      <SettingsGroup title={t("About")} className="settings-about" section="about">
-        <DeviceTimingRow />
-        <SettingsRow icon={Globe} label={t("Website")} keywords="ovis.sh">
+      <SettingsGroup className="settings-about" section="about">
+        <SettingsRow label={t("Website")} keywords="ovis.sh">
           <ExternalLink kind="link" className="btn" href="https://ovis.sh/">{t("Open ovis.sh")}</ExternalLink>
         </SettingsRow>
-        <SettingsRow icon={Code} label={t("Source code")} keywords="GitHub ovis.sh">
+        <SettingsRow label={t("Source code")} keywords={`GitHub ovis.sh ${t("help problem broken bug issue report ask")}`}>
           <ExternalLink kind="link" className="btn" href="https://github.com/ovis-sh/ovis">{t("Star on GitHub")}</ExternalLink>
         </SettingsRow>
-        <SettingsRow icon={MessagesSquare} label={t("Questions and chat")}>
+        <SettingsRow label={t("Questions and chat")} keywords={`Discord ${t("help problem broken bug issue report ask")}`}>
           <ExternalLink kind="link" className="btn" href="https://ovis.sh/discord">{t("Join Discord")}</ExternalLink>
         </SettingsRow>
       </SettingsGroup>
-    </SettingsBare.Provider>
+    </>
   );
 }

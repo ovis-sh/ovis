@@ -1,10 +1,11 @@
-import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Minus, Plus, RotateCcw, type LucideIcon } from "lucide-react";
+import { ChevronDown, Minus, Plus, RotateCcw, type LucideIcon } from "lucide-react";
 
-import { useSettings } from "../lib/settings.ts";
+import { settingChanged, useSettings } from "../lib/settings.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../lib/settings-model.ts";
 import { useT } from "../lib/i18n.ts";
+import { matchesSettingsQuery } from "../lib/settingsSearch.ts";
 import { focusInOtherModal } from "../lib/useFocusTrap.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { cn } from "./ui/cn.ts";
@@ -16,7 +17,14 @@ import "./AgentsSettings.css";
 
 export const SettingsQuery = createContext<readonly string[]>([]);
 
-export const SettingsBare = createContext<boolean | "rows">(false);
+/** Settings itself: a row's sentence is not written under its name, but read out, found by search, and shown when the name is rested on or tapped. */
+export const SettingsBare = createContext(false);
+
+/** the name a link gives a row (`?section=`), from its line in SettingsTable.tsx */
+export const SettingsRowName = createContext("");
+
+/** the page a row or a group stands on, by its name: a search for it finds all of them */
+export const SettingsPageName = createContext("");
 
 /**
  * A touch screen with a phone's short side (500px or less; the smallest tablet's is 744), in either orientation:
@@ -27,54 +35,21 @@ const TOUCH_PHONE_QUERY = "(pointer: coarse) and (max-width: 500px), (pointer: c
 /** Settings a phone cannot use are left out there, without a word about why. */
 export const useTouchPhone = (): boolean => useMediaQuery(TOUCH_PHONE_QUERY);
 
-export const foldSettingsText = (text: string): string => text.normalize("NFKC").toLocaleLowerCase();
-
-export function settingsQueryWords(query: string): string[] {
-  return foldSettingsText(query).split(/\s+/).filter((word) => word !== "");
-}
-
-function textOf(node: ReactNode): string {
-  if (typeof node === "string" || typeof node === "number") return String(node);
-  if (Array.isArray(node)) return node.map(textOf).join(" ");
-  if (isValidElement<{ children?: ReactNode; "aria-label"?: unknown; placeholder?: unknown; title?: unknown }>(node)) {
-    const { children, "aria-label": ariaLabel, placeholder, title } = node.props;
-    return [textOf(children), ariaLabel, placeholder, title].filter((part): part is string => typeof part === "string" && part !== "").join(" ");
-  }
-  return "";
-}
-
-export function matchesSettingsQuery(words: readonly string[], ...texts: ReactNode[]): boolean {
-  const shown = foldSettingsText(texts.map(textOf).join(" "));
-  return words.every((word) => shown.includes(word));
-}
-
-/** Native details, so the browser's find-in-page opens it too. */
-export function SettingsFold({ kind, keys, elsewhere = 0, children }: { kind: "more" | "experimental"; keys: readonly (keyof Settings)[]; elsewhere?: number; children: ReactNode }) {
-  const t = useT();
+/** Whether a search finds a group whole, and every row in it: by its title, or by the name of its page. */
+export function useSettingsFound(...titles: ReactNode[]): boolean {
   const words = useContext(SettingsQuery);
-  const { settings } = useSettings();
-  if (words.length > 0) return <>{children}</>;
-  const changed = keys.filter((key) => JSON.stringify(settings[key]) !== JSON.stringify(DEFAULT_SETTINGS[key])).length + elsewhere;
-  return (
-    <details className="settings-fold group [&:not([open])>:not(summary)]:hidden" data-fold={kind}>
-      <summary className="flex items-center gap-2 min-h-[var(--control-h)] pointer-coarse:min-h-[var(--touch-target)] px-[var(--settings-inset)] text-text-dim text-sm font-semibold list-none [&::-webkit-details-marker]:hidden cursor-pointer rounded-md hover:text-text-strong focus-visible:text-text-strong">
-        <ChevronRight className="settings-fold-chevron flex-none w-[var(--settings-icon)] h-[var(--settings-icon)] transition-transform duration-[var(--dur-fast)] ease-out group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-        <span className="settings-fold-title">{kind === "more" ? t("More settings") : t("Experimental")}</span>
-        {changed > 0 && <span className="settings-fold-changed ml-auto text-accent text-xs font-medium">{t("{count} changed", { count: changed })}</span>}
-      </summary>
-      <div className="settings-fold-body flex flex-col gap-5 pt-3">{children}</div>
-    </details>
-  );
+  const page = useContext(SettingsPageName);
+  return words.length > 0 && matchesSettingsQuery(words, page, ...titles);
 }
 
-export function SettingsGroup({ title, note, className, section, heading = false, keepNote = false, children }: { title?: string; note?: ReactNode; className?: string; section?: string | undefined; heading?: boolean; keepNote?: boolean; children: ReactNode }) {
+/** `end`: what stands at the heading's end */
+export function SettingsGroup({ title, end, note, className, section, children }: { title?: string | undefined; end?: ReactNode; note?: ReactNode; className?: string | undefined; section?: string | undefined; children: ReactNode }) {
   const words = useContext(SettingsQuery);
-  const bare = useContext(SettingsBare);
-  const titled = words.length > 0 && title !== undefined && matchesSettingsQuery(words, title);
+  const titled = useSettingsFound(title);
   return (
     <section className={className ? `settings-section ${className}` : "settings-section"} data-section={section} data-found={titled ? "" : undefined} tabIndex={section ? -1 : undefined}>
-      {(bare !== true || heading) && title !== undefined && <h3>{title}</h3>}
-      {(!bare || keepNote) && note !== undefined && <p className="settings-description settings-note m-0 px-[var(--settings-inset)]">{note}</p>}
+      {title !== undefined && (end === undefined || words.length > 0 ? <h3>{title}</h3> : <div className="settings-section-head flex items-center justify-between gap-3"><h3>{title}</h3>{end}</div>)}
+      {note !== undefined && <p className="settings-description settings-note m-0 px-[var(--settings-inset)]">{note}</p>}
       <div className="settings-card">{titled ? <SettingsQuery.Provider value={[]}>{children}</SettingsQuery.Provider> : children}</div>
     </section>
   );
@@ -144,6 +119,19 @@ let keyboardMovedFocus = false;
 
 export function inputWas(input: { key: string } | "pointer"): void {
   keyboardMovedFocus = input !== "pointer" && movesFocus(input.key);
+}
+
+/** whether the last press was a key that only walks from control to control: an arrow picks a radio button on its way past it */
+export const onlyWalking = (): boolean => keyboardMovedFocus;
+
+/** Home and End pick the first and the last of a group of radios, where the arrows go one by one. */
+export function pickAnEnd(event: ReactKeyboardEvent<HTMLElement>): void {
+  if (event.key !== "Home" && event.key !== "End") return;
+  const radio = [...event.currentTarget.querySelectorAll<HTMLElement>("[role='radio']")].at(event.key === "Home" ? 0 : -1);
+  if (radio === undefined) return;
+  event.preventDefault();
+  radio.focus();
+  radio.click();
 }
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -382,16 +370,16 @@ function describedByRow(children: ReactNode, sentence: string | undefined): Reac
   });
 }
 
-export function SettingsRow({ label, labelNode, description, keywords, held = false, htmlFor, wide = false, reset, onReset, resetAlso, icon: Icon, mark, preview, condition, children }: { label: string; labelNode?: ReactNode; description?: ReactNode; keywords?: string | undefined; held?: boolean; htmlFor?: string; wide?: boolean; reset?: readonly (keyof Settings)[];
+export function SettingsRow({ label, labelNode, description, keywords, held = false, htmlFor, wide = false, reset, onReset, resetAlso, icon: Icon, mark, condition, children }: { label: string; labelNode?: ReactNode; description?: ReactNode; keywords?: string | undefined; held?: boolean; htmlFor?: string; wide?: boolean; reset?: readonly (keyof Settings)[];
   onReset?: (() => void) | undefined;
   resetAlso?: { changed: boolean; restore: () => void };
-  icon?: LucideIcon;
+  icon?: LucideIcon | undefined;
   mark?: ReactNode;
-  preview?: ReactNode;
   condition?: ReactNode;
-  children: ReactNode }) {
+  children?: ReactNode }) {
   const words = useContext(SettingsQuery);
   const bare = useContext(SettingsBare);
+  const name = useContext(SettingsRowName);
   const { settings, update } = useSettings();
   const t = useT();
   const sentenceId = useId();
@@ -400,7 +388,7 @@ export function SettingsRow({ label, labelNode, description, keywords, held = fa
   const forgetSentence = sentence.forget;
   useEffect(() => { if (filteredOut) forgetSentence(); }, [filteredOut]);
   if (filteredOut) return null;
-  const changed = onReset !== undefined || (reset !== undefined && reset.some((key) => JSON.stringify(settings[key]) !== JSON.stringify(DEFAULT_SETTINGS[key]))) || resetAlso?.changed === true;
+  const changed = onReset !== undefined || (reset !== undefined && reset.some((key) => settingChanged(settings, key))) || resetAlso?.changed === true;
   const restore = () => {
     if (onReset) return onReset();
     if (reset !== undefined) update(Object.fromEntries(reset.map((key) => [key, DEFAULT_SETTINGS[key]])) as Partial<Settings>);
@@ -408,14 +396,17 @@ export function SettingsRow({ label, labelNode, description, keywords, held = fa
   };
   const label_ = htmlFor !== undefined ? <label className="settings-label" htmlFor={htmlFor}>{labelNode ?? label}</label> : <span className="settings-label">{labelNode ?? label}</span>;
   return (
-    <div ref={sentence.row} className={`settings-row${wide ? " is-wide" : ""}${sentence.opened ? " is-explained" : ""}`} data-setting="" {...sentence.rowEvents}>
+    <div ref={sentence.row} className={`settings-row${wide ? " is-wide" : ""}${sentence.opened ? " is-explained" : ""}`} data-setting={name} {...sentence.rowEvents}>
       <div className={`settings-row-text${Icon !== undefined || mark !== undefined ? " has-icon" : ""}`}>
         {changed || Icon !== undefined || mark !== undefined ? (
           <span className="settings-label-line flex items-center gap-1 min-w-0">
             {mark !== undefined ? <span className="settings-row-icon settings-row-mark inline-flex flex-none items-center justify-center w-[var(--settings-icon)] h-[var(--settings-icon)] me-[calc(var(--settings-icon-column)-var(--settings-icon)-var(--space-1))] text-text-dim" aria-hidden="true">{mark}</span> : Icon !== undefined && <Icon className="settings-row-icon flex-none w-[var(--settings-icon)] h-[var(--settings-icon)] me-[calc(var(--settings-icon-column)-var(--settings-icon)-var(--space-1))] text-text-dim" aria-hidden="true" />}
             {label_}
-            {changed && <button type="button" className="settings-reset inline-flex flex-none items-center justify-center min-w-[var(--pointer-target)] min-h-[var(--pointer-target)] w-[var(--pointer-target)] h-[var(--pointer-target)] pointer-coarse:min-w-[var(--touch-target)] pointer-coarse:min-h-[var(--touch-target)] pointer-coarse:w-[var(--touch-target)] pointer-coarse:h-[var(--touch-target)] pointer-coarse:my-[calc((var(--control-h)-var(--touch-target))/2)] p-0 border-0 rounded-sm bg-transparent text-text-dim cursor-pointer hover:bg-hover hover:text-text-strong [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]" title={t("Restore defaults")} aria-label={`${t("Restore defaults")}: ${label}`} onClick={(event) => {
-              event.currentTarget.closest(".settings-row")?.querySelector<HTMLElement>("input:not([aria-hidden='true']):not(:disabled), select:not(:disabled), [role='radio'], button:not(.settings-reset):not(:disabled)")?.focus();
+            {changed && <button type="button" className="settings-reset inline-flex flex-none items-center justify-center min-w-[var(--pointer-target)] min-h-[var(--pointer-target)] w-[var(--pointer-target)] h-[var(--pointer-target)] pointer-coarse:min-w-[var(--touch-target)] pointer-coarse:min-h-[var(--touch-target)] pointer-coarse:w-[var(--touch-target)] pointer-coarse:h-[var(--touch-target)] my-[calc(var(--pointer-target)/-2)] pointer-coarse:my-[calc(var(--touch-target)/-2)] pointer-coarse:-mx-[var(--space-2)] p-0 border-0 rounded-sm bg-transparent text-text-dim cursor-pointer hover:bg-hover hover:text-text-strong [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]" title={t("Restore defaults")} aria-label={`${t("Restore defaults")}: ${label}`} onClick={(event) => {
+              // the button goes with the change it takes back: the focus goes to the row's control, or to the list under it
+              const row = event.currentTarget.closest(".settings-row");
+              const control = (box: Element | null | undefined) => box?.querySelector<HTMLElement>("input:not([aria-hidden='true']):not(:disabled), select:not(:disabled), [role='radio'], button:not(.settings-reset):not(:disabled)");
+              (control(row) ?? control(row?.nextElementSibling))?.focus();
               restore();
             }}>
               <RotateCcw aria-hidden="true" />
@@ -425,7 +416,6 @@ export function SettingsRow({ label, labelNode, description, keywords, held = fa
         {/* a page without sentences still has them read out, and found by search */}
         {description !== undefined && !sentence.opened && <span id={sentenceId} className={bare === false ? "settings-description" : "visually-hidden"}>{description}</span>}
       </div>
-      {preview !== undefined && <span className="settings-row-preview inline-flex flex-none" aria-hidden="true">{preview}</span>}
       <SettingsRowSentence.Provider value={description !== undefined ? sentenceId : undefined}>{describedByRow(children, description !== undefined ? sentenceId : undefined)}</SettingsRowSentence.Provider>
       {/* opened by a tap: under the name and the control, as wide as the row */}
       {sentence.opened && <span id={sentenceId} className="settings-description settings-row-sentence">{description}</span>}
@@ -546,9 +536,9 @@ export function Stepper({ label, value, text, min, max, decreaseLabel, increaseL
     "icon-button pointer-fine:h-[calc(var(--control-h)-var(--hairline)*2)] aria-disabled:opacity-70 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent aria-disabled:active:border-transparent aria-disabled:active:text-text";
   const stepper = (
     // aria-disabled at an end, not disabled: a press keeps the focus on the button instead of dropping it to the page
-    <div className="settings-stepper inline-flex items-center bg-input border border-border-input contrast-more:border-border-contrast rounded-md pointer-fine:h-[var(--control-h)]" role="group" aria-label={label} aria-describedby={sentence}>
+    <div className="settings-stepper relative isolate inline-flex items-center pointer-fine:h-[var(--control-h)]" role="group" aria-label={label} aria-describedby={sentence}>
       <button type="button" className={stepperButtonClass} aria-label={decreaseLabel} title={decreaseLabel} aria-disabled={current <= min || undefined} onClick={() => { if (current > min) step(-1); }}><Minus aria-hidden="true" /></button>
-      {unit === undefined ? <output className="min-w-[3.5em] text-text-strong font-mono text-sm text-center" aria-live="polite">{text}</output> : <span className="settings-stepper-field inline-flex self-stretch items-center justify-center min-w-[3.5em] text-text-strong font-mono text-sm has-[>.settings-stepper-value[data-armed]]:text-[length:max(var(--fs-input),var(--fs-sm))]">
+      {unit === undefined ? <output className="min-w-[3.5em] pointer-coarse:min-w-[calc(var(--touch-target)+2ch)] text-text-strong font-mono text-sm text-center" aria-live="polite">{text}</output> : <span className="settings-stepper-field inline-flex self-stretch items-center justify-center min-w-[3.5em] text-text-strong font-mono text-sm has-[>.settings-stepper-value[data-armed]]:text-[length:max(var(--fs-input),var(--fs-sm))]">
         <input className="settings-stepper-value box-border self-stretch w-[2.5ch] min-w-[var(--pointer-target)] min-h-[var(--pointer-target)] pointer-coarse:min-w-[var(--touch-target)] pointer-coarse:min-h-[var(--touch-target)] p-0 border-0 rounded-sm bg-transparent text-inherit [font:inherit] text-end aria-[invalid=true]:text-status-blocked" type="text" inputMode="numeric" aria-label={label} title={range} value={shown}
           aria-describedby={range === undefined ? undefined : rangeId}
           aria-invalid={refused || (draft !== null && typed === null) ? true : undefined} autoComplete="off" spellCheck={false}

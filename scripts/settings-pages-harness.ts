@@ -1,7 +1,14 @@
 import type { Page } from "playwright-core";
+import type { SettingsPageId } from "../apps/web/src/lib/settingsPages.ts";
 import { pressInSettings, sheetRisen } from "./settings-page.ts";
 
-const PAGES = ["Appearance", "Chat", "Terminal", "Alerts", "Shortcuts", "Agents", "Permissions", "Models", "Usage", "Runtime", "PCs & devices", "GitHub", "Experimental", "About"];
+/** every page of Settings: a new one fails the type check until it is named here */
+const PAGES = Object.keys({
+  appearance: true, colors: true, text: true, "font-interface": true, "font-terminal": true, typing: true, "key-bar": true, "quick-replies": true,
+  sidebar: true, chat: true, usage: true, alerts: true, agents: true, environments: true, about: true, more: true,
+  "more-appearance": true, "font-chat": true, "more-typing": true, shortcuts: true, "more-sidebar": true, "more-chat": true, files: true, terminal: true,
+  "more-alerts": true, "more-usage": true, "more-agents": true, "more-environments": true, experimental: true,
+} satisfies Record<SettingsPageId, true>) as SettingsPageId[];
 const SETTINGS = { language: "en", showUsage: true, showQuickReplies: true };
 
 const dialogOf = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });

@@ -5,7 +5,7 @@ import type { Locator, Page } from "playwright-core";
 import { appFaces } from "./app-faces.ts";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage, settingsPageShown } from "./settings-page.ts";
 import { sheetEntryLeft } from "./sheets-settled.ts";
 import { shownRows } from "./shown-rows.ts";
 import { keyBarItemId, type KeyBarItem } from "../apps/web/src/lib/keyBar.ts";
@@ -42,10 +42,13 @@ const openMainSettings = async (page: Page): Promise<Locator> => {
   await page.keyboard.press(`${mac ? "Meta" : "Control"}+Shift+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
   await dialog.waitFor();
-  await openSettingsPage(page, "Terminal");
-  assert.equal(await dialog.locator(".key-bar-settings").count(), 0, "the Terminal page keeps the key-bar editor behind its compact row");
+  await openSettingsPage(page, "typing");
+  assert.equal(await dialog.locator(".key-bar-settings").count(), 0, "Typing keeps the key-bar editor behind its row");
   return dialog;
 };
+/** the key bar's layouts, each a picture of its keys */
+const layoutChoice = (dialog: Locator, name: string): Locator => dialog.getByRole("radiogroup", { name: "Key bar", exact: true }).getByRole("radio", { name, exact: true });
+/** opens the key bar's editor, a page of its own behind Typing */
 const openSettings = async (page: Page): Promise<Locator> => {
   const main = await openMainSettings(page);
   const edit = main.getByRole("button", { name: "Edit key bar", exact: true });
@@ -58,31 +61,29 @@ const openSettings = async (page: Page): Promise<Locator> => {
   }
   settingsScrolls.set(page, await main.locator(".settings-body").evaluate((node) => node.scrollTop));
   await edit.tap();
-  const detail = page.getByRole("dialog", { name: "Key bar", exact: true });
-  await detail.locator(".key-bar-settings").waitFor();
+  await (await settingsPageShown(page, "key-bar")).locator(".key-bar-settings").waitFor();
   if (evidence && !capturedDetail) {
     await settled(page);
     await page.screenshot({ path: join(evidence, "key-bar-detail-phone.png") });
     capturedDetail = true;
   }
-  return detail;
+  return main;
 };
 const returnedToSettings = async (page: Page): Promise<Locator> => {
-  const main = page.getByRole("dialog", { name: "Settings", exact: true });
-  await main.waitFor();
+  const main = await settingsPageShown(page, "typing");
   assert.equal(await main.locator(".key-bar-settings").count(), 0);
   const edit = main.getByRole("button", { name: "Edit key bar", exact: true });
   await page.waitForFunction((scroll) => {
-    const button = [...document.querySelectorAll<HTMLButtonElement>(".settings-dialog button")].find((node) => node.textContent?.trim() === "Edit key bar");
+    const button = document.querySelector('.settings-dialog [data-opens="key-bar"]');
     const body = document.querySelector(".settings-body");
-    return button !== undefined && document.activeElement === button && body !== null && Math.abs(body.scrollTop - scroll) <= 1;
+    return button !== null && document.activeElement === button && body !== null && Math.abs(body.scrollTop - scroll) <= 1;
   }, settingsScrolls.get(page)!, { timeout: 5_000 });
   return edit;
 };
 const closeSettings = async (page: Page, dialog: Locator): Promise<void> => {
   await dialog.getByRole("button", { name: "Close settings", exact: true }).tap();
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(await page.getByRole("dialog", { name: "Settings", exact: true }).count(), 0, "Close settings closes the whole dialog rather than only returning from the detail");
+  assert.equal(await page.getByRole("dialog", { name: "Settings", exact: true }).count(), 0, "Close settings closes the whole dialog rather than only returning from the editor");
   await ready(page);
 };
 const expectFrame = async (page: Page, press: () => Promise<unknown>, expected: Omit<InputFrame, "pane_id">): Promise<void> => {
@@ -213,7 +214,7 @@ async function checkDragging(page: Page): Promise<void> {
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await putDown();
-    assert.equal(await dialog.isVisible(), true, "Escape cancels the drag, not the key-bar detail");
+    assert.equal(await dialog.isVisible(), true, "Escape cancels the drag, and stays in the key bar's editor");
     assert.deepEqual((await settingsOf(page)).keyBarItems, saved);
     assert.equal(await saves(), 0, "Escape does not persist an intermediate order");
 
@@ -413,7 +414,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     // the layouts as well: Lean floats, and Basic, back across the screen, has its room at the bottom again
     const chooseLayout = async (name: string): Promise<void> => {
       const main = await openMainSettings(page);
-      await main.getByRole("group", { name: "Key bar layout", exact: true }).getByRole("button", { name, exact: true }).tap();
+      await layoutChoice(main, name).tap();
       await closeSettings(page, main);
     };
     await chooseLayout("Lean");
@@ -449,12 +450,11 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     await addCharacter(editor, "q", []);
     await moveLeft(editor, 'key:"w":100', "Ctrl+w");
     const beforeBack = (await settingsOf(page)).keyBarItems;
-    await dialog.getByRole("button", { name: "Back to settings", exact: true }).tap();
+    await dialog.getByRole("button", { name: "Back to Typing", exact: true }).tap();
     let edit = await returnedToSettings(page);
     await edit.tap();
-    dialog = page.getByRole("dialog", { name: "Key bar", exact: true });
-    await dialog.locator(".key-bar-settings").waitFor();
-    assert.deepEqual((await settingsOf(page)).keyBarItems, beforeBack, "Back keeps the edited layout when the detail is reopened");
+    await (await settingsPageShown(page, "key-bar")).locator(".key-bar-settings").waitFor();
+    assert.deepEqual((await settingsOf(page)).keyBarItems, beforeBack, "Back keeps the edited layout when the editor is reopened");
     await chip(dialog, "Ctrl+w").waitFor();
     await page.keyboard.press("Escape");
     await returnedToSettings(page);
@@ -463,8 +463,8 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     await ready(page);
     dialog = await openSettings(page);
     await chip(dialog, "Ctrl+w").waitFor();
-    assert.deepEqual((await settingsOf(page)).keyBarItems, beforeBack, "Escape backs out of the detail without discarding the saved layout");
-    console.log("PASS compact Settings opens the key-bar detail; Back and Escape restore the parent's scroll and focus without losing edits, and a second Escape closes Settings");
+    assert.deepEqual((await settingsOf(page)).keyBarItems, beforeBack, "Escape backs out of the editor without discarding the saved layout");
+    console.log("PASS Typing opens the key bar's editor; Back and Escape restore Typing's scroll and focus without losing edits, and a second Escape closes Settings");
     await closeSettings(page, dialog);
     const editedKeys = await keysOf(page);
     assert.equal(editedKeys.includes("Tab"), false);
@@ -562,7 +562,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
     assert.deepEqual(await keysOf(page), DEFAULT_KEY_BAR_KEYS);
     // the checks that follow are of Basic's row: Ctrl+C on it, the bar across the screen's width, Shift and Enter
     const layouts = await openMainSettings(page);
-    await layouts.getByRole("group", { name: "Key bar layout", exact: true }).getByRole("button", { name: "Basic", exact: true }).click();
+    await layoutChoice(layouts, "Basic").click();
     await closeSettings(page, layouts);
     assert.deepEqual(await keysOf(page), BASIC_KEY_BAR_KEYS);
     for (const width of [320, 390]) {
@@ -641,7 +641,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-demo-", afterTransport: `\n  
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
       await settings.waitFor({ timeout: 5_000 });
-      await openSettingsPage(page, "Shortcuts");
+      await openSettingsPage(page, "shortcuts");
       return settings;
     };
     let action = await openSidebarAction();

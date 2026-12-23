@@ -136,7 +136,7 @@ export const TERMINAL_KO: Record<string, string> = {
   "Added to the message draft": "메시지 초안에 추가했습니다",
   "Too long for the message draft": "메시지 초안에 넣기에는 너무 깁니다",
   "Clear line": "줄 지우기",
-  "No quick replies yet. Add them in Settings, under Chat.": "저장한 빠른 답장이 없습니다. 설정의 채팅에서 추가하세요.",
+  "No quick replies yet. Add them in Settings, under Typing.": "저장한 빠른 답장이 없습니다. 설정의 입력에서 추가하세요.",
   "Send {reply}": "{reply} 보내기",
   "Show keyboard": "키보드 보이기",
   "Hide keyboard": "키보드 숨기기",
@@ -162,4 +162,6 @@ export const TERMINAL_KO: Record<string, string> = {
   "Copy terminal text to this device?": "터미널 텍스트를 이 기기에 복사할까요?",
   "Update this PC to send comments on a reply. Your message and comments stayed here.": "답변 코멘트를 보내려면 이 PC를 업데이트하세요. 메시지와 코멘트는 그대로 남아 있습니다.",
   "Reconnect": "다시 연결",
+  "Wrap to screen": "화면 폭에 맞춰 줄바꿈",
+  "Original width": "원래 폭으로 보기",
 };

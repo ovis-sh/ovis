@@ -48,7 +48,6 @@ export const MACHINES_ZH: Record<string, string> = {
   "CPU {value}": "CPU {value}",
   "Memory {value}": "内存 {value}",
   "Disk {value}": "磁盘 {value}",
-  "PC load in the status bar": "在状态栏显示 PC 负载",
   "The selected PC's CPU, memory and fullest disk in the status bar, on this device only.": "在状态栏显示所选 PC 的 CPU、内存和占用最高的磁盘，仅对此设备生效。",
   "Workspaces|sidebar lists": "工作区",
   "Sidebar lists": "侧边栏列表",

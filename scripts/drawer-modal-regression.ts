@@ -7,6 +7,7 @@ import { appContext } from "./app-context.ts";
 import { gotoFirstLoad } from "./browser-page.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";
+import { settingsPageShown } from "./settings-page.ts";
 import { SHEET_HISTORY_KEY } from "../apps/web/src/lib/historyKeys.ts";
 import { SECOND_TAP_MS } from "../apps/web/src/lib/useSidebarLayout.ts";
 
@@ -713,8 +714,8 @@ try {
     await page.locator("#workspace-drawer.is-open").waitFor();
     assert.equal(await page.locator("#workspace-drawer .sidebar-footer-pc").count(), 0, "a phone's drawer has no Change PC row");
     await page.locator("#workspace-drawer .sidebar-footer-settings").tap();
-    await page.locator(".settings-dialog .settings-tabs").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Change PC", exact: true }).count(), 0, "Settings' list has no Change PC: the sidebar lists every PC");
+    await settingsPageShown(page, "appearance");
+    assert.equal(await page.getByRole("button", { name: "Change PC", exact: true }).count(), 0, "Settings' first screen has no Change PC: the sidebar lists every PC");
     const tablet = await app.newPage();
     await tablet.setViewportSize({ width: 700, height: 1000 });
     await openPane(tablet);
@@ -727,7 +728,7 @@ try {
     await wide.locator("#workspace-drawer .sidebar-footer-settings").waitFor();
     assert.equal(await wide.locator("#workspace-drawer .sidebar-footer-pc").count(), 0, "a wide window has no Change PC row either");
     await app.close();
-    console.log("PASS in the phone app the sidebar's foot is the gear alone and Settings' list ends without Change PC, at 390, 700 and 1440: the sidebar lists every PC");
+    console.log("PASS in the phone app the sidebar's foot is the gear alone and Settings' first screen is without Change PC, at 390, 700 and 1440: the sidebar lists every PC");
   }
 } finally {
   await browser.close();

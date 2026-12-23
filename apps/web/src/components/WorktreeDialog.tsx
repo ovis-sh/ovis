@@ -111,7 +111,7 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
   const agentLaunch = useLaunchAgent(() => initialDraft?.agentKind ?? rememberedAgent(), settings, mode === "create");
   const agentKind = agentLaunch.kind;
   const invalid = agentLaunch.checkingEffort || launchChoiceFault(agentKind, agentLaunch.selection) !== null;
-  // this launch's permission mode: the agent's saved one (Settings → Permissions) until one is picked here
+  // this launch's permission mode: the agent's saved one (Settings → Agents) until one is picked here
   const [permission, setPermission] = useState<string | null>(null);
   useEffect(() => { setPermission(null); }, [agentKind]);
   const modes = withPermission(settings, agentKind, permission);

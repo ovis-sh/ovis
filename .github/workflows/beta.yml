@@ -371,7 +371,7 @@ jobs:
             "- APK: \`$apk\`, its SHA-256 in \`$apk.sha256\`" \
             "- Built by: $RUN" \
             "" \
-            "It installs beside the store app as **Ovis Nightly** (\`sh.ovis.app.nightly\`) and updates itself: when it opens, it checks this release's \`version.json\` and offers the next Nightly (Settings > About > Get beta updates turns that off)." \
+            "It installs beside the store app as **Ovis Nightly** (\`sh.ovis.app.nightly\`) and updates itself: when it opens, it checks this release's \`version.json\` and offers the next Nightly (Settings > Updates & help > Get beta updates turns that off)." \
             "New Nightly builds use the same Nightly-only signing key; install them over the previous signed Nightly to keep your data." \
             "If you still have an older debug-signed Nightly, uninstall that Nightly once before switching. Leave the store app installed.")
           if ! gh release view android-nightly >/dev/null 2>&1; then

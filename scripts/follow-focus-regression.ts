@@ -21,7 +21,7 @@ export async function checkFollowHerdrFocus(page: Page, fixture: FollowFocusFixt
   const shownTab = () => page.locator(".tab-strip").getByRole("tab", { selected: true }).textContent();
   const follow = async (on: boolean): Promise<void> => {
     if (!(await page.locator(".settings-dialog").isVisible())) await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Terminal");
+    await openSettingsPage(page, "terminal");
     const choice = page.getByRole("group", { name: "herdr window", exact: true }).getByRole("button", { name: on ? "Follow its focus" : "Separate", exact: true });
     if ((await choice.getAttribute("aria-pressed")) !== "true") await choice.click();
     assert.equal(await choice.getAttribute("aria-pressed"), "true");

@@ -41,7 +41,7 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 1. **安装：** Linux 或 macOS 上运行 `curl -fsSL https://ovis.sh/install.sh | sh`，Windows 上在 PowerShell 里运行 `irm https://ovis.sh/install.ps1 | iex`。
 2. **打开：** http://127.0.0.1:7317（有桌面的电脑上，安装程序会替你打开）。
-3. **运行时：** 在 Linux 和 macOS 上全新安装时安装并使用 herdr-core（有 Herdr 应用时用它自带的）；只要已有 herdr 或以前装过的 Ovis 插件，就继续用 herdr。有 Herdr 应用但它的 herdr-core 没有响应时也用 herdr，不会去下载 herdr-core。在 Windows 上，除非装了 herdr-core 而没有 herdr，安装程序都用 herdr，用其他方式启动的 Ovis 也用 herdr。在 **设置 > 运行时** 里可以看到当前用的是哪一个，在受支持的版本上也可以更改。
+3. **运行时：** 在 Linux 和 macOS 上全新安装时安装并使用 herdr-core（有 Herdr 应用时用它自带的）；只要已有 herdr 或以前装过的 Ovis 插件，就继续用 herdr。有 Herdr 应用但它的 herdr-core 没有响应时也用 herdr，不会去下载 herdr-core。在 Windows 上，除非装了 herdr-core 而没有 herdr，安装程序都用 herdr，用其他方式启动的 Ovis 也用 herdr。在 **设置 > 更多设置 > 终端** 里可以看到当前用的是哪一个，在受支持的版本上也可以更改。
 
 **在手机上：** iPhone 应用已在 [App Store](https://apps.apple.com/app/id6824664162) 上架，Android 应用已在 [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) 上架（也可通过签名的 [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play) 安装）。打开应用就是 **连接电脑** 页面。[手机设置 →](docs/guide.md#on-your-phone)
 
@@ -75,9 +75,9 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 </p>
 </details>
 
-**限制：** 你的电脑需要开着并且能被访问（Ovis 中继、Tailscale、VPN 或 SSH 隧道）。聊天功能在 Claude Code 上是完整的，在其他智能体上要少一些；真正的终端始终可用。在 Windows 上，一行安装命令会先使用 herdr，可以在 **设置 → 运行时** 中切换到 Herdr 应用的终端。
+**限制：** 你的电脑需要开着并且能被访问（Ovis 中继、Tailscale、VPN 或 SSH 隧道）。聊天功能在 Claude Code 上是完整的，在其他智能体上要少一些；真正的终端始终可用。在 Windows 上，一行安装命令会先使用 herdr，可以在 **设置 → 更多设置 → 终端** 中切换到 Herdr 应用的终端。
 
-**隐私：** 会话留在你的电脑上，不需要账户。中继采用端到端加密（[信任模型](docs/relay.md#trust-model)）。匿名使用计数默认启用，可在 **设置 → 关于** 中关闭，或设置 `OVIS_TELEMETRY=0`（[发送哪些内容](docs/guide.md#anonymous-usage-counts)）。
+**隐私：** 会话留在你的电脑上，不需要账户。中继采用端到端加密（[信任模型](docs/relay.md#trust-model)）。匿名使用计数默认启用，可在 **设置 → 更新与帮助** 中关闭，或设置 `OVIS_TELEMETRY=0`（[发送哪些内容](docs/guide.md#anonymous-usage-counts)）。
 
 ## 文档
 

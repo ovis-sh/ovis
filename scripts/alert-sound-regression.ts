@@ -155,7 +155,7 @@ export async function checkAlertSound(browser: Browser, origin: string): Promise
       console.log("PASS a pane that waits chimes, the one in front does not");
 
       await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await openSettingsPage(page, "Alerts");
+      await openSettingsPage(page, "alerts");
       const sound = page.getByRole("switch", { name: "Play sounds", exact: true });
       await sound.click();
       assert.equal(await sound.getAttribute("aria-checked"), "false");

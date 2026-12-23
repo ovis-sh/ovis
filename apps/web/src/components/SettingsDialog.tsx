@@ -1,39 +1,30 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ChevronRight, Search, X, type LucideIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { ArrowLeft, Search, SlidersHorizontal, X } from "lucide-react";
 
 import "./SettingsDialog.css";
 import "./AccountMethods.css";
 
-import type { AppActions } from "../lib/actions.ts";
-import { useT } from "../lib/i18n.ts";
-import { KeyBarSettings } from "./KeyBarSettings.tsx";
-import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsLevel } from "../lib/settingsHistory.ts";
-import { foldSettingsText, SettingsQuery, settingsQueryWords } from "./SettingsControls.tsx";
-import type { UpdatesModel } from "../lib/updates.ts";
-import type { UserError } from "../lib/userError.ts";
 import type { HerdrCoreFacts, HerdrRuntimeFacts, Machine, MachineSettings } from "../../../../packages/protocol/machines.ts";
-import { machineRequest } from "../lib/api.ts";
-import type { PushActionResult } from "../lib/pushHealth.ts";
 import type { HealthAuth } from "../../../../packages/protocol/protocol.ts";
+import type { AppActions } from "../lib/actions.ts";
+import { machineRequest } from "../lib/api.ts";
+import { currentSettingsPage } from "../lib/deepLink.ts";
+import { useT } from "../lib/i18n.ts";
+import { requestedSettingsPage, requestSettingsPage } from "../lib/paletteSettings.ts";
+import type { PushActionResult } from "../lib/pushHealth.ts";
+import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsEntry } from "../lib/settingsHistory.ts";
+import { FRONT_PAGES, GENERAL_PAGES, settingsPage, settingsPath, shownSettingsPage, trailAt, trailBack, trailOn, trailTo, type SettingsPageId } from "../lib/settingsPages.ts";
+import type { UpdatesModel } from "../lib/updates.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
-import { AgentsSettings } from "./AgentsSettings.tsx";
-import { AppearancePage } from "./SettingsAppearancePage.tsx";
-import { ChatPage } from "./SettingsChatPage.tsx";
-import { TerminalPage } from "./SettingsTerminalPage.tsx";
-import { AlertsPage } from "./SettingsAlertsPage.tsx";
-import { ExperimentalPage } from "./SettingsExperimentalPage.tsx";
-import { GitHubPage } from "./SettingsGitHubPage.tsx";
-import { ShortcutsPage } from "./SettingsShortcutsPage.tsx";
-import { DevicesPage } from "./SettingsDevicesPage.tsx";
-import { AboutPage } from "./SettingsAboutPage.tsx";
-import { ThisPcRuntime } from "./SettingsEnvironmentsPage.tsx";
-import { ModelsPage, PermissionsPage, UsagePage } from "./SettingsAgentTopics.tsx";
-import { SETTINGS_PAGES as PAGES, useSettingsPages, type PageGroup, type SettingsPage } from "../lib/settingsPages.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
+import type { UserError } from "../lib/userError.ts";
+import { settingsQueryWords } from "../lib/settingsSearch.ts";
 import { CrashProbe, RegionCrash } from "./AppCrash.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
-import { requestedSettingsPage, requestSettingsPage } from "../lib/paletteSettings.ts";
-import { currentSettingsPage } from "../lib/deepLink.ts";
+import { SettingsHome, settingsPageName, SettingsPageBody, SettingsResults } from "./SettingsBody.tsx";
+import { SettingsBare, SettingsQuery } from "./SettingsControls.tsx";
+import { SettingsFactsContext, type SettingsFacts } from "./SettingsFacts.tsx";
+import { SETTINGS, settingsPlace } from "./SettingsTable.tsx";
 import { Button } from "./ui/Button.tsx";
 import { cn } from "./ui/cn.ts";
 import { UiDialog, UiDialogHeader, type UiDialogProps } from "./ui/Dialog.tsx";
@@ -67,6 +58,7 @@ export interface SettingsDialogProps {
   /** what protects this server, from the last bridge health check: never an earlier answer once one fails */
   security: SecurityFacts;
   onEnableNotifications: () => Promise<PushActionResult>;
+  onDisableNotifications: () => Promise<void>;
   saveError: UserError | null;
   savePaused: boolean;
   saveRetrying: boolean;
@@ -75,48 +67,7 @@ export interface SettingsDialogProps {
   machines?: readonly Machine[];
 }
 
-/**
- * The access facts as the app last heard them: `absent` is a server that answered without them
- * (an older one), `error` one that did not answer. Neither is ever filled in from `auth` or from
- * the missing LAN warning.
- */
-
-export { useSettingsPages };
-
-function openFolds(group: HTMLElement): void {
-  for (let fold = group.closest("details"); fold !== null; fold = fold.parentElement?.closest("details") ?? null) fold.open = true;
-}
-
-/** the listed pages in their groups, each page keeping its place in the whole list for the arrow keys */
-function groupsOf(pages: readonly { id: SettingsPage; icon: LucideIcon; group: PageGroup }[]): { group: PageGroup; members: { id: SettingsPage; icon: LucideIcon; index: number }[] }[] {
-  const groups: { group: PageGroup; members: { id: SettingsPage; icon: LucideIcon; index: number }[] }[] = [];
-  pages.forEach(({ id, icon, group }, index) => {
-    const last = groups.at(-1);
-    if (last?.group === group) last.members.push({ id, icon, index });
-    else groups.push({ group, members: [{ id, icon, index }] });
-  });
-  return groups;
-}
-
 const NARROW_QUERY = "(max-width: 640px)";
-
-const useNarrow = (): boolean => useMediaQuery(NARROW_QUERY);
-
-function shownBy(entry: SettingsLevel | null): { page: SettingsPage | null; keyBar: boolean } | null {
-  if (entry === null) return null;
-  const page = PAGES.find(({ id }) => id === (entry.page === null ? null : currentSettingsPage(entry.page)))?.id ?? null;
-  return page === null && entry.page !== null ? null : { page, keyBar: entry.keyBar && page === "terminal" };
-}
-
-const MOVED_GROUPS: Readonly<Record<string, string>> = { "agent-claude": "agent-models", "agent-codex": "agent-models", phone: "devices", remote: "devices", "chat-more": "conversation", links: "file-viewer" };
-
-/** the groups that left a page for one of their own: a link or a request for the old page lands on the new one */
-const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { connect: "environments", "plan-limits": "usage", "other-accounts": "usage", "usage-connection": "usage", "agent-claude": "models", "agent-codex": "models", runtime: "runtime", account: "environments", pcs: "environments", remote: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments" };
-
-function pageOf(page: SettingsPage | null, section: string | null | undefined): SettingsPage | null {
-  const moved = section ? MOVED_TO_PAGE[section] : undefined;
-  return moved !== undefined && (page === "environments" || page === "chat" || page === "about" || page === "agents") ? moved : page;
-}
 
 export function SettingsDialog(props: SettingsDialogProps) {
   return props.open ? <RenderBoundary resetKey={null} fallback={() => <SettingsCrash onClose={props.onClose} overPreview={props.overPreview ?? false} />}>
@@ -173,107 +124,107 @@ function SaveFailure({ error, paused, retrying, onRetry }: { error: UserError; p
   </div>;
 }
 
-export function matchedGroups(result: Element | null, words: readonly string[]): string[] {
-  if (!result) return [];
-  const foldedWords = words.map(foldSettingsText);
-  const directMatches = (group: HTMLElement): HTMLElement[] => [
-    ...group.querySelectorAll<HTMLElement>(":scope > .settings-card > [data-setting], :scope > .settings-card > [data-found]"),
-  ];
-  const groups = [...result.querySelectorAll<HTMLElement>(":scope > .settings-section[data-section], :scope > [data-section][data-found]")].filter(
-    (group) => group.hasAttribute("data-found") || directMatches(group).length > 0,
-  );
-  const holdsAll = (group: HTMLElement) => {
-    const text = foldSettingsText(group.hasAttribute("data-found") ? group.textContent ?? "" : directMatches(group).map((item) => item.textContent ?? "").join(" "));
-    return foldedWords.every((word) => text.includes(word));
-  };
-  return [...new Set([...groups.filter(holdsAll), ...groups.filter((group) => !holdsAll(group))]
-    .map((group) => group.dataset["section"])
-    .filter((name): name is string => name !== undefined))];
+/** where Settings is, and the setting or the group on it to show first */
+interface Place { trail: SettingsPageId[]; name: string | null }
+
+/** a page and a name on it; on a computer, one of General's pages is a part of it, named by its first group */
+function placeOf(page: SettingsPageId, name: string | null, narrow: boolean): Place {
+  return { trail: trailTo(page), name: name ?? (!narrow && page !== "appearance" && GENERAL_PAGES.includes(page) ? SETTINGS[page][0]!.id : null) };
 }
 
-function SettingsFocusEffect({
-  page,
-  keyBarOpen,
-  narrow,
-  section,
-  searching,
-  linked,
-  linkSection,
-  asked,
-  tabsRef,
-  settingsBodyRef,
-  backRef,
-  keyBarButtonRef,
-  settingsScrollRef,
-  landing,
-}: {
-  page: SettingsPage | null;
-  keyBarOpen: boolean;
-  narrow: boolean;
-  section: "updates" | null;
+/** the page an entry of the browser's history holds, whichever version wrote it: the key bar's editor was once a layer over its page */
+function entryPage(entry: SettingsEntry): SettingsPageId | null {
+  return entry.keyBar ? "key-bar" : settingsPage(currentSettingsPage(entry.page))?.id ?? null;
+}
+
+/** Where Settings opens: on what it was asked for, where the browser's history was, on the link's page, else at its start. */
+function startPlace({ section, linkPage, linkSection }: SettingsDialogProps, narrow: boolean): Place {
+  if (section === "updates") return placeOf("about", "updates", narrow);
+  const asked = requestedSettingsPage();
+  if (asked !== null) {
+    const { page, section: name } = settingsPlace(asked.page, asked.section ?? null);
+    if (page !== null) return placeOf(page, name, narrow);
+  }
+  const entry = settingsEntry(window.history.state);
+  const restored = entry === null ? null : entryPage(entry);
+  if (entry !== null && restored !== null) return { trail: trailAt([], narrow, { page: restored, depth: entry.depth }), name: null };
+  const linked = settingsPlace(linkPage ?? null, linkSection ?? null);
+  return linked.page === null ? { trail: [], name: null } : placeOf(linked.page, linked.section, narrow);
+}
+
+/** the first of a row's controls to give the focus to: never a text field, which would bring up a phone's keyboard */
+function controlOf(row: HTMLElement): HTMLElement {
+  return row.matches("button") ? row
+    : row.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ?? row.querySelector<HTMLElement>("button:not(.settings-reset, :disabled), select:not(:disabled)") ?? row;
+}
+
+const LANDED_MS = 1600;
+let unmark: (() => void) | null = null;
+
+/** Puts a setting or a group in sight with the focus on it, and marks it for a moment. */
+export function land(target: HTMLElement): void {
+  const row = target.hasAttribute("data-setting");
+  const control = row ? controlOf(target) : target;
+  if (control === target && row && !target.matches("button")) target.tabIndex = -1;
+  control.focus({ preventScroll: true });
+  target.scrollIntoView({ block: row ? "center" : "start" });
+  unmark?.();
+  // an agent is one folded row: what a link or a search leads to is its details
+  const fold = target.querySelector<HTMLElement>(":scope > * > [data-unfolds]");
+  if (fold !== null && (fold.getAttribute("aria-expanded") ?? fold.getAttribute("aria-pressed")) === "false") fold.click();
+  target.dataset["landed"] = "";
+  const timer = window.setTimeout(() => unmark?.(), LANDED_MS);
+  unmark = () => { window.clearTimeout(timer); delete target.dataset["landed"]; unmark = null; };
+}
+
+/**
+ * Where the focus and the scroll go as a page opens: to the setting a link or a search names, to Back on a page
+ * opened by a row of the last one, and back to that row on the way back. A group that comes late (what a PC answers)
+ * is waited for until the person moves, and one that is landed on stays in sight while what is above it grows.
+ */
+function SettingsFocus({ path, searching, landing, scrolls, bodyRef, backRef, navRef }: {
+  path: readonly (SettingsPageId | null)[];
   searching: boolean;
-  linked: SettingsPage | null;
-  linkSection: string | null;
-  asked: { page: SettingsPage; section?: string | undefined } | null;
-  tabsRef: RefObject<HTMLDivElement | null>;
-  settingsBodyRef: RefObject<HTMLDivElement | null>;
+  landing: RefObject<string | null>;
+  scrolls: RefObject<Map<SettingsPageId | null, number>>;
+  bodyRef: RefObject<HTMLDivElement | null>;
   backRef: RefObject<HTMLButtonElement | null>;
-  keyBarButtonRef: RefObject<HTMLButtonElement | null>;
-  settingsScrollRef: RefObject<number>;
-  landing: RefObject<{ page: SettingsPage; sections: string[] } | null>;
+  navRef: RefObject<HTMLDivElement | null>;
 }) {
-  const shown = useRef<{ page: SettingsPage | null; keyBar: boolean } | null>(null);
-  const following = useRef<{ group: HTMLElement; page: SettingsPage | null } | null>(null);
-  const awaited = useRef<{ named: string; page: SettingsPage | null } | null>(null);
-  const tab = (id: SettingsPage | null): HTMLElement | null => tabsRef.current?.querySelector<HTMLElement>(id === null ? '[role="tab"]' : `[data-settings-page="${id}"]`) ?? null;
+  const shown = useRef<readonly (SettingsPageId | null)[] | null>(null);
+  const awaited = useRef<string | null>(null);
+  const following = useRef<HTMLElement | null>(null);
+  const page = path.at(-1) ?? null;
+  const key = path.join("/");
   useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (body === null || searching) { awaited.current = null; following.current = null; return; }
     const before = shown.current;
-    shown.current = { page, keyBar: keyBarOpen };
-    const landed = landing.current;
-    if (keyBarOpen) backRef.current?.focus();
-    else if (!searching && landed !== null && landed.page === page) {
-      landing.current = null;
-      const groups = landed.sections.map((name) => settingsBodyRef.current?.querySelector<HTMLElement>(`[data-section="${CSS.escape(name)}"]`) ?? null).filter((group): group is HTMLElement => group !== null);
-      for (const group of groups) openFolds(group);
-      const first = groups[0];
-      if (first) {
-        first.focus({ preventScroll: true });
-        first.scrollIntoView({ block: "start" });
-        following.current = { group: first, page };
-      } else {
-        if (narrow) backRef.current?.focus();
-        else tab(page)?.focus();
-        const named = landed.sections[0];
-        if (named !== undefined) awaited.current = { named, page };
+    shown.current = path;
+    const find = (name: string): HTMLElement | null => body.querySelector<HTMLElement>(`[data-section="${CSS.escape(name)}"]`) ?? body.querySelector<HTMLElement>(`[data-setting="${CSS.escape(name)}"]`);
+    const name = landing.current;
+    landing.current = null;
+    const left = before?.at(-1) ?? null;
+    if (name !== null) {
+      const target = find(name);
+      if (target !== null) { land(target); following.current = target; }
+      else {
+        (backRef.current ?? navRef.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? body).focus({ preventScroll: true });
+        awaited.current = name;
       }
-    } else if (before?.keyBar && before.page === page) {
-      if (settingsBodyRef.current) settingsBodyRef.current.scrollTop = settingsScrollRef.current;
-      keyBarButtonRef.current?.focus({ preventScroll: true });
-    } else if (before === null) {
-      const asName = section === "updates" ? "updates" : asked?.section ?? (linked && linkSection ? linkSection : null);
-      const named = asName === null ? null : MOVED_GROUPS[asName] ?? asName;
-      const pointed = named ? settingsBodyRef.current?.querySelector<HTMLElement>(`[data-section="${CSS.escape(named)}"]`) : null;
-      if (pointed) {
-        openFolds(pointed);
-        pointed.focus({ preventScroll: true });
-        pointed.scrollIntoView();
-        following.current = { group: pointed, page };
-      } else {
-        tab(page)?.focus();
-        if (named) awaited.current = { named, page };
-      }
-    } else if (before.page !== page && narrow) {
-      if (page !== null) backRef.current?.focus();
-      else tab(before.page)?.focus();
-    }
-    // The subscription is made again whenever this runs, so development's replay of the effect
-    // keeps following
-    const body = settingsBodyRef.current;
+    } else if (before === null) (backRef.current ?? navRef.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? body).focus({ preventScroll: true });
+    else if (before.length > path.length) {
+      body.scrollTop = scrolls.current.get(page) ?? 0;
+      const opener = left === null ? null : body.querySelector<HTMLElement>(`[data-opens="${left}"]`);
+      if (!navRef.current?.contains(document.activeElement)) (opener ?? body).focus({ preventScroll: true });
+    } else if (left !== page && !navRef.current?.contains(document.activeElement)) (backRef.current ?? body).focus({ preventScroll: true });
+    // a search opened the page it was over: what was pressed is gone, and the focus with it
+    else if (document.activeElement === null || document.activeElement === document.body) body.focus({ preventScroll: true });
+
+    // The subscription is made again whenever this runs, so development's replay of the effect keeps following.
+    const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     const wait = awaited.current;
-    // a new search or any focus move ends the wait: the late group would take that focus back
-    if (wait !== null && (wait.page !== page || keyBarOpen || searching)) awaited.current = null;
-    else if (wait !== null && body) {
-      const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    if (wait !== null) {
       const anchor = document.activeElement;
       const moved = (event: FocusEvent): void => { if (event.target !== anchor) stop(); };
       const unsubscribe = (): void => {
@@ -283,263 +234,221 @@ function SettingsFocusEffect({
       };
       const stop = (): void => { awaited.current = null; unsubscribe(); };
       const observer = new MutationObserver(() => {
-        const group = body.querySelector<HTMLElement>(`[data-section="${CSS.escape(wait.named)}"]`);
-        if (!group) return;
+        const target = find(wait);
+        if (target === null) return;
         stop();
-        openFolds(group);
-        group.focus({ preventScroll: true });
-        group.scrollIntoView();
+        land(target);
       });
       observer.observe(body, { childList: true, subtree: true });
       for (const move of moves) body.addEventListener(move, stop, { passive: true });
       document.addEventListener("focusin", moved);
-      return unsubscribe;
+      return () => { unsubscribe(); };
     }
-    const follow = following.current;
-    if (follow === null || follow.page !== page || keyBarOpen) { following.current = null; return; }
-    const observer = new ResizeObserver(() => follow.group.scrollIntoView());
-    const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const target = following.current;
+    if (target === null || !body.contains(target)) { following.current = null; return; }
+    const observer = new ResizeObserver(() => target.scrollIntoView({ block: target.hasAttribute("data-setting") ? "center" : "start" }));
     const unsubscribe = (): void => {
       observer.disconnect();
-      for (const move of moves) body?.removeEventListener(move, stop);
+      for (const move of moves) body.removeEventListener(move, stop);
     };
     const stop = (): void => { following.current = null; unsubscribe(); };
-    observer.observe(follow.group);
-    for (const move of moves) body?.addEventListener(move, stop, { passive: true });
+    for (const element of body.children) observer.observe(element);
+    for (const move of moves) body.addEventListener(move, stop, { passive: true });
     return unsubscribe;
-  }, [asked?.section, backRef, keyBarButtonRef, keyBarOpen, landing, linkSection, linked, narrow, page, searching, section, settingsBodyRef, settingsScrollRef, tabsRef]);
+  }, [key, searching]);
   return null;
 }
 
-function OpenSettingsDialog({ section = null, linkPage = null, linkSection = null, onPage, onClose, onUsageLogin, onOpenPane, actions, updates, auth, herdrVersion, herdrRuntime = null, herdrCore = null, herdrRuntimeFacts = null, herdrRestoreScreen = false, picturesByDefault = false, bootId = null, onServerRestarted, security, onEnableNotifications, saveError, savePaused, saveRetrying, onRetrySave, overPreview = false, machines = [], opensAll, withdrawn }: SettingsDialogProps) {
+const HEAD_BUTTON = "pointer-coarse:[&.icon-button]:w-[var(--touch-target)] pointer-coarse:[&.icon-button]:h-[var(--touch-target)]";
+const BODY = "modal-body settings-body flex min-h-0 flex-1 flex-col bg-surface-well outline-none";
+const BODY_LIST = `${BODY} gap-5 overflow-y-auto px-5 pt-4 pb-6 [&>*]:flex-none [@media(max-width:640px)]:gap-4 [@media(max-width:640px)]:px-4 [@media(max-width:640px)]:pt-3`;
+/** the key bar's editor has a scroll and a foot of its own */
+const BODY_WHOLE = `${BODY} overflow-hidden [&>*]:flex-1 [&>*]:min-h-0`;
+
+function OpenSettingsDialog(props: SettingsDialogProps) {
+  const { onPage, onClose, saveError, savePaused, saveRetrying, onRetrySave, overPreview = false, machines = [], updates, auth } = props;
   const t = useT();
-  const narrow = useNarrow();
-  const [restored] = useState(() => shownBy(settingsEntry(window.history.state)));
-  const linked = PAGES.find((candidate) => candidate.id === currentSettingsPage(linkPage))?.id ?? null;
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const [start] = useState(() => startPlace(props, narrow));
   // the request is read, not taken, so a remount in development finds it again
-  const [asked] = useState(requestedSettingsPage);
   useEffect(() => requestSettingsPage(null), []);
-  const [chosen, setChosen] = useState<SettingsPage | null>(
-    section === "updates" ? "about"
-      : asked ? pageOf(asked.page, asked.section)
-      : restored !== null && restored.page !== null ? restored.page
-      : pageOf(linked, linkSection) ?? (restored ? restored.page : null),
-  );
-  const pages = useSettingsPages();
-  const page = chosen !== null && pages.some(({ id }) => id === chosen) ? chosen : narrow ? null : pages[0]!.id;
-  const [keyBarOpen, setKeyBarOpen] = useState(section === "updates" ? false : restored?.keyBar ?? false);
-  useEffect(() => { recordSettings(settingsLevels(narrow, page, keyBarOpen)); }, [narrow, page, keyBarOpen]);
-  useEffect(() => { onPage?.(page); }, [onPage, page]);
-  useEffect(() => onSettingsHistory((entry, own) => {
-    const view = own ? null : shownBy(entry);
-    if (view === null) return;
-    setChosen(view.page);
-    setKeyBarOpen(view.keyBar);
-  }), []);
-  const keyBarButtonRef = useRef<HTMLButtonElement>(null);
-  const backRef = useRef<HTMLButtonElement>(null);
-  const tabsRef = useRef<HTMLDivElement>(null);
-  const settingsBodyRef = useRef<HTMLDivElement>(null);
-  const settingsScrollRef = useRef(0);
-  const label = (id: SettingsPage): string => t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "shortcuts" ? "Shortcuts" : id === "runtime" ? "Runtime" : id === "environments" ? "PCs & devices" : id === "github" ? "GitHub" : id === "permissions" ? "Permissions" : id === "models" ? "Models" : id === "usage" ? "Usage" : id === "experimental" ? "Experimental" : "About");
-  const openPage = (id: SettingsPage): void => { setKeyBarOpen(false); setChosen(id); };
+  const [trail, setTrail] = useState<readonly SettingsPageId[]>(start.trail);
+  const landing = useRef<string | null>(start.name);
+  const path = settingsPath(trail, narrow);
+  const page = path.at(-1) ?? null;
+  const key = path.join("/");
+  useEffect(() => { recordSettings(settingsLevels(path)); }, [key]);
+  const named = page === null ? null : trail.at(-1) ?? page;
+  useEffect(() => { onPage?.(named); }, [onPage, named]);
+  const history = useRef<(entry: SettingsEntry | null, own: boolean) => void>(() => {});
+  history.current = (entry, own) => {
+    if (own || entry === null) return;
+    setQuery("");
+    setTrail(trailAt(trail, narrow, { page: entryPage(entry), depth: entry.depth }));
+  };
+  useEffect(() => onSettingsHistory((entry, own) => history.current(entry, own)), []);
+
   const [query, setQuery] = useState("");
+  const words = useMemo(() => settingsQueryWords(query, t), [query, t]);
+  const searching = words.length > 0;
   const searchRef = useRef<HTMLInputElement>(null);
-  const words = useMemo(() => settingsQueryWords(query), [query]);
-  const searching = words.length > 0 && !keyBarOpen && (!narrow || page === null);
-  const landing = useRef<{ page: SettingsPage; sections: string[] } | null>(null);
-  const openFromSearch = (id: SettingsPage, groups: string[] = []): void => {
-    if (id === page && !searching && !keyBarOpen) return;
-    landing.current = { page: id, sections: groups }; setQuery(""); openPage(id);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const scrolls = useRef(new Map<SettingsPageId | null, number>());
+  /** whether a press began on the page that is drawn: the rest of a double click on the row that opened it did not */
+  const pressedHere = useRef(false);
+  useLayoutEffect(() => { pressedHere.current = false; }, [key]);
+
+  const go = (next: readonly SettingsPageId[], name: string | null = null): void => {
+    landing.current = name;
+    scrolls.current.delete(settingsPath(next, narrow).at(-1) ?? null);
+    setQuery("");
+    setTrail(next);
   };
-  const openKeyBar = (): void => {
-    settingsScrollRef.current = settingsBodyRef.current?.scrollTop ?? 0;
-    if (query !== "") {
-      setQuery("");
-      setChosen("terminal");
-      settingsScrollRef.current = 0;
-    }
-    setKeyBarOpen(true);
-  };
-  const goBack = (): void => {
-    if (keyBarOpen) setKeyBarOpen(false);
-    else setChosen(null);
-  };
-  const tab = (id: SettingsPage | null): HTMLElement | null => tabsRef.current?.querySelector<HTMLElement>(id === null ? '[role="tab"]' : `[data-settings-page="${id}"]`) ?? null;
+  const openPage = (to: SettingsPageId, from: SettingsPageId): void => go(trailOn(trail, narrow, from, to));
+  const goBack = (): void => setTrail(trailBack(trail, narrow));
+
+  const readsPc = searching || page === "environments" || page === "more-environments";
   const [pcSettings, setPcSettings] = useState<MachineSettings | null>(null);
   useEffect(() => {
-    if (page !== "environments" && !searching) return;
+    if (!readsPc) return;
     let live = true;
     machineRequest<MachineSettings>("/settings").then((settings) => { if (live) setPcSettings(settings); }, () => { if (live) setPcSettings(null); });
     return () => { live = false; };
-  }, [page, searching]);
+  }, [readsPc]);
+
+  const facts: SettingsFacts = { ...props, machines, watching: auth?.role === "watch", pcSettings, narrow, openPage };
+  const nav = FRONT_PAGES.filter(({ id }) => shownSettingsPage(id, false) === id);
   const onTabKey = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
-    const to = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? pages.length - 1 : null;
+    const to = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? nav.length - 1 : null;
     if (to === null) return;
     event.preventDefault();
-    const next = pages[(to + pages.length) % pages.length]!.id;
-    tab(next)?.focus();
-    if (!narrow) openFromSearch(next);
+    const next = nav[(to + nav.length) % nav.length]!.id;
+    navRef.current?.querySelector<HTMLElement>(`[data-settings-page="${next}"]`)?.focus();
+    go([next]);
   };
 
-  const body = (page: SettingsPage): ReactNode => {
-    switch (page) {
-      case "appearance": return <AppearancePage />;
-      case "chat": return <ChatPage />;
-      case "terminal": return <TerminalPage keyBarButtonRef={keyBarButtonRef} onEditKeyBar={openKeyBar} picturesByDefault={picturesByDefault}
-        picturesArrive={picturesByDefault || herdrRuntime === "herdr-core" || machines.some((machine) => machine.runtime === "herdr-core")} herdrTui={herdrRuntime !== "herdr-core"} />;
-      case "alerts": return <AlertsPage onEnableNotifications={onEnableNotifications} machines={machines} />;
-      case "agents": return <AgentsSettings watching={auth?.role === "watch"} onLocalLogin={onUsageLogin} onOpenPane={onOpenPane} onOpenGuide={onClose} />;
-      case "shortcuts": return <ShortcutsPage />;
-      // after every device went, its own pairing included, a browser asks the server where it stands: the roster answers, or the gate does
-      case "runtime": return <ThisPcRuntime version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} restoreScreen={herdrRestoreScreen} />;
-      case "environments": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} connectPc={actions.connectPc} onHome={onClose}
-        machines={machines} pcSettings={pcSettings} />;
-      case "permissions": return <PermissionsPage watching={auth?.role === "watch"} />;
-      case "models": return <ModelsPage watching={auth?.role === "watch"} />;
-      case "usage": return <>
-        <UsagePage watching={auth?.role === "watch"} machines={machines} />
-        <AgentsSettings view="accounts" watching={auth?.role === "watch"} onLocalLogin={onUsageLogin} onOpenPane={onOpenPane} onOpenGuide={onClose} />
-      </>;
-      case "github": return <GitHubPage machines={machines} watching={auth?.role === "watch"} onOpenPane={onOpenPane} />;
-      case "experimental": return <ExperimentalPage />;
-      case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrRuntimeFacts={herdrRuntimeFacts} />;
-      default: return null;
-    }
+  const parent = path.length > 1 ? path.at(-2) ?? null : null;
+  const backLabel = parent === null ? t("Back to settings") : t("Back to {page}", { page: settingsPageName(parent, narrow, t) });
+  const title = page === null ? t("Settings") : settingsPageName(page, narrow, t);
+  const failure = saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />;
+  // a phone's first screen is one list under the search: the field stands where its title would
+  const home = narrow && page === null;
+  const search = (
+    <div className={cn("settings-search relative flex items-center", home ? "flex-1 min-w-0" : "flex-none")}>
+      <Search className="absolute left-3 w-[var(--icon-size-md)] h-[var(--icon-size-md)] text-text-dim pointer-events-none" aria-hidden="true" />
+      <input
+        ref={searchRef}
+        type="search"
+        className="input settings-search-input box-border w-full min-w-0 pl-[calc(var(--space-3)+var(--icon-size-md)+var(--space-2))]"
+        value={query}
+        placeholder={t("Search settings")}
+        aria-label={t("Search settings")}
+        aria-controls={searching ? "settings-search-results" : undefined}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+    </div>
+  );
+  const header = (
+    <UiDialogHeader bordered className={cn("settings-header flex-none", narrow && "[&.modal-header]:ps-4 [&.modal-header]:pe-2 [&.modal-header]:py-2")}>
+      {path.length > 1 && !searching && <Button variant="icon" className={cn("settings-back", HEAD_BUTTON, narrow ? "-ms-3" : "-ms-2")} ref={backRef} aria-label={backLabel} title={backLabel} onClick={goBack}><ArrowLeft aria-hidden="true" /></Button>}
+      <h2 className={home ? "visually-hidden" : "modal-title flex min-w-0 flex-1 items-baseline gap-2 m-0 text-section-title font-semibold text-text-strong"}>
+        <span className="min-w-0 truncate">{searching && !narrow ? t("Search results") : title}</span>
+        {/* one name for a page and for its rarely used rest: which of the two this is */}
+        {!searching && page !== null && settingsPage(page)!.parent === "more" && <span className="settings-title-more min-w-0 truncate text-text-dim text-sm font-medium">{t("More settings")}</span>}
+      </h2>
+      {home && search}
+      <Button variant="icon" className={HEAD_BUTTON} aria-label={t("Close settings")} title={t("Close settings")} onClick={onClose}><X aria-hidden="true" /></Button>
+    </UiDialogHeader>
+  );
+  const content: ReactNode = page === null ? <SettingsHome /> : <SettingsPageBody page={page} narrow={narrow} />;
+  const bodyProps = {
+    // the page's own name, where a tab's panel would say its tab's for the pages behind it too
+    ref: bodyRef, tabIndex: -1, "aria-label": title, "aria-labelledby": undefined, "data-page": page ?? "home",
+    className: page === "key-bar" ? BODY_WHOLE : BODY_LIST,
+    onScroll: (event: { currentTarget: HTMLElement }) => { scrolls.current.set(page, event.currentTarget.scrollTop); },
+    // the rest of a double click on the row that opened this page: what now stands under the pointer is a setting nobody aimed at
+    onClickCapture: (event: ReactMouseEvent) => {
+      if (event.detail === 1) pressedHere.current = true;
+      else if (event.detail > 1 && !pressedHere.current) { event.preventDefault(); event.stopPropagation(); }
+    },
   };
-  const listShown = !narrow || (page === null && !keyBarOpen);
-  const focusable = page ?? pages[0]!.id;
+  const results = (
+    <div id="settings-search-results" className={cn(BODY_LIST, "settings-search-results")} role="region" aria-label={t("Search results")}>
+      {failure}
+      <p className="settings-search-empty m-0 text-text-dim text-sm" role="status">{t("No settings match.")}</p>
+      <SettingsQuery.Provider value={words}>
+        <SettingsResults onOpen={(to, name) => { const place = placeOf(to, name, narrow); go(place.trail, place.name); }} />
+      </SettingsQuery.Provider>
+    </div>
+  );
 
   return (
     <SettingsSurface
       onClose={onClose}
       onEscape={() => {
-        if (keyBarOpen) setKeyBarOpen(false);
-        else if (query !== "") {
+        if (query !== "") {
           setQuery("");
           searchRef.current?.focus();
-        } else return false;
+        } else if (page === "key-bar") goBack();
+        else return false;
         return true;
       }}
       overPreview={overPreview}
-      initialFocus={() => backRef.current ?? true}
+      initialFocus={() => backRef.current ?? bodyRef.current ?? true}
       render={<section />}
-      aria-label={keyBarOpen ? t("Key bar") : t("Settings")}
+      aria-label={t("Settings")}
       className={cn(
-        "settings-dialog [&.modal]:grid grid-cols-[15rem_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] [@media(max-width:640px)]:rounded-b-none w-[min(100%,calc(var(--content-w)*1.25))] h-[min(100%,50rem)] [@media(max-width:640px)]:grid-cols-[minmax(0,1fr)] [@media(max-width:640px)]:h-[92%] [&_.icon-button_svg]:w-[var(--icon-size)] [&_.icon-button_svg]:h-[var(--icon-size)] pointer-coarse:[&_.input]:min-h-[var(--touch-target)]",
-        searching && "is-searching [@media(max-width:640px)]:grid-rows-[auto_auto_minmax(0,1fr)]",
+        "settings-dialog w-[min(100%,calc(var(--content-w)*1.25))] h-[min(100%,50rem)] [@media(max-width:640px)]:h-[92%] [@media(max-width:640px)]:rounded-b-none [&_.icon-button_svg]:w-[var(--icon-size)] [&_.icon-button_svg]:h-[var(--icon-size)] pointer-coarse:[&_.input]:min-h-[var(--touch-target)]",
+        !narrow && "[&.modal]:flex-row",
       )}
     >
-      <UiTabs
-        orientation="vertical"
-        value={searching ? null : page}
-        onValueChange={(next) => {
-          if (typeof next === "string") openFromSearch(next as SettingsPage);
-        }}
-        className="settings-tabs-root [&[data-orientation]]:contents"
-      >
-        <UiDialogHeader bordered className="settings-header col-start-2 row-start-1 [@media(max-width:640px)]:col-start-1">
-          {(keyBarOpen || (narrow && page !== null)) && <Button variant="icon" className="pointer-coarse:[&.icon-button]:w-[var(--touch-target)] pointer-coarse:[&.icon-button]:h-[var(--touch-target)]" ref={backRef} aria-label={t("Back to settings")} title={t("Back to settings")} onClick={goBack}><ArrowLeft aria-hidden="true" /></Button>}
-          <h2 className="modal-title m-0 flex-1 text-section-title font-semibold text-text-strong">{keyBarOpen ? t("Key bar") : searching && !narrow ? t("Search results") : page === null ? t("Settings") : label(page)}</h2>
-          <Button variant="icon" className="pointer-coarse:[&.icon-button]:w-[var(--touch-target)] pointer-coarse:[&.icon-button]:h-[var(--touch-target)]" aria-label={t("Close settings")} title={t("Close settings")} onClick={onClose}><X aria-hidden="true" /></Button>
-        </UiDialogHeader>
-        {listShown && (
-          <nav className={cn("settings-nav flex col-start-1 row-start-1 row-end-3 flex-col gap-3 min-h-0 px-3 py-4 overflow-y-auto bg-nav border-r border-border-hairline [@media(max-width:640px)]:col-start-1 [@media(max-width:640px)]:row-start-2 [@media(max-width:640px)]:row-end-auto [@media(max-width:640px)]:p-4 [@media(max-width:640px)]:bg-surface-well [@media(max-width:640px)]:border-r-0", searching && "[@media(max-width:640px)]:pb-0 [@media(max-width:640px)]:overflow-visible")} aria-label={t("Settings")}>
-            <p className="settings-nav-title m-0 px-3 pt-1 text-text-strong text-section-title font-semibold [@media(max-width:640px)]:hidden" aria-hidden="true">{t("Settings")}</p>
-            <div className="settings-search relative flex items-center">
-              <Search className="absolute left-3 w-[var(--icon-size-md)] h-[var(--icon-size-md)] text-text-dim pointer-events-none" aria-hidden="true" />
-              <input
-                ref={searchRef}
-                type="search"
-                className="input settings-search-input box-border w-full min-w-0 pl-[calc(var(--space-3)+var(--icon-size-md)+var(--space-2))]"
-                value={query}
-                placeholder={t("Search settings")}
-                aria-label={t("Search settings")}
-                aria-controls={searching ? "settings-search-results" : undefined}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-            <UiTabsList ref={tabsRef} className="settings-tabs [&[data-orientation]]:gap-4 [&[hidden]]:hidden" hidden={searching && narrow}>
-              {groupsOf(pages).map(({ group, members }) => (
-                <div key={group} className="settings-tab-group flex flex-col gap-[var(--space-half)]" role="presentation">
-                  {(group === "agents" || group === "connections") && <p className="settings-tab-heading m-0 px-3 text-text-dim text-meta font-semibold" aria-hidden="true">{group === "agents" ? t("Agents") : t("Connections")}</p>}
-                  <div className="settings-tab-list flex flex-col gap-[var(--space-half)] [@media(max-width:640px)]:gap-0 [@media(max-width:640px)]:bg-surface-frame-panel [@media(max-width:640px)]:border [@media(max-width:640px)]:border-border-hairline [@media(max-width:640px)]:rounded-lg" role="presentation">
-                    {members.map(({ id, icon: Icon, index }) => (
+      <SettingsFactsContext.Provider value={facts}>
+        <SettingsBare.Provider value={true}>
+          {narrow ? <>
+            {header}
+            {searching && page === null ? results : <div key={key} role="region" {...bodyProps}>{failure}{content}</div>}
+          </> : (
+            <UiTabs orientation="vertical" value={path[0]} onValueChange={(next) => { if (typeof next === "string") go([next as SettingsPageId]); }} className="settings-tabs-root [&[data-orientation]]:contents">
+              <nav className="settings-nav flex flex-[0_0_15rem] flex-col gap-3 min-h-0 px-3 py-4 overflow-y-auto bg-nav border-r border-border-hairline" aria-label={t("Settings")}>
+                <p className="settings-nav-title m-0 px-3 pt-1 text-text-strong text-section-title font-semibold" aria-hidden="true">{t("Settings")}</p>
+                {search}
+                <UiTabsList ref={navRef} className="settings-tabs [&[data-orientation]]:gap-[var(--space-half)]">
+                  {nav.map(({ id, icon }, index) => {
+                    const Icon = id === "appearance" ? SlidersHorizontal : icon;
+                    const selected = !searching && path[0] === id;
+                    return (
                       <UiTabsTab
                         key={id}
                         value={id}
-                        className="settings-tab [&.settings-tab]:flex [&.settings-tab]:justify-start [&.settings-tab]:gap-3 [&.settings-tab]:h-auto [&.settings-tab]:min-h-[var(--control-h)] [&.settings-tab]:px-3 [&.settings-tab]:rounded-md [&.settings-tab]:text-text [&.settings-tab]:text-sm [&.settings-tab]:font-medium [&.settings-tab]:text-left [&.settings-tab]:hover:bg-[var(--side-hover)] [&.settings-tab]:aria-selected:bg-[var(--side-selected)] [&.settings-tab]:aria-selected:text-text-strong [&.settings-tab]:aria-selected:font-[var(--fw-selected)] [&.settings-tab]:aria-selected:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&.settings-tab]:[@media(max-width:640px)]:min-h-[var(--keybar-h)] [&.settings-tab]:[@media(max-width:640px)]:ps-4 [&.settings-tab]:[@media(max-width:640px)]:pe-3 [&.settings-tab]:[@media(max-width:640px)]:rounded-none [&.settings-tab]:[@media(max-width:640px)]:text-md [@media(max-width:640px)]:[&+.settings-tab]:border-t [@media(max-width:640px)]:[&+.settings-tab]:border-border-hairline motion-reduce:transition-none [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100 [@media(hover:none)_and_(pointer:coarse)]:active:bg-[var(--side-hover)] [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim [@media(max-width:640px)]:[&_svg]:w-[var(--icon-size)] [@media(max-width:640px)]:[&_svg]:h-[var(--icon-size)] aria-selected:[&_svg]:text-accent"
+                        className="settings-tab [&.settings-tab]:flex [&.settings-tab]:justify-start [&.settings-tab]:gap-3 [&.settings-tab]:h-auto [&.settings-tab]:min-h-[var(--control-h)] pointer-coarse:[&.settings-tab]:min-h-[var(--touch-target)] [&.settings-tab]:px-3 [&.settings-tab]:rounded-md [&.settings-tab]:text-text [&.settings-tab]:text-sm [&.settings-tab]:font-medium [&.settings-tab]:text-left [&.settings-tab]:hover:bg-[var(--side-hover)] [&.settings-tab]:aria-selected:bg-[var(--side-selected)] [&.settings-tab]:aria-selected:text-text-strong [&.settings-tab]:aria-selected:font-[var(--fw-selected)] [&.settings-tab]:aria-selected:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] motion-reduce:transition-none [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim aria-selected:[&_svg]:text-accent"
                         data-settings-page={id}
-                        aria-selected={!searching && page === id}
-                        aria-controls={!searching && page === id ? "settings-panel" : undefined}
-                        tabIndex={focusable === id ? 0 : -1}
-                        onClick={() => openFromSearch(id)}
+                        aria-selected={selected}
+                        aria-controls={selected ? "settings-panel" : undefined}
+                        tabIndex={path[0] === id ? 0 : -1}
+                        onClick={() => go([id])}
                         onKeyDown={(event) => onTabKey(event, index)}
                       >
                         <Icon aria-hidden="true" />
-                        <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{label(id)}</span>
-                        <ChevronRight className="settings-tab-chevron hidden [@media(max-width:640px)]:block" aria-hidden="true" />
+                        <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{settingsPageName(id, false, t)}</span>
+                        {id === "about" && updates.status?.available === true && <span className="settings-tab-news flex-none w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-pill bg-accent" role="img" aria-label={t("Update ready")} title={t("Update ready")} />}
                       </UiTabsTab>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </UiTabsList>
-          </nav>
-        )}
-        {searching ? (
-          <div id="settings-search-results" className="modal-body settings-body settings-search-results col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 [@media(max-width:640px)]:row-start-3 flex min-h-0 flex-1 overflow-y-auto flex-col gap-5 px-5 pt-4 pb-6 bg-surface-well [&>*]:flex-none" role="region" aria-label={t("Search results")}>
-            {saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}
-            <p className="settings-search-empty m-0 text-text-dim text-sm" role="status">{t("No settings match.")}</p>
-            <SettingsQuery.Provider value={words}>
-              {pages.map(({ id }) => (
-                <section key={id} className="settings-search-page" aria-label={label(id)}>
-                  <button type="button" className="settings-search-page-title inline-flex self-start items-center gap-1 min-w-[var(--pointer-target)] min-h-[var(--pointer-target)] pointer-coarse:min-w-[var(--touch-target)] pointer-coarse:min-h-[var(--touch-target)] p-0 bg-transparent border-0 rounded-sm text-text-strong text-md font-semibold cursor-pointer [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim" aria-label={t("Open {page}", { page: label(id) })} title={t("Open {page}", { page: label(id) })}
-                  onClick={(event) => openFromSearch(id, matchedGroups(event.currentTarget.closest(".settings-search-page"), words))}>
-                    <span>{label(id)}</span>
-                    <ChevronRight aria-hidden="true" />
-                  </button>
-                  {body(id)}
-                </section>
-              ))}
-            </SettingsQuery.Provider>
-          </div>
-        ) : page !== null && (
-          <UiTabsPanel
-            key={page}
-            value={page}
-            keepMounted
-            ref={settingsBodyRef}
-            id="settings-panel"
-            tabIndex={-1}
-            className="modal-body settings-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex min-h-0 flex-1 overflow-y-auto flex-col gap-5 px-5 pt-4 pb-6 bg-surface-well [&>*]:flex-none [&[hidden]]:hidden"
-            aria-label={label(page)}
-            hidden={keyBarOpen}
-          >
-            {saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}
-            {body(page)}
-          </UiTabsPanel>
-        )}
-        {keyBarOpen && <div className="modal-body settings-key-bar-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex min-h-0 flex-1 flex-col p-0 overflow-hidden"><KeyBarSettings /></div>}
-      </UiTabs>
-      <SettingsFocusEffect
-        page={page}
-        keyBarOpen={keyBarOpen}
-        narrow={narrow}
-        section={section}
-        searching={searching}
-        linked={linked}
-        linkSection={linkSection}
-        asked={asked}
-        tabsRef={tabsRef}
-        settingsBodyRef={settingsBodyRef}
-        backRef={backRef}
-        keyBarButtonRef={keyBarButtonRef}
-        settingsScrollRef={settingsScrollRef}
-        landing={landing}
-      />
+                    );
+                  })}
+                </UiTabsList>
+              </nav>
+              <div className="settings-main flex flex-1 flex-col min-w-0 min-h-0">
+                {header}
+                {searching ? results : <UiTabsPanel key={key} value={path[0]} keepMounted id="settings-panel" {...bodyProps}>{failure}{content}</UiTabsPanel>}
+              </div>
+            </UiTabs>
+          )}
+        </SettingsBare.Provider>
+      </SettingsFactsContext.Provider>
+      <SettingsFocus path={path} searching={searching} landing={landing} scrolls={scrolls} bodyRef={bodyRef} backRef={backRef} navRef={navRef} />
     </SettingsSurface>
   );
 }

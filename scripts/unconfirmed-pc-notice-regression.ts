@@ -20,10 +20,10 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Page } from "playwright-core";
 import { FakeAccountService } from "../packages/mux/account-service-fake.ts";
 import { deriveServerId } from "../packages/crypto/relay-server-proof.ts";
-import { loadLanguage, translate, type Language } from "../apps/web/src/lib/i18n.ts";
+import { loadLanguage, translate } from "../apps/web/src/lib/i18n.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 import { pressWitness } from "./press-witness.ts";
-import { openSettingsPage, pressInSettings, sheetRisen } from "./settings-page.ts";
+import { openSettingsPage, pressInSettings } from "./settings-page.ts";
 
 // the page shows Korean in some runs: its dictionary loads on demand (apps/web/src/lib/i18n.ts)
 await loadLanguage("ko");
@@ -53,11 +53,9 @@ async function listedByCode(label: string, at?: number): Promise<string> {
 
 const unconfirmed = (): string[] => fake.pcs(ACCOUNT).filter((row) => row.listed_by_device === true).map((row) => row.server_id);
 
-async function openManagePcs(page: Page, language: Language) {
+async function openManagePcs(page: Page) {
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await page.locator(".settings-dialog").waitFor();
-  await sheetRisen(page);
-  await openSettingsPage(page, translate(language, "PCs & devices"), translate(language, "Back to settings"));
+  await openSettingsPage(page, "environments");
   await pressInSettings(page.locator("[data-section='account'] [data-action='manage-account']"));
   return page.locator("[data-testid='manage-account'] [data-testid='account-pcs']");
 }
@@ -120,7 +118,7 @@ try {
           assert.ok((await card(old).innerText()).includes(day), `the card says the day it was listed, ${day} (${where})`);
 
           // Manage account lists it as not added, with Remove
-          const pcs = await openManagePcs(page, language);
+          const pcs = await openManagePcs(page);
           const row = pcs.locator(`[data-unconfirmed-pc-row][data-pc-id="${old}"]`);
           await row.waitFor();
           await shot(page, name("2-manage-account"));
@@ -145,7 +143,7 @@ try {
           await shot(page, name("4-new-pc"));
 
           // Remove in Manage account ends the closed PC's listing after one confirm
-          const again = await openManagePcs(page, language);
+          const again = await openManagePcs(page);
           const told = await pressWitness(page);
           await again.locator(`[data-unconfirmed-pc-row][data-pc-id="${old}"] [data-action='remove-pc']`).click();
           const confirm = page.getByRole("alertdialog");

@@ -50,7 +50,7 @@ export const {
   closeSideQuestion, fetchPanePlan, fetchPaneFiles, fetchPaneDocuments, answerPanePrompt,
 } = host.panes;
 
-// the move's answer, body included, within this or not at all: Settings > Runtime holds the herdr-core row's step on it
+// the move's answer, body included, within this or not at all: Settings holds the herdr-core row's step on it
 const MOVE_PLAN_DEADLINE_MS = 15_000;
 
 export async function fetchMovePlan(signal?: AbortSignal): Promise<MovePlanResponse> {

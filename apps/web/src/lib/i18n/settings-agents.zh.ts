@@ -1,5 +1,5 @@
 /**
- * Chinese for the settings keys of Settings → Appearance's agent rows: the rest of the settings part
+ * Chinese for the settings keys of its rows about agents: the rest of the settings part
  * (./settings.zh.ts), kept apart so each file stays short. All these files are the one settings
  * part, so a key lives in only one of them; ./settings.zh.ts's header lists the settings files and the register.
  */

@@ -50,7 +50,7 @@
 # and the compiled server alone (from source: Bun, and Ovis in its own checkout, ~/.local/share/ovis/app), started
 # once by this install and then as a user service that starts again at login (systemd's on Linux, launchd's on
 # macOS; none with --no-service). On supported releases (FIRST_RUNTIME_SINCE on) that first start has the server
-# save herdr-core as Settings > Runtime's choice (OVIS_FIRST_RUNTIME, core_first_start), which Settings changes; an
+# save herdr-core as the runtime (OVIS_FIRST_RUNTIME, core_first_start), which Settings changes; an
 # earlier release is told OVIS_RUNTIME=herdr-core, as before. A PC set up on herdr-core by an earlier install stays on
 # it when a herdr trace appears later: the traces are the fresh-install rule.
 #
@@ -1462,7 +1462,7 @@ core_settings() {
   reads_first_runtime || { settings_lines='OVIS_RUNTIME|OVIS_HC_BIN|HERDR_WEB_RUNTIME|HERDR_WEB_HC_BIN'; settings_runtime=OVIS_RUNTIME=herdr-core; }
   for settings_file in "$settings_dir/env" "$settings_dir/.env"; do
     if [ -z "$settings_runtime" ] && grep -Eqs '^[[:space:]]*(OVIS_RUNTIME|HERDR_WEB_RUNTIME)[[:space:]]*=' "$settings_file"; then
-      say "$settings_file names OVIS_RUNTIME, which decides the runtime, so Settings > Runtime cannot change it while it is there"
+      say "$settings_file names OVIS_RUNTIME, which decides the runtime, so Settings cannot change it while it is there"
     elif [ -n "$settings_runtime" ] && grep -Es '^[[:space:]]*(OVIS_RUNTIME|HERDR_WEB_RUNTIME)[[:space:]]*=' "$settings_file" | grep -qv '=[[:space:]]*["'\'']*herdr-core["'\'']*[[:space:]]*$'; then
       say "$settings_file named another runtime; Ovis runs on herdr-core now"
     fi
@@ -2192,7 +2192,7 @@ usage_help() {
 $USAGE
 
 Installs Ovis for this user, and leaves it running: on herdr where herdr or an earlier Ovis plugin is;
-elsewhere on herdr-core (the Herdr app's, or installed where none is). Settings > Runtime changes it.
+elsewhere on herdr-core (the Herdr app's, or installed where none is). Settings changes the runtime.
 
   --add               end with \`ovis add\`: this PC signs in to your Ovis account, at a terminal you answer at
   --account <id>      your Ovis account's id (ovis status on a PC already in it shows it): the add asks nothing

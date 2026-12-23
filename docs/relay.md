@@ -452,7 +452,7 @@ folder), and the other account fields are unknown. Where the command's shell may
 sandbox), `running` is null, as it is not known, and `problem` says so. `server_id` comes from this PC's own window or CLI only (`GET /api/relay`
 names `server_id`, `public_key`, `name`, and `relay_account` to no other caller). Nothing in it is a token, a key or an e-mail address.
 
-**Which copy runs.** An in-app update (**Settings → About**) installs a new release beside the
+**Which copy runs.** An in-app update (**Settings → Updates & help**) installs a new release beside the
 plugin checkout and does not replace the checkout. `link` follows the release that runs, as
 `phone-setup` does, from the first checkout that has it on. A checkout from before `link` prints
 the usage line without it: reinstall the plugin (`herdr plugin install ovis-sh/ovis`), which

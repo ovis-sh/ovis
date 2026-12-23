@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import { SettingsProvider } from "../lib/settings.ts";
-import { inputWas, placeSentence, sentenceHoles, sentenceRoom, SettingsBare, SettingsQuery, SettingsRow, SettingsSelect, settingsQueryWords, Stepper, Toggle, typedStep, useRowSentence } from "./SettingsControls.tsx";
+import { settingsQueryWords } from "../lib/settingsSearch.ts";
+import { inputWas, placeSentence, sentenceHoles, sentenceRoom, SettingsBare, SettingsQuery, SettingsRow, SettingsSelect, Stepper, Toggle, typedStep, useRowSentence } from "./SettingsControls.tsx";
 
 describe("the typed font size (G-179)", () => {
   let page: Page;
@@ -448,7 +449,7 @@ describe("SettingsRow search filtering (#3459)", () => {
     Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
     try {
       return renderToStaticMarkup(createElement(SettingsProvider, null,
-        createElement(SettingsQuery.Provider, { value: settingsQueryWords(query) },
+        createElement(SettingsQuery.Provider, { value: settingsQueryWords(query, String) },
           createElement(SettingsRow, {
             label: "Input style",
             description: "How keystrokes reach a pane.",

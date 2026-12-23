@@ -1,5 +1,5 @@
 /**
- * The move to herdr-core, offered from Settings → Runtime's herdr-core row (or the install before it).
+ * The move to herdr-core, offered from the herdr-core row of Settings' terminal runtime (or the install before it).
  * While earlier moves' terminals hold the move back, the row reads the server every two seconds to see them go.
  * Its dialog previews what every pane becomes and starts the move, then follows it, reading the
  * server every two seconds only while it is open: the wait for busy panes (Cancel ends it; a shell's

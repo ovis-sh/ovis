@@ -401,7 +401,7 @@ describe("a phone's sheet in the history", () => {
     leavePalette();
     jest.advanceTimersByTime(0);
     expect(fake.pending()).toBe(false);
-    settings.recordSettings(settings.settingsLevels(true, null, false));
+    settings.recordSettings(settings.settingsLevels([null]));
     await settled();
     fake.defer(false);
     expect(moves).toEqual([]);
@@ -414,7 +414,7 @@ describe("a phone's sheet in the history", () => {
     leavePeek(); await settled();
 
     const leaveRoute = hooks.enter(() => {});
-    settings.recordSettings(settings.settingsLevels(true, null, false));
+    settings.recordSettings(settings.settingsLevels([null]));
     leaveRoute(); await settled();
     h.pushState({ ...settings.outsideSettings(h.state), "ovis:file-preview": { path: "README.md" } }, "");
     const leaveLightbox = hooks.enter(() => {});
@@ -426,7 +426,7 @@ describe("a phone's sheet in the history", () => {
   it("closes Settings when it closes while a sheet opened inside it is still stepping off its entry", async () => {
     const settingsPath = "./settingsHistory.ts?with-sheets";
     const settings: typeof import("./settingsHistory.ts") = await import(settingsPath);
-    settings.recordSettings(settings.settingsLevels(true, "devices", false));
+    settings.recordSettings(settings.settingsLevels([null, "devices"]));
     await settled();
     const base = fake.at() - 2;
     const leaveConnect = hooks.enter(() => {});
@@ -445,7 +445,7 @@ describe("a phone's sheet in the history", () => {
   it("keeps a sheet that opens as Settings closes, over the sheet that closed inside it: its entry is made where Settings lands", async () => {
     const settingsPath = "./settingsHistory.ts?with-sheets";
     const settings: typeof import("./settingsHistory.ts") = await import(settingsPath);
-    settings.recordSettings(settings.settingsLevels(true, "devices", false));
+    settings.recordSettings(settings.settingsLevels([null, "devices"]));
     await settled();
     const base = fake.at() - 2;
     const leaveConnect = hooks.enter(() => {});
@@ -474,7 +474,7 @@ describe("a phone's sheet in the history", () => {
   it("keeps a sheet that opens while Settings' own step back is on its way, and makes no entry before it lands", async () => {
     const settingsPath = "./settingsHistory.ts?with-sheets";
     const settings: typeof import("./settingsHistory.ts") = await import(settingsPath);
-    settings.recordSettings(settings.settingsLevels(true, "devices", false));
+    settings.recordSettings(settings.settingsLevels([null, "devices"]));
     await settled();
     const base = fake.at() - 2;
     const reopened: boolean[] = [];
@@ -529,7 +529,7 @@ describe("a phone's sheet in the history", () => {
   it("closes Settings too when the closed sheet's entry had its address changed before its step back", async () => {
     const settingsPath = "./settingsHistory.ts?with-sheets";
     const settings: typeof import("./settingsHistory.ts") = await import(settingsPath);
-    settings.recordSettings(settings.settingsLevels(true, "devices", false));
+    settings.recordSettings(settings.settingsLevels([null, "devices"]));
     await settled();
     const base = fake.at() - 2;
     const leaveConnect = hooks.enter(() => {});

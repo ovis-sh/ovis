@@ -267,9 +267,9 @@ describe("a phone's sheet where Back skips an entry made with no tap", () => {
     const settings: typeof import("./settingsHistory.ts") = await import(settingsPath);
     const start = fake.at();
     fake.tap();
-    settings.recordSettings(settings.settingsLevels(true, "devices", false));
+    settings.recordSettings(settings.settingsLevels([null, "devices"]));
     const leave = enter(() => {});
-    settings.recordSettings(settings.settingsLevels(false, "devices", false));
+    settings.recordSettings(settings.settingsLevels(["devices"]));
     fake.muteNextBack();
     leave(); await settled();
     jest.advanceTimersByTime(1000);
@@ -1288,7 +1288,7 @@ describe("the address bar over a phone's sheets: a pane's address goes onto that
     await lands(() => fake.tap());
     await lands(sheet(() => {}));
     expect(fake.at()).toBe(start);
-    settings.recordSettings(settings.settingsLevels(false, "devices", false));
+    settings.recordSettings(settings.settingsLevels(["devices"]));
     await show({ settings: "devices" });
     expect(addresses(start)).toEqual([address("a"), address("a", "&settings=devices")]);
     await show({ paneId: "b" });
@@ -1351,7 +1351,7 @@ describe("the address bar over a phone's sheets: a pane's address goes onto that
   it("keeps pane a's entry when Settings, opened over it after the way back onto b's was dropped, steps back onto it (#4400)", async () => {
     const { start, leave } = await backRefusedOntoA("dropped");
     await lands(leave);
-    settings.recordSettings(settings.settingsLevels(false, "devices", false));
+    settings.recordSettings(settings.settingsLevels(["devices"]));
     await show({ settings: "devices" });
     expect(addresses(start)).toEqual([address("a"), address("b", "&settings=devices")]);
     await show({ settings: null });
@@ -1366,7 +1366,7 @@ describe("the address bar over a phone's sheets: a pane's address goes onto that
     await show({ paneId: "c" });
     // back on a's entry with no tap since, so the request below gets no entry of its own
     await lands(() => h.back());
-    settings.recordSettings(settings.settingsLevels(false, "devices", false));
+    settings.recordSettings(settings.settingsLevels(["devices"]));
     await show({ settings: "devices" });
     await show({ paneId: "b" });
     const leave = sheet(() => false);
@@ -1384,7 +1384,7 @@ describe("the address bar over a phone's sheets: a pane's address goes onto that
     await lands(() => fake.tap());
     const file = { path: "README.md", paneId: "a", machineId: "local" };
     await act(async () => { h.pushState({ [FILE_PREVIEW_KEY]: file }, ""); place.viewing = file; redraw?.(); });
-    settings.recordSettings(settings.settingsLevels(false, "devices", false));
+    settings.recordSettings(settings.settingsLevels(["devices"]));
     await show({ settings: "devices" });
     await show({ paneId: "b", viewing: null });
     await show({ settings: null });
@@ -1404,7 +1404,7 @@ describe("the address bar over a phone's sheets: a pane's address goes onto that
 
   it("writes the pane that took the place over under Settings on the entry Settings was opened over, which had no key until Settings made the page's first entry, with no Navigation API", () => withoutNavigationApi(async () => {
     const start = await open(true);
-    settings.recordSettings(settings.settingsLevels(false, "devices", false));
+    settings.recordSettings(settings.settingsLevels(["devices"]));
     await show({ settings: "devices" });
     await show({ paneId: "b" });
     await show({ settings: null });

@@ -152,8 +152,8 @@ function Find-Core([string[]]$Named = @()) {
     }
 }
 # The runtime, as install.sh's pick_runtime picks it: OVIS_RUNTIME, else herdr-core where an earlier run installed Ovis on
-# it or where herdr-core answers and herdr is not installed; a herdr plugin that runs on herdr-core already (Settings >
-# About > Terminals) is moved to it once herdr's plugins are listed below. '' is undecided.
+# it or where herdr-core answers and herdr is not installed; a herdr plugin that runs on herdr-core already (chosen in
+# Settings) is moved to it once herdr's plugins are listed below. '' is undecided.
 $core = $null
 $coreInstalled = "$(Get-Content -Raw -LiteralPath $coreMarker -ErrorAction SilentlyContinue)".Trim() -eq 'herdr-core'
 $runtime = switch ("$env:OVIS_RUNTIME") {
@@ -200,7 +200,7 @@ function Find-Plugin([string]$Id = $pluginId) {
     (Run-Tool herdr @('plugin', 'list', '--json') | ConvertFrom-Json).result.plugins |
         Where-Object { $_.plugin_id -eq $Id } | Select-Object -First 1
 }
-# The runtime the installed plugin runs on: OVIS_RUNTIME in its settings, else the one Settings > About > Terminals saved
+# The runtime the installed plugin runs on: OVIS_RUNTIME in its settings, else the one Settings saved
 # (apps/host/herdr-core/runtime-file.ts: runtime-<port>.json in Ovis's state dir, the OVIS_STATE_DIR its settings name, else
 # ~\.config\ovis, for the port the plugin serves on: PORT in its settings, else apps/cli/plugin.ts's plugin-port there)
 function Get-AppLocation([string]$ConfigDir) {
@@ -228,7 +228,7 @@ if ($herdrHere -and $runtime -ne 'herdr') {
         # the hc the plugin's own settings name, which it runs on
         $core = Find-Core @($corePlugins | ForEach-Object { Get-Setting $(try { Run-Tool herdr @('plugin', 'config-dir', $_.plugin_id) } catch { '' }) 'OVIS_HC_BIN', 'HERDR_WEB_HC_BIN' })
         if ($onCore -and $core) { $runtime = 'herdr-core' }
-        elseif ($core) { Write-Host 'Ovis: found herdr-core (hc). Ovis runs as a herdr plugin on herdr''s terminals; to run it on the Herdr app''s terminals without herdr, switch in Settings > About > Terminals, then run this again' }
+        elseif ($core) { Write-Host 'Ovis: found herdr-core (hc). Ovis runs as a herdr plugin on herdr''s terminals; to run it on the Herdr app''s terminals without herdr, switch the terminal runtime in Settings, then run this again' }
     }
 }
 if (-not $runtime) { $runtime = 'herdr' }

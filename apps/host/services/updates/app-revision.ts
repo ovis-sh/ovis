@@ -13,7 +13,7 @@ export function buildRevision(env: Record<string, string | undefined> = process.
 }
 
 /**
- * This server's own version, as the page it serves says it (Settings > About): the version its build stamped (a beta
+ * This server's own version, as the page it serves says it (Settings > Updates & help): the version its build stamped (a beta
  * tag's, where package.json still names the release before it), else package.json's (embedded in the compiled binary).
  */
 export function buildVersion(root = ASSETS): string {

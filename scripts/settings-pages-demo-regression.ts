@@ -8,7 +8,7 @@ import { appContext } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { DEMO_FILE_PREVIEW_SCRIPT } from "./demo-file-preview.ts";
 import { partUnits } from "./script-parts.ts";
-import { openSettingsPage, pressInSettings, sheetRisen, themeSide } from "./settings-page.ts";
+import { openSettingsPage, pressInSettings, settingsPageShown, sheetRisen, themeSide } from "./settings-page.ts";
 import { PAGES, SETTINGS, closeSettings, dialogOf, historyHolds, openSettings } from "./settings-pages-harness.ts";
 import { KO } from "../apps/web/src/lib/i18n.ko.ts";
 import { JA } from "../apps/web/src/lib/i18n.ja.ts";
@@ -29,13 +29,13 @@ const app = mkdtempSync(join(tmpdir(), "herdr-settings-demo-"));
 
 const entryOf = (page: Page): Promise<{ page: string | null; keyBar: boolean; depth: number } | null> =>
   page.evaluate(() => (history.state as Record<string, unknown> | null)?.["ovis:settings"] as never ?? null);
-const cutOff = (page: Page): Promise<string[]> => page.locator(".settings-body:not([hidden]), .settings-key-bar-body").evaluate((body) => {
+const cutOff = (page: Page): Promise<string[]> => page.locator(".settings-body").evaluate((body) => {
   const edge = body.getBoundingClientRect();
-  const out = [...body.querySelectorAll<HTMLElement>("button, input, select, a, .settings-card, .settings-row, .theme-cards")]
+  // the input a picture's radio keeps for a form is not drawn: it stands clipped at the window's corner
+  const out = [...body.querySelectorAll<HTMLElement>("button, input:not([aria-hidden='true']), select, a, .settings-card, .settings-row")]
     .filter((node) => {
       const box = node.getBoundingClientRect();
       const card = node.classList.contains("settings-card") ? null : node.closest<HTMLElement>(".settings-card");
-      if (!node.classList.contains("theme-cards") && node.closest(".theme-cards")) return false;
       // the key bar the editor draws scrolls its own row sideways, as the terminal's does
       if (node.closest(".key-bar-row")) return false;
       const within = card ? card.getBoundingClientRect() : edge;
@@ -45,35 +45,38 @@ const cutOff = (page: Page): Promise<string[]> => page.locator(".settings-body:n
   return body.scrollWidth > body.clientWidth ? [`the page scrolls sideways (${body.scrollWidth} > ${body.clientWidth})`, ...out] : out;
 });
 
-async function checkThemeSwipes(page: Page): Promise<void> {
-  const strip = page.locator(".theme-cards");
-  await strip.scrollIntoViewIfNeeded();
+/** A finger that starts on a theme's picture, or on its name, scrolls the page and picks nothing. */
+async function checkPictureSwipes(page: Page): Promise<void> {
+  const list = page.locator('.settings-body[data-page="colors"]');
+  const drawn = (): Promise<string | undefined> => page.evaluate(() => document.documentElement.dataset.palette);
+  const palette = await drawn();
   const cdp = await page.context().newCDPSession(page);
   try {
     const distance = 121;
-    for (const part of [".theme-card-art", ".theme-card-name"]) {
-      const start = await strip.evaluate(async (el, { part, distance }) => {
-        // the strip flings and snaps after the finger lifts: its scroll is read, and the next step taken, once it ends
+    for (const part of [".settings-picture-art", ".settings-picture-name"]) {
+      const start = await list.evaluate(async (el, { part, distance }) => {
+        // the page flings on after the finger lifts: its scroll is read, and the next step taken, once it ends
         const scrollEnd = (): Promise<void> => new Promise((done) => { el.addEventListener("scrollend", () => done(), { once: true }); setTimeout(done, 2000); });
-        if (el.scrollLeft !== 0) { const reset = scrollEnd(); el.scrollLeft = 0; await reset; }
+        if (el.scrollTop !== 0) { const reset = scrollEnd(); el.scrollTop = 0; await reset; }
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         const edge = el.getBoundingClientRect();
         for (const node of el.querySelectorAll(part)) {
           const box = node.getBoundingClientRect();
           const x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2);
-          if (x - distance <= edge.left || box.right >= edge.right || !node.contains(document.elementFromPoint(x, y))) continue;
+          if (y - distance <= edge.top || box.bottom >= edge.bottom || !node.contains(document.elementFromPoint(x, y))) continue;
           (el as HTMLElement & { settled?: Promise<void> }).settled = scrollEnd();
-          return { x, y, offset: el.scrollLeft };
+          return { x, y, offset: el.scrollTop };
         }
         throw new Error(`No visible ${part} with room for a swipe`);
       }, { part, distance });
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start.x, y: start.y }] });
       for (let step = 1; step <= 11; step++) {
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start.x - distance * step / 11, y: start.y }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start.x, y: start.y - distance * step / 11 }] });
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      const after = await strip.evaluate((el) => (el as HTMLElement & { settled?: Promise<void> }).settled!.then(() => el.scrollLeft));
-      assert.ok(after > start.offset + 50, `swiping from ${part} should scroll the theme strip, got ${start.offset} to ${after}`);
+      const after = await list.evaluate((el) => (el as HTMLElement & { settled?: Promise<void> }).settled!.then(() => el.scrollTop));
+      assert.ok(after > start.offset + 50, `swiping from ${part} should scroll the page of colors, got ${start.offset} to ${after}`);
+      assert.equal(await drawn(), palette, `swiping from ${part} picks no theme`);
     }
   } finally {
     await cdp.detach();
@@ -245,25 +248,22 @@ try {
           assert.equal(await terminal.getAttribute("role"), null, "chat exposes no empty terminal landmark");
           assert.equal(await terminal.getAttribute("aria-label"), null);
           await openSettings(page);
-          // a touch phone lists no Shortcuts page
-          for (const name of PAGES.filter((name) => name !== "Shortcuts")) {
-            await openSettingsPage(page, label(name), label("Back to settings"));
+          // a touch phone has no page of keyboard shortcuts
+          for (const name of PAGES.filter((name) => name !== "shortcuts")) {
+            const body = await openSettingsPage(page, name);
             await page.waitForFunction((loading) => ![...document.querySelectorAll(".settings-body [role='status']")].some((node) => loading.includes(node.textContent?.trim() ?? "")),
               [label("Loading…")]);
-            if (name === "Appearance" && process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `select-arrows-${width}-${language}.png`), animations: "disabled" });
-            if (name === "Models") await page.locator(".settings-body:not([hidden]) [data-section='agent-models'] button#settings-claude-launch-model").waitFor();
+            if (name === "appearance" && process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `select-arrows-${width}-${language}.png`), animations: "disabled" });
+            if (name === "more-agents") await body.locator("[data-section='agent-models'] button#settings-claude-launch-model").waitFor();
             await checkSelectArrows(page);
             // the accounts no agent signs in to are Usage's (Other accounts); an agent's own are in its row on Agents
-            if (name === "Usage") await page.locator(".usage-accounts-row").first().waitFor();
-            if (name === "Usage") assert.deepEqual(await page.locator(".settings-body:not([hidden]) [data-section='other-accounts'] .usage-provider-heading > span:not(.usage-account-count):not(.agent-mark)").allTextContents(), ["Cursor", "OpenCode"]);
-            if (name === "Agents") {
-              const body = page.locator(".settings-body:not([hidden])");
+            if (name === "usage") await body.locator(".usage-accounts-row").first().waitFor();
+            if (name === "usage") assert.deepEqual(await body.locator("[data-section='other-accounts'] .usage-provider-heading > span:not(.usage-account-count):not(.agent-mark)").allTextContents(), ["Cursor", "OpenCode"]);
+            if (name === "agents") {
               await body.locator(".agents-item").first().waitFor();
               assert.equal(await body.locator("[role='alert']").count(), 0, "the Agents page shows no error");
               assert.deepEqual(await body.locator(".agents-item").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-agent"))), ["claude", "codex", "omp", "pi", "hermes"]);
               assert.deepEqual(await body.locator("h3").allTextContents(), []);
-              assert.deepEqual(await body.locator("[data-section='integrations'] .settings-label").allTextContents(), ["opencode"]);
-              assert.equal(await body.locator("[data-section='integrations-missing']").count(), 0);
               const install = (target: string): string => `herdr integration install ${target}`;
               const copyLabel = (target: string): string => label("Copy the command for {name}").replace("{name}", target);
               const codex = body.locator(".agents-item[data-agent='codex']");
@@ -298,16 +298,16 @@ try {
               await body.locator("[data-section='agents-installed'] [role='alert']").waitFor({ state: "detached" });
               await codex.locator(".agents-toggle").tap();
             }
-            // the launch mode, model and effort rows left the agent's row for Permissions and Models, one row per agent
-            if (name === "Permissions") {
-              const body = page.locator(".settings-body:not([hidden])");
+            // what New tab starts an agent with is behind More settings, one row per agent: its mode, then its model and effort
+            if (name === "more-agents") {
               await body.locator("#settings-claude-launch-mode").waitFor();
               assert.equal(await body.locator("#settings-codex-launch-mode").count(), 1, "Codex's row holds the mode New tab starts it in");
-            }
-            if (name === "Models") {
-              const body = page.locator(".settings-body:not([hidden]) [data-section='agent-models']");
-              const model = body.locator("#settings-claude-launch-model");
-              const effort = body.getByLabel(`Claude Code · ${label("Effort")}`, { exact: true });
+              await body.locator("[data-section='integrations'] .settings-label").first().waitFor();
+              assert.deepEqual(await body.locator("[data-section='integrations'] .settings-label").allTextContents(), ["opencode"]);
+              assert.equal(await body.locator("[data-section='integrations-missing']").count(), 0);
+              const models = body.locator("[data-section='agent-models']");
+              const model = models.locator("#settings-claude-launch-model");
+              const effort = models.getByLabel(`Claude Code · ${label("Effort")}`, { exact: true });
               const launchDefaults = () => page.evaluate(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"); return [stored.claudeLaunchModel ?? "", stored.claudeLaunchEffort ?? ""]; });
               // Claude Code lists no models of its own here: its row picks one of the aliases its launch takes, or Other model… to type one
               const picker = page.locator(".composer-model-menu");
@@ -352,29 +352,34 @@ try {
               await model.tap();
               await picker.locator(".picker-custom").tap();
               await picker.waitFor({ state: "detached" });
-              await body.locator("input#settings-claude-launch-model").waitFor();
+              await models.locator("input#settings-claude-launch-model").waitFor();
               await model.fill("opus --verbose");
-              await body.locator("[role='alert']").filter({ hasText: label("One model name, without spaces.") }).waitFor();
+              await models.locator("[role='alert']").filter({ hasText: label("One model name, without spaces.") }).waitFor();
               assert.deepEqual(await launchDefaults(), ["opus", "high"], "a name --model would refuse is not kept");
               await model.fill("");
               await effort.tap();
               await picker.locator('[data-effort-id=""]').tap();
               await picker.waitFor({ state: "detached" });
               await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "" && stored.claudeLaunchEffort === ""; });
-              assert.equal(await body.getByLabel(`Codex · ${label("Effort")}`, { exact: true }).count(), 1, "and the effort New tab fills in for Codex");
+              assert.equal(await models.getByLabel(`Codex · ${label("Effort")}`, { exact: true }).count(), 1, "and the effort New tab fills in for Codex");
             }
-            if (name === "Appearance" && language === "en") {
-              if (width === 390) await checkThemeSwipes(page);
+            if (name === "colors" && language === "en") {
+              if (width === 390) await checkPictureSwipes(page);
               // The build minifies colors (rgba() to #rrggbbaa), so both sides are compared as the browser
               // computes them on a probe: a color, a box-shadow, or a border for `2px solid <color>`
-              const themes = page.getByRole("group", { name: "Theme", exact: true });
+              const setMode = async (mode: "Dark" | "Light"): Promise<void> => {
+                await (await openSettingsPage(page, "appearance")).getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: mode, exact: true }).tap();
+                await openSettingsPage(page, "colors");
+              };
               const pickers = { dark: themeSide(page, "dark"), light: themeSide(page, "light") };
               for (const side of ["dark", "light"] as const) {
+                const own = await pickers[side].listed();
+                assert.ok(own.length > 0 && own.every((id) => rowFor(id, side).mode === side), `the ${side} side lists its own kind until asked: ${own.join(", ")}`);
+                await pickers[side].showAll();
                 const listed = await pickers[side].listed();
-                assert.deepEqual([...listed].sort(), [...THEME_IDS].sort(), `the ${side} cards list every theme once`);
-                assert.ok(listed.includes("dracula"), `the ${side} cards offer Dracula`);
-                const kinds = listed.map((id) => rowFor(id, side).mode === side);
-                assert.deepEqual(kinds, [...kinds].sort((a, b) => Number(b) - Number(a)), `the ${side} cards list the side's own kind first`);
+                assert.deepEqual([...listed].sort(), [...THEME_IDS].sort(), `asked, the ${side} side lists every theme once`);
+                assert.ok(listed.includes("dracula"), `the ${side} side offers Dracula`);
+                assert.deepEqual(listed.slice(0, own.length), own, `the ${side} side keeps its own kind first`);
               }
               const drawn = (mode: string, id: string): Promise<unknown> => page.waitForFunction(([mode, id]) => document.documentElement.dataset.theme === mode && document.documentElement.dataset.palette === id && getComputedStyle(document.documentElement).colorScheme === mode, [mode, id]);
               const stored = () => page.evaluate(() => {
@@ -410,7 +415,7 @@ try {
               const restrainedPrimary = new Set(["--primary", "--primary-hover", "--primary-text", "--primary-tint"]);
               for (const { palette: id, mode } of LEGACY_COMBOS) {
                 const key = comboKey(id, mode);
-                await themes.getByRole("button", { name: mode === "dark" ? "Dark" : "Light", exact: true }).tap();
+                await setMode(mode === "dark" ? "Dark" : "Light");
                 await pickers[mode].selectOption(id);
                 await drawn(mode, id);
                 await checkSelectArrows(page);
@@ -419,14 +424,14 @@ try {
                 assert.deepEqual(await drift([...frozenEntries, ...xtermTokens(mode, id)]), [], `${key}: the page computes the frozen colors, and --term-* as the theme xterm is given`);
                 if (key === "catppuccin/dark" && process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `catppuccin-palette-${width}.png`), fullPage: true });
               }
-              await themes.getByRole("button", { name: "Dark", exact: true }).tap();
+              await setMode("Dark");
               await pickers.light.selectOption("amber");
               await pickers.dark.selectOption("tokyo-night");
               await drawn("dark", "tokyo-night");
               assert.deepEqual(await stored(), { palette: "tokyo-night", darkTheme: "tokyo-night", lightTheme: "tokyo-night-day", second: { darkTheme: "tokyo-night", lightTheme: "tokyo-night-day" } }, "a paired dark theme fills the light side still at its default with its sibling");
               assert.equal(await pickers.light.inputValue(), "tokyo-night-day");
               assert.deepEqual(await drift(xtermTokens("dark", "tokyo-night")), [], "tokyo-night/dark: --term-* as the theme xterm is given");
-              await themes.getByRole("button", { name: "Light", exact: true }).tap();
+              await setMode("Light");
               await drawn("light", "tokyo-night-day");
               assert.equal((await stored()).palette, "tokyo-night-day", "the legacy palette mirrors the side the mode draws");
               assert.deepEqual(await drift(xtermTokens("light", "tokyo-night-day")), [], "tokyo-night-day/light: --term-* as the theme xterm is given");
@@ -434,7 +439,7 @@ try {
               await drawn("dark", "tokyo-night");
               assert.deepEqual(await stored(), { palette: "tokyo-night", darkTheme: "tokyo-night", lightTheme: "tokyo-night", second: { darkTheme: "tokyo-night", lightTheme: "tokyo-night" } }, "a dark theme on the light side is kept as chosen");
               assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!).theme), "light", "the mode stays Light while the row drawn is dark");
-              await themes.getByRole("button", { name: "Dark", exact: true }).tap();
+              await setMode("Dark");
               await pickers.dark.selectOption("gruvbox");
               await drawn("dark", "gruvbox");
               assert.deepEqual(await stored(), { palette: "gruvbox", darkTheme: "gruvbox", lightTheme: "tokyo-night", second: { darkTheme: "gruvbox", lightTheme: "tokyo-night" } }, "a light side chosen by hand is not filled with the pair's sibling");
@@ -444,20 +449,15 @@ try {
             }
             assert.deepEqual(await cutOff(page), [], `${name} fits a ${width}px phone (${language})`);
           }
-          await openSettingsPage(page, label("Terminal"), label("Back to settings"));
-          await page.getByRole("button", { name: label("Edit key bar"), exact: true }).tap();
-          await page.locator(".key-bar-settings").waitFor();
-          assert.deepEqual(await cutOff(page), [], `Key bar fits a ${width}px phone (${language})`);
-          await page.getByRole("button", { name: label("Back to settings"), exact: true }).tap();
           if (language === "en") {
-            await openSettingsPage(page, "Chat");
+            await openSettingsPage(page, "quick-replies");
             const replies = page.locator(".quick-replies-list li");
             assert.ok(await replies.count() > 0);
             const showReplies = page.getByRole("switch", { name: "Show above the message box", exact: true });
             await showReplies.tap();
-            await page.locator(".quick-replies-list").waitFor({ state: "detached" });
+            await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:settings")!).showQuickReplies === false);
+            assert.ok(await replies.count() > 0, "the replies stay to be edited: the key bar offers them too");
             await showReplies.tap();
-            await replies.first().waitFor();
             await page.getByRole("button", { name: "Remove quick reply 1", exact: true }).tap();
             assert.equal(await replies.count(), (JSON.parse(await page.evaluate(() => localStorage.getItem("ovis:settings")!)) as { quickReplies: string[] }).quickReplies.length);
             await page.getByRole("button", { name: "Restore defaults", exact: true }).tap();
@@ -551,53 +551,48 @@ try {
           await page.goto(url);
           await page.locator(".conn-live").waitFor({ state: "attached" });
           const dialog = dialogOf(page);
-          const list = dialog.getByRole("tablist");
+          const first = () => settingsPageShown(page, "appearance");
 
           await page.waitForFunction(() => new URLSearchParams(window.location.search).has("pane"));
           const before = page.url();
           await openSettings(page);
           assert.deepEqual(await entryOf(page), { page: null, keyBar: false, depth: 1 });
-          await openSettingsPage(page, "Terminal");
-          await dialog.getByRole("button", { name: "Edit key bar", exact: true }).tap();
-          await page.getByRole("dialog", { name: "Key bar", exact: true }).waitFor();
-          assert.deepEqual(await entryOf(page), { page: "terminal", keyBar: true, depth: 3 });
+          await openSettingsPage(page, "key-bar");
+          assert.deepEqual(await entryOf(page), { page: "key-bar", keyBar: false, depth: 3 });
           await page.goBack();
-          await dialog.getByRole("tabpanel", { name: "Terminal", exact: true }).waitFor();
-          assert.equal(await page.locator(".key-bar-settings").count(), 0);
+          await settingsPageShown(page, "typing");
           await page.goBack();
-          await list.waitFor();
-          assert.equal(await dialog.getByRole("tabpanel").count(), 0, "Back from a page shows the list again");
+          await first();
+          assert.equal(await page.locator(".settings-back").count(), 0, "Back from a page shows the first screen again");
           await page.goBack();
           await page.locator(".settings-dialog").waitFor({ state: "detached" });
           assert.equal(await entryOf(page), null);
           assert.equal(page.url(), before, "the last Back closes Settings and leaves the app where it was");
           await page.locator(".conn-live").waitFor({ state: "attached" });
-          console.log("PASS Back on a phone leaves the key bar editor, then the page, then the list, and stays in the app");
+          console.log("PASS Back on a phone leaves the key bar editor, then the page, then the first screen, and stays in the app");
 
           await openSettings(page);
-          await openSettingsPage(page, "Chat");
+          await openSettingsPage(page, "chat");
           await dialog.getByRole("button", { name: "Back to settings", exact: true }).tap();
-          await list.waitFor();
-          await historyHolds(page, "the Back control to the list", () => (history.state as Record<string, { depth: number }> | null)?.["ovis:settings"]?.depth === 1);
+          await first();
+          await historyHolds(page, "the Back control to the first screen", () => (history.state as Record<string, { depth: number }> | null)?.["ovis:settings"]?.depth === 1);
           await page.goBack();
           await page.locator(".settings-dialog").waitFor({ state: "detached" });
           console.log("PASS the Back control in the dialog and the system Back button share one history");
 
           await openSettings(page);
-          await openSettingsPage(page, "Terminal");
-          await dialog.getByRole("button", { name: "Edit key bar", exact: true }).tap();
-          await page.getByRole("dialog", { name: "Key bar", exact: true }).waitFor();
+          await openSettingsPage(page, "key-bar");
           await sheetRisen(page);
           await page.getByRole("button", { name: "Close settings", exact: true }).tap();
           await page.locator(".settings-dialog").waitFor({ state: "detached" });
           await historyHolds(page, "the X from the key bar editor", () => (history.state as Record<string, unknown> | null)?.["ovis:settings"] === undefined);
           await openSettings(page);
-          await list.waitFor();
+          await first();
           await historyHolds(page, "a new opening", () => (history.state as Record<string, { depth: number }> | null)?.["ovis:settings"]?.depth === 1);
           // a reload keeps the history but not the dialog: its entries are stepped out of. The step lands
           // when the browser gets to it, which on a slow device is after the app has drawn itself from an
           // address that still names Settings: held back until then here, it must not show the dialog
-          await openSettingsPage(page, "Alerts");
+          await openSettingsPage(page, "alerts");
           await page.waitForFunction(() => new URLSearchParams(window.location.search).get("settings") === "alerts");
           await page.evaluate(() => sessionStorage.setItem("hold-steps-back", "1"));
           await page.reload();
@@ -610,7 +605,7 @@ try {
           console.log("PASS the X from the key bar editor and a reload leave no Settings entry in the history");
 
           await page.goto(`${url}?settings=about`);
-          await dialog.getByRole("tabpanel", { name: "About", exact: true }).waitFor();
+          await settingsPageShown(page, "about");
           await historyHolds(page, "a link to Settings", () => (history.state as Record<string, { page: string; depth: number }> | null)?.["ovis:settings"]?.page === "about");
           await page.reload();
           await page.locator(".conn-live").waitFor({ state: "attached" });
@@ -622,9 +617,7 @@ try {
           await page.goto(url);
           await page.locator(".conn-live").waitFor({ state: "attached" });
           await openSettings(page);
-          await openSettingsPage(page, "Terminal");
-          await dialog.getByRole("button", { name: "Edit key bar", exact: true }).tap();
-          await page.getByRole("dialog", { name: "Key bar", exact: true }).waitFor();
+          await openSettingsPage(page, "key-bar");
           await historyHolds(page, "the key bar editor", () => (history.state as Record<string, { depth: number }> | null)?.["ovis:settings"]?.depth === 3);
           await page.evaluate(() => { history.pushState({ route: "markerless" }, ""); history.pushState({ route: "after-markerless" }, ""); });
           await page.goBack();
@@ -660,9 +653,9 @@ try {
             await page.goto(url);
             await page.locator(".conn-live").waitFor({ state: "attached" });
             await openSettings(page);
-            await openSettingsPage(page, "Appearance");
+            await openSettingsPage(page, "appearance");
             for (const mode of ["light", "dark"]) {
-              await pressInSettings(page.getByRole("group", { name: "Theme", exact: true }).getByRole("button", { name: mode === "dark" ? "Dark" : "Light", exact: true }));
+              await pressInSettings(page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: mode === "dark" ? "Dark" : "Light", exact: true }));
               await page.waitForFunction((mode) => document.documentElement.dataset.theme === mode, mode);
               await checkSelectArrows(page);
               await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `select-arrows-${width}-${mode}.png`), animations: "disabled" });
@@ -685,25 +678,28 @@ try {
           await page.goto(url);
           await page.locator(".conn-live").waitFor({ state: "attached" });
           await openSettings(page);
-          await openSettingsPage(page, "Appearance");
+          await openSettingsPage(page, "appearance");
           await checkSelectArrows(page);
           if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "select-arrows-desktop.png"), animations: "disabled" });
-          const themePicker = page.getByLabel("Interface font", { exact: true });
-          await themePicker.focus();
+          const orderPicker = page.locator("select#settings-agents-order");
+          const order = await orderPicker.inputValue();
+          await orderPicker.focus();
           await page.keyboard.press("ArrowDown");
-          assert.notEqual(await themePicker.inputValue(), "default", "the native select keeps keyboard selection");
-          await themePicker.selectOption("default");
+          assert.notEqual(await orderPicker.inputValue(), order, "the native select keeps keyboard selection");
+          await orderPicker.selectOption(order);
           await page.emulateMedia({ forcedColors: "active" });
-          assert.equal(await themePicker.evaluate((select) => getComputedStyle(select).appearance), "auto", "forced colors restores the native indicator");
-          assert.equal(await themePicker.locator("..").locator("svg").evaluate((arrow) => getComputedStyle(arrow).display), "none");
+          assert.equal(await orderPicker.evaluate((select) => getComputedStyle(select).appearance), "auto", "forced colors restores the native indicator");
+          assert.equal(await orderPicker.locator("..").locator("svg").evaluate((arrow) => getComputedStyle(arrow).display), "none");
           await page.emulateMedia({ forcedColors: "none" });
           await checkSelectArrows(page);
           // A row's help can take Escape first. Use Close for the theme cases and let its history step land before reopening.
           await closeSettings(page);
+          const mode = page.getByRole("radiogroup", { name: "Theme", exact: true });
           for (const id of ["dracula", "nord", "vesper", "black"]) {
             await openSettings(page);
-            await openSettingsPage(page, "Appearance");
-            await pressInSettings(page.getByRole("group", { name: "Theme", exact: true }).getByRole("button", { name: "Dark", exact: true }));
+            await openSettingsPage(page, "appearance");
+            await pressInSettings(mode.getByRole("radio", { name: "Dark", exact: true }));
+            await openSettingsPage(page, "colors");
             await themeSide(page, "dark").selectOption(id);
             await page.waitForFunction((id) => document.documentElement.dataset.palette === id && document.documentElement.dataset.theme === "dark", id);
             assert.equal(await themeSide(page, "light").inputValue(), "amber", `${id} has no sibling pre-fill`);
@@ -720,11 +716,12 @@ try {
             if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `${id}-chat-1280.png`), animations: "disabled" });
           }
           await openSettings(page);
-          await openSettingsPage(page, "Appearance");
+          await openSettingsPage(page, "colors");
           await themeSide(page, "light").selectOption("dracula");
-          await pressInSettings(page.getByRole("group", { name: "Theme", exact: true }).getByRole("button", { name: "Light", exact: true }));
+          await openSettingsPage(page, "appearance");
+          await pressInSettings(mode.getByRole("radio", { name: "Light", exact: true }));
           await page.waitForFunction(() => document.documentElement.dataset.palette === "dracula" && document.documentElement.dataset.theme === "dark" && getComputedStyle(document.documentElement).colorScheme === "dark");
-          assert.equal(await page.getByRole("group", { name: "Theme", exact: true }).getByRole("button", { name: "Light", exact: true }).getAttribute("aria-pressed"), "true");
+          assert.equal(await mode.getByRole("radio", { name: "Light", exact: true }).getAttribute("aria-checked"), "true");
           assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!).theme), "light");
           if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "dracula-light-side-1280.png"), animations: "disabled" });
           await page.evaluate(() => {
@@ -739,13 +736,13 @@ try {
           console.log("PASS dark-only themes on either side, distinct borders, no siblings, and unknown-id reload");
           await historyHolds(page, "the reload with Settings open", () => (history.state as Record<string, unknown> | null)?.["ovis:settings"] === undefined);
           await openSettings(page);
-          for (const name of ["Chat", "Shortcuts", "About"]) await openSettingsPage(page, name);
+          for (const name of ["agents", "usage", "about"] as const) await openSettingsPage(page, name);
           await page.waitForFunction(() => (history.state as Record<string, { page: string; depth: number }> | null)?.["ovis:settings"]?.page === "about");
           assert.equal((await entryOf(page))?.depth, 1);
           await page.goBack();
           await page.locator(".settings-dialog").waitFor({ state: "detached" });
           await page.goForward();
-          await dialogOf(page).getByRole("tabpanel", { name: "About", exact: true }).waitFor();
+          await settingsPageShown(page, "about");
           const close = dialogOf(page).getByRole("button", { name: "Close settings", exact: true });
           await close.hover({ force: true });
           await close.focus();
@@ -757,23 +754,23 @@ try {
           console.log("PASS on a desktop Back closes Settings in one step, Forward reopens its page, Escape takes the entry off");
 
           await openSettings(page);
-          await openSettingsPage(page, "Terminal");
+          await openSettingsPage(page, "usage");
           await page.setViewportSize({ width: 390, height: 844 });
           await page.waitForFunction(() => (history.state as Record<string, { depth: number }> | null)?.["ovis:settings"]?.depth === 2);
           await page.goBack();
-          await dialogOf(page).getByRole("tablist").waitFor();
-          assert.equal(await dialogOf(page).getByRole("tabpanel").count(), 0, "narrowed, Back from the page shows the list");
+          await page.locator('.settings-body[data-page="home"]').waitFor();
           await page.goBack();
           await page.locator(".settings-dialog").waitFor({ state: "detached" });
           await openSettings(page);
-          await openSettingsPage(page, "Terminal");
-          await dialogOf(page).getByRole("button", { name: "Edit key bar", exact: true }).click();
-          await page.getByRole("dialog", { name: "Key bar", exact: true }).waitFor();
+          // with a mouse the key bar is behind More settings: the first screen, More settings, Typing, Key bar
+          await openSettingsPage(page, "key-bar");
+          await page.waitForFunction(() => (history.state as Record<string, { depth: number }> | null)?.["ovis:settings"]?.depth === 4);
           await page.setViewportSize({ width: 1280, height: 800 });
-          await page.waitForFunction(() => { const entry = (history.state as Record<string, { page: string; keyBar: boolean; depth: number }> | null)?.["ovis:settings"]; return entry?.depth === 2 && entry.page === "terminal" && entry.keyBar === true; });
-          await page.goBack();
-          await dialogOf(page).getByRole("tabpanel", { name: "Terminal", exact: true }).waitFor();
-          assert.equal(await page.locator(".key-bar-settings").count(), 0, "widened, Back from the editor shows the Terminal page");
+          await page.waitForFunction(() => { const entry = (history.state as Record<string, { page: string; depth: number }> | null)?.["ovis:settings"]; return entry?.depth === 3 && entry.page === "key-bar"; });
+          for (const back of ["more-typing", "more"] as const) {
+            await page.goBack();
+            await settingsPageShown(page, back);
+          }
           await page.goBack();
           await page.locator(".settings-dialog").waitFor({ state: "detached" });
           await page.waitForFunction(() => (history.state as Record<string, unknown> | null)?.["ovis:settings"] === undefined);
@@ -784,7 +781,7 @@ try {
           // a popup has a history entry of its own, which a file beside its pane has not
           await page.evaluate(() => localStorage.setItem("ovis:file-open", JSON.stringify("popup")));
           await page.goto(`${url}?ws=${infra.split(":")[0]}&pane=${encodeURIComponent(infra)}&file=README.md&settings=about`);
-          await dialogOf(page).getByRole("tabpanel", { name: "About", exact: true }).waitFor();
+          await settingsPageShown(page, "about");
           await page.locator(".modal.file-viewer").waitFor();
           await historyHolds(page, "a link to a file and Settings", () => (history.state as Record<string, unknown> | null)?.["ovis:file-preview"] !== undefined);
           await page.reload();

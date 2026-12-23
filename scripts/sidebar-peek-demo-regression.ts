@@ -56,7 +56,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-peek-", prefix: "/" }, async 
 
       await toggle(page).click();
       await page.locator(".sidebar-footer-settings").click();
-      await openSettingsPage(page, "Appearance");
+      await openSettingsPage(page, "more-sidebar");
       const setting = page.locator(".settings-dialog").getByRole("switch", { name: "Show the sidebar on hover", exact: true });
       assert.equal(await setting.getAttribute("aria-checked"), "false", "off by default in Settings");
       await setting.click();

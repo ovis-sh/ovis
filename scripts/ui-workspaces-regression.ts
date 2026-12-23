@@ -694,7 +694,7 @@ export async function uiSuggestionFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
 
     await selectPane(pendingPane);
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Chat");
+    await openSettingsPage(page, "more-typing");
     await page.getByRole("switch", { name: "Send queued messages automatically", exact: true }).uncheck();
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await reportPending("working");
@@ -726,7 +726,7 @@ export async function uiSuggestionFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
     await page.unroute(`**/api/pane/prompt?pane_id=${encodeURIComponent(pendingPane)}`);
     await herdrRpc("pane.send_text", { pane_id: pendingPane, text: "\u0003" });
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Chat");
+    await openSettingsPage(page, "more-typing");
     await page.getByRole("switch", { name: "Send queued messages automatically", exact: true }).check();
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await workspaceClose(pendingWorkspace.workspace.workspace_id);
@@ -891,7 +891,7 @@ export async function uiPhonesFlow(m: UiShared, s: UiSetup, a: UiDesktopPage, w:
     await mobileComposer.fill("");
     await until(async () => await mobileComposer.getAttribute("placeholder") === "run the tests", "a phone shows the suggestion as the placeholder");
     assert.equal(await mobilePage.getByTitle("Use the suggestion", { exact: true }).count(), 0, "a phone shows no suggestion chip by default");
-    await mobilePage.goto(`${origin}/?pane=${encodeURIComponent(paneB)}&settings=chat`);
+    await mobilePage.goto(`${origin}/?pane=${encodeURIComponent(paneB)}&settings=more-typing`);
     const suggestion = mobilePage.getByRole("button", { name: "Suggestion", exact: true });
     await suggestion.click();
     await until(async () => await suggestion.getAttribute("aria-pressed") === "true", "the Suggestion chip is pressed");

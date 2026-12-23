@@ -1,5 +1,5 @@
 /**
- * Chinese for Settings → Terminal → Ghostty config (components/GhosttyConfigImport.tsx): the rest of the settings part
+ * Chinese for Settings' Ghostty config (components/GhosttyConfigImport.tsx): the rest of the settings part
  * (./settings.zh.ts), kept apart so each file stays short. They are all the one settings part, so a key lives in
  * only one of them.
  */

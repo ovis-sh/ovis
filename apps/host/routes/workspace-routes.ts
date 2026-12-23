@@ -272,7 +272,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     }
   }
 
-  // Settings → GitHub: whether this PC has gh and which accounts it is signed in to, never a token
+  // Settings' GitHub group: whether this PC has gh and which accounts it is signed in to, never a token
   if (pathname === "/api/workspace/github/status") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");

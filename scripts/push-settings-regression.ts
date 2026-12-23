@@ -55,7 +55,7 @@ export async function checkPushSettings(browser: Browser, origin: string): Promi
       await page.waitForTimeout(100);
     }
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Alerts");
+    await openSettingsPage(page, "alerts");
     const send = page.getByRole("button", { name: "Send test", exact: true });
     hold = new Promise<void>((resolve) => { release = resolve; });
     await send.click();
@@ -116,9 +116,9 @@ export async function checkPushSettings(browser: Browser, origin: string): Promi
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await runMoreItem(page, "Alerts");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Alerts");
+    await openSettingsPage(page, "alerts");
     assert.equal(await send.isDisabled(), true, "testing must not turn alerts on implicitly");
-    await page.getByRole("button", { name: "Turn alerts on again", exact: true }).waitFor();
+    assert.equal(await page.getByRole("switch", { name: "Alerts on this device", exact: true }).getAttribute("aria-checked"), "false", "Settings shows them off");
     assert.deepEqual(errors, []);
     console.log("PASS Settings push test: sent, stale/local missing subscription, recovery, failure, retired notice shared with Settings and cleared by its repair, off, mobile layout");
   } finally {

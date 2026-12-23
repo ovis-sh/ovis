@@ -470,7 +470,7 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
     for (const [index, step] of steps.entries()) {
       if (index === 0 || closeEach) {
         await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-        await openSettingsPage(page, "Appearance");
+        await openSettingsPage(page, "text");
       }
       const before = await cellHeight();
       await staleFit();

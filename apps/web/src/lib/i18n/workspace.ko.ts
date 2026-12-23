@@ -116,7 +116,6 @@ export const WORKSPACE_KO: Record<string, string> = {
   "Open in worktree": "워크트리로 열기",
   "Clone & checkout": "클론 후 체크아웃",
   "Create worktree & Start": "워크트리 만들고 시작",
-  "Needs attention": "확인 필요",
   "Checks running": "검사 실행 중",
   "Refresh pull requests": "풀 리퀘스트 새로고침",
   "Reading open pull requests via this PC's gh…": "이 PC의 gh로 열린 풀 리퀘스트를 불러오는 중…",

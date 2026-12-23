@@ -320,7 +320,7 @@ try {
         assert.equal(before.model?.clipped, false);
         const chooseSize = async (size: number) => {
           await page.keyboard.press("ControlOrMeta+Shift+Comma");
-          await openSettingsPage(page, "Appearance");
+          await openSettingsPage(page, "text");
           const current = Number.parseInt(await page.locator('.settings-stepper[aria-label="Interface font size"] output').innerText(), 10);
           const button = page.getByRole("button", { name: size > current ? "Increase interface font size" : "Decrease interface font size", exact: true });
           for (let step = 0; step < Math.abs(size - current); step++) await button.click();

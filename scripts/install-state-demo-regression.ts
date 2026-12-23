@@ -16,7 +16,7 @@ import { openSettingsPage } from "./settings-page.ts";
 // HOME and XDG data dir of its own, so the install's OS integration (desktop entries, icons) lands
 // in this run's directory and never in the user's; no herdr session is opened.
 // The sidebar offers no Install app at any point: it kept showing in every tab of a browser that had
-// the app installed and in browsers that never prompt. Settings → PCs & devices → More settings → This device offers it
+// the app installed and in browsers that never prompt. Settings → More settings → PCs & devices offers it
 // only while the browser holds a prompt: an Install row with its one button, and no row at all otherwise.
 // HEADED=1 (under xvfb-run where there is no display) runs the same steps in a window.
 const root = mkdtempSync(join(tmpdir(), "herdr-install-state-demo-"));
@@ -43,9 +43,7 @@ const assertNoSidebarInstall = async (page: Page): Promise<void> => {
 };
 const installRow = async (page: Page): Promise<Locator> => {
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await openSettingsPage(page, "PCs & devices");
-  const more = page.locator('.settings-body:not([hidden]) .settings-fold[data-fold="more"]');
-  if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
+  const more = await openSettingsPage(page, "more-environments");
   // This device's group is drawn (its Keep screen on row): an Install row missing from it is not drawn, not yet to come
   await more.locator(".settings-row").filter({ has: page.locator(".settings-label", { hasText: /^Keep screen on$/ }) }).waitFor();
   return more.locator(".settings-row").filter({ has: page.locator(".settings-label", { hasText: /^Install$/ }) });

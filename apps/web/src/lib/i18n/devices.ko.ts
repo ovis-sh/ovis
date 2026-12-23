@@ -2,7 +2,7 @@
  * Korean for the keys only the devices files use:
  * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx,
  * components/RelayPanel.tsx,
- * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
+ * components/AccessGate.tsx, components/LanExposureNotice.tsx,
  * components/InstallHint.tsx, lib/install.ts and lib/installHint.ts.
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
@@ -62,11 +62,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Open the app's address on that device and enter it.": "그 기기에서 앱 주소를 열고 입력하세요.",
   "Expires in {time}.": "{time} 뒤 만료됩니다.",
   "Devices are managed on a real server.": "기기 관리는 실제 서버에서만 됩니다.",
-  "Test notification": "테스트 알림",
-  "Sends one alert to this device now, so you can check that push alerts arrive here. If it cannot be sent, the line under the name says so.": "지금 이 기기로 알림을 하나 보내 푸시 알림이 여기에 도착하는지 확인합니다. 보낼 수 없으면 이름 아래 줄에서 알려 줍니다.",
-  "Test notification sent. Check this device for the alert.": "테스트 알림을 보냈습니다. 이 기기에 알림이 도착했는지 확인하세요.",
-  "Allow notifications to test alerts on this device.": "이 기기에서 알림을 테스트하려면 알림을 허용하세요.",
-  "The last alert did not reach this device; the next one is tried as usual. Send a test to check.": "마지막 알림이 이 기기에 닿지 않았습니다. 다음 알림은 평소처럼 다시 보냅니다. 테스트를 보내 확인하세요.",
   "Only the PC's owner can control the relay, using a direct connection. Open Ovis on the PC or at its direct address.": "릴레이는 PC 소유자만 직접 연결해서 제어할 수 있습니다. PC에서 Ovis를 열거나 PC의 직접 주소로 접속하세요.",
   "Blocked: OVIS_TAILSCALE_SERVE_ONLY says tailscale serve is the only way in. Unset it on this PC and restart the app.": "차단됨: OVIS_TAILSCALE_SERVE_ONLY가 tailscale serve를 유일한 접속 경로로 정하고 있습니다. 이 PC에서 해제하고 앱을 다시 시작하세요.",
   "Off. Nothing goes through the relay.": "꺼짐. 릴레이로는 아무것도 오가지 않습니다.",
@@ -144,10 +139,6 @@ export const DEVICES_KO: Record<string, string> = {
   "This account has reached its relay data limit for new connections. Existing sessions stay open, or connect over the same Wi-Fi or Tailscale.": "이 계정이 새 연결에 대한 릴레이 데이터 한도에 도달했습니다. 열린 세션은 유지되며, 같은 Wi-Fi 또는 Tailscale로 연결할 수 있습니다.",
   "That PC could not be added. Try again.": "그 PC를 추가하지 못했습니다. 다시 시도하세요.",
   "The relay did not start: {message}": "릴레이를 시작하지 못했습니다: {message}",
-  "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.": "푸시 알림은 HTTPS 또는 localhost가 필요하고, iPhone에서는 홈 화면 앱이어야 합니다.",
-  "Allow notifications in your browser settings, then try again.": "브라우저 설정에서 알림을 허용한 뒤 다시 시도하세요.",
-  "Allow notifications for Ovis in the phone's Settings, then try again.": "휴대폰 설정에서 Ovis 알림을 허용한 뒤 다시 시도하세요.",
-  "Could not send the test notification. Try again.": "테스트 알림을 보내지 못했습니다. 다시 시도하세요.",
   "Run ovis add on this machine, then scan its QR code with a signed-in device.": "이 머신에서 ovis add를 실행한 뒤, 로그인된 기기로 그 QR 코드를 스캔하세요.",
   "Get Tailscale": "Tailscale 받기",
   "Tailscale on this PC is off or not signed in.": "이 PC의 Tailscale이 꺼져 있거나 로그인돼 있지 않아요.",

@@ -4,7 +4,7 @@ import { callNative, hasNativeMethod } from "./nativeApp.ts";
 
 type PreviewAction = "state" | "check" | "install" | "channel";
 
-/** The app's version and its own check, for Settings → About (PreviewUpdater.java state) */
+/** The app's version and its own check, for Settings → Updates & help (PreviewUpdater.java state) */
 interface AppUpdate {
   version: string;
   phase: "off" | "idle" | "checking" | "latest" | "downloading" | "ready" | "failed";
@@ -45,7 +45,7 @@ export function readAppName(value: unknown): string {
 }
 
 /**
- * Settings → About's row for the phone's preview app and the Nightly (the Android build types "preview" and "nightly",
+ * Settings → Updates & help's row for the phone's preview app and the Nightly (the Android build types "preview" and "nightly",
  * PreviewUpdater): its version, a check that downloads a newer build, Restart to Update, which hands it to the system
  * installer, and in the Nightly, Get beta updates (channel "beta" on, "stable" off). Null in a browser, in every other
  * app build (they answer "off"), and in an app from before the method.

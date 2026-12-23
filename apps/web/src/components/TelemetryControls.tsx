@@ -217,12 +217,13 @@ export function TelemetryControls() {
     ).finally(() => setSaving(false));
   };
   return (
-    <SettingsGroup title={t("Anonymous usage counts")} className="settings-telemetry" section="telemetry">
+    <SettingsGroup className="settings-telemetry" section="telemetry">
       {status.blocked_by_env
-        ? <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Turned off on this PC by OVIS_TELEMETRY=0, DO_NOT_TRACK or a CI environment.")}>
+        ? <SettingsRow label={t("Send anonymous usage counts")} keywords={t("telemetry analytics statistics privacy tracking data collection")}
+          condition={<span className="settings-hint">{t("Turned off on this PC by OVIS_TELEMETRY=0, DO_NOT_TRACK or a CI environment.")}</span>}>
           <span className="settings-fact" role="status">{t("Off")}</span>
         </SettingsRow>
-        : <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Which settings you changed, which features are used and other anonymous usage counts are sent to improve Ovis.")}>
+        : <SettingsRow label={t("Send anonymous usage counts")} description={t("Which settings you changed, which features are used and other anonymous usage counts are sent to improve Ovis.")} keywords={t("telemetry analytics statistics privacy tracking data collection")}>
           <Toggle label={t("Send anonymous usage counts")} checked={status.enabled} onChange={toggle} disabled={saving} />
         </SettingsRow>}
       {error && <p className="settings-item settings-hint" role="alert">{error}</p>}

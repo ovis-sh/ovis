@@ -53,7 +53,7 @@ curl -fsSL https://ovis.sh/install.sh | sh
 
 It does, in order, only what is not done yet:
 
-- **The runtime.** Where herdr (its program, its config or its socket) or an earlier Ovis plugin is on the PC, Ovis runs on [herdr](https://github.com/herdrdev/herdr) 0.9.3+, installed when it is missing, for your user only and without sudo, into `~/.local/bin`. On a fresh PC with neither, it runs on herdr-core instead: the one already there (the Herdr app's included; the Herdr app with no herdr-core answering takes herdr and never makes it download one), or herdr-core 0.1.23 installed into `~/.local/bin` (checked against a pinned checksum, no sudo), started at login by a user service (or once, with `--no-service`), with no herdr plugin. On supported releases its first start has the server save herdr-core as **Settings > Runtime**'s choice, so the PC stays on it when herdr shows up later; **Settings > Runtime** shows which one runs and changes it.
+- **The runtime.** Where herdr (its program, its config or its socket) or an earlier Ovis plugin is on the PC, Ovis runs on [herdr](https://github.com/herdrdev/herdr) 0.9.3+, installed when it is missing, for your user only and without sudo, into `~/.local/bin`. On a fresh PC with neither, it runs on herdr-core instead: the one already there (the Herdr app's included; the Herdr app with no herdr-core answering takes herdr and never makes it download one), or herdr-core 0.1.23 installed into `~/.local/bin` (checked against a pinned checksum, no sudo), started at login by a user service (or once, with `--no-service`), with no herdr plugin. On supported releases its first start has the server save herdr-core as the runtime to use, so the PC stays on it when herdr shows up later; **Settings > More settings > Terminal** shows which one runs and changes it.
 - **The app**: the latest release's compiled server, in `~/.local/share/ovis`, taken only once the release's signature and checksums verify. It needs no Bun or Node. On herdr, the installer links it into herdr, which starts it along with itself, on `127.0.0.1:7317`, following the socket of the current herdr session. Terminals run on the Rust PTY host each release ships; where it cannot run, panes are mirrored, and the server's log says why. `OVIS_REF=<branch>` or `OVIS_FROM_SOURCE=1` installs from source instead, with Bun (into `~/.bun`).
 - **herdr, running.** When herdr is not running, the installer starts its server headless, and the app with it, and sets up what starts herdr again: on a Linux PC used without a desktop, the user service `ovis-herdr` (`systemctl --user`), where lingering is on or can be turned on without a password, so herdr starts at boot and runs after you log out; on a Mac, the `sh.ovis.herdr-server` LaunchAgent, at login. Elsewhere (no lingering, a Linux desktop, no service manager, or `--no-service` / `OVIS_NO_SERVICE=1`), it starts herdr once, sets up nothing, and its last lines say what starts herdr after a restart. The service never stops herdr, and terminals herdr opens get its environment: your PATH as the installer saw it, not what your login profile exports. A herdr that already runs is left as it is. The [Uninstall](#uninstall) steps remove the service.
 - **The phone address.** When Tailscale runs on this PC, it serves the app to your tailnet (`tailscale serve`, see [On your phone](#on-your-phone)), tells you the command that undoes it, and prints the address as a QR code. Without Tailscale, it says what to set up.
@@ -79,7 +79,7 @@ You need herdr 0.9.3+, running, and Bun 1.5+, and for attached terminals the Rus
 
 </details>
 
-**2. Open it** at **http://127.0.0.1:7317**. The installed app belongs to that exact address: `localhost:7317` is another address to the browser. Every workspace of your herdr session is a row in the sidebar, as in herdr's own; its tabs are a strip over the pane area, and the active tab shows all its split panes together. Start an agent with **New workspace**, or add a tab with **New tab** (the strip's `+`, a tab's right-click menu, or the command palette). Right-click a tab, a pane or an agent's row for its actions (rename, move, split, zoom, swap, **Bring pane here…**, close); on a phone, the selected tab's **⋯** has them. Drag a tab to reorder it, and drag the line between two panes to resize them. A tab's menu also has **Pin tab**, which keeps the tab first in the strip as its icon and status alone on every device of this server, and **Close other tabs** and **Close tabs to the right**, which ask first, close only the tabs that were there when the menu opened, and leave pinned tabs and tabs holding a locked agent open. Closing a pinned tab asks first too. Each pane keeps its own Chat/Terminal view and unsent draft. Turn on Settings → Appearance → **List switch atop the sidebar** for a switch between **All**, **Workspaces** and **Agents**.
+**2. Open it** at **http://127.0.0.1:7317**. The installed app belongs to that exact address: `localhost:7317` is another address to the browser. Every workspace of your herdr session is a row in the sidebar, as in herdr's own; its tabs are a strip over the pane area, and the active tab shows all its split panes together. Start an agent with **New workspace**, or add a tab with **New tab** (the strip's `+`, a tab's right-click menu, or the command palette). Right-click a tab, a pane or an agent's row for its actions (rename, move, split, zoom, swap, **Bring pane here…**, close); on a phone, the selected tab's **⋯** has them. Drag a tab to reorder it, and drag the line between two panes to resize them. A tab's menu also has **Pin tab**, which keeps the tab first in the strip as its icon and status alone on every device of this server, and **Close other tabs** and **Close tabs to the right**, which ask first, close only the tabs that were there when the menu opened, and leave pinned tabs and tabs holding a locked agent open. Closing a pinned tab asks first too. Each pane keeps its own Chat/Terminal view and unsent draft. Turn on Settings → Sidebar → More settings → **List switch atop the sidebar** for a switch between **All**, **Workspaces** and **Agents**.
 
 To see two panes side by side, drag a workspace row, an **Agents** row, a tab or a pane's title onto the left or right half of the pane area. Within one tab, drop a pane's title on another pane's title to swap them, or on another pane's body or edge to move it beside, above or below that pane, up to four at once.
 
@@ -89,8 +89,8 @@ pane with `herdr pane report-metadata <pane_id> --source <id> --token role=backg
 **Background agents**, folded at first. A background agent that asks a question moves up with the
 others until it is answered. Workspaces can be set apart the same way: tag each one with
 `herdr workspace report-metadata <workspace_id> --source <id> --token role=background`, and turn on
-**Settings > Appearance > Background workspaces apart** (off by default) to list them under
-**Background workspaces**.
+**Settings > Sidebar > More settings > Background workspaces apart** (off by default) to list them
+under **Background workspaces**.
 
 To close several agents at once, Cmd-click (Ctrl-click off a Mac) or Shift-click their rows in the
 **Agents** list, then right-click one of them and choose **Close N agents**: it asks once, saying
@@ -205,18 +205,18 @@ the extension a pi-ask form stays in Terminal, and a pi pane on `herdr-core` sta
 runs pi under a home of its own: on Linux, install the pi extension there with
 `PI_CODING_AGENT_DIR=~/.gentle-shell/agent bun scripts/install-pi-integration.ts`.
 
-**Settings → Chat → Collapse work** controls how work appears on this device. **Off** shows
-commands as they run. **Commands only** folds commands, file reads and edits while keeping
-progress updates visible. **Commands & updates** folds those updates into the same row.
+**Settings → Chat → More settings → Collapse work** controls how work appears on this device.
+**Off** shows commands as they run. **Commands only** folds commands, file reads and edits while
+keeping progress updates visible. **Commands & updates** folds those updates into the same row.
 Expand the row to read them in order. Chat only folds messages the agent identifies as progress.
 Ordinary replies stay visible, even between commands.
 
-**Settings → Chat → Show delegated tasks** lists the tasks an agent hands to other panes, and
-those it gets from them, above the message box on this device. It is off until you turn it on. The
-list opens the other pane, shows the worker's report and cancels a task. The tasks run the same
-either way, and a pane that waits for you still alerts you.
+**Settings → Chat → More settings → Show delegated tasks** lists the tasks an agent hands to other
+panes, and those it gets from them, above the message box on this device. It is off until you turn
+it on. The list opens the other pane, shows the worker's report and cancels a task. The tasks run
+the same either way, and a pane that waits for you still alerts you.
 
-Choose a model and reasoning level for each agent in **Settings → Models**. You can override
+Open an agent in **Settings → Agents** to choose its model and reasoning level. You can override
 them when creating a workspace, tab or worktree. Pick a model to see its available reasoning
 levels. Choose **Other model…** to enter a model ID, or type it directly if the agent has no
 list. **Default** leaves the choice to the agent.
@@ -248,8 +248,8 @@ Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such w
 | **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. [Send a follow-up](#send-a-follow-up) while the agent works. `/resume` opens **Earlier sessions…**. |
 | **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes, stops on an error or its terminal ends. A plain shell that ends alerts nobody. |
 | **Open what agents make** | A file path in an answer opens in a viewer (images, video, audio, PDF, text), or find it with **Browse files**, and download it to your phone. A link with `:line` or `#L12` opens at that line. |
-| **Edit a text file** | Off by default: turn on **Settings → Chat → File viewer → Edit text files** on this device. A UTF-8 text file under the pane's folder, up to 1 MB, then shows **Edit file**; **Save** asks once more, and writes nothing if the file changed on the PC since you opened it. Only a device that drives the PC can edit, never a file outside the pane's folder or in `.git`, and only on Linux and macOS PCs. |
-| **Keep a file per tab** | Off by default: turn on **Settings → Chat → Reopen files on return** on this device, and a file left open on a tab shows again when you come back to it. |
+| **Edit a text file** | Off by default: turn on **Settings → More settings → Files & links → Edit text files** on this device. A UTF-8 text file under the pane's folder, up to 1 MB, then shows **Edit file**; **Save** asks once more, and writes nothing if the file changed on the PC since you opened it. Only a device that drives the PC can edit, never a file outside the pane's folder or in `.git`, and only on Linux and macOS PCs. |
+| **Keep a file per tab** | Off by default: turn on **Settings → More settings → Files & links → Reopen files on return** on this device, and a file left open on a tab shows again when you come back to it. |
 | **See what changed** | **Browse files → Changes** lists what changed in the pane's git repository (the **Working tree**, what is **Staged**, or two **Commits**) with each file's diff, **Unified** or **Split**. The files a turn's edit tools changed open the same diff. It only reads. |
 | **Manage sessions** | Start an agent in a folder you type or pick with **Browse**, add a tab (as herdr's prefix+c), rename and reorder workspaces (drag a row; Alt+Up/Down on a focused one), and jump anywhere from the command palette. For Claude Code, New workspace and New tab have an **Ultracode** switch. |
 | **Start agents again after a restart** | A restart of the PC, herdr or herdr-core ends every agent. Ovis then says how many it stopped, with **Restore all**, **Choose…** and **Not now**. A restore starts the same agent new in its own pane and folder. It never reopens a conversation by itself: pick one with **Earlier sessions…**. |
@@ -283,7 +283,7 @@ Use **Send now** to send a waiting message immediately or **Discard** to remove 
 If the terminal asks a question or holds a draft, check it before sending again.
 
 Press **Alt+Enter** to hold one message in Ovis. To hold follow-ups by default, turn off
-**Settings → Chat → More settings → Send queued messages automatically**.
+**Settings → Typing → More settings → Send queued messages automatically**.
 **Ctrl+Enter** asks the agent to take a message immediately and can interrupt the current turn.
 With an empty input box, press **Stop** to stop the agent. With a draft, press **Escape**.
 
@@ -308,7 +308,7 @@ Only providers with a sign-in, or with another tool's record of one (below), are
 - **Read only.** The server never refreshes a token: Claude, Codex, Cursor and Grok rotate refresh tokens, and a refresh the tool did not make would sign it out. An expired or refused sign-in says so; using the tool once may renew it, and otherwise sign in again (**Sign in again** for Claude and Codex).
 - **Accounts used through another tool.** Ovis never reads another tool's sign-in. Where **Oh My Pi** keeps its own record of Claude's limits in its `agent.db`, Ovis shows that record, marked **Recorded by Oh My Pi** with how long ago.
 - **Asked only while someone looks.** Nothing runs in the background, and the server asks a provider at most every five minutes.
-- **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version, its sign-in and, opened, its accounts; **Settings → Permissions** and **Settings → Models** set how New workspace starts each agent. An agent that another agent or a script starts through `ovis sdk` uses the saved permission too. Within each provider you order the accounts and hide any, and **Plan limits** picks the limit the strip shows.
+- **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version and its sign-in. Open one for the permission, the model and the effort New workspace starts it with, and for its accounts. An agent that another agent or a script starts through `ovis sdk` uses the saved permission too. Within each provider you order the accounts and hide any, and **Plan limits** picks the limit the strip shows.
 - **Add an account.** **Other accounts → Add account** signs in to Claude, Codex, Cursor, GitHub Copilot, Grok, Antigravity or OpenCode in a new terminal tab, or connects a CLIProxyAPI **Hub** by its URL and server-saved management key. For Claude Code and Codex a dialog shows the sign-in page to open (only on the provider's own address) and takes the code Claude's page shows, which Ovis types into the login and keeps nowhere.
 - **The server's PC only.** Remote PCs are not included.
 - **Claude's limits from its own status line.** Where Anthropic's usage endpoint is refused (it
@@ -336,7 +336,7 @@ On an iPhone or iPad the app needs iOS 16 or later (Safari 16 or later on a Mac)
 Signed Android APKs built from `main` are published on the [android-nightly](https://github.com/ovis-sh/ovis/releases/tag/android-nightly) GitHub prerelease (`Ovis-android-nightly-<YYYYMMDD>-<commit>.apk` with its `.sha256` checksum):
 
 - **Installs beside the store app.** The APK uses package ID `sh.ovis.app.nightly` (**Ovis Nightly**), signed with a dedicated Nightly-only certificate (`SHA-256: 8c785c533cc4fd1593330726d19e9197542363edc9857858400b057a4eb62bdb`), so newer builds install over the previous signed Nightly without losing your paired PCs or app data.
-- **Updates itself.** When Ovis Nightly opens, it checks the android-nightly prerelease (at most every half hour), downloads a newer Nightly, checks its SHA-256 and offers to install it; **Settings → About** shows the running Nightly with **Check for updates** and **Restart to Update**. Android asks once to let Ovis Nightly install apps. **Settings → About → Get beta updates** (on by default) turns the check when the app opens off; Check for updates still works by hand. The store app never updates itself this way.
+- **Updates itself.** When Ovis Nightly opens, it checks the android-nightly prerelease (at most every half hour), downloads a newer Nightly, checks its SHA-256 and offers to install it; **Settings → Updates & help** shows the running Nightly with **Check for updates** and **Restart to Update**. Android asks once to let Ovis Nightly install apps. **Settings → Updates & help → Get beta updates** (on by default) turns the check when the app opens off; Check for updates still works by hand. The store app never updates itself this way.
 - **Obtainium.** To track updates in [Obtainium](https://obtainium.imranr.dev/) without depending on GitHub's recent-releases page limit, add the app with:
   - **App Source URL:** `https://github.com/ovis-sh/ovis/releases/expanded_assets/android-nightly`
   - **Override Source:** `HTML`
@@ -483,6 +483,10 @@ alerts on iOS, in the relay app and on a device paired to watch only, open the p
 
 ### Using the app
 
+**Settings** opens on what most people change. The rest is behind **More settings**, at the end of
+each page and of the first screen, and the search field at the top finds any setting by its name or
+by a related word.
+
 On a phone:
 - Agent panes open in the chat.
 - The terminal's default **Lean** key bar puts **Input line** beside Esc. Tap it to edit a draft
@@ -490,9 +494,9 @@ On a phone:
   The keyboard button on the left shows or hides the keyboard. Ctrl, Alt and Shift combine with each
   other and with letters and symbols typed directly.
   Some programs cannot tell every chord apart (for example Ctrl+I and Tab).
-  **Settings → Terminal → Key bar → Edit key bar** opens a separate screen to add, remove and
-  reorder every key, register a combination such as Ctrl+W, add editing keys or F1–F12, or restore
-  the default row.
+  **Settings → Typing → Edit key bar** opens a separate screen to add, remove and reorder every
+  key, register a combination such as Ctrl+W, add editing keys or F1–F12, or restore the default
+  row.
 - Hold a word in the terminal to select it. Drag either handle to adjust the selection, then tap
   **Copy** or **Select text**. The **Paste** button shows its destination. It uses the input line
   when open and the terminal otherwise. A keyboard paste goes to the focused field, so tap the
@@ -504,15 +508,16 @@ On a phone:
   You can still select text, copy and scroll through available history. A full-screen program that
   needs wheel events to scroll will stay in place. Tap **Exit reading mode** to type again.
 - Dragging the terminal scrolls the real herdr pane; a quick flick keeps scrolling. **Wheel scroll speed**
-  in Settings → Terminal changes the mouse wheel and trackpad only.
+  in Settings → More settings → Terminal changes the mouse wheel and trackpad only.
 - **Settings → PCs & devices → More settings → This device → Keep screen on** keeps the screen awake while a terminal or chat
   pane is open. It is off by default and needs HTTPS or localhost.
-- A font named in **Settings → Terminal → Terminal font**, **Chat → Chat font** or the custom
-  interface font only draws where it is installed, and a phone has none of your PC's fonts. To
-  use one there, copy its files into `fonts/` under `OVIS_STATE_DIR` (default
-  `~/.config/ovis/fonts/`) on the PC, named by family with an optional `-Regular`, `-Bold`,
-  `-Italic` or `-BoldItalic` (`D2Coding-Bold.ttf`), as `.woff2`, `.woff`, `.ttf` or `.otf`. The PC
-  serves them to its signed-in devices only. Reload the app after adding a file.
+- The interface and terminal fonts are picked from a list in **Settings → Appearance → Text**, the
+  chat's own in **Settings → Appearance → More settings**. A font only draws where it is installed,
+  and a phone has none of your PC's fonts. To use one there, copy its files into
+  `fonts/` under `OVIS_STATE_DIR` (default `~/.config/ovis/fonts/`) on the PC, named by family with
+  an optional `-Regular`, `-Bold`, `-Italic` or `-BoldItalic` (`D2Coding-Bold.ttf`), as `.woff2`,
+  `.woff`, `.ttf` or `.otf`. The PC serves them to its signed-in devices only, where they are in the
+  list after the app is reloaded.
 
 On an iPad with a hardware keyboard, the small bar that rises from the bottom when a field gets the
 focus is iPadOS's shortcuts bar. It covers the composer and makes iPadOS scroll the whole page on
@@ -700,10 +705,10 @@ runtime apart from herdr's TUI server. Ovis can show those terminals instead of 
 PC's panes are then the app's. One server serves one runtime, chosen as it starts:
 
 1. `OVIS_RUNTIME` (`herdr` or `herdr-core`) in the server's environment, when it is set;
-2. else the choice made in **Settings → Runtime** (saved as `runtime-<port>.json` in the state folder);
-   On a PC the one-line installer sets up on herdr-core, its own first start has the server save
-   herdr-core here (`OVIS_FIRST_RUNTIME`, supported releases), so that PC stays on it when a herdr trace
-   appears later;
+2. else the choice made in **Settings → More settings → Terminal** (saved as `runtime-<port>.json`
+   in the state folder); On a PC the one-line installer sets up on herdr-core, its own first start
+   has the server save herdr-core here (`OVIS_FIRST_RUNTIME`, supported releases), so that PC stays
+   on it when a herdr trace appears later;
 3. else what the PC has: the fresh-install rule, which only a PC with no saved choice goes by. Any trace of herdr's TUI (a file named `herdr` on the `PATH` or in
    `~/.local/bin`, `~/.config/herdr/config.toml`, its socket or a named session's) or an Ovis that ran
    as a herdr plugin keeps herdr, and nothing is run to decide it. Only a PC with neither looks for
@@ -722,10 +727,10 @@ Windows, only from inside your profile folder). When nothing is found, the error
 passed over and why: set `OVIS_HC_BIN` to the `hc` you trust, or, for an installer-made
 `~/.local/bin` that is group-writable, run `chmod g-w ~/.local/bin`.
 
-**Settings → Runtime** says which runtime this PC serves and, when the PC has the other one too,
-offers **Switch**, which saves the choice and restarts Ovis on it. Text left unsent in one
-runtime's panes waits in **Recover unsent text**. A start that fails on the chosen runtime goes back
-to the previous one. Only a device that drives this PC can switch, and only under Ovis's own
+**Settings → More settings → Terminal** says which runtime this PC serves and, when the PC has the
+other one too, offers **Use this**, which saves the choice and restarts Ovis on it. Text left unsent
+in one runtime's panes waits in **Recover unsent text**. A start that fails on the chosen runtime
+goes back to the previous one. Only a device that drives this PC can switch, and only under Ovis's own
 launcher (the one-line install or `bun run start`); when `OVIS_RUNTIME` is set, it decides. On Windows
 the automatic choice stays on herdr.
 
@@ -734,14 +739,14 @@ up to 2,000 recent lines without moving another viewer. Use **Refresh** for newe
 See [what moves to herdr-core](runtime-move.md) before choosing a runtime.
 
 **Moving everything to herdr-core.** On a Linux or macOS PC where Ovis serves herdr's TUI through
-its own launcher and no Herdr app is installed, **Settings → Runtime** offers **Move everything to
-herdr-core**. It shows its plan first, then rebuilds every workspace, tab, split and pane name on
-herdr-core. Check which agents can resume and confirm any fresh starts. Shells open in the same
-folder when it still exists. The move waits while an agent works or a shell runs a command.
-Scrollback and programs running in a shell stay behind, and
-herdr itself is never closed. Without herdr-core, it installs herdr-core 0.1.23 into `~/.local/bin`
-first (checked against a pinned checksum, no sudo). [Moving herdr's session to
-herdr-core](runtime-move.md) has the details.
+its own launcher and no Herdr app is installed, **Settings → More settings → Terminal** offers
+**Move everything to herdr-core**. It shows its plan first, then rebuilds every workspace, tab,
+split and pane name on herdr-core. Check which agents can resume and confirm any fresh starts.
+Shells open in the same folder when it still exists. The move waits while an agent works or a shell
+runs a command. Scrollback and programs running in a shell stay behind, and herdr itself is never
+closed. Without herdr-core, it installs herdr-core 0.1.23 into `~/.local/bin` first (checked against
+a pinned checksum, no sudo). [Moving herdr's session to herdr-core](runtime-move.md) has the
+details.
 
 On a Linux or macOS PC with no herdr and no earlier Ovis plugin, the one-line installer sets this up
 by itself: no herdr, herdr-core 0.1.23 where none is installed and no Herdr app is, the release's compiled
@@ -764,10 +769,11 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
   when grouped by state. Open Terminal to check on it.
 - **Pins and read finishes** are shared with the Herdr app, through herdr-core's terminal labels.
 - **Terminal:** the terminal takes the size of the viewer that last typed in it or resized it, and
-  the browser keeps the scrollback, 10 MB of it for each terminal unless Settings > Terminal >
-  Scrollback says otherwise (2 to 50 MB, for terminals opened after the change). Each attach starts
-  with all the history herdr-core keeps for the terminal, up to its last 10,000 lines; a second
-  device that opens a pane already open elsewhere starts with its newest 128 KB.
+  the browser keeps the scrollback, 10 MB of it for each terminal unless **Scrollback** in
+  Settings > More settings > Terminal says otherwise (2 to 50 MB, for terminals opened after the
+  change). Each attach starts with all the history herdr-core keeps for the terminal, up to its last
+  10,000 lines; a second device that opens a pane already open elsewhere starts with its newest
+  128 KB.
 - **Chat:** while a line the terminal wrapped is on screen, a grey suggestion Claude Code or Hermes
   leaves in an empty input box reads as typed text, and a send waits for you to confirm it. pi's
   chat needs the pi extension ([Supported agents](#supported-agents)); agents whose chat needs
@@ -825,11 +831,11 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 
 ## Updates
 
-The one-line install on Linux and macOS, and `bun run start`, look for a newer **release** 10 seconds after start and then every 5 minutes. A release is a `vX.Y.Z` tag ([changelog](../CHANGELOG.md)); commits between releases never reach installs. When a new version is out, a line under the header names it, and its **Update** button installs it and shows the install's steps; **Settings → About** has the same controls and the full error when an install fails. The release's notes are there too, under **What's new**, in the app's language, with **Show every change** opening that release's changelog. After the update and the reload, the line says which version now runs until you close it, and **Settings → About** keeps the notes under **What the last update brought**. To install releases without asking, set `OVIS_AUTO_UPDATE=1`.
+The one-line install on Linux and macOS, and `bun run start`, look for a newer **release** 10 seconds after start and then every 5 minutes. A release is a `vX.Y.Z` tag ([changelog](../CHANGELOG.md)); commits between releases never reach installs. When a new version is out, a line under the header names it, and its **Update** button installs it and shows the install's steps; **Settings → Updates & help** has the same controls and the full error when an install fails. The release's notes are there too, under **What's new**, in the app's language, with **Show every change** opening that release's changelog. After the update and the reload, the line says which version now runs until you close it, and **Settings → Updates & help** keeps the notes under **What the last update brought**. To install releases without asking, set `OVIS_AUTO_UPDATE=1`.
 
 An update is installed beside the running server, which keeps serving meanwhile: on Linux and macOS, the compiled server the one-line installer put in place downloads the new release's server and checks its signature, and a source install builds and typechecks the release in a private checkout. The new server must pass a health check, or the previous one comes back. herdr and your agents keep running, and a **Reload app** notice lets you save drafts before the new frontend loads.
 
-On Windows, the one-line install of the compiled server does not update itself: **Settings → About** says to run the installer again (`irm https://ovis.sh/install.ps1 | iex`), which stops the running server, puts the new release in its place and starts it.
+On Windows, the one-line install of the compiled server does not update itself: **Settings → Updates & help** says to run the installer again (`irm https://ovis.sh/install.ps1 | iex`), which stops the running server, puts the new release in its place and starts it.
 
 After a `git pull` and a build in the checkout the app runs from, reloading the page cannot bring the update in: the server keeps running its old code. The page says so in place of the **Reload app** notice and asks you to restart Ovis on the PC. On herdr-core, the one-line install restarts with `ovis stop`, then `ovis start`; on herdr, with its actions in herdr:
 
@@ -855,7 +861,7 @@ remove the file or write `stable`: nothing is downgraded, and the PC waits for t
 
 ### Updating herdr
 
-herdr itself is updated from **Settings → About → Update herdr**. herdr refuses `herdr update` typed into one of its panes ("run `herdr update` outside herdr"), and every terminal in the app is a pane, so the server runs it instead, for the herdr on the PC the app runs on:
+herdr itself is updated from **Settings → Updates & help → Update herdr**. herdr refuses `herdr update` typed into one of its panes ("run `herdr update` outside herdr"), and every terminal in the app is a pane, so the server runs it instead, for the herdr on the PC the app runs on:
 
 - It installs the newest herdr and moves the running panes onto it with a live handoff. Panes and agents keep running, and open terminals reconnect.
 - If a newer herdr was already installed from a shell, the running server is still the old one: Settings says so, and the button only moves the panes.
@@ -865,7 +871,7 @@ This is for Linux and macOS. On Windows, and for a remote PC, update herdr on th
 
 ## Anonymous usage counts
 
-The app tells its maintainer how many installs there are, which versions they run, which countries the messages come from, which app settings people choose, which they change and keep, and how often the app's buttons and features are used. It sends one message when it is first installed and one each time it runs a new version, plus a daily active message and, once that day has ended, a counts message and a settings message, all described below. The first time you open the app, a line under the header says so. Tapping its text opens **Settings → About → Anonymous usage counts** with its switch, and **Turn off** on the line turns the counts off in one tap. Nothing is sent or kept before that line has been shown, but the random install ID, made on this PC. The first message waits ten minutes after it, so turning the switch off there stops it. An existing choice to turn counts off stays off.
+The app tells its maintainer how many installs there are, which versions they run, which countries the messages come from, which app settings people choose, which they change and keep, and how often the app's buttons and features are used. It sends one message when it is first installed and one each time it runs a new version, plus a daily active message and, once that day has ended, a counts message and a settings message, all described below. The first time you open the app, a line under the header says so. Tapping its text opens the counts' switch in **Settings → Updates & help**, and **Turn off** on the line turns the counts off in one tap. Nothing is sent or kept before that line has been shown, but the random install ID, made on this PC. The first message waits ten minutes after it, so turning the switch off there stops it. An existing choice to turn counts off stays off.
 
 A message holds the event (`install` or `update`), a random ID made on this PC, the app's version and the version an update replaced, the OS and CPU architecture, how the app is started (by herdr, by `bun run start`, or by `bun run server`), the terminal runtime its server serves (`herdr` or `herdr-core`), and an allowlisted `settings` snapshot. The snapshot contains actual choices for appearance, terminal and chat behavior, notifications, language, usage-meter display and the file viewer, including defaults. Custom fonts, shortcuts, key-bar layouts, quick replies and the usage meters' account order are represented by customization flags, not their text, key combinations or account names; quick replies and hidden usage accounts also have counts. Account identifiers and the order itself, paths, addresses, credentials, commands, terminal content, conversations and files are not collected.
 
@@ -901,7 +907,7 @@ The settings counted are listed in [`packages/protocol/telemetry-settings.ts`](.
 
 The `settings` snapshot is the last one a browser reported to this server, not a list of devices or a complete picture of a person. Before a browser reports, `settings` is `null`. The receiver ([`apps/telemetry/`](../apps/telemetry/README.md)) keeps the event fields, the day and the country the message came from (two letters, such as `KR`, worked out by its host from the connection), and never stores your IP address or anything finer than the country. The random install ID and settings can link events from an installation; they do not guarantee anonymity.
 
-**Settings → About → Anonymous usage counts** shows the next message exactly as it would be sent under **What is sent**, with today's counts and the settings message so far, and its switch turns the counts off for this PC. Turning them off deletes everything not sent yet, and the record of changed settings with it. Turned on again, nothing captured before is sent. `OVIS_TELEMETRY=0` or `DO_NOT_TRACK=1` in the server's environment turns them off whatever the switch says, and like the switch deletes what was not sent yet, and they are always off in CI. A remote PC's bridge sends nothing.
+**Settings → Updates & help** shows the next message exactly as it would be sent under **What is sent**, with today's counts and the settings message so far, and **Send anonymous usage counts** there turns them off for this PC. Turning them off deletes everything not sent yet, and the record of changed settings with it. Turned on again, nothing captured before is sent. `OVIS_TELEMETRY=0` or `DO_NOT_TRACK=1` in the server's environment turns them off whatever the switch says, and like the switch deletes what was not sent yet, and they are always off in CI. A remote PC's bridge sends nothing.
 
 ## Keyboard shortcuts
 
@@ -922,16 +928,16 @@ The `settings` snapshot is the last one a browser reported to this server, not a
 Selecting a pane or opening chat focuses its message box on desktop, while touch screens keep
 focus where it was. **Mod+Shift+E** focuses the selected pane's input in any mode, including the
 terminal's input line and direct input; it prefers masked input while a secret prompt is open. The
-shortcut can be reassigned or disabled in Settings → Shortcuts.
+shortcut can be reassigned or disabled in Settings → More settings → Shortcuts.
 
 **New tab**, **Rename tab**, **Split pane right** and **Split pane down** have no default key.
-**Settings → Shortcuts** changes each app binding, adds one, or turns it off: press **Record** on a
-row, then the new chord (Escape cancels). A Mod+Shift chord is always safe for the terminal. A chord
-the browser, the OS or text editing keeps (`Mod+W`/`T`/`N`, `⌘+Q`, `Mod+C`/`V`/`X`/`A`/`Z`) is
-refused. A plain Ctrl or Alt chord is a shell's, editor's or agent's key (`Ctrl+R`, `Ctrl+A`/`E`):
-the row saves one only after **Save anyway**, and from then on that key no longer reaches the pane.
-Bindings are saved in this browser, and **Reset shortcuts** restores the defaults. Other
-combinations can still be taken by your browser, OS or extensions.
+**Settings → More settings → Shortcuts** changes each app binding, adds one, or turns it off: press
+**Record** on a row, then the new chord (Escape cancels). A Mod+Shift chord is always safe for the
+terminal. A chord the browser, the OS or text editing keeps (`Mod+W`/`T`/`N`, `⌘+Q`,
+`Mod+C`/`V`/`X`/`A`/`Z`) is refused. A plain Ctrl or Alt chord is a shell's, editor's or agent's key
+(`Ctrl+R`, `Ctrl+A`/`E`): the row saves one only after **Save anyway**, and from then on that key no
+longer reaches the pane. Bindings are saved in this browser, and **Reset shortcuts** restores the
+defaults. Other combinations can still be taken by your browser, OS or extensions.
 
 **Previous agent** and **Next agent** have no default key either. They step through the agents in
 the Agents list's order (working and waiting agents, and resting ones when their fold is open)
@@ -942,20 +948,20 @@ pane that is no agent (a shell) they go to the first or the last. With no Agents
 agents first and then herdr's order. While you keep stepping, a finished agent that turns idle
 keeps its place in the tour until you pick another row or change the list's sort, grouping or filter.
 
-**Settings → Shortcuts → Use herdr's prefix keys** (off by default) brings herdr's own prefix
-keys to the app: it reads `[keys]` in herdr's `config.toml` on the PC serving the page, and after
-herdr's prefix (`ctrl+b` unless the config sets another), a key herdr binds to a tab, split, zoom,
-workspace, sidebar, settings or picker action runs the same action here. The Settings row lists
-what it read; every other binding stays herdr's, and a key with no action behind it goes to the pane
-as typed, so the prefix pressed twice sends it.
+**Settings → More settings → Shortcuts → Use herdr's prefix keys** (off by default) brings herdr's
+own prefix keys to the app: it reads `[keys]` in herdr's `config.toml` on the PC serving the page,
+and after herdr's prefix (`ctrl+b` unless the config sets another), a key herdr binds to a tab,
+split, zoom, workspace, sidebar, settings or picker action runs the same action here. The Settings
+row lists what it read; every other binding stays herdr's, and a key with no action behind it goes
+to the pane as typed, so the prefix pressed twice sends it.
 
 On a phone, use the header, the tab's ⋯ and the More menu for app actions; the command palette
 needs a wider screen or an external keyboard. The terminal key bar is configured under
-**Settings → Terminal**. Plain PageUp/PageDown scroll the chat transcript, even while its message
+**Settings → Typing**. Plain PageUp/PageDown scroll the chat transcript, even while its message
 box is focused; in the terminal they belong to the running program. For an iPad keyboard without
 PageUp/PageDown, assign letters to **Scroll pane up** and **Scroll pane down**.
 
-On a desktop, Enter sends and Shift+Enter adds a line. On a touch screen, Return adds a line and the Send button sends the message, unless you turn off Settings → Chat → Composer → Return inserts a new line, which makes Return send. While the agent works, Ctrl+Enter sends the message now, as the queued row's ↑ Send now would, the same key Claude Code uses for this in its own input. On a desktop, turning off Enter sends switches sending to Mod+Enter. On a touch screen with a hardware keyboard, Mod+Enter sends while Return inserts a new line is on. This choice is saved per device.
+On a desktop, Enter sends and Shift+Enter adds a line. On a touch screen, Return adds a line and the Send button sends the message, unless you set Settings → Typing → Enter key to **Sends**. While the agent works, Ctrl+Enter sends the message now, as the queued row's ↑ Send now would, the same key Claude Code uses for this in its own input. On a desktop, **New line** there moves sending to Mod+Enter. On a touch screen with a hardware keyboard, Mod+Enter sends while **New line** is chosen. This choice is saved per device.
 
 ## How it works
 

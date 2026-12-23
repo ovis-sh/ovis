@@ -123,6 +123,8 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
         return settings?.palette === "catppuccin" && settings.terminalFontSize === 17;
       }, "the server receives the full initial settings snapshot");
       await waitUntil(async () => (await statusAt(origin)).settings_use?.computer?.states.quickReplies === "new", "the page tells which settings are changed once it was open for a moment");
+      // the server can have the reading before this script hears of its request
+      await waitUntil(async () => changes.some((change) => change.settings_reading !== undefined), "the request with the reading is heard");
       const told = (await statusAt(origin)).settings_use!;
       assert.equal(told.phone, null, "nothing is said of a phone that was never used");
       assert.deepEqual([told.computer?.values.chatFontSize, told.computer?.values.terminalFontSize, told.computer?.values.language], ["larger", "larger", "en"], "a size is told as a range and a language by its code");
@@ -132,7 +134,7 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
       const dialog = page.locator(".settings-dialog");
       await dialog.waitFor({ state: "visible" });
-      await openSettingsPage(page, "About");
+      await openSettingsPage(page, "about");
       const telemetrySection = dialog.locator(".settings-telemetry");
       await telemetrySection.locator("summary").click();
       const previews = telemetrySection.locator("pre.update-output");
@@ -166,7 +168,7 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
       assert.deepEqual([used.event, used.day, used.install_id], ["settings", active.day, active.install_id], "the fourth preview is the settings message, for this install");
       assert.deepEqual(Object.keys(used).sort(), ["computer", "day", "event", "install_id", "phone", "version"], "the settings message carries no country, device key or other field");
 
-      await openSettingsPage(page, "Appearance");
+      await openSettingsPage(page, "colors");
       const palette = themeSide(page, "dark");
       assert.equal(await palette.inputValue(), "catppuccin");
       await palette.selectOption("charcoal");
@@ -178,7 +180,7 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
         assert.equal(JSON.stringify(changes).includes(marker), false, `the browser submission omits private fixture value ${marker}`);
       }
 
-      await openSettingsPage(page, "About");
+      await openSettingsPage(page, "about");
       await telemetrySection.locator("summary").click();
       const updatedPreview = JSON.parse(await preview.innerText()) as TelemetryEvent;
       assert.equal(updatedPreview.settings?.palette, "charcoal", "the preview refreshes with the server's updated snapshot");

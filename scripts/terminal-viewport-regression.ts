@@ -118,7 +118,7 @@ await withLiveBrowser({ tempPrefix: "herdr-viewport-browser-" }, async ({ root: 
     const settingsDialog = page.getByRole("dialog", { name: "Settings" });
     {
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      await openSettingsPage(page, "Shortcuts");
+      await openSettingsPage(page, "shortcuts");
       await page.keyboard.press("ControlOrMeta+Shift+PageUp");
       assert.equal((await paneScrollInfo(paneId))!.offset_from_bottom, 0, "Settings blocks the pane's paging control");
       await page.keyboard.press("Escape");
@@ -131,7 +131,7 @@ await withLiveBrowser({ tempPrefix: "herdr-viewport-browser-" }, async ({ root: 
       await waitUntil(async () => (await paneScrollInfo(paneId))!.offset_from_bottom === 0, "native paging down reaches the bottom", 10000);
     }
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Shortcuts");
+    await openSettingsPage(page, "shortcuts");
     await page.getByRole("combobox", { name: "Scroll pane down", exact: true }).selectOption("off");
     await page.getByRole("combobox", { name: "Scroll pane up", exact: true }).selectOption("PageDown");
     await page.keyboard.press("Escape");
@@ -140,7 +140,7 @@ await withLiveBrowser({ tempPrefix: "herdr-viewport-browser-" }, async ({ root: 
     await page.keyboard.press("ControlOrMeta+Shift+PageDown");
     await waitUntil(async () => (await paneScrollInfo(paneId))!.offset_from_bottom === pageRows, "a rebound global PageDown pages up only once", 10000);
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Shortcuts");
+    await openSettingsPage(page, "shortcuts");
     await page.getByRole("combobox", { name: "Scroll pane up", exact: true }).selectOption("PageUp");
     await page.getByRole("combobox", { name: "Scroll pane down", exact: true }).selectOption("PageDown");
     await page.keyboard.press("Escape");

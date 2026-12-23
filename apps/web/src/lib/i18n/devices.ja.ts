@@ -2,7 +2,7 @@
  * Japanese for the keys only the devices files use:
  * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx,
  * components/RelayPanel.tsx,
- * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
+ * components/AccessGate.tsx, components/LanExposureNotice.tsx,
  * components/InstallHint.tsx, lib/install.ts and lib/installHint.ts.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
@@ -62,11 +62,6 @@ export const DEVICES_JA: Record<string, string> = {
   "Open the app's address on that device and enter it.": "そのデバイスでアプリのアドレスを開き、コードを入力してください。",
   "Expires in {time}.": "{time} 後に期限切れになります。",
   "Devices are managed on a real server.": "デバイスは実際のサーバー上でのみ管理できます。",
-  "Test notification": "テスト通知",
-  "Sends one alert to this device now, so you can check that push alerts arrive here. If it cannot be sent, the line under the name says so.": "このデバイスに今すぐ通知を 1 件送り、プッシュ通知がここに届くか確認できます。送れないときは、名前の下の行でお知らせします。",
-  "Test notification sent. Check this device for the alert.": "テスト通知を送信しました。このデバイスに通知が届いたか確認してください。",
-  "Allow notifications to test alerts on this device.": "このデバイスで通知をテストするには、通知を許可してください。",
-  "The last alert did not reach this device; the next one is tried as usual. Send a test to check.": "最後の通知はこのデバイスに届きませんでした。次の通知は通常どおり送られます。テストを送って確認してください。",
   "Only the PC's owner can control the relay, using a direct connection. Open Ovis on the PC or at its direct address.": "リレーを操作できるのは、PC に直接接続した所有者だけです。PC 上で Ovis を開くか、PC の直接のアドレスにアクセスしてください。",
   "Blocked: OVIS_TAILSCALE_SERVE_ONLY says tailscale serve is the only way in. Unset it on this PC and restart the app.": "ブロック中: OVIS_TAILSCALE_SERVE_ONLY により tailscale serve が唯一の入口になっています。この PC で解除し、アプリを再起動してください。",
   "Off. Nothing goes through the relay.": "オフ。リレーを通る通信はありません。",
@@ -144,10 +139,6 @@ export const DEVICES_JA: Record<string, string> = {
   "This account has reached its relay data limit for new connections. Existing sessions stay open, or connect over the same Wi-Fi or Tailscale.": "このアカウントは新規接続のリレーデータ上限に達しました。接続中のセッションはそのまま続くほか、同じ Wi-Fi または Tailscale で接続できます。",
   "That PC could not be added. Try again.": "そのPCを追加できませんでした。もう一度お試しください。",
   "The relay did not start: {message}": "リレーを開始できませんでした: {message}",
-  "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.": "プッシュ通知には HTTPS または localhost が必要です。iPhone ではホーム画面に追加したアプリを使ってください。",
-  "Allow notifications in your browser settings, then try again.": "ブラウザーの設定で通知を許可してから、もう一度お試しください。",
-  "Allow notifications for Ovis in the phone's Settings, then try again.": "スマートフォンの設定で Ovis の通知を許可してから、もう一度お試しください。",
-  "Could not send the test notification. Try again.": "テスト通知を送信できませんでした。もう一度お試しください。",
   "Run ovis add on this machine, then scan its QR code with a signed-in device.": "このマシンで ovis add を実行してから、サインイン済みのデバイスでその QR コードをスキャンしてください。",
   "Get Tailscale": "Tailscale を入手",
   "Tailscale on this PC is off or not signed in.": "この PC の Tailscale がオフか、サインインしていません。",

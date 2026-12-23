@@ -2,9 +2,9 @@
  * The one suggestion to move this PC from herdr to herdr-core: a line in the notice stack, shown while the move (or the
  * install before it) is offered, nobody answered it on this PC, no move was journaled here and nothing of a move is
  * going on. Only on the PC's own app in a browser, never on a PC reached through the hosted shell. The answer (Not now, closing the line, or the confirm's end either way) is a marker the PC keeps
- * (POST /api/runtime/move-suggestion), sent until the PC takes it; Settings → Runtime keeps the move. Move… asks once
+ * (POST /api/runtime/move-suggestion), sent until the PC takes it; Settings keeps the move. Move… asks once
  * what moves and what does not, then starts the move through its own API, once, and hands the rest (a wait for busy
- * panes, the progress) to Settings → Runtime.
+ * panes, the progress) to Settings' terminal runtime.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";

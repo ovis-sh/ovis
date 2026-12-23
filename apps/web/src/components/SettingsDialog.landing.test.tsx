@@ -7,8 +7,8 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
-import { settingsQueryWords } from "./SettingsControls.tsx";
-import { matchedGroups, SettingsDialog } from "./SettingsDialog.tsx";
+import { firstFound } from "./SettingsBody.tsx";
+import { SettingsDialog } from "./SettingsDialog.tsx";
 
 describe("a link to a group that comes late (#3459)", () => {
   let page: Page;
@@ -34,7 +34,7 @@ describe("a link to a group that comes late (#3459)", () => {
     await page.render(<SettingsProvider>
       <SettingsDialog open linkPage="agents" linkSection="install" onClose={noop} onUsageLogin={noop} onOpenPane={noop}
         actions={{} as AppActions} updates={{} as UpdatesModel} auth={null} herdrVersion={null} security={{} as SecurityFacts}
-        onEnableNotifications={async () => ({ ok: true }) as never} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
+        onEnableNotifications={async () => "sent"} onDisableNotifications={async () => {}} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
     </SettingsProvider>);
   });
 
@@ -100,7 +100,7 @@ describe("settings search landing and copy (#3459)", () => {
     await page.render(<SettingsProvider>
       <SettingsDialog open onClose={noop} onUsageLogin={noop} onOpenPane={noop}
         actions={{} as AppActions} updates={updates} auth={null} herdrVersion={null} security={{} as SecurityFacts} machines={[]}
-        onEnableNotifications={async () => ({ ok: true }) as never} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
+        onEnableNotifications={async () => "sent"} onDisableNotifications={async () => {}} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
     </SettingsProvider>);
   };
 
@@ -131,31 +131,48 @@ describe("settings search landing and copy (#3459)", () => {
     }
   });
 
-  const searchAndOpen = async (query: string, openButtonLabel: string): Promise<HTMLElement | null> => {
-    const input = document.querySelector<HTMLInputElement>("input[type='search']")!;
-    await page.type(input, query);
+  /** what a search found on one page */
+  const results = (id: string) => document.querySelector(`[data-search-page="${id}"]`)!.closest<HTMLElement>(".settings-search-page")!;
+  /** Searches, and opens a page by its title among the results: the page shown then, and the setting the focus is on (its group, where it has no name of its own). */
+  const searchAndOpen = async (query: string, id: string): Promise<(string | undefined)[]> => {
+    await page.type(document.querySelector<HTMLInputElement>("input[type='search']")!, query);
     // flush async effects such as /plugins/actions
     await act(async () => { await Promise.resolve(); });
-    const button = document.querySelector<HTMLButtonElement>(`button.settings-search-page-title[aria-label="${openButtonLabel}"]`);
-    expect(button).not.toBeNull();
-    await act(async () => { button!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>(`[data-search-page="${id}"]`)!.click(); });
     await act(async () => { await Promise.resolve(); });
-    return document.activeElement as HTMLElement | null;
+    const focused = document.activeElement!;
+    return [document.querySelector<HTMLElement>("#settings-panel")?.dataset["page"], focused.closest<HTMLElement>("[data-setting]")?.dataset["setting"] || focused.closest<HTMLElement>("[data-section]")?.dataset["section"]];
   };
 
-  it("lands on the matching group rather than the page tab for previously unnamed groups", async () => {
+  it("lands on the setting a search found, on the page that holds it", async () => {
     await mount();
-    expect((await searchAndOpen("Terminal input mode", "Open Terminal"))?.dataset["section"]).toBe("terminal");
-    expect((await searchAndOpen("Terminal display mode", "Open Terminal"))?.dataset["section"]).toBe("terminal");
-    expect((await searchAndOpen("Alert sound", "Open Alerts"))?.dataset["section"]).toBe("alerts");
-    expect((await searchAndOpen("Language", "Open Appearance"))?.dataset["section"]).toBe("interface");
-    expect((await searchAndOpen("Theme", "Open Appearance"))?.dataset["section"]).toBe("theme");
-    expect((await searchAndOpen("Named agent groups", "Open Experimental"))?.dataset["section"]).toBe("experimental");
+    // a computer shows Appearance, Typing, Sidebar and Chat as one page
+    expect(await searchAndOpen("Terminal input mode", "typing")).toEqual(["appearance", "terminalInputMode"]);
+    expect(await searchAndOpen("Terminal display mode", "terminal")).toEqual(["terminal", "terminalDisplayMode"]);
+    expect(await searchAndOpen("Alert sound", "alerts")).toEqual(["alerts", "alertSound"]);
+    expect(await searchAndOpen("Language", "appearance")).toEqual(["appearance", "language"]);
+    expect(await searchAndOpen("Theme", "appearance")).toEqual(["appearance", "mode"]);
+    expect(await searchAndOpen("Named agent groups", "experimental")).toEqual(["experimental", "agentNamedGroups"]);
+    expect(await searchAndOpen("Toggle sidebar", "shortcuts")).toEqual(["shortcuts", "toggle-sidebar"]);
   });
 
-  it("lets the user switch Terminal display mode in Settings -> Terminal", async () => {
+  it("says which page the panel holds, not the tab it is behind", async () => {
     await mount();
-    await searchAndOpen("Terminal display mode", "Open Terminal");
+    await searchAndOpen("Chat width", "more-chat");
+    const panel = document.querySelector("#settings-panel")!;
+    expect([panel.getAttribute("role"), panel.getAttribute("aria-label"), panel.getAttribute("aria-labelledby")]).toEqual(["tabpanel", "Chat", null]);
+  });
+
+  it("names a page of More settings with it among the results, where the page in front has the same name", async () => {
+    await mount();
+    await page.type(document.querySelector<HTMLInputElement>("input[type='search']")!, "agents list");
+    expect([results("sidebar"), results("more-sidebar")].map((found) => [found.getAttribute("aria-label"), found.querySelector("[data-search-page]")!.getAttribute("aria-label")]))
+      .toEqual([["Sidebar", "Open Sidebar"], ["More settings › Sidebar", "Open More settings › Sidebar"]]);
+  });
+
+  it("lets the user switch Terminal display mode in More settings -> Terminal", async () => {
+    await mount();
+    await searchAndOpen("Terminal display mode", "terminal");
     const group = document.querySelector<HTMLElement>('[role="group"][aria-label="Terminal display mode"]');
     expect(group).not.toBeNull();
     const option = (label: string) => [...group!.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === label);
@@ -166,26 +183,28 @@ describe("settings search landing and copy (#3459)", () => {
     expect(option("Wrap to screen")?.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("lands on the matched About section instead of unrelated hidden Updates", async () => {
+  it("leaves the settings of a page alone when a double click on the row that opens it ends there", async () => {
     await mount();
-    const input = document.querySelector<HTMLInputElement>("input[type='search']")!;
-    await page.type(input, "herdr plugins");
-    await act(async () => { await Promise.resolve(); });
-    const aboutSearchPage = document.querySelector<HTMLElement>('.settings-search-page[aria-label="About"]')!;
-    // plugins section is a direct child of .settings-search-page during search so CSS does not hide it under .settings-joined
-    expect(aboutSearchPage.querySelector(":scope > .settings-section[data-section='plugins'] > .settings-card > [data-setting]")).not.toBeNull();
-    const openAbout = aboutSearchPage.querySelector<HTMLButtonElement>('button.settings-search-page-title[aria-label="Open About"]')!;
-    await act(async () => { openAbout.click(); });
-    await act(async () => { await Promise.resolve(); });
-    expect((document.activeElement as HTMLElement | null)?.dataset["section"]).toBe("plugins");
+    const press = async (target: Element, detail: number) => { await act(async () => { target.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, cancelable: true, detail }) as unknown as Event); }); };
+    await press(document.querySelector('[data-opens="more-appearance"]')!, 1);
+    const mono = () => [...document.querySelectorAll<HTMLButtonElement>('[data-setting="agentMarks"] button')].find((button) => button.textContent === "Mono")!;
+    await press(mono(), 2);
+    expect(mono().getAttribute("aria-pressed")).toBe("false");
+    await press(mono(), 1);
+    expect(mono().getAttribute("aria-pressed")).toBe("true");
+    // two quick presses that both began on this page are both the person's
+    await press([...document.querySelectorAll('[data-setting="agentMarks"] button')].find((button) => button !== mono())!, 2);
+    expect(mono().getAttribute("aria-pressed")).toBe("false");
+  });
 
-    expect((await searchAndOpen("This device's speed", "Open About"))?.dataset["section"]).toBe("about");
+  it("lands on the group of a setting that has no name of its own", async () => {
+    await mount();
+    expect(await searchAndOpen("herdr plugins", "terminal")).toEqual(["terminal", "plugins"]);
+    expect(await searchAndOpen("This device's speed", "more-environments")).toEqual(["more-environments", "phone-more"]);
   });
 
   it("explains Auto's agent and touch-screen rule in Panes open in across all 4 languages", async () => {
     await mount();
-    const chatTab = document.querySelector<HTMLButtonElement>('[data-settings-page="chat"]')!;
-    await act(async () => { chatTab.click(); });
     const row = [...document.querySelectorAll<HTMLElement>(".settings-row")]
       .find((candidate) => candidate.querySelector(".settings-label")?.textContent === "Panes open in")!;
     expect(row).toBeDefined();
@@ -204,38 +223,34 @@ describe("settings search landing and copy (#3459)", () => {
     const input = document.querySelector<HTMLInputElement>("input[type='search']")!;
     await page.type(input, "effort");
     await act(async () => { await Promise.resolve(); });
-    const models = document.querySelector<HTMLElement>('.settings-search-page[aria-label="Models"]')!;
-    const labels = [...models.querySelectorAll<HTMLElement>('[data-section="agent-models"] [data-setting] .settings-label')].map((el) => el.textContent);
-    expect(labels).toEqual(["Claude Code", "Codex"]);
-    const openModels = models.querySelector<HTMLButtonElement>('button.settings-search-page-title[aria-label="Open Models"]')!;
-    await act(async () => { openModels.click(); });
-    expect((document.activeElement as HTMLElement | null)?.dataset["section"]).toBe("agent-models");
+    const labels = [...results("more-agents").querySelectorAll<HTMLElement>("[data-setting] .settings-label")].map((el) => [el.closest<HTMLElement>("[data-section]")?.dataset["section"], el.textContent]);
+    expect(labels).toEqual([["agent-models", "Claude Code"], ["agent-models", "Codex"]]);
+    expect(await searchAndOpen("effort", "more-agents")).toEqual(["more-agents", "agent-models"]);
   });
 
   it("finds a setting by the names of its choices", async () => {
     await mount();
     const input = document.querySelector<HTMLInputElement>("input[type='search']")!;
-    const found = (name: string) => [...document.querySelectorAll<HTMLElement>(`.settings-search-page[aria-label="${name}"] [data-setting] .settings-label`)].map((label) => label.textContent);
+    const found = (id: string) => [...results(id).querySelectorAll<HTMLElement>("[data-setting] .settings-label")].map((label) => label.textContent);
     await page.type(input, "한국어");
-    expect(found("Appearance")).toEqual(["Language"]);
+    expect(found("appearance")).toEqual(["Language"]);
     await page.type(input, "english");
-    expect(found("Appearance")).toEqual(["Language"]);
+    expect(found("appearance")).toEqual(["Language"]);
     await page.type(input, "full access");
-    expect(found("Permissions")).toEqual(["Codex"]);
+    expect(found("more-agents")).toEqual(["Codex"]);
   });
 
-  it("folds group text with NFKC in matchedGroups and skips hidden non-matched sections", () => {
-    const result = document.createElement("section");
-    result.className = "settings-search-page";
-    result.innerHTML = [
-      `<section class="settings-section" data-section="hidden-item"><div class="settings-card"><div class="settings-item">Skip…</div></div></section>`,
-      `<section class="settings-section" data-section="held-nested"><div class="settings-card"><div class="settings-item"><div class="settings-row" data-setting="">Held…</div></div></div></section>`,
-      `<section class="settings-section" data-section="keyword-hit"><div class="settings-card"><div class="settings-row" data-setting="">Matched by keyword</div></div></section>`,
-      `<section class="settings-section" data-section="ellipsis-hit"><div class="settings-card"><div class="settings-row" data-setting="">Skip confirmations…</div></div></section>`,
-      `<section class="settings-section" data-section="titled-hit" data-found=""><div class="settings-card"><div class="settings-item">OpenAI API key</div></div></section>`,
-    ].join("");
-    expect(matchedGroups(result, settingsQueryWords("..."))).toEqual(["ellipsis-hit", "keyword-hit", "titled-hit"]);
-    expect(matchedGroups(result, settingsQueryWords("ＦＯＮＴ"))).toEqual(["keyword-hit", "ellipsis-hit", "titled-hit"]);
+  it("opens a page on the first thing found there, and passes over a group that only holds other text", () => {
+    const first = (...groups: string[]) => {
+      const found = document.createElement("section");
+      found.innerHTML = groups.join("");
+      return firstFound(found);
+    };
+    const hidden = `<section data-section="hidden"><div class="settings-card"><div class="settings-item"><div data-setting="held">Held</div></div></div></section>`;
+    const unnamed = `<section data-section="unnamed"><div class="settings-card"><div data-setting="">Found</div></div></section>`;
+    const named = `<section data-section="group"><div class="settings-card"><div data-setting="named">Found</div></div></section>`;
+    const titled = `<section data-section="titled" data-found=""><div class="settings-card"><div class="settings-item">OpenAI API key</div></div></section>`;
+    expect([first(hidden, named, titled), first(hidden, unnamed, named), first(hidden, titled, named), first(hidden), firstFound(null)]).toEqual(["named", "unnamed", "titled", null, null]);
   });
 
   it("keeps Settings tab stops reachable across an external .relay-pairing-prompt after FloatingPortal focusout", async () => {
@@ -317,7 +332,8 @@ describe("settings search landing and copy (#3459)", () => {
               auth={null}
               herdrVersion={null}
               security={{} as SecurityFacts}
-              onEnableNotifications={async () => ({ ok: true }) as never}
+              onEnableNotifications={async () => "sent"}
+              onDisableNotifications={async () => {}}
               saveError={null}
               savePaused={false}
               saveRetrying={false}

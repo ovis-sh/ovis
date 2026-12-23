@@ -132,6 +132,12 @@ function finds(width: (family: string) => number, name: string): boolean {
   return PROBE_FALLBACKS.some((fallback) => Math.abs(width(`${name}, ${fallback}`) - width(fallback)) > PROBE_TOLERANCE_PX);
 }
 
+/** Whether this device has a font of that name, as a canvas sees it: one only the page draws would size no terminal's cells. */
+export function deviceHasFont(name: string): boolean {
+  const widths = browserFontWidths();
+  return widths !== null && finds((family) => widths.measured(family), `"${name.replace(QUOTES, "")}"`);
+}
+
 /**
  * The stack without the families this page draws but its canvas cannot measure. WebKit in an
  * app's web view (Ovis for Mac's window) draws text in a font the user installed, while its

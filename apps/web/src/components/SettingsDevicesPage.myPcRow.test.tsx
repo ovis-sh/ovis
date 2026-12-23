@@ -189,7 +189,7 @@ it("puts the device list's Check now at the end of this PC's own row, on the lin
   function Page() {
     const [slot, setSlot] = useState<HTMLDivElement | null>(null);
     return createElement(MyPcRows, { machines: [here], accountPcs: null, onAccountChanged: () => {}, relayKey: "", watching: false, selfAction: setSlot },
-      createElement(DevicesPanel, { auth: null, checkSlot: slot }));
+      createElement(DevicesPanel, { part: "list", auth: null, checkSlot: slot }));
   }
   /** every Check now on the page, by the row it is in */
   const checks = () => [...document.querySelectorAll("button")].filter((button) => button.textContent === "Check now" || button.textContent === "Checking…")

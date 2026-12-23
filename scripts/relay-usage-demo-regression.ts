@@ -1,5 +1,5 @@
 /**
- * Settings → PCs & devices → More settings → Relay data in a real browser: the group draws a PC's sums once that PC
+ * Settings → More settings → PCs & devices → Relay data in a real browser: the group draws a PC's sums once that PC
  * passed something through the relay, and takes no place while none did. Only a browser can say the second: the group
  * hides itself with `:has()`, which the DOM the unit tests run in does not match. Its table also stays inside its card
  * at a phone's width.
@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { withDemoBrowser } from "./demo-browser.ts";
-import { openSettingsFolds, sheetRisen } from "./settings-page.ts";
+import { openSettingsPage } from "./settings-page.ts";
 
 const CASES = [
   { name: "a PC's window", width: 1440, height: 900, phone: false },
@@ -23,9 +23,7 @@ await withDemoBrowser({ tempPrefix: "ovis-relay-usage-demo-" }, async ({ openPag
         url: `${baseUrl}?settings=devices${used ? "&demo_relay=on" : ""}`,
         width, height, phone, settings: { language: "en" }, checkErrors: true,
       }, async ({ page }) => {
-        await page.locator(".settings-dialog").waitFor();
-        await sheetRisen(page);
-        await openSettingsFolds(page);
+        await openSettingsPage(page, "more-environments");
         const group = page.locator('.settings-dialog [data-section="relay-usage"]');
         await group.waitFor({ state: "attached" });
         const drawn = (): Promise<string> => group.evaluate((node) => getComputedStyle(node).display);

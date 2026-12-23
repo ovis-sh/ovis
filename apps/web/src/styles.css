@@ -2382,14 +2382,19 @@ button {
      vertical stroke begun on it, so the list around it never scrolls. Its vertical overscroll
      goes on (#3287), and so does a code block's clipping wrapper's, which is a scroll container
      too (#3369). */
-  .modal-scrim :is(.markdown-table-wrap, .markdown-math-display, .markdown-code, .hl-code, .theme-cards, .new-session-folder-chips) {
+  .modal-scrim :is(.markdown-table-wrap, .markdown-math-display, .markdown-code, .hl-code, .new-session-folder-chips) {
     overscroll-behavior-y: auto;
   }
 
   /* These boxes clip a theme card's preview and its name, so each is a scroll container: a stroke
-     begun inside one goes on to the theme strip (which still keeps its sideways overscroll) or to the
-     page around the cards, in Settings and in the setup guide. */
+     begun inside one goes on to the page around the cards, in Settings and in the setup guide. */
   .modal-scrim :is(.theme-card-art, .theme-card-name) {
+    overscroll-behavior: auto;
+  }
+
+  /* So is all that Settings cuts short: a value at the end of a row, a line of names, a picture in
+     its frame. Whatever is in its list passes a stroke on to the list, which keeps it. */
+  .modal-scrim .settings-body * {
     overscroll-behavior: auto;
   }
 
