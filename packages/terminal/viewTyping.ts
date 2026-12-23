@@ -161,15 +161,19 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     queueMicrotask(() => { pasting = false; });
   }, true);
 
-  // A phone's keyboard keeps a word to itself until it is whole. With Ctrl or Alt held its first letter is the key,
-  // and counts as sent; the keyboard then begins a new word, and stays up.
+  // A phone's keyboard keeps a word to itself until it is whole, and Safari a Korean syllable. With Ctrl or Alt held its
+  // first letter is the key, and counts as sent; the keyboard then begins a new word, and stays up.
   on("input", (event) => {
-    if (!(event instanceof InputEvent) || event.inputType !== "insertCompositionText") return;
+    if (!(event instanceof InputEvent) || (event.inputType !== "insertCompositionText" && event.inputType !== "insertText")) return;
     const held = options.held(), field = term.textarea!, letter = term.unsentComposition();
-    if (!(held.ctrl || held.alt) || letter !== event.data || field.selectionEnd !== field.value.length || !/^[a-zA-Z]$/.test(twoSetKey(letter) ?? letter)) return;
-    term.flushCommits();
-    term.input(letter);
-    term.markCompositionSent();
+    if (!(held.ctrl || held.alt) || letter !== event.data || field.selectionEnd !== field.value.length || !(/^[a-zA-Z]$/.test(letter) || KOREAN.test(letter))) return;
+    // Safari's syllable is the engine's own to end. A word the keyboard still holds is not, and may come once more
+    if (event.inputType === "insertText") term.commitComposition();
+    else {
+      term.flushCommits();
+      term.input(letter);
+      term.markCompositionSent();
+    }
     term.blur();
     term.focus();
   });
