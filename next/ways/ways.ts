@@ -4,11 +4,10 @@ import type { Way } from "./run.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
 export const WAYS: Record<string, { size?: { width: number; height: number }; walk(way: Way): Promise<void> }> = {
-  "the list: what waits first, then every PC's workspaces": { async walk({ page, open }) {
+  "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {
     await open("/next/");
     await see(page.getByRole("link", { name: /landing/ }));
     await see(page.getByRole("link", { name: /cli-tools/ }));
-    deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기", "내보내기 버튼"]);
     const names = (): Promise<string[]> => page.locator(".workspace .title").allTextContents(), all = ["checkout-api", "brave-valley", "환불 화면", "cli-tools", "landing"];
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
@@ -58,17 +57,33 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
 
-  "an agent that an error stopped comes before what is finished, and keeps its sign": { async walk({ page, pcs, open }) {
-    const landing = pcs.get("hatch")!, sign = page.getByRole("img", { name: "Stopped on an error" });
+  "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pcs, open }) {
+    await open("/next/");
+    const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents();
+    // a question may stand far down among the folders: the folded head tells of it on the first screen
+    await see(agents.locator("h2 b", { hasText: "1" }));
+    deepEqual(await names(), []);
+    await agents.getByRole("button", { name: "Agents" }).tap();
+    deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "재시도 테스트", "환불 단추 만들기", "--retry 옵션"]);
+    equal(await agents.locator("h2 b").count(), 0);
+    pcs.get("mini")!.change("flag", { status: "blocked" });
+    await until(async () => (await names())[1] === "--retry 옵션");
+    await agents.getByRole("button", { name: "+2 ready" }).tap();
+    deepEqual((await names()).slice(-2), ["재고 세기", "첫 화면 문구"]);
+  } },
+
+  "an agent that an error stopped keeps its sign, also once it was looked at": { async walk({ page, pcs, open }) {
+    const landing = pcs.get("hatch")!, sign = page.getByRole("img", { name: "Stopped on an error" }), marked = page.locator(".workspace a", { has: sign });
     landing.change("copy", { status: "done", failed: true, since: Date.now(), said: "API Error: 529 Overloaded" });
     await open("/next/");
-    await see(page.locator(".waiting").getByText("API Error: 529 Overloaded"));
-    deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기", "첫 화면 문구", "내보내기 버튼"]);
-    equal(await page.locator(".waiting li", { has: sign }).count(), 1);
-    // looked at, it is back at its place and still not finished
+    await see(marked);
+    await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
+    const agent = page.locator(".agents a", { has: sign, hasText: "첫 화면 문구" });
+    await see(agent);
     landing.change("copy", { status: "idle" });
-    await until(async () => await page.locator(".waiting b").count() === 2);
-    equal(await page.locator(".workspace", { has: sign }).count(), 1);
+    await see(page.locator(".agents a", { hasText: "재시도 테스트" }));
+    await Bun.sleep(200);
+    deepEqual([await marked.count(), await agent.count()], [1, 1]);
   } },
 
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
@@ -100,7 +115,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
-    const top = async (): Promise<number> => (await page.locator(".waiting a").first().boundingBox())!.y, before = await top();
+    const top = async (): Promise<number> => (await page.locator(".workspace a").first().boundingBox())!.y, before = await top();
     for (const pc of pcs.values()) pc.cut();
     await Bun.sleep(1_500);
     equal(await page.locator(".connections").textContent(), "");

@@ -5,10 +5,10 @@ import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
 import { Logo, Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, panesOf, pcOf, questionIn, workspacesOf } from "../pcs.ts";
+import { linkTo, panesOf, pcOf, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
 import { remember, saved } from "../settings.ts";
-import { ago, clock, t } from "../words.ts";
+import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
 /** A pane where it stands. */
@@ -22,7 +22,7 @@ const OPENS = `${ROW} text-dim hover:bg-row-hover aria-[current]:bg-row aria-[cu
 /** The lines from a folder to its worktrees: one down along the rows, one across to each. */
 const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-4.25 before:w-px before:bg-hair-strong last:before:bottom-1/2 after:absolute after:top-1/2 after:left-4.25 after:h-px after:w-3 after:bg-hair-strong";
 
-/** What waits for a person first, then the folders and their worktrees in the order each PC has them, then every agent. `chosen` is the pane shown beside it. */
+/** The folders and their worktrees in the order each PC has them, and below them every agent. `chosen` is the pane shown beside it. */
 export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: string | undefined }) {
   const now = useNow();
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
@@ -39,17 +39,20 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
   const statusOf = ({ pc, pane }: Place): Status => isRead(seen, `${pc.address}|${pane.id}`, pane) ? "idle" : pane.status;
-  const asked = ({ pc, pane }: Place): number => questionIn(pc, pane.id)?.asked ?? pane.since ?? 0;
-  // what an error stopped comes before what is finished; of each kind the one that has waited longest leads and new ones come in after it: nothing moves under a thumb
-  const waiting = (["blocked", "done"] as const).flatMap((status) => places.filter((place) => place.pane.agent && statusOf(place) === status).sort((a, b) => Number(b.pane.failed ?? false) - Number(a.pane.failed ?? false) || asked(a) - asked(b)));
   const limits = pcs.flatMap(({ entities }) => [...entities.values()].filter((entity): entity is Limit => entity.kind === "limit"));
-  // the ones that wait stand on top already
-  const others = places.filter((place) => place.pane.agent && !waiting.includes(place));
-  const busy = others.filter((place) => statusOf(place) === "working" || place.pane.failed), ready = others.filter((place) => !busy.includes(place));
+  const everyone = places.filter(({ pane }) => pane.agent), asking = everyone.filter((place) => statusOf(place) === "blocked");
+  const atRest = (place: Place): boolean => statusOf(place) === "idle" && !place.pane.failed;
+  /** The agents above the fold as they stood when the pointer or a finger came: none moves away under it. */
+  const [held, setHeld] = useState<readonly string[] | null>(null);
+  const stood = (held ?? []).flatMap((key) => everyone.find((place) => keyOf(place) === key) ?? []);
+  // who asks comes first, and the others in the order of the folders
+  const busy = [...stood, ...[...asking, ...everyone.filter((place) => !asking.includes(place) && !atRest(place))].filter((place) => !stood.includes(place))];
+  const ready = everyone.filter((place) => !busy.includes(place));
   // what is looked for shows also where it was folded away
   const agents = word !== "" || isOpen("agents", !narrow), rest = word !== "" || isOpen("ready", false);
   const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
-    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim">{nameOf(place.workspace)}</small></span><State place={place} status={statusOf(place)} sent={sent} />
+    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim touch:sr-only">{nameOf(place.workspace)}</small></span>
+    {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
   </a></li>;
 
   // where one was last in a workspace, else what stands in front there
@@ -88,10 +91,6 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
     <section className="list flex h-full min-h-0 flex-col border-r border-hair bg-chrome" aria-label={t.workspaces}>
       {!narrow && <header className="flex h-10.5 flex-none items-center border-b border-hair px-3.5"><Logo height={20} /></header>}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-3 py-2">
-        {waiting.length > 0 && <section className="mb-2 border-b border-hair pb-2">
-          <h2 className={HEAD}>{t.waitingForYou}</h2>
-          <ul className="waiting">{waiting.map((place) => <Waiting key={keyOf(place)} place={place} now={now} status={statusOf(place)} sent={sent} chosen={chosen === keyOf(place)} />)}</ul>
-        </section>}
         {trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           const shut = many && !word && !isOpen(`pc:${pc.address}`);
@@ -114,11 +113,12 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
           </section>;
         })}
       </div>
-      {others.length > 0 && <section className="agents max-h-2/5 flex-none overflow-y-auto overscroll-contain px-safe-3 before:mb-2 before:block before:border-t before:border-hair-strong">
-        <h2><Fold open={agents} onClick={() => fold("agents")}>{t.agents}</Fold></h2>
+      {everyone.length > 0 && <section className="agents max-h-2/5 flex-none overflow-y-auto overscroll-contain px-safe-3 before:mb-2 before:block before:border-t before:border-hair-strong" onPointerEnter={() => setHeld(busy.map(keyOf))} onPointerLeave={() => setHeld(null)}>
+        {/* folded, it still says at once that somebody asks, whose row may be far down the list */}
+        <h2><Fold open={agents} onClick={() => fold("agents")}>{t.agents}{!agents && asking.length > 0 && <b className="ml-auto min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg" role="img" aria-label={t.needYou(asking.length)}>{asking.length}</b>}</Fold></h2>
         {agents && <ul>{busy.map(agent)}</ul>}
         {agents && ready.length > 0 && <Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold>}
-        {agents && rest && <ul>{ready.map(agent)}</ul>}
+        {agents && <ul>{ready.filter((place) => rest || chosen === keyOf(place)).map(agent)}</ul>}
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="flex h-12.5 items-center gap-1 touch:h-15">
@@ -173,25 +173,6 @@ function State({ place, status, sent }: { place: Place; status: Status; sent: re
   if (openIn(sent, place)) return <small className="flex-none text-xs">{t.unsent}</small>;
   // nobody tells the status of a plain terminal
   return place.pane.agent && <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={place.pane.failed} /></span>;
-}
-
-/** What waits: a row as the others, with what it is about under its name. */
-function Waiting({ place, now, status, sent, chosen }: { place: Place; now: number; status: Status; sent: readonly Sent[]; chosen: boolean }) {
-  const { pc, pane } = place;
-  const question = questionIn(pc, pane.id);
-  const at = question?.asked ?? pane.since;
-  const about = question?.about?.trim().split("\n").at(-1);
-  return (
-    <li><a href={linkTo(pc, pane.id)} aria-current={chosen ? "page" : undefined} className={`${ROW} py-1.5 pl-2 text-text hover:bg-row-hover aria-[current]:bg-row`}>
-      <Mark agent={pane.agent} />
-      <span className="min-w-0 flex-1 leading-tight">
-        <span className="flex items-baseline gap-2"><b className="truncate font-medium">{pane.title}</b>{at !== undefined && <small className="ml-auto flex-none text-xs text-dim">{ago(at, now)}</small>}</span>
-        <small className="mt-0.5 block truncate text-xs text-dim">{troubleIn(sent, place) ? <span className="text-blocked">{t.notHandedOver}</span>
-          : status === "done" ? pane.said ?? (pane.failed ? t.stopped : t.finished) : about ? <code>{about}</code> : question?.text ?? t.question}</small>
-      </span>
-      <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={pane.failed} /></span>
-    </a></li>
-  );
 }
 
 /** The part of an account's allowance that is left, of the window that ends it first. */
