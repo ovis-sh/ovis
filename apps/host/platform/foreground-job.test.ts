@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jobProcessesBelow, linuxForegroundJob, linuxTerminalChild, readsTerminal, takesLines } from "./foreground-job.ts";
@@ -65,6 +65,16 @@ it.skipIf(process.platform !== "linux")("keeps the empty arguments of a process 
 describe.skipIf(process.platform !== "linux")("the program an agent gave its terminal to", () => {
   const editor = "sh -c 'echo child; read -r x'";
   const waits = "sh -c 'echo child; sleep 60'";
+  /** Ends every process of the terminal `shell` leads. Closing it hangs up only the job in front: one in the background stays. */
+  function endAll(shell: number): void {
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+        if (Number(stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[3]) === shell) process.kill(Number(entry), "SIGKILL");
+      } catch { /* ended meanwhile */ }
+    }
+  }
   /** What is below a script named `the-agent`, run in a terminal of its own, once the last program it starts has printed `child`. */
   async function below(script: string, launch = "bash the-agent", reads = false) {
     const folder = mkdtempSync(join(tmpdir(), "ovis-terminal-child-"));
@@ -82,9 +92,9 @@ describe.skipIf(process.platform !== "linux")("the program an agent gave its ter
       for (const deadline = Date.now() + 5_000; reads && found && !readsTerminal(found.pid) && Date.now() < deadline;) await Bun.sleep(10);
       return found && { argv: readFileSync(`/proc/${found.pid}/cmdline`, "utf8").split("\0").slice(0, -1).join(" "), ownJob: found.ownJob, lines: await takesLines(found.tty), reads: readsTerminal(found.pid) };
     } finally {
-      shell.terminal!.close();
-      shell.kill();
+      endAll(shell.pid);
       await shell.exited;
+      shell.terminal!.close();
       rmSync(folder, { recursive: true, force: true });
     }
   }

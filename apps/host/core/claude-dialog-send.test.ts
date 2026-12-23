@@ -436,7 +436,7 @@ it.skipIf(!linux).each([["rests", false], ["works", false], ["works", true]] as 
     delivery.drainPending("w:p1");
     await settled();
   };
-  const paused = async (times: number) => { for (let look = 0; pauses.length < times && look < 200; look++) await client.paneProcessInfo("w:p1"); };
+  const paused = async (times: number) => { while (pauses.length < times) await client.paneProcessInfo("w:p1"); };
   // as a reconcile that read the pane before says it again
   if (meanwhile) told = () => { delivery.pending.status("w:p1", "idle"); };
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "w:p1", text: "hello", payload: "hello", delivery: "queue" });
@@ -457,8 +457,8 @@ it.skipIf(!linux).each([["rests", false], ["works", false], ["works", true]] as 
     expect(typed()).toEqual([]);
     await says("idle");
   }
-  for (let look = 0; typed().length === 0 && look < 200; look++) await client.paneProcessInfo("w:p1");
-  expect(typed().map((call) => call.params["text"] ?? "Enter")[0]).toContain("hello");
+  while (typed().length === 0) await client.paneProcessInfo("w:p1");
+  expect(typed()[0]!.params["text"] ?? "Enter").toContain("hello");
   await settled();
 });
 
