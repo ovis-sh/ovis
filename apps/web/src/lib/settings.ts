@@ -770,8 +770,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
       if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== FOLD_WORK_STORAGE_KEY && event.key !== FOLD_UPDATES_STORAGE_KEY && event.key !== SHOW_DELEGATED_TASKS_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== TERMINAL_DISPLAY_MODE_STORAGE_KEY && event.key !== TERMINAL_FONT_SIZE_STORAGE_KEY && event.key !== TERMINAL_LINE_HEIGHT_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== RENDERER_KEY && event.key !== null)) return;
-      // the recognition another tab chose: audio must not keep going where this tab last sent it; the phone's tab
-      // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
+      // the phone's tab placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
       // password is typed, and what draws a terminal. The key bar is the device's as well: a tab still open draws the bar another tab
       // arranged, in the style it chose, and an edit made here is never made on a bar that tab has since changed; the
       // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with; and alerts,
