@@ -9,6 +9,9 @@ const byName = new Map(AGENTS.flatMap((agent) => [agent.id, ...agent.reportedAs 
 /** Whether a program of this name is an agent known here. */
 export const isAgent = (name: string): boolean => byName.has(name);
 
+/** The folder of the agent a runtime calls `name`, where there is one. */
+export const agentOf = (name: string): Agent | undefined => byName.get(name);
+
 /** The agent a runtime calls `name`; one without a folder keeps the runtime's word. */
 export function agentNamed(name: string): { id: string; name: string } {
   const agent = byName.get(name);

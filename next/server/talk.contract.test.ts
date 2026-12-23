@@ -1,0 +1,73 @@
+import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import type { Question, Receipt } from "../protocol/v1.ts";
+import { createNext } from "./index.ts";
+import { LIVE, until } from "./live.fixture.ts";
+import { Questions } from "./questions.ts";
+import { scripted } from "./scripted.fixture.ts";
+
+/** The promises of the way from a tap to a terminal, each against a real runtime and an agent that keeps every byte it was typed. */
+const DOWN = "\x1b[B", ENTER = "\r";
+
+// herdr-core is there with OVIS_TEST_HC_BIN
+for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
+  /** An agent in a pane, and Ovis: `post` sends a request, `restart` ends Ovis and starts it again. */
+  async function open() {
+    const live = await start();
+    const socket = join(live.root, "agent.sock");
+    const pane = await live.open(live.root, [process.execPath, join(import.meta.dir, "scripted.fixture.ts"), socket]);
+    const agent = scripted(socket);
+    await agent();
+    let next = createNext(live.runtime, live.root);
+    let questions = new Questions(live.runtime);
+    const post = async (what: string, body: object): Promise<Receipt> => {
+      const request = new Request(`http://pc/v1/panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) });
+      return await (await next.fetch(request))!.json() as Receipt;
+    };
+    return {
+      agent, post,
+      asked: () => until(async () => (await questions.settled(pane))?.question) as Promise<Question>,
+      answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
+      restart() { next = createNext(live.runtime, live.root); questions = new Questions(live.runtime); },
+      [Symbol.asyncDispose]: () => live[Symbol.asyncDispose](),
+    };
+  }
+
+  it("types nothing twice for one tap, however often it is sent and also after a restart of Ovis", async () => {
+    await using ovis = await open();
+    await ovis.agent({ ask: ["npm test"] });
+    const { id } = await ovis.asked();
+    ovis.restart();
+    expect((await ovis.asked()).id).toBe(id);
+    const request = crypto.randomUUID(), delivered = { request, result: "delivered" } as const;
+    expect(await Promise.all([ovis.answer(id, 3, { request }), ovis.answer(id, 3, { request })])).toEqual([delivered, delivered]);
+    ovis.restart();
+    expect(await ovis.answer(id, 3, { request })).toEqual(delivered);
+    expect(await ovis.agent()).toMatchObject({ typed: DOWN + DOWN + ENTER, answers: ["npm test: No"] });
+  }, 60_000);
+
+  it("gives no answer to another question, also not to the same one asked again at once", async () => {
+    await using ovis = await open();
+    await ovis.agent({ ask: ["ls", "ls", "rm -r build"] });
+    const first = await ovis.asked();
+    expect(await ovis.answer(first.id, 1)).toMatchObject({ result: "delivered" });
+    const late = await ovis.answer(first.id, 1);
+    expect(late).toMatchObject({ result: "gone", now: { text: "Do you want to proceed?", about: "Bash command\n\nls" } });
+    // two devices with the same card: the second comes too late
+    const { id } = await ovis.asked();
+    expect((await Promise.all([ovis.answer(id, 1), ovis.answer(id, 1)])).map(({ result }) => result)).toEqual(["delivered", "gone"]);
+    expect((await ovis.agent()).answers).toEqual(["ls: Yes", "ls: Yes"]);
+  }, 60_000);
+
+  it("never says delivered for an answer that was not taken", async () => {
+    await using ovis = await open();
+    await ovis.agent({ ask: ["npm test"], deaf: "enter" });
+    const { id } = await ovis.asked();
+    expect(await ovis.answer(id, 1)).toMatchObject({ result: "unclear" });
+    // it still stands there: another tap may answer it, the old card may not
+    const again = await ovis.answer(id, 1);
+    expect(again).toMatchObject({ result: "gone", now: { about: "Bash command\n\nnpm test" } });
+    expect(await ovis.answer(again.result === "gone" ? again.now!.id : "", 1)).toMatchObject({ result: "delivered" });
+    expect(await ovis.agent()).toMatchObject({ typed: ENTER + ENTER, answers: ["npm test: Yes"] });
+  }, 60_000);
+});

@@ -13,7 +13,7 @@ const Report = z.object({ app: text, state: text });
 const Terminal = z.object({
   address: z.string(), state: z.string(), cwd: z.string(), name: text, title: text, parent: text,
   turn: z.nullish(z.number()), labels: z._default(z.record(z.string(), z.string()), {}),
-  status: z.nullish(Report), records: z._default(z.record(z.string(), Report), {}),
+  status: z.nullish(Report), records: z._default(z.record(z.string(), Report), {}), status_ms: z.nullish(z.number()),
   foreground: z.nullish(z.object({ name: text, cwd: text })),
 });
 type Terminal = z.infer<typeof Terminal>;
@@ -99,9 +99,9 @@ export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layo
   };
 }
 
-const Single = z.object({
-  address: z.string(), cols: z.number(), rows: z.number(), cwd: z.string(),
-  foreground: z.nullish(z.object({ pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
+const Single = z.extend(Terminal, {
+  cols: z.number(), rows: z.number(),
+  foreground: z.nullish(z.object({ name: text, pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
 });
 
 /** herdr-core, over its socket. */
@@ -117,6 +117,11 @@ export function core(socket: string): Runtime {
       const { terminals } = Terminals.parse(list);
       first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
       return { version: (status as { version: string }).version, ...arrange(terminals, layoutOf(app), layoutOf(own), first) };
+    },
+    async state(pane) {
+      const terminal = await single(pane);
+      const { agent, status } = paneOf(terminal, first);
+      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status_ms ?? null } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
     async history(terminal, lines) {

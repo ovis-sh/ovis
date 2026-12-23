@@ -1,7 +1,11 @@
 import { hostname } from "node:os";
-import type { Event, Failure } from "../protocol/v1.ts";
+import { join } from "node:path";
+import { Answer, type Event, type Failure } from "../protocol/v1.ts";
 import { List } from "./list.ts";
+import { Questions } from "./questions.ts";
+import { Receipts } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
+import { Talk } from "./talk.ts";
 
 /** Ends a stream when the right to read it ends: takes the stream's own end, answers how to stop waiting for it. */
 export type Until = (end: () => void) => () => void;
@@ -14,15 +18,29 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-/** The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts). */
-export function createNext(runtime: Runtime, list = new List(runtime, hostname())): Next {
+const PANE = /^\/v1\/panes\/([^/]+)\/answer$/;
+
+/**
+ * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
+ * `folder` is where it keeps what must outlive it; without one nothing does.
+ */
+export function createNext(runtime: Runtime, folder: string | null = null, questions = new Questions(runtime), list = new List(runtime, hostname(), 1_000, questions)): Next {
+  const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")));
   return {
     async fetch(request, until) {
       const { pathname } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
-      if (pathname !== "/v1/events") return failure(404, "not_found", `There is no ${pathname}`);
-      if (request.method !== "GET") return failure(405, "method_not_allowed", "Use GET");
-      return events(list, until);
+      const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
+      if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      const [, pane] = PANE.exec(pathname) ?? [];
+      if (!pane) return failure(404, "not_found", `There is no ${pathname}`);
+      const refused = use("POST");
+      if (refused) return refused;
+      const given = Answer.safeParse(await request.json().catch(() => null));
+      if (!given.success) return failure(400, "invalid", "This is no answer");
+      const receipt = await talk.answer(decodeURIComponent(pane), given.data);
+      void list.refresh();
+      return Response.json(receipt);
     },
   };
 }
