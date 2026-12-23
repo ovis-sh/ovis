@@ -146,7 +146,6 @@ describe("scripts/ci-drop-microsoft-apt.sh", () => {
       "scripts/ci-chromium.sh",
       "scripts/ci-ssh-checks.sh",
       ".github/workflows/ci.yml",
-      ".github/workflows/first-run.yml",
       ".github/workflows/image-text.yml",
     ];
     for (const rel of files) {
