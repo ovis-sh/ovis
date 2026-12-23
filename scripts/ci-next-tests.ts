@@ -18,11 +18,24 @@ const LISTS_OR_STARTS = /\bls-files\b|\bGlob\(|\bapps\/host\/(?:index|managed)\.
 /** They open next/ and nothing in their text shows it: one copies the checkout, two start a bun in it. */
 export const ALSO: readonly string[] = ["apps/cli/plugin-launch.test.ts", "scripts/no-heavy-here.test.ts", "scripts/test-git.test.ts"];
 
-/** They match and open nothing of next/, and each took over 10 seconds. The quicker ones that match for nothing just run. */
+/**
+ * They match, and passed without opening a file of next/ or git's list of the checkout's files (pty-sidecar and verify-tla
+ * ask git only for a crate and for a commit). A match that did read that list stays, and so do the two that start the host
+ * only beside a live herdr-core.
+ */
 export const NOT: readonly string[] = [
-  "apps/host/conventions.test.ts", "apps/host/services/updates/rust-host-install.test.ts", "scripts/build-cache.test.ts", "scripts/check.test.ts",
-  "scripts/pty-sidecar.test.ts", "scripts/release-guards.test.ts", "scripts/release-upload.test.ts", "scripts/self-hosted-runner.test.ts",
-  "scripts/verify-tla.test.ts", "scripts/verify-turn-gate.test.ts",
+  "apps/host/catalog.conventions.test.ts", "apps/host/conventions.test.ts", "apps/host/route-paths.conventions.test.ts",
+  "apps/host/services/access/devices.test.ts", "apps/host/services/files/files.test.ts", "apps/host/services/updates/rust-host-install.test.ts",
+  "apps/host/socket-handlers.conventions.test.ts", "apps/web/src/conventions.test.ts", "apps/web/src/lib/i18n.test.ts",
+  "packages/mux/relay-e2ee.spike.test.ts", "scripts/app-shell.test.ts", "scripts/bench/bench.test.ts", "scripts/build-cache.test.ts",
+  "scripts/check-report.test.ts", "scripts/check.test.ts", "scripts/guards/lint-declarations.test.ts", "scripts/image-text-scan.test.ts",
+  "scripts/native-matrix.test.ts", "scripts/ovis-site.test.ts", "scripts/plugin-stop-forms.test.ts", "scripts/pty-sidecar.test.ts",
+  "scripts/ratchets/growth.test.ts", "scripts/ratchets/moves.test.ts", "scripts/ratchets/tighten.test.ts", "scripts/release-guards.test.ts",
+  "scripts/release-upload.test.ts", "scripts/self-hosted-runner.test.ts", "scripts/size-budgets.test.ts", "scripts/source-scan.test.ts",
+  "scripts/source-upgrade-probe.test.ts", "scripts/status-lifetime.test.ts", "scripts/unit-batch.test.ts", "scripts/verify-attach-join.test.ts",
+  "scripts/verify-composer-lease.test.ts", "scripts/verify-det.test.ts", "scripts/verify-pending-lease.test.ts", "scripts/verify-relay-mux.test.ts",
+  "scripts/verify-status-collector.test.ts", "scripts/verify-tla-touched.test.ts", "scripts/verify-tla.test.ts", "scripts/verify-turn-gate.test.ts",
+  "scripts/verify-ui.test.ts",
 ];
 
 /** Whether the rule alone takes a test. */
