@@ -136,7 +136,7 @@ it("uses a live registration over an offline directory entry, but a retry contri
     await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
       <MyPcRows machines={roster} accountPcs={directory} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
     </PagePcs></SettingsProvider>);
-    expect(["ssh-Desk", "ssh-Lab"].map(id => page.one(`[data-machine="${id}"] .settings-description`).textContent)).toEqual(["On", state === "connected" ? "On" : "Off"]);
+    expect(["ssh-Desk", "ssh-Lab"].map(id => page.container.querySelector(`[data-machine="${id}"] .settings-description`)?.textContent)).toEqual(["On", state === "connected" ? "On" : "Off"]);
   }
 });
 

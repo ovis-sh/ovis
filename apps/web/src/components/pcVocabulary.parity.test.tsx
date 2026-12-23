@@ -13,7 +13,6 @@ import { takeAddConnection } from "../lib/addConnectionRequest.ts";
 import { within } from "../../../../packages/mux/relay-carrier.test-helpers.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { actUntil, openPage, type Page } from "../lib/page.fixture.ts";
-import { pcRow } from "../lib/relay/pcRow.ts";
 import { accountOtherRows } from "../lib/relay/pcPick.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
 import * as probes from "../lib/relay/pcStatus.ts";
