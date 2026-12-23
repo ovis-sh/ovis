@@ -7,6 +7,7 @@ import { DEMO_FILE_PREVIEW_SCRIPT } from "./demo-file-preview.ts";
 import { closeDocuments } from "./doc-panel.ts";
 import { openMoreGroup } from "./header-more.ts";
 import { partUnits } from "./script-parts.ts";
+import { openSettingsPage, settingsPageShown } from "./settings-page.ts";
 
 // All files and HTTP traffic stay in this disposable, loopback-only app; no herdr session is opened.
 const INFRA = panes.omp;
@@ -332,10 +333,10 @@ await withDemoBrowser({ tempPrefix: "herdr-deep-link-demo-", afterTransport: DEM
   if (own) await withPage(browser, `?ws=${wsOf(INFRA)}&pane=${encodeURIComponent(INFRA)}&settings=terminal`, async (page) => {
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.waitFor();
-    await dialog.getByRole("tabpanel", { name: "Terminal", exact: true }).waitFor();
+    await settingsPageShown(page, "terminal");
     await waitQuery(page, "settings", "terminal");
-    await dialog.getByRole("tab", { name: "Chat", exact: true }).click();
-    await waitQuery(page, "settings", "chat");
+    await openSettingsPage(page, "usage");
+    await waitQuery(page, "settings", "usage");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await waitQuery(page, "settings", null);
@@ -360,19 +361,23 @@ await withDemoBrowser({ tempPrefix: "herdr-deep-link-demo-", afterTransport: DEM
   if (own) console.log("PASS ws carries the workspace's slug; a slug that names another workspace wins over the id, and a link to nothing open says so");
 
   own = part.next();
+  if (own) await withPage(browser, `?ws=${wsOf(INFRA)}&pane=${encodeURIComponent(INFRA)}&settings=chat&section=showThinking`, async (page) => {
+    await page.waitForFunction(() => document.activeElement?.closest<HTMLElement>("[data-setting]")?.dataset["setting"] === "showThinking");
+    await waitQuery(page, "section", "showThinking");
+    await openSettingsPage(page, "usage");
+    await waitQuery(page, "settings", "usage");
+    await waitQuery(page, "section", null);
+  });
+  // Quick replies was a group of Chat, and has a page of its own since
   if (own) await withPage(browser, `?ws=${wsOf(INFRA)}&pane=${encodeURIComponent(INFRA)}&settings=chat&section=quick-replies`, async (page) => {
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.waitFor();
-    await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.dataset["section"] === "quick-replies");
-    await waitQuery(page, "section", "quick-replies");
-    await dialog.getByRole("tab", { name: "Appearance", exact: true }).click();
-    await waitQuery(page, "settings", "appearance");
+    await settingsPageShown(page, "quick-replies");
+    await waitQuery(page, "settings", "quick-replies");
     await waitQuery(page, "section", null);
   });
   if (own) await withPage(browser, `?settings=about&section=updates`, async (page) => {
     await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.dataset["section"] === "updates");
   });
-  if (own) console.log("PASS a link to a Settings group scrolls to and focuses it, and another page drops it from the address");
+  if (own) console.log("PASS a link to a setting or a group of Settings scrolls to and focuses it, another page drops it from the address, and a group that became a page opens as one");
 
   own = part.next();
   if (own) await withPage(browser, `?ws=${wsOf(INFRA)}&pane=${encodeURIComponent(INFRA)}&file=README.md`, async (page) => {

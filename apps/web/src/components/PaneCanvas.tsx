@@ -67,7 +67,7 @@ interface Props {
    * `panel` is null while the panel holds a list and no document.
    */
   renderDocPanel?: ((pane: HerdrPane, panel: DocPanel | null, shown: boolean, list: PanelList | null) => ReactNode) | undefined;
-  /** a list may stand open in a pane's panel (lib/panelLists.ts): Settings > Chat > Open files > Beside the pane */
+  /** a list may stand open in a pane's panel (lib/panelLists.ts): Settings' Open files: Beside the pane */
   docLists?: boolean;
   actionsRef?: MutableRefObject<PaneActions | null> | undefined;
   onOpenInHalf?: ((paneId: string, side: SplitSide) => void) | undefined;

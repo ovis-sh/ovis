@@ -9,7 +9,7 @@ anywhere.
   is rotated to `remote-actions.jsonl.1` and then `.2`. The oldest is dropped, so the log never takes more than 3 MiB.
 - **Read it:** `ovis audit` tells where the log is, how big it is, when it was last written and its last write error.
   `ovis audit --tail 50` prints the last 50 lines and `ovis audit --json` prints the status as one object.
-  **Settings → PCs & devices → Devices and access → Remote action log** shows the path in this PC's own window.
+  **Settings → PCs & devices → More settings → Remote action log** shows the path in this PC's own window.
   Another device is told to run `ovis audit` on the PC. A machine profile refuses `GET /api/audit`; `ovis audit` reads
   its files there too.
 - **A failed write** never changes an answer or stops an action. The server warns once each time the log starts

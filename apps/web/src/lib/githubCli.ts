@@ -4,7 +4,7 @@ import type { GitHubCliAccount, GitHubCliStatus } from "../../../../packages/pro
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { host } from "./host.ts";
 
-/** Settings → GitHub asks only the PCs it can reach now: one offline has no gh to read */
+/** Settings' GitHub group asks only the PCs it can reach now: one offline has no gh to read */
 export function githubCliPcs(machines: readonly Pick<Machine, "id" | "name" | "state">[]): { id: string; name: string }[] {
   return machines.filter((machine) => machine.state === "connected").map(({ id, name }) => ({ id, name }));
 }

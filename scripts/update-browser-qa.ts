@@ -68,7 +68,7 @@ try {
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Unsent draft preserved across update");
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "About");
+  await openSettingsPage(page, "about");
   await page.getByRole("heading", { name: "Updates", exact: true }).scrollIntoViewIfNeeded();
 
   writeFileSync(join(upstream, "qa-revision.txt"), "second build\n");
@@ -129,7 +129,7 @@ try {
   assert.equal(await page.locator(".update-notice").count(), 0);
   await page.reload();
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "About");
+  await openSettingsPage(page, "about");
   await page.getByRole("heading", { name: "Updates", exact: true }).scrollIntoViewIfNeeded();
   await page.getByRole("region", { name: "What the last update brought", exact: true }).waitFor();
   assert.equal(await page.locator(".update-notice").count(), 0);

@@ -33,10 +33,6 @@ export function parseAlertFilters(raw: string | null): AlertFilters {
 
 const keptAlertFilters = createKept(ALERT_FILTERS_KEY, parseAlertFilters);
 
-export function alertFiltersChanged(filters: AlertFilters, alertInput: boolean): number {
-  return Number(filters.permission !== undefined && filters.permission !== alertInput) + Number(filters.error === false) + Number(filters.workers === true);
-}
-
 export function readAlertFilters(): AlertFilters {
   return keptAlertFilters.read();
 }

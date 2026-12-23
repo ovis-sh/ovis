@@ -64,7 +64,7 @@ export interface DocPanelProps {
   onOpenFile: (path: string, listed?: boolean) => void;
   /** a change pressed in the list of them: it goes where a file does */
   onOpenDiff?: ((comparison: RepoComparison, file: RepoDiffFile) => void) | undefined;
-  /** Settings → GitHub → Show pull requests: the list has the branch's own */
+  /** Settings' Show pull requests: the list has the branch's own */
   pullRequests?: boolean;
   /** a tab found a folder named like a file: it is shown in a popup, where folders go */
   onPopup: (path: string) => void;

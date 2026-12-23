@@ -580,7 +580,7 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:settings")), settingsBefore, "Set up later leaves this browser's settings byte for byte as they were");
     // the guide comes back from Settings → Agents: the sidebar's setup row is a checklist now
     await page.keyboard.press("Control+Shift+Comma");
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "agents");
     await page.locator(".settings-dialog").getByRole("button", { name: "Setup guide", exact: true }).click();
     await dialog.waitFor();
     await settled(page);
@@ -669,7 +669,7 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await page.keyboard.press("Control+Shift+Comma");
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     await page.locator(".settings-dialog").getByRole("group", { name: "Plan limits" }).getByRole("button", { name: "Off", exact: true }).click();
     await page.waitForFunction(() => localStorage.getItem("ovis:setup-usage-armed") === null);
     await context.close();
@@ -961,7 +961,7 @@ try {
         await terminal.click();
         assert.equal(await typing(), true, "a click gives the terminal the keyboard");
         await page.keyboard.press("Control+Shift+Comma");
-        await openSettingsPage(page, "Agents");
+        await openSettingsPage(page, "agents");
         await page.locator(".settings-dialog").getByRole("button", { name: "Setup guide", exact: true }).click();
       }
       const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });

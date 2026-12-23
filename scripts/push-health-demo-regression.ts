@@ -16,7 +16,7 @@ import { KO } from "../apps/web/src/lib/i18n.ko.ts";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { partUnits } from "./script-parts.ts";
-import { openSettingsPage, pressInSettings } from "./settings-page.ts";
+import { openSettingsPage, pressInSettings, settingsPageShown } from "./settings-page.ts";
 
 type Theme = "light" | "dark";
 type Language = "en" | "ko";
@@ -143,7 +143,7 @@ async function run(browser: Browser, origin: string, width: number, theme: Theme
   const openAlerts = async (page: Page): Promise<Locator> => {
     const dialog = page.locator(".settings-dialog");
     if (await dialog.count() === 0) await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, label("Alerts"), label("Back to settings"));
+    await openSettingsPage(page, "alerts");
     return dialog;
   };
   const closeSettings = async (page: Page): Promise<void> => {
@@ -225,7 +225,7 @@ async function run(browser: Browser, origin: string, width: number, theme: Theme
       await (async () => {
         await pressInSettings(repair);
         phase = "the wait for the repairing state";
-        await dialog.getByRole("button", { name: REPAIRING, exact: true }).waitFor();
+        await hint(page).filter({ hasText: REPAIRING }).waitFor();
       })().catch(async (error: Error) => {
         const state = await page.evaluate(() => ({
           counts: window.__push.counts,
@@ -233,7 +233,8 @@ async function run(browser: Browser, origin: string, width: number, theme: Theme
         })).catch(() => null);
         throw new Error(`${error.message}; ${phase} failed, and the page showed ${JSON.stringify(state)}`, { cause: error });
       });
-      assert.equal(await dialog.getByRole("button", { name: REPAIRING, exact: true }).isDisabled(), true);
+      assert.equal(await repair.count(), 0, `${tag}: the button is gone while alerts are turned on`);
+      assert.equal(await dialog.getByRole("switch", { name: label("Alerts on this device"), exact: true }).evaluate((node) => node === document.activeElement), true, `${tag}: and the focus is on the row's switch`);
       assert.equal(await notice(page).getByRole("button", { name: REPAIRING, exact: true }).isDisabled(), true, `${tag}: the notice's button waits with Settings'`);
       assert.equal(await dialog.getByRole("button", { name: label("Send test"), exact: true }).isDisabled(), true);
       await capture(page, width, theme, language, "repairing");
@@ -310,7 +311,7 @@ async function run(browser: Browser, origin: string, width: number, theme: Theme
       assert.equal(await notice(page).getByRole("button", { name: REPAIR, exact: true }).count(), 0, `${tag}: a refusal offers no re-subscription`);
       await capture(page, width, theme, language, "refused");
       await notice(page).getByRole("button", { name: label("Alerts"), exact: true }).click();
-      await page.locator(".settings-dialog").getByRole("tabpanel", { name: label("Alerts"), exact: true }).waitFor();
+      await settingsPageShown(page, "alerts");
       await hint(page).filter({ hasText: label("The push service refused the last alert to this device. Send a test to check whether it still does.") }).waitFor();
       await capture(page, width, theme, language, "refused-settings");
       await page.locator(".settings-dialog").getByRole("button", { name: label("Send test"), exact: true }).click();

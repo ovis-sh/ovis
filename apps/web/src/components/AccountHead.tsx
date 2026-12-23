@@ -22,7 +22,7 @@ export function AccountHead({ provider, plan = null, onManage, onSignOut }: { pr
   const name = PROVIDER_NAMES[provider];
   if (searching) {
     return (
-      <SettingsRow label={t("Signed in with {provider}", { provider: name })} description={plan ?? undefined} keywords={t("Sign out")}>
+      <SettingsRow label={t("Signed in with {provider}", { provider: name })} keywords={`${plan ?? ""} ${t("Sign out")}`} condition={plan !== null && <span className="settings-hint">{plan}</span>}>
         <button type="button" className="btn" onClick={onSignOut}>{t("Sign out of {provider}", { provider: name })}</button>
       </SettingsRow>
     );

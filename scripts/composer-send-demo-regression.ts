@@ -5,7 +5,7 @@ import { appFaces } from "./app-faces.ts";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { withComposerFitDemo } from "./composer-fit-harness.ts";
 import { partUnits } from "./script-parts.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage, settingRow } from "./settings-page.ts";
 import { SUPPORTED_ENTRIES } from "../apps/web/src/lib/themes.ts";
 
 const part = partUnits();
@@ -16,7 +16,7 @@ await withComposerFitDemo(async ({ browser, url, withCard }) => {
           const box = page.getByRole("textbox", { name: "Message", exact: true });
           const settings = async () => {
             await page.keyboard.press("ControlOrMeta+Shift+Comma");
-            await openSettingsPage(page, "Chat");
+            await openSettingsPage(page, "typing");
           };
           const close = () => page.getByRole("button", { name: "Close settings", exact: true }).click();
           const sent = async (text: string) => {
@@ -45,30 +45,31 @@ await withComposerFitDemo(async ({ browser, url, withCard }) => {
             await sent("Default Return sends");
           }
           await settings();
-          const label = phone ? "Return inserts a new line" : "Enter sends";
-          const toggle = page.getByRole("switch", { name: label, exact: true });
-          assert.equal(await toggle.getAttribute("aria-checked"), "true", phone ? "a touch screen's Return inserts a new line by default" : "a desk's Enter sends by default");
-          await toggle.click();
+          const enter = page.getByRole("group", { name: "Enter key", exact: true });
+          const usual = enter.getByRole("button", { name: phone ? "New line" : "Sends", exact: true });
+          const other = enter.getByRole("button", { name: phone ? "Sends" : "New line", exact: true });
+          assert.equal(await usual.getAttribute("aria-pressed"), "true", phone ? "a touch screen's Return inserts a new line by default" : "a desk's Enter sends by default");
+          await other.click();
           await close();
           await page.reload();
           await box.waitFor();
           await settings();
-          assert.equal(await toggle.getAttribute("aria-checked"), "false", "the choice survives reload on this device");
+          assert.equal(await other.getAttribute("aria-pressed"), "true", "the choice survives reload on this device");
           if (width === 390 && process.env.UI_EVIDENCE_DIR) {
             const evidence = process.env.UI_EVIDENCE_DIR;
             mkdirSync(evidence, { recursive: true });
             for (const theme of ["dark", "light"] as const) {
-              await openSettingsPage(page, "Appearance");
-              await page.getByRole("button", { name: theme === "dark" ? "Dark" : "Light", exact: true }).click();
-              await openSettingsPage(page, "Chat");
+              await openSettingsPage(page, "appearance");
+              await page.getByRole("radio", { name: theme === "dark" ? "Dark" : "Light", exact: true }).click();
+              await openSettingsPage(page, "typing");
               await appFaces(page);
-              await page.locator(".settings-row").filter({ has: toggle }).evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));
-              const capture = await toggle.evaluate((node) => {
+              await settingRow(page, "enterSends").evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));
+              const capture = await other.evaluate((node) => {
                 const row = node.closest(".settings-row")!.getBoundingClientRect();
                 const body = node.closest(".settings-body")!.getBoundingClientRect();
                 return { top: row.top, bottom: row.bottom, visibleTop: body.top, visibleBottom: Math.min(body.bottom, window.innerHeight) };
               });
-              assert.ok(capture.top >= capture.visibleTop - 1 && capture.bottom <= capture.visibleBottom + 1, `the phone capture includes the whole Return setting and its explanation: ${JSON.stringify(capture)}`);
+              assert.ok(capture.top >= capture.visibleTop - 1 && capture.bottom <= capture.visibleBottom + 1, `the phone capture includes the whole Return setting: ${JSON.stringify(capture)}`);
               await page.screenshot({ path: join(evidence, `return-newline-phone-${theme}.png`) });
             }
           }

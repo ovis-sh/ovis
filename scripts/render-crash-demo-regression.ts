@@ -175,7 +175,7 @@ await withDemoBrowser({ tempPrefix: "herdr-render-crash-demo-", afterTransport: 
   }
 
   {
-    const { page, close } = await open(browser, `${pane}&settings=appearance`, { phone: true });
+    const { page, close } = await open(browser, `${pane}&settings=text`, { phone: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.getByText("Density", { exact: true }).waitFor();
     await page.waitForFunction(() => (window.history.state as Record<string, { depth?: number } | undefined> | null)?.["ovis:settings"]?.depth === 2, undefined, { timeout: 5000 });

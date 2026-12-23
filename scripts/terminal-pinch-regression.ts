@@ -243,7 +243,7 @@ export async function checkTerminalPinch(browser: Browser, origin: string, paneI
     await release();
 
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Appearance");
+    await openSettingsPage(page, "text");
     await page.getByRole("button", { name: "Decrease terminal font size", exact: true }).click();
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await page.evaluate(() => {

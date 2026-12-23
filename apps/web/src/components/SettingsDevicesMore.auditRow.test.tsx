@@ -3,7 +3,7 @@ import { act } from "react";
 import { openPage } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { within } from "../../../../packages/mux/relay-carrier.test-helpers.ts";
-import { RemoteActionLogRow } from "./SettingsDevicesPage.tsx";
+import { RemoteActionLogRow } from "./SettingsDevicesMore.tsx";
 
 it.each([
   [null, "Always on", "/state/remote-actions.jsonl"],

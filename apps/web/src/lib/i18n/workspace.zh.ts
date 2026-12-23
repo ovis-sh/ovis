@@ -116,7 +116,6 @@ export const WORKSPACE_ZH: Record<string, string> = {
   "Open in worktree": "在工作树中打开",
   "Clone & checkout": "克隆并检出",
   "Create worktree & Start": "创建工作树并启动",
-  "Needs attention": "需要关注",
   "Checks running": "检查运行中",
   "Refresh pull requests": "刷新拉取请求",
   "Reading open pull requests via this PC's gh…": "正在通过此 PC 的 gh 读取打开的拉取请求…",

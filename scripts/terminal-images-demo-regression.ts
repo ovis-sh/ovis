@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
-import { openSettingsFolds } from "./settings-page.ts";
+import { openSettingsPage } from "./settings-page.ts";
 import { shownRows } from "./shown-rows.ts";
 import { squarePng } from "./terminal-demo-pictures.ts";
 
@@ -128,9 +128,8 @@ const print = async (page: Page, data: string, marker: string) => {
 };
 const picturesSwitch = async (page: Page) => {
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await page.getByRole("navigation", { name: "Settings" }).getByText("Terminal", { exact: true }).click();
-  await openSettingsFolds(page);
-  return page.getByRole("switch", { name: "Pictures in the terminal" });
+  await openSettingsPage(page, "terminal");
+  return page.getByRole("switch", { name: "Show pictures in the terminal", exact: true });
 };
 const closeSettings = async (page: Page) => {
   await page.keyboard.press("Escape");

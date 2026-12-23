@@ -4,7 +4,6 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const UPDATES_JA: Record<string, string> = {
-  "Updates": "更新",
   "Running {version}": "{version} を実行中",
   "Installing dependencies and building…": "依存関係をインストールしてビルドしています…",
   "Restarting the bridge…": "ブリッジを再起動しています…",
@@ -75,4 +74,5 @@ export const UPDATES_JA: Record<string, string> = {
   "Get beta updates": "ベータ版のアップデートを受け取る",
   "When the app opens, it checks for the next beta and offers to install it.": "アプリを開くと次のベータ版を確認し、インストールを提案します。",
   "Last checked {when}": "最終確認: {when}",
+  "newest latest version release upgrade automatic": "最新 バージョン アップグレード リリース 自動更新",
 };

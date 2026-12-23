@@ -79,7 +79,7 @@ export async function checkUsageMeters(browser: Browser, origin: string): Promis
     assert.equal(await strip.count(), 0);
     assert.deepEqual(asked, [], "no usage request before the user turns it on");
     await settingsButton.click();
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     assert.equal(await limits.getByRole("button", { name: "Off", exact: true }).getAttribute("aria-pressed"), "true");
     await limits.getByRole("button", { name: "Remaining", exact: true }).click();
     await page.keyboard.press("Escape");
@@ -130,16 +130,16 @@ export async function checkUsageMeters(browser: Browser, origin: string): Promis
 
     const names = () => page.locator(".usage-popover .usage-provider").evaluateAll((sections) => sections.map((section) => section.getAttribute("aria-label")));
     await settingsButton.click();
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     if (process.env.UI_EVIDENCE_DIR) {
-      await page.getByRole("tabpanel", { name: "Usage", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-settings.png") });
+      await page.locator(".settings-dialog .settings-body").screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-settings.png") });
     }
     await page.locator('.segmented[aria-label="Limit shown"]').getByRole("button", { name: "Weekly", exact: true }).click();
     await page.keyboard.press("Escape");
     assert.match(await strip.getAttribute("aria-label") ?? "", /^Subscription usage: Claude · me@example\.com 37% left, Codex · me@work\.example 9% left, Codex · me@example\.com 70% left,/);
     assert.equal(await page.locator(".usage-chip").nth(1).evaluate((chip) => chip.classList.contains("is-high")), true);
     await settingsButton.click();
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     const orderSaved = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/preferences"
       && (response.request().postDataJSON() as { settings?: Record<string, unknown> } | null)?.settings?.["usageOrder"] !== undefined, { timeout: 10_000 });
     await page.getByRole("button", { name: "Used", exact: true }).click();
@@ -162,7 +162,7 @@ export async function checkUsageMeters(browser: Browser, origin: string): Promis
     assert.equal((await orderSaved).status(), 200, "the moved order reached the server before this page closes");
 
     await settingsButton.click();
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     // The strip disappears before the shared preference's debounced save. Reload only once
     // the server has taken OFF, or its older ON value will turn usage back on during hydration.
     const usageOffSaved = page.waitForResponse((response) => response.request().method() === "PUT"
@@ -215,13 +215,13 @@ export async function checkUsageMeters(browser: Browser, origin: string): Promis
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
     // accounts no agent here signs in to are Usage's Other accounts
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     const accounts = page.locator(".usage-accounts");
     await accounts.first().scrollIntoViewIfNeeded();
     assert.equal(await accounts.locator(".usage-accounts-row").count(), 7);
     assert.equal(await accounts.evaluateAll((cards) => cards.every((card) => [...card.querySelectorAll(".usage-accounts-row")].every((row) => row.scrollWidth <= row.clientWidth))), true, "each account row fits the phone");
     if (process.env.UI_EVIDENCE_DIR) {
-      await page.getByRole("tabpanel", { name: "Usage", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-settings-phone.png") });
+      await page.locator(".settings-dialog .settings-body").screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-settings-phone.png") });
     }
   } finally {
     await phone.close();
@@ -330,7 +330,7 @@ async function checkRecordedAccounts(browser: Browser, origin: string): Promise<
 
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "agents");
     // a wide page shows the chosen agent (the only one here) beside the list, with its actions and accounts
     const row = page.locator('.agents-detail-panel[data-agent="claude"]');
     await row.getByRole("button", { name: "Sign in to Claude Code", exact: true }).waitFor();
@@ -339,7 +339,7 @@ async function checkRecordedAccounts(browser: Browser, origin: string): Promise<
     await row.locator(".usage-accounts-row").nth(1).waitFor();
     assert.deepEqual(await accountRows(row), [["Recorded by Oh My Pi · Session 69% left", "just now (record)"], ["Recorded by Oh My Pi · Session 13% left", "Old record · 3 h ago (record)"]]);
     assert.equal(await row.getByRole("button", { name: /Sign in again/ }).count(), 0);
-    if (process.env.UI_EVIDENCE_DIR) await page.getByRole("tabpanel", { name: "Agents", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-settings.png") });
+    if (process.env.UI_EVIDENCE_DIR) await page.locator(".settings-dialog .settings-body").screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-settings.png") });
     // removing one forgets a list entry: what stays is the tool's record, not a sign-in of this PC's
     await row.getByRole("button", { name: "Remove Claude · omp@example.com", exact: true }).click();
     const confirmation = page.getByRole("alertdialog");
@@ -376,7 +376,7 @@ async function checkRecordedAccounts(browser: Browser, origin: string): Promise<
 
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "agents");
     const row = page.locator('.agents-detail-panel[data-agent="claude"]');
     // the agent's own Sign in again, at its head (the details list it on the account too)
     await row.locator(".agents-summary").getByRole("button", { name: "Sign in again to Claude · me@team.example", exact: true }).waitFor();
@@ -390,7 +390,7 @@ async function checkRecordedAccounts(browser: Browser, origin: string): Promise<
       ["Recorded by Oh My Pi · just now · Session 80% left", "Failed (problem)"],
       ["Recorded by Oh My Pi · just now · Session 50% left", "Failed (problem)"],
     ]);
-    if (process.env.UI_EVIDENCE_DIR) await page.getByRole("tabpanel", { name: "Agents", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-signed-in-settings.png") });
+    if (process.env.UI_EVIDENCE_DIR) await page.locator(".settings-dialog .settings-body").screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-signed-in-settings.png") });
   } finally {
     await signedIn.close();
   }
@@ -440,14 +440,14 @@ async function checkRecordedAccounts(browser: Browser, origin: string): Promise<
     if (process.env.UI_EVIDENCE_DIR) await page.locator(".sidebar-shell").screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-popover-phone.png") });
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "agents");
     const row = page.locator('.agents-item[data-agent="claude"]');
     await row.locator(".agents-toggle").click();
     const accounts = row.locator(".usage-accounts-row");
     await accounts.nth(1).waitFor();
     assert.equal(await accounts.evaluateAll((rows) => rows.every((account) => account.scrollWidth <= account.clientWidth)), true, "each account row fits the phone");
     assert.deepEqual(await lineCounts(accounts.locator(".usage-account-fact:last-child")), [1, 1]);
-    if (process.env.UI_EVIDENCE_DIR) await page.getByRole("tabpanel", { name: "Agents", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-settings-phone.png") });
+    if (process.env.UI_EVIDENCE_DIR) await page.locator(".settings-dialog .settings-body").screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-recorded-settings-phone.png") });
   } finally {
     await phone.close();
   }
@@ -482,7 +482,7 @@ async function checkStatuslineSwitch(browser: Browser, origin: string): Promise<
 
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "more-usage");
     const statusline = page.getByRole("switch", { name: "Read Claude's limits from its status line", exact: true });
     await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Read Claude\'s limits from its status line"]')?.getAttribute("aria-checked") === "true");
     await statusline.click();
@@ -629,7 +629,7 @@ export async function checkUsageSignInAgain(browser: Browser, origin: string): P
       await openDrawer();
       await page.locator(".sidebar-footer-settings").click();
       // no agent on this fixture's PC signs in to these providers: the four accounts are Usage's Other accounts
-      await openSettingsPage(page, "Usage");
+      await openSettingsPage(page, "usage");
       const rows = page.locator(".settings-body:not([hidden]) .usage-accounts-row");
       await rows.nth(3).waitFor();
       assert.equal(await rows.count(), 4);
@@ -675,7 +675,7 @@ export async function checkUsageSignInAgain(browser: Browser, origin: string): P
     assert.equal(await popover.locator(".usage-note.is-problem").first().textContent(), "Sign-in expired. Open Claude to renew it.");
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Usage");
+    await openSettingsPage(page, "usage");
     await page.locator(".usage-accounts-row").nth(3).waitFor();
     assert.equal(await page.locator(".usage-accounts-row").count(), 4);
     assert.equal(await page.locator(".settings-dialog").getByRole("button", { name: /^Sign in again/ }).count(), 0, "no Sign in again in a watching device's Settings");

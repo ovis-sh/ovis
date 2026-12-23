@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { FileInput } from "lucide-react";
 import type { GhosttyConfigRead } from "../../../../packages/protocol/ghostty-config.ts";
 import { MAX_CUSTOM_THEMES, withImported } from "../lib/customThemes.ts";
 import { ghosttyImport, type GhosttyApplied, type GhosttyImport, type GhosttySkipped } from "../lib/ghosttyConfig.ts";
@@ -101,7 +100,6 @@ export function GhosttyConfigImport({ keepsHistory }: { keepsHistory: boolean })
   return (
     <>
       <SettingsRow
-        icon={FileInput}
         label={t("Ghostty config")}
         description={t("Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.")}
         keywords={`Ghostty ${t("Import")} config-file theme palette`}

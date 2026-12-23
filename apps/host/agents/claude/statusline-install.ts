@@ -1,7 +1,7 @@
 /**
  * Claude Code's status line, wrapped on request so the five-hour and weekly limits it is handed also
  * land in ~/.herdr/statusline-last.json (apps/host/agents/claude/statusline.ts reads them for Subscription usage).
- * Nothing turns this on by itself: Settings -> Subscription usage asks for it through
+ * Nothing turns this on by itself: Settings → Usage asks for it through
  * POST /api/usage/statusline (handleStatuslineRequest in apps/host/services/usage/usage.ts), which takes only on or off.
  *
  * It adds only its own directory, `herdr-statusline/` in Claude's config directory

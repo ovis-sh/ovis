@@ -194,7 +194,6 @@ export const FILES_JA: Record<string, string> = {
   "{failing} failing, {pending} pending, {passed} passed": "失敗 {failing}、待機 {pending}、成功 {passed}",
   "The pull request changed since it was shown. Refresh it, then merge.": "表示後にプルリクエストが変わりました。更新してからマージしてください。",
   "This base branch merges through a merge queue; merge it on GitHub.": "このベースブランチはマージキューでマージされます。GitHub でマージしてください。",
-  "File text size": "ファイルの文字サイズ",
   "Decrease file text size": "ファイルの文字を小さく",
   "Increase file text size": "ファイルの文字を大きく",
   "Outline": "目次",

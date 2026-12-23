@@ -15,9 +15,30 @@
   padding-top: var(--space-2);
 }
 
+/* the panel's own line is already over what comes first */
+.agents-detail-panel > .agents-details > .agents-detail-card:first-child {
+  border-top: 0;
+}
+
 .agents-details .agents-detail-card > .settings-row,
 .agents-details .agents-detail-card > .settings-item {
   padding-inline: 0;
+}
+
+/* an agent's model and effort stand at the end of their rows, as any other choice does */
+.agents-choice {
+  display: inline-flex;
+  max-width: 60%;
+  margin-inline-end: calc(-1 * var(--space-2-5));
+}
+
+.agents-choice > .model-field-button {
+  width: auto;
+}
+
+.agents-choice > .input {
+  width: 11rem;
+  margin-inline-end: var(--space-2-5);
 }
 
 .agents-details .agents-accounts > .usage-accounts-row {
@@ -33,17 +54,6 @@
   .settings-row.is-wide > .settings-fact {
     max-width: none;
     text-align: start;
-  }
-}
-
-/* Settings → Permissions: one width for every agent's choice, so the column's edge is straight */
-@media (min-width: 641px) {
-  [data-section="agent-permissions"] .settings-select-wrap {
-    width: 11rem;
-  }
-
-  [data-section="agent-permissions"] .settings-select {
-    width: 100%;
   }
 }
 
@@ -71,6 +81,10 @@
 @container launch-models (max-width: 640px) {
   .models-heading {
     display: none;
+  }
+
+  .models-heading + .settings-row {
+    border-top: 0;
   }
 
   .settings-row.is-wide {

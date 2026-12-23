@@ -8,12 +8,13 @@ import { appContext } from "./app-context.ts";
 import { buildDemoApp, buildDevelopmentDemoApp } from "./demo-build.ts";
 import { DEMO_FILE_PREVIEW_SCRIPT } from "./demo-file-preview.ts";
 import { partUnits } from "./script-parts.ts";
-import { openSettingsFolds, openSettingsPage, themeSide } from "./settings-page.ts";
+import { openSettingsPage, settingRow, settingsPageShown, themeSide } from "./settings-page.ts";
 import { SETTINGS, closeSettings, dialogOf, historyHolds, openPalette, openSettings } from "./settings-pages-harness.ts";
 import { DEMO_HC_VERSION } from "../apps/web/site/demo/fixtures.ts";
 import machinesFixture from "../apps/web/site/demo/fixtures/machines.json";
 import { DEFAULT_SETTINGS, TERMINAL_FONT_DEFAULT_DESKTOP, TERMINAL_FONT_DEFAULT_MOBILE } from "../apps/web/src/lib/settings-model.ts";
 import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from "../apps/web/src/lib/settings-sanitize.ts";
+import type { SettingsPageId } from "../apps/web/src/lib/settingsPages.ts";
 import { checkChromeTmpdir } from "./chrome-path.ts";
 
 // All files and HTTP traffic stay in these disposable, loopback-only apps; no herdr session is opened.
@@ -105,15 +106,20 @@ async function focusKept(browser: import("playwright-core").Browser, url: string
     const dialog = dialogOf(page);
     const focusedOn = (selector: string) => page.evaluate((selector) => document.activeElement?.matches(selector) ?? false, selector);
 
-    await openSettingsPage(page, "Terminal");
-    await dialog.getByRole("tab", { name: "Terminal", exact: true }).click();
-    await dialog.getByRole("button", { name: "Edit key bar", exact: true }).click();
-    await page.getByRole("dialog", { name: "Key bar", exact: true }).waitFor();
-    await page.locator(".settings-dialog").getByRole("button", { name: "Back to settings", exact: true }).click();
-    await dialog.getByRole("tabpanel", { name: "Terminal", exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Edit key bar", "after a press on the open page's tab, Back from the key bar editor returns to Edit key bar");
+    await openSettingsPage(page, "more");
+    await dialog.getByRole("tab", { name: "More settings", exact: true }).click();
+    const steps = ["more", "more-typing", "key-bar"] as const;
+    for (const to of steps.slice(1)) {
+      await dialog.locator(`[data-opens="${to}"]`).click();
+      await settingsPageShown(page, to);
+    }
+    for (const [at, to] of [...steps.entries()].reverse().slice(1)) {
+      await dialog.locator(".settings-back").click();
+      await settingsPageShown(page, to);
+      assert.equal(await focusedOn(`[data-opens="${steps[at + 1]!}"]`), true, `after a press on the open page's tab, Back from ${steps[at + 1]!} returns to the row that opened it`);
+    }
 
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "agents");
     await page.evaluate(() => {
       const passing = window.fetch, held: (() => void)[] = [];
       (window as unknown as { releaseCatalog: () => void }).releaseCatalog = () => { window.fetch = passing; for (const go of held.splice(0)) go(); };
@@ -162,12 +168,9 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       }
 
       await search.fill("Font SIZE");
-      const found = await shown();
-      assert.deepEqual(found.map(([name]) => name), ["Appearance"], `${width}px: "font size" finds settings on Appearance only`);
-      for (const [name, label] of [["Appearance", "Interface font size"], ["Appearance", "Chat font"], ["Appearance", "Terminal font"]] as const) {
-        assert.ok(found.find(([page]) => page === name)?.[1].includes(label), `${width}px: ${label} is found under ${name}`);
-      }
-      assert.equal(await dialog.getByRole("tablist").isVisible(), width !== 390, `${width}px: a phone's results take the list's place`);
+      assert.deepEqual(await shown(), [["Appearance › Text", ["Interface font size", "Chat font size", "Terminal font size"]], ["More settings › Appearance", ["File text size"]]], `${width}px: "font size" finds each size under the page it is on`);
+      assert.equal(await dialog.getByRole("tablist").count(), width === 390 ? 0 : 1, `${width}px: the menu of a computer stays beside the results`);
+      assert.equal(await dialog.locator("[data-page]").count(), 0, `${width}px: the results take the page's place`);
 
       const baseSize = width === 390 ? TERMINAL_FONT_DEFAULT_MOBILE : TERMINAL_FONT_DEFAULT_DESKTOP;
       const steppedSize = baseSize + 1;
@@ -220,8 +223,8 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       await page.waitForFunction((expected) => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").terminalFontSize === expected, steppedSize);
 
       await search.fill("quick replies");
-      // the Lean key bar carries a Quick replies key, so its layout row is found too
-      assert.deepEqual(await shown(), [["Chat", ["Show above the message box"]], ["Terminal", ["Key bar layout"]]], `${width}px: the Quick replies group's setting is found by the group's name`);
+      // the Lean key bar carries a Quick replies key, so its row is found too, on the page this device has it on
+      assert.deepEqual(await shown(), width === 390 ? [["Typing", ["Key bar"]], ["Typing › Quick replies", ["Show above the message box"]]] : [["Typing › Quick replies", ["Show above the message box"]], ["More settings › Typing", ["Key bar"]]], `${width}px: the setting of Quick replies is found by its page's name`);
 
       await search.click();
       await search.fill("sound");
@@ -246,36 +249,37 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       assert.equal(await search.evaluate((field) => field === document.activeElement), true, `${width}px: and gives the field the focus`);
 
       await search.fill("menus dialogs");
-      await results.getByRole("combobox", { name: "Interface font", exact: true }).selectOption("custom");
-      await results.getByRole("textbox", { name: "Custom interface font", exact: true }).waitFor();
-      await results.getByRole("combobox", { name: "Interface font", exact: true }).selectOption("default");
-      assert.equal(await page.locator(".settings-dialog").count(), 1, `${width}px: and keeps Settings open`);
+      assert.deepEqual(await shown(), [["Appearance › Text", ["Interface font size"]]], `${width}px: a setting is found by the words of its sentence, which its row does not write`);
+      assert.equal(await page.locator(".settings-dialog").count(), 1, `${width}px: and the Escapes kept Settings open`);
 
-      if (width === 390) {
-        await search.fill("key bar");
-        await results.getByRole("button", { name: "Edit key bar", exact: true }).click();
-        await page.getByRole("dialog", { name: "Key bar", exact: true }).waitFor();
-        await historyHolds(page, "the key bar opened from a search", () => (history.state as { "ovis:settings"?: { page: string | null; keyBar: boolean } } | null)?.["ovis:settings"]?.keyBar === true);
-        await page.goBack();
-        await dialog.getByRole("tabpanel", { name: "Terminal", exact: true }).waitFor();
-        await page.goBack();
-        await dialog.getByRole("tablist").waitFor();
-        assert.equal(await page.locator(".settings-dialog").count(), 1, "390px: Back from the key bar opened by a search leaves Settings open");
-      }
+      // a list with a page of its own is no result: the row that opens it is, and Back goes the way a person would have come
+      const [words, listPage, from] = width === 390 ? ["key bar", "key-bar", "typing"] as const : ["interface font", "font-interface", "text"] as const;
+      await search.fill(words);
+      await results.locator(`[data-opens="${listPage}"]`).click();
+      await settingsPageShown(page, listPage);
+      await historyHolds(page, `${listPage} opened from a search`, width === 390 ? () => (history.state as { "ovis:settings"?: { page: string | null } } | null)?.["ovis:settings"]?.page === "key-bar" : () => (history.state as { "ovis:settings"?: { page: string | null } } | null)?.["ovis:settings"]?.page === "font-interface");
+      await page.goBack();
+      await settingsPageShown(page, from);
+      await page.goBack();
+      await settingsPageShown(page, "appearance");
+      assert.equal(await page.locator(".settings-dialog").count(), 1, `${width}px: Back from a page opened by a search leaves Settings open`);
 
-      await search.fill("zzqxv nothing");
+      await search.fill("zzqxv density");
+      await dialog.getByRole("status").filter({ hasText: "The closest settings:" }).waitFor();
+      assert.deepEqual(await shown(), [["Appearance › Text", ["Density"]]], `${width}px: with nothing that has every word, what has one of them is shown`);
+      await search.fill("zzqxv qqvzx");
       await dialog.getByRole("status").filter({ hasText: "No settings match." }).waitFor();
       assert.deepEqual(await shown(), [], `${width}px: no page is drawn when nothing matches`);
 
       await search.press("Escape");
       assert.equal(await search.inputValue(), "");
       assert.equal(await results.count(), 0);
-      assert.equal(await dialog.getByRole("tablist").isVisible(), true, `${width}px: the list of pages is back`);
+      await settingsPageShown(page, "appearance");
       assert.equal(await page.locator(".settings-dialog").count(), 1, `${width}px: Escape on a search does not close Settings`);
 
       await search.fill("sound");
       await results.getByRole("button", { name: "Open Alerts", exact: true }).click();
-      await dialog.getByRole("tabpanel", { name: "Alerts", exact: true }).waitFor();
+      await settingsPageShown(page, "alerts");
       assert.equal(await search.count() === 0 || await search.inputValue() === "", true, `${width}px: opening a page ends the search`);
       if (width === 1440) {
         await search.press("Escape");
@@ -289,7 +293,8 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
   console.log("PASS Settings' search at 1440 and 390px: settings of every page found and changed in place, groups by name, pages opened, nothing matching said, Escape empties first");
 }
 
-async function foldedGroups(browser: import("playwright-core").Browser, url: string): Promise<void> {
+/** What most people never change is behind More settings: counted where this device changed it, and led to by the list, a search and a link. */
+async function moreSettings(browser: import("playwright-core").Browser, url: string): Promise<void> {
   for (const width of [1440, 390] as const) {
     const context = await appContext(browser, width === 390 ? { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, locale: "en" } : { viewport: { width, height: 900 }, locale: "en" });
     try {
@@ -301,25 +306,26 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       await page.locator(".conn-live").waitFor({ state: "attached" });
       await openSettings(page);
       const dialog = dialogOf(page);
-      await dialog.getByRole("tab", { name: "Appearance", exact: true }).click();
-      const panel = dialog.getByRole("tabpanel", { name: "Appearance", exact: true });
-      const more = panel.locator("details.settings-fold[data-fold='more']");
-      assert.equal(await more.evaluate((fold) => (fold as HTMLDetailsElement).open), false, `${width}px: More settings starts folded`);
-      assert.equal(await panel.getByRole("switch", { name: "Background workspaces apart", exact: true }).isVisible(), false, `${width}px: its rows are out of the first view`);
       // the hover peek a phone has no pointer for is neither listed nor counted there
-      assert.equal(await more.locator(".settings-fold-changed").textContent(), width === 390 ? "1 changed" : "2 changed", `${width}px: the line counts what this device changed inside`);
-      await more.locator("> summary").click();
-      await panel.getByRole("switch", { name: "Background workspaces apart", exact: true }).waitFor();
-      assert.equal(await panel.getByRole("switch", { name: "Show the sidebar on hover", exact: true }).count(), width === 390 ? 0 : 1, `${width}px: the hover peek is offered only with a pointer`);
+      const count = width === 390 ? "1 changed" : "2 changed";
+      if (width === 390) assert.equal(await dialog.locator('[data-opens="more"] .settings-value').textContent(), count, "390px: the first screen counts what this device changed behind More settings");
+      const apart = dialog.getByRole("switch", { name: "Background workspaces apart", exact: true });
+      await openSettingsPage(page, "sidebar");
+      assert.equal(await apart.count(), 0, `${width}px: a rarely used setting is not on the page in front`);
+      await openSettingsPage(page, "more");
+      assert.equal(await dialog.locator('[data-opens="more-sidebar"] .settings-value').textContent(), count, `${width}px: its line counts what this device changed there`);
       // a phone has no keyboard for Shortcuts
-      assert.equal(await dialog.getByRole("tab", { name: "Shortcuts", exact: true }).count(), width === 390 ? 0 : 1, `${width}px: Shortcuts only beside a keyboard`);
+      assert.equal(await dialog.locator('[data-opens="shortcuts"]').count(), width === 390 ? 0 : 1, `${width}px: Shortcuts only beside a keyboard`);
+      await openSettingsPage(page, "more-sidebar");
+      await apart.waitFor();
+      assert.equal(await dialog.getByRole("switch", { name: "Show the sidebar on hover", exact: true }).count(), width === 390 ? 0 : 1, `${width}px: the hover peek is offered only with a pointer`);
 
       await closeSettings(page);
       await openSettings(page);
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("background workspaces");
       await dialog.getByRole("region", { name: "Search results", exact: true }).getByRole("switch", { name: "Background workspaces apart", exact: true }).waitFor();
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("sandbox");
-      // Codex's sandbox and approvals is its row on Permissions, named by the agent
+      // Codex's sandbox and approvals is its row of Permissions, named by the agent
       await dialog.getByRole("region", { name: "Search results", exact: true }).locator("#settings-codex-launch-mode").waitFor();
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("effort");
       const found = dialog.getByRole("region", { name: "Search results", exact: true });
@@ -339,19 +345,19 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       await collapse.getByRole("button", { name: "Commands & updates" }).click();
       await page.goto(chatSettings);
       await collapse.getByRole("button", { name: "Commands & updates", pressed: true }).waitFor();
-      assert.equal(await page.locator(".settings-body:not([hidden]) [data-section='conversation']").evaluate((group) => document.activeElement === group), true, `${width}px: chat-more lands on Conversation`);
+      assert.equal(await page.locator(".settings-body [data-section='conversation-more']").evaluate((group) => document.activeElement === group), true, `${width}px: a link to the chat's rarely used group lands on it`);
       await closeSettings(page);
 
       await page.goto(`${url}?settings=chat&section=composer-more`);
       const queued = page.getByRole("switch", { name: "Send queued messages automatically", exact: true });
       await queued.waitFor();
-      assert.equal(await page.locator(".settings-body:not([hidden]) [data-section='composer-more']").evaluate((group) => group.closest("details")?.open === true && document.activeElement === group), true, `${width}px: the link opened the fold and focused its group`);
+      assert.equal(await page.locator(".settings-body [data-section='composer-more']").evaluate((group) => document.activeElement === group), true, `${width}px: and one to the message box's`);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
     }
   }
-  console.log("PASS folded groups at 1440 and 390px: closed on opening with a count of what changed, opened by a click, a link to a group inside and a search");
+  console.log("PASS More settings at 1440 and 390px: not on the pages in front, counted where something is changed, opened by its line, a search and a link to a group of it");
 }
 
 async function runtimeInUse(browser: import("playwright-core").Browser, url: string): Promise<void> {
@@ -363,9 +369,9 @@ async function runtimeInUse(browser: import("playwright-core").Browser, url: str
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      // this PC's runtimes are Runtime's: one row each, herdr-core (the default) first, the one served saying In use
+      // this PC's runtimes are a group of the Terminal page: one row each, herdr-core (the default) first, the one served saying In use
       await page.goto(`${url}?settings=runtime`);
-      const panel = dialogOf(page).getByRole("tabpanel", { name: "Runtime", exact: true });
+      const panel = dialogOf(page).locator("[data-section='runtime']");
       const rowOf = (name: string) => panel.locator(".settings-row").filter({ has: page.locator(".settings-label").getByText(name, { exact: true }) });
       const core = rowOf("herdr-core"), tui = rowOf("herdr TUI");
       await tui.getByText(inUse, { exact: true }).waitFor();
@@ -388,7 +394,7 @@ async function runtimeInUse(browser: import("playwright-core").Browser, url: str
       await context.close();
     }
   }
-  console.log("PASS Runtime lists herdr-core and herdr TUI, names the one in use, and offers Use this only with two installed, asking first");
+  console.log("PASS Terminal runtime lists herdr-core and herdr TUI, names the one in use, and offers Use this only with two installed, asking first");
 }
 
 async function installedNotes(browser: import("playwright-core").Browser, url: string): Promise<void> {
@@ -415,7 +421,7 @@ async function installedNotes(browser: import("playwright-core").Browser, url: s
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${url}?settings=about`);
-    const panel = dialogOf(page).getByRole("tabpanel", { name: "About", exact: true });
+    const panel = await settingsPageShown(page, "about");
     await panel.getByRole("region", { name: "What the last update brought", exact: true }).getByText("A fixture release note.").waitFor();
     assert.equal(await panel.getByRole("heading", { name: "Updates", exact: true }).count(), 1, "the Updates section keeps its name");
     await panel.getByText(/^Running v/).waitFor();
@@ -423,10 +429,10 @@ async function installedNotes(browser: import("playwright-core").Browser, url: s
   } finally {
     await context.close();
   }
-  console.log("PASS About's compact Updates line keeps what the last update brought, its name and the running version");
+  console.log("PASS Updates & help's compact Updates line keeps what the last update brought, its name and the running version");
 }
 
-async function alertChipsReset(browser: import("playwright-core").Browser, url: string): Promise<void> {
+async function alertResets(browser: import("playwright-core").Browser, url: string): Promise<void> {
   const context = await appContext(browser, { viewport: { width: 1280, height: 800 }, locale: "en" });
   try {
     await context.addInitScript((settings) => {
@@ -437,19 +443,29 @@ async function alertChipsReset(browser: import("playwright-core").Browser, url: 
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${url}?settings=alerts`);
-    const chips = dialogOf(page).getByRole("group", { name: "Alert me when", exact: true });
-    const pressed = async () => Object.fromEntries(await Promise.all(["Needs input", "Needs permission", "Long turn finished", "Any turn finished", "Task for another agent finished", "Stopped on an error"]
-      .map(async (name) => [name, await chips.getByRole("button", { name, exact: true }).getAttribute("aria-pressed")])));
-    await chips.waitFor();
-    assert.deepEqual(await pressed(), { "Needs input": "true", "Needs permission": "false", "Long turn finished": "true", "Any turn finished": "true", "Task for another agent finished": "true", "Stopped on an error": "false" }, "every turn lights the long turns too");
-    await dialogOf(page).getByRole("button", { name: "Restore defaults: Alert me when", exact: true }).click();
-    await dialogOf(page).getByRole("button", { name: "Restore defaults: Alert me when", exact: true }).waitFor({ state: "detached" });
-    assert.deepEqual(await pressed(), { "Needs input": "true", "Needs permission": "true", "Long turn finished": "true", "Any turn finished": "false", "Task for another agent finished": "false", "Stopped on an error": "true" }, "↺ puts back all six");
+    const dialog = dialogOf(page);
+    const restore = async (name: string): Promise<void> => {
+      const button = dialog.getByRole("button", { name: `Restore defaults: ${name}`, exact: true });
+      await button.click();
+      await button.waitFor({ state: "detached" });
+    };
+    await settingsPageShown(page, "alerts");
+    const finishes = dialog.getByRole("group", { name: "An agent finishes", exact: true }).locator("[aria-pressed='true']");
+    assert.equal(await finishes.textContent(), "Every turn");
+    await restore("An agent finishes");
+    assert.equal(await finishes.textContent(), "A minute or more", "↺ puts back when a finished turn alerts");
+    // the finer ones are kept apart from the settings (lib/alertFilters.ts), and go back the same way
+    await openSettingsPage(page, "more-alerts");
+    const kinds = ["Needs permission", "Stopped on an error", "Task for another agent finished"] as const;
+    const on = () => Promise.all(kinds.map((name) => dialog.getByRole("switch", { name, exact: true }).getAttribute("aria-checked")));
+    assert.deepEqual(await on(), ["false", "false", "true"]);
+    for (const name of kinds) await restore(name);
+    assert.deepEqual(await on(), ["true", "true", "false"], "↺ puts back each of the finer alerts");
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
   }
-  console.log("PASS Alerts' chips: every turn lights the long turns, and ↺ restores all six");
+  console.log("PASS Alerts: ↺ puts back when a finished turn alerts, and each of the finer alerts behind More settings");
 }
 
 /**
@@ -499,14 +515,14 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         };
       }), service);
       await openSettings(page);
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "environments");
       const list = page.locator("[data-section='devices'] .my-pcs");
       const accountRows = list.locator(".devices-row").filter({ hasText: /home-server|office-mac/ });
       await accountRows.nth(1).waitFor();
       assert.deepEqual(await accountRows.locator(".devices-kind").allTextContents(), ["PC", "PC"], `each account PC is marked PC (${width}px, ${theme})`);
       const style = await list.evaluate((node) => {
         const row = node.querySelector(".devices-row:not([data-testid='this-pc'])")!;
-        return { listStyle: getComputedStyle(node).listStyleType, display: getComputedStyle(row).display, border: getComputedStyle(row).borderBottomStyle };
+        return { listStyle: getComputedStyle(node).listStyleType, display: getComputedStyle(row).display, border: getComputedStyle(row).borderTopStyle };
       });
       assert.deepEqual(style, { listStyle: "none", display: "flex", border: "solid" }, `the account's PCs are styled rows in My devices (${width}px, ${theme})`);
       assert.equal(await page.locator("[data-section='account'] .relay-shell-pcs").count(), 0, "the Account group does not list the PCs a second time");
@@ -613,7 +629,7 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             }), service);
           }
           await openSettings(page);
-          await openSettingsPage(page, "PCs & devices");
+          await openSettingsPage(page, "environments");
           let account = page.locator("[data-section='account']");
           const shot = async (name: string) => {
             if (!process.env.UI_EVIDENCE_DIR) return;
@@ -640,7 +656,6 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
               assert.deepEqual(await buttons.allTextContents(), ["Continue with GitHub"], `no Google button while the service offers none (${width}px)`);
             }
           } else {
-            assert.equal(await account.evaluate((group) => group.closest("details") === null), true, "the Account group is not folded away");
             // the account is one line: who is signed in, Manage account and Sign out; the rest waits in Manage account's sheet
             const head = account.locator(".account-head");
             await head.getByText("Signed in with Google", { exact: true }).waitFor();
@@ -691,38 +706,45 @@ async function rowResets(browser: import("playwright-core").Browser, url: string
     page.on("pageerror", (error) => errors.push(error.message));
     const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!) as Record<string, unknown>);
     const reset = (row: string) => page.getByRole("button", { name: `Restore defaults: ${row}`, exact: true });
-    await page.goto(`${url}?settings=appearance`);
-    await page.locator(".conn-live").waitFor({ state: "attached" });
-    await page.locator(".theme-cards:has([data-theme-card])").waitFor();
-    const mode = page.getByRole("group", { name: "Theme", exact: true });
-    await mode.getByRole("button", { name: "Light", exact: true }).click();
-    await page.getByRole("radiogroup", { name: "Light theme", exact: true }).waitFor();
-    await mode.getByRole("button", { name: "Dark", exact: true }).click();
-    await page.getByRole("radiogroup", { name: "Dark theme", exact: true }).waitFor();
-
-    assert.equal(await reset("Terminal font").count(), 0, "no ↺ while the terminal font and size are the defaults");
+    const text = async (): Promise<void> => {
+      await page.goto(`${url}?settings=text`);
+      await page.locator(".conn-live").waitFor({ state: "attached" });
+      await settingsPageShown(page, "text");
+    };
+    await text();
+    assert.equal(await reset("Terminal font size").count(), 0, "no ↺ while the terminal font size is the default");
     await page.getByRole("button", { name: "Increase terminal font size", exact: true }).click();
-    await reset("Terminal font").waitFor();
+    await reset("Terminal font size").waitFor();
     assert.equal((await saved())["terminalFontSize"], TERMINAL_FONT_DEFAULT_DESKTOP + 1);
-    await reset("Terminal font").focus();
+    await reset("Terminal font size").focus();
     await page.keyboard.press("Enter");
-    await reset("Terminal font").waitFor({ state: "detached" });
-    assert.equal(await page.evaluate(() => document.activeElement?.closest(".settings-row")?.querySelector(".settings-label")?.textContent), "Terminal font", "the row keeps the focus once its ↺ goes");
-    const fonts = await saved();
-    assert.deepEqual([fonts["terminalFontSize"], fonts["terminalFontFamily"] ?? DEFAULT_SETTINGS.terminalFontFamily], [TERMINAL_FONT_DEFAULT_DESKTOP, DEFAULT_SETTINGS.terminalFontFamily], "↺ puts back the size and the font of its row");
+    await reset("Terminal font size").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.activeElement?.closest(".settings-row")?.querySelector(".settings-label")?.textContent), "Terminal font size", "the row keeps the focus once its ↺ goes");
+    assert.equal((await saved())["terminalFontSize"], TERMINAL_FONT_DEFAULT_DESKTOP, "↺ puts back the size");
 
-    const uiFont = page.getByLabel("Interface font", { exact: true });
-    await uiFont.selectOption("custom");
-    const custom = page.getByRole("textbox", { name: "Custom interface font", exact: true });
-    await custom.fill('"Noto Sans JP"');
-    await custom.press("Enter");
-    await reset("Interface font").click();
-    await custom.waitFor({ state: "detached" });
-    assert.equal(await uiFont.inputValue(), "default", "the select shows Default once the font is put back");
-    await page.goto(`${url}?settings=appearance`);
-    await page.locator(".theme-cards:has([data-theme-card])").waitFor();
-    assert.equal(await page.getByLabel("Interface font", { exact: true }).inputValue(), "default", "the font put back stays put back after a reload");
+    // a font is picked from a list; a name somebody typed in an earlier version is one of its choices
+    const typed = "Typed Before Sans";
+    await page.evaluate((typed) => localStorage.setItem("ovis:ui-font", JSON.stringify(typed)), typed);
+    await text();
+    const fontNow = settingRow(page, "font-interface").locator(".settings-value");
+    assert.equal(await fontNow.textContent(), typed, "the row names the font typed before");
+    await openSettingsPage(page, "font-interface");
+    const fonts = page.getByRole("radiogroup", { name: "Interface font", exact: true });
+    assert.deepEqual((await fonts.locator("[aria-checked='true']").innerText()).split("\n").filter((line) => line.trim() !== ""), [typed, "Your own font"], "it is the choice of the list");
+    await fonts.getByRole("radio", { name: /^Default/ }).click();
+    await fonts.locator("[data-font=''][aria-checked='true']").waitFor();
+    assert.equal(await fonts.getByRole("radio", { name: typed }).count(), 1, "and stays one tap away while the list is open");
+    await text();
+    assert.equal(await fontNow.textContent(), "Default", "the font put back stays put back after a reload");
 
+    // the colors of the side on the screen stand first
+    const mode = page.getByRole("radiogroup", { name: "Theme", exact: true });
+    for (const [name, first] of [["Light", "light-theme"], ["Dark", "dark-theme"]] as const) {
+      await openSettingsPage(page, "appearance");
+      await mode.getByRole("radio", { name, exact: true }).click();
+      await openSettingsPage(page, "colors");
+      assert.equal(await page.locator(".settings-dialog [data-section$='-theme']").first().getAttribute("data-section"), first, `with ${name} on, Colors has its themes first`);
+    }
     const dark = themeSide(page, "dark");
     await dark.selectOption("dracula");
     await page.waitForFunction(() => document.documentElement.dataset.palette === "dracula");
@@ -737,8 +759,8 @@ async function rowResets(browser: import("playwright-core").Browser, url: string
     await page.keyboard.press("ArrowRight");
     const next = listed[listed.indexOf(DEFAULT_SETTINGS.darkTheme) + 1]!;
     await page.waitForFunction((id) => document.documentElement.dataset.palette === id, next);
-    assert.equal(await cards.locator('[role="radio"][aria-checked="true"]').getAttribute("data-theme-card"), next, "ArrowRight picks the next card");
-    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset["themeCard"]), next, "the picked card takes the focus");
+    assert.equal(await cards.locator('[role="radio"][aria-checked="true"]').getAttribute("data-picture"), next, "ArrowRight picks the next theme");
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset["picture"]), next, "the picked theme takes the focus");
     await page.keyboard.press("Home");
     await page.waitForFunction((id) => document.documentElement.dataset.palette === id, listed[0]!);
 
@@ -746,7 +768,7 @@ async function rowResets(browser: import("playwright-core").Browser, url: string
   } finally {
     await context.close();
   }
-  console.log("PASS Appearance: ↺ shows only off the default and puts back its row's keys; theme cards pick by arrow and follow the Theme mode");
+  console.log("PASS ↺ shows only off the default and puts back what its row keeps; a font typed before is a choice of the list; themes pick by the arrows and Home, those of the side on the screen first");
 }
 
 async function rowSentences(browser: import("playwright-core").Browser, url: string): Promise<void> {
@@ -756,10 +778,10 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
   const drawn = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const rowOf = (page: Page, name: string) => page.locator(".settings-body:not([hidden]) .settings-row").filter({ has: page.getByText(name, { exact: true }) }).first();
   const describes = (control: import("playwright-core").Locator) => control.evaluate((node) => document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? null);
-  const appearance = async (page: Page, query = ""): Promise<void> => {
-    await page.goto(`${url}?settings=appearance${query}`);
+  const show = async (page: Page, id: SettingsPageId, query = ""): Promise<void> => {
+    await page.goto(`${url}?settings=${id}${query}`);
     await page.locator(".conn-live").waitFor({ state: "attached" });
-    await page.locator(".theme-cards:has([data-theme-card])").waitFor();
+    await settingsPageShown(page, id);
   };
 
   // Settings is a page of its own beside a phone's width, its rows the content width at 1440: at 900 the page's column
@@ -770,20 +792,20 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     const page = await desktop.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await appearance(page);
+    await show(page, "chat");
     const sentence = page.locator(".settings-help");
-    const density = rowOf(page, "Density");
-    const control = page.getByRole("group", { name: "Density", exact: true });
+    const thinking = rowOf(page, "Show thinking");
+    const control = page.getByRole("group", { name: "Show thinking", exact: true });
     const text = await describes(control);
-    assert.ok(text !== null && text.trim() !== "", "Density's control is described by its row's sentence");
+    assert.ok(text !== null && text.trim() !== "", "Show thinking's control is described by its row's sentence");
     assert.equal(await sentence.count(), 0, "no sentence over the page until something asks for one");
 
-    await density.locator(".settings-label").hover();
+    await thinking.locator(".settings-label").hover();
     await sentence.waitFor();
     assert.equal(await sentence.textContent(), text, "the sentence over the page is the one that describes the control");
-    const boxes = await density.evaluate((row) => {
+    const boxes = await thinking.evaluate((row) => {
       const box = (node: Element) => { const rect = node.getBoundingClientRect(); return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }; };
-      const below = row.closest(".settings-section")?.nextElementSibling?.querySelector(".settings-row") ?? row.nextElementSibling;
+      const below = row.nextElementSibling;
       return { sentence: box(document.querySelector(".settings-help")!), row: box(row), control: box(row.querySelector(".settings-segmented")!), below: below ? box(below) : null };
     });
     assert.ok(boxes.sentence.top < boxes.row.top, "the sentence is above its row");
@@ -797,11 +819,12 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     assert.equal(await page.locator(".settings-dialog").count(), 1, "Escape closed the sentence, not Settings");
     await page.mouse.move(2, 2);
 
+    await show(page, "terminal");
     const withSentence = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".settings-body:not([hidden]) .settings-row")]
       .filter((row) => row.checkVisibility() && row.querySelector(":scope > .settings-row-text > .visually-hidden[id]") !== null)
       .map((row) => row.querySelector(".settings-label")?.textContent ?? ""));
-    let covered: { row: string; x: number; y: number; beside: number } | null = null;
-    for (const name of ["Density", ...withSentence.filter((other) => other !== "Density")]) {
+    let covered: { row: string; x: number; y: number; beside: number; clear: number } | null = null;
+    for (const name of withSentence) {
       await rowOf(page, name).locator(".settings-label").first().hover();
       await sentence.waitFor();
       covered = await page.evaluate((name) => {
@@ -812,7 +835,7 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
             const box = control.getBoundingClientRect();
             const [left, right, top, bottom] = [Math.max(box.left, tip.left), Math.min(box.right, tip.right), Math.max(box.top, tip.top), Math.min(box.bottom, tip.bottom)];
             const beside = box.top - tip.top > 6 ? (tip.top + box.top) / 2 : tip.bottom - box.bottom > 6 ? (box.bottom + tip.bottom) / 2 : null;
-            if (box.height > 0 && right - left > 4 && bottom - top > 4 && beside !== null) return { row: row.querySelector(".settings-label")?.textContent ?? "", x: (left + right) / 2, y: (top + bottom) / 2, beside };
+            if (box.height > 0 && right - left > 4 && bottom - top > 4 && left - tip.left > 20 && beside !== null) return { row: row.querySelector(".settings-label")?.textContent ?? "", x: (left + right) / 2, y: (top + bottom) / 2, beside, clear: tip.left + 10 };
           }
         }
         return null;
@@ -823,6 +846,8 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     }
     assert.ok(covered !== null, "some row's sentence lies on the control of another row at this width");
     const lying = await sentence.textContent();
+    // up the side of the sentence that lies on no control, then across it
+    await page.mouse.move(covered.clear, covered.beside, { steps: 4 });
     await page.mouse.move(covered.x, covered.beside, { steps: 4 });
     await drawn(page);
     assert.equal(await sentence.textContent(), lying, "above or below the control it lies on, the sentence keeps the pointer");
@@ -879,8 +904,9 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     // a search hides a row while its sentence shows: the row is removed under a still pointer, which sends no
     // leave, and the sentence does not come back with the row once the pointer is elsewhere
     const search = page.getByRole("searchbox", { name: "Search settings", exact: true });
+    const density = page.getByRole("group", { name: "Density", exact: true });
     await search.fill("densit");
-    await control.waitFor();
+    await density.waitFor();
     await page.locator(".settings-row").filter({ has: page.getByText("Density", { exact: true }) }).first().locator(".settings-label").hover();
     await sentence.waitFor();
     await search.focus();
@@ -889,14 +915,14 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     await page.getByRole("status").filter({ hasText: "No settings match." }).waitFor();
     await page.mouse.move(2, 2);
     for (let erased = 0; erased < 4; erased += 1) await page.keyboard.press("Backspace");
-    await control.waitFor();
+    await density.waitFor();
     await page.keyboard.press("Backspace");
-    await control.waitFor();
+    await density.waitFor();
     await drawn(page);
     assert.equal(await sentence.count(), 0, "a row the search hid comes back without its sentence");
-    await appearance(page);
+    await show(page, "chat");
 
-    await control.getByRole("button", { name: "Comfortable", exact: true }).focus();
+    await control.getByRole("button", { name: "Folded", exact: true }).focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
     await sentence.waitFor();
@@ -908,8 +934,8 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
       const row = document.activeElement?.closest(".settings-row");
       return { name: row?.querySelector(".settings-label")?.textContent ?? null, text: row?.querySelector(":scope > .settings-row-text > .visually-hidden[id]")?.textContent ?? null };
     });
-    assert.ok(next.name !== null && next.name !== "Density", "Tab left Density for the row after it");
-    assert.ok(next.text !== null && next.text !== text, "the row after Density has a sentence of its own");
+    assert.ok(next.name !== null && next.name !== "Show thinking", "Tab left Show thinking for the row after it");
+    assert.ok(next.text !== null && next.text !== text, "the row after it has a sentence of its own");
     await page.waitForFunction((want) => document.querySelector(".settings-help")?.textContent === want, next.text);
     await page.keyboard.press("Escape");
     await sentence.waitFor({ state: "detached" });
@@ -918,18 +944,18 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     await page.keyboard.press("Escape");
     await page.locator(".settings-dialog").waitFor({ state: "detached" });
 
-    await appearance(page);
-    await control.getByRole("button", { name: "Comfortable", exact: true }).focus();
+    await show(page, "chat");
+    await control.getByRole("button", { name: "Folded", exact: true }).focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
     await sentence.waitFor();
     await page.keyboard.press("Space");
     await sentence.waitFor({ state: "detached" });
-    assert.equal(await focusedRow(), "Density", "the focus stays on the choice that was pressed");
+    assert.equal(await focusedRow(), "Show thinking", "the focus stays on the choice that was pressed");
     await page.keyboard.press("Escape");
     await page.locator(".settings-dialog").waitFor({ state: "detached" });
 
-    await appearance(page);
+    await show(page, "text");
     const size = page.getByRole("textbox", { name: "Terminal font size", exact: true });
     await size.focus();
     await page.keyboard.press("Shift+Tab");
@@ -940,31 +966,30 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     await page.keyboard.press("Escape");
     assert.equal(await size.inputValue(), String(TERMINAL_FONT_DEFAULT_DESKTOP), "Escape still takes a typed size back");
     assert.equal(await page.locator(".settings-dialog").count(), 1);
-    await appearance(page);
+    await show(page, "text");
     await size.click();
     assert.equal(await size.evaluate((field) => field === document.activeElement), true);
     assert.equal(await sentence.count(), 0, "a click into a field shows no sentence");
 
     // a pen that cannot hover has only its tap: on the name it opens the sentence in the row, as a finger's does.
     // The events such a pen sends, dispatched: the browser's own pen input gives a page no click here
-    await appearance(page);
-    await density.locator(".settings-label").evaluate((name) => {
+    await show(page, "chat");
+    await thinking.locator(".settings-label").evaluate((name) => {
       const pen = { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 7, isPrimary: true };
       for (const type of ["pointerover", "pointerdown", "pointerup", "click", "pointerout"]) name.dispatchEvent(new PointerEvent(type, pen));
     });
-    await density.locator(":scope > .settings-row-sentence").waitFor();
+    await thinking.locator(":scope > .settings-row-sentence").waitFor();
     assert.equal(await sentence.count(), 0, "a pen's tap draws nothing over the page");
 
-    await appearance(page);
-    await page.evaluate(() => { for (const fold of document.querySelectorAll<HTMLDetailsElement>(".settings-body:not([hidden]) details")) fold.open = true; });
-    const far = page.getByRole("group", { name: "Status indicators", exact: true }).getByRole("button", { name: "Classic", exact: true });
-    const farText = await describes(page.getByRole("group", { name: "Status indicators", exact: true }));
+    await show(page, "appearance");
+    const far = page.getByRole("group", { name: "Panes open in", exact: true }).getByRole("button", { name: "Auto", exact: true });
+    const farText = await describes(page.getByRole("group", { name: "Panes open in", exact: true }));
     assert.ok(farText !== null && farText.trim() !== "");
     const outOfView = () => far.evaluate((control) => { const page = control.closest(".modal-body")!.getBoundingClientRect(); const row = control.closest(".settings-row")!.getBoundingClientRect(); return row.bottom <= page.top || row.top >= page.bottom; });
     const drawnSentence = () => page.evaluate(() => { const tip = document.querySelector<HTMLElement>(".settings-help"); return tip === null ? null : tip.style.visibility === "hidden" ? "waiting" : tip.textContent; });
-    await page.getByRole("group", { name: "Agent logos", exact: true }).getByRole("button", { name: "Mono", exact: true }).evaluate((control: HTMLElement) => control.focus({ preventScroll: true }));
+    // the keyboard's focus on a setting the page is scrolled away from
     await page.keyboard.press("Tab");
-    assert.equal(await far.evaluate((control) => control === document.activeElement), true, "Tab reached Status indicators");
+    await far.evaluate((control: HTMLElement) => control.focus({ preventScroll: true }));
     assert.equal(await outOfView(), true, "the focused setting is below what the page shows");
     assert.equal(await drawnSentence(), "waiting", "no sentence is drawn for a setting the page is not scrolled to");
     await far.evaluate((control) => control.scrollIntoView({ block: "nearest" }));
@@ -974,15 +999,15 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     await page.keyboard.press("Escape");
     await page.locator(".settings-dialog").waitFor({ state: "detached" });
 
-    await page.goto(`${url}?settings=terminal`);
-    await page.locator(".settings-dialog").waitFor();
     const sentenceOf = (name: string) => rowOf(page, name).locator(":scope > .settings-row-text > .visually-hidden[id]").textContent();
-    const keyBarText = await sentenceOf("Key bar");
-    assert.ok(keyBarText !== null && keyBarText.trim() !== "");
-    assert.equal(await describes(page.getByRole("button", { name: "Edit key bar", exact: true })), keyBarText, "Edit key bar is described by its row's sentence");
-    await appearance(page);
-    assert.equal(await describes(page.getByRole("textbox", { name: "Terminal font", exact: true })), await sentenceOf("Terminal font"), "the font field is described by its row's sentence");
+    for (const [id, name, described] of [["alerts", "Test notification", page.getByRole("button", { name: "Send test", exact: true })], ["appearance", "Language", page.locator("#settings-language")]] as const) {
+      await show(page, id);
+      const said = await sentenceOf(name);
+      assert.ok(said !== null && said.trim() !== "");
+      assert.equal(await describes(described), said, `the control of ${name} is described by its row's sentence`);
+    }
 
+    await show(page, "text");
     // a stepper's button at its end keeps the keyboard's focus: it says it goes no further (aria-disabled) and reads as
     // a disabled one, where a disabled button would drop the focus out of Settings to the page; a press there does nothing
     const typedSize = page.getByRole("textbox", { name: "Terminal font size", exact: true });
@@ -1027,8 +1052,8 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
       assert.equal(held, resting, `holding ${name} down at its end shows no press`);
     }
 
-    await appearance(page, "&demo_devices=watch");
-    await rowOf(page, "Density").locator(".settings-label").hover();
+    await show(page, "chat", "&demo_devices=watch");
+    await thinking.locator(".settings-label").hover();
     await sentence.waitFor();
     assert.equal(await sentence.textContent(), text, "a watching device reads the same sentence");
     assert.deepEqual(errors, []);
@@ -1042,7 +1067,7 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     const page = await phone.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await appearance(page);
+    await show(page, "text");
     const density = rowOf(page, "Density");
     const text = await describes(page.getByRole("group", { name: "Density", exact: true }));
     const opened = density.locator(".settings-row-sentence");
@@ -1062,21 +1087,22 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     assert.equal(await opened.count(), 1, "a tap on the control is the control's: the sentence stays as it was");
     await density.locator(".settings-label").tap();
     await opened.waitFor({ state: "detached" });
-    const font = rowOf(page, "Terminal font");
-    await font.locator(".settings-label").tap();
-    await font.locator(":scope > .settings-row-sentence").waitFor();
-    assert.deepEqual(await font.evaluate((row) => {
+    await page.getByRole("textbox", { name: "Terminal font size", exact: true }).tap();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Terminal font size");
+    assert.equal(await page.locator(".settings-help").count(), 0, "a tap into a field draws no sentence over the page");
+    await show(page, "chat");
+    const stacked = rowOf(page, "Panes open in");
+    await stacked.locator(".settings-label").tap();
+    await stacked.locator(":scope > .settings-row-sentence").waitFor();
+    assert.deepEqual(await stacked.evaluate((row) => {
       const line = row.querySelector(":scope > .settings-row-sentence")!.getBoundingClientRect();
       const card = row.closest(".settings-card")!.getBoundingClientRect();
       const body = row.closest(".settings-body")!;
       return { inCard: line.left >= card.left && line.right <= card.right + 0.5, sideways: body.scrollWidth > body.clientWidth + 1 };
     }), { inCard: true, sideways: false }, "a stacked row's sentence stays in its card");
-    await font.locator(".settings-label").tap();
-    await font.locator(":scope > .settings-row-sentence").waitFor({ state: "detached" });
-    await page.getByRole("textbox", { name: "Terminal font size", exact: true }).tap();
-    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Terminal font size");
-    assert.equal(await page.locator(".settings-help").count(), 0, "a tap into a field draws no sentence over the page");
-    await appearance(page);
+    await stacked.locator(".settings-label").tap();
+    await stacked.locator(":scope > .settings-row-sentence").waitFor({ state: "detached" });
+    await show(page, "text");
     await density.locator(".settings-label").tap();
     await opened.waitFor();
     await page.keyboard.press("Escape");
@@ -1098,28 +1124,28 @@ async function mergedRows(browser: import("playwright-core").Browser, url: strin
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const pick = async (pageName: string, group: string, option: string) => {
-      await page.goto(`${url}?settings=${pageName}`);
+    const reopen = async (id: SettingsPageId): Promise<void> => {
+      await page.goto(`${url}?settings=${id}`);
       await page.locator(".conn-live").waitFor({ state: "attached" });
-      await openSettingsFolds(page);
-      await page.getByRole("group", { name: group, exact: true }).getByRole("button", { name: option, exact: true }).click();
+      await settingsPageShown(page, id);
     };
-    const pressed = async (pageName: string, group: string) => {
-      await page.goto(`${url}?settings=${pageName}`);
-      await page.locator(".conn-live").waitFor({ state: "attached" });
-      await openSettingsFolds(page);
-      return page.getByRole("group", { name: group, exact: true }).locator("button[aria-pressed='true']").textContent();
-    };
-    await pick("appearance", "Agents order", "By state");
-    await page.getByRole("group", { name: "Within a state", exact: true }).waitFor();
-    assert.equal(await pressed("appearance", "Agents order"), "By state");
-    await pick("appearance", "Agents order", "Activity");
-    assert.equal(await page.getByRole("group", { name: "Within a state", exact: true }).count(), 0, "Within a state goes with By state");
-    assert.equal(await pressed("appearance", "Agents order"), "Activity");
-    await pick("chat", "Show thinking", "Expanded");
-    assert.equal(await pressed("chat", "Show thinking"), "Expanded");
-    await pick("chat", "Show thinking", "Hidden");
-    assert.equal(await pressed("chat", "Show thinking"), "Hidden");
+    const order = page.locator("#settings-agents-order");
+    const within = page.getByRole("group", { name: "Within a state", exact: true });
+    await reopen("sidebar");
+    await order.selectOption({ label: "By state" });
+    await within.waitFor();
+    await reopen("sidebar");
+    assert.equal(await order.locator("option:checked").textContent(), "By state");
+    await order.selectOption({ label: "Activity" });
+    await within.waitFor({ state: "detached" });
+    await reopen("sidebar");
+    assert.equal(await order.locator("option:checked").textContent(), "Activity");
+    const thinking = page.getByRole("group", { name: "Show thinking", exact: true });
+    for (const shown of ["Expanded", "Hidden"] as const) {
+      await thinking.getByRole("button", { name: shown, exact: true }).click();
+      await reopen("chat");
+      assert.equal(await thinking.locator("button[aria-pressed='true']").textContent(), shown);
+    }
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
@@ -1161,14 +1187,14 @@ try {
     try {
       const part = partUnits();
       if (part.next()) await dialogSearch(browser, url);
-      if (part.next()) await foldedGroups(browser, url);
+      if (part.next()) await moreSettings(browser, url);
       if (part.next()) await mergedRows(browser, url);
       if (part.next()) await rowSentences(browser, url);
       if (part.next()) await rowResets(browser, url);
       if (part.next()) await accountPcList(browser, url);
       if (part.next()) await accountGoogle(browser, url);
       if (part.next()) await runtimeInUse(browser, url);
-      if (part.next()) await alertChipsReset(browser, url);
+      if (part.next()) await alertResets(browser, url);
       if (part.next()) await installedNotes(browser, url);
       if (part.next()) await focusKept(browser, url);
       if (part.next()) {

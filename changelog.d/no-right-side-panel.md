@@ -1,7 +1,7 @@
 ### Changed
 - A file you open on a wide window is now a tab beside its pane, and the pane stays in view. To keep
-  the popup, set **Open files** to **In a popup** (Settings → Chat). An earlier choice there is not
-  carried over, so choose it once more if you used the popup.
+  the popup, set **Open files** to **In a popup** (Settings → More settings → Files & links). An
+  earlier choice there is not carried over, so choose it once more if you used the popup.
 - The header has one **Files** button in place of three. It opens a list beside the pane, or over the
   file that is open there, with **Files**, **Changes** and **Pull request** behind one switch. The
   list closes as soon as you pick something. Changes and all pull requests are also in the header's

@@ -49,12 +49,12 @@ const decode = (text: string): string => text.replace(/&(amp|lt|gt|quot|rarr|nbs
 // a. A "Settings → X" path names a page the Settings dialog has --------------------------------------------------------
 
 /**
- * The page names the Settings dialog shows, from its `label` (apps/web/src/components/SettingsDialog.tsx): a doc that sends
- * someone to a page by an old name (#5043 renamed several) leaves them looking for a page that is not there.
+ * The names of the pages Settings opens on, from SETTINGS_PAGES (apps/web/src/lib/settingsPages.ts): a doc that sends
+ * someone to a page by an old name (#5043 renamed several) leaves them looking for a page that is not there. Those with
+ * a `parent` are a step further in, so a path that starts at one skips the step that leads there.
  */
 function settingsLabels(): string[] {
-  const body = /const label = \(id: SettingsPage\): string => t\(([^;]+)\);/.exec(read("apps/web/src/components/SettingsDialog.tsx"))?.[1] ?? "";
-  return [...body.matchAll(/(?:\?|:) "([^"]+)"/g)].map((match) => match[1]!);
+  return [...read("apps/web/src/lib/settingsPages.ts").matchAll(/\{ id: "[^"]+", icon: \w+, label: \(t\) => t\("([^"]+)"\) \}/g)].map((match) => match[1]!);
 }
 const LABELS = settingsLabels();
 /** As the app shows a key: its translation, else the English before any `|context`. */
@@ -77,7 +77,7 @@ const OTHER_PROGRAMS: Record<string, string> = {
 };
 
 /**
- * "Settings → PCs & devices", "**Settings → About**", "<strong>설정 → 정보</strong>", "Settings > Terminal". Only a Latin
+ * "Settings → PCs & devices", "**Settings → Usage**", "<strong>설정 → 사용량</strong>", "Settings > Typing". Only a Latin
  * letter before the word makes it part of another word: Chinese and Japanese run on with no space ("扫描设置 → …").
  */
 const SETTINGS_PATH = /(?<![A-Za-z0-9])(Settings|설정|設定|设置)\s*(?:→|›|>)\s*/gu;
@@ -98,7 +98,10 @@ function settingsPaths(file: string, text: string): string[] {
       // "System Settings › Desktop & Dock" is macOS's; an arrow that ends a link's words ("[휴대폰 설정 →](…)") goes nowhere
       if (/System\s*$/.test(line.slice(0, match.index)) || rest === "" || /^[\])(]/.test(rest)) return [];
       const names = [...PAGE_NAMES[match[1]!]!, ...(match[1] === "Settings" ? Object.keys(OTHER_PROGRAMS) : [])];
-      // a name ending in a Latin letter ends there ("About", not "Aboutness"); Korean and Japanese go on with particles
+      // a page whose own name ends in the word ("その他の設定", "更多设置") goes on to a page behind it
+      const upTo = line.slice(0, match.index + match[1]!.length);
+      if (names.some((name) => name !== match[1] && name.endsWith(match[1]!) && upTo.endsWith(name))) return [];
+      // a name ending in a Latin letter ends there ("Chat", not "Chatter"); Korean and Japanese go on with particles
       const page = names.find((name) => rest.startsWith(name) && !(/[A-Za-z0-9]$/.test(name) && /^[A-Za-z0-9]/.test(rest.slice(name.length))));
       return page !== undefined ? [] : [`${file}:${at + 1}: ${match[0]}${rest.slice(0, 40).trim()}`];
     });
@@ -112,7 +115,9 @@ const SETTINGS_LEFT_OUT: Record<string, string> = {
 };
 
 /** Paths that name a page the app no longer has on purpose, each with why. */
-const OLD_NAMES: Record<string, { paths: string[]; why: string }> = {};
+const OLD_NAMES: Record<string, { paths: string[]; why: string }> = {
+  "skills/ovis-setup/SKILL.md": { paths: ["Settings → About"], why: "sends a person to the update of an Ovis older than 0.5.10, whose Settings has that page" },
+};
 const oldName = (offender: string): boolean => {
   const file = offender.slice(0, offender.indexOf(":"));
   return OLD_NAMES[file]?.paths.some((path) => offender.includes(`: ${path}`)) === true;
@@ -121,15 +126,15 @@ const oldName = (offender: string): boolean => {
 describe("Settings paths in the docs", () => {
   const scanned = [...DOCS, ...SITE_PAGES].filter((file) => !(file in SETTINGS_LEFT_OUT));
 
-  it("read the page names from the Settings dialog", () => {
-    fail(LABELS.length >= 10 && LABELS.includes("About") ? [] : ["apps/web/src/components/SettingsDialog.tsx"],
-      "This test reads the Settings pages' names from `const label = (id: SettingsPage): string => t(id === \"…\" ? \"…\" : …)` in apps/web/src/components/SettingsDialog.tsx; keep that shape, or point settingsLabels() in scripts/docs.test.ts at where the names went:");
+  it("read the page names from the list of Settings pages", () => {
+    fail(LABELS.length >= 8 && LABELS.includes("More settings") ? [] : ["apps/web/src/lib/settingsPages.ts"],
+      "This test reads the Settings pages' names from the entries `{ id: \"…\", icon: …, label: (t) => t(\"…\") }` of SETTINGS_PAGES in apps/web/src/lib/settingsPages.ts; keep that shape, or point settingsLabels() in scripts/docs.test.ts at where the names went:");
   });
 
   // Someone following a doc looks for the page it names; a renamed page leaves them lost.
   it("name a page the Settings dialog has, in the language of the doc", () => {
     fail(scanned.flatMap((file) => settingsPaths(file, read(file))).filter((offender) => !oldName(offender)),
-      `Name the Settings page as the app shows it (\`label\` in apps/web/src/components/SettingsDialog.tsx): ${PAGE_NAMES["Settings"]!.join(", ")}. In Korean, Japanese and Chinese use the app's own words (apps/web/src/lib/i18n.ko.ts, i18n.ja.ts, i18n.zh.ts): ${["설정", "設定", "设置"].map((word) => `${word} → ${PAGE_NAMES[word]!.join(" / ")}`).join("; ")}. A group or a button goes after the page (Settings → PCs & devices → Manage account). Another program's settings page goes in OTHER_PROGRAMS in scripts/docs.test.ts with its program:`);
+      `Start at a page Settings opens on, by the name the app shows (SETTINGS_PAGES in apps/web/src/lib/settingsPages.ts): ${PAGE_NAMES["Settings"]!.join(", ")}; a page behind More settings comes after it (Settings → More settings → Terminal). In Korean, Japanese and Chinese use the app's own words (apps/web/src/lib/i18n.ko.ts, i18n.ja.ts, i18n.zh.ts): ${["설정", "設定", "设置"].map((word) => `${word} → ${PAGE_NAMES[word]!.join(" / ")}`).join("; ")}. A group or a button goes after the page (Settings → PCs & devices → Manage account). Another program's settings page goes in OTHER_PROGRAMS in scripts/docs.test.ts with its program:`);
   });
 
   it("leave out only files that exist, and old names still written", () => {
@@ -145,15 +150,19 @@ describe("Settings paths in the docs", () => {
     expect(found("Open **Settings → PCs & devices → Add a connection**.")).toBe(0);
     expect(found("Open **Settings → Devices and PCs**.")).toBe(1);
     expect(found("<strong>Settings → Phone &amp; devices</strong>")).toBe(1);
-    expect(found("Settings > Terminal > Key bar")).toBe(0);
-    expect(found("**설정 → 정보**에서 끕니다")).toBe(0);
+    expect(found("Settings > Typing > Key bar")).toBe(0);
+    expect(found("Settings → More settings → Terminal")).toBe(0);
+    expect(found("Settings → Terminal")).toBe(1);
+    expect(found("**設定 → その他の設定 → ターミナル** で")).toBe(0);
+    expect(found("**設定 → ターミナル** で")).toBe(1);
+    expect(found("**설정 → 업데이트와 도움말**에서 끕니다")).toBe(0);
     expect(found("**설정 → 기기와 PC**")).toBe(1);
     expect(found("用手机 App 扫描\\u003cstrong>设置 → 手机与设备\\u003c/strong>中的二维码")).toBe(1);
     expect(found("用手机 App 扫描\\u003cstrong>设置 → 电脑和设备\\u003c/strong>中的二维码")).toBe(0);
     expect(found("[휴대폰 설정 →](docs/guide.md#on-your-phone)")).toBe(0);
     expect(found("System Settings › Desktop & Dock")).toBe(0);
     expect(found("Settings → Secrets and variables → Actions")).toBe(0);
-    expect(found("Settings → Aboutness")).toBe(1);
+    expect(found("Settings → Chatter")).toBe(1);
   });
 });
 

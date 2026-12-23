@@ -28,7 +28,7 @@ export type { MarkdownStyle, ResolvedTheme, ThemeSetting };
 export { AGENT_GROUP_SORTS, type AgentGroupSort } from "../../../../packages/protocol/attention.ts";
 
 /**
- * The switch's choice of lists while Settings → Appearance turns the switch on; null while it is off, with both lists and
+ * The switch's choice of lists while Settings → Sidebar turns the switch on; null while it is off, with both lists and
  * no switch. Hide the Agents list wins: with it on the sidebar already has one list, so the switch is neither offered nor drawn.
  */
 export function shownSidebarLists(settings: Pick<Settings, "sidebarListSwitch" | "sidebarLists" | "sidebarAgentTree" | "sidebarHideAgentsList">): SidebarLists | null {
@@ -37,7 +37,7 @@ export function shownSidebarLists(settings: Pick<Settings, "sidebarListSwitch" |
 
 /**
  * Whether the workspaces list shows child rows (agents and sibling shells) under each workspace
- * that has agents: Settings → Appearance → Agents under workspaces, or the sidebar switch's
+ * that has agents: Settings → Sidebar → Agents under workspaces, or the sidebar switch's
  * Workspaces view, except while the switch hides the workspaces list under Agents.
  */
 export function showsWorkspaceTree(settings: Pick<Settings, "sidebarListSwitch" | "sidebarLists" | "sidebarAgentTree" | "sidebarHideAgentsList">): boolean {
@@ -237,7 +237,7 @@ export function chatLaneLength(paneWidth: number): string {
 }
 
 /**
- * Settings → Appearance → Interface font is kept in a key of its own, not in ovis:settings: a tab
+ * Settings → Appearance → Text → Interface font is kept in a key of its own, not in ovis:settings: a tab
  * still on an older version rewrites that record whole on its next save and would erase a field it
  * does not know (docs/development.md, Stored-format changes).
  */
@@ -251,7 +251,7 @@ export const TERMINAL_DISPLAY_MODE_STORAGE_KEY = "ovis:terminal-display-mode";
  *  choice can be told from, so it is not read. */
 export const SIDEBAR_FILTER_STORAGE_KEY = "ovis:sidebar-filter-shown";
 export const PC_LOAD_STORAGE_KEY = "ovis:pc-load";
-/** Settings → Appearance → Group agents by state and Within a state, kept in keys of their own for the same reason: an old tab's save drops a field it does not know. */
+/** Settings → Sidebar → Agents order by state and Within a state, kept in keys of their own for the same reason: an old tab's save drops a field it does not know. */
 export const AGENT_GROUPS_STORAGE_KEY = "ovis:agent-groups";
 export const AGENT_GROUP_SORT_STORAGE_KEY = "ovis:agent-group-sort";
 /** the Agents list header's sort (AgentSort), in a key of its own for the same reason */
@@ -527,6 +527,21 @@ export function enterSendsOn(settings: Pick<Settings, "enterSends">, touch: bool
 
 export function secretFieldOn(settings: Pick<Settings, "terminalSecretField">, touch: boolean): boolean {
   return settings.terminalSecretField ?? touch;
+}
+
+/** What a setting comes to where none is stored: its row shows that one as chosen. A size is told apart, as one set by hand no longer follows. */
+const COMES_TO: { readonly [K in keyof Settings]?: (settings: Settings) => unknown } = {
+  terminalScrollbackMb: terminalScrollbackBytes,
+  terminalInputMode: ({ terminalInputMode }) => terminalInputMode === "line",
+  terminalSecretField: (settings) => secretFieldOn(settings, coarsePointer()),
+  enterSends: (settings) => enterSendsOn(settings, coarsePointer()),
+  pcLoad: (settings) => pcLoadOn(settings, []),
+};
+
+/** Whether a setting is not as Ovis comes: one put by hand to what it came as is. */
+export function settingChanged(settings: Settings, key: keyof Settings): boolean {
+  const read = COMES_TO[key] ?? ((from: Settings) => JSON.stringify(from[key]));
+  return read(settings) !== read({ ...settings, [key]: DEFAULT_SETTINGS[key] });
 }
 
 export function terminalKeepsWidth(settings: Pick<Settings, "terminalDisplayMode">): boolean {

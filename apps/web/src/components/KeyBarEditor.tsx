@@ -350,7 +350,9 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
 
   const pickedName = pickedItem === null ? "" : keyBarKeyName(pickedItem, t);
   const pickedCap = pickedItem === null ? "" : pickedItem.type === "panel" || pickedItem.type === "control" ? pickedName : keyBarItemLabel(pickedItem);
-  const status = note ?? (pickedItem === null ? t("Drag a key onto the bar, or tap it.") : `${pickedCap} · ${pickedIndex + 1}/${items.length}`);
+  // Attach files has its place on the bar, and stands there once its own switch is on
+  const waits = pickedItem?.type === "control" && pickedItem.control === "attach" && !settings.terminalAttachButton;
+  const status = note ?? (pickedItem === null ? t("Drag a key onto the bar, or tap it.") : waits ? t("“{name}” is off.", { name: t("Attach files button") }) : `${pickedCap} · ${pickedIndex + 1}/${items.length}`);
   // an end's tool stays a live button that does nothing: a disabled one would drop the keyboard's focus to the page
   const tool = (label: string, Icon: LucideIcon, off: boolean, onPress: () => void, ref?: Ref<HTMLButtonElement>) => (
     <button type="button" ref={ref} className="icon-button w-[var(--touch-target)] h-[var(--touch-target)] text-text [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] aria-disabled:text-text-dim aria-disabled:opacity-45 aria-disabled:cursor-default" aria-label={label} title={label} aria-disabled={off || undefined} onClick={() => { if (!off) onPress(); }}><Icon aria-hidden="true" /></button>
@@ -378,7 +380,7 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
           {tool(t("Undo"), Undo2, undo.length === 0, undoLast, undoRef)}
           {tool(t("Restore defaults"), RotateCcw, layout === DEFAULT_KEY_BAR_LAYOUT, () => apply({ type: "reset" }))}
         </div>
-        <div className="key-bar-editor-phone flex flex-col w-[min(100%,var(--key-bar-editor-phone-w))] overflow-hidden bg-panel [@media(min-width:481px)]:border [@media(min-width:481px)]:border-border-strong [@media(min-width:481px)]:rounded-lg" ref={phoneRef} role="group" aria-label={t("Key bar preview")} aria-describedby={hintId}>
+        <div data-attach={settings.terminalAttachButton ? undefined : "off"} className="key-bar-editor-phone [&[data-attach=off]_[data-key=attach]]:opacity-45 flex flex-col w-[min(100%,var(--key-bar-editor-phone-w))] overflow-hidden bg-panel [@media(min-width:481px)]:border [@media(min-width:481px)]:border-border-strong [@media(min-width:481px)]:rounded-lg" ref={phoneRef} role="group" aria-label={t("Key bar preview")} aria-describedby={hintId}>
           <div className={`key-bar-editor-screen relative h-[calc(1.5*var(--touch-target))] py-2 px-3 bg-[var(--term-bg)] text-[var(--term-fg)] font-mono text-sm ${drag?.onBar ? "[@media(max-height:480px)]:block [@media(max-height:480px)]:h-[var(--touch-target)]" : "[@media(max-height:480px)]:hidden"}`} aria-hidden="true">
             <span className="key-bar-editor-prompt after:content-[''] after:inline-block after:w-[0.6em] after:h-[1.1em] after:ms-[0.5em] after:bg-[var(--term-cursor)] after:align-text-bottom">~ $</span>
             {drag?.onBar && <span className="key-bar-editor-drop absolute inset-0 flex items-center justify-center gap-2 bg-elevated text-text-dim font-ui text-sm [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] data-[active]:[background:linear-gradient(var(--danger-tint),var(--danger-tint)),var(--bg-panel)] data-[active]:text-danger-text" data-active={drag.off || undefined}><Trash2 aria-hidden="true" />{t("Drop here to take it off the bar")}</span>}

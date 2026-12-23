@@ -94,7 +94,7 @@ await withDemoBrowser({ tempPrefix: "ovis-alignment-", prefix: "/" }, async ({ b
         await page.keyboard.press("Escape");
         await popover.waitFor({ state: "hidden" });
         await page.locator(".sidebar-footer-settings").click();
-        await openSettingsPage(page, "Usage");
+        await openSettingsPage(page, "usage");
         const settingsMeter = page.locator(".usage-settings-account .usage-row").filter({ has: page.locator(".usage-row-reset") }).first();
         await settingsMeter.waitFor();
         if (phone) check(await meterLayout(settingsMeter), "phone Settings reset caption sits below the full-width bar");
@@ -103,7 +103,7 @@ await withDemoBrowser({ tempPrefix: "ovis-alignment-", prefix: "/" }, async ({ b
           check(occupied !== undefined && spare !== undefined && near(occupied, spare), "desktop Settings values reserve a common column width");
         }
         await shot("usage-settings");
-        await openSettingsPage(page, "Appearance");
+        await openSettingsPage(page, "more-appearance");
         const sample = page.getByTestId("markdown-style-sample");
         await sample.locator("h3").waitFor();
         const sampleEdges = await sample.evaluate((node) => ["h3", "p"].map((tag) => {

@@ -356,7 +356,7 @@ async function filterEdges(browser: Browser, scene: Scene): Promise<void> {
       await filterRow(page).waitFor();
       await page.locator(".sidebar-filter-input").fill("zz");
       await page.locator(".sidebar-footer-settings").click();
-      await openSettingsPage(page, "Appearance");
+      await openSettingsPage(page, "more-sidebar");
       await page.locator(".settings-dialog").getByRole("switch", { name: "Sidebar filter", exact: true }).click();
       await page.waitForFunction(() => localStorage.getItem("ovis:sidebar-filter-shown") === "false");
       await closeSettings(page);
@@ -426,7 +426,7 @@ async function filterSetting(browser: Browser, scene: Scene): Promise<void> {
     assert.equal(await filterRow(page).count(), 0, "out by default");
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:sidebar-filter-shown")), null, "with nothing stored");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Appearance");
+    await openSettingsPage(page, "more-sidebar");
     const toggle = page.locator(".settings-dialog").getByRole("switch", { name: "Sidebar filter", exact: true });
     assert.equal(await toggle.getAttribute("aria-checked"), "false");
     await toggle.click();
@@ -447,7 +447,7 @@ async function filterSetting(browser: Browser, scene: Scene): Promise<void> {
     }
     await filterRow(page).waitFor();
     assert.deepEqual(errors, []);
-    console.log(`PASS ${sceneName(scene)}: Settings → Appearance → Sidebar filter is off by default and turns the row on, kept after a reload`);
+    console.log(`PASS ${sceneName(scene)}: Settings → More settings → Sidebar → Sidebar filter is off by default and turns the row on, kept after a reload`);
   } finally { await context.close(); }
 }
 

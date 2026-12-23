@@ -2,7 +2,7 @@
  * Simplified Chinese for the keys only the devices files use:
  * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx,
  * components/RelayPanel.tsx,
- * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
+ * components/AccessGate.tsx, components/LanExposureNotice.tsx,
  * components/InstallHint.tsx, lib/install.ts and lib/installHint.ts.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
@@ -62,11 +62,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Open the app's address on that device and enter it.": "在该设备上打开应用地址并输入代码。",
   "Expires in {time}.": "{time} 后过期。",
   "Devices are managed on a real server.": "设备只能在真实服务器上管理。",
-  "Test notification": "测试通知",
-  "Sends one alert to this device now, so you can check that push alerts arrive here. If it cannot be sent, the line under the name says so.": "立即向此设备发送一条通知，以便确认推送通知能否送达这里。无法发送时，名称下方的一行会给出提示。",
-  "Test notification sent. Check this device for the alert.": "测试通知已发送。请检查此设备是否收到通知。",
-  "Allow notifications to test alerts on this device.": "请允许通知，以便在此设备上测试提醒。",
-  "The last alert did not reach this device; the next one is tried as usual. Send a test to check.": "上一条提醒未能送达此设备；下一条会照常发送。请发送测试以确认。",
   "Only the PC's owner can control the relay, using a direct connection. Open Ovis on the PC or at its direct address.": "只有 PC 所有者通过直接连接才能控制中继。请在 PC 上打开 Ovis，或访问 PC 的直接地址。",
   "Blocked: OVIS_TAILSCALE_SERVE_ONLY says tailscale serve is the only way in. Unset it on this PC and restart the app.": "已阻止：OVIS_TAILSCALE_SERVE_ONLY 规定 tailscale serve 是唯一的访问途径。请在此 PC 上取消它并重启应用。",
   "Off. Nothing goes through the relay.": "已关闭。没有流量经过中继。",
@@ -144,10 +139,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "This account has reached its relay data limit for new connections. Existing sessions stay open, or connect over the same Wi-Fi or Tailscale.": "此账号已达到新连接的中继流量上限。现有会话保持连接，也可通过同一 Wi-Fi 或 Tailscale 连接。",
   "That PC could not be added. Try again.": "无法添加那台 PC。请重试。",
   "The relay did not start: {message}": "中继未能启动：{message}",
-  "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.": "推送通知需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
-  "Allow notifications in your browser settings, then try again.": "请在浏览器设置中允许通知，然后重试。",
-  "Allow notifications for Ovis in the phone's Settings, then try again.": "请在手机的设置中允许 Ovis 的通知，然后重试。",
-  "Could not send the test notification. Try again.": "无法发送测试通知。请重试。",
   "Run ovis add on this machine, then scan its QR code with a signed-in device.": "请在这台机器上运行 ovis add，然后用已登录的设备扫描它的二维码。",
   "Get Tailscale": "获取 Tailscale",
   "Tailscale on this PC is off or not signed in.": "这台电脑的 Tailscale 已关闭或未登录。",

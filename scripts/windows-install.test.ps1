@@ -1537,7 +1537,7 @@ public static class HcStandIn {
     [IO.File]::WriteAllText((Join-Path $pluginConfig 'env'), "OVIS_TOKEN=kept`n")
     $state.linkedRoot = Join-Path $env:LOCALAPPDATA 'ovis\plugin'; $state.runValue = $null; $state.running = $true; $state.coreDown = $false
     $kept = & $copy -Ref 'v1.2.3' 6>&1 | Out-String
-    Assert ($state.linkedRoot -and -not $state.coreStops -and -not $state.coreRunValue -and -not (Test-Path (Join-Path $env:LOCALAPPDATA 'ovis\runtime')) -and $kept -match 'switch in Settings > About > Terminals') "A plugin on herdr's terminals must stay a plugin: $kept"
+    Assert ($state.linkedRoot -and -not $state.coreStops -and -not $state.coreRunValue -and -not (Test-Path (Join-Path $env:LOCALAPPDATA 'ovis\runtime')) -and $kept -match 'switch the terminal runtime in Settings') "A plugin on herdr's terminals must stay a plugin: $kept"
     # a plugin switched to herdr-core in Settings saves that in the state dir and for the port its own settings name
     & $coreRun 'own state'
     $ownState = Join-Path $env:USERPROFILE 'ovis state'

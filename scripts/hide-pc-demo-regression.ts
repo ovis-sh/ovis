@@ -109,7 +109,7 @@ await withDemoBrowser({ tempPrefix: "herdr-hide-pc-demo-", prefix: "/", afterTra
       await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:selection") ?? "null")?.machine_id === "work");
 
       await page.locator(".sidebar-footer-settings").click();
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "more-environments");
       const dialog = page.locator(".settings-dialog");
       const work = dialog.getByRole("switch", { name: "Show Work PC in sidebar", exact: true });
       const laptop = dialog.getByRole("switch", { name: "Show Laptop in sidebar", exact: true });
@@ -162,7 +162,7 @@ await withDemoBrowser({ tempPrefix: "herdr-hide-pc-demo-", prefix: "/", afterTra
       assert.equal(await workGroup(page).count(), 0);
 
       await page.locator(".sidebar-footer-settings").click();
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "more-environments");
       const back = page.locator(".settings-dialog").getByRole("switch", { name: "Show Work PC in sidebar", exact: true });
       await back.click();
       await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Show Work PC in sidebar"]')?.getAttribute("aria-checked") === "true");
@@ -201,7 +201,7 @@ await withDemoBrowser({ tempPrefix: "herdr-hide-pc-demo-", prefix: "/", afterTra
       await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:selection") ?? "null")?.machine_id === "work");
       await sidebar(page, phone);
       await page.locator(".sidebar-footer-settings").click();
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "more-environments");
       await page.evaluate(() => {
         const kept = Object.getOwnPropertyDescriptor(Storage.prototype, "setItem")!;
         Storage.prototype.setItem = function (key, value) {
@@ -250,7 +250,7 @@ await withDemoBrowser({ tempPrefix: "herdr-hide-pc-demo-", prefix: "/", afterTra
         if (evidence) { await still(page); await page.screenshot({ path: join(evidence, `hidden-pcs-sidebar-${width}-${theme}.png`) }); }
 
         await page.locator(".sidebar-footer-settings").click();
-        await openSettingsPage(page, "PCs & devices");
+        await openSettingsPage(page, "more-environments");
         const dialog = page.locator(".settings-dialog");
         const laptop = dialog.getByRole("switch", { name: "Show Laptop in sidebar", exact: true });
         await laptop.waitFor();

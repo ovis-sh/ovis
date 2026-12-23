@@ -183,7 +183,7 @@ const CODEX_MODE_ARGS: Readonly<Record<CodexLaunchMode, readonly string[]>> = {
 /**
  * The permission flag each other agent's own command line takes, read from its `--help` in an isolated HOME on
  * 2026-11-29 (the version beside each). `switch`: one setting that skips asking; `modes`: the values of one flag, with
- * the one that skips asking (Settings → Permissions' "Skip confirmations for every agent"). Ovis only
+ * the one that skips asking (Settings' "Skip confirmations for every agent"). Ovis only
  * adds these to the command line; no agent's own settings file is written.
  */
 export type AgentPermission =
@@ -211,7 +211,7 @@ export function agentPermissionArgs(kind: string, value: unknown): readonly stri
   return permission.modes.includes(value) ? [permission.flag, value] : [];
 }
 
-/** Settings → Permissions' choices as they are stored: checked here, since another version may have written them */
+/** Settings' permission choices as they are stored: checked here, since another version may have written them */
 export interface SavedLaunchModes {
   readonly claudeLaunchMode?: unknown;
   readonly codexLaunchMode?: unknown;

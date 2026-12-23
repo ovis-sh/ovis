@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { partUnits } from "./script-parts.ts";
+import { openSettingsPage } from "./settings-page.ts";
 import { KO } from "../apps/web/src/lib/i18n.ko.ts";
 
 // The demo pairs no real device and holds no credential; `?demo_devices=` picks its states (apps/web/site/demo/pcRoutes.ts).
@@ -37,9 +38,21 @@ async function open(context: BrowserContext, port: number, search: string): Prom
   await page.goto(`http://127.0.0.1:${port}/herdr-web-ui/demo/app/?settings=devices${devices}${search}`);
   await page.locator(".conn-live").waitFor();
   await page.locator(".settings-dialog").waitFor();
-  const more = page.locator('.settings-dialog .settings-fold[data-fold="more"]');
-  if (await more.count() > 0) await more.evaluate((fold) => { (fold as HTMLDetailsElement).open = true; });
   return { page, errors };
+}
+
+/** Goes from the list of devices to what is done to all of them, on More settings' own page, once it has read them too. */
+async function openAccess(page: Page): Promise<void> {
+  await openSettingsPage(page, "more-environments");
+  await page.evaluate(async () => {
+    await fetch("/api/devices").then((response) => response.text()).catch(() => undefined);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
+/** back from there to the list */
+async function openList(page: Page): Promise<void> {
+  await openSettingsPage(page, "environments");
 }
 
 async function reveal(target: Locator): Promise<void> {
@@ -205,7 +218,7 @@ async function overflow(page: Page): Promise<string[]> {
     if (document.documentElement.scrollWidth > innerWidth) out.push(`the page scrolls sideways (${document.documentElement.scrollWidth} > ${innerWidth})`);
     const body = document.querySelector<HTMLElement>(".settings-body:not([hidden])");
     if (body && body.scrollWidth > body.clientWidth) out.push(`Settings scrolls sideways (${body.scrollWidth} > ${body.clientWidth})`);
-    for (const node of document.querySelectorAll<HTMLElement>(".devices-panel button, .devices-panel .settings-label, .devices-panel .settings-description, [data-testid='this-pc'] button, [data-testid='this-pc'] .settings-label, [data-testid='this-pc'] .settings-description, .confirm-dialog button, .confirm-dialog p, [data-testid='device-paired-notice'] *")) {
+    for (const node of document.querySelectorAll<HTMLElement>("[data-section='devices-more'] :is(button, .settings-label, .settings-hint), .devices-panel button, .devices-panel .settings-label, .devices-panel .settings-description, [data-testid='this-pc'] button, [data-testid='this-pc'] .settings-label, [data-testid='this-pc'] .settings-description, .confirm-dialog button, .confirm-dialog p, [data-testid='device-paired-notice'] *")) {
       const box = node.getBoundingClientRect();
       if (box.width > 0 && (box.right > innerWidth + 0.5 || box.left < -0.5)) out.push(`${node.tagName.toLowerCase()}.${node.className} ${(node.getAttribute("aria-label") ?? node.textContent ?? "").trim().slice(0, 40)} reaches past the edge`);
     }
@@ -259,49 +272,70 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       {
         const { page, errors } = await open(context, server.port, "");
         errorsOf.push(errors);
-        const row = page.locator(".devices-revoke-all");
+        await page.locator(ROW).nth(2).waitFor();
+        assert.equal(await page.locator(ROW).count(), 3, "the demo lists its three devices");
+        assert.equal(await page.locator("[data-setting='revoke-all']").count(), 0, "what is done to all of them is not on the list's page");
+        measurements[prefix] = { rowIconButtons: await buttons(page, `${ROW} button`), rowIconGlyph: await contrast(page, `${ROW} .icon-button`), settingsClose: await buttons(page, ".settings-dialog .modal-header button") };
+        await reveal(page.locator(ROW).filter({ hasText: "Kitchen laptop" }));
+        await capture(page, `${prefix}-long-label`, about("long-label"));
+        assert.deepEqual(await overflow(page), [], `nothing of the list reaches past the edge at ${width}`);
+        if (phone) {
+          for (const target of await touchTargets(page, ".devices-panel button")) assert.ok(target.width >= 44 - SUBPIXEL && target.height >= 44 - SUBPIXEL, `${target.label}: ${target.width}x${target.height} is a 44 px target`);
+        } else {
+          // a mouse press draws only on an icon button (styles.css .icon-button:active; a .btn keeps its
+          // hover look): the first device's revoke icon, held down, and let go away from it so nothing is clicked
+          const icon = page.locator(ROW).first().locator("button").last();
+          await icon.scrollIntoViewIfNeeded();
+          const box = (await icon.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          assert.equal(await icon.evaluate((node) => node.matches(":active")), true, "the icon is held down");
+          await capture(page, `${prefix}-pressed`, { ...about("pressed"), note: "mouse held down on the first device's revoke icon button: on a desktop only icon buttons draw :active" });
+          await page.mouse.move(0, 0);
+          await page.mouse.up();
+        }
+
+        await openAccess(page);
+        const row = page.locator("[data-setting='revoke-all']");
         await row.waitFor();
         const rowButton = row.getByRole("button", { name: label("Revoke all"), exact: true });
-        assert.equal(await page.locator(ROW).count(), 3, "the demo lists its three devices");
         assert.equal(await row.locator(".settings-label").innerText(), label("Revoke every device"));
-        const words = await row.locator(".settings-description").innerText();
+        // what the press does is said when the row's name is asked, and by the question that follows in any case
+        const said = phone ? row.locator(".settings-row-sentence") : page.locator(".settings-help");
+        const ask = async (): Promise<void> => { if (phone) await row.locator(".settings-label").tap(); else await row.locator(".settings-label").hover(); };
+        await ask();
+        await said.waitFor();
+        const words = await said.innerText();
         assert.equal(words, label("Every paired device, this one included, loses its pairing access at once, and every Tailscale device this PC has seen is kept out until you allow it here. The access token and this PC are not affected."), "the row warns the caller that their own pairing goes, and names what stays");
         assert.equal(await rowButton.isEnabled(), true);
-        // three places on one short page, each its own frame: the row at rest just come into view at the bottom
-        // edge, the long label at that edge, and the true end (a target past the end would clamp them all into one)
+        const revokeAllRowCopy = await contrast(page, phone ? "[data-setting='revoke-all'] .settings-row-sentence" : ".settings-help");
+        if (phone) await ask(); else await page.mouse.move(2, 2);
+        await said.waitFor({ state: "detached" });
+        // two places on one page, each its own frame: the row at rest just come into view at the bottom edge, and the true end
         await reveal(row);
-        const rest = await capture(page, `${prefix}-rest`, about("rest"));
-        measurements[prefix] = {
-          rowIconButtons: await buttons(page, `${ROW} button`),
-          settingsClose: await buttons(page, ".settings-dialog .modal-header button"),
-          revokeAllRowCopy: await contrast(page, ".devices-revoke-all .settings-description"),
-          revokeAllRowLabel: await contrast(page, ".devices-revoke-all .settings-label"),
-          revokeAllButtonText: await contrast(page, ".devices-revoke-all button"),
-          revokeAllButtonEdge: await contrast(page, ".devices-revoke-all button", "border-top-color"),
-          rowIconGlyph: await contrast(page, `${ROW} .icon-button`),
+        await capture(page, `${prefix}-rest`, about("rest"));
+        Object.assign(measurements[prefix]!, {
+          revokeAllRowCopy,
+          revokeAllRowLabel: await contrast(page, "[data-setting='revoke-all'] .settings-label"),
+          revokeAllButtonText: await contrast(page, "[data-setting='revoke-all'] button"),
+          revokeAllButtonEdge: await contrast(page, "[data-setting='revoke-all'] button", "border-top-color"),
           revokeAllButtonUserSelect: await rowButton.evaluate((node) => getComputedStyle(node).userSelect),
-        };
-        await reveal(page.locator(ROW).filter({ hasText: "Kitchen laptop" }));
-        const longLabel = await capture(page, `${prefix}-long-label`, about("long-label"));
+        });
         const scroller = await row.evaluateHandle((node) => {
           let at: HTMLElement | null = node.parentElement;
           while (at && !(at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY))) at = at.parentElement;
           return at ?? document.scrollingElement as HTMLElement;
         });
-        const scrolls = await scroller.evaluate((node) => node.scrollHeight > node.clientHeight + 1);
         await scroller.evaluate((node) => { node.scrollTop = node.scrollHeight; });
         assert.equal(await scroller.evaluate((node) => Math.ceil(node.scrollTop + node.clientHeight) >= node.scrollHeight), true, "Settings is scrolled to its end");
-        assert.equal(await page.locator(".devices-panel").evaluate((node, scroller) => {
+        assert.equal(await row.evaluate((node, scroller) => {
           const card = node.closest<HTMLElement>(".settings-card") ?? node;
           return card.getBoundingClientRect().bottom <= (scroller as HTMLElement).getBoundingClientRect().bottom + 0.5;
-        }, scroller), true, "the devices card ends inside the view, its bottom padding included");
-        const end = await capture(page, `${prefix}-scrolled-end`, about("scrolled-end"));
-        // Revoke every device sits in More settings, out of the devices card these frames were made to show; on a short
-        // page two of them may be one picture, so they are kept as evidence without asserting that they differ
-        void [rest, longLabel, end, scrolls];
+        }, scroller), true, "the card ends inside the view, its bottom padding included");
+        await capture(page, `${prefix}-scrolled-end`, about("scrolled-end"));
         assert.deepEqual(await overflow(page), [], `nothing reaches past the edge at ${width}`);
         if (phone) {
-          const targets = await touchTargets(page, ".devices-panel button");
+          const targets = await touchTargets(page, "[data-section='devices-more'] button");
           for (const target of targets) assert.ok(target.width >= 44 - SUBPIXEL && target.height >= 44 - SUBPIXEL, `${target.label}: ${target.width}x${target.height} is a 44 px target`);
         }
         if (!phone) {
@@ -314,20 +348,8 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
           });
           await page.keyboard.press("Tab");
           assert.equal(await rowButton.evaluate((node) => node === document.activeElement && node.matches(":focus-visible")), true, "Tab reaches Revoke all with a visible focus ring");
-          const focused = await capture(page, `${prefix}-focus-visible`, about("focus-visible"));
-          measurements[prefix]!.focusRing = { ...await contrast(page, ".devices-revoke-all button", "outline-color"), outline: await rowButton.evaluate((node) => `${getComputedStyle(node).outlineWidth} ${getComputedStyle(node).outlineStyle}, offset ${getComputedStyle(node).outlineOffset}`) };
-          // a mouse press draws only on an icon button (styles.css .icon-button:active; a .btn keeps its
-          // hover look): the first device's revoke icon, held down, and let go away from it so nothing is clicked
-          const icon = page.locator(ROW).first().locator("button").last();
-          await icon.scrollIntoViewIfNeeded();
-          const box = (await icon.boundingBox())!;
-          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-          await page.mouse.down();
-          assert.equal(await icon.evaluate((node) => node.matches(":active")), true, "the icon is held down");
-          const pressed = await capture(page, `${prefix}-pressed`, { ...about("pressed"), note: "mouse held down on the first device's revoke icon button: on a desktop only icon buttons draw :active" });
-          await page.mouse.move(0, 0);
-          await page.mouse.up();
-          if (evidence) assert.notEqual(pressed, focused, "the pressed frame is not the focus frame");
+          await capture(page, `${prefix}-focus-visible`, about("focus-visible"));
+          measurements[prefix]!.focusRing = { ...await contrast(page, "[data-setting='revoke-all'] button", "outline-color"), outline: await rowButton.evaluate((node) => `${getComputedStyle(node).outlineWidth} ${getComputedStyle(node).outlineStyle}, offset ${getComputedStyle(node).outlineOffset}`) };
           await press(rowButton);
         } else {
           // Revoke all held down: the touch rule (styles.css, pointer: coarse) dims what is pressed. Headless
@@ -339,7 +361,7 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await page.mouse.down();
           await page.waitForFunction(() => {
-            const node = document.querySelector(".devices-revoke-all button");
+            const node = document.querySelector("[data-setting='revoke-all'] button");
             return node !== null && node.matches(":active") && getComputedStyle(node).opacity === "0.55";
           }, undefined, { timeout: 5000 });
           const pressed = await capture(page, `${prefix}-pressed`, { ...about("pressed"), note: "Revoke all held down under touch emulation: the touch rule dims a pressed control to 0.55" });
@@ -369,27 +391,29 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         }
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached" });
-        assert.equal(await page.locator(ROW).count(), 3, "Escape revoked nothing");
+        assert.equal(await row.count(), 1, "Escape revoked nothing: there is still something to revoke");
         await press(rowButton);
         await dialog.waitFor();
         await press(dialog.getByRole("button", { name: label("Revoke all"), exact: true }));
         await dialog.waitFor({ state: "detached" });
         const revoked = page.getByText(label("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out. The access token and this PC get in as before."), { exact: true });
         await revoked.waitFor();
-        assert.equal(await page.locator(ROW).count(), 0, "every device went");
         assert.equal(await row.count(), 0, "with nothing paired there is nothing to revoke");
-        await nonePaired(page, label("No devices paired yet."));
         await reveal(revoked);
         await capture(page, `${prefix}-revoked`, about("revoked"));
+        await openList(page);
+        await nonePaired(page, label("No devices paired yet."));
+        assert.equal(await page.locator(ROW).count(), 0, "every device went");
         await page.close();
       }
 
       if (theme === "light" && language === "en") {
         const { page, errors } = await open(context, server.port, "");
         errorsOf.push(errors);
-        const row = page.locator(".devices-revoke-all");
+        const row = page.locator("[data-setting='revoke-all']");
         const rowButton = row.getByRole("button", { name: label("Revoke all"), exact: true });
         const dialog = page.getByRole("alertdialog", { name: label("Revoke every paired device?"), exact: true });
+        await openAccess(page);
         await reveal(row);
         await settled(page);
         const motion: Record<string, unknown> = {};
@@ -430,7 +454,7 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
           await frame(page, `${prefix}-confirm-interrupted-mid`, { ...about("confirm-interrupted-mid"), note: "entrance held half way, just before Cancel is pressed" });
           await press(dialog.getByRole("button", { name: label("Cancel"), exact: true }));
           await dialog.waitFor({ state: "detached", timeout: 5000 });
-          assert.equal(await page.locator(ROW).count(), 3, "the interrupted dialog answered no");
+          assert.equal(await row.count(), 1, "the interrupted dialog answered no");
           assert.ok((await dialogAnimations(page)).includes("sheet-out"), "the interrupted sheet drops");
           const dropTop = await holdAt(page, 0);
           await frame(page, `${prefix}-confirm-interrupted-exit-start`, { ...about("confirm-interrupted-exit-start"), note: "first frame of the drop after Cancel was pressed half way up" });
@@ -478,7 +502,8 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
             await reduced.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), settingsOf(language, theme));
             const still = await open(reduced, server.port, "");
             errorsOf.push(still.errors);
-            const stillRow = still.page.locator(".devices-revoke-all");
+            await openAccess(still.page);
+            const stillRow = still.page.locator("[data-setting='revoke-all']");
             await reveal(stillRow);
             await settled(still.page);
             await arm(still.page);
@@ -507,7 +532,8 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       {
         const { page, errors } = await open(context, server.port, "&demo_devices=error");
         errorsOf.push(errors);
-        const row = page.locator(".devices-revoke-all");
+        await openAccess(page);
+        const row = page.locator("[data-setting='revoke-all']");
         await press(row.getByRole("button", { name: label("Revoke all"), exact: true }));
         const dialog = page.getByRole("alertdialog");
         await dialog.waitFor();
@@ -518,7 +544,6 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         assert.equal(await failure.innerText(), label("Nothing was revoked: the PC could not save the change. Try again; if it keeps failing, look up {reference} in the server's log on the PC.").replace("{reference}", "d3m0f41l0001"));
         assert.doesNotMatch(await failure.innerText(), /devices\.json|internal error/, "no file name or machine words");
         assert.equal(await dialog.isVisible(), true, "a refused write keeps the question open");
-        assert.equal(await page.locator(ROW).count(), 3, "a refused write revoked nothing");
         await capture(page, `${prefix}-save-error`, about("save-error"));
         measurements[prefix]!.saveError = await contrast(page, ".confirm-dialog .confirm-error");
         measurements[prefix]!.saveErrorCancelText = await contrast(page, ".confirm-dialog .modal-footer .btn:not(.btn-danger)");
@@ -526,6 +551,9 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         assert.deepEqual(await overflow(page), [], "the failure fits");
         await press(dialog.getByRole("button", { name: label("Cancel"), exact: true }));
         await dialog.waitFor({ state: "detached" });
+        await openList(page);
+        await page.locator(ROW).nth(2).waitFor();
+        assert.equal(await page.locator(ROW).count(), 3, "a refused write revoked nothing");
         await page.close();
       }
 
@@ -533,14 +561,17 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       {
         const { page, errors } = await open(context, server.port, "&demo_devices=watch");
         errorsOf.push(errors);
-        const row = page.locator(".devices-revoke-all");
+        await openAccess(page);
+        const row = page.locator("[data-setting='revoke-all']");
         await row.waitFor();
         assert.equal(await row.getByRole("button").count(), 0, "a watching device has no revoke-all button");
-        assert.equal(await row.locator(".settings-description").innerText(), label("Every paired device, this one included, would lose its pairing access at once. A device that only watches cannot do it: use the PC or a device that can drive."));
+        assert.equal(await row.locator(".settings-row-condition").innerText(), label("Every paired device, this one included, would lose its pairing access at once. A device that only watches cannot do it: use the PC or a device that can drive."));
         await reveal(row);
         await capture(page, `${prefix}-watch`, { ...about("disabled-watch"), note: "a watching device gets the explanation and no button (no disabled control is drawn)" });
-        measurements[prefix]!.watchCopy = await contrast(page, ".devices-revoke-all .settings-description");
+        measurements[prefix]!.watchCopy = await contrast(page, "[data-setting='revoke-all'] .settings-hint");
         assert.deepEqual(await overflow(page), [], "the watch words fit");
+        await openList(page);
+        await page.locator(".devices-current").waitFor();
         // The name is set in place and put back, so React's own text stays what it rendered. Read at rest:
         // under the rising sheet's transform, a pill on the next line reads a hair off the first one's height
         await settled(page);
@@ -584,6 +615,7 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         assert.equal(await page.locator(".settings-dialog .devices-check").count(), 0, "Check now has no line of its own");
         const placed = async (): Promise<Record<string, boolean>> => await self.evaluate((row) => {
           const box = row.getBoundingClientRect();
+          const end = box.right - parseFloat(getComputedStyle(row).paddingRight);
           const button = row.querySelector(".my-device-check button")!.getBoundingClientRect();
           const name = row.querySelector(".devices-name")!.getBoundingClientRect();
           const tag = row.querySelector(".devices-kind.is-self")!.getBoundingClientRect();
@@ -593,7 +625,7 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
           const words = [...range.getClientRects()];
           const middle = (rect: DOMRect): number => (rect.top + rect.bottom) / 2;
           return {
-            atRowEnd: Math.abs(box.right - button.right) <= 0.5,
+            atRowEnd: Math.abs(end - button.right) <= 0.5,
             insideRow: button.top >= box.top - 0.5 && button.bottom <= box.bottom + 0.5,
             // a button the row's wrap sent under the name would stand lower than the name, not level with it
             levelWithName: button.left >= name.right - 0.5 && Math.abs(middle(button) - middle(name)) <= 1,
@@ -655,9 +687,10 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         const { page, errors } = await open(context, server.port, "&demo_devices=empty");
         errorsOf.push(errors);
         await nonePaired(page, label("No devices paired yet."));
-        assert.equal(await page.locator(".devices-revoke-all").count(), 0, "an empty list offers no revoke-all");
         await page.locator(".devices-panel").evaluate((node) => node.scrollIntoView({ block: "end" }));
         await capture(page, `${prefix}-empty`, about("empty"));
+        await openAccess(page);
+        assert.equal(await page.locator("[data-setting='revoke-all']").count(), 0, "an empty list offers no revoke-all");
         await page.close();
       }
 
@@ -670,7 +703,6 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         await joined.waitFor();
         assert.equal(await joined.locator(".devices-kind", { hasText: label("Through your account") }).count(), 1, "the row says the account let it in");
         assert.equal(await page.getByText(label("No devices paired yet."), { exact: true }).count(), 0, "a list of such devices alone is not empty");
-        assert.equal(await page.locator(".devices-revoke-all").count(), 0, "such devices alone offer no Revoke all");
         assert.equal(await joined.getByRole("button", { name: label("Remove {name}").replace("{name}", "Galaxy S25"), exact: true }).count(), 1, "the row has its own Remove");
         // this device's row wears three pills: its kind, the account, and this device; each whole, in the name, clear of the buttons
         const self = page.locator(ROW, { hasText: "iPhone · Safari" });
@@ -721,6 +753,8 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         assert.deepEqual(outside, [], `the rename field and its buttons fit the row at ${width}`);
         await press(renaming.getByRole("button", { name: label("Cancel"), exact: true }));
         await renaming.waitFor({ state: "detached" });
+        await openAccess(page);
+        assert.equal(await page.locator("[data-setting='revoke-all']").count(), 0, "such devices alone offer no Revoke all");
         await page.close();
       }
 

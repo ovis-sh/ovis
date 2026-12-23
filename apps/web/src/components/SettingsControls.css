@@ -1,11 +1,10 @@
 /* Shared settings primitives and rules consumed across settings pages and external panels. */
 
 .settings-section,
-.settings-fold,
 .settings-row {
   --settings-inset: calc(var(--space-4) + var(--hairline));
   --settings-icon: var(--icon-size-md);
-  --settings-icon-column: calc(var(--settings-icon) + var(--space-2));
+  --settings-icon-column: calc(var(--settings-icon) + var(--space-3));
 }
 
 .settings-section {
@@ -15,7 +14,8 @@
   min-width: 0;
 }
 
-.settings-section > h3 {
+.settings-section > h3,
+.settings-section-head > h3 {
   margin: 0;
   padding: 0 var(--settings-inset);
   color: var(--text-dim);
@@ -23,6 +23,13 @@
   font-weight: var(--fw-semibold);
   letter-spacing: var(--tracking-caps);
   overflow-wrap: anywhere;
+}
+
+/* General's four parts, each with the page name it has on a phone */
+.settings-part > .settings-section-head > h3 {
+  color: var(--text-strong);
+  font-size: var(--fs-chat);
+  letter-spacing: normal;
 }
 
 .settings-details:not([open]) > :not(summary) {
@@ -40,25 +47,47 @@
   box-shadow: var(--surface-highlight);
 }
 
-.settings-card > .settings-row,
-.settings-card > .settings-item {
-  padding: var(--space-3) var(--space-4);
+:is(.settings-card, .settings-fonts) > :is(.settings-row, .settings-item) {
+  padding: var(--space-1-5) var(--space-4);
 }
 
-.settings-card > .settings-row {
-  min-height: calc(var(--control-h) + var(--space-3) * 2);
+:is(.settings-card, .settings-fonts) > .settings-row {
+  min-height: calc(var(--control-h) + var(--space-1-5) * 2);
 }
 
-/* away from a touch screen a row needs no finger's room: herdr-app's denser rows (touch keeps the taller ones) */
-@media not all and (pointer: coarse) {
-  .settings-card > .settings-row,
-  .settings-card > .settings-item {
-    padding-block: var(--space-2);
+.settings-card > .settings-item,
+.settings-card > .settings-row:is(.is-wide, .is-explained, :has(> .settings-row-condition)) {
+  padding-block: var(--space-2);
+}
+
+/* a control for a finger fills its row, which is as tall whatever stands in it */
+@media (pointer: coarse) {
+  :is(.settings-card, .settings-fonts) > .settings-row {
+    min-height: calc(var(--touch-target) + var(--space-1));
+    padding-block: var(--space-half);
   }
 
-  .settings-card > .settings-row {
-    min-height: calc(var(--control-h) + var(--space-2) * 2);
+  .settings-card > .settings-row:has(.btn, .input) {
+    padding-block: var(--space-1-5);
   }
+
+  .settings-card > .settings-row:has(.settings-opens-note) {
+    padding-block: var(--space-1);
+  }
+
+  .settings-card > .settings-row:not(.is-wide) > .settings-row-text {
+    padding-block: var(--space-1);
+  }
+
+  .settings-card > .settings-item,
+  .settings-card > .settings-row:is(.is-wide, .is-explained, :has(> .settings-row-condition)) {
+    padding-block: var(--space-2-5);
+  }
+}
+
+.settings-opens,
+.settings-font-option {
+  border: 0;
 }
 
 .settings-card > * + * {
@@ -109,21 +138,6 @@
 
 .settings-row-text.has-icon > :not(.settings-label-line) {
   padding-inline-start: var(--settings-icon-column);
-}
-
-@media (hover: hover) {
-  .theme-cards {
-    scroll-padding-inline: calc(var(--space-5) + var(--space-half));
-    clip-path: inset(0 var(--theme-strip-clip-end, 0) 0 var(--theme-strip-clip-start, 0));
-  }
-
-  .theme-strip-frame:has(> .theme-strip-arrow.is-start) > .theme-cards {
-    --theme-strip-clip-start: calc(var(--space-5) + var(--space-half));
-  }
-
-  .theme-strip-frame:has(> .theme-strip-arrow.is-end) > .theme-cards {
-    --theme-strip-clip-end: calc(var(--space-5) + var(--space-half));
-  }
 }
 
 .settings-description,
@@ -264,19 +278,78 @@
   border-color: var(--border-input);
 }
 
+/* Tab brings a control into sight together with the name over it */
+.settings-body :is(button, input, select, a) {
+  scroll-margin-block: calc(var(--touch-target) + var(--space-2));
+}
+
 .settings-dialog :is(.input, .select):focus-visible {
   outline: var(--ring);
   outline-offset: var(--ring-offset);
 }
 
+/* a choice at the end of a row is its value and an arrow, in line with the arrows of the rows that open a page: a box on
+   every row would be all one sees. The box comes with the mouse. */
+.settings-dialog .settings-row :is(.settings-select, .model-field-button):not(:hover, :focus-visible) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.settings-dialog .settings-row > .settings-select-wrap {
+  margin-inline-end: calc(-1 * var(--space-3));
+}
+
+.settings-dialog .settings-row > .settings-select-wrap > .settings-select {
+  field-sizing: content;
+}
+
+/* the box of a stepper, drawn a little inside what a finger may press */
+.settings-stepper::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  background: var(--segmented-track-input-bg);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-inset);
+}
+
+@media (pointer: coarse) {
+  .settings-stepper::before {
+    inset-block: var(--space-1);
+  }
+}
+
 @media (prefers-contrast: more) {
   .settings-dialog :is(.input, .select),
+  .settings-dialog .settings-row :is(.settings-select, .model-field-button):not(:hover, :focus-visible),
+  .settings-stepper::before,
   .settings-card {
     border-color: var(--border-contrast);
   }
 
   .settings-segmented {
     --segmented-chosen-shadow: inset 0 0 0 var(--hairline) var(--text);
+  }
+}
+
+/* a tablet and a narrow window have the list of pages beside this one: what does not fit beside a name goes under it */
+@media (min-width: 641px) {
+  .settings-dialog .settings-row.is-wide {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .settings-dialog .settings-row.is-wide > :not(.settings-row-text) {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .settings-dialog .settings-row.is-wide > .settings-segmented {
+    flex-wrap: wrap;
   }
 }
 
@@ -334,24 +407,8 @@
     flex: 0 0 auto;
   }
 
-  .settings-row.is-wide > .settings-stepper,
-  .settings-row.is-wide > .settings-file-size {
+  .settings-row.is-wide > .settings-stepper {
     align-self: flex-end;
-  }
-
-  .settings-row.is-wide:has(> .settings-row-preview) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-
-  .settings-row.is-wide > .settings-row-preview {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .settings-row.is-wide > :not(.settings-row-text, .settings-row-preview) {
-    grid-column: 1 / -1;
   }
 
   .settings-label {
@@ -407,4 +464,24 @@
 
 .settings-row > .settings-chips {
   flex: 1 1 0;
+}
+
+.settings-opens-icon {
+  margin-inline-end: calc(var(--space-3) - var(--space-4));
+}
+
+/* where a link or a search landed, for a moment (SettingsDialog.tsx) */
+.settings-row,
+.settings-card,
+.agents-summary {
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+
+.settings-row[data-landed],
+.agents-item[data-landed] > .agents-summary {
+  background-color: var(--accent-tint);
+}
+
+.settings-section[data-landed] > .settings-card {
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--surface-frame-panel));
 }

@@ -113,12 +113,13 @@ it.each([
   });
 });
 
-const SHORTCUTS = '[data-settings-page="shortcuts"]';
+const TEXT = '[data-opens="text"]';
+const USAGE = '[data-settings-page="usage"]';
 
 it.each([
-  ["stays open over the pane while a field holds text typed into it", null, "Terminal font", ["Fira Code"], null, ["Settings"]],
-  ["closes once the typed field is emptied again", null, "Terminal font", ["Fira Code", ""], null, []],
-  ["closes once the typed field went with its page", null, "Terminal font", ["Fira Code"], SHORTCUTS, []],
+  ["stays open over the pane while a field holds text typed into it", TEXT, "Chat font size", ["15"], null, ["Settings"]],
+  ["closes once the typed field is emptied again", TEXT, "Chat font size", ["15", ""], null, []],
+  ["closes once the typed field went with its page", TEXT, "Chat font size", ["15"], USAGE, []],
   ["closes over a search typed into it: a search is no text to lose", null, "Search settings", ["palette"], null, []],
 ] as const)("when a tapped alert lands, Settings %s (#3971)", async (_case, first, label, typed, then, dialogs) => {
   await withSettingsOpen(async (desk) => {

@@ -41,7 +41,7 @@ Ovis は、エージェントが作業しているコンピューター上で動
 
 1. **インストール：** Linux か macOS では `curl -fsSL https://ovis.sh/install.sh | sh`、Windows では PowerShell で `irm https://ovis.sh/install.ps1 | iex`。
 2. **開く：** http://127.0.0.1:7317（画面のある PC ではインストーラーが開きます）。
-3. **ランタイム：** Linux と macOS に新しく入れると herdr-core を入れて使います（Herdr アプリがあればそのアプリのものを使います）。herdr か以前の Ovis プラグインがあれば herdr のままです。Herdr アプリがあってもその herdr-core が応答しなければ herdr を使い、herdr-core はダウンロードしません。Windows では herdr-core があって herdr がないときを除いて herdr を使い、ほかの方法で起動した Ovis も herdr を使います。どちらで動いているかは **設定 > ランタイム** で確認でき、サポートされているリリースでは変更もできます。
+3. **ランタイム：** Linux と macOS に新しく入れると herdr-core を入れて使います（Herdr アプリがあればそのアプリのものを使います）。herdr か以前の Ovis プラグインがあれば herdr のままです。Herdr アプリがあってもその herdr-core が応答しなければ herdr を使い、herdr-core はダウンロードしません。Windows では herdr-core があって herdr がないときを除いて herdr を使い、ほかの方法で起動した Ovis も herdr を使います。どちらで動いているかは **設定 > その他の設定 > ターミナル** で確認でき、サポートされているリリースでは変更もできます。
 
 **スマートフォンで：** iPhone アプリは [App Store](https://apps.apple.com/app/id6824664162)、Android アプリは [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) にあります（署名済み [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play) も利用できます）。アプリは **PC を接続** 画面から始まります。[スマートフォンの設定 →](docs/guide.md#on-your-phone)
 
@@ -75,9 +75,9 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 </p>
 </details>
 
-**制約：** 自分のコンピューターが起動していて、接続できる状態である必要があります（Ovis リレー、Tailscale、VPN、SSH トンネルのいずれか）。チャットの機能は Claude Code ではすべてそろっていて、ほかのエージェントではそれより少なくなります。本物のターミナルはいつでも使えます。Windows で 1 行のインストールを使うと最初は herdr で動き、**設定 → ランタイム** で Herdr アプリのターミナルに切り替えられます。
+**制約：** 自分のコンピューターが起動していて、接続できる状態である必要があります（Ovis リレー、Tailscale、VPN、SSH トンネルのいずれか）。チャットの機能は Claude Code ではすべてそろっていて、ほかのエージェントではそれより少なくなります。本物のターミナルはいつでも使えます。Windows で 1 行のインストールを使うと最初は herdr で動き、**設定 → その他の設定 → ターミナル** で Herdr アプリのターミナルに切り替えられます。
 
-**プライバシー：** セッションは自分のコンピューターに残り、アカウントは不要です。リレーはエンドツーエンドで暗号化されます（[信頼モデル](docs/relay.md#trust-model)）。匿名の使用状況の集計はデフォルトで有効で、**設定 → 情報** か `OVIS_TELEMETRY=0` でオフにできます（[送信される内容](docs/guide.md#anonymous-usage-counts)）。
+**プライバシー：** セッションは自分のコンピューターに残り、アカウントは不要です。リレーはエンドツーエンドで暗号化されます（[信頼モデル](docs/relay.md#trust-model)）。匿名の使用状況の集計はデフォルトで有効で、**設定 → 更新とヘルプ** か `OVIS_TELEMETRY=0` でオフにできます（[送信される内容](docs/guide.md#anonymous-usage-counts)）。
 
 ## ドキュメント
 

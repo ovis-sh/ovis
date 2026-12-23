@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { FileUp, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { MAX_CUSTOM_THEMES, MAX_THEME_FILE_BYTES, nameKey, readThemeFile, withImported, withoutTheme, type CustomTheme, type ThemeFileError } from "../lib/customThemes.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
-import type { Mode } from "../lib/themes.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { SettingsRow } from "./SettingsControls.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -30,7 +29,7 @@ export function themeLabel(t: Translate, theme: CustomTheme, themes: readonly Cu
   return themes.some((entry) => entry.id !== theme.id && nameKey(entry.name) === key) ? `${theme.name} · ${sidesOf(t, theme)}` : theme.name;
 }
 
-export function ThemeFiles({ onImported }: { onImported: (sides: readonly Mode[]) => void }) {
+export function ThemeFiles() {
   const { settings, update } = useSettings();
   const t = useT();
   const picker = useRef<HTMLInputElement>(null);
@@ -42,15 +41,14 @@ export function ThemeFiles({ onImported }: { onImported: (sides: readonly Mode[]
   const [status, setStatus] = useState<{ text: string; failed: boolean } | null>(null);
   const custom = settings.customThemes;
 
-  const [pending, setPending] = useState<{ theme: CustomTheme; sides: readonly Mode[] } | null>(null);
+  const [pending, setPending] = useState<CustomTheme | null>(null);
   useEffect(() => {
     if (pending === null) return;
     setPending(null);
-    if (!custom.themes.some((entry) => entry.id === pending.theme.id)) return setStatus({ text: refusal(t, "full"), failed: true });
+    if (!custom.themes.some((entry) => entry.id === pending.id)) return setStatus({ text: refusal(t, "full"), failed: true });
     tally(() => usageCounters.count("theme_file"));
-    onImported(pending.sides);
-    setStatus({ text: t("Imported {name}.", { name: pending.theme.name }), failed: false });
-  }, [pending, custom, onImported, t]);
+    setStatus({ text: t("Imported {name}.", { name: pending.name }), failed: false });
+  }, [pending, custom, t]);
 
   const add = async (file: File): Promise<void> => {
     const fail = (error: ThemeFileError | "full", key?: string): void => setStatus({ text: refusal(t, error, key), failed: true });
@@ -61,21 +59,19 @@ export function ThemeFiles({ onImported }: { onImported: (sides: readonly Mode[]
     const result = readThemeFile(text, file.name.replace(/\.[^.]+$/, ""));
     if ("error" in result) return fail(result.error, result.key);
     const { theme } = result;
-    const sides: Mode[] = theme.dark && theme.light ? ["dark", "light"] : [theme.dark ? "dark" : "light"];
     update((current) => {
       const next = withImported(current.customThemes, theme);
       return next === null ? {} : { customThemes: next };
     });
-    setPending({ theme, sides });
+    setPending(theme);
   };
 
   return (
     <>
       <SettingsRow
-        icon={FileUp}
         label={t("Theme file")}
         keywords={`${t("Import")} Base16`}
-        description={t("Adds a theme from a file of colors: a Base16 scheme, or a file with a dark and a light side. Only colors are read from it; the theme is chosen at once and joins the cards above.")}
+        description={t("Adds a theme from a file of colors: a Base16 scheme, or a file with a dark and a light side. Only colors are read from it; the theme is chosen at once and joins the others in Colors.")}
         condition={status !== null && <span className={status.failed ? "settings-condition" : "settings-hint"} role={status.failed ? "alert" : "status"}>{status.text}</span>}
       >
         <span className="settings-actions theme-file-actions flex flex-nowrap items-center justify-end gap-2">

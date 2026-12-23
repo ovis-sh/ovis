@@ -338,4 +338,5 @@ export const CHAT_KO: Record<string, string> = {
   "Actions for {name}": "{name} 메뉴",
   "Cancel task": "작업 취소",
   "Cancelled": "취소됨",
+  "Conversation": "대화",
 };

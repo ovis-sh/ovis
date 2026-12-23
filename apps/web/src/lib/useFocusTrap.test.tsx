@@ -111,6 +111,15 @@ describe("Tab in a modal surface", () => {
     expect(focused()).toBe("under-first");
   });
 
+  it("scrolls a long surface to the stop that Tab reaches, as the browser would", async () => {
+    await page.render(<PortaledTrap name="long"><button type="button" data-id="first">First</button><button type="button" data-id="below">Below the fold</button></PortaledTrap>);
+    const shown: ScrollIntoViewOptions[] = [];
+    at("below").scrollIntoView = (options) => { shown.push(options as ScrollIntoViewOptions); };
+    await act(async () => { at("first").focus(); });
+    await tab();
+    expect([focused(), shown]).toEqual(["below", [{ block: "nearest" }]]);
+  });
+
   it("leaves the key to a page that takes keys of its own", async () => {
     await page.render(<PortaledTrap name="one">
       <button type="button" data-id="first">First</button><div data-remote-keys=""><button type="button" data-id="remote">Remote</button></div>

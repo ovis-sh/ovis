@@ -1,6 +1,7 @@
 import { TestClock } from "../../../../packages/protocol/time.test-helpers.ts";
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { sheetStep } from "./historyKeys.ts";
+import type { SettingsLevel } from "./settingsHistory.ts";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 
@@ -30,22 +31,16 @@ const fake = fakeWindow();
 // a copy of its own: the module listens on the window it loads with, and another file may have loaded it first
 const modulePath = "./settingsHistory.ts?settings-history-test";
 const { outsideSettings, recordSettings, settingsEntry, settingsLevels, settingsSteppedOff }: typeof import("./settingsHistory.ts") = await import(modulePath);
+/** the steps to a page: under it a phone's first screen, and over it the key bar's own page where `keyBar` */
+const levels = (narrow: boolean, page: string | null, keyBar = false): SettingsLevel[] =>
+  settingsLevels([...(narrow ? [null] : []), ...(page === null ? [] : [page]), ...(keyBar ? ["key-bar"] : [])]);
 const settled = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => queueMicrotask(() => resolve(undefined))); };
 
 describe("settingsLevels", () => {
-  it("makes a phone's list a step of its own, under the page and the key bar editor", () => {
-    expect(settingsLevels(true, null, false)).toEqual([{ page: null, keyBar: false }]);
-    expect(settingsLevels(true, "chat", false)).toEqual([{ page: null, keyBar: false }, { page: "chat", keyBar: false }]);
-    expect(settingsLevels(true, "terminal", true)).toEqual([{ page: null, keyBar: false }, { page: "terminal", keyBar: false }, { page: "terminal", keyBar: true }]);
-  });
-
-  it("opens a wider dialog on its page: one step, and the key bar editor a second", () => {
-    expect(settingsLevels(false, "appearance", false)).toEqual([{ page: "appearance", keyBar: false }]);
-    expect(settingsLevels(false, "terminal", true)).toEqual([{ page: "terminal", keyBar: false }, { page: "terminal", keyBar: true }]);
-  });
-
-  it("has no key bar step without a page under it", () => {
-    expect(settingsLevels(true, null, true)).toEqual([{ page: null, keyBar: false }]);
+  it("gives each page of the way to the one shown an entry, a phone's first screen (null) among them", () => {
+    expect(settingsLevels([null])).toEqual([{ page: null, keyBar: false }]);
+    expect(settingsLevels([null, "more", "more-appearance", "font-chat"])).toEqual([{ page: null, keyBar: false }, { page: "more", keyBar: false }, { page: "more-appearance", keyBar: false }, { page: "font-chat", keyBar: false }]);
+    expect(settingsLevels(["appearance"])).toEqual([{ page: "appearance", keyBar: false }]);
   });
 });
 
@@ -79,8 +74,8 @@ const withoutSheet = (state: unknown): unknown => {
 
 describe("recordSettings", () => {
   it("keeps the confirmation and Devices over a resize, then rebuilds after the confirmation goes", async () => {
-    const narrow = settingsLevels(true, "devices", false);
-    const wide = settingsLevels(false, "devices", false);
+    const narrow = levels(true, "devices");
+    const wide = levels(false, "devices");
     recordSettings(narrow);
     await settled();
     openSheet(fake.window.history, "revoke");
@@ -287,7 +282,7 @@ describe("recordSettings", () => {
       page.location = fake.location;
       if (relay) page.document = relayDocument;
       try {
-        recordSettings(settingsLevels(narrow, "about", false));
+        recordSettings(levels(narrow, "about"));
         await settled();
         expect(fake.held()).toEqual(narrow
           ? [null, { page: null, keyBar: false, depth: 1 }, { page: "about", keyBar: false, depth: 2 }]
@@ -387,21 +382,21 @@ async function delayedHistory(initial: unknown[] = [null]) {
 describe("history traversal races", () => {
   it("keeps a late width-change traversal its own after the landing deadline", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
-    browser.recordSettings(browser.settingsLevels(false, "terminal", true));
+    browser.recordSettings(levels(false, "terminal", true));
     browser.advance(500);
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     browser.advance(501);
     await browser.land();
     expect(moves).toEqual([true]);
-    expect(browser.settingsEntry(browser.history.state)).toEqual({ page: "terminal", keyBar: true, depth: 3 });
+    expect(browser.settingsEntry(browser.history.state)).toEqual({ page: "key-bar", keyBar: false, depth: 3 });
   });
 
   it("does not retry a traversal every second when no landing arrives", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     browser.recordSettings([]);
     browser.advance(10_000);
     expect(browser.requests).toHaveLength(1);
@@ -409,21 +404,21 @@ describe("history traversal races", () => {
 
   it("waits for the same pending destination across updates after the deadline", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
-    browser.recordSettings(browser.settingsLevels(false, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
+    browser.recordSettings(levels(false, "terminal", true));
     browser.advance(1001);
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     expect(browser.requests).toHaveLength(1);
     await browser.land();
-    expect(browser.settingsEntry(browser.history.state)).toEqual({ page: "terminal", keyBar: true, depth: 3 });
+    expect(browser.settingsEntry(browser.history.state)).toEqual({ page: "key-bar", keyBar: false, depth: 3 });
   });
 
   it("reconciles the latest levels after a delayed traversal lands", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
-    browser.recordSettings(browser.settingsLevels(false, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
+    browser.recordSettings(levels(false, "terminal", true));
     browser.advance(1001);
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     expect(browser.requests).toHaveLength(1);
     await browser.land();
     expect(browser.requests).toHaveLength(1);
@@ -434,10 +429,10 @@ describe("history traversal races", () => {
 
   it("completes an unmount reset after a pending width traversal lands late", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
-    browser.recordSettings(browser.settingsLevels(false, "terminal", true));
+    browser.recordSettings(levels(false, "terminal", true));
     browser.advance(1001);
     browser.recordSettings([]);
     expect(browser.requests).toHaveLength(1);
@@ -451,10 +446,10 @@ describe("history traversal races", () => {
 
   it("does not notify an unsubscribed listener when a traversal lands", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     const moves: boolean[] = [];
     const unsubscribe = browser.onSettingsHistory((_entry, own) => moves.push(own));
-    browser.recordSettings(browser.settingsLevels(false, "terminal", true));
+    browser.recordSettings(levels(false, "terminal", true));
     unsubscribe();
     await browser.land();
     expect(moves).toEqual([]);
@@ -462,7 +457,7 @@ describe("history traversal races", () => {
 
   it("steps Back over Settings entries a markerless entry buried, instead of opening them again", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     const moves: Array<[ReturnType<typeof browser.settingsEntry>, boolean]> = [];
     browser.onSettingsHistory((entry, own) => moves.push([entry, own]));
     browser.history.pushState({ route: "markerless" });
@@ -484,7 +479,7 @@ describe("history traversal races", () => {
 
   it("does not take the step over buried Settings entries for Settings closing: the app's Back still goes back", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(false, "about", false));
+    browser.recordSettings(levels(false, "about"));
     const stepped: boolean[] = [];
     browser.onSettingsHistory(() => stepped.push(browser.settingsSteppedOff()));
     browser.history.pushState({ route: "markerless" });
@@ -501,12 +496,12 @@ describe("history traversal races", () => {
     const browser = await delayedHistory();
     const moves: Array<[ReturnType<typeof browser.settingsEntry>, boolean]> = [];
     browser.onSettingsHistory((entry, own) => moves.push([entry, own]));
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     browser.history.pushState({ route: "first" });
     browser.history.pushState({ route: "after-first" });
     await browser.move(-1);
     browser.recordSettings([]);
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     browser.history.pushState({ route: "second" });
     browser.history.pushState({ route: "after-second" });
     await browser.move(-1);
@@ -524,7 +519,7 @@ describe("history traversal races", () => {
 
   it("steps over the entries a foreign pushState buried when Settings closed by itself", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
     browser.history.pushState({ route: "other" });
@@ -554,31 +549,31 @@ describe("history traversal races", () => {
 
   it("records a deeper reopening after an unanswered close traversal", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, null, false));
+    browser.recordSettings(levels(true, null));
     browser.recordSettings([]);
     browser.advance(1001);
-    browser.recordSettings(browser.settingsLevels(true, "terminal", false));
+    browser.recordSettings(levels(true, "terminal"));
     expect(browser.settingsEntry(browser.history.state)).toEqual({ page: "terminal", keyBar: false, depth: 2 });
     expect(browser.requests).toHaveLength(1);
   });
 
   it("does not replace an unanswered traversal with another rewind", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     browser.recordSettings([]);
     browser.advance(1001);
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     expect(browser.requests).toHaveLength(1);
   });
 
   it("keeps its step back through the address written as Settings closes, and opens again once it lands (#2000)", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
     browser.recordSettings([]);
     browser.history.replaceState({ ...browser.history.state as object });
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     await browser.land();
     expect(moves).toEqual([true]);
     expect(browser.settingsEntry(browser.history.state)).toEqual({ page: "appearance", keyBar: false, depth: 1 });
@@ -589,7 +584,7 @@ describe("history traversal races", () => {
       const browser = await delayedHistory([{ "ovis:sheet-under": "palette" }, { "ovis:sheet-under": "palette", "ovis:sheet": "palette" }]);
       const moves: boolean[] = [];
       browser.onSettingsHistory((_entry, own) => moves.push(own));
-      browser.recordSettings(browser.settingsLevels(true, null, false));
+      browser.recordSettings(levels(true, null));
       const answer = sheetStep.lands;
       sheetStep.lands = () => step;
       try { await browser.move(-2); }
@@ -602,7 +597,7 @@ describe("history traversal races", () => {
 
   it("leaves Settings as it is for a Back that a phone sheet with no entry refused, and for its way back", async () => {
     const browser = await delayedHistory([{ "ovis:nav": true }]);
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     expect(browser.index).toBe(1);
     const moves: Array<[string | null, boolean]> = [];
     browser.onSettingsHistory((entry, own) => moves.push([entry?.page ?? null, own]));
@@ -620,7 +615,7 @@ describe("history traversal races", () => {
 
   it("does not open again on an entry it left, when a phone sheet goes onto that entry to take it", async () => {
     const browser = await delayedHistory([{ "ovis:nav": true }]);
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     const moves: Array<[string | null, boolean]> = [];
     browser.onSettingsHistory((entry, own) => moves.push([entry?.page ?? null, own]));
     await browser.move(-1);
@@ -638,7 +633,7 @@ describe("history traversal races", () => {
 
   it("lets go of its step back when a write on the same entry changes the Settings it holds", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(false, "appearance", false));
+    browser.recordSettings(levels(false, "appearance"));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
     browser.recordSettings([]);
@@ -650,12 +645,12 @@ describe("history traversal races", () => {
 
   it("does not consume Back after a timed-out close and reopening", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, null, false));
+    browser.recordSettings(levels(true, null));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
     browser.recordSettings([]);
     browser.advance(1001);
-    browser.recordSettings(browser.settingsLevels(true, null, false));
+    browser.recordSettings(levels(true, null));
     await browser.move(-1);
     expect(moves).toEqual([false]);
     expect(browser.settingsEntry(browser.history.state)).toBeNull();
@@ -663,12 +658,12 @@ describe("history traversal races", () => {
 
   it("does not consume Back when reopening precedes the timeout", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, null, false));
+    browser.recordSettings(levels(true, null));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
     browser.recordSettings([]);
     browser.advance(500);
-    browser.recordSettings(browser.settingsLevels(true, null, false));
+    browser.recordSettings(levels(true, null));
     browser.advance(501);
     await browser.move(-1);
     expect(moves).toEqual([false]);
@@ -691,10 +686,10 @@ describe("history traversal races", () => {
 
   it("expires pending ownership when an unrelated landing wins", async () => {
     const browser = await delayedHistory();
-    browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+    browser.recordSettings(levels(true, "terminal", true));
     const moves: boolean[] = [];
     browser.onSettingsHistory((_entry, own) => moves.push(own));
-    browser.recordSettings(browser.settingsLevels(false, "terminal", true));
+    browser.recordSettings(levels(false, "terminal", true));
     await browser.move(-2); // depth 1 is not the requested depth 2
     await browser.land();
     expect(moves).toEqual([false, false]);
@@ -703,11 +698,11 @@ describe("history traversal races", () => {
   for (const method of ["pushState", "replaceState"] as const) {
     it(`releases pending ownership after foreign ${method}`, async () => {
       const browser = await delayedHistory();
-      browser.recordSettings(browser.settingsLevels(true, null, false));
+      browser.recordSettings(levels(true, null));
       browser.recordSettings([]);
       browser.advance(1001);
       browser.history[method]({ route: "other" });
-      browser.recordSettings(browser.settingsLevels(true, null, false));
+      browser.recordSettings(levels(true, null));
       expect(browser.settingsEntry(browser.history.state)).toEqual({ page: null, keyBar: false, depth: 1 });
       const beforeClose = browser.requests.length;
       browser.recordSettings([]);
@@ -716,11 +711,11 @@ describe("history traversal races", () => {
 
     it(`does not claim Back after silent foreign ${method}`, async () => {
       const browser = await delayedHistory();
-      browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+      browser.recordSettings(levels(true, "terminal", true));
       const moves: boolean[] = [];
       browser.onSettingsHistory((_entry, own) => moves.push(own));
-      browser.recordSettings(browser.settingsLevels(false, "terminal", true));
-      browser.recordSettings(browser.settingsLevels(true, "terminal", true));
+      browser.recordSettings(levels(false, "terminal", true));
+      browser.recordSettings(levels(true, "terminal", true));
       browser.advance(1001);
       browser.history[method]({ route: "other" });
       await browser.move(method === "pushState" ? -2 : -1);

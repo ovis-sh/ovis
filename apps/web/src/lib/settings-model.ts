@@ -71,7 +71,7 @@ export interface Settings {
   foldHelpers: boolean;
   sidebarAgentTree: boolean;
   sidebarHideAgentsList: boolean;
-  /** Settings → Appearance: the switch atop the sidebar, off by default */
+  /** Settings → Sidebar: the switch atop the sidebar, off by default */
   sidebarListSwitch: boolean;
   /** the lists this device's sidebar shows, from the switch at its top: both, or one of them at full height */
   sidebarLists: SidebarLists;
@@ -95,7 +95,7 @@ export interface Settings {
   agentGroupNames: string[];
   agentGroupOf: Record<string, string>;
   statusIndicators: StatusIndicators;
-  /** Settings -> Appearance -> More -> Chat -> Working indicator: how a running turn animates in Chat (data-working-style on <html>) */
+  /** Settings → Appearance → More settings → Working indicator: how a running turn animates in Chat (data-working-style on <html>) */
   workingStyle: WorkingStyle;
   palette: Palette;
   paletteLight: Palette;
@@ -236,11 +236,11 @@ export interface Settings {
   codexLaunchModel: string;
   /** and Codex's effort (`-c model_reasoning_effort=`) */
   codexLaunchEffort: (typeof CODEX_EFFORTS)[number] | "";
-  /** Settings -> Agents -> pi: a pi this PC's server starts asks before each shell command (apps/host/approvals/pi.ts); off, it gets no approval extension */
+  /** Settings → Agents → pi: a pi this PC's server starts asks before each shell command (apps/host/approvals/pi.ts); off, it gets no approval extension */
   piApprovals: boolean;
-  /** Settings -> Permissions: the permission flag each other agent starts with from Ovis (lib/agentLaunchMode.ts AGENT_PERMISSIONS); an agent absent adds none */
+  /** Settings → Agents: the permission flag each other agent starts with from Ovis (lib/agentLaunchMode.ts AGENT_PERMISSIONS); an agent absent adds none */
   agentPermissions: AgentPermissions;
-  /** Settings -> Models: the model and effort each agent other than Claude Code and Codex starts with (lib/agentLaunchMode.ts) */
+  /** Settings → Agents: the model and effort each agent other than Claude Code and Codex starts with (lib/agentLaunchMode.ts) */
   agentModels: LaunchDefaultsByAgent;
 }
 

@@ -33,7 +33,7 @@ export interface FilesDialogProps {
   onClose: () => void;
   machineName?: string | undefined;
   phoneBackOwned?: boolean;
-  /** Settings → GitHub → Show pull requests: without it the Pull request tab is not offered */
+  /** Settings' Show pull requests: without it the Pull request tab is not offered */
   pullRequestTab?: boolean;
 }
 

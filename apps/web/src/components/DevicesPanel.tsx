@@ -21,13 +21,12 @@ import type { HealthAuth, PairedDevice, PairingCode } from "../../../../packages
 import type { TailnetNodeView } from "../../../../packages/protocol/tailnet-nodes.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { ConnectionLine } from "./ConnectionLine.tsx";
-import { SettingsRow } from "./SettingsControls.tsx";
+import { SettingsRow, SettingsRowName } from "./SettingsControls.tsx";
 import { currentLocale, useT, type Translate } from "../lib/i18n.ts";
 import { lastSeen } from "../lib/lastSeen.ts";
 import { pairThisBrowser, UnconfirmedPairing } from "../lib/pairing.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { badgeClasses } from "./ui/Badge.tsx";
-import { UiFrame, UiFramePanel } from "./ui/Frame.tsx";
 import { usePageVisible } from "../lib/visibility.ts";
 import { blockInAccount, useSignInAgainToRemove, type BlockOutcome } from "./useSignInAgainToRemove.ts";
 
@@ -101,14 +100,15 @@ export interface DevicesPanelProps {
   onDevices?: (devices: readonly PairedDevice[]) => void;
   kindOf?: (label: string) => string | null;
   currentAction?: ReactNode;
-  more?: HTMLElement | null;
+  /** the devices, or what is done to all of them (Revoke every device, a Tailscale device kept out): More settings has those apart */
+  part: "list" | "access";
   /** the end of this PC's own row (MyPcRows), where Check now sits beside the PC that asks every device again; without one, a line above the list */
   checkSlot?: HTMLElement | null;
 }
 
 
 
-export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRevokedAll, onDevices, kindOf, currentAction = null, more = null, checkSlot = null }: DevicesPanelProps) {
+export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRevokedAll, onDevices, kindOf, currentAction = null, part, checkSlot = null }: DevicesPanelProps) {
   const t = useT();
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -453,9 +453,9 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
   /** this browser came in through the open gate: nothing is paired with this PC, this browser included */
   const openGate = auth?.via === "open";
 
-  const elsewhere = (
-    <div className="devices-more">
-      {revokedAll && <p className="settings-hint" role="status">{t("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out. The access token and this PC get in as before.")}</p>}
+  const access = (
+    <>
+      {revokedAll && <p className="settings-item settings-hint" role="status">{t("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out. The access token and this PC get in as before.")}</p>}
       {offered.length > 0 && !watching && (
         <SettingsRow label={t("Keep a Tailscale device out")} description={t("For a device of yours that gets in by your Tailscale login and has no pairing here to revoke.")}>
           <button type="button" className="btn" onClick={() => { setAlsoBlock(new Set()); setRemoving({ id: null, label: "" }); }}>{t("Choose…")}</button>
@@ -463,22 +463,22 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
       )}
       {/* the account's own devices alone are no reason for Revoke all: each has its own Revoke */}
       {devices !== null && devices.some((d) => !d.through_account) && (
-        <div className="devices-revoke-all pt-3 border-t border-border-hairline">
-          <SettingsRow label={t("Revoke every device")} description={t(watching
-            ? "Every paired device, this one included, would lose its pairing access at once. A device that only watches cannot do it: use the PC or a device that can drive."
-            : "Every paired device, this one included, loses its pairing access at once, and every Tailscale device this PC has seen is kept out until you allow it here. The access token and this PC are not affected.")}>
-            {!watching && <button type="button" className="btn" onClick={() => setConfirmingAll(true)}>{t("Revoke all")}</button>}
-          </SettingsRow>
-        </div>
+        <SettingsRowName.Provider value="revoke-all">
+          {watching
+            ? <SettingsRow label={t("Revoke every device")} condition={<span className="settings-hint">{t("Every paired device, this one included, would lose its pairing access at once. A device that only watches cannot do it: use the PC or a device that can drive.")}</span>} />
+            : <SettingsRow label={t("Revoke every device")} description={t("Every paired device, this one included, loses its pairing access at once, and every Tailscale device this PC has seen is kept out until you allow it here. The access token and this PC are not affected.")}>
+              <button type="button" className="btn" onClick={() => setConfirmingAll(true)}>{t("Revoke all")}</button>
+            </SettingsRow>}
+        </SettingsRowName.Provider>
       )}
-    </div>
+    </>
   );
   const check = devices !== null && devices.some((d) => d.via_relay) && !watching
     ? <button type="button" className="btn" onClick={() => void checkNow()} disabled={checking}>{checking ? t("Checking…") : t("Check now")}</button>
     : null;
   /** One device's row; `older`: an older sign-in of the device above it, shown while its fold is open. */
   const deviceRow = (d: PairedDevice, older = false) => (
-    <li key={d.id} {...(older ? { "data-older-signin": "" } : {})} className={`devices-row${older ? " pl-4" : ""}${!d.connection && d.via_relay && !watching && !seenLately(d) ? " is-away" : ""}`}>
+    <li key={d.id} {...(older ? { "data-older-signin": "" } : {})} className={`devices-row${!d.connection && d.via_relay && !watching && !seenLately(d) ? " is-away" : ""}`}>
       {renaming?.id === d.id ? (
         <form className="devices-rename flex flex-1 min-w-0 items-center gap-1" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
           <input className="input flex-1 min-w-0" value={renaming.label} maxLength={48} autoFocus aria-label={t("Device name")} onChange={(e) => setRenaming({ id: d.id, label: e.target.value })} />
@@ -523,7 +523,7 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
     if (older === undefined) return [];
     const open = openFolds.has(d.id);
     return [
-      <li key={`${d.id}-older`} className="devices-row devices-older pl-4" data-older-of={d.id}>
+      <li key={`${d.id}-older`} className="devices-row devices-older" data-older-of={d.id}>
         <button type="button" className="btn btn-ghost devices-older-toggle gap-1 pl-0 text-text-dim" aria-expanded={open} onClick={() => setOpenFolds((now) => { const next = new Set(now); if (!next.delete(d.id)) next.add(d.id); return next; })}>
           <ChevronRight aria-hidden="true" className={`devices-older-chevron w-[var(--icon-size-md)] h-[var(--icon-size-md)] transition-transform duration-[var(--dur-fast)] ease-in-out ${open ? "rotate-90" : ""}`} />
           {older.length === 1 ? t("1 older sign-in of this device") : t("{n} older sign-ins of this device", { n: older.length })}
@@ -536,55 +536,57 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
   /** the row an open removal dialog asks about, as the list reads it now: a verdict that changed under it is the one it follows */
   const leavingNow = leaving === null ? null : devices?.find((d) => d.id === leaving.id) ?? leaving;
   const pruningNow = pruning === null ? null : { ...pruning, older: pruning.older.map((each) => devices?.find((d) => d.id === each.id) ?? each) };
+  const removalDialog = removing !== null && (
+    <ConfirmDialog title={removing.id === null ? t("Keep Tailscale devices out?") : t("Revoke {name}?", { name: removing.label })}
+      body={removing.id === null ? t("The devices you choose get nothing by your Tailscale login until you allow them again on this PC.") : t("It loses its pairing access, and the Tailscale devices it came from are kept out too.")}
+      confirmLabel={removing.id === null ? t("Keep out") : t("Revoke")} onClose={() => setRemoving(null)} onConfirm={confirmRemoval}>
+      <TailnetChoices nodes={offered} row={removing.id} chosen={alsoBlock}
+        onToggle={(id) => setAlsoBlock((chosen) => { const next = new Set(chosen); if (!next.delete(id)) next.add(id); return next; })} />
+    </ConfirmDialog>
+  );
+  if (part === "access") return (
+    <>
+      {access}
+      {confirmingAll && (
+        <ConfirmDialog title={t("Revoke every paired device?")}
+          body={t("Every paired device loses its pairing access, this one included, and needs a new code to get back in. Every Tailscale device this PC has seen is kept out too, until you allow it on this PC. The access token and this PC still get in.")}
+          confirmLabel={t("Revoke all")} onClose={() => setConfirmingAll(false)} onConfirm={revokeAll} />
+      )}
+      {removalDialog}
+      {error !== null && <p className="settings-item settings-hint" role="alert">{error}</p>}
+    </>
+  );
   return (
-    <div className="devices-panel flex flex-col gap-3">
+    <div className="devices-panel">
       {devices === null ? <p className="settings-hint" role="status">{deviceListWords(devices, t)}</p> : devices.length === 0 ? (
         // through the open gate what the list says of no paired device is the name of this browser's own row below
         openGate ? null : <p className="settings-hint">{deviceListWords(devices, t, openGate)}</p>
       ) : (
         <>
         {check !== null && (checkSlot !== null ? createPortal(check, checkSlot) : <div className="devices-check flex justify-end">{check}</div>)}
-        <UiFrame>
-          <UiFramePanel className="overflow-hidden">
-            <ul className="devices-list divide-y divide-border-hairline">
-              {[...devices].sort((a, b) => Number(b.current) - Number(a.current)).filter((d) => !folded.has(d.id)).flatMap((d) => [deviceRow(d), ...foldOf(d)])}
-            </ul>
-          </UiFramePanel>
-        </UiFrame>
+        <ul className="devices-list">
+          {[...devices].sort((a, b) => Number(b.current) - Number(a.current)).filter((d) => !folded.has(d.id)).flatMap((d) => [deviceRow(d), ...foldOf(d)])}
+        </ul>
         </>
       )}
       {justPaired !== null && <p className="settings-hint" role="status">{t("Paired: {name}.", { name: justPaired })}</p>}
       {removedNote !== null && <p className="settings-hint" role="status">{removedNote}</p>}
       {currentAction !== null && devices !== null && !devices.some((d) => d.current) && (
-        <UiFrame className="devices-self">
-          <UiFramePanel className="overflow-hidden">
-            <div className="devices-row">
-              <div className="devices-name"><span className="settings-label">{t("This device")}</span></div>
-              {currentAction}
-            </div>
-          </UiFramePanel>
-        </UiFrame>
+        <div className="devices-self devices-row">
+          <div className="devices-name"><span className="settings-label">{t("This device")}</span></div>
+          {currentAction}
+        </div>
       )}
       {/* nothing paired yet: one row for this browser, named by what the list says of no paired device through the open gate */}
       {openGate && (
-        <UiFrame className="devices-self">
-          <UiFramePanel className="overflow-hidden">
-            <div className="devices-row">
-              <div className="devices-name">
-                <span className="settings-label">{deviceListWords(NONE_PAIRED, t, openGate)}</span>
-                {/* why this browser is in, and what the press changes for everyone else, where it is pressed and seen */}
-                <span className="settings-description">{t("Anyone who can reach this address gets in until a device is paired.")}</span>
-              </div>
-              <button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button>
-            </div>
-          </UiFramePanel>
-        </UiFrame>
-      )}
-      {more !== null ? createPortal(elsewhere, more) : elsewhere}
-      {confirmingAll && (
-        <ConfirmDialog title={t("Revoke every paired device?")}
-          body={t("Every paired device loses its pairing access, this one included, and needs a new code to get back in. Every Tailscale device this PC has seen is kept out too, until you allow it on this PC. The access token and this PC still get in.")}
-          confirmLabel={t("Revoke all")} onClose={() => setConfirmingAll(false)} onConfirm={revokeAll} />
+        <div className="devices-self devices-row">
+          <div className="devices-name">
+            <span className="settings-label">{deviceListWords(NONE_PAIRED, t, openGate)}</span>
+            {/* why this browser is in, and what the press changes for everyone else, where it is pressed and seen */}
+            <span className="settings-description">{t("Anyone who can reach this address gets in until a device is paired.")}</span>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button>
+        </div>
       )}
       {leavingNow !== null && ((leaving, row) => accountRemoves(row)
         ? <ConfirmDialog title={t("Remove {name} from your account and every PC?", { name: leaving.label })}
@@ -612,14 +614,7 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
           {signInLink !== null && <ExternalLink kind="sign-in" href={signInLink}>{t("Open the sign-in page")}</ExternalLink>}
         </ConfirmDialog>)(pruningNow)
       )}
-      {removing !== null && (
-        <ConfirmDialog title={removing.id === null ? t("Keep Tailscale devices out?") : t("Revoke {name}?", { name: removing.label })}
-          body={removing.id === null ? t("The devices you choose get nothing by your Tailscale login until you allow them again on this PC.") : t("It loses its pairing access, and the Tailscale devices it came from are kept out too.")}
-          confirmLabel={removing.id === null ? t("Keep out") : t("Revoke")} onClose={() => setRemoving(null)} onConfirm={confirmRemoval}>
-          <TailnetChoices nodes={offered} row={removing.id} chosen={alsoBlock}
-            onToggle={(id) => setAlsoBlock((chosen) => { const next = new Set(chosen); if (!next.delete(id)) next.add(id); return next; })} />
-        </ConfirmDialog>
-      )}
+      {removalDialog}
       {error !== null && <p className="settings-hint" role="alert">{error}</p>}
     </div>
   );

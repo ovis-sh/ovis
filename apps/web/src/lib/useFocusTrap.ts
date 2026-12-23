@@ -165,9 +165,9 @@ export function useTabTrap(surface: RefObject<HTMLElement | null>, active: boole
       // several waiting prompts in a short window scroll: the one Tab lands in is brought into view, its
       // words and number first and then the button on it, so nothing is approved unread
       const overlay = overlayOf(next);
-      if (!overlay) return;
-      overlay.scrollIntoView({ block: "nearest" });
-      if (next !== overlay) next.scrollIntoView({ block: "nearest" });
+      overlay?.scrollIntoView({ block: "nearest" });
+      // the browser scrolls to what its own Tab reaches: a control below the fold of a long dialog had the focus unseen
+      if (next !== overlay && next !== node) next.scrollIntoView({ block: "nearest" });
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => {

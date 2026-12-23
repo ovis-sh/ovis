@@ -136,7 +136,7 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Added to the message draft": "已添加到消息草稿",
   "Too long for the message draft": "内容过长，无法加入消息草稿",
   "Clear line": "清除整行",
-  "No quick replies yet. Add them in Settings, under Chat.": "还没有快捷回复。请在设置的“聊天”中添加。",
+  "No quick replies yet. Add them in Settings, under Typing.": "还没有快捷回复。请在设置的“输入”中添加。",
   "Send {reply}": "发送 {reply}",
   "Show keyboard": "显示键盘",
   "Hide keyboard": "隐藏键盘",
@@ -162,4 +162,6 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Copy terminal text to this device?": "将终端文本复制到此设备？",
   "Update this PC to send comments on a reply. Your message and comments stayed here.": "请更新这台电脑以发送对回复的评论。消息和评论仍保留在这里。",
   "Reconnect": "重新连接",
+  "Wrap to screen": "按屏幕宽度换行",
+  "Original width": "按原始宽度显示",
 };

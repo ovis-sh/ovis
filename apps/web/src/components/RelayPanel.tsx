@@ -72,12 +72,13 @@ export function RelayDirectRow({ relay, readOnly }: { relay: RelayState; readOnl
     relay.request({ direct: on }).catch((reason: unknown) => setFailure(failureText(reason)));
   };
   return (
-    <SettingsRow label={t("Direct connection")} keywords={`Wi-Fi Tailscale LAN ${t("Same Wi-Fi, home network, local network")}`} description={<>
-      {direct.on ? t("The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.")
+    <SettingsRow label={t("Direct connection")} keywords={`Wi-Fi Tailscale LAN ${t("Same Wi-Fi, home network, local network")}`}
+      description={direct.on ? t("The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.")
         : t("Relay connections stay on the relay.")}
-      {direct.on && direct.firewall && <FirewallLine firewall={direct.firewall} />}
-      {failure !== null && <span className="settings-hint relay-error" role="alert">{failure}</span>}
-    </>}>
+      condition={((direct.on && direct.firewall) || failure !== null) && <>
+        {direct.on && direct.firewall && <FirewallLine firewall={direct.firewall} />}
+        {failure !== null && <span className="settings-hint relay-error" role="alert">{failure}</span>}
+      </>}>
       {!readOnly && <Toggle label={t("Direct connection")} checked={direct.on} disabled={relay.pending} onChange={change} />}
     </SettingsRow>
   );

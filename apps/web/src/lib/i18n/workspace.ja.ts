@@ -116,7 +116,6 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Open in worktree": "ワークツリーで開く",
   "Clone & checkout": "クローンしてチェックアウト",
   "Create worktree & Start": "ワークツリーを作成して開始",
-  "Needs attention": "要確認",
   "Checks running": "チェック実行中",
   "Refresh pull requests": "プルリクエストを更新",
   "Reading open pull requests via this PC's gh…": "この PC の gh でオープン中のプルリクエストを取得中…",

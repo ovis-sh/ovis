@@ -1,5 +1,5 @@
 /**
- * Settings > Chat > Open files > Beside the pane: a picture, a PDF, a sound and an HTML page join as tabs beside the
+ * Settings' Open files, Beside the pane: a picture, a PDF, a sound and an HTML page join as tabs beside the
  * terminal as text does (apps/web/src/lib/filePresentation.ts), and none of them takes the keyboard from it. A PDF is
  * where it was when its tab comes back, and a sound stops when its tab goes behind another. An HTML page runs its scripts once
  * Run scripts was pressed for that file, after a reload too, until Stop scripts; one that takes the focus by itself

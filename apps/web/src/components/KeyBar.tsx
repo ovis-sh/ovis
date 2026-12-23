@@ -674,7 +674,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
       </KeyPanel>}
       {panelShown && bar !== null && panel === "replies" && <KeyPanel bar={bar} anchorKey="panel:replies" label={t("Quick replies")} className="key-panel-replies flex flex-col gap-[var(--space-half)] min-w-[min(14rem,calc(100vw-4*var(--space-2)))] max-w-[min(22rem,calc(100vw-4*var(--space-2)))] max-h-[min(45dvh,var(--key-panel-room,45dvh))] overflow-y-auto overscroll-contain" onTop={onPanelTop} onClose={closePanel}>
         {replies.length === 0 || onReply === undefined
-          ? <p className="key-panel-empty max-w-[16rem] m-0 p-[var(--space-2)] text-text-dim text-sm">{t("No quick replies yet. Add them in Settings, under Chat.")}</p>
+          ? <p className="key-panel-empty max-w-[16rem] m-0 p-[var(--space-2)] text-text-dim text-sm">{t("No quick replies yet. Add them in Settings, under Typing.")}</p>
           : replies.map((reply, index) => <PanelMenuItem key={`reply:${index}`} disabled={disabled} className="whitespace-normal [overflow-wrap:anywhere]" dataKey={`reply:${index}`} label={t("Send {reply}", { reply })}
             onPress={() => { setPanel(null); onReply(reply); }}>{reply}</PanelMenuItem>)}
       </KeyPanel>}

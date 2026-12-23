@@ -278,7 +278,7 @@ await withDemoBrowser({ tempPrefix: "ovis-phone-back-demo-", prefix: "/" }, asyn
       await drawerOpen(page);
       await page.locator(".sidebar-footer-settings").tap();
       const settings = page.locator(".settings-dialog");
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "environments");
       await settings.getByRole("button", { name: "Add a connection", exact: true }).tap();
       const connect = page.getByRole("dialog", { name: "Add a connection", exact: true });
       await connect.waitFor();

@@ -549,8 +549,12 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
         focused.push(await reportPage.evaluate(() => document.activeElement?.closest(".settings-dialog") ? document.activeElement.outerHTML : "outside"));
       }
       assert.ok(focused.every((entry) => entry !== "outside") && new Set(focused).size >= 2, "Tab moves within Settings, not the web report");
-      if (close === "Escape") await reportPage.keyboard.press("Escape");
-      else await reportPage.goBack();
+      if (close === "Escape") {
+        // the walk reached a setting: the sentence it shows takes the first Escape
+        const sentence = reportPage.locator(".settings-help");
+        if (await sentence.isVisible()) { await reportPage.keyboard.press("Escape"); await sentence.waitFor({ state: "detached" }); }
+        await reportPage.keyboard.press("Escape");
+      } else await reportPage.goBack();
       await settings.waitFor({ state: "detached" });
       await popup.waitFor();
       assert.equal(await reportPage.evaluate(() => !!document.activeElement?.closest(".web-panel-popup")), true, `${close} restores focus to the report`);

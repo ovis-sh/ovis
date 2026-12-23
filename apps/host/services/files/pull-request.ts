@@ -138,7 +138,7 @@ export function signedInAccounts(text: string): GitHubCliAccount[] {
   return accounts.slice(0, 20);
 }
 
-/** What Settings → GitHub shows for this PC: whether gh is here, and the accounts it is signed in to */
+/** What Settings' GitHub group shows for this PC: whether gh is here, and the accounts it is signed in to */
 export async function githubCliStatus(options: PullRequestOptions = {}): Promise<GitHubCliStatus> {
   try {
     // gh writes its report on stdout, or on stderr when an account has a problem: both are read. Its advice to run

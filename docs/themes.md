@@ -3,13 +3,13 @@
 [← User guide](guide.md)
 
 Besides its built-in themes, Ovis draws a theme you import from a file: **Settings > Appearance >
-Theme file > Import**. A theme file holds colors and nothing else. No code or CSS is read from
-it, so a file from someone else can change how the app looks and nothing more.
+More settings > Theme file > Import**. A theme file holds colors and nothing else. No code or CSS
+is read from it, so a file from someone else can change how the app looks and nothing more.
 
-An imported theme appears as a card before the built-in ones, and is chosen for the side it has
-(dark, light or both). It is kept on the PC with the other shared settings, so the other browsers
-and phones of that PC get it too. Up to 12 themes are kept; the trash button beside a name removes
-one.
+An imported theme appears before the built-in ones in **Settings > Appearance > Colors**, and is
+chosen for the side it has (dark, light or both). It is kept on the PC with the other shared
+settings, so the other browsers and phones of that PC get it too. Up to 12 themes are kept; the
+trash button beside a name, where it was imported, removes one.
 
 **Importing a file again replaces the theme of that name.** Change a color, import the file once
 more, and the new colors take the place of the old ones, on whichever side drew them. Only a theme
@@ -121,10 +121,10 @@ values may.
 
 ## From a Ghostty config
 
-**Settings > Terminal > Ghostty config > Import** reads the [Ghostty](https://ghostty.org) config
-on the PC and takes what Ovis also has a setting for. With the path left empty it reads every file
-where Ghostty looks, in Ghostty's order (`config`, then `config.ghostty`, under
-`$XDG_CONFIG_HOME/ghostty` or `~/.config/ghostty`, then on a Mac under
+**Settings > More settings > Terminal > Ghostty config > Import** reads the
+[Ghostty](https://ghostty.org) config on the PC and takes what Ovis also has a setting for. With the
+path left empty it reads every file where Ghostty looks, in Ghostty's order (`config`, then
+`config.ghostty`, under `$XDG_CONFIG_HOME/ghostty` or `~/.config/ghostty`, then on a Mac under
 `~/Library/Application Support/com.mitchellh.ghostty`), so a later file wins; a path written there,
 absolute or starting with `~/`, reads that file instead. Its `config-file` includes are read as
 Ghostty reads them: after the files, as one list in the order they were met (an include of an

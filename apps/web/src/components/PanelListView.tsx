@@ -28,7 +28,7 @@ export interface PanelListViewProps {
   reachable: boolean;
   /** this device only watches: it makes no folder on the PC */
   watching: boolean;
-  /** Settings → GitHub → Show pull requests */
+  /** Settings' Show pull requests */
   pullRequests: boolean;
   machineName: string;
   current: string | null;

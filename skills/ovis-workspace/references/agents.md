@@ -34,7 +34,7 @@ Auto can still ask, and folder trust is a separate question.
 ## Ask for a reply in its conversation
 
 `sessions.delegate` sends a message without a tracked report. Both panes' Chat list it, with a
-Cancel button, only for a person who turned on **Settings → Chat → Show delegated tasks**. It is off by default.
+Cancel button, only for a person who turned on **Settings → Chat → More settings → Show delegated tasks**. It is off by default.
 
 1. Take the row as above. With `target` `null` the pane cannot take a task through Ovis: `targetRefusal.message` says why.
    Tell the person.

@@ -5,10 +5,11 @@ import { AGENT_CATALOG, catalogRow } from "../../../../packages/protocol/agent-c
 import type { AgentModels } from "../../../../packages/protocol/agent-models.ts";
 import type { AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
-import { SettingsProvider } from "../lib/settings.ts";
+import { loadSettings, SettingsProvider } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { AgentsSettings } from "./AgentsSettings.tsx";
 import { ModelsPage } from "./SettingsAgentTopics.tsx";
+import { land } from "./SettingsDialog.tsx";
 
 const SKILLS: AgentSkillsResponse = {
   app_version: "0.5.17", removed: false, outdated: true,
@@ -24,7 +25,7 @@ const SKILLS: AgentSkillsResponse = {
   ],
 };
 
-async function withAgentsPage({ installed, pathProblem, recheck, antigravity, models = false, codexModels, refusals = {}, skills = SKILLS, onSkills, failSkills }: {
+async function withAgentsPage({ installed, pathProblem, recheck, antigravity, view = "agents", models = false, codexModels, refusals = {}, skills = SKILLS, onSkills, failSkills }: {
   installed: boolean | null;
   /** what GET /api/agent-skills answers */
   skills?: AgentSkillsResponse;
@@ -32,7 +33,9 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
   onSkills?: (action: string) => AgentSkillsResponse;
   /** answers POST /api/agent-skills with a failure, after which GET answers what it gives (a change that went partly through) */
   failSkills?: (action: string) => AgentSkillsResponse;
-  /** Settings → Models instead of Agents */
+  /** the part of it: Settings → Agents, or its rarely used rest in More settings */
+  view?: "agents" | "more";
+  /** the models of every agent in More settings → Agents instead */
   models?: boolean;
   /** what GET /api/agents/models answers for Codex; every agent answers 404 without it */
   codexModels?: AgentModels;
@@ -84,7 +87,7 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
   try {
     const noop = () => {};
     await page.render(<SettingsProvider>
-      {models ? <ModelsPage /> : <AgentsSettings watching={false} onLocalLogin={noop} onOpenPane={noop} onOpenGuide={noop} />}
+      {models ? <ModelsPage /> : <AgentsSettings view={view} watching={false} onLocalLogin={noop} onOpenPane={noop} onOpenGuide={noop} />}
     </SettingsProvider>);
     await check(page);
   } finally {
@@ -100,7 +103,7 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
 
 test("shows each agent skill's version beside this Ovis's, leaves a customized copy alone, and updates or removes them", () => {
   const sent: string[] = [];
-  return withAgentsPage({ installed: true, onSkills: (action) => {
+  return withAgentsPage({ installed: true, view: "more", onSkills: (action) => {
     sent.push(action);
     return action === "remove"
       ? { ...SKILLS, removed: true, outdated: false, skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy) => copy.state === "installed" ? { ...copy, state: "missing" as const, version: null } : copy) })) }
@@ -119,7 +122,7 @@ test("shows each agent skill's version beside this Ovis's, leaves a customized c
   });
 });
 
-test("reads the agent skills again after a change that failed part way, and offers what fits what is there", () => withAgentsPage({ installed: true, skills: { ...SKILLS, outdated: false },
+test("reads the agent skills again after a change that failed part way, and offers what fits what is there", () => withAgentsPage({ installed: true, view: "more", skills: { ...SKILLS, outdated: false },
   failSkills: () => ({ ...SKILLS, removed: true, outdated: false, skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy, index) => index === 0 && copy.state === "installed" ? { ...copy, state: "missing" as const, version: null } : copy) })) }),
 }, async (page) => {
   await act(async () => {});
@@ -132,7 +135,7 @@ test("reads the agent skills again after a change that failed part way, and offe
   expect(buttons()).toEqual(["Install", "Remove"]);
 }));
 
-test("offers no update over agent skills a later Ovis on this PC wrote", () => withAgentsPage({ installed: true, skills: {
+test("offers no update over agent skills a later Ovis on this PC wrote", () => withAgentsPage({ installed: true, view: "more", skills: {
   ...SKILLS, app_version: "0.5.16", outdated: false,
   skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy) => copy.state === "installed" ? { ...copy, version: "0.5.17" } : copy) })),
 } }, async (page) => {
@@ -161,6 +164,18 @@ test.each([
   const installedList = page.one('[data-section="agents-installed"]');
   expect(installedList.querySelector('[data-agent="claude"]')).not.toBeNull();
   expect(installedList.querySelector('[data-agent="codex"]') !== null).toBe(scenario.installed === true);
+}));
+
+test("starts an agent's details with what a new one starts with: its permission and its model", () => withAgentsPage({ installed: true }, async (page) => {
+  await act(async () => { page.one<HTMLButtonElement>('[data-agent="codex"] .agents-toggle').click(); });
+  const mode = page.one<HTMLSelectElement>("#agent-codex-mode");
+  expect(mode.closest(".settings-row")!.querySelector(".settings-label")?.textContent).toBe("Sandbox and approvals");
+  expect(page.one("#agent-codex-launch-model").closest(".agents-launch")).toBe(mode.closest(".agents-launch"));
+  await act(async () => {
+    Reflect.set(page.window.HTMLSelectElement.prototype, "value", "readOnly", mode);
+    mode.dispatchEvent(new page.window.Event("change", { bubbles: true }) as unknown as Event);
+  });
+  expect(loadSettings().codexLaunchMode).toBe("readOnly");
 }));
 
 test.each([false, null, true] as const)("keeps Codex's launch model and effort on Models whether it is installed or not (%p)", (installed) => withAgentsPage({ installed, models: true }, (page) => {
@@ -248,4 +263,18 @@ test("adds no line when the agent only has no list to give", () => withAgentsPag
 test("says so when Check again fails", () => withAgentsPage({ installed: false }, async (page) => {
   await act(async () => { page.one<HTMLButtonElement>(".agents-check-again").click(); });
   expect(page.one('[data-section="agents-installed"] [role="alert"]').textContent).not.toBe("");
+}));
+
+test("shows an agent's details when a link or a search lands on its row", () => withAgentsPage({ installed: true }, async (page) => {
+  const details = (id: string) => page.container.querySelector(`.agents-item[data-agent="${id}"] .agents-details, .agents-detail-panel[data-agent="${id}"]`) !== null;
+  const row = () => page.one(`[data-section="accounts-codex"]`);
+  expect(details("codex")).toBe(false);
+  // Safari gives the row the focus when its button is tapped: the tap alone opens it
+  await act(async () => { row().focus(); });
+  expect(details("codex")).toBe(false);
+  await act(async () => { land(row()); });
+  expect([details("codex"), document.activeElement === row()]).toEqual([true, true]);
+  // landed on again, it stays open
+  await act(async () => { land(row()); });
+  expect(details("codex")).toBe(true);
 }));

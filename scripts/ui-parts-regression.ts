@@ -20,7 +20,7 @@ import { checkCtrlEnter } from "./terminal-ctrl-enter-regression.ts";
 import { checkCommandArrows } from "./terminal-command-arrows-regression.ts";
 import { checkRelayPanel } from "./relay-panel-regression.ts";
 import { checkConnectDialogScroll } from "./connect-dialog-scroll-regression.ts";
-import { openSettingsPage, openSettingsFolds } from "./settings-page.ts";
+import { openSettingsPage } from "./settings-page.ts";
 import { watchCsp, assertCspClean } from "./csp-violations.ts";
 import { openLens } from "./header-lens.ts";
 import { appContext } from "./app-context.ts";
@@ -161,8 +161,7 @@ export async function uiOtherPart(m: UiShared, s: UiSetup) {
     await securedPage.keyboard.press("Escape");
     await securedPage.getByRole("dialog", { name: "Command palette", exact: true }).waitFor({ state: "hidden" });
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "PCs & devices");
-    await openSettingsFolds(securedPage);
+    await openSettingsPage(securedPage, "more-environments");
     const settingsSignOut = securedPage.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Sign out of this PC", exact: true });
     const signOutConfirm = securedPage.getByRole("alertdialog", { name: "Sign out of this browser?", exact: true });
     await settingsSignOut.click();
@@ -189,7 +188,7 @@ export async function uiOtherPart(m: UiShared, s: UiSetup) {
     await securedPage.reload();
     await securedPage.locator(".app-header.is-zoned").waitFor();
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "PCs & devices");
+    await openSettingsPage(securedPage, "more-environments");
     await settingsSignOut.click();
     await signOutConfirm.getByRole("button", { name: "Sign out", exact: true }).click();
     await securedPage.getByTestId("token-gate").waitFor();

@@ -218,7 +218,7 @@ async function device(browser: Browser, site: PagesSite, size: Size, way: Way): 
       assert.equal(pc.sessions(), 1);
       await verifyTerminal(page, pc.id, workspace);
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      await openSettingsPage(page, "PCs & devices");
+      await openSettingsPage(page, "environments");
       await page.getByRole("button", { name: "Sign out of GitHub", exact: true }).click();
       await bounded(closed.promise, 5_000, "peer session close after sign-out");
       await page.locator('.machine-group[aria-label="PC Desk"]').waitFor({ state: "detached", timeout: 5_000 });
@@ -373,7 +373,7 @@ async function accountDisabledBrowserMigration(browser: Browser): Promise<void> 
     await group.locator(`.workspace-group[data-workspace=${JSON.stringify(workspace.workspace.workspace_id)}] .workspace-select`).first().waitFor({ timeout: 15_000 });
     await verifyTerminal(page, identity.server_id, workspace);
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "PCs & devices");
+    await openSettingsPage(page, "environments");
     assert.deepEqual(errors, [], "no page errors during account-disabled migration");
     assertCspClean([cspWatch], "account-disabled browser migration under enforcing CSP");
     await closeMarked(context);

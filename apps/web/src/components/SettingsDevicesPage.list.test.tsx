@@ -86,7 +86,7 @@ const pcStates = () => [...page.container.querySelectorAll(".my-pcs li.devices-r
 const settingsPage = (machines: readonly Machine[], security: SecurityFacts, { browserDrive = false, accountSource, auth = null }: { readonly browserDrive?: boolean; readonly accountSource?: AccountPcsSource; readonly auth?: HealthAuth | null } = {}) => (
   <SettingsProvider><PagePcs machines={machines} browserDrive={browserDrive} accountSource={accountSource} shown>
     <div className="settings-dialog">
-      <DevicesPage auth={auth} security={security} onSignOut={null} onRevokedAll={noop} machines={machines} pcSettings={null}
+      <DevicesPage auth={auth} security={security} onRevokedAll={noop} machines={machines} pcSettings={null}
         connectPc={noop} onHome={noop} />
     </div>
   </PagePcs></SettingsProvider>
@@ -279,7 +279,7 @@ it("Sign out drops account PCs from the list before revocation finishes", async 
     useLayoutEffect(() => setMachines(wireRows), [setMachines]);
     return <PagePcs machines={machines} browserDrive shown>
       <DevicesPage auth={{ required: false, authenticated: true, via: "local", role: "drive" }} security={gate("closed")}
-        onSignOut={null} onRevokedAll={noop} machines={machines} pcSettings={null}
+        onRevokedAll={noop} machines={machines} pcSettings={null}
         connectPc={noop} onHome={noop} />
     </PagePcs>;
   }

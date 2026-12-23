@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { GitPullRequest, Monitor } from "lucide-react";
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { githubCliPcs, shownAccounts, startGitHubSignIn, useGitHubCliStatus } from "../lib/githubCli.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
-import { SettingsBare, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
+import { SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
 
 const GH_INSTALL_URL = "https://cli.github.com";
 
@@ -23,20 +22,20 @@ export function GitHubPage({ machines = [], watching = false, onOpenPane }: GitH
   const t = useT();
   const connected = githubCliPcs(machines);
   return (
-    <SettingsBare.Provider value={true}>
-      <SettingsGroup section="github">
-        <SettingsRow label={t("Show pull requests")} icon={GitPullRequest} reset={["showPullRequests"]} keywords={t("pull requests PR badge gh")}
+    <>
+      <SettingsGroup title={t("GitHub")} section="github">
+        <SettingsRow label={t("Show pull requests")} reset={["showPullRequests"]} keywords={t("pull requests PR badge gh repository")}
           description={t("On every device, shows the pull requests the GitHub CLI (gh) on each PC finds: a badge on each workspace in the sidebar, the Pull requests button in the header and the Pull request tab in Files. When off, Ovis stops asking gh for them.")}>
           <Toggle label={t("Show pull requests")} checked={settings.showPullRequests} onChange={(showPullRequests) => update({ showPullRequests })} />
         </SettingsRow>
       </SettingsGroup>
       {/* which accounts a PC signs in with is shown to a device that may drive it (apps/host/services/access/permission-manager.ts) */}
       {!watching && connected.length > 0 && (
-        <SettingsGroup title={t("GitHub CLI sign-in")} section="github-accounts" heading>
+        <SettingsGroup title={t("GitHub CLI sign-in")} section="github-accounts">
           {connected.map((machine) => <GitHubPcRow key={machine.id} machine={machine} watching={watching} onOpenPane={onOpenPane} />)}
         </SettingsGroup>
       )}
-    </SettingsBare.Provider>
+    </>
   );
 }
 
@@ -70,7 +69,7 @@ function GitHubPcRow({ machine, watching, onOpenPane }: { machine: { id: string;
     : accounts.map((account) => account.host === "github.com" ? `@${account.login}` : `@${account.login} (${account.host})`).join(", ");
   const canSignIn = !watching && onOpenPane !== undefined && status?.gh === "found";
   return (
-    <SettingsRow label={machine.name} icon={Monitor} keywords={t("gh auth login sign in account")}
+    <SettingsRow label={machine.name} keywords={t("gh auth login sign in account")}
       description={t("Sign in opens a terminal tab on this PC that runs gh auth login. Follow its steps there: it shows a code to enter at github.com/login/device.")}
       condition={<span className="settings-condition" role="status">{startFailed ? t("Couldn't open the sign-in tab.") : state}</span>}>
       {status?.gh === "missing"

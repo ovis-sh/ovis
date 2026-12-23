@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { loadSettings, SettingsProvider } from "../lib/settings.ts";
-import type { Mode } from "../lib/themes.ts";
 import { ThemeFiles } from "./ThemeFiles.tsx";
 
 const VALID_THEME_JSON = JSON.stringify({
@@ -60,9 +59,8 @@ describe("ThemeFiles", () => {
   }
 
   it("imports a valid theme file while mounted", async () => {
-    const imported: Array<readonly Mode[]> = [];
     const text = Promise.withResolvers<string>();
-    await page.render(createElement(SettingsProvider, null, createElement(ThemeFiles, { onImported: (sides) => imported.push(sides) })));
+    await page.render(createElement(SettingsProvider, null, createElement(ThemeFiles)));
     await pick(deferredFile("late-import.json", text.promise));
 
     await act(async () => {
@@ -71,7 +69,7 @@ describe("ThemeFiles", () => {
     });
 
     expect(loadSettings().customThemes.themes.map((entry) => entry.name)).toEqual(["Late Import"]);
-    expect(imported).toEqual([["dark"]]);
+    expect(loadSettings().customThemes.dark).toBe(loadSettings().customThemes.themes[0]!.id);
     expect(page.container.textContent).toContain("Imported Late Import.");
   });
 
@@ -79,9 +77,8 @@ describe("ThemeFiles", () => {
     ["the settings tree unmounts", true],
     ["only ThemeFiles unmounts", false],
   ] as const)("does not write localStorage or update state when file.text() resolves after %s", async (_label, unmountProvider) => {
-    const imported: Array<readonly Mode[]> = [];
     const text = Promise.withResolvers<string>();
-    await page.render(createElement(SettingsProvider, null, createElement(ThemeFiles, { onImported: (sides) => imported.push(sides) })));
+    await page.render(createElement(SettingsProvider, null, createElement(ThemeFiles)));
     await pick(deferredFile("late-import.json", text.promise));
 
     await page.render(unmountProvider ? null : createElement(SettingsProvider, null, null));
@@ -97,12 +94,11 @@ describe("ThemeFiles", () => {
     expect(loadSettings().customThemes.themes).toEqual([]);
     expect(page.window.localStorage.getItem("ovis:settings")).toBe(beforeSettings);
     expect(page.window.localStorage.getItem("ovis:themes")).toBe(beforeThemes);
-    expect(imported).toEqual([]);
   });
 
   it("ignores a rejected file.text() after unmount without calling state setters", async () => {
     const text = Promise.withResolvers<string>();
-    await page.render(createElement(SettingsProvider, null, createElement(ThemeFiles, { onImported: () => {} })));
+    await page.render(createElement(SettingsProvider, null, createElement(ThemeFiles)));
     await pick(deferredFile("broken.json", text.promise));
 
     await page.render(null);

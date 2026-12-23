@@ -44,17 +44,17 @@ export function MoveConfirm({ answer, sending, holder, onAnswer, onClose, onStar
     onAnswer();
     try {
       if (!plan) {
-        if (!install) throw new Error(t("Review the move in Settings → Runtime."));
+        if (!install) throw new Error(t("Review the move in Settings → More settings → Terminal."));
         await installHerdrCore();
         const next = await fetchMovePlan();
         setCurrent(next);
-        if (!next.available) throw new Error(t("herdr-core is installed, but the move is not offered yet. Try it from Settings → Runtime."));
+        if (!next.available) throw new Error(t("herdr-core is installed, but the move is not offered yet. Try it from Settings → More settings → Terminal."));
         // Installing reveals the real pane plan for the first time. Require a separate decision.
         sending.current = false;
         setPending(false);
         return;
       }
-      if (!current.available || current.previous || current.status.state !== "idle") throw new Error(t("Review the move in Settings → Runtime."));
+      if (!current.available || current.previous || current.status.state !== "idle") throw new Error(t("Review the move in Settings → More settings → Terminal."));
       await startMove(plan.revision);
       onStarted();
     } catch (reason: unknown) {
@@ -98,7 +98,7 @@ export function MoveConfirm({ answer, sending, holder, onAnswer, onClose, onStar
         {fresh.notice}
         {plan !== null && <PlanWait t={t} plan={plan} />}
         {install !== null && <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("First installs herdr-core {version} into ~/.local/bin.", { version: install.version })}</p>}
-        <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("To go back, switch to herdr in Settings → Runtime. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.")}</p>
+        <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("To go back, switch to herdr in Settings → More settings → Terminal. That changes which engine Ovis shows: it does not move terminals back or reopen the agents the move closed.")}</p>
         {error !== null && <p className="move-suggestion-error m-0 mt-2 text-status-blocked text-xs [overflow-wrap:anywhere]" role="alert">{error}</p>}
       </UiDialogBody>
       <UiDialogFooter>
@@ -117,6 +117,6 @@ function PlanWait({ t, plan }: { t: Translate; plan: MovePlan }) {
   return <>
     {busy && <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("Agents at work or waiting for you, and running commands: the move waits for them.")}</p>}
     {yours && <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("Agents with input Ovis can't see is empty, or that Ovis can't close: clear or send the draft, or close the agent, and the move goes on.")}</p>}
-    <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("Settings → Runtime shows the wait.")}</p>
+    <p className="move-suggestion-note m-0 mb-2 text-text-dim text-xs">{t("Settings → More settings → Terminal shows the wait.")}</p>
   </>;
 }

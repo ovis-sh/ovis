@@ -25,7 +25,7 @@ export const RELAY_KO: Record<string, string> = {
   "Reach your PCs from anywhere with your Ovis account": "Ovis 계정으로 어디서나 내 PC에 접속해요",
   "Tailscale and SSH need no sign-in.": "Tailscale · SSH는 로그인 없이 돼요",
   "Your PCs": "내 PC",
-  "To add another PC, open Settings → PCs & devices on it and scan the QR code.": "다른 PC를 추가하려면 그 PC에서 설정 → PC와 기기을 열고 QR 코드를 스캔하세요.",
+  "To add another PC, open Settings → PCs & devices on it and scan the QR code.": "다른 PC를 추가하려면 그 PC에서 설정 → PC와 기기를 열고 QR 코드를 스캔하세요.",
   "On the PC, open Settings → PCs & devices → Add a connection → Ovis relay and scan the QR code.": "PC에서 설정 → PC와 기기 → 연결 추가 → Ovis 릴레이를 열고 QR 코드를 스캔하세요.",
   "This device gets a key of its own for {name}. The PC lists it under Settings → PCs & devices, where it can be removed.": "이 기기는 {name} 전용 키를 받습니다. PC의 설정 → PC와 기기 목록에 나타나며 거기서 삭제할 수 있습니다.",
   "Add {name} to your account?": "계정에 {name} 추가할까요?",

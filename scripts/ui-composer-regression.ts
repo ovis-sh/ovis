@@ -46,14 +46,14 @@ export async function uiComposerStart(m: UiShared, s: UiSetup, a: UiDesktopPage)
 
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
     await page.getByRole("dialog", { name: "Settings" }).waitFor();
-    await page.getByRole("button", { name: "Light", exact: true }).click();
+    await page.getByRole("radio", { name: "Light", exact: true }).click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     console.log("PASS settings shortcut and theme");
 
     assert.equal(await page.locator(".sidebar").getByRole("button", { name: "Add PC", exact: true }).count(), 0, "the sidebar has no Add PC button");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "PCs & devices");
+    await openSettingsPage(page, "environments");
     await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Add a connection", exact: true }).click();
     const connectSheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
     await connectSheet.locator('.connect-tabs [data-tab="address"]').click();
@@ -104,14 +104,14 @@ export async function uiComposerStart(m: UiShared, s: UiSetup, a: UiDesktopPage)
     assert.equal(await page.locator(".workspace-copy.is-two-line").count(), 0, "rows are one line until two are chosen");
     assert.equal(await page.locator(".agents-sidebar.is-one-line").count(), 1, "agent rows follow the one-line choice");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    const rowsSetting = page.locator('.settings-dialog .segmented[aria-label="Sidebar rows"]');
-    await rowsSetting.getByRole("button", { name: "Two lines", exact: true }).click();
+    const rowsSetting = page.locator(".settings-dialog").getByRole("radiogroup", { name: "Sidebar rows", exact: true });
+    await rowsSetting.getByRole("radio", { name: "Two lines", exact: true }).click();
     await page.locator(".workspace-copy.is-two-line").first().waitFor();
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").sidebarRows), "two");
     assert.ok(await page.locator(".workspace-header").first().evaluate((row) => row.getBoundingClientRect().height) > oneLineHeight, "a two-line row is taller");
     await page.locator(".agents-sidebar.is-one-line").waitFor({ state: "detached" });
     assert.ok(await page.locator(".agents-sidebar .agent-row").first().evaluate((row) => row.getBoundingClientRect().height) > oneLineAgentHeight, "a two-line agent row is taller");
-    await rowsSetting.getByRole("button", { name: "One line", exact: true }).click();
+    await rowsSetting.getByRole("radio", { name: "One line", exact: true }).click();
     await page.locator(".workspace-copy.is-two-line").first().waitFor({ state: "detached" });
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     console.log("PASS sidebar rows switch between one line and two");
@@ -129,7 +129,7 @@ export async function uiComposerStart(m: UiShared, s: UiSetup, a: UiDesktopPage)
       assert.ok(Date.now() < deadline, "a hide and a show restart the update status poll");
     }
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "About");
+    await openSettingsPage(page, "about");
     const checkUpdates = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Check for updates", exact: true });
     await checkUpdates.waitFor();
     await checkUpdates.click();
@@ -341,7 +341,7 @@ const fs=require("node:fs");const log=process.argv[2],screen=process.argv[3];pro
     if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "multiple-queue.png") });
     const chatWidth = async (name: string): Promise<void> => {
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      await openSettingsPage(page, "Chat");
+      await openSettingsPage(page, "more-chat");
       await page.getByRole("group", { name: "Chat width", exact: true }).getByRole("button", { name, exact: true }).click();
       await page.getByRole("button", { name: "Close settings", exact: true }).click();
     };
@@ -420,7 +420,7 @@ const fs=require("node:fs");const log=process.argv[2],screen=process.argv[3];pro
 
     const quickRow = async (show: boolean): Promise<void> => {
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      await openSettingsPage(page, "Chat");
+      await openSettingsPage(page, "quick-replies");
       const toggle = page.getByRole("switch", { name: "Show above the message box", exact: true });
       if ((await toggle.getAttribute("aria-checked")) !== String(show)) await toggle.click();
       await page.getByRole("button", { name: "Close settings", exact: true }).click();

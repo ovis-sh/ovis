@@ -342,7 +342,7 @@ export function App() {
       alerts: () => { void enableNotifications().then((result) => { if (alertsFailed(result)) { setSettingsLinkPage("alerts"); setSettingsOpen(true); } }); },
     }} />
     : null;
-  const pcSettingsShown = settingsOpen && settingsPage === "environments";
+  const pcSettingsShown = settingsOpen && (settingsPage === "environments" || settingsPage === "more-environments");
   const pcListShown = pcSettingsShown || (wideScreen ? !sidebarCollapsed : drawerOpen);
   // a phone's open drawer: the header's toggle is the Ovis mark, and its title the PC and workspace
   const drawerHead = !wideScreen && drawerOpen;
@@ -942,7 +942,7 @@ export function App() {
         settingsSection={settingsSection} closeSettings={closeSettings} onSettingsPage={onSettingsPage} newSessionOpen={newSessionOpen} newPrefill={newPrefill}
         setNewFields={setNewFields} newSessionPending={newSessionPending} newTab={newTab} sessionHistory={sessionHistory} worktreeFor={worktreeFor}
         setWorktreeFor={setWorktreeFor} settingsSaveError={settingsSaveError} settingsSavePaused={settingsSavePaused} settingsSaveRetrying={settingsSaveRetrying}
-        retrySettingsSave={retrySettingsSave} fileEditable={fileEditable} load={load} afterTabCreate={afterTabCreate} enableNotifications={enableNotifications} selectTarget={selectTarget}
+        retrySettingsSave={retrySettingsSave} fileEditable={fileEditable} load={load} afterTabCreate={afterTabCreate} enableNotifications={enableNotifications} disableNotifications={disableNotifications} selectTarget={selectTarget}
         selectTargetRef={selectTargetRef} selectedPane={selectedPane} picturesByDefault={picturesByDefault} view={view} pickView={pickView} unsentFor={unsentFor}
         closeUnsent={closeUnsent} recover={recover} actions={actions} sidebarMachines={sidebarMachines} closeNewSession={closeNewSession}
         closeSessionHistory={closeSessionHistory} recentResumes={recentResumes} rememberResume={rememberResume} sessionHistoryWorkspace={sessionHistoryWorkspace}

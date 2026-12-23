@@ -22,7 +22,6 @@ export const SETTINGS_ACCESS_KO: Record<string, string> = {
   "Last 7 days|relay data": "최근 7일",
   "Tablet": "태블릿",
   "machines computers plugins phone pair relay QR code Remote PCs": "기기 컴퓨터 플러그인 폰 페어링 릴레이 QR 코드 원격 PC",
-  "Connected to this PC": "이 PC에 연결된 기기",
   "Remote action log": "원격 작업 기록",
   "What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.": "다른 기기, PC, MCP·SDK 클라이언트가 이 PC에서 한 작업을 이 PC의 파일에 기록합니다. 이 파일은 나만 읽을 수 있고 어디로도 보내지 않습니다. 입력한 글, 메시지, 파일 내용은 기록하지 않으며, 이 PC 화면에서 직접 한 작업도 기록하지 않습니다.",
   "Run ovis audit on that PC to see it.": "보려면 그 PC에서 ovis audit를 실행하세요.",

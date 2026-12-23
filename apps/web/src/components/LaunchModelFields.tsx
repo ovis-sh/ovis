@@ -27,11 +27,12 @@ interface FieldsProps {
   onChange: (patch: Partial<LaunchSelection>) => void;
   disabled?: boolean;
   catalog: ReturnType<typeof useLaunchCatalog>;
-  onReset?: () => void;
+  /** drawn as Settings' rows: one with both, named after the agent, in the list of agents; one for each among an agent's details */
+  rows?: "one" | "two" | undefined;
 }
 
 /** Same model, effort and manual-entry behavior in Settings and each launch dialog. */
-export function LaunchModelFields({ agent, name, prefix, selection, onChange, disabled = false, catalog, onReset }: FieldsProps) {
+export function LaunchModelFields({ agent, name, prefix, selection, onChange, disabled = false, catalog, rows }: FieldsProps) {
   const t = useT();
   const can = launchCapabilities(agent);
   const { options, effortsFor, missing } = catalog;
@@ -66,8 +67,9 @@ export function LaunchModelFields({ agent, name, prefix, selection, onChange, di
     onCustom: () => setEditing(true),
     onPick: (change) => "model" in change ? chooseModel(change.model) : onChange(change),
   };
-  const label = onReset ? `${name} · ${t("Model")}` : t("Model");
-  const hint = !onReset || note || selected?.detail ? `${modelId}-hint` : undefined;
+  const labelled = (field: string): string => rows === "one" ? `${name} · ${field}` : field;
+  const label = labelled(t("Model"));
+  const hint = !rows || note || selected?.detail ? `${modelId}-hint` : undefined;
   const modelField = can.model && (options.length && !editing && !invalid
     ? <ModelFieldButton part="model" picker={picker} id={modelId} label={label} describedBy={hint}
         disabled={disabled} text={selected ? modelOptionText(selected) : model || t("Default")} />
@@ -83,15 +85,23 @@ export function LaunchModelFields({ agent, name, prefix, selection, onChange, di
   );
   const effortField = can.efforts.length > 0 && (
     <ModelFieldButton part="effort" picker={picker} id={effortId} disabled={disabled || (!effort && !levels.length)}
-      label={onReset ? `${name} · ${t("Effort")}` : t("Effort")} describedBy={onReset ? undefined : `${effortId}-hint`}
+      label={labelled(t("Effort"))} describedBy={rows ? undefined : `${effortId}-hint`}
       text={unsupported ? `${effort} · ${t("Unavailable")}` : selectedLevel?.label || effort || t("Default")} />
   );
-  if (onReset) {
+  if (rows) {
+    const condition = note ? <span id={`${modelId}-hint`} className={cn("settings-condition", !invalid && "models-missing text-text-dim")} role={invalid ? "alert" : undefined}>{note}</span>
+      : selected?.detail && <span id={`${modelId}-hint`} className="settings-condition font-mono text-text-dim [overflow-wrap:anywhere]">{selected.id}</span>;
+    if (rows === "two") return <>
+      {modelField && <SettingsRow label={t("Model")} htmlFor={modelId} condition={condition} resetAlso={{ changed: model !== "", restore: () => chooseModel("") }}>
+        <span className="agents-choice">{modelField}</span>
+      </SettingsRow>}
+      {effortField && <SettingsRow label={t("Effort")} htmlFor={effortId} resetAlso={{ changed: effort !== "", restore: () => onChange({ effort: "" }) }}>
+        <span className="agents-choice">{effortField}</span>
+      </SettingsRow>}
+    </>;
     return (
-      <SettingsRow mark={<AgentMark agent={agent} size={16} />} label={name} keywords={effortField ? `${t("Model")} ${t("Effort")}` : t("Model")}
-        htmlFor={modelId} wide resetAlso={{ changed: Boolean(model || effort), restore: onReset }}
-        condition={note ? <span id={`${modelId}-hint`} className={cn("settings-condition", !invalid && "models-missing text-text-dim")} role={invalid ? "alert" : undefined}>{note}</span>
-          : selected?.detail && <span id={`${modelId}-hint`} className="settings-condition font-mono text-text-dim [overflow-wrap:anywhere]">{selected.id}</span>}>
+      <SettingsRow mark={<AgentMark agent={agent} size={16} />} label={name} keywords={[t("Model"), t("Default"), effortField ? t("Effort") : "", ...options.flatMap((option) => [option.name, option.id])].join(" ")}
+        htmlFor={modelId} wide resetAlso={{ changed: Boolean(model || effort), restore: () => onChange({ model: "", effort: "" }) }} condition={condition}>
         <span className="models-columns models-controls">
           <span className="grid min-w-0 gap-1">
             <label htmlFor={modelId} className="models-label text-xs text-text-dim">{t("Model")}</label>
@@ -127,7 +137,8 @@ export function LaunchModelFields({ agent, name, prefix, selection, onChange, di
   );
 }
 
-export function LaunchDefaultRow({ agent, name, watching }: { agent: string; name: string; watching: boolean }) {
+/** The model and effort an agent starts with, saved for every launch. `own`: among that agent's own details, a row for each */
+export function LaunchDefaultRow({ agent, name, watching, own = false }: { agent: string; name: string; watching: boolean; own?: boolean }) {
   const { settings, update } = useSettings();
   const searching = useContext(SettingsQuery).length > 0;
   const catalog = useLaunchCatalog(agent, !searching && !watching);
@@ -136,9 +147,8 @@ export function LaunchDefaultRow({ agent, name, watching }: { agent: string; nam
   useEffect(() => { setDraft((value) => modelDraftAfterSync(agent, value, model)); }, [agent, model]);
   const save = (patch: Partial<LaunchSelection>) => update((latest) => withLaunchDefaults(latest, agent, patch));
   return (
-    <LaunchModelFields agent={agent} name={name} prefix={`settings-${agent}-launch`} selection={{ model: draft, effort }}
+    <LaunchModelFields agent={agent} name={name} prefix={own ? `agent-${agent}-launch` : `settings-${agent}-launch`} rows={own ? "two" : "one"} selection={{ model: draft, effort }}
       catalog={catalog}
-      onReset={() => { setDraft(""); save({ model: "", effort: "" }); }}
       onChange={(patch) => {
         if (patch.model !== undefined) {
           setDraft(patch.model);

@@ -41,10 +41,10 @@ const device = (id: string, label: string, over: Partial<PairedDevice> = {}): Pa
 /** a phone that joined the PC last, as the PC lists its devices to it: its verdict on removing each (apps/host/services/access/devices.ts remoteRevoke) */
 const phone = device("a", "Ovis app (Android)", { current: true, through_account: true, remote_revoke: "allowed" });
 
-const open = async (devices: PairedDevice[]) => {
+const open = async (devices: PairedDevice[], part: "list" | "access" = "list") => {
   const read = spyOn(Api, "fetchDevices").mockResolvedValue(devices);
   spies.push(read);
-  await page.render(createElement(SettingsProvider, null, createElement(DevicesPanel, { auth: null })));
+  await page.render(createElement(SettingsProvider, null, createElement(DevicesPanel, { auth: null, part })));
   await act(async () => {});
   /** the PC lists its devices again, as it does when they change */
   return async (again: PairedDevice[]) => {
@@ -134,7 +134,7 @@ it.each([
     "Nothing was revoked: the PC could not save the change. Try again; if it keeps failing, look up 4f2a in the server's log on the PC."],
 ] as const)("tells a Revoke all the PC refused with %s in the app's own words", async (_case, refusal, shown) => {
   spies.push(spyOn(Api, "revokeAllDevices").mockRejectedValue(refusal));
-  await open([phone, device("e", "Chrome (Linux)")]);
+  await open([phone, device("e", "Chrome (Linux)")], "access");
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Revoke all")!.click(); });
   await act(async () => { [...dialog()!.querySelectorAll("button")].at(-1)!.click(); });
   expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe(shown);

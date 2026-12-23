@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Gauge } from "lucide-react";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { readDeviceTimingReport, subscribeDeviceTimings } from "../lib/deviceTimings.ts";
@@ -35,7 +34,7 @@ export function DeviceTimingRow() {
     setCopy("pending");
     void copyText(text).then((ok) => setCopy(ok ? "copied" : "failed"));
   };
-  return <SettingsRow icon={Gauge} label={t("This device's speed")}
+  return <SettingsRow label={t("This device's speed")} keywords={t("slow lag latency delay connection failed lost")}
     condition={<span className="settings-condition tabular-nums" role="status">{note}</span>}>
     <DeviceTimingShown />
     <button type="button" className="btn" disabled={report.count === 0} aria-disabled={copy === "pending" || undefined} onClick={copyReport}>{t("Copy")}</button>

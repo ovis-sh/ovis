@@ -99,7 +99,7 @@ export async function fileViewerReader(m: FileViewerShared) {
   /** the panel of the pane in front, and what closes it */
   const panel = page.locator(".doc-panel:not(.is-hidden)");
   const closePanel = (): Promise<void> => closeDocuments(panel);
-  /** Settings > Chat > Open files, read on a load; `null` leaves the default */
+  /** Settings' Open files, read on a load; `null` leaves the default */
   const setFileOpen = async (fileOpen: "popup" | null): Promise<void> => {
     await page.evaluate((fileOpen) => {
       if (fileOpen === null) localStorage.removeItem("ovis:file-open");
@@ -296,12 +296,11 @@ export async function fileViewerReader(m: FileViewerShared) {
     assert.ok(focused.every((entry) => !entry.startsWith("outside")), `Tab stays inside Settings at ${width}px: ${focused.join(" | ")}`);
     assert.ok(new Set(focused).size >= 2 && focused[0] !== focused[1], `Tab moves through Settings at ${width}px: ${focused.join(" | ")}`);
     const sentence = page.locator(".settings-help");
-    assert.equal(await sentence.count(), width === 390 ? 0 : 1, `a setting's sentence shows only where the walk reached a setting, at ${width}px`);
-    if (width !== 390) {
-      await page.keyboard.press("Escape");
-      await sentence.waitFor({ state: "detached" });
-      assert.equal(await settings.isVisible(), true, `the first Escape closes the sentence, not Settings, at ${width}px`);
-    }
+    for (let press = 0; press < 6 && await sentence.count() === 0; press++) await page.keyboard.press("Tab");
+    assert.equal(await sentence.count(), 1, `the walk reached a setting, whose sentence shows, at ${width}px`);
+    await page.keyboard.press("Escape");
+    await sentence.waitFor({ state: "detached" });
+    assert.equal(await settings.isVisible(), true, `the first Escape closes the sentence, not Settings, at ${width}px`);
     await page.keyboard.press("Escape");
     await settings.waitFor({ state: "hidden" });
     await page.waitForFunction(() => history.state?.["ovis:settings"] === undefined);
@@ -332,7 +331,7 @@ export async function fileViewerReader(m: FileViewerShared) {
   await openSettingsByKeys(page);
   const settingsOverPreview = page.getByRole("dialog", { name: "Settings", exact: true });
   await settingsOverPreview.waitFor();
-  await openSettingsPage(page, "PCs & devices");
+  await openSettingsPage(page, "environments");
   await settingsOverPreview.getByRole("button", { name: "Add a connection", exact: true }).click();
   const connectDevice = page.getByRole("dialog", { name: "Add a connection", exact: true });
   await connectDevice.locator('.connect-tabs [data-tab="address"]').click();

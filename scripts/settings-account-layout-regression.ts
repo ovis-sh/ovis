@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { gotoFirstLoad, saveEvidence } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
-import { pressInSettings } from "./settings-page.ts";
+import { openSettingsPage } from "./settings-page.ts";
 import { closeSettings, openSettings } from "./settings-pages-harness.ts";
 
 const SERVICE = "https://account.fixture.test";
@@ -19,14 +19,10 @@ const tops = (page: Page) => page.evaluate((list) => {
   return { list: top(list), scrolled: document.querySelector(".settings-body:not([hidden])")?.scrollTop ?? null };
 }, LIST);
 
-/** PCs & devices from Settings' own list, as a person opens it: no fold opened, nothing scrolled. */
+/** PCs & devices from Settings' first screen, as a person opens it: nothing scrolled. */
 async function openDevices(page: Page): Promise<void> {
   await openSettings(page);
-  const dialog = page.locator(".settings-dialog");
-  const tab = dialog.getByRole("tab", { name: "PCs & devices", exact: true });
-  if (await tab.count() === 0) await pressInSettings(dialog.getByRole("button", { name: "Back to settings", exact: true }));
-  await pressInSettings(tab);
-  await dialog.getByRole("tabpanel", { name: "PCs & devices", exact: true }).waitFor();
+  await openSettingsPage(page, "environments");
 }
 
 await withDemoBrowser({

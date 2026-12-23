@@ -5,28 +5,19 @@ import { pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { EyeOff, Pencil, Plug, Plus, Trash2, Unplug } from "lucide-react";
 
-import { useInstallPrompt } from "../lib/install.ts";
-import { changePc, inNativeApp } from "../lib/nativeApp.ts";
-import { demoBuild } from "../lib/demo.ts";
-import { loadSavedPcs } from "../lib/relay/savedPcs.ts";
-import { failureText, inRelayShell, useRelay, type RelayState } from "../lib/useRelay.ts";
-import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
-import { useSettings } from "../lib/settings.ts";
-import { useT, type Translate } from "../lib/i18n.ts";
+import { failureText, inRelayShell, useRelay } from "../lib/useRelay.ts";
+import { useT } from "../lib/i18n.ts";
 import { ListReason } from "./ListReason.tsx";
-import { SettingsFold, SettingsGroup, SettingsQuery, SettingsRow, Toggle } from "./SettingsControls.tsx";
-import { PcLoadSetting } from "./MachineStats.tsx";
+import { SettingsGroup, SettingsQuery, SettingsRow } from "./SettingsControls.tsx";
 import type { Machine, MachineSettings } from "../../../../packages/protocol/machines.ts";
-import { canHideMachine, isMachineShown, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
+import { canHideMachine, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
 import { fetchRemoteAccess, requestRelayOffer, machineRequest } from "../lib/api.ts";
 import { isLoopbackHost, labelDevice, phonePlan, tailnetHost, tailscalePlan } from "../lib/phone.ts";
 import type { HealthAuth, PairedDevice, RemoteAccess } from "../../../../packages/protocol/protocol.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { SignOutRow } from "./SignOutRow.tsx";
-import { openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
-import { RelayUsageGroup } from "./RelayUsage.tsx";
+import { openOwnOffer } from "./RelayPanel.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { AccountHead, HostedAccountGroup } from "./AccountHead.tsx";
 import { useAccountRowHint } from "../lib/account/accountRowHint.ts";
@@ -62,27 +53,18 @@ function deviceKind(label: string, t: ReturnType<typeof useT>): string | null {
   return t("Browser");
 }
 
-/** What the app's Change PC row says of this page: the demo only where the demo build marked it (lib/demo.ts) */
-export function changePcDescription(t: Translate, demo: boolean, host: string): string {
-  return demo ? t("This is the demo. Go back to the app's list of PCs to open yours.") : t("This app shows {address}. Go back to its list of PCs to open another.", { address: host });
-}
-
 const noAction = (): void => {};
 
-export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines, pcSettings, connectPc, onHome, opensAll, withdrawn }: {
+/** Settings → PCs & devices: the account, the PCs and devices connected here, and Add a connection. The rest is SettingsDevicesMore.tsx. */
+export function DevicesPage({ auth, security, onRevokedAll, machines, pcSettings, connectPc, onHome, opensAll, withdrawn }: {
   /** closes Settings onto the main screen, after a sign-in in the sheet the setup checklist opened (closedBySignIn) */
   onHome: () => void;
   opensAll?: (() => boolean) | undefined;
   withdrawn?: (() => boolean) | undefined;
-  auth: HealthAuth | null; security: SecurityFacts; onSignOut: (() => Promise<void>) | null; onRevokedAll: () => void;
+  auth: HealthAuth | null; security: SecurityFacts; onRevokedAll: () => void;
   machines: readonly Machine[]; pcSettings: MachineSettings | null; connectPc: (machine: Machine) => void;
 }) {
-  const { settings, update } = useSettings();
   const t = useT();
-  const installPrompt = useInstallPrompt();
-  const nativeApp = inNativeApp();
-  const relayPc = shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null;
-  const [confirmForget, setConfirmForget] = useState(false);
   const [access, setAccess] = useState<RemoteAccess | null | undefined>(undefined);
   const loadAccess = useCallback(() => {
     setAccess(undefined);
@@ -93,7 +75,6 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const pairUrl = plan.kind === "here" || plan.kind === "served" ? plan.url : isLoopbackHost(window.location.hostname) ? null : window.location.origin;
   // the Address tab's Tailscale step: this page's where it is open at one, else what Tailscale serves, never a proxy's
   const tailscale = plan.kind === "here" && tailnetHost(window.location.hostname) ? plan : tailscalePlan(access ?? null);
-  const wakeLockProblem = !window.isSecureContext ? t("Needs HTTPS or localhost.") : !("wakeLock" in navigator) ? t("This browser can't keep the screen on.") : null;
   const relay = useRelay();
   const relayReadOnly = auth?.role === "watch";
   const closesGate = security.state === "known" && security.summary.pairing_gate === "open" && !security.summary.token_configured;
@@ -116,7 +97,6 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     return () => window.removeEventListener(ADD_CONNECTION_EVENT, open);
   }, []);
   const searching = useContext(SettingsQuery).length > 0;
-  const [devicesMore, setDevicesMore] = useState<HTMLDivElement | null>(null);
   const [devicesCheck, setDevicesCheck] = useState<HTMLDivElement | null>(null);
   const closeConnect = useCallback(() => setConnecting(false), []);
   const pairingHeld = useRef(false);
@@ -125,7 +105,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const accountService = pcServiceHere();
   const hosted = useHostedAccount();
   const hostedSignIn = hosted.signIn;
-  const { refreshOwnId, accountCheck } = usePagePcs();
+  const { accountCheck } = usePagePcs();
   const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, accountCheck?.account);
   const tellsQrNotice = accountService !== null && account.reachable && relayOffered(relay) && !relayReadOnly;
   useEffect(() => {
@@ -208,16 +188,16 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
 
       <SettingsGroup section="devices">
         <ListReason />
-        <div className="settings-item my-devices">
+        <div className="my-devices">
           <MyPcRows machines={machines} accountPcs={account.pcs} onAccountChanged={readAccountAgain} watching={watching}
             relayKey={relay.status?.phase ?? ""} selfAction={setDevicesCheck}>
-            <DevicesPanel accountList={relayReadOnly ? undefined : accountList} onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={setPairedDevices} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} checkSlot={devicesCheck} />
+            <DevicesPanel accountList={relayReadOnly ? undefined : accountList} onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={setPairedDevices} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} part="list" checkSlot={devicesCheck} />
           </MyPcRows>
           {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         </div>
         {/* how anything else gets connected: one button, its sheet picks the way; a search finds it as a row by every way it holds */}
         {searching ? (
-          <SettingsRow label={t("Add a connection")} keywords={t("phone browser PC pair pairing code QR relay Tailscale Wi-Fi address add PC remote PCs")}>
+          <SettingsRow label={t("Add a connection")} keywords={`${t("phone browser PC pair pairing code QR relay Tailscale Wi-Fi address add PC remote PCs")} ${t("mobile computer remove device disconnect remote outside access")} ${t("Account")} ${t("Sign in")} log in login ${t("sign out log out logout")}`}>
             <button type="button" className="btn btn-primary" onClick={addConnection}><Plus aria-hidden="true" />{t("Add a connection")}</button>
           </SettingsRow>
         ) : (
@@ -228,84 +208,8 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
         <DamagedPcFiles pcSettings={pcSettings} />
       </SettingsGroup>
 
-      <SettingsFold kind="more" keys={["pcLoad", "keepScreenOn"]}>
-        <SidebarPcsGroup machines={machines} />
-        <SettingsGroup section="remote-more"><PcLoadSetting machines={machines} /></SettingsGroup>
-        {(nativeApp || relayPc !== null) && (
-          <SettingsGroup title={t("This app")} section="this-app">
-            {nativeApp && (
-              <SettingsRow label={t("Change PC")} description={changePcDescription(t, demoBuild(), window.location.host)}>
-                <button type="button" className="btn" onClick={() => void changePc()}>{t("Change PC")}</button>
-              </SettingsRow>
-            )}
-            {relayPc !== null && (
-              <>
-                <SettingsRow label={t("Forget this PC")} description={t("Deletes this phone's key for this PC. Pairing again takes a new QR code from the PC.")}>
-                  <button type="button" className="btn" onClick={() => setConfirmForget(true)}>{t("Forget this PC")}</button>
-                </SettingsRow>
-                {confirmForget && (
-                  <ConfirmDialog title={t("Forget this PC?")}
-                    body={t("This phone's key for it is deleted here, and the PC keeps listing this phone until it is revoked there. Pairing again takes a new QR code from the PC.")}
-                    confirmLabel={t("Forget")} onClose={() => setConfirmForget(false)}
-                    onConfirm={async () => { await (await loadSavedPcs()).forgetSavedPc(relayPc); window.location.assign("/"); }} />
-                )}
-              </>
-            )}
-          </SettingsGroup>
-        )}
-
-        <SettingsGroup title={t("Devices and access")} section="devices-more" className="[&:not(:has(.settings-row,.settings-hint,.settings-description,button))]:hidden">
-          {/* in the hosted shell too (a phone reaching this PC through the relay or directly), there without the switch */}
-          {(relayOffered(relay) || inRelayShell()) && <RelayDirectRow relay={relay} readOnly={relayReadOnly || inRelayShell()} />}
-          {/* strict mode: one row with its switch; what it ends is said when it is turned on */}
-          <div className="settings-item" ref={setDevicesMore} />
-          {onSignOut && <SignOutRow onSignOut={onSignOut} label={t("Sign out of this PC")} />}
-          <RemoteActionLogRow />
-        </SettingsGroup>
-        <SettingsGroup title={t("This device")} section="phone-more">
-          <SettingsRow label={t("Keep screen on")} description={<>{t("Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.")}{wakeLockProblem !== null && <span className="settings-condition">{wakeLockProblem}</span>}</>}>
-            <Toggle label={t("Keep screen on")} checked={settings.keepScreenOn} onChange={(keepScreenOn) => update({ keepScreenOn })} />
-          </SettingsRow>
-          {/* only where this browser can install the app now */}
-          {!installPrompt.installed && installPrompt.canInstall && <SettingsRow label={t("Install")}>
-            <button type="button" className="btn btn-primary" onClick={() => void installPrompt.install()}>{t("Install app")}</button>
-          </SettingsRow>}
-        </SettingsGroup>
-        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} onReset={() => refreshOwnId(true)} />}
-        <RelayUsageGroup machines={machines} />
-      </SettingsFold>
-
       {connecting && <ConnectPhoneDialog {...connectProps} onClose={closeConnect} />}
     </>
-  );
-}
-
-/**
- * The remote action log (docs/remote-audit.md) is always on: this row says so, and where its file is, which the PC tells
- * its own window alone (GET /api/audit). Another device is told to read it on the PC.
- */
-export function RemoteActionLogRow() {
-  const t = useT();
-  // undefined while asked; null where this PC tells only its own window
-  const [log, setLog] = useState<{ path: string; failure: string | null } | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    apiFetch("/api/audit").then(async (response) => {
-      const body = response.ok ? await response.json() as { path?: unknown; last_error?: { code?: unknown } | null } : null;
-      const failure = typeof body?.last_error?.code === "string" ? body.last_error.code : null;
-      if (live) setLog(typeof body?.path === "string" ? { path: body.path, failure } : null);
-    }).catch(() => { if (live) setLog(null); });
-    return () => { live = false; };
-  }, []);
-  return (
-    <SettingsRow label={t("Remote action log")} keywords={t("audit security log history")}
-      description={t("What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.")}
-      condition={log === undefined ? undefined : <span className="settings-condition" role="status">
-        {log === null ? t("Run ovis audit on that PC to see it.") : <code className="[overflow-wrap:anywhere]">{log.path}</code>}
-        {log?.failure != null && <>{" "}{t("Its last write failed ({code}), so actions are not being logged.", { code: log.failure })}</>}
-      </span>}>
-      <span className="text-text-dim">{log?.failure != null ? t("Not writing") : t("Always on")}</span>
-    </SettingsRow>
   );
 }
 
@@ -322,46 +226,6 @@ function UseRelayHere() {
       }}>{t("Use the relay")}</button>
       {error !== null && <span className="settings-hint relay-error" role="alert">{error}</span>}
     </>
-  );
-}
-
-function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; closesGate: boolean; onReset: () => void }) {
-  const t = useT();
-  // the English name stays the one the scripts know
-  const switchLabel = t("Ovis relay|relay switch");
-  const { status, pending, request } = relay;
-  const [error, setError] = useState<string | null>(null);
-  const [confirmingReset, setConfirmingReset] = useState(false);
-  const resetButton = useRef<HTMLButtonElement>(null);
-  if (status === null) return null;
-  const on = status.blocked === null && status.phase !== "off";
-  const run = async (action: "start" | "stop") => {
-    setError(null);
-    try { await request(action); } catch (reason) { setError(failureText(reason)); }
-  };
-  return (
-    <SettingsGroup title={t("Ovis relay")} section="relay">
-      <SettingsRow label={switchLabel} keywords={t("Ovis relay")} description={statusText(t, status)}>
-        {status.blocked === null && <Toggle label={switchLabel} checked={on} onChange={(next) => { if (!pending) void run(next ? "start" : "stop"); }} />}
-      </SettingsRow>
-      {closesGate && !on && status.blocked === null && <p className="settings-item settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
-      {error !== null && <p className="settings-item settings-hint relay-error" role="alert">{error}</p>}
-      {/* a serve-only install refuses the reset too; an unreadable identity is what the reset mends */}
-      {status.blocked !== "serve_only" && (
-        <SettingsRow label={t("Reset relay identity")} description={t("Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.")}>
-          <button ref={resetButton} type="button" className="btn" title={t("Reset relay identity")} disabled={pending} onClick={() => setConfirmingReset(true)}>{t("Reset")}</button>
-        </SettingsRow>
-      )}
-      {confirmingReset && (
-        <ConfirmDialog title={t("Reset the relay identity?")} body={t("Phones paired through the relay will need to scan a new code.")}
-          confirmLabel={t("Reset")} onClose={() => setConfirmingReset(false)} onConfirm={async () => {
-            await request("reset-identity");
-            setConfirmingReset(false);
-            onReset();
-            window.requestAnimationFrame(() => resetButton.current?.focus());
-          }} />
-      )}
-    </SettingsGroup>
   );
 }
 
@@ -548,25 +412,6 @@ function ManagedPcRow({ machine, machines, tail, watching, onRemove }: { machine
     <MyPcRow machine={machine} items={items} rename={renaming ? done : null} tail={tail} />
     {error !== null && <li className="settings-hint devices-row-error" role="alert">{error}</li>}
   </>;
-}
-
-function SidebarPcsGroup({ machines }: { machines: readonly Machine[] }) {
-  const t = useT();
-  const hidden = useHiddenMachines();
-  if (machines.length < 2) return null;
-  const listed = [...machines].sort((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
-  return (
-    <SettingsGroup title={t("Show in sidebar")} section="sidebar-pcs" note={t("Only on this device. A hidden PC stays connected, and a link or an alert still opens its panes. One PC is always shown.")}>
-      {listed.map((machine) => {
-        const shown = isMachineShown(machines, hidden, machine.id);
-        return (
-          <SettingsRow key={machine.id} label={machine.name} description={machine.kind === "local" ? t("The Host: the computer this app runs on") : undefined}>
-            <Toggle label={t("Show {name} in sidebar", { name: machine.name })} checked={shown} disabled={shown && !canHideMachine(machines, hidden, machine.id)} onChange={(show) => setHiddenMachines(withMachineHidden(machines, hidden, machine.id, !show))} />
-          </SettingsRow>
-        );
-      })}
-    </SettingsGroup>
-  );
 }
 
 function DamagedPcFiles({ pcSettings }: { pcSettings: MachineSettings | null }) {

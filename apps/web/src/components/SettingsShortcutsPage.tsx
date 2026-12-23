@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Command } from "lucide-react";
 
 import { SHORTCUTS, bindingDisplayKeys, fixedShortcut, formatKeys, isMacPlatform, setShortcutRecording, shortcutDisplayKeys, shortcutKeys, shortcutConflict, type ShortcutId } from "../lib/shortcuts.ts";
 import { MENU_SHORTCUT_KEYS, recordShortcut } from "../lib/shortcutRecorder.ts";
@@ -9,12 +8,22 @@ import { herdrKeys, loadHerdrUi } from "../lib/herdrUi.ts";
 import { HERDR_PREFIX_ACTIONS, type HerdrKeys, type HerdrPrefixAction } from "../../../../packages/protocol/herdr-keys.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
-import { SettingsFold, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
+import { SettingsGroup, SettingsRow, SettingsRowName, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 import { UiKbd } from "./ui/Kbd.tsx";
 
-function compactKeys(keys: readonly string[]): string {
-  return formatKeys(keys).map((key) => ({ Shift: "⇧", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }[key] ?? (key.length === 1 ? key.toUpperCase() : key))).join("+");
+const ARROWS: Readonly<Record<string, string>> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+
+function keysText(keys: readonly string[]): string {
+  const mac = isMacPlatform();
+  return formatKeys(keys).map((key) => mac && key === "Shift" ? "⇧" : ARROWS[key] ?? (key.length === 1 ? key.toUpperCase() : key)).join(mac ? "" : "+");
 }
+
+/** the line of a shortcut's list that takes the keys pressed next */
+const RECORD = "record";
+
+/** An arrow with nothing held is no shortcut: it walks the list on, past the line that takes keys as past any other. */
+const walksTheList = (event: KeyboardEvent): boolean =>
+  (event.key === "ArrowDown" || event.key === "ArrowUp") && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 
 export function ShortcutsPage() {
   const { settings, update } = useSettings();
@@ -22,10 +31,10 @@ export function ShortcutsPage() {
   const platformIsMac = isMacPlatform();
   const [recording, setRecording] = useState<{ id: ShortcutId; problem: string | null } | null>(null);
   const [pending, setPending] = useState<{ id: ShortcutId; value: string; risk: "terminal" | "browser" } | null>(null);
-  const recordButtons = useRef(new Map<ShortcutId, HTMLButtonElement>());
+  const lists = useRef(new Map<ShortcutId, HTMLSelectElement>());
   const settlePending = (id: ShortcutId): void => {
     setPending(null);
-    recordButtons.current.get(id)?.focus();
+    lists.current.get(id)?.focus();
   };
   const recordingId = recording?.id ?? null;
   const riskText = (risk: "terminal" | "browser", keys: string): string => risk === "terminal"
@@ -35,6 +44,7 @@ export function ShortcutsPage() {
     if (recordingId === null) return;
     setShortcutRecording(true);
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (walksTheList(event)) return;
       const result = recordShortcut(event, platformIsMac);
       if (result.kind === "ignore") return;
       event.preventDefault();
@@ -58,60 +68,64 @@ export function ShortcutsPage() {
       setShortcutRecording(false);
     };
   }, [recordingId, platformIsMac, settings.shortcutOverrides, update, t]);
+  const choose = (id: ShortcutId, value: string): void => {
+    setPending(null);
+    setRecording(value === RECORD ? { id, problem: null } : null);
+    if (value === RECORD) return;
+    const next = { ...settings.shortcutOverrides };
+    if (value === "default") delete next[id];
+    else next[id] = value === "off" ? null : value;
+    update({ shortcutOverrides: next });
+  };
   // Settings' own search finds a shortcut by its name, so the page keeps no search of its own
   return (
     <>
-      <SettingsGroup className="settings-shortcuts" section="shortcuts">
+      <SettingsGroup section="shortcuts">
         {SHORTCUTS.map((shortcut) => {
+          const changed = Object.hasOwn(settings.shortcutOverrides, shortcut.id);
+          const override = changed ? settings.shortcutOverrides[shortcut.id] : null;
           const displayedKeys = shortcutDisplayKeys(shortcut.id, settings.shortcutOverrides);
           const selectedKey = displayedKeys[displayedKeys.length - 1];
-          const override = Object.hasOwn(settings.shortcutOverrides, shortcut.id) ? settings.shortcutOverrides[shortcut.id] : null;
           const exact = override ? parseExactChord(override) : null;
           // a warning only for a key someone chose: an untouched default says nothing
           const risk = override === null ? null : exact ? exactChordRisk(exact, platformIsMac) : selectedKey !== undefined && isReservedShortcutKey(selectedKey, platformIsMac) ? "browser" : null;
           const selectedRisk = risk === "terminal" && shortcut.id === "quote-chat" ? null : risk;
+          const listening = recording?.id === shortcut.id ? recording : null;
           const confirming = pending?.id === shortcut.id ? pending : null;
           const defaultKeys = shortcutDisplayKeys(shortcut.id, {});
+          const defaultTaken = shortcutConflict(shortcut.id, shortcutKeys(shortcut.id, {}), settings.shortcutOverrides);
           const unbound = defaultKeys.length === 0;
           const fixed = fixedShortcut(shortcut.id);
-          const rowText = recording?.id === shortcut.id ? (recording.problem ?? t("Press the new shortcut, or Escape to cancel.")) : confirming ? riskText(confirming.risk, compactKeys(bindingDisplayKeys(confirming.value))) : selectedRisk ? riskText(selectedRisk, compactKeys(displayedKeys)) : undefined;
-          const resetShortcut = (): void => {
-            const next = { ...settings.shortcutOverrides };
-            delete next[shortcut.id];
-            update({ shortcutOverrides: next });
-          };
+          const says = listening ? listening.problem ?? t("Press the new shortcut, or Escape to cancel.")
+            : confirming ? riskText(confirming.risk, keysText(bindingDisplayKeys(confirming.value)))
+              : selectedRisk ? riskText(selectedRisk, keysText(displayedKeys)) : null;
           return (
-            <SettingsRow key={shortcut.id} label={t(shortcut.label)} onReset={Object.hasOwn(settings.shortcutOverrides, shortcut.id) && !shortcutConflict(shortcut.id, shortcutKeys(shortcut.id, {}), settings.shortcutOverrides) ? resetShortcut : undefined} held={recording?.id === shortcut.id || confirming !== null} wide description={rowText === undefined ? undefined : <span role="status">{rowText}</span>}>
-                <span className="settings-shortcut-control inline-flex flex-wrap items-center justify-end gap-2 [@media(max-width:640px)]:w-full">
-                {displayedKeys.length > 0 && !confirming && (
-                  <span className="settings-keys inline-flex items-center gap-1" aria-hidden="true">
-                    {formatKeys(displayedKeys).map((key) => <UiKbd className="kbd" key={key}>{key}</UiKbd>)}
-                  </span>
-                )}
-                {!fixed && <button type="button" className="btn settings-shortcut-record aria-pressed:border-accent aria-pressed:text-text-strong" ref={(button) => { if (button) recordButtons.current.set(shortcut.id, button); else recordButtons.current.delete(shortcut.id); }} aria-pressed={recording?.id === shortcut.id} aria-label={t("Record shortcut for {name}", { name: t(shortcut.label) })} onClick={() => { setPending(null); setRecording(recording?.id === shortcut.id ? null : { id: shortcut.id, problem: null }); }}>{recording?.id === shortcut.id ? t("Press keys…") : t("Record")}</button>}
-                {confirming ? <>
+            <SettingsRowName.Provider key={shortcut.id} value={shortcut.id}><SettingsRow label={t(shortcut.label)} keywords={t("hotkeys key bindings")} held={listening !== null || confirming !== null} onReset={changed && !defaultTaken ? () => choose(shortcut.id, "default") : undefined}
+              condition={says !== null && <>
+                <span className="settings-condition" role="status">{says}</span>
+                {confirming && <span className="settings-actions pt-1">
                   <button type="button" className="btn settings-shortcut-confirm" onClick={() => {
                     settlePending(confirming.id);
                     update({ shortcutOverrides: { ...settings.shortcutOverrides, [confirming.id]: confirming.value } });
                   }}>{t("Save anyway")}</button>
                   <button type="button" className="btn" onClick={() => settlePending(confirming.id)}>{t("Cancel")}</button>
-                </> : <SettingsSelect className="settings-shortcut-select w-[9.5rem] [@media(max-width:640px)]:w-full [@media(max-width:640px)]:flex-1 [@media(max-width:640px)]:min-w-0" aria-label={t(shortcut.label)} value={override ?? (unbound || displayedKeys.length > 0 ? "default" : "off")} onChange={(event) => {
-                  const next = { ...settings.shortcutOverrides };
-                  if (event.target.value === "default") delete next[shortcut.id];
-                  else next[shortcut.id] = event.target.value === "off" ? null : event.target.value;
-                  update({ shortcutOverrides: next });
-                }}>
-                  <option value="default" title={t("Default")} disabled={shortcutConflict(shortcut.id, shortcutKeys(shortcut.id, {}), settings.shortcutOverrides)}>{unbound ? t("Off") : compactKeys(defaultKeys)}</option>
-                  {!unbound && <option value="off" title={fixed ? undefined : t("Send keys to terminal")}>{t("Off")}</option>}
-                  {/* a recorded chord the list below does not offer (exact modifiers, Home, End, punctuation) is listed as itself */}
-                  {override && (exact || !MENU_SHORTCUT_KEYS.includes(override)) && <option value={override}>{compactKeys(displayedKeys)}</option>}
-                  {!fixed && MENU_SHORTCUT_KEYS.map((key) => {
-                    const conflict = shortcutConflict(shortcut.id, [key], settings.shortcutOverrides);
-                    return <option key={key} value={key} disabled={conflict}>{compactKeys(["Mod", "Shift", key])}{conflict ? " — " + t("Already assigned") : ""}</option>;
-                  })}
-                </SettingsSelect>}
-                </span>
-            </SettingsRow>
+                </span>}
+              </>}>
+              <SettingsSelect className="settings-shortcut-select" aria-label={t(shortcut.label)} ref={(list) => { if (list) lists.current.set(shortcut.id, list); else lists.current.delete(shortcut.id); }}
+                value={listening ? RECORD : confirming?.value ?? override ?? (unbound || displayedKeys.length > 0 ? "default" : "off")} onChange={(event) => choose(shortcut.id, event.target.value)}
+                onBlur={() => { if (listening) setRecording(null); }}>
+                <option value="default" disabled={defaultTaken}>{unbound ? t("Off") : keysText(defaultKeys)}</option>
+                {!unbound && <option value="off">{t("Off")}</option>}
+                {/* a chord pressed here that the list below does not offer (exact modifiers, Home, End, punctuation) is listed as itself */}
+                {confirming ? <option value={confirming.value}>{keysText(bindingDisplayKeys(confirming.value))}</option>
+                  : override && (exact || !MENU_SHORTCUT_KEYS.includes(override)) && <option value={override}>{keysText(displayedKeys)}</option>}
+                {!fixed && <option value={RECORD}>{listening ? t("Press keys…") : t("Press your own keys…")}</option>}
+                {!fixed && MENU_SHORTCUT_KEYS.map((key) => {
+                  const taken = shortcutConflict(shortcut.id, [key], settings.shortcutOverrides);
+                  return <option key={key} value={key} disabled={taken}>{keysText(["Mod", "Shift", key])}{taken ? " — " + t("Already assigned") : ""}</option>;
+                })}
+              </SettingsSelect>
+            </SettingsRow></SettingsRowName.Provider>
           );
         })}
       </SettingsGroup>
@@ -122,9 +136,7 @@ export function ShortcutsPage() {
           update({ shortcutOverrides: {} });
         }}>{t("Reset shortcuts")}</button>
       </div>
-      <SettingsFold kind="more" keys={["herdrPrefixKeys"]}>
-        <HerdrPrefixKeys />
-      </SettingsFold>
+      <HerdrPrefixKeys />
     </>
   );
 }
@@ -170,7 +182,7 @@ function HerdrPrefixKeys() {
     : null;
   return (
     <SettingsGroup title={t("herdr prefix keys")} section="herdr-keys">
-      <SettingsRow label={t("Use herdr's prefix keys")} icon={Command} description={t("herdr's prefix, then a key that herdr's config.toml on this PC binds, runs that action here; the actions are listed below. The prefix then no longer reaches the pane (press it twice to send it), while fields, dialogs and IME input keep their keys.")}>
+      <SettingsRow label={t("Use herdr's prefix keys")} description={t("herdr's prefix, then a key that herdr's config.toml on this PC binds, runs that action here; the actions are listed below. The prefix then no longer reaches the pane (press it twice to send it), while fields, dialogs and IME input keep their keys.")}>
         <Toggle label={t("Use herdr's prefix keys")} checked={on} onChange={(herdrPrefixKeys) => update({ herdrPrefixKeys })} />
       </SettingsRow>
       {status !== null && <p className="settings-item settings-description" role="status">{status}</p>}

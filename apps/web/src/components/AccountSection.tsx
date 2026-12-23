@@ -493,7 +493,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
         </div>
       )}
       {view.kind === "signing-in" && (
-        <SettingsRow label={t("Signing in…")} description={t("Finish signing in in your browser.")}>
+        <SettingsRow label={t("Signing in…")} condition={<span className="settings-hint">{t("Finish signing in in your browser.")}</span>}>
           {view.link !== undefined && <ExternalLink kind="sign-in" className="btn btn-primary" href={view.link}>{t("Open the sign-in page")}</ExternalLink>}
           <button type="button" className="btn" onClick={() => { cancelDeviceSignIn(); void load(); }}>{t("Cancel")}</button>
         </SettingsRow>
@@ -539,7 +539,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
      app or on app.ovis.sh: it says so. */
   const deleteParts = view.kind === "signed-in" && settling === null && (
     searching
-      ? <SettingsRow label={t("Delete account")} description={whereToDelete}>{null}</SettingsRow>
+      ? <SettingsRow label={t("Delete account")} keywords={whereToDelete} condition={<span className="settings-hint">{whereToDelete}</span>} />
       : (
         <details className="settings-item account-delete">
           <summary className="account-delete-link list-none self-start cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-xs text-text-dim hover:text-text-strong forced-colors:border [&::-webkit-details-marker]:hidden">{t("Delete account")}</summary>
@@ -572,7 +572,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   }
 
   return (
-    <SettingsGroup {...(view.kind === "signed-in" ? {} : { title: t("Account") })} section="account" keepNote note={view.kind === "signed-out" ? t("Sign in to use this PC from your phone and your other PCs.|account group") : undefined}>
+    <SettingsGroup {...(view.kind === "signed-in" ? {} : { title: t("Account") })} section="account" note={view.kind === "signed-out" ? t("Sign in to use this PC from your phone and your other PCs.|account group") : undefined}>
       {signInParts}
       {view.kind === "signed-in" && (
         <>

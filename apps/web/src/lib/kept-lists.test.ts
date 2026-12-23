@@ -18,7 +18,6 @@ import {
 } from "./machineOrder.ts";
 import {
   ALERT_FILTERS_KEY,
-  alertFiltersChanged,
   parseAlertFilters,
   readAlertFilters,
   useAlertFilters,
@@ -89,11 +88,10 @@ describe("alert filters", () => {
     expect(parseAlertFilters("not json")).toEqual({ pcsOff: [] });
   });
 
-  it("sends the choice of a task for another agent only where one was made, and counts it as changed only while on", () => {
+  it("sends the choice of a task for another agent only where one was made", () => {
     const prefs = { input: true, done: "long" } as const;
     expect(withAlertFilters(prefs, { pcsOff: [] })).toEqual({ ...prefs, error: true });
     expect(withAlertFilters(prefs, { workers: true, pcsOff: [] })).toEqual({ ...prefs, error: true, workers: true });
-    expect([true, false, undefined].map((workers) => alertFiltersChanged({ workers, pcsOff: [] }, true))).toEqual([1, 0, 0]);
   });
 
   it("patches the local filters and notifies listeners", async () => {

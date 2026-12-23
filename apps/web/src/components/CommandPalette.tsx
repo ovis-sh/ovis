@@ -416,12 +416,10 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
 
   const settingsActions = useMemo(() => {
     const icons = new Map(settingsPages.map(({ id, icon }) => [id, icon]));
-    const entries = settingsPageEntries(t).filter(({ id }) => icons.has(id));
-    const pageLabel = new Map(entries.filter((entry) => entry.section === undefined).map((entry) => [entry.id, entry.label]));
-    return entries.map(({ id, section, label, aliases }) => ({ action: {
+    return settingsPageEntries(t).filter(({ id }) => icons.has(id)).map(({ id, section, label, detail, aliases }) => ({ action: {
       id: section === undefined ? `settings-${id}` : `settings-${id}-${section}`,
       label,
-      detail: section === undefined ? undefined : pageLabel.get(id),
+      detail,
       icon: icons.get(id) ?? Settings,
       run: () => { requestSettingsPage({ page: id, section }); actions.openSettings(); },
     } satisfies PaletteAction, aliases }));
