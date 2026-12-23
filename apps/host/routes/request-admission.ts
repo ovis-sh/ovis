@@ -30,7 +30,8 @@ export async function admitRequest(request: Request, headers: Headers, ctx: Serv
       return jsonResponse({ error: { code: "not_listed", message: "This device is not on this PC's account list" } }, 403);
     }
   }
-  if (["/api/account/approval", "/api/account/lock", "/api/account/unlock"].includes(pathname)) {
+  // answered before the remote action log: a connected PC on an older Ovis asks /api/usage/peer every few minutes
+  if (["/api/account/approval", "/api/account/lock", "/api/account/unlock", "/api/usage/peer"].includes(pathname)) {
     return jsonResponse({ error: { code: "not_found", message: `unknown endpoint ${pathname}` } }, 404);
   }
   // the machine profile on TCP: its liveness for every caller; no credential or header of the request is read

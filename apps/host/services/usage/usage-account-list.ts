@@ -54,7 +54,7 @@ export class UsageAccountList {
       const validRestored = restoredRaw === undefined
         || (Array.isArray(restoredRaw) && restoredRaw.every((key): key is string => typeof key === "string" && key.length > 0));
       if (validKeys && validRestored) {
-        // Keep peer eligibility unreliable while any quarantined corrupt backup remains on disk,
+        // Keep the list unreliable while any quarantined corrupt backup remains on disk,
         // even after routine removals write a new usage-removed.json.
         return { keys, restored: restoredRaw ?? [], reliable: !corrupt };
       }
@@ -175,22 +175,12 @@ export class UsageAccountList {
     return this.partitionWithStatus(await this.usage.report(refresh));
   }
 
-  /** Cached in-memory report without discovering credentials or querying providers, along with removal-list readability. */
-  cachedReportWithStatus(): PartitionedUsageReport {
-    return this.partitionWithStatus(this.usage.cachedReport ? this.usage.cachedReport() : { providers: [] });
-  }
-
   async report(refresh = false): Promise<UsageReport> {
     return (await this.reportWithStatus(refresh)).report;
   }
 
-  /** Cached in-memory report without discovering credentials or querying providers. */
-  cachedReport(): UsageReport {
-    return this.cachedReportWithStatus().report;
-  }
-
   /**
-   * Returns keys excluded from peer usage sync (removed + hidden, with legacy Grok and Codex expansion),
+   * Returns keys no other PC is told of (removed + hidden, with legacy Grok and Codex expansion),
    * or `null` when the removal list cannot be read reliably (I/O error or quarantined corrupt backup present).
    */
   peerExcludedKeys(hidden?: unknown): ReadonlySet<string> | null {

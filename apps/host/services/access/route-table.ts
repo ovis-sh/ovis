@@ -211,7 +211,6 @@ export const ROUTES = {
   "usage/login/cancel": { pc: null, local: false, watcher: "passes" },
   "usage/login/code": { pc: null, local: false, watcher: "passes" },
   "usage/login/prompt": { pc: null, local: false, watcher: "passes" },
-  "usage/peer": { pc: null, local: false, watcher: "passes" },
   "usage/shared": { pc: "api", wait: "short", local: false, watcher: "passes" },
   "usage/statusline": { pc: "api", wait: "short", local: false, watcher: "passes" },
   "workspace/clone": { pc: "api", wait: "long", local: true, watcher: "passes" },

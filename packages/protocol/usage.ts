@@ -25,18 +25,6 @@ export function isSharedUsageKey(usage: Pick<ProviderUsage, "id" | "key">): bool
   return true;
 }
 
-/**
- * Subset of shared keys safe to advertise in peer discovery hashes: excludes guessable usernames
- * (`copilot:<login>`) and email-derived identifiers so an unmatched peer cannot
- * probe or link low-entropy identities outside the intersection.
- */
-export function isPeerDiscoverableUsageKey(usage: Pick<ProviderUsage, "id" | "key">): boolean {
-  if (!isSharedUsageKey(usage)) return false;
-  if (usage.id === "copilot") return false;
-  const rest = usage.key.slice(usage.id.length + 1);
-  return !rest.includes("@");
-}
-
 export function knownUsageProviders(query: URLSearchParams): ReadonlySet<UsageProviderId> {
   const providers = query.get("providers");
   if (providers === null) return new Set(USAGE_PROVIDER_IDS);
@@ -61,11 +49,6 @@ export interface UsageWindow {
    * `ProviderUsage.checked_at` (for example, a supplemental status-line window beside a live read).
    */
   readonly checked_at?: string;
-  /**
-   * Display name of the peer PC that supplied this individual window when `ProviderUsage.read_on`
-   * is unset (so browser storage never caches peer-derived windows as this PC's native readings).
-   */
-  readonly read_on?: string;
 }
 
 /** One-off resets of a plan's limits that the account can still use, as the provider lists them (Codex). */
@@ -163,84 +146,12 @@ export interface ProviderUsage {
    */
   readonly statusline_offer?: true;
   /**
-   * Present when this server substituted a newer reading of the same account from a connected peer PC.
-   * Names that PC; `checked_at` is already translated onto this PC's clock. Absent when read on this PC
-   * itself, and from older servers.
-   */
-  readonly read_on?: string;
-  /**
    * Opaque group id shared by two or more rows in this report that meter the same account and quota
    * pool (for example, a local CLI sign-in and a connected hub credential for the same email and
    * Codex workspace). Present only when at least two rows in the report match; absent otherwise and
    * from older servers.
    */
   readonly same_account?: string;
-}
-
-/** One usage window exchanged between peer PCs; carries clock-skew-free `age_ms` only when older than the observation. */
-export interface PeerUsageWindow extends Omit<UsageWindow, "checked_at"> {
-  readonly age_ms?: number;
-}
-
-/** One numeric usage observation exchanged between connected peer PCs; carries no tokens, emails, or raw keys. */
-export interface PeerUsageObservation {
-  /** Stable opaque ID minted when the originating PC made this observation; preserved verbatim across hops. */
-  readonly obs_id: string;
-  /** Name of the PC where this observation originated. */
-  readonly origin_pc: string;
-  /** How old this observation was when sent, in ms (clock-skew free). */
-  readonly age_ms: number;
-  /** Milliseconds from observation to the origin's last confirmation. Relays preserve this offset. */
-  readonly confirmed_after_ms?: number;
-  readonly plan: string | null;
-  readonly windows: readonly PeerUsageWindow[];
-  readonly resets?: UsageResets;
-  readonly credits?: UsageCredits;
-  readonly recorded?: Pick<UsageRecorded, "by" | "stale">;
-}
-
-/** One shared account offered by a peer PC, keyed by an opaque SHA-256 hash (`key_hash`) so emails never cross the wire. */
-export interface PeerUsageOffer {
-  readonly id: UsageProviderId;
-  readonly key_hash: string;
-  /** Observation ID the sender already holds for this confirmed matched account (echo suppression when `reading` is omitted). */
-  readonly have_obs_id?: string;
-  /** The same relative confirmation offset, for the observation named by `have_obs_id`. */
-  readonly confirmed_after_ms?: number;
-  /** Present only after the receiver confirms `key_hash` in `matched` for its current `boot_id`. */
-  readonly reading?: PeerUsageObservation;
-}
-
-/** POST /api/usage/peer request: a connected peer PC offers opaque shared-account hashes and any confirmed observations. */
-export interface PeerUsageSyncRequest {
-  readonly pc: string;
-  /** Persistent opaque client ID for distinct bridge callers so a one-way receiver retires only the restarted client's prior boot. */
-  readonly client_id?: string;
-  /** Sender's current boot ID so a receiver can evict this peer's pushed readings if it later opts out, restarts, or is removed. */
-  readonly boot_id?: string;
-  readonly accounts: readonly PeerUsageOffer[];
-  readonly refresh?: boolean;
-}
-
-/** One matched shared account returned by POST /api/usage/peer (intersection only). */
-export interface PeerUsageMatch {
-  readonly id: UsageProviderId;
-  readonly key_hash: string;
-  readonly reading: PeerUsageObservation;
-}
-
-/** POST /api/usage/peer response: opaque intersection hashes, acceptance receipts, readings, boot ID, and opt-in / warming flags. */
-export interface PeerUsageSyncResponse {
-  readonly boot_id: string;
-  readonly enabled: boolean;
-  /** False when the caller's credential is authorized for read-only opaque pull only (never publishing into shared peer cache). */
-  readonly can_publish?: boolean;
-  readonly warming?: boolean;
-  /** Hashes from the request's `accounts` that this receiver also holds. */
-  readonly matched: readonly string[];
-  /** Hashes whose offered `reading` was retained/superseded, or whose `have_obs_id` is still held by this receiver. */
-  readonly accepted: readonly string[];
-  readonly readings: readonly PeerUsageMatch[];
 }
 
 /** GET and POST /api/usage/statusline: whether Claude's limits are read from its status line on this PC. */

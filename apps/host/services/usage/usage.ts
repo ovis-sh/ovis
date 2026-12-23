@@ -147,7 +147,7 @@ export class UsageService {
 
   /**
    * Synchronous snapshot of readings already held in memory, without discovering credentials or
-   * contacting any provider. Used by peer sync when a cold collection exceeds its fast-reply budget.
+   * contacting any provider.
    */
   cachedReport(): UsageReport {
     const now = this.ctx.now();
@@ -710,44 +710,21 @@ export async function homeSignIn(ctx: UsageContext, provider: "claude" | "codex"
   };
 }
 
-export interface UsageRequestPeerOptions {
-  readonly peerSync?: {
-    merge(
-      report: UsageReport,
-      options?: {
-        readonly refresh?: boolean;
-        readonly isEnabled?: (() => boolean) | undefined;
-        readonly excludedKeys?: (() => ReadonlySet<string> | null) | undefined;
-      },
-    ): Promise<UsageReport>;
-  } | undefined;
-  readonly isEnabled?: () => boolean;
-  readonly excludedKeys?: () => ReadonlySet<string> | null;
+export interface UsageRequestOptions {
   readonly onReport?: (report: UsageReport) => void;
 }
 
 export async function handleUsageRequest(
   request: Request,
   url: URL,
-  service: Pick<UsageService, "report"> & { reportWithStatus?(refresh?: boolean): Promise<{ readonly report: UsageReport; readonly removedReadable: boolean }> },
-  peer?: UsageRequestPeerOptions,
+  service: Pick<UsageService, "report">,
+  options?: UsageRequestOptions,
 ): Promise<Response> {
   if (request.method !== "GET") return jsonResponse({ error: { code: "method_not_allowed", message: "Use GET /api/usage" } }, 405, { allow: "GET" });
   const known = knownUsageProviders(url.searchParams);
-  const refresh = url.searchParams.get("refresh") === "1";
-  const fetched = service.reportWithStatus
-    ? await service.reportWithStatus(refresh)
-    : { report: await service.report(refresh), removedReadable: true };
-  peer?.onReport?.(fetched.report);
-  const enabledNow = peer?.isEnabled ? peer.isEnabled() : true;
-  const merged = peer?.peerSync && fetched.removedReadable && enabledNow
-    ? await peer.peerSync.merge(fetched.report, {
-      refresh,
-      isEnabled: peer.isEnabled,
-      excludedKeys: peer.excludedKeys,
-    })
-    : fetched.report;
-  const { providers, removed, ...report } = merged;
+  const fetched = await service.report(url.searchParams.get("refresh") === "1");
+  options?.onReport?.(fetched);
+  const { providers, removed, ...report } = fetched;
   const visibleRemoved = removed?.filter(({ id }) => known.has(id));
   return jsonResponse({
     ...report,
@@ -756,7 +733,7 @@ export async function handleUsageRequest(
   } satisfies UsageReport, 200, { "cache-control": "no-store" });
 }
 
-export interface SharedUsageRequestOptions extends UsageRequestPeerOptions {
+export interface SharedUsageRequestOptions extends UsageRequestOptions {
   readonly isEnabled: () => boolean;
   readonly excludedKeys: () => ReadonlySet<string> | null;
   readonly order?: () => readonly string[];
@@ -795,24 +772,10 @@ export async function handleSharedUsageRequest(
     return jsonResponse({ error: { code: "usage_unavailable", message: "Plan limits could not be read reliably on this PC." } }, 503, { "cache-control": "no-store" });
   }
   options.onReport?.(fetched.report);
-  const merged = options.peerSync
-    ? await options.peerSync.merge(fetched.report, {
-      refresh,
-      isEnabled: options.isEnabled,
-      excludedKeys: options.excludedKeys,
-    })
-    : fetched.report;
-  if (!options.isEnabled()) {
-    return jsonResponse({ error: { code: "usage_disabled", message: "Plan limits are turned off on this PC." } }, 403, { "cache-control": "no-store" });
-  }
-  const excludedFinal = options.excludedKeys();
-  if (excludedFinal === null) {
-    return jsonResponse({ error: { code: "usage_unavailable", message: "Plan limits could not be read reliably on this PC." } }, 503, { "cache-control": "no-store" });
-  }
   const order = options.order?.() ?? [];
   const rank = new Map(order.map((key, index) => [key, index]));
-  const providers = merged.providers
-    .filter((account) => known.has(account.id) && !excludedFinal.has(account.key))
+  const providers = fetched.report.providers
+    .filter((account) => known.has(account.id) && !excludedAfter.has(account.key))
     .map(({ statusline_offer: _offer, ...account }): ProviderUsage => account)
     .sort((a, b) => {
       const left = rank.get(a.key);
@@ -822,7 +785,7 @@ export async function handleSharedUsageRequest(
       return 0;
     });
   return jsonResponse({
-    ...(merged.server_time !== undefined ? { server_time: merged.server_time } : {}),
+    ...(fetched.report.server_time !== undefined ? { server_time: fetched.report.server_time } : {}),
     providers,
   } satisfies UsageReport, 200, { "cache-control": "no-store" });
 }

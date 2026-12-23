@@ -1,7 +1,7 @@
 import type { RoutePath } from "../services/access/route-table.ts";
 
 /** Actions there no longer are: request-admission.ts answers them 404 for every caller, and none has a row. */
-export const RETIRED = ["account/approval", "account/lock", "account/unlock"] as const;
+export const RETIRED = ["account/approval", "account/lock", "account/unlock", "usage/peer"] as const;
 
 /**
  * The methods each route's handler takes; `*` where it does not look at the method. Every method not named here is asked
@@ -173,7 +173,6 @@ export const SERVED: Readonly<Record<RoutePath, string>> = {
   "usage/login/cancel": "POST",
   "usage/login/code": "POST",
   "usage/login/prompt": "GET",
-  "usage/peer": "POST",
   "usage/shared": "GET",
   "usage/statusline": "GET POST",
   "workspace/clone": "POST",
