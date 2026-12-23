@@ -334,6 +334,10 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
     if (w.screen) {
       const count = inst.events.get(w.screen.lane) ?? 0;
       w.screen.mark = w.screen.mark !== count ? -1 : count === 0 ? 0 : 1;
+      // a wait for the id the pane had before it moved: no message is queued there, and only a send taken up or accepted under
+      // that id could still meet it. Without one it decides nothing more
+      const { lane } = w.screen;
+      if (lane !== w.pane && !inst.queued(lane) && !w.tasks.some((task) => task.lane === lane && task.kind !== "steer")) w.screen = null;
     }
     for (const pane of [...inst.events.keys()].sort()) if ((inst.events.get(pane) ?? 0) > 0) events.push([pane, 1]);
     // readings and commits keep their order, not their numbers
@@ -602,8 +606,9 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         w.tasks.push(task);
       }]);
     }
-    // ---- the queue takes up the next message: pending.ts drainPending ----
-    if (live && free(w0.pane) && inst0.next(w0.pane) !== null) {
+    // ---- the queue takes up the next message: pending.ts drainPending. While the wait for a program's end runs it claims
+    // nothing: that take-up changes nothing, and one the wait's end overtakes is a take-up after that end. Neither is offered ----
+    if (live && free(w0.pane) && inst0.next(w0.pane) !== null && !(w0.screen?.program && w0.screen.lane === w0.pane)) {
       out.push([`the queue takes up ${inst0.next(w0.pane)!.message.id}`, (w, inst) => {
         const next = inst.next(w.pane)!;
         w.tasks.push(fresh("auto", next.message.id, next.owner, "picked", w.pane));
@@ -733,8 +738,6 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
         return;
       }
       if (t0.kind === "auto" && t0.pc === "picked") {
-        // drainPending: the wait for a program's end still runs, and drains the queue at its end
-        if (w0.screen?.program && w0.screen.lane === t0.lane) { add("the queue still waits for the program's end: not claimed", (w, _inst, task) => end(w, task)); return; }
         add("claimed by the queue", (w, inst, task) => {
           if (!inst.claim(item(inst, task.id), true)) { end(w, task); return; }
           if (checks("QueueWaitsForTurnEvidence") && w.waits.length > 0) throw new Violation("QueueWaitsForTurnEvidence", `the queue claimed ${task.id} while ${w.waits[0]!.by}'s turn has not been seen to ${w.waits[0]!.need.includes("W") ? "start" : "finish"}`);

@@ -39,6 +39,10 @@ program at rest is queued with nothing typed, and waits for that program's end f
 that wait is over the queue claims nothing, whatever says that the agent is at rest: under the
 program herdr can repeat what it read before.
 
+Two things about that wait are left out of the runs, because they decide nothing and would double
+`turns-moved`: a message the queue takes up while the wait runs, as it claims nothing, and a wait for
+the id a pane had before it moved, once no send under that id can meet it.
+
 ## What is real code and what is described
 
 - **Real.** The class. `explore.ts` imports `PendingInputs` from `apps/host/panes/pending-input.ts` and
