@@ -16,8 +16,8 @@ concurrency:
 jobs:
   moved:
     name: See whether main has moved
-    # a fork's copy of this file has the schedule too (1374928133 is this repository's id)
-    if: github.event_name != 'schedule' || github.repository_id == '1374928133'
+    # this repository's id, which a rename or a transfer keeps and a fork does not have
+    if: github.repository_id == '1374928133'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -64,7 +64,7 @@ jobs:
           REPO: ${{ github.repository }}
           TITLE: Daily full CI failed
         run: |
-          said="[This run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) of all of CI failed on $GITHUB_REF_NAME at $GITHUB_SHA. A merge that changed only \`next/\` ran neither the browser scripts nor the integration tests. Close this once a run passes."
+          said="[This run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) of all of CI failed on $GITHUB_REF_NAME at $GITHUB_SHA. The merge queue leaves the browser scripts and the integration tests out for a change to \`next/\` alone, so such a change may be the cause. Close this once a run passes."
           open=$(gh api "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')
           if [ -n "$open" ]; then gh issue comment "$open" --repo "$REPO" --body "$said"
           else gh issue create --repo "$REPO" --title "$TITLE" --assignee devswha --body "$said"; fi
