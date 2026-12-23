@@ -225,7 +225,7 @@ describe("check", () => {
       "CHANGELOG.md": `## [Unreleased]\n\n## [${version}]\n\n- Fixed.\n`,
       "release-summaries.json": JSON.stringify({ [version]: Object.fromEntries(["en", "ko", "ja", "zh"].map((language) => [language, { fixed: ["Fixed."] }])) }),
     });
-    const worker = { "apps/telemetry/worker.ts": "worker", "packages/protocol/telemetry.ts": "schema" };
+    const worker = { "apps/telemetry/worker.ts": "worker", "packages/protocol/telemetry.ts": "schema", "packages/protocol/telemetry-settings.ts": "settings" };
     write({ ...metadata("1.0.0"), ...worker, "apps/host/index.ts": "a", "apps/web/src/App.tsx": "a",
       [DEPLOYED_FILE]: JSON.stringify({ sha256: workerFingerprint(WORKER_SOURCES.map((path) => worker[path as keyof typeof worker])) }),
       [GATES_FILE]: JSON.stringify({ gates: [] }) });
@@ -308,7 +308,7 @@ describe("check", () => {
     writeFileSync(join(dir, "apps/telemetry/worker.ts"), "worker with a new field");
     run(dir, "commit", "-qam", "feature");
     expect(check(dir, false, "HEAD^1")).toEqual({ version: null, problems: [] });
-    const deploy = expect.stringContaining("apps/telemetry/worker.ts or packages/protocol/telemetry.ts changed");
+    const deploy = expect.stringContaining("apps/telemetry/worker.ts or packages/protocol/telemetry.ts or packages/protocol/telemetry-settings.ts changed");
     expect(check(dir, false, "0000000000000000000000000000000000000000").problems).toEqual([deploy]);
     expect(check(dir, true).problems).toEqual([deploy]);
   });
@@ -318,7 +318,7 @@ describe("check", () => {
     releasePr(dir);
     const { problems } = check(dir, false);
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toStartWith("apps/telemetry/worker.ts or packages/protocol/telemetry.ts changed");
+    expect(problems[0]).toStartWith("apps/telemetry/worker.ts or packages/protocol/telemetry.ts or packages/protocol/telemetry-settings.ts changed");
     writeFileSync(join(dir, "release-summaries.json"), "{}");
     expect(check(dir, false).problems[0]).toContain("release-summaries.json must tell this version in: en, ko, ja, zh.");
   });

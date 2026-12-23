@@ -7,6 +7,7 @@ import { useHiddenMachines } from "../lib/hiddenMachines.ts";
 import { useT } from "../lib/i18n.ts";
 import { assignAgentGroup, liveGroupKeys, rowAgentGroup } from "../lib/namedAgentGroups.ts";
 import { lockedPinKeys, locksAfterPinToggle, toggleAgentLock } from "../lib/paneLocks.ts";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { muteOffered, shownPaneMutes, subscribeShownPaneMutes, togglePaneAlerts } from "../lib/otherPcMutes.ts";
 import { paneMuteKey } from "../lib/paneMutes.ts";
 import { useSettings } from "../lib/settings.ts";
@@ -113,8 +114,12 @@ export function useAgentOwnMenu(machines: readonly Machine[], watching: boolean)
       watching,
       run: {
         pin: options.pin ?? (() => togglePin(key)),
-        lock: () => updateSettings({ lockedAgents: toggleAgentLock(settings.lockedAgents, pinned, key) }),
-        group: (name) => { if (setGroup(key, name) && name !== null) options.grouped?.(name); },
+        lock: () => { tally(() => usageCounters.paneUse("agent_lock", machine.id)); updateSettings({ lockedAgents: toggleAgentLock(settings.lockedAgents, pinned, key) }); },
+        group: (name) => {
+          if (!setGroup(key, name)) return;
+          tally(() => usageCounters.paneUse("agent_group", machine.id));
+          if (name !== null) options.grouped?.(name);
+        },
         mute: () => { void togglePaneAlerts(machine.id, entry.pane.pane_id, machines); },
       },
       t,

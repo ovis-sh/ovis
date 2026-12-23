@@ -962,7 +962,7 @@ export function Composer({
 
   const { pasteAttachmentAsText, onPaste, onBeforeInput, takeKeyboardInsert } = useComposerPaste({
     textRef, textareaRef, composingRef, composingPrefix, compositionStart, places, placed, pastedTexts, pasteCutNote, syncPlaces, removeAttachment,
-    uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste: settings.composerAttachLongPaste, viewOnly, secretUp,
+    uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste: settings.composerAttachLongPaste, machineId, viewOnly, secretUp,
   });
   // React's onBeforeInput is not the native event: its inputType tells a keyboard's insertion from a paste or a composition
   useEffect(() => {

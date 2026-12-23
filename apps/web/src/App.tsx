@@ -141,7 +141,8 @@ import { CrashProbe, RegionCrash } from "./components/AppCrash.tsx";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
 import { shownCollies } from "./lib/collie.ts";
 import { usePaneLens, usePaneLensState, usePaneViewPicks } from "./lib/usePaneLens.ts";
-import { useShownCount } from "./lib/usageCounters.ts";
+import { useSettingsCount } from "./lib/settingsCount.ts";
+import { tally, usageCounters, useShownCount } from "./lib/usageCounters.ts";
 import { moreFilesRun } from "./lib/appCounting.ts";
 import { useSplitLayout, useSplitRecheck, useSplitState } from "./lib/useSplitView.ts";
 import { useCollieBeside } from "./lib/useCollieBeside.ts";
@@ -278,6 +279,7 @@ export function App() {
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
   const { notifications, setNotifications, pushOn, setPushOn, pushOnRef } = useNotificationState();
   const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown } = usePreferencesSync(locked === false);
+  useSettingsCount(sharedSettingsKnown);
   const tabLabelWatching = auth?.role === "watch";
   // a file is edited only from a browser that drives this PC, as the server checks too (apps/host/services/files/file-edit.ts)
   const fileEditable = auth?.role === "drive" && auth.via !== "open";
@@ -624,7 +626,7 @@ export function App() {
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && !wideScreen ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
     ...(selectedPane && wideScreen ? [{ id: "changes", label: t("Changes"), icon: FileDiff, run: openChanges }] : []),
-    ...(settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
+    ...(settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => { tally(() => usageCounters.paneUse("pull_requests_open", selectedMachineId)); setPrOverviewOpen(true); } }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
@@ -762,6 +764,7 @@ export function App() {
     if (collie !== undefined) requestAnimationFrame(() => focusPaneInput(document, collie));
   }, [beside, closeSlot]);
   const openWorkspacePr = useCallback((selection: WorkspacePrSelection): void => {
+    tally(() => usageCounters.paneUse("pull_requests_open", selection.machineId));
     selectTarget(selection.machineId, selection.paneId, undefined, false, false);
     setWorkspacePrDialog(selection);
     setDrawerOpen(false);

@@ -1,7 +1,7 @@
-import { tally } from "../lib/usageCounters.ts";
+import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDownAZ, ChevronDown, ChevronRight, EyeOff, Pencil, Plug, Plus, RefreshCw, Search, Settings, Trash2, Unplug, X } from "lucide-react";
-import type { Machine, MachineUpdate } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, type Machine, type MachineUpdate } from "../../../../packages/protocol/machines.ts";
 import { AppLayoutContext, FULL_LAYOUT, MachineContext, type LayoutOffer } from "../lib/machineContext.tsx";
 import { machineRequest } from "../lib/api.ts";
 import type { AppActions } from "../lib/actions.ts";
@@ -363,6 +363,8 @@ export function MachineSidebar(props: Props) {
   // the switch atop the sidebar, when Settings → Appearance turns it on: both lists as before, or one of them
   // alone at full height; null while it is off
   const lists = shownSidebarLists(settings);
+  useShownCount("sidebar_filter", filterShown, LOCAL_MACHINE);
+  useShownCount("sidebar_list_switch", lists !== null, LOCAL_MACHINE);
   const agentsOnly = lists === "agents";
   const workspacesOnly = lists === "workspaces";
   // the + opens the new-tab dialog for the open agent's workspace, the same target as that workspace row's New tab with agent… (explicit,
@@ -417,7 +419,7 @@ export function MachineSidebar(props: Props) {
   return <SidebarPullRequestsContext.Provider value={pullRequestsContext}><SidebarActivityProvider value={activity}><SidebarFilterProvider value={filterView}><div ref={shell} className={`sidebar-shell${agentsOnly ? " is-agents-only" : workspacesOnly ? " is-workspaces-only" : order === "agents" ? " is-agents-first" : ""}${hideAgentsList ? " is-agents-list-hidden" : ""}`} onBlur={onSidebarBlur} onKeyDown={stepRows}>
     {lists !== null && <div className="sidebar-lists">
       <div className="sidebar-lists-options" role="group" aria-label={t("Sidebar lists")}>
-        {listChoices.map(([value, label]) => <button key={value} type="button" className="sidebar-lists-option" title={label} aria-pressed={lists === value} onClick={() => { setAgentsFold(null); updateSettings({ sidebarLists: value }); }}>
+        {listChoices.map(([value, label]) => <button key={value} type="button" className="sidebar-lists-option" title={label} aria-pressed={lists === value} onClick={() => { tally(() => usageCounters.count("sidebar_list_switch")); setAgentsFold(null); updateSettings({ sidebarLists: value }); }}>
           <span>{label}</span>
           {value === "agents" && agentCount > 0 && <span className="sidebar-lists-count">{agentCount}</span>}
         </button>)}
@@ -428,7 +430,7 @@ export function MachineSidebar(props: Props) {
     </div>}
     {filterShown && <div className="sidebar-filter" role="search" aria-label={t("Filter workspaces and agents")}>
       <Search className="sidebar-filter-glass" aria-hidden="true" />
-      <input ref={filterInput} id={filterId} className="input sidebar-filter-input" type="search" value={query} aria-label={t("Filter workspaces and agents")} placeholder={t("Filter workspaces and agents")} list={suggestionsId} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="search" onChange={(event) => setQuery(event.target.value)} onKeyDown={onFilterKeyDown} />
+      <input ref={filterInput} id={filterId} className="input sidebar-filter-input" type="search" value={query} aria-label={t("Filter workspaces and agents")} placeholder={t("Filter workspaces and agents")} list={suggestionsId} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="search" onChange={(event) => { if (query === "" && event.target.value !== "") tally(() => usageCounters.count("sidebar_filter")); setQuery(event.target.value); }} onKeyDown={onFilterKeyDown} />
       <FilterSuggestions id={suggestionsId} machines={props.machines} branches={branchLabels} unnamed={unnamed} agentTree={agentTree} autoLabels={autoLabels} />
       {query !== "" ? <button type="button" className="sidebar-filter-clear" aria-label={t("Clear filter")} title={t("Clear filter")} onClick={clearFilter}><X aria-hidden="true" /></button>
         : closable && <button type="button" className="sidebar-filter-clear" aria-label={t("Close filter")} title={t("Close filter")} onClick={closeFilter}><X aria-hidden="true" /></button>}

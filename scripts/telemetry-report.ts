@@ -3,6 +3,7 @@
  * daily active installs per country and per terminal runtime (herdr, herdr-core) for the last 28 days, and the last 7 finished days' button counts
  * (the counts table): for each counter and width, the share of installs that used it and the median
  * range of the middle install among those that did, never a mean, beside the share that were shown the control at all.
+ * What became of every setting is in scripts/telemetry-settings-report.ts.
  *
  *   bun scripts/telemetry-report.ts --out <file.md> [--html <file.html>]
  *
@@ -12,6 +13,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TELEMETRY_HARNESSES } from "../packages/protocol/telemetry.ts";
+import {
+  SETTING_CHOICES, SETTING_OUTCOMES, SETTING_SIDES, SETTING_STATES, SETTING_USE, SETTING_USE_OF, SETTING_USES, settingChoices, settingOutcomes, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
+} from "./telemetry-settings-report.ts";
 
 export const COUNTS_INSTALLS = "Installs that sent button counts, per width, the last 7 finished days";
 export const COUNTS_BUCKETS = "Button counts per width: installs that used each, and days per range, the last 7 finished days";
@@ -134,19 +138,26 @@ if (import.meta.main) {
   }
   const results: Array<{ title: string; rows: Array<Record<string, unknown>> }> = [];
   const today = new Date().toISOString().slice(0, 10);
-  for (const query of QUERIES) {
+  const ask = async (query: typeof QUERIES[number]): Promise<Array<Record<string, unknown>>> => {
     const rows = await d1(atDay(query.sql, today));
     if (rows === null) {
       console.error(`telemetry report: "${query.title}" failed: run bunx wrangler login first (in apps/telemetry/), with the account that owns herdr-web-ui-telemetry`);
       process.exit(1);
     }
     results.push({ title: query.title, rows });
-  }
+    return rows;
+  };
+  for (const query of QUERIES) await ask(query);
+  const keepsSettings = Number((await ask(SETTINGS_TABLE_QUERY))[0]?.["tables"]) > 0;
+  if (keepsSettings) for (const query of SETTINGS_QUERIES) await ask(query);
   const rowsOf = (title: string) => results.find((result) => result.title === title)?.rows ?? [];
   results.push({ title: COUNTER_SHARES, rows: counterShares(rowsOf(COUNTS_INSTALLS), rowsOf(COUNTS_BUCKETS), rowsOf(COUNTS_PER_INSTALL)) });
-  const shown = results.filter(({ title }) => !QUERIES.find((query) => query.title === title)?.hidden);
+  results.push({ title: SETTING_OUTCOMES, rows: settingOutcomes(rowsOf(SETTING_SIDES), rowsOf(SETTING_STATES)) });
+  results.push({ title: SETTING_CHOICES, rows: settingChoices(rowsOf(SETTING_STATES)) });
+  results.push({ title: SETTING_USES, rows: settingUses(rowsOf(SETTING_USE_OF), rowsOf(SETTING_USE)) });
+  const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES].find((query) => query.title === title)?.hidden);
   const heading = "Telemetry report";
-  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).`;
+  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}`;
   writeFileSync(out, [`# ${heading}\n\n${note}`, ...shown.map(({ title, rows }) => `## ${title}\n\n${table(rows)}`)].join("\n\n") + "\n");
   if (page) writeFileSync(page, html(`${heading} · ${note}`, shown));
   console.log(`telemetry report: ${shown.length} tables written to ${out}${page ? ` and ${page}` : ""}`);

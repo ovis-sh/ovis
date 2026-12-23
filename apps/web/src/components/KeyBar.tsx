@@ -12,6 +12,7 @@ import { createKeyRepeat, isRepeatableKeyBarItem, type KeyRepeat } from "../lib/
 import { keyboardUp } from "../lib/keyboard.ts";
 import { keyboardControl } from "../lib/keyboardControl.ts";
 import { useT } from "../lib/i18n.ts";
+import { isOwnKey } from "../lib/keyBarEdit.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 
 export type { KeyBarKey };
@@ -47,6 +48,8 @@ export interface KeyBarProps {
   onClearHistory?: () => void;
   /** a text key of the person's own: its text typed in, and Enter after it when it says so */
   onText?: (item: KeyBarTextItem) => void;
+  /** a key the person made was pressed, a hold's repeats aside */
+  onOwnKey?: () => void;
   /** a short vibration on each key's touch, where the device has one (Android) */
   haptics?: boolean;
   /** the Lean layout's bar, or a Custom bar drawn in its style: a rounded row floating over the keyboard */
@@ -448,7 +451,7 @@ function PanelMenuItem({ dataKey, label, disabled, className, onPress, children 
  * them. Hence role="group", not toolbar: a toolbar promises arrow-key navigation between items,
  * which these skip.
  */
-export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, onRead, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, onSend, pinTrailingSend = true, active = true, onPanelTop }: KeyBarProps) {
+export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, onRead, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, onOwnKey, haptics = false, floating = false, onSend, pinTrailingSend = true, active = true, onPanelTop }: KeyBarProps) {
   const t = useT();
   const [panel, setPanel] = useState<KeyBarPanel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -536,6 +539,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   const rowKeyClass = floating ? "flex-[1_0_var(--touch-target)] px-0" : undefined;
   const rowLabelKeyClass = floating ? "flex-[1_0_var(--touch-target)] px-[var(--space-2)]" : undefined;
   const pinnedKeyClass = floating ? "flex-none w-[var(--touch-target)] px-0" : undefined;
+  const ownPressed = (item: KeyBarItem): void => { if (isOwnKey(item)) onOwnKey?.(); };
   const renderKey = (item: KeyBarKeyItem) => {
     const arrow = ARROWS.find((candidate) => candidate.key === item.key);
     const spoken = spokenKey(item);
@@ -543,7 +547,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
       ? t("Press {key}", { key: [item.modifiers.ctrl && "Ctrl", item.modifiers.alt && "Alt", item.modifiers.shift && "Shift", spoken].filter(Boolean).join("+") })
       : spoken === keyBarItemLabel(item) ? undefined : spoken;
     const named = item.label === undefined ? label : `${item.label}, ${label ?? spoken}`;
-    return <Key key={keyBarItemId(item)} disabled={disabled} holdsKeyboard floating={floating} className={item.label !== undefined ? rowLabelKeyClass : rowKeyClass} dataKey={item.modifiers === undefined && item.label === undefined ? item.key : keyBarItemId(item)} label={named} onPress={(repeat) => onKey(item, repeat)}
+    return <Key key={keyBarItemId(item)} disabled={disabled} holdsKeyboard floating={floating} className={item.label !== undefined ? rowLabelKeyClass : rowKeyClass} dataKey={item.modifiers === undefined && item.label === undefined ? item.key : keyBarItemId(item)} label={named} onPress={(repeat) => { if (!repeat) ownPressed(item); onKey(item, repeat); }}
       onHoldEnd={item.modifiers === undefined ? onKeyHoldEnd : undefined} repeatable={isRepeatableKeyBarItem(item)} holdScope={holdScope}>
       {item.label !== undefined ? <span className={KEY_LABEL_CLASS}>{item.label}</span>
         : arrow && item.modifiers === undefined ? <Chevron direction={arrow.direction} /> : keyBarItemLabel(item)}
@@ -551,7 +555,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   };
   const renderText = (item: KeyBarTextItem) =>
     <Key key={keyBarItemId(item)} disabled={disabled || onText === undefined} holdsKeyboard floating={floating} className={rowLabelKeyClass} dataKey={keyBarItemId(item)}
-      label={[item.label, item.enter ? t("Send {text}", { text: item.text }) : t("Type {text}", { text: item.text })].filter(Boolean).join(", ")} onPress={() => onText?.(item)}>
+      label={[item.label, item.enter ? t("Send {text}", { text: item.text }) : t("Type {text}", { text: item.text })].filter(Boolean).join(", ")} onPress={() => { ownPressed(item); onText?.(item); }}>
       <span className={KEY_LABEL_CLASS}>{keyBarItemLabel(item)}</span>
     </Key>;
   const renderModifier = (modifier: keyof StickyModifiers) => {
@@ -575,7 +579,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   const renderSteps = (item: Extract<KeyBarItem, { type: "steps" }>) => {
     const keys = keyBarItemLabel({ type: "steps", steps: item.steps });
     return <Key key={keyBarItemId(item)} disabled={disabled} holdsKeyboard floating={floating} className={item.label !== undefined ? rowLabelKeyClass : rowKeyClass} dataKey={keyBarItemId(item)} label={item.label === undefined ? t("Press {key}", { key: keys }) : `${item.label}, ${t("Press {key}", { key: keys })}`}
-      onPress={() => { for (const step of keyBarStepItems(item.steps)) onKey(step, false); }}>
+      onPress={() => { ownPressed(item); for (const step of keyBarStepItems(item.steps)) onKey(step, false); }}>
       {item.label === undefined ? keys : <span className={KEY_LABEL_CLASS}>{item.label}</span>}
     </Key>;
   };
