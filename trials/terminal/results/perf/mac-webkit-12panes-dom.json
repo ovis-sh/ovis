@@ -1,0 +1,200 @@
+{
+ "label": "webkit desktop dom on Apple M4",
+ "summary": {
+  "12 panes": {
+   "ovis": {
+    "runs": 3,
+    "ms": 3079,
+    "bytes": 3191016,
+    "frames": 182,
+    "p50": 17,
+    "p95": 18,
+    "max": 66,
+    "slow": 1,
+    "blockedMs": 0,
+    "parsedMs": 3058,
+    "renderers": "dom",
+    "taskMs": null,
+    "load": 3,
+    "errors": ""
+   },
+   "xterm": {
+    "runs": 3,
+    "ms": 3083,
+    "bytes": 3191016,
+    "frames": 182,
+    "p50": 17,
+    "p95": 18,
+    "max": 49,
+    "slow": 1,
+    "blockedMs": 0,
+    "parsedMs": 3060,
+    "renderers": "dom",
+    "taskMs": null,
+    "load": 2.9,
+    "errors": ""
+   },
+   "wterm": {
+    "runs": 3,
+    "ms": 3089,
+    "bytes": 3191016,
+    "frames": 185,
+    "p50": 17,
+    "p95": 18,
+    "max": 35,
+    "slow": 1,
+    "blockedMs": 0,
+    "parsedMs": 3058,
+    "renderers": "dom",
+    "taskMs": null,
+    "load": 2.9,
+    "errors": ""
+   }
+  }
+ },
+ "samples": {
+  "12 panes": {
+   "ovis": [
+    {
+     "ms": 3079,
+     "bytes": 3191016,
+     "frames": 182,
+     "p50": 17,
+     "p95": 18,
+     "max": 65,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3057,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 3.05419921875,
+     "errors": ""
+    },
+    {
+     "ms": 3077,
+     "bytes": 3191016,
+     "frames": 181,
+     "p50": 17,
+     "p95": 18,
+     "max": 73,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.95703125,
+     "errors": ""
+    },
+    {
+     "ms": 3087,
+     "bytes": 3191016,
+     "frames": 183,
+     "p50": 17,
+     "p95": 18,
+     "max": 66,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3060,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.88037109375,
+     "errors": ""
+    }
+   ],
+   "xterm": [
+    {
+     "ms": 3083,
+     "bytes": 3191016,
+     "frames": 182,
+     "p50": 17,
+     "p95": 18,
+     "max": 46,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3061,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.8896484375,
+     "errors": ""
+    },
+    {
+     "ms": 3083,
+     "bytes": 3191016,
+     "frames": 182,
+     "p50": 17,
+     "p95": 18,
+     "max": 49,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3060,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.5185546875,
+     "errors": ""
+    },
+    {
+     "ms": 3085,
+     "bytes": 3191016,
+     "frames": 182,
+     "p50": 17,
+     "p95": 18,
+     "max": 49,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.88037109375,
+     "errors": ""
+    }
+   ],
+   "wterm": [
+    {
+     "ms": 3080,
+     "bytes": 3191016,
+     "frames": 184,
+     "p50": 17,
+     "p95": 18,
+     "max": 35,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.8896484375,
+     "errors": ""
+    },
+    {
+     "ms": 3093,
+     "bytes": 3191016,
+     "frames": 185,
+     "p50": 17,
+     "p95": 18,
+     "max": 35,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3062,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.73828125,
+     "errors": ""
+    },
+    {
+     "ms": 3089,
+     "bytes": 3191016,
+     "frames": 185,
+     "p50": 17,
+     "p95": 18,
+     "max": 33,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "dom",
+     "taskMs": null,
+     "load": 2.8896484375,
+     "errors": ""
+    }
+   ]
+  }
+ }
+}

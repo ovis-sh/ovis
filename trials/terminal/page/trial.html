@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Terminal trial</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/css/fonts/fonts.css" />
+  <link rel="stylesheet" href="/css/fonts/pretendard/wide.css" />
+  <link rel="stylesheet" href="/css/xterm.css" />
+  <link rel="stylesheet" href="/css/components/PaneTerminal.css" />
+  <link rel="stylesheet" href="/css/wterm.css" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    .pane-canvas { position: relative; width: 100vw; height: 100vh; }
+    #host { position: relative; width: 100vw; height: 100vh; }
+    #host:not(.wterm) { overflow: hidden; }
+    #host .xterm { padding: 0; }
+    /* what any page that puts xterm.js's DOM rows on a CJK screen has to say (PaneTerminal.css says it for ours) */
+    .xterm-host .xterm { text-spacing-trim: space-all; text-autospace: no-autospace; font-variant-ligatures: none; }
+    /* every engine starts at the host's own corner, so a cell is at the same place in every picture */
+    #host.wterm { padding: 0; border-radius: 0; box-shadow: none; box-sizing: border-box; text-spacing-trim: space-all; text-autospace: no-autospace; }
+    #host > .xterm { position: absolute; inset: 0 auto auto 0; margin: 0; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <!-- the elements around a pane that today's WebGL2 layer looks for -->
+  <div class="pane-canvas"><div class="pane-frame"><div id="host" class="pane-terminal"></div></div></div>
+  <script type="module" src="./trial.js"></script>
+</body>
+</html>

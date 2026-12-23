@@ -1,0 +1,200 @@
+{
+ "label": "chromium(chrome) desktop webgl on Apple M4",
+ "summary": {
+  "panes": {
+   "ovis": {
+    "runs": 3,
+    "ms": 3210.8,
+    "bytes": 7977540,
+    "frames": 187,
+    "p50": 16.7,
+    "p95": 17.4,
+    "max": 83.4,
+    "slow": 1,
+    "blockedMs": 0,
+    "parsedMs": 3185.2,
+    "renderers": "webgl2",
+    "taskMs": 1230.6,
+    "load": 3.1,
+    "errors": ""
+   },
+   "xterm": {
+    "runs": 3,
+    "ms": 3215.7,
+    "bytes": 7977540,
+    "frames": 192,
+    "p50": 16.7,
+    "p95": 17.8,
+    "max": 33.3,
+    "slow": 0,
+    "blockedMs": 0,
+    "parsedMs": 3189.6,
+    "renderers": "webgl2",
+    "taskMs": 994.8,
+    "load": 3.3,
+    "errors": "WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context wi"
+   },
+   "wterm": {
+    "runs": 3,
+    "ms": 3210,
+    "bytes": 7977540,
+    "frames": 193,
+    "p50": 16.7,
+    "p95": 17.4,
+    "max": 18.6,
+    "slow": 0,
+    "blockedMs": 0,
+    "parsedMs": 3184.2,
+    "renderers": "webgl2",
+    "taskMs": 1010.9,
+    "load": 3.4,
+    "errors": ""
+   }
+  }
+ },
+ "samples": {
+  "panes": {
+   "ovis": [
+    {
+     "ms": 3215.899999976158,
+     "bytes": 7977540,
+     "frames": 189,
+     "p50": 16.699999999999818,
+     "p95": 17.59999999999991,
+     "max": 83.29999999999995,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3185.199999988079,
+     "renderers": "webgl2",
+     "taskMs": 1233.0679999999998,
+     "load": 3.548828125,
+     "errors": ""
+    },
+    {
+     "ms": 3206.199999988079,
+     "bytes": 7977540,
+     "frames": 187,
+     "p50": 16.699999999999818,
+     "p95": 17.40000000000009,
+     "max": 83.40000000000009,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3188.300000011921,
+     "renderers": "webgl2",
+     "taskMs": 1230.5929999999998,
+     "load": 3.05810546875,
+     "errors": ""
+    },
+    {
+     "ms": 3210.800000011921,
+     "bytes": 7977540,
+     "frames": 187,
+     "p50": 16.699999999999818,
+     "p95": 17.300000000000182,
+     "max": 100,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3183,
+     "renderers": "webgl2",
+     "taskMs": 1218.169,
+     "load": 2.89306640625,
+     "errors": ""
+    }
+   ],
+   "xterm": [
+    {
+     "ms": 3215.699999988079,
+     "bytes": 7977540,
+     "frames": 192,
+     "p50": 16.699999999999818,
+     "p95": 17.90000000000009,
+     "max": 33.299999999999955,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3183.899999976158,
+     "renderers": "webgl2",
+     "taskMs": 1014.8660000000001,
+     "load": 3.50439453125,
+     "errors": "WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context wi"
+    },
+    {
+     "ms": 3211.600000023842,
+     "bytes": 7977540,
+     "frames": 191,
+     "p50": 16.699999999999818,
+     "p95": 17.699999999999818,
+     "max": 33.40000000000009,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3190.600000023842,
+     "renderers": "webgl2",
+     "taskMs": 994.813,
+     "load": 3.32470703125,
+     "errors": "WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context wi"
+    },
+    {
+     "ms": 3221.899999976158,
+     "bytes": 7977540,
+     "frames": 192,
+     "p50": 16.699999999999818,
+     "p95": 17.800000000000182,
+     "max": 33.299999999999955,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3189.599999964237,
+     "renderers": "webgl2",
+     "taskMs": 994.645,
+     "load": 3.0615234375,
+     "errors": "WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context will be lost.; WARNING: Too many active WebGL contexts. Oldest context wi"
+    }
+   ],
+   "wterm": [
+    {
+     "ms": 3210,
+     "bytes": 7977540,
+     "frames": 193,
+     "p50": 16.699999999999818,
+     "p95": 17.399999999999977,
+     "max": 18.59999999999991,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3186.300000011921,
+     "renderers": "webgl2",
+     "taskMs": 1062.564,
+     "load": 3.3837890625,
+     "errors": ""
+    },
+    {
+     "ms": 3210.899999976158,
+     "bytes": 7977540,
+     "frames": 193,
+     "p50": 16.699999999999818,
+     "p95": 17.200000000000273,
+     "max": 18.09999999999991,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3184.199999988079,
+     "renderers": "webgl2",
+     "taskMs": 1010.872,
+     "load": 3.35302734375,
+     "errors": ""
+    },
+    {
+     "ms": 3209.300000011921,
+     "bytes": 7977540,
+     "frames": 192,
+     "p50": 16.699999999999818,
+     "p95": 17.700000000000273,
+     "max": 33.39999999999998,
+     "slow": 0,
+     "blockedMs": 0,
+     "parsedMs": 3182.400000035763,
+     "renderers": "webgl2",
+     "taskMs": 999.5240000000001,
+     "load": 2.97607421875,
+     "errors": ""
+    }
+   ]
+  }
+ }
+}

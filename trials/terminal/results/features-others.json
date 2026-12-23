@@ -1,0 +1,263 @@
+{
+ "history: 5,000 lines kept": {
+  "webkit phone": {
+   "xterm-beta": "yes 7801 rows from 00001 history line"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes 5001 rows from 00001 history line"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 5001 rows from 00001 history line"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 7801 rows from 00001 history line"
+  }
+ },
+ "history: a swipe scrolls back": {
+  "webkit phone": {
+   "xterm-beta": "NO no element the browser itself can scroll"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 24 rows"
+  }
+ },
+ "links: a program's link (OSC 8)": {
+  "chromium phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "webkit phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes click: https://example.com/osc8"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes click: https://example.com/osc8"
+  }
+ },
+ "links: an address in the text": {
+  "chromium phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "webkit phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes click: https://example.com/path?q=1&x=한글"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes click: https://example.com/path?q=1&x=한글"
+  }
+ },
+ "links: an address over several rows": {
+  "chromium phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "webkit phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes click: https://example.com/wrapped-address/wrapped-address/wrapped-"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes click: https://example.com/wrapped-address/wrapped-address/wrapped-"
+  }
+ },
+ "links: a file path": {
+  "chromium phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "webkit phone": {
+   "xterm-beta": "NO nothing opens"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes click: src/lib/terminal.ts:42:7"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes click: src/lib/terminal.ts:42:7"
+  }
+ },
+ "resize: narrower and back keeps every line": {
+  "chromium phone": {
+   "xterm-beta": "yes 31 lines, then 31"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes 31 lines, then 31"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes 31 lines, then 31"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 31 lines, then 31"
+  }
+ },
+ "resize: the prompt stays in view with half the rows": {
+  "chromium phone": {
+   "xterm-beta": "yes prompt on row 19, grid 0 to 340px of 340px"
+  },
+  "chromium desktop": {
+   "xterm-beta": "yes prompt on row 17, grid 0 to 306px of 306px"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes prompt on row 19, grid 0 to 340px of 340px"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes prompt on row 17, grid 0 to 306px of 306px"
+  }
+ },
+ "history: the wheel scrolls back": {
+  "chromium desktop": {
+   "xterm-beta": "yes 15 rows"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 88 rows"
+  }
+ },
+ "history: scrolled back, new output leaves the view": {
+  "chromium desktop": {
+   "xterm-beta": "yes 04951 history line 가 then 04951 history line 가"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 04878 history line 가 then 04878 history line 가"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 04966 history line 가 then 04966 history line 가"
+  }
+ },
+ "resume: taken back, every line once": {
+  "chromium desktop": {
+   "xterm-beta": "yes 5001 rows, then 5001"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 7801 rows, then 7801"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 5001 rows, then 5001"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes 7801 rows, then 7801"
+  }
+ },
+ "selection: by touch": {
+  "chromium phone": {
+   "xterm-beta": "see the phone run: no script here can press long"
+  },
+  "webkit phone": {
+   "xterm-beta": "see the phone run: no script here can press long"
+  }
+ },
+ "selection: a drag over two lines": {
+  "chromium desktop": {
+   "xterm-beta": "yes 단어 하나 word\nsecond"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 단어 하나 word\nsecond"
+  }
+ },
+ "selection: a double click takes a word": {
+  "chromium desktop": {
+   "xterm-beta": "yes 하나"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 하나"
+  }
+ },
+ "password: Ovis's reader finds the hidden prompt": {
+  "chromium desktop": {
+   "xterm-beta": "yes [sudo] password for user:"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes [sudo] password for user:"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes [sudo] password for user:"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes [sudo] password for user:"
+  }
+ },
+ "screen reader: new output is said": {
+  "chromium desktop": {
+   "xterm-beta": "yes the line"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes the line"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes the line"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes the line"
+  }
+ },
+ "screen reader: the field has a name": {
+  "chromium desktop": {
+   "xterm-beta": "yes textarea Terminal input"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes textarea Terminal input"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes textarea Terminal input"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes textarea Terminal input"
+  }
+ },
+ "pictures: Kitty": {
+  "chromium desktop": {
+   "xterm-beta": "yes 17% of the corner is the picture"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 17% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 16% of the corner is the picture"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes 16% of the corner is the picture"
+  }
+ },
+ "pictures: iTerm2, with its size": {
+  "chromium desktop": {
+   "xterm-beta": "yes 17% of the corner is the picture"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 17% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 15% of the corner is the picture"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes 15% of the corner is the picture"
+  }
+ },
+ "pictures: iTerm2, without": {
+  "chromium desktop": {
+   "xterm-beta": "yes 17% of the corner is the picture"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 17% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 15% of the corner is the picture"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes 15% of the corner is the picture"
+  }
+ },
+ "pictures: Sixel": {
+  "chromium desktop": {
+   "xterm-beta": "yes 11% of the corner is the picture"
+  },
+  "chromium phone": {
+   "xterm-beta": "yes 11% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "xterm-beta": "yes 11% of the corner is the picture"
+  },
+  "webkit phone": {
+   "xterm-beta": "yes 11% of the corner is the picture"
+  }
+ }
+}

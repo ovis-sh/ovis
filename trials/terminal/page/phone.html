@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="robots" content="noindex" />
+  <title>터미널 화면 고르기</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/css/fonts/fonts.css" />
+  <link rel="stylesheet" href="/css/fonts/pretendard/wide.css" />
+  <link rel="stylesheet" href="/css/xterm.css" />
+  <link rel="stylesheet" href="/css/components/PaneTerminal.css" />
+  <link rel="stylesheet" href="/css/wterm.css" />
+  <style>
+    html, body { margin: 0; background: #0d0f12; color: #e6e8ec; font: 16px/1.45 system-ui, sans-serif; overscroll-behavior: none; }
+    body { position: fixed; inset: 0 0 auto 0; height: 100dvh; display: flex; flex-direction: column; }
+    header { padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
+    h1 { margin: 0; font-size: 18px; } p { margin: 4px 0 0; color: #b6bcc6; }
+    .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #16181d; }
+    .pane-canvas, .pane-frame { position: absolute; inset: 0; }
+    #host { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+    #host:not(.wterm) { overflow: hidden; }
+    #host .xterm { padding: 0; } #host > .xterm { position: absolute; inset: 0 auto auto 0; margin: 0; }
+    .xterm-host .xterm { text-spacing-trim: space-all; text-autospace: no-autospace; font-variant-ligatures: none; }
+    .xterm-host { touch-action: none; }
+    #host.wterm { padding: 0; border-radius: 0; box-shadow: none; box-sizing: border-box; text-spacing-trim: space-all; text-autospace: no-autospace; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    footer { padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
+    .choices { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+    button { min-height: 46px; border: 1px solid #3a4150; border-radius: 10px; background: #1b1f27; color: inherit; font: inherit; }
+    button[aria-pressed="true"] { background: #dfe7ff; color: #10131a; border-color: #dfe7ff; font-weight: 600; }
+    button.next { background: #3566ff; border-color: #3566ff; font-weight: 600; } button:disabled { opacity: .4; }
+    #end { padding: 24px 16px; } #end table { border-collapse: collapse; margin-top: 12px; } #end td { padding: 4px 14px 4px 0; }
+  </style>
+</head>
+<body>
+  <header><h1 id="title"></h1><p id="what"></p></header>
+  <div class="stage" id="stage"><div class="pane-canvas"><div class="pane-frame"><div id="host"></div></div></div></div>
+  <footer id="foot">
+    <div class="choices" id="engines" role="group" aria-label="터미널"></div>
+    <div class="choices" id="answers" role="group" aria-label="답"></div>
+    <button class="next" id="next">다음</button>
+  </footer>
+  <script type="module" src="./phone.js"></script>
+</body>
+</html>
