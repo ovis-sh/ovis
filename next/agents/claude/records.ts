@@ -10,7 +10,7 @@ const HOME = process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 const of: Records["of"] = async ({ folder, processes, session }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
-    const own = await readFile(join(HOME, "sessions", `${pid}.json`), "utf8").then(JSON.parse, () => null);
+    const own = await readFile(join(HOME, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
     if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
     names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
@@ -54,9 +54,12 @@ function tell(line: Json): Told[] {
   const content = line["message"]?.content;
   const blocks: Json[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
   switch (line["type"]) {
-    case "user": return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
-      ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]) }]
-      : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
+    case "user":
+      // a picture without a word is a message too
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
+      return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
+        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]) }]
+        : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
     // a message that was sent while Claude worked
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
     case "assistant": return blocks.flatMap((block): Told[] => {

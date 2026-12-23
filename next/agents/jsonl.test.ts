@@ -61,7 +61,7 @@ it("reads on over a line it does not know", async () => {
 it("leaves out what somebody went back behind, and says so to who has read it", async () => {
   const file = record(line(said("start")));
   const start = `${written}`;
-  appendFileSync(file, line(said("wrong")) + line(said("alas", "text")));
+  appendFileSync(file, line(said("wrong")) + line(said("alas ".repeat(60_000), "text")));
   const { after } = (await records.read(file))!;
   appendFileSync(file, line(said("right"), start));
   expect(words((await records.read(file))!.entries)).toEqual(["start", "right"]);
