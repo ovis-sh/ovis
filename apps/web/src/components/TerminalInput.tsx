@@ -25,6 +25,8 @@ export interface TerminalInputProps {
   onPasting?: (active: boolean) => void;
   uploadFile?: (file: Blob) => Promise<string>;
   attach?: boolean;
+  /** the attach button opened the file picker */
+  onAttach?: () => void;
   onFocus?: () => void;
   keyboardHeld?: boolean;
   keyControls?: ReactNode;
@@ -54,7 +56,7 @@ interface SendAttempt {
  * keyboard's own editing and goes to the pane whole, then Enter. Autocorrect and spell-check stay
  * off, as in the composer: they would swap a flag, path or branch name for a dictionary word.
  */
-export function TerminalInput({ owner, connected, onSend, onEnter, onInsert, pasteTarget, onPasting, uploadFile, attach = false, onComposing, secretUp, onFocus, keyboardHeld = false, keyControls, ref }: TerminalInputProps) {
+export function TerminalInput({ owner, connected, onSend, onEnter, onInsert, pasteTarget, onPasting, uploadFile, attach = false, onAttach, onComposing, secretUp, onFocus, keyboardHeld = false, keyControls, ref }: TerminalInputProps) {
   const t = useT();
   const text = useSyncExternalStore(subscribeTerminalDraft, () => readTerminalDraft(owner));
   const setText = useCallback((value: string | ((previous: string) => string)) => {
@@ -309,6 +311,7 @@ export function TerminalInput({ owner, connected, onSend, onEnter, onInsert, pas
     const target = pasteTarget?.() ?? null;
     if (target === null) { setNote(t("Not pasted: the terminal is not ready.")); return; }
     pickedFor.current = { target, version: terminalDraftVersion(owner) };
+    onAttach?.();
     picker.current?.click();
   };
   const onPicked = (files: File[]): void => {

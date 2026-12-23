@@ -718,7 +718,7 @@ describe("telemetry settings snapshot", () => {
       diffStyle: "split",
     } as const;
     const snapshot = telemetrySettingsSnapshot(sanitizeSettings({ ...choices }));
-    expect(NOTICE_VERSION).toBe(6);
+    expect(NOTICE_VERSION).toBe(7);
     expect(snapshot).toMatchObject({ ...choices, markdownWidth: "readable" });
     expect(telemetrySettings(snapshot)).toEqual(snapshot);
     expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS)).toMatchObject({

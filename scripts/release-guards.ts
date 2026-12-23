@@ -20,7 +20,7 @@ import { type ArtifactKind, gateProblems, GATES_FILE, gatesFor, missingGates, re
 
 const root = resolve(import.meta.dir, "..");
 
-export const WORKER_SOURCES = ["apps/telemetry/worker.ts", "packages/protocol/telemetry.ts"];
+export const WORKER_SOURCES = ["apps/telemetry/worker.ts", "packages/protocol/telemetry.ts", "packages/protocol/telemetry-settings.ts"];
 export const DEPLOYED_FILE = "apps/telemetry/deployed.json";
 /**
  * A relative import's folders say where a file sits, not what the Worker runs, so it counts as `./<file name>`:

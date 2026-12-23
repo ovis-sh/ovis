@@ -96,6 +96,7 @@ import { usePanelLift } from "../lib/usePanelLift.ts";
 import { useKeyboardRequest } from "../lib/useKeyboardRequest.ts";
 import { useHeldDraftStore } from "../lib/useHeldDraftStore.ts";
 import { useKeyBarInput } from "../lib/useKeyBarInput.ts";
+import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { useDoubleTapPaste } from "../lib/useDoubleTapPaste.ts";
 import { usePanePaging } from "../lib/usePanePaging.ts";
 import { useInputSlotLayout } from "../lib/useInputSlotLayout.ts";
@@ -810,7 +811,7 @@ export function PaneTerminal({
     return () => { field.disabled = false; };
   }, [reading, terminal]);
   const doubleTapPaste = coarse && settings.terminalDoubleTapPaste && !chatView && !reading;
-  useDoubleTapPaste({ hostRef, doubleTapPaste, pasteFromBar });
+  useDoubleTapPaste({ hostRef, doubleTapPaste, pasteFromBar, machineId });
   const keyboardShown = useSyncExternalStore(keyboardControl.subscribe, keyboardUp, () => false);
 
   // While the agent runs, append to its held messages. Each requires an explicit send.
@@ -938,7 +939,7 @@ export function PaneTerminal({
     key={`${paneId}:${secret.prompt}`} prompt={secret.prompt} active={active} unchecked={secret.unchecked}
     onSend={(value) => {
       const sent = socketRef.current?.sendSecret(paneId, secret.prompt, value, () => secretRef.current === secret.prompt) ?? null;
-      if (sent !== null) { termRef.current?.scrollToBottom(); followCursorRef.current(); }
+      if (sent !== null) { tally(() => usageCounters.paneUse("terminal_password_field", machineId)); termRef.current?.scrollToBottom(); followCursorRef.current(); }
       return sent;
     }}
     onCancel={() => { if (socketRef.current?.connected) { cancelTouchRef.current(); if (socketRef.current.sendInput(paneId, "\u0003")) { termRef.current?.scrollToBottom(); followCursorRef.current(); } } }}
@@ -961,6 +962,9 @@ export function PaneTerminal({
   const terminalKeyBarShown = presented && paneId !== null && !reading && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
   const chatKeyBarShown = presented && paneId !== null && !readOnly && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
   const hasKeyBar = terminalKeyBarShown || chatKeyBarShown;
+  useShownCount("chat_key_row", shown && chatKeyBarShown, machineId);
+  useShownCount("terminal_password_field", shown && secretInput !== null, machineId);
+  const countAttach = (): void => tally(() => usageCounters.paneUse("terminal_attach", machineId));
   const blockWhileReading = reading ? (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1170,7 +1174,7 @@ export function PaneTerminal({
           slot in the chat lens too (a box-less slot there, TerminalInput.css), so switching lenses
           keeps it mounted: a remount would drop what was typed and a send still on its way */}
       {((!chatView && lineSlot) || secretInput) && <div ref={setInputSlot} className={`terminal-input-slot${!chatView && lineSlot ? "" : " is-empty"}${lineLast && lineAtScreenBottom ? " is-at-screen-bottom" : ""}`}>
-        {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
+        {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onAttach={countAttach} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
           {...(foldKeys ? { keyControls: <LineKeysButton open={keysOpen} onToggle={() => setKeysOpen((open) => !open)} /> } : {})} />)}
       </div>}
       {snapshotFor !== null && canReadSnapshot && paneId !== null &&
@@ -1186,11 +1190,11 @@ export function PaneTerminal({
         {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping ? { onSend: () => pressKey({ type: "key", key: "Enter" }, false) } : {})}
-        {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
-        replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
+        {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: () => { const target = attachTarget(); if (target !== null) countAttach(); return target; } } : {})}
+        replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText} onUse={(own) => { if (own) tally(() => usageCounters.paneUse("key_bar_own_key", machineId)); }}
         haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop} />}
       {chatKeyBarShown && <KeyBar
-        disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
+        disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} onUse={() => tally(() => usageCounters.paneUse("chat_key_row", machineId))} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
         modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active} />}
     </div>
   );

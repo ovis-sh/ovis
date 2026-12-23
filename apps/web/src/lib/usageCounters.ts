@@ -125,7 +125,8 @@ export function createUsageCounters(options: UsageCountersOptions) {
     batch.keys.push(key);
     schedule();
   };
-  const reshow = (): void => { if (ready()) for (const name of drawn.keys()) markShown(name); };
+  // nothing drawn asks the server nothing: a page may load this module and never count
+  const reshow = (): void => { if (drawn.size > 0 && ready()) for (const name of drawn.keys()) markShown(name); };
 
   function flush(keepalive: boolean): void {
     if (allowed !== true || refused) { drop(); return; }

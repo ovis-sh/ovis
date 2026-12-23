@@ -8,7 +8,8 @@
  * TELEMETRY_HARNESSES only, and the day's usage (TelemetryUsage): kinds of screen, ways in, counts, the panes of each kind
  * of agent by who started them with their versions, and the answers by the way they went.
  * Once a UTC day has ended, a counts message (POST /v1/counts on the receiver, TelemetryCounts) says how
- * often that day's fixed controls were used, from TELEMETRY_COUNTERS only, each as a bucket.
+ * often that day's fixed controls were used, from TELEMETRY_COUNTERS only, each as a bucket, and a settings message
+ * (POST /v1/settings, telemetry-settings.ts) which settings were changed and whether they stayed so.
  *
  *  GET  /api/telemetry  -> TelemetryStatus, no-store
  *  POST /api/telemetry  { enabled?: boolean, notice_seen?: true, notice_version?: number, settings?: TelemetrySettings } -> TelemetryStatus
@@ -19,8 +20,9 @@
  * both, and the app shows neither the notice nor the switch.
  */
 
-export type TelemetryEventName = "install" | "update";
+import type { TelemetrySettingsReading, TelemetrySettingsUse } from "./telemetry-settings.ts";
 
+export type TelemetryEventName = "install" | "update";
 
 /**
  * Every theme id a snapshot may name: the three original palettes, the app's Codex theme and
@@ -110,6 +112,8 @@ export interface TelemetryChange {
   alert_opened?: true;
   /** what a browser used since it last told: added to today's counts (TelemetryCounts). A server before it answers 400 */
   counts?: TelemetryCountsChange;
+  /** which settings a browser has away from their defaults now (telemetry-settings.ts); told only to a server whose status names the page's own `settings_list` */
+  settings_reading?: TelemetrySettingsReading;
 }
 
 const oneOf = <const T extends readonly string[]>(choices: T) => (value: unknown): boolean =>
@@ -439,8 +443,15 @@ export type TelemetryActionSource = typeof TELEMETRY_ACTION_SOURCES[number];
 export const TELEMETRY_OPEN_WAYS = ["account_key", "saved_pairing", "saved_fallback", "join"] as const;
 export type TelemetryOpenWay = typeof TELEMETRY_OPEN_WAYS[number];
 
-/** Counters with no dimension: a chat send, the composer's buttons and the agent inbox's controls. */
+/**
+ * Counters with no dimension: a chat send, the composer's buttons, the agent inbox's controls, and the use of what a
+ * setting turns on (telemetry-settings.ts `use`), since a switch that is on is not yet use.
+ */
 const TELEMETRY_PLAIN_COUNTERS = [
+  "agent_group", "agent_helpers_fold", "agent_lock", "background_workspaces", "chat_key_row", "collie_call",
+  "composer_artifacts", "composer_btw", "composer_long_paste", "delegated_tasks", "file_save", "ghostty_import", "herdr_prefix",
+  "key_bar_own_key", "pull_requests_open", "sidebar_filter", "sidebar_list_switch", "sidebar_peek", "tab_pin",
+  "terminal_attach", "terminal_double_tap_paste", "terminal_password_field", "theme_file", "usage_open",
   "chat_send",
   "composer_attach", "composer_hold", "composer_paste_send", "composer_quick_reply", "composer_slash", "composer_stop", "composer_suggestion", "composer_voice",
   "inbox_enter", "inbox_filter", "inbox_leave", "inbox_open", "inbox_rail_alerts", "inbox_rail_inbox", "inbox_rail_pcs", "inbox_rail_settings", "inbox_rail_waiting", "inbox_search",
@@ -473,11 +484,13 @@ export const TELEMETRY_COUNTERS: readonly TelemetryCounter[] = ([
 /**
  * Controls that are not always drawn, each said once a day to have been shown, so a count of zero can
  * be told from a control nobody saw: the composer (with Attach and Send), its Stop, voice, Paste and send,
- * quick replies and suggestion; the header's and a pane's Chat/Terminal switch; and the agent inbox.
+ * quick replies, suggestion, Artifacts and Side conversations; the header's and a pane's Chat/Terminal switch; the
+ * agent inbox; and what a setting draws only at times: the keys over the keyboard in Chat, the cards of delegated
+ * tasks, the sidebar's filter and list switch, and a terminal's password field.
  */
 export const TELEMETRY_SHOWN = [
-  "composer", "composer_paste_send", "composer_quick_reply", "composer_stop", "composer_suggestion", "composer_voice",
-  "inbox", "view_switch_header", "view_switch_pane",
+  "chat_key_row", "composer", "composer_artifacts", "composer_btw", "composer_paste_send", "composer_quick_reply", "composer_stop", "composer_suggestion", "composer_voice",
+  "delegated_tasks", "inbox", "sidebar_filter", "sidebar_list_switch", "terminal_password_field", "view_switch_header", "view_switch_pane",
 ] as const;
 export type TelemetryShown = typeof TELEMETRY_SHOWN[number];
 
@@ -634,4 +647,8 @@ export interface TelemetryStatus {
   counts?: TelemetryCounts;
   /** the counting generation a browser's batches name (TelemetryCountsChange.generation); absent where counts are off */
   counts_generation?: number;
+  /** the SETTINGS_LIST this server counts by; absent from a server that counts no settings */
+  settings_list?: number;
+  /** where each changed setting stands so far, as it would be sent once the day has ended */
+  settings_use?: TelemetrySettingsUse;
 }
