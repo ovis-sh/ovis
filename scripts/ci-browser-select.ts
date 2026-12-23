@@ -24,7 +24,7 @@ const SERVER = /^(?:apps\/host|server|packages\/hc)\//;
  * shared token) or not at all. A path anywhere else takes every script: the dependencies, the toolchain, the demo, the
  * Rust PTY host, and a folder that is new here.
  */
-const PLACED = /^(?:apps\/(?:cli|desktop|host|mobile|push-relay|relay|web\/src)|packages|server|scripts|docs|skills|formal|changelog\.d|ovis-site|\.claude|\.github)\/|^[^/]+\.md$|^(?:LICENSE|install\.(?:sh|ps1)|\.coderabbit\.yaml)$/;
+const PLACED = /^(?:apps\/(?:cli|host|mobile|push-relay|relay|web\/src)|packages|server|scripts|docs|skills|formal|changelog\.d|ovis-site|\.claude|\.github)\/|^[^/]+\.md$|^(?:LICENSE|install\.(?:sh|ps1)|\.coderabbit\.yaml)$/;
 
 /** What every script runs on all the same: the workflow and its setup, and the tools the lane starts from the shell. */
 const EVERY = /^\.github\/(?:workflows\/ci\.yml$|actions\/)|^scripts\/ci-(?:chromium|ffmpeg|preinstalled-tools)\.sh$/;

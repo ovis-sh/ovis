@@ -35,9 +35,9 @@ describe("the browser scripts a pull request's change relates to", () => {
     for (const path of ["plugins/new/index.ts", "\"docs/\\303\\251.md\""]) expect(relatedScripts([path])).toEqual({ every: path });
   });
 
-  it("are none for what no browser script runs: tests and what they alone load, the docs, the desktop and phone apps, the SDK, another workflow, recordings, a client file that is gone", () => {
+  it("are none for what no browser script runs: tests and what they alone load, the docs, the phone app, the SDK, another workflow, recordings, a client file that is gone", () => {
     expect(chosen(
-      "apps/web/src/lib/api.test.ts", "apps/web/src/lib/appWindow.fixture.ts", "docs/guide.md", "README.md", "apps/desktop/src/main.ts", "apps/mobile/web/shell.js", "packages/sdk/core.ts",
+      "apps/web/src/lib/api.test.ts", "apps/web/src/lib/appWindow.fixture.ts", "docs/guide.md", "README.md", "apps/mobile/web/shell.js", "packages/sdk/core.ts",
       ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json",
     )).toEqual([]);
     expect(relatedScripts(["changelog.d/fix.md", "apps/web/src/components/NoLongerThere.tsx"])).toEqual({ scripts: [] });
