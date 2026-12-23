@@ -360,8 +360,9 @@ export function parseSyncResponse(raw: unknown): PeerUsageSyncResponse | null {
     const id = item["id"];
     const keyHash = item["key_hash"];
     if (typeof id !== "string") return null;
-    if (!PROVIDER_SET.has(id) || fromUnknownRecorder(item["reading"])) continue;
+    if (!PROVIDER_SET.has(id)) continue;
     if (typeof keyHash !== "string" || !KEY_HASH_RE.test(keyHash)) return null;
+    if (fromUnknownRecorder(item["reading"])) continue;
     const reading = parseObservation(item["reading"]);
     if (reading === null) return null;
     readings.push({ id: id as UsageProviderId, key_hash: keyHash, reading });
