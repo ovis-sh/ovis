@@ -1,10 +1,15 @@
-import { type Channel, CLOSE, DATA, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
-import type { Grid, Look, Reader, Terminal } from "./terminal.ts";
+import { type Channel, CLOSE, DATA, FACTS, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
+import { AHEAD, type Grid, type Look, type Reader, type Terminal } from "./terminal.ts";
 
 /** Where a paint of the whole screen ends. */
 const PAINTED = /\[\?9001[hl]/;
 /** The other reasons for an end are herdr-core's own (`holder_lost`, `server_stop`): the terminal may be back. */
 const EXITED = /"reason":"(?:exited|killed)"/;
+/**
+ * herdr-core keeps megabytes for a reader that is behind, which take a phone on a poor line a minute. One that has so much
+ * left to read for so long gets the screen as it is then in their place, with fewer of the lines above it.
+ */
+const BEHIND = AHEAD / 2, BEHIND_MS = 1_000, FEWER_LINES = 1_000;
 
 function sizeOf({ columns, rows }: Grid): Buffer {
   const size = Buffer.alloc(4);
@@ -20,12 +25,12 @@ function sizeOf({ columns, rows }: Grid): Buffer {
  */
 export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
   const frames = new Frames(socket);
-  let hand: Promise<Channel> | undefined;
+  let hand: Promise<Channel> | undefined, display: object | undefined;
   const typing = (): Promise<Channel> => {
     const { columns: cols, rows } = wanted ?? now;
     if (hand) return hand;
     // what is printed goes to the observers; here it is only let go by
-    const mine = hand = frames.attach({ terminal, cols, rows }, (kind, payload, channel) => {
+    const mine = hand = frames.attach({ terminal, cols, rows, ...display && { display } }, (kind, payload, channel) => {
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
@@ -51,10 +56,11 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
 
   const terminalOf: Terminal = {
     look(reader: Reader, history): Look {
-      let left = false, painting = false, tail = "";
+      let left = false, painting = false, tail = "", behind = 0;
+      /** What it has not read, and how much of that came over an attachment that is no more. */
+      let unread = 0, old = 0, attached: Promise<Channel>;
       const end = (why?: "exited"): void => { if (!left) { left = true; reader.end(why); } };
       const took: Took = (kind, payload) => {
-        if (left) return;
         if (kind === CLOSE) return end(EXITED.test(payload.toString()) ? "exited" : undefined);
         if (kind === RESIZE) {
           now = { columns: payload.readUInt16LE(0), rows: payload.readUInt16LE(2) };
@@ -63,21 +69,40 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
           return reader.screen(now);
         }
         if (kind !== DATA) return;
+        unread += payload.length;
         reader.print(payload);
-        if (!painting) return;
-        const seen = tail + payload.toString("latin1");
-        painting = !PAINTED.test(seen);
-        tail = seen.slice(-8);
-        if (!painting) reader.shown();
+        if (painting) {
+          const seen = tail + payload.toString("latin1");
+          painting = !PAINTED.test(seen);
+          tail = seen.slice(-8);
+          if (!painting) reader.shown();
+        } else if (old || unread < BEHIND) behind = 0;
+        else if (Date.now() - (behind ||= Date.now()) > BEHIND_MS) {
+          leave();
+          old = unread;
+          behind = 0;
+          attach(Math.min(history, FEWER_LINES));
+        }
       };
-      const attached = frames.attach({ terminal, cols: now.columns, rows: now.rows, observe: true, resize_notifications: true, history }, took);
-      attached.catch(() => end());
+      const attach = (lines: number): void => {
+        const mine = attached = frames.attach({ terminal, cols: now.columns, rows: now.rows, observe: true, resize_notifications: true, history: lines }, (...frame) => {
+          if (!left && attached === mine) took(...frame);
+        });
+        mine.catch(() => { if (attached === mine) end(); });
+      };
+      const leave = (): void => void attached.then((channel) => channel.send(CLOSE), () => {});
+      attach(history);
       void frames.ended.then(() => end());
       return {
-        read: (bytes) => { if (bytes) void attached.then((channel) => channel.credit(bytes), () => {}); },
+        read(bytes) {
+          const before = Math.min(old, bytes);
+          unread -= bytes;
+          old -= before;
+          if (bytes > before) void attached.then((channel) => channel.credit(bytes - before), () => {});
+        },
         leave() {
           left = true;
-          void attached.then((channel) => channel.send(CLOSE), () => {});
+          leave();
         },
       };
     },
@@ -95,6 +120,12 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
         handDoes((channel) => channel.send(CLOSE));
         hand = undefined;
       }
+    },
+    looks({ text, back, cursor, cell }) {
+      const next = { fg: text, bg: back, cursor, cell };
+      if (JSON.stringify(next) === JSON.stringify(display)) return;
+      display = next;
+      handDoes((channel) => channel.send(FACTS, JSON.stringify(next)));
     },
     async leave() {
       await typed;

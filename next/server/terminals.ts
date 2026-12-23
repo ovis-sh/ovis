@@ -1,7 +1,7 @@
 import type * as z from "zod/mini";
 import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import type { Runtime } from "./runtime.ts";
-import type { Grid, Look, Terminal } from "./terminal.ts";
+import type { Grid, Look, Looks, Terminal } from "./terminal.ts";
 import type { Turns } from "./turns.ts";
 
 /** A connection, as who is handed it uses it. */
@@ -28,7 +28,7 @@ const DONE = 1000, AGAIN = 1012;
 interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
 
 /** Where a viewer is. `sizes`: it wants to size it; `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
-interface Place { room: Room; grid: Grid; sizes: boolean; told: (string | Uint8Array)[]; seen: number; look?: Look }
+interface Place { room: Room; grid: Grid; sizes: boolean; told: (string | Uint8Array)[]; seen: number; look?: Look; looks?: Looks }
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
@@ -63,7 +63,7 @@ export class Terminals {
       message: (message) => {
         // what still comes on a connection that another one has followed is sent again there
         if (!viewer?.place || viewer.wire !== mine) return;
-        if (typeof message === "string") this.#hear(viewer.place, message, types);
+        if (typeof message === "string") this.#hear(viewer, viewer.place, message, types);
         else if (types) this.#type(viewer, viewer.place, message);
       },
       close: (code) => { if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined); },
@@ -120,7 +120,16 @@ export class Terminals {
       place.told.push(frame);
       if (viewer.place === place && viewer.greeted) viewer.wire?.send(frame);
     };
+    /** Many small parts come at once, and go out as one. */
+    let parts: Uint8Array[] = [];
+    const flush = (): void => {
+      const all = parts;
+      parts = [];
+      if (all.length) tell(all.length === 1 ? all[0]! : Buffer.concat(all));
+    };
+    const tellWord = (word: TerminalWord): void => { flush(); tell(JSON.stringify(word)); };
     const over = async (why?: "exited" | "taken"): Promise<void> => {
+      flush();
       // for all: who comes from now on opens it anew
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
       const there = await this.runtime.read().then(({ panes }) => panes.some(({ id }) => id === room.pane), () => true);
@@ -135,9 +144,9 @@ export class Terminals {
       const terminal = await room.terminal;
       if (viewer.place !== place) return;
       place.look = terminal.look({
-        screen: ({ columns, rows }) => tell(JSON.stringify({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place } satisfies TerminalWord)),
-        print: tell,
-        shown: () => tell(JSON.stringify({ type: "shown" } satisfies TerminalWord)),
+        screen: ({ columns, rows, yours: room.sizing.at(-1) === place }) => tellWord({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place }),
+        print: (bytes) => { if (parts.push(bytes) === 1) queueMicrotask(flush); },
+        shown: () => tellWord({ type: "shown" }),
         end: (why) => void over(why),
       }, history);
     } catch { await over(); }
@@ -151,6 +160,7 @@ export class Terminals {
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
       if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
+      if (place.looks) terminal.looks?.(place.looks);
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
         const { wire } = viewer;
@@ -162,17 +172,22 @@ export class Terminals {
     });
   }
 
-  #hear(place: Place, message: string, types: boolean): void {
+  #hear(viewer: Viewer, place: Place, message: string, types: boolean): void {
     let said: unknown;
     try { said = JSON.parse(message); } catch { return; }
     const word = ViewerWord.safeParse(said).data;
     if (word?.type === "seen") this.#saw(place, word.frames);
+    if (word?.type === "there") say(viewer, { type: "typed", bytes: viewer.typed });
     if (!types) return;
     if (word?.type === "size") {
       place.grid = { columns: word.columns, rows: word.rows };
       this.#size(place, true);
     }
     if (word?.type === "own") this.#size(place, false);
+    if (word?.type === "looks") {
+      place.looks = word;
+      void place.room.terminal.then((terminal) => { if (place.room.sizing.at(-1) === place) terminal.looks?.(word); }, () => {});
+    }
   }
 
   /** Whether that can be: it was told so many, and has not said to have seen more. */
@@ -189,7 +204,11 @@ export class Terminals {
     const { room } = place, sized = room.sizing.at(-1) === place;
     place.sizes = sizes;
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
-    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
+    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => {
+      const { grid = null, looks } = room.sizing.at(-1) ?? {};
+      if (looks) terminal.looks?.(looks);
+      terminal.size(grid);
+    }, () => {});
   }
 
   #leave(viewer: Viewer, lost: boolean): void {
