@@ -165,7 +165,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       if (uri !== null && opens(uri)) { open(event, uri); return true; }
       if ("url" in target) return false;
       const y = rows.viewportY + target.row + 1, x = target.col + 1;
-      const file = terminalFileLinks(rows, y, openFile).find(({ range: { start, end } }) => (y > start.y || x >= start.x) && (y < end.y || x <= end.x));
+      const file = terminalFileLinks(rows, y, openFile, names.pressed(event) ? names : undefined, () => viewRows(term)).find(({ range: { start, end } }) => (y > start.y || x >= start.x) && (y < end.y || x <= end.x));
       file?.activate(event);
       return file !== undefined;
     },
