@@ -36,6 +36,8 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   const { workspace, tabs: [tab] } = await shown();
   expect(await change({ do: "share", tab: tab!.id, path: [true], share: 0.3 })).toBe("(a|(b/30c))");
   expect(await change({ do: "share", tab: tab!.id, path: [], share: 0.6 })).toBe("(a|60(b/30c))");
+  // the way to a split that is not there changes nothing, and says so
+  expect(await runtime.change({ do: "share", tab: tab!.id, path: [false], share: 0.2 }).then(() => null, (error: Error) => error.message)).not.toBeNull();
   expect(await change({ do: "alone", pane: first, on: true })).toBe("(A|60(b/30c))");
   expect(await change({ do: "alone", pane: first, on: false })).toBe("(a|60(b/30c))");
   expect(await change({ do: "new_tab", workspace })).toBe("(a|60(b/30c)) d");

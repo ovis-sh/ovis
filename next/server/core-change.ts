@@ -1,4 +1,5 @@
 import type { Change, Pane, Tab, Workspace } from "../protocol/v1.ts";
+import { Refusal } from "./ask.ts";
 import { isOwn, type Kept, OTHER, ownDocument, panesOf, shareAt, splitAt, withPanes } from "./core-layout.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
@@ -48,9 +49,12 @@ export async function changeCore(
     // `keep`: where its program is lost with the core, a shell comes back in its place. `seen`: nothing has finished in it yet
     return (await ask("terminal.run", { keep: true, cwd, env: { ...await env(), ...colours }, labels: { "herdr.seen": "0", ...labels } }) as { address: string }).address;
   };
-  const mayArrange = (now: Seen, id: string): void => {
+  const mayChange = (now: Seen): void => {
     if (now.byApp) throw new Error("The Herdr app arranges the tabs on this PC");
     if (!isOwn(now.document.value)) throw new Error("A newer Ovis arranges the tabs on this PC");
+  };
+  const mayArrange = (now: Seen, id: string): void => {
+    mayChange(now);
     const tab = now.tabs.find((one) => one.id === id);
     if (!tab || !isMade(now, tab)) throw new Error("This terminal is in no tab that can be divided");
   };
@@ -62,13 +66,14 @@ export async function changeCore(
       tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && isMade(now, tab)).map((tab) => tab.id === id ? { ...tab, ...edit(tab) } : tab),
     }));
     try { await ask("doc.set", { name: "ovis-layout", value: ownDocument(workspaces), version: now.document.version }); } catch (error) {
-      if (tries === 1) throw error;
+      if (tries === 1 || !(error instanceof Refusal && error.kind === "conflict")) throw error;
       await arrange(id, edit, await look(), tries - 1);
     }
   };
 
   switch (change.do) {
     case "new_tab": {
+      mayChange(seen);
       const workspace = seen.workspaces.find(({ id }) => id === change.workspace);
       if (!workspace) throw new Error(`There is no workspace ${change.workspace}`);
       const [beside] = workspace.panes, folder = change.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
@@ -80,16 +85,21 @@ export async function changeCore(
       const tab = tabWith(change.pane), labels = labelsOf(seen, change.pane);
       mayArrange(seen, tab.id);
       const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, pick(labels, [...SHARED, "ovis.tab", "herdr.space", "herdr.tab"]));
-      const edit = ({ shape }: Tab): Partial<Tab> => ({ shape: splitAt(withPanes(shape, panesOf(shape).filter((pane) => pane !== made)), change.pane, made, change.to), alone: null });
-      // the shell runs in any case: where this fails it stands at the right of its tab
-      await look().then((now) => arrange(tab.id, edit, now)).catch(() => {});
+      const edit = ({ shape }: Tab): Partial<Tab> => {
+        const panes = panesOf(shape);
+        if (!panes.includes(change.pane) || !panes.includes(made)) throw new Error("somebody moved one of the two");
+        return { shape: splitAt(withPanes(shape, panes.filter((pane) => pane !== made)), change.pane, made, change.to), alone: null };
+      };
+      try { await arrange(tab.id, edit, await look()); } catch (error) {
+        throw new Error(`The new terminal runs, but not where it was wanted: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
       return made;
     }
     case "close": await end([change.pane]); break;
     case "close_tab": await end(panesOf(tabOf(change.tab).shape)); break;
     case "name": await label([change.pane], { "ovis.pane": change.name }); break;
     case "name_tab":
-      if (seen.byApp) throw new Error("The Herdr app arranges the tabs on this PC");
+      mayChange(seen);
       await label(panesOf(tabOf(change.tab).shape), { "ovis.tab": change.name });
       break;
     case "share": await arrange(change.tab, ({ shape }) => ({ shape: shareAt(shape, change.path, change.share) }), seen); break;

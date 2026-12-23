@@ -29,14 +29,20 @@ function ownShape(node: Node | undefined): Shape | null {
 }
 const ownNode = (shape: Shape): Node => "pane" in shape ? { leaf: shape.pane } : { split: shape.split, ratio: shape.share, first: ownNode(shape.first), second: ownNode(shape.second) };
 
+/** The app says a width in pixels and not of how many: about those of its window. */
+const WIDE_PX = 1_000;
 /** A tab of the app's: a terminal, or a column or a row of nodes with a weight or a width each. What it stacks or hides stands beside the rest here, in reach. */
 function appShape(node: Node): Shape | null {
   const pane = textOf((node["content"] as Node | undefined)?.["terminal"]);
   if (pane) return { pane };
-  return row(listOf(node["children"]).flatMap((child): Part[] => {
+  const parts = listOf(node["children"]).flatMap((child) => {
     const shape = appShape(child), { px, weight } = (child["size"] ?? {}) as { px?: number; weight?: number };
-    return shape ? [{ shape, weight: px ? px / 1_000 : weight ?? 1 }] : [];
-  }), node["type"] === "column" ? "down" : "right");
+    return shape ? [{ shape, fixed: px ? px / WIDE_PX : 0, weight: px ? 0 : weight ?? 1 }] : [];
+  });
+  const sum = (of: "fixed" | "weight"): number => parts.reduce((all, part) => all + part[of], 0);
+  // those with a width take it, and the others share out what it leaves
+  const left = Math.max(0.1, 1 - sum("fixed")) / (sum("weight") || 1);
+  return row(parts.map(({ shape, fixed, weight }) => ({ shape, weight: fixed || weight * left })), node["type"] === "column" ? "down" : "right");
 }
 
 /** null where no Herdr app arranges this core. */
@@ -45,12 +51,12 @@ export const appLayout = (document: unknown): Kept[] | null => document === null
   tabs: listOf(space["tabs"]).map((tab) => ({ id: String(tab["id"]), name: textOf(tab["name"]), shape: appShape((tab["root"] ?? {}) as Node), alone: null })),
 }));
 
-export const ownLayout = (document: unknown): Kept[] => listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
+/** Whether that document is one to read and to write, not a newer Ovis's. */
+export const isOwn = (document: unknown): boolean => document === null || document === undefined || (document as Node)["schema"] === 1;
+export const ownLayout = (document: unknown): Kept[] => !isOwn(document) ? [] : listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
   id: String(workspace["id"]), name: null, folder: null,
   tabs: listOf(workspace["tabs"]).map((tab) => ({ id: String(tab["id"]), name: null, shape: ownShape(tab["root"] as Node | undefined), alone: textOf(tab["zoomed"]) })),
 }));
-/** Whether that document is one to write, not a newer Ovis's. */
-export const isOwn = (document: unknown): boolean => document === null || document === undefined || (document as Node)["schema"] === 1;
 export const ownDocument = (workspaces: readonly Kept[]): Node => ({
   schema: 1, workspaces: workspaces.map(({ id, tabs }) => ({ id, tabs: tabs.map(({ id: tab, shape, alone }) => ({ id: tab, zoomed: alone, root: ownNode(shape!) })) })),
 });
@@ -77,7 +83,7 @@ export function splitAt(shape: Shape, pane: string, made: string, split: "right"
 
 /** `shape` with another share for the split at the end of `path`: false for `first`, true for `second`. */
 export function shareAt(shape: Shape, [second, ...path]: readonly boolean[], share: number): Shape {
-  if ("pane" in shape) return shape;
+  if ("pane" in shape) throw new Error("There is no such split in this tab");
   if (second === undefined) return { ...shape, share: fair(share) };
   return second ? { ...shape, second: shareAt(shape.second, path, share) } : { ...shape, first: shareAt(shape.first, path, share) };
 }

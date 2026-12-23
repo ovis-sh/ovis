@@ -98,7 +98,7 @@ it("keeps nothing for a reader that fell behind, and tells it everything afresh"
 
 it("orders herdr-core's terminals by the layout, a started one beside the one that started it, another machine's not at all", () => {
   const terminal = (address: string, more: object = {}) => ({ address, state: "live", cwd: `/${address}`, labels: {}, records: {}, ...more });
-  const own = ownLayout({ workspaces: [{ id: "b", tabs: [{ id: "b1", root: { split: "down", ratio: 0.3, first: { leaf: "t3" }, second: { split: "right", ratio: 0.5, first: { leaf: "gone" }, second: { leaf: "t2" } } } }] }, { id: "a", tabs: [] }] });
+  const own = ownLayout({ schema: 1, workspaces: [{ id: "b", tabs: [{ id: "b1", root: { split: "down", ratio: 0.3, first: { leaf: "t3" }, second: { split: "right", ratio: 0.5, first: { leaf: "gone" }, second: { leaf: "t2" } } } }] }, { id: "a", tabs: [] }] });
   const terminals = [
     terminal("t1", { labels: { "herdr.space": "a", "ovis.workspace": "Shop" } }), terminal("t2", { labels: { "herdr.space": "b", "herdr.tab": "b1", "ovis.tab": "Logs" } }), terminal("t3", { labels: { "herdr.space": "b", "herdr.tab": "b1" } }),
     terminal("t4", { parent: "t1" }), terminal("t5"), terminal("vps/t6"), terminal("t7", { state: "finished" }),
@@ -112,6 +112,11 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   // where the Herdr app arranges the core, its document says what is where
   const app = appLayout({ spaces: [{ id: "x", name: "Mine", tabs: [{ id: "x1", name: "Notes", root: { content: { terminal: "t5" } } }] }] });
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
+  // a width in pixels is one of about a window's, and the rest is shared by weight
+  const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
+  expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
+  // a newer Ovis's document says nothing to this one
+  expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toEqual([]);
 });
 
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
