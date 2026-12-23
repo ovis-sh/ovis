@@ -148,7 +148,7 @@ describe("ci.yml and the browser jobs a change cannot reach", () => {
 
   const verdict = async (env: Record<string, string>): Promise<number> => {
     const check = ci.jobs["integration-browser"]!.steps!.find((step) => step.name === "Check results")!;
-    return (await runScript(check.run!, tmpdir(), { CODE: "true", DRAFT: "false", BROWSER: "true", BROWSER_PARTS: "", INTEGRATION_RESULT: "success", BROWSER_MAIN_RESULT: "success", BROWSER_OTHER_RESULT: "success", ...env })).code;
+    return (await runScript(check.run!, tmpdir(), { CODE: "true", DRAFT: "false", BROWSER: "true", BROWSER_PARTS: "", INTEGRATION: "", INTEGRATION_RESULT: "success", BROWSER_MAIN_RESULT: "success", BROWSER_OTHER_RESULT: "success", ...env })).code;
   };
   const SKIPPED = { BROWSER_MAIN_RESULT: "skipped", BROWSER_OTHER_RESULT: "skipped" };
 
@@ -167,6 +167,17 @@ describe("ci.yml and the browser jobs a change cannot reach", () => {
     for (const result of ["skipped", "failure", "cancelled"]) expect(await verdict({ BROWSER_PARTS: "[1,2]", BROWSER_OTHER_RESULT: result })).toBe(1);
     // the UI suites run whatever relates to the change
     for (const result of ["skipped", "failure", "cancelled"]) expect(await verdict({ BROWSER_PARTS: "[]", BROWSER_OTHER_RESULT: "skipped", BROWSER_MAIN_RESULT: result })).toBe(1);
+  });
+
+  it("asks the integration tests to be skipped when they were left to the merge queue, and to pass in any other run", async () => {
+    expect(await verdict({ INTEGRATION: "false", INTEGRATION_RESULT: "skipped" })).toBe(0);
+    expect(await verdict({ INTEGRATION: "false", INTEGRATION_RESULT: "skipped", BROWSER: "false", ...SKIPPED })).toBe(0);
+    for (const result of ["success", "failure", "cancelled", ""]) expect(await verdict({ INTEGRATION: "false", INTEGRATION_RESULT: result }), result).toBe(1);
+    for (const result of ["skipped", "failure", "cancelled", ""]) expect(await verdict({ INTEGRATION_RESULT: result }), result).toBe(1);
+    // the browser jobs still count, and a draft is still not green
+    expect(await verdict({ INTEGRATION: "false", INTEGRATION_RESULT: "skipped", BROWSER_MAIN_RESULT: "failure" })).toBe(1);
+    expect(await verdict({ INTEGRATION: "false", INTEGRATION_RESULT: "skipped", BROWSER_OTHER_RESULT: "cancelled" })).toBe(1);
+    expect(await verdict({ INTEGRATION: "false", INTEGRATION_RESULT: "skipped", DRAFT: "true" })).toBe(1);
   });
 
   it("fails it when a browser job that was to be skipped ended any other way, or the integration tests did not pass", async () => {

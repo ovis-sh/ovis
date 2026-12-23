@@ -129,7 +129,9 @@ describe("ci.yml's use of them", () => {
   type Step = { id?: string; name?: string; run?: string; env?: Record<string, string>; "continue-on-error"?: boolean };
   type Job = { if?: string; outputs?: Record<string, string>; strategy?: { matrix?: { shard?: unknown } }; steps?: Step[] };
   const ci = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, Job> };
-  const step = ci.jobs["changes"]!.steps!.find(({ id }) => id === "related")!;
+  const steps = ci.jobs["changes"]!.steps!;
+  const queue = steps.find(({ id }) => id === "queue")!;
+  const step = steps.find(({ id }) => id === "related")!;
   const job = ci.jobs["browser-other"]!;
   const lane = job.steps!.find(({ name }) => name === "Browser regression (parallel)")!;
   const run = (outputs: Record<string, string>) => {
@@ -148,7 +150,15 @@ describe("ci.yml's use of them", () => {
     expect(ci.jobs["changes"]!.outputs).toMatchObject({ browser_scripts: "${{ steps.related.outputs.scripts }}", browser_parts: "${{ steps.related.outputs.parts }}" });
   });
 
-  it("names some only in CI's own run of a pull request that the merge queue has not let go", () => withTempDir("ci-related-", async (dir) => {
+  it("runs the integration tests unless Detect changes left them to the merge queue", () => {
+    const { if: condition } = ci.jobs["integration"]!;
+    const runs = (outputs: Record<string, string>) => evaluateValue(condition, { needs: { changes: { outputs } } }, true);
+    for (const outputs of [{ code: "true" }, { code: "true", integration: "" }]) expect(runs(outputs)).toBe(true);
+    for (const outputs of [{ code: "true", integration: "false" }, { code: "false" }, {}]) expect(runs(outputs)).toBe(false);
+    expect(ci.jobs["changes"]!.outputs!["integration"]).toBe("${{ steps.queue.outputs.integration }}");
+  });
+
+  it("leaves tests out only in CI's own run of a pull request that the merge queue has not let go", () => withTempDir("ci-related-", async (dir) => {
     const git = (...args: string[]): void => {
       const result = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir } });
       if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -179,20 +189,28 @@ esac
     writeFileSync(join(dir, "bin/bun"), '#!/bin/sh\necho "$1 $(tr \'\\n\' \' \')"\n', { mode: 0o755 });
     const output = join(dir, "output");
     const own = { PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request", GITHUB_WORKFLOW: "CI", BROWSER: "true", NUMBER: "1", REPOSITORY: "o/r" };
-    const said = async (env: Record<string, string>): Promise<[number, string]> => {
+    // what each of the two steps says, the second given what the first said
+    const said = async (env: Record<string, string>): Promise<[number, string, string]> => {
       writeFileSync(output, "");
-      const { code } = await runScript(step.run!, dir, { ...own, ...env });
-      return [code, readFileSync(output, "utf8")];
+      const { code } = await runScript(queue.run!, dir, { ...own, ...env });
+      const first = readFileSync(output, "utf8");
+      writeFileSync(output, "");
+      await runScript(step.run!, dir, { ...own, ...env, INTEGRATION: /^integration=(.*)$/m.exec(first)?.[1] ?? "" });
+      return [code, first, readFileSync(output, "utf8")];
     };
-    expect(await said({})).toEqual([0, "scripts/ci-browser-select.ts apps/one.ts apps/two.ts \n"]);
-    // the merge queue, main, a run by hand, a Release's call of this workflow, a change that cannot reach the jobs
-    for (const other of [{ GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }, { GITHUB_WORKFLOW: "Release" }, { BROWSER: "false" }]) expect(await said(other)).toEqual([0, ""]);
+    const LEFT = "integration=false\n";
+    expect(await said({})).toEqual([0, LEFT, "scripts/ci-browser-select.ts apps/one.ts apps/two.ts \n"]);
+    // a change that cannot reach the browser jobs
+    expect(await said({ BROWSER: "false" })).toEqual([0, LEFT, ""]);
+    // the merge queue, main, a run by hand, a Release's call of this workflow
+    for (const other of [{ GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }, { GITHUB_WORKFLOW: "Release" }]) expect(await said(other)).toEqual([0, "", ""]);
     // let go by the queue before, and an answer that says neither
-    for (const number of ["12", "13"]) expect(await said({ NUMBER: number })).toEqual([0, ""]);
-    // a failure names nothing, and does not fail the job
-    expect(step["continue-on-error"]).toBe(true);
-    expect(await said({ GH_DOWN: "1" })).toEqual([1, ""]);
+    for (const number of ["12", "13"]) expect(await said({ NUMBER: number })).toEqual([0, "", ""]);
+    // a failure leaves nothing out, and does not fail the job
+    expect([queue["continue-on-error"], step["continue-on-error"]]).toEqual([true, true]);
+    expect(step.env!["INTEGRATION"]).toBe("${{ steps.queue.outputs.integration }}");
+    expect(await said({ GH_DOWN: "1" })).toEqual([1, "", ""]);
     git("commit", "-q", "--allow-empty", "-m", "no merge commit");
-    expect((await said({}))[1]).toBe("");
+    expect(await said({})).toEqual([0, LEFT, ""]);
   }));
 });
