@@ -19,9 +19,16 @@ const STAYS_EMPTY = 10;
 /** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
 
-const squeezed = (text: string): string => Bun.stripANSI(text).replace(/\s+/g, "");
-/** How often the screen shows how a message begins, wrapped or not. */
-const times = (screen: string, words: string): number => squeezed(screen).split(squeezed(words).slice(0, 40)).length - 1;
+/** What it says, wrapped or not: without blanks, the lines of boxes, and what a terminal draws in its own way. */
+const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
+const head = (words: string): string => squeezed(words).slice(0, 40), tail = (words: string): string => squeezed(words).slice(-40);
+/** How often the screen shows how a message begins, how it ends, and what agents write in place of a long paste or a picture. */
+function shown(screen: string, words: string): number[] {
+  const all = squeezed(screen);
+  return [all.split(head(words)).length, all.split(tail(words)).length, all.split(/\[(?:paste|image)/i).length];
+}
+const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
+const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
 
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
@@ -109,23 +116,31 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       await this.runtime.type(pane, { text: words });
-      // Enter only where the words stand in the line: in a dialog that came up meanwhile it would be an answer
+      // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
+      const old = shown(before.screen, words);
+      const stands = (now: Look): boolean => {
+        const holds = line(now);
+        // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
+        if (holds === "draft") return !tail(words) || more(shown(now.screen, words), old);
+        return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
+      };
       if (held === undefined) await Bun.sleep(PASTE_MS);
-      if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
+      if (!(await this.#see(pane, (now) => now !== null && !now.question && stands(now), 1)).seen) return { result: "unclear" };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
       if (conversation && !await this.#isIn(pane, conversation)) return { result: "unclear" };
       access?.throwIfAborted();
-      for (const key of (state.status === "working" && agent?.queueKey || "enter").split(" ")) await this.runtime.type(pane, { key });
+      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter");
 
-      const command = words.startsWith("/"), shown = times(before.screen, words);
+      const command = words.startsWith("/");
       let empty = 0;
       const { seen } = await this.#see(pane, (now) => {
         if (!now) return command;
         const left = line(now), { status, mark } = now.state;
         empty = left === "empty" ? empty + 1 : 0;
         if (left === "draft") return false;
-        // out of the line is not enough: a program that draws itself anew shows an empty one too
-        if ((status === "working" && mark !== state.mark) || (held && times(now.screen, words) > shown)) return left !== null || command;
+        // out of the line is not enough: a program that draws itself anew shows an empty one too. A turn may be over by now
+        const began = mark !== state.mark && (status === "working" || (rests(state) && rests(now.state)));
+        if (began || (held && tail(words) && more(shown(now.screen, words), old))) return left !== null || command;
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing
         return command && (left === null ? status !== "blocked" : empty >= STAYS_EMPTY);
       });
@@ -146,7 +161,7 @@ export class Talk {
       if (!works(look)) return { result: "delivered" };
       access?.throwIfAborted();
       typed = true;
-      await this.runtime.type(pane, { key: "esc" });
+      await this.#press(pane, look.agent?.stopKey ?? "esc");
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
       return { result: (await this.#see(pane, (now) => !works(now))).seen ? "delivered" : "unclear" };
     } catch {
@@ -158,6 +173,11 @@ export class Talk {
   async #isIn(pane: string, conversation: string): Promise<boolean> {
     const { chat } = await this.chats.find(pane);
     return chat !== null && chat.sure && chat.conversation === conversation;
+  }
+
+  /** One key, or two parted by a space. */
+  async #press(pane: string, keys: string): Promise<void> {
+    for (const key of keys.split(" ")) await this.runtime.type(pane, { key });
   }
 
   /** What is there now. A dialog that was answered just now is gone a moment before the status says so. */

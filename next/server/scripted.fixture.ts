@@ -95,8 +95,7 @@ if (import.meta.main) {
       else if (!open) {
         draft += input.slice(6, -6).replaceAll("\r", "\n");
         if (moves) { said = moves; moves = undefined; process.stdout.write("\x1b[3J"); }
-        draw();
-        if (deaf !== "enter") surprise();
+        if (deaf !== "enter" && interrupt.length) surprise(); else draw();
       }
     }
   });
