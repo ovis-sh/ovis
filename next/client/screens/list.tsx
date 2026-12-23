@@ -1,17 +1,18 @@
 import type { Pane, Pc, Status, Workspace } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
 
-/** What a status is called; one that is at rest needs no word. */
-const WORDS: Partial<Record<Status, string>> = { blocked: "Question", done: "Done", working: "Working" };
+/** What a status is called; one that is at rest needs no word, nor does a plain terminal, whose status nobody tells. */
+const WORDS: Partial<Record<Status, string>> = { blocked: "Question", done: "Done", working: "Working", unknown: "Unknown" };
 
 function Row({ pane }: { pane: Pane }) {
+  const word = pane.agent && WORDS[pane.status];
   return (
     <li className="row">
       <span className="grow">
         <span className="title">{pane.title}</span>
         <span className="quiet">{pane.agent?.name ?? "Terminal"}</span>
       </span>
-      {WORDS[pane.status] && <span className={`chip ${pane.status}`}>{WORDS[pane.status]}</span>}
+      {word && <span className={`chip ${pane.status}`}>{word}</span>}
     </li>
   );
 }

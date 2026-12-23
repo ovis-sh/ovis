@@ -230,6 +230,9 @@ async function relayResourceResponse(event, target) {
   return new Response("Open this PC in Ovis to load its files.", { status: 503, headers: { "cache-control": "no-store" } });
 }
 
+/** The new Ovis (next/) on the same address: neither its pages nor its windows are this app's. */
+const NEW_OVIS = /^\/(?:next|v1)(?:\/|$)/;
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -237,8 +240,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname === "/ws") return;
-  // the new Ovis (next/) on the same address: its page must never be kept as this app's shell
-  if (/^\/(?:next|v1)(?:\/|$)/.test(url.pathname)) return;
+  if (NEW_OVIS.test(url.pathname)) return;
 
   if (RELAY_RESOURCES) {
     const scope = new URL(self.registration.scope).pathname;
@@ -321,8 +323,10 @@ function shellServerId() {
 
 /** A window of this worker's PC: in the hosted shell the origin's other windows are other PCs'. */
 function ofThisPc(url) {
-  if (shellServerId() === null) return true;
-  try { return new URL(url).pathname.startsWith(`/s/${shellServerId()}/`); } catch { return false; }
+  try {
+    const { pathname } = new URL(url);
+    return shellServerId() === null ? !NEW_OVIS.test(pathname) : pathname.startsWith(`/s/${shellServerId()}/`);
+  } catch { return false; }
 }
 
 // The tag replaces the pane's last alert everywhere but iOS, whose webpushd files each one

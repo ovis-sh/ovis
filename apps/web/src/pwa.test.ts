@@ -393,13 +393,13 @@ describe("a PC's worker in the hosted shell", () => {
     postMessage(data) { this.told.push(data); }, focus: async () => undefined,
   });
 
-  /** apps/web/public/sw.js registered at `/s/<ID>/`, with `windows` open on the origin (every PC's). */
-  function scoped(windows: Window[]) {
+  /** apps/web/public/sw.js registered at `scope`, with `windows` open on the origin (every PC's). */
+  function scoped(windows: Window[], scope = `/s/${ID}/`) {
     const listeners = new Map<string, (event: unknown) => void>();
     const opened: string[] = [];
     const shown: { silent: boolean }[] = [];
     const self = {
-      registration: { scope: `https://app.test/s/${ID}/`, showNotification: async (_title: string, options: { silent: boolean }) => { shown.push(options); } },
+      registration: { scope: `https://app.test${scope}`, showNotification: async (_title: string, options: { silent: boolean }) => { shown.push(options); } },
       clients: { matchAll: async () => windows, openWindow: async (url: string) => { opened.push(url); return null; } },
       addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     };
@@ -442,5 +442,13 @@ describe("a PC's worker in the hosted shell", () => {
     const watchingOwn = scoped([windowAt(`/s/${ID}/`, "visible")]);
     await watchingOwn.push();
     expect([watchingOther.shown[0]!.silent, watchingOwn.shown[0]!.silent]).toEqual([false, true]);
+  });
+
+  it("does not take a window of the new Ovis for one of its own", async () => {
+    const next = windowAt("/next/", "visible");
+    const worker = scoped([next], "/");
+    await worker.push();
+    await worker.click("w1:p1");
+    expect({ silent: worker.shown[0]!.silent, told: next.told, opened: worker.opened }).toEqual({ silent: false, told: [], opened: ["/?machine=local&pane=w1%3Ap1&view=chat"] });
   });
 });

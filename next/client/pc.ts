@@ -53,7 +53,7 @@ export class PcConnection {
     this.#heard = Date.now();
     try {
       const answer = await fetch(`${this.address}/v1/events`, { signal: stream.signal });
-      if (answer.status === 401) return "signed_out";
+      if (answer.status === 401 || answer.status === 403) return "signed_out";
       if (!answer.ok || !answer.body) return "lost";
       const reader = answer.body.getReader();
       const decoder = new TextDecoder();
