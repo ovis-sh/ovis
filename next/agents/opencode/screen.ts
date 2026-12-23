@@ -115,5 +115,5 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return /^Ask anything…/.test(box.map(words).join("").trim()) ? null : "draft";
 }
 
-/** "2 queued · Fix the login": of several it shows the first one only. */
-export const queued = (screen: Screen): number => Number(/^\s*┃\s+(\d+) queued · /m.exec(Bun.stripANSI(screen))?.[1] ?? 0);
+/** "2 queued · Fix the login": of several it shows the first one only. The lowest, as a message further up may say the same. */
+export const queued = (screen: Screen): number => Number([...Bun.stripANSI(screen).matchAll(/^\s*┃\s+(\d+) queued · /gm)].at(-1)?.[1] ?? 0);

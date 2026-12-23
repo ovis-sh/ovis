@@ -60,7 +60,7 @@ it("answers a question whose program cuts an answer short once its pointer has l
 
 it("knows a message that went into a queue which shows only how many there are", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
-  const queue = (many: number, screen: string): string => `  ┃  ${many} queued · The first one\n${screen}`;
+  const queue = (many: number, screen: string): string => `  ┃  1 queued · said long ago\n  ┃  ${many} queued · The first one\n${screen}`;
   for (const [after, result] of [[2, "delivered"], [1, "unclear"]] as const) {
     const { message } = pane("opencode", (typed) => typed === 0 ? queue(1, start!) : typed < 3 ? queue(1, draft!.replace("a draft", "The next one")) : queue(after, start!), () => ({ status: "working" }));
     expect([after, await message("The next one")]).toEqual([after, result]);
