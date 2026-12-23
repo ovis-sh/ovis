@@ -155,7 +155,7 @@ describe("ci.yml's use of them", () => {
     const runs = (outputs: Record<string, string>) => evaluateValue(condition, { needs: { changes: { outputs } } }, true);
     for (const outputs of [{ code: "true" }, { code: "true", integration: "" }]) expect(runs(outputs)).toBe(true);
     for (const outputs of [{ code: "true", integration: "false" }, { code: "false" }, {}]) expect(runs(outputs)).toBe(false);
-    expect(ci.jobs["changes"]!.outputs!["integration"]).toBe("${{ steps.queue.outputs.integration }}");
+    expect(ci.jobs["changes"]!.outputs!["integration"]).toBe("${{ steps.filter.outputs.integration || steps.queue.outputs.integration }}");
   });
 
   it("leaves tests out only in CI's own run of a pull request that the merge queue has not let go", () => withTempDir("ci-related-", async (dir) => {
