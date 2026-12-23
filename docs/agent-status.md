@@ -127,11 +127,13 @@ cannot assign those finishes to another conversation.
 
 ### Limits of a status report
 
-A previous turn's work and rest can both arrive after a new submission. Without an ordering
-token the two events look like the new turn. A slow Enter or an agent holding its own queue
-can also separate a report from the message it concerns. The
-[turn-gate model](../.claude/skills/verify-turn-gate/README.md#open-finding) keeps examples
-of each case. When an agent explicitly identifies the submitted turn, follow that turn to
+A previous turn's work and rest can both arrive after a new submission, and an event has no
+ordering token that would tell. So while the queue waits for a turn, an event only makes it
+[ask the runtime again](../.claude/skills/verify-turn-gate/README.md#the-second-look), and
+that answer counts. A slow Enter or an agent holding its own queue can still separate a report
+from the message it concerns. The
+[turn-gate model](../.claude/skills/verify-turn-gate/README.md#what-the-check-assumes) keeps examples
+of both. When an agent explicitly identifies the submitted turn, follow that turn to
 its end. Never infer a message receipt, a selection or an answer to a permission request
 from a badge.
 

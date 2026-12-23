@@ -27,6 +27,7 @@ import { coreConnection, coreIdentity, hcMachine } from "../herdr-core/runtime.t
 import { capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
+import { createTurnLooks } from "./turn-looks.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { type CollieBook, namingCollies } from "./collies.ts";
 import { Finishes, type FinishOwners, herdrLifetime } from "../panes/finishes.ts";
@@ -786,7 +787,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       waits.forget(paneId);
       return;
     }
-    reportStatus(paneId, raw, agent, { askedAt: replay?.askedAt, time });
+    reportStatus(paneId, raw, agent, { askedAt: replay?.askedAt, time, heard: replay ? undefined : read });
   }
 
   /**
@@ -890,8 +891,15 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     };
   });
 
-  /** `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`) */
-  function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time }: { askedAt?: number | undefined; time?: CoreStatusTime | undefined } = {}): void {
+  const turnLooks = createTurnLooks({ pending, lifetime, stopped: () => stopped, queued: (paneId, agent, read) => queueStatus(paneId, resting(paneId, agent, read)),
+    refresh: () => { collector.refresh(); }, drain: drainPending });
+
+  /**
+   * `askedAt`: a status replayed from a snapshot asked for then, which the queue takes as that snapshot (`pending.baseline`).
+   * `heard`: herdr's own word in the live event this is, which proves nothing of the turn the queue waits for until herdr is
+   * read again (`pending.heard`)
+   */
+  function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time, heard }: { askedAt?: number | undefined; time?: CoreStatusTime | undefined; heard?: AgentStatus | undefined } = {}): void {
     const valid = lifetime.capture();
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
@@ -916,7 +924,14 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (claudeAnswered) turns.forPane(paneId).claudeFailed = false;
     const failedRest = possibleRest(raw) && (codex.failed(paneId) || (agent === "claude" && turns.get(paneId)?.claudeFailed));
     const status = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
-    if (askedAt === undefined) pending.status(paneId, queueStatus(paneId, status)); else pending.baseline(paneId, queueStatus(paneId, status), askedAt);
+    const queued = queueStatus(paneId, status);
+    if (askedAt !== undefined) pending.baseline(paneId, queued, askedAt);
+    // a rest over herdr's `working`, or work over its rest, is a transcript's or a hook's word, not the event's
+    else if (heard === undefined || (heard === "working" && isAgentAtRest(queued)) || (isAgentAtRest(heard) && queued === "working")) pending.status(paneId, queued);
+    else {
+      pending.heard(paneId, queued);
+      turnLooks.heard(paneId, { heard, status: queued, agent });
+    }
     drainPending(paneId);
     const tracker = omo.runs(paneId) ? null : agent === "claude" ? claudeAgents : agent === "opencode" ? opencodeAgents : holdsTaskTurn(agent) ? taskAgents : null;
     if (tracker !== null) {
