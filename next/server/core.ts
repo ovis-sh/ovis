@@ -39,6 +39,9 @@ function* terminalsIn(node: unknown): Generator<string> {
   }
 }
 
+const markOf = ({ address, turn, status_ms }: Terminal): string => `${address}.${turn ?? 0}.${status_ms ?? 0}`;
+const sinceOf = ({ status, status_ms }: Terminal): number | null => status ? status_ms ?? null : null;
+
 /** By address, the turn each terminal had when it was first read. */
 type FirstTurns = Map<string, number>;
 
@@ -61,8 +64,8 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
-  const agent = program ? agentNamed(program) : null;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder) };
+  const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...since ? { since } : {} };
 }
 
 /**
@@ -97,6 +100,7 @@ export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layo
     workspaces: [...groups].filter(([, members]) => members.length > 0)
       .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address) })),
     panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
+    marks: new Map([...live].map(([address, terminal]) => [address, markOf(terminal)])),
   };
 }
 
@@ -125,7 +129,7 @@ export function core(socket: string): Runtime {
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status } = paneOf(terminal, first);
-      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status ? terminal.status_ms ?? null : null } : null;
+      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: markOf(terminal), since: sinceOf(terminal) } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
     async history(terminal, lines) {

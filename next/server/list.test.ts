@@ -9,6 +9,7 @@ import { type Reading, type Runtime, titleOf } from "./runtime.ts";
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"] }],
   panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" }],
+  marks: new Map([["p", "1"]]),
 };
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {

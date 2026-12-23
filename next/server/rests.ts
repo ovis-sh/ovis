@@ -14,17 +14,22 @@ type More = Pick<Pane, "since" | "said" | "failed" | "suggestion">;
 const LOOKS = 10;
 /** So many are looked at together: a first list of a hundred must not hold up the next readings of the runtime. */
 const TOGETHER = 8;
+/** So long the list waits for the first look at one, lest its row changes its words and its place a moment after it came. */
+const WAIT_MS = 500;
 
 interface Known {
-  status: Pane["status"]; agent: string; looks: number; looking: boolean; more: More;
+  /** The runtime's mark of it: a change that nobody was there to see counts too. */
+  mark: string; agent: string; looks: number; looking: boolean; more: More;
   /** Each `since` told of it, for the record may tell a better one within the first seconds. */
   told: Set<number | null>;
   seen: boolean;
 }
+interface Due { pane: Pane; known: Known; looked: () => void }
 
 /** Since when each agent is as it is, what it said last, whether an error ended its turn, and what it proposes: from its record and its screen. */
 export class Rests {
-  #known = new Map<string, Known>();
+  #known: Map<string, Known> | undefined;
+  #due: Due[] = [];
   #looking = 0;
   /** By pane, when the work ended that somebody looked at: where the runtime keeps no word of it. */
   #seen: Map<string, number>;
@@ -38,12 +43,12 @@ export class Rests {
   /** Somebody looked at the work of `pane` that ended at `since`; of work that ended later it says nothing. */
   async seen(pane: string, since: number | null): Promise<void> {
     if (await this.runtime.seen(pane, since)) return;
-    const known = this.#known.get(pane);
-    if (known?.status === "done" && known.told.has(since)) known.seen = true;
+    const known = this.#known?.get(pane);
+    if (known?.told.has(since)) known.seen = true;
   }
 
   /** Whether somebody looked at it, which is forgotten with its next work. */
-  #wasSeen(pane: string, { status, seen, more: { since } }: Known): boolean {
+  #wasSeen(pane: string, status: Pane["status"], { seen }: Known, since: number | undefined): boolean {
     const kept = this.#seen.get(pane);
     if (status !== "done") {
       if (this.#seen.delete(pane)) this.#write();
@@ -63,37 +68,56 @@ export class Rests {
     } catch (error) { console.warn(error); }
   }
 
-  /** `panes` with what is known by now. Nothing waits for a look: the next reading tells what it saw. */
-  of(panes: readonly Pane[]): Pane[] {
-    for (const known of [this.#known, this.#seen]) for (const id of known.keys()) if (!panes.some((pane) => pane.id === id)) known.delete(id);
-    const due: { pane: Pane; known: Known }[] = [];
-    const told = panes.map((pane) => {
-      const { id, agent, status } = pane;
-      if (!agent) return pane;
-      const before = this.#known.get(id);
-      const known: Known = before?.status === status && before.agent === agent.id ? before : { status, agent: agent.id, looks: 0, looking: false, more: {}, told: new Set(), seen: false };
-      this.#known.set(id, known);
-      if (known.looks < LOOKS && !known.looking) due.push({ pane, known });
-      known.told.add(known.more.since ?? null);
-      return { ...pane, ...known.more, ...this.#wasSeen(id, known) ? { status: "idle" as const } : {} };
-    });
+  /** `panes` with what is known of them. A first look is waited for, but not long: the next reading tells what it saw. */
+  async of(panes: readonly Pane[], marks: ReadonlyMap<string, string>): Promise<Pane[]> {
+    // those that rested before anybody asked have long said their last line: one look tells all
+    const looks = this.#known ? 0 : LOOKS - 1, all = this.#known ??= new Map();
+    for (const known of [all, this.#seen]) for (const id of known.keys()) if (!panes.some((pane) => pane.id === id)) known.delete(id);
+    const first: Promise<void>[] = [], due: Due[] = [];
+    for (const pane of panes) {
+      if (!pane.agent) { all.delete(pane.id); continue; }
+      const mark = marks.get(pane.id) ?? pane.status, before = all.get(pane.id), same = before?.mark === mark && before?.agent === pane.agent.id;
+      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks, looking: false, more: {}, told: new Set(), seen: false };
+      all.set(pane.id, known);
+      const resting = pane.status === "idle" || pane.status === "done";
+      if (known.looks >= LOOKS || known.looking || !(resting || (pane.status === "working" && !pane.since))) continue;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      due.push({ pane, known, looked: resolve });
+      if (!same) first.push(promise);
+    }
     // who was looked at least comes first
-    for (const { pane, known } of due.sort((a, b) => a.known.looks - b.known.looks).slice(0, TOGETHER - this.#looking)) {
+    this.#due = due.sort((a, b) => a.known.looks - b.known.looks);
+    this.#look();
+    if (first.length > 0) await Promise.race([Promise.all(first), Bun.sleep(WAIT_MS)]);
+    return panes.map((pane) => {
+      const known = pane.agent ? all.get(pane.id) : undefined;
+      if (!known) return pane;
+      const told = { ...known.more, ...pane };
+      known.told.add(told.since ?? null);
+      return this.#wasSeen(pane.id, pane.status, known, told.since) ? { ...told, status: "idle" } : told;
+    });
+  }
+
+  /** Looks at those that are due, one after the other in each of a few places. */
+  #look(): void {
+    while (this.#looking < TOGETHER) {
+      const next = this.#due.shift();
+      if (!next) return;
+      const { pane, known, looked } = next;
       known.looks += 1;
       known.looking = true;
       this.#looking += 1;
       // of a pane that ends just now nothing can be read
-      void this.#look(pane).then((more) => { known.more = more; }, () => {}).finally(() => { known.looking = false; this.#looking -= 1; });
+      void this.#read(pane).then((more) => { known.more = more; }, () => { known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
     }
-    return told;
   }
 
-  async #look({ id, agent, status }: Pane): Promise<More> {
-    const resting = status === "idle" || status === "done", known = agentOf(agent!.id);
-    const [state, entries, screen] = await Promise.all([this.runtime.state(id), this.chats.last(id), resting && known?.suggestion ? this.runtime.screen(id) : null]);
+  async #read({ id, agent, status }: Pane): Promise<More> {
+    const resting = status !== "working", known = agentOf(agent!.id);
+    const [entries, screen] = await Promise.all([this.chats.last(id), resting && known?.suggestion ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
-    // a runtime that does not know since when: an agent works since it was written to, and rests since its last line
-    const since = state?.since ?? (status === "working" ? entries.findLast(({ type }) => type === "user") : resting ? last : undefined)?.at;
+    // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
+    const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
     const said = resting ? lineOf(failed ? last : entries.findLast(({ type }) => type === "text")) : undefined;
     const suggestion = screen === null ? null : known!.suggestion!(screen);
     return { ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
