@@ -42,7 +42,8 @@ it("follows a client file no surface names up to the features that load it, and 
   };
   write({
     "scripts/ci-browser.sh": ["sidebar-one", "chat-one", "diff-one", "terminal-one", "files-one"].map((name) => `run_script scripts/${name}-regression.ts\n`).join(""),
-    "scripts/sidebar-one-regression.ts": "", "scripts/chat-one-regression.ts": "", "scripts/terminal-one-regression.ts": "", "scripts/files-one-regression.ts": "", "scripts/diff-one-regression.ts": 'const page = "../docs/sample.txt"; const started = join(repo, "scripts", "tools", "start.ts"); writeFileSync(join(dir, "docs", "written.md"), ""); say("open docs/said.md");',
+    "scripts/sidebar-one-regression.ts": "", "scripts/chat-one-regression.ts": "", "scripts/terminal-one-regression.ts": "", "scripts/files-one-regression.ts": "", "scripts/diff-one-regression.ts": 'const page = "../docs/sample.txt"; const started = join(repo, "scripts", "tools", "start.ts"); writeFileSync(join(dir, "docs", "written.md"), ""); say("open docs/said.md"); const cases = join(import.meta.dir, "diff-cases");',
+    "scripts/diff-cases/one.ts": "",
     // clock.ts is loaded by a sidebar file, through label.ts by a chat file, by its package's name by a file of the
     // terminal and by the files' worker, which its URL names; the diff loads its types alone
     "packages/protocol/clock.ts": "export const now = 1; export type Clock = number;",
@@ -61,7 +62,8 @@ it("follows a client file no surface names up to the features that load it, and 
   expect(picked("apps/web/src/lib/label.ts")).toEqual(["scripts/chat-one-regression.ts"]);
   expect(picked("apps/web/src/components/SidebarRow.tsx")).toEqual(["scripts/sidebar-one-regression.ts"]);
   expect(picked("apps/host/clock.ts")).toEqual([]);
-  for (const read of ["docs/sample.txt", "scripts/tools/start.ts"]) expect(picked(read), read).toEqual(["scripts/diff-one-regression.ts"]);
+  // two files it names, one of a folder it reads whole, and one that is no longer there
+  for (const read of ["docs/sample.txt", "scripts/tools/start.ts", "scripts/diff-cases/one.ts", "scripts/diff-cases/gone.ts"]) expect(picked(read), read).toEqual(["scripts/diff-one-regression.ts"]);
   for (const other of ["other/sample.txt", "docs/written.md", "docs/said.md"]) expect(picked(other), other).toEqual([]);
 }));
 
