@@ -679,6 +679,98 @@ describe("a card's first sighting, and which panes are read", () => {
     await h.status.cardTick();
     expect(shown.read).toEqual(["t1"]);
   });
+
+  // Herdr goes by the screen: Claude Code 2.1.353's "Auto mode can't check actions in this session" is rest to it
+  it("reads a Claude that just came to rest on classic herdr, and waits for its user at the question found there", async () => {
+    serving(false);
+    const h = await started(pane("claude", "working"));
+    const shown = screen({ kind: null, id: "auto-check" });
+    h.herdrSays(pane("claude", "idle"));
+    handlers.onStatus("t1", "idle", "claude");
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("blocked");
+    // answered: the wait ends with the question, and the turn nobody has looked at reads as finished
+    shown.show(null);
+    await h.status.cardTick();
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("done");
+  });
+
+  it("reads a Claude at rest on classic herdr for a few seconds only, and no other agent, nor one herdr-core reports", async () => {
+    const now = spyOn(Date, "now");
+    spies.push(now);
+    const reads = async (core: boolean, agent: string, later: number): Promise<number> => {
+      serving(core);
+      now.mockReturnValue(1_000_000);
+      const h = await started(pane(agent, "working"));
+      const shown = screen(null);
+      handlers.onStatus("t1", "idle", agent);
+      now.mockReturnValue(1_000_000 + later);
+      // told of again, as after a look at the pane: still the same rest
+      handlers.onStatus("t1", "done", agent);
+      await h.status.cardTick();
+      return shown.read.length;
+    };
+    expect(await reads(false, "claude", 3_000)).toBe(1);
+    expect(await reads(false, "claude", 6_000)).toBe(0);
+    expect(await reads(false, "codex", 0)).toBe(0);
+    expect(await reads(true, "claude", 0)).toBe(0);
+  });
+
+  it("finds the question of a Claude at rest again after its pane moved, though it came to rest long before", async () => {
+    serving(false);
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    spies.push(now);
+    const h = await started(pane("claude", "working"));
+    const shown = screen({ kind: null, id: "auto-check" });
+    h.herdrSays(pane("claude", "idle"));
+    handlers.onStatus("t1", "idle", "claude");
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("blocked");
+    now.mockReturnValue(1_060_000);
+    h.herdrSays(pane("claude", "idle", { pane_id: "t2" }));
+    // herdr tells of the move alone: the status is the one it told of before
+    handlers.onPaneMoved("t1", "t2", "idle");
+    await h.snapshot();
+    await h.status.cardTick();
+    expect(shown.read.at(-1)).toBe("t2");
+    expect((await h.snapshot()).panes[0]).toMatchObject({ pane_id: "t2", agent_status: "blocked" });
+  });
+
+  // an approval answered long ago can still stand on the screen, and must not be asked again
+  it.each([[3_000, ["t2"]], [6_000, []]])("reads a moved Claude that waited for nothing only while its rest is new: moved after %d ms", async (later, read) => {
+    serving(false);
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    spies.push(now);
+    const h = await started(pane("claude", "working"));
+    handlers.onStatus("t1", "idle", "claude");
+    now.mockReturnValue(1_000_000 + later);
+    h.herdrSays(pane("claude", "idle", { pane_id: "t2" }));
+    handlers.onPaneMoved("t1", "t2", "idle");
+    await h.snapshot();
+    const shown = screen({ kind: "permission", id: "answered" });
+    await h.status.cardTick();
+    expect(shown.read).toEqual(read);
+    expect(h.status.cards.waiting("t2")).toBe(read.length > 0);
+  });
+
+  it.each([
+    ["closed", () => handlers.onPaneClosed("t1")],
+    ["moved away", () => handlers.onPaneMoved("t1", "t2", "idle")],
+  ])("reads a Claude that comes to rest where one at rest had %s, as any that just did", async (_how, leave) => {
+    serving(false);
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    spies.push(now);
+    const h = await started(pane("claude", "idle"));
+    leave();
+    now.mockReturnValue(1_060_000);
+    h.herdrSays(pane("claude", "idle", { terminal_id: "another" }));
+    handlers.onStatus("t1", "idle", "claude");
+    await h.snapshot();
+    const shown = screen({ kind: null, id: "auto-check" });
+    await h.status.cardTick();
+    expect(shown.read).toEqual(["t1"]);
+  });
 });
 
 describe("a card's wait across a resync of herdr's events, and across an exit", () => {

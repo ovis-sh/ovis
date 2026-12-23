@@ -9,6 +9,8 @@ import { loadSeen } from "./seenFinishes.ts";
 import type { SelectionMark } from "./selectionMark.ts";
 import { alertIsOver, alertPcAllowed, closeAlerts, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
 import { AgentPanes } from "../../../../packages/protocol/agent-panes.ts";
+import { isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
+import { toldStatus } from "./rosterStore.ts";
 import { shownPaneMutes as currentPaneMutes, subscribeShownPaneMutes as subscribePaneMutes } from "./otherPcMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { pageInFront } from "./presence.ts";
@@ -30,10 +32,8 @@ function statusToTell(pane: Pick<HerdrPane, "agent_status" | "background_wait" |
   return status === "idle" && pane.turn_failed ? "failed" : status;
 }
 
-const alerting = (list: Machine[]) => list.map((machine) => ({
-  id: machine.id,
-  snapshot: machine.snapshot && { panes: machine.snapshot.panes.map((pane) => ({ pane_id: pane.pane_id, agent_status: statusToTell(pane) })) },
-}));
+const NO_PANES: ReadonlySet<string> = new Set();
+type Alerting = { id: string; snapshot: { panes: { pane_id: string; agent_status: AgentStatus }[] } | null }[];
 
 /**
  * A status frame says that a pane asks, never what for: the roster that follows does (measured 0.3 to 0.6 s later on
@@ -68,9 +68,18 @@ export interface AlertSignalsParams {
   turnStartRef: RefObject<Map<string, number>>;
   lastTurnRef: RefObject<Map<string, number>>;
   alertSoundRef: RefObject<boolean>;
+  /** the panes of a PC whose question card waits for its person (useWaitingAsks.ts): they ask, whatever the agent says */
+  askingOf?: ((machineId: string) => ReadonlySet<string>) | undefined;
 }
 
-export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef }: AlertSignalsParams) {
+export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef, askingOf = () => NO_PANES }: AlertSignalsParams) {
+  const askingRef = useRef(askingOf); askingRef.current = askingOf;
+  const toTell = useCallback((machineId: string, pane: Parameters<typeof statusToTell>[0] & Pick<HerdrPane, "pane_id">): AgentStatus =>
+    askingRef.current(machineId).has(pane.pane_id) ? "blocked" : statusToTell(pane), []);
+  const alerting = useCallback((list: readonly Machine[]): Alerting => list.map((machine) => ({
+    id: machine.id,
+    snapshot: machine.snapshot && { panes: machine.snapshot.panes.map((pane) => ({ pane_id: pane.pane_id, agent_status: toTell(machine.id, pane) })) },
+  })), []);
   const dropIn = useCallback((machine: Machine, pane: HerdrPane, kind: DropletKind) => {
     if (!alertsOnRef.current || document.visibilityState !== "visible") return;
     const open = selectionRef.current;
@@ -134,6 +143,8 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     asked.current.delete(key);
     if (told) waiting.tell(told.agentKind);
   }, []);
+  /** The question cards that came before the roster that seeds their pane's status (`onRoster`), which tells them. */
+  const early = useRef(new Map<string, { machineId: string; paneId: string; takeNotificationTargetRef: TakeNotificationTargetRef }>());
   /** The finishes that wait for the agent that gave the task to tell its own (notify-policy.ts `FinishAlert`), by pane. */
   const held = useRef(new Map<string, { machineId: string; tell: (machine: Machine, pane: HerdrPane, word?: string) => void }>());
   /** What the pane says of its finish now: told by the other agent, or alerted after all, unless somebody read it meanwhile. */
@@ -213,7 +224,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
       return alertIsOver(kind, told.has(key) ? statusRef.current.get(key) : listed.get(key));
     });
   }, []);
-  const dismissResolved = useCallback((machines: ReturnType<typeof alerting>) => {
+  const dismissResolved = useCallback((machines: Alerting) => {
     for (const machine of machines) for (const pane of machine.snapshot?.panes ?? []) {
       dismissResolvedAlert({ machineId: machine.id, paneId: pane.pane_id }, statusRef.current.get(paneStorageId(machine.id, pane.pane_id)), pane.agent_status);
     }
@@ -230,6 +241,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const read = machines.filter((machine) => machineOnline(machine) && !kept?.has(machine.id));
     for (const id of [...latest.current.keys()]) if (!read.some((machine) => machine.id === id)) latest.current.delete(id);
     tidyAlerts(read);
+    for (const { machineId, paneId, takeNotificationTargetRef } of [...early.current.values()]) onAsk(machineId, paneId, true, takeNotificationTargetRef, machines);
   }, []);
   // another PC's own roster: its statuses are not seeded, which would forget the panes of every PC not in the list
   const onPcRoster = useCallback((machine: Machine) => {
@@ -237,18 +249,22 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     settleByRoster(machine);
     tidyAlerts([machine]);
   }, []);
-  const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
+  /** `asks`: a question card began to wait in the pane, which is news whatever the agent itself says. */
+  const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef, asks = false) => {
     const key = paneStorageId(machine.id, message.pane_id);
     agentPanes.current.heard(key, message.agent_status);
-    const previous = statusRef.current.get(key);
-    const status = statusToTell(message);
+    const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
+    const own = statusToTell(message);
+    const card = askingRef.current(machine.id).has(message.pane_id);
+    const status = card ? "blocked" : own;
+    // a prompt of the agent itself beside its waiting card is one more question, and so is a card beside its prompt
+    const previous = own === "blocked" && (asks || (card && pane && statusToTell(pane) !== "blocked")) ? "working" : statusRef.current.get(key);
     statusRef.current.set(key, status);
     latest.current.get(machine.id)?.told.add(key);
     dismissResolvedAlert({ machineId: machine.id, paneId: message.pane_id }, previous, status);
-    const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
     const worked = trackTurn(turnStartRef.current, key, previous, status, Date.now());
     if (worked !== null) lastTurnRef.current.set(key, worked);
-    if (status !== "blocked") {
+    if (own !== "blocked") {
       settleAsked(key, null);
       if (pane) answered.current.add(pane);
     }
@@ -274,7 +290,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
       if (due === "never") return;
       if (due === "wait") { held.current.set(key, { machineId: machine.id, tell: (machine, pane, word) => { tell({ inApp: true, notification: true }, undefined, { machine, pane, turn: turnAs(word) }); } }); return; }
     }
-    const agentKind = answered.current.has(pane) ? undefined : pane.agent_kind;
+    const agentKind = asks || (card && own !== "blocked") ? "question" : answered.current.has(pane) ? undefined : pane.agent_kind;
     if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }
     // the card and the sound do not name what is asked: they wait only where this device chose the two apart
     const alike = alertsAllow(alertsRef.current, "blocked", "permission") === alertsAllow(alertsRef.current, "blocked");
@@ -286,6 +302,32 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
       tell: (agentKind) => tell({ inApp: !alike, notification: true }, agentKind),
       timer: setTimeout(() => settleAsked(key, {}), ASKED_KIND_WAIT_MS),
     });
+  }, []);
+  /**
+   * A question card began to wait in the pane (`news`), which is told as any agent's question is, also beside another card.
+   * Without news nothing is told: the card was there before this page, or it ended, and the person was there or the agent
+   * works on.
+   */
+  const onAsk = useCallback((machineId: string, paneId: string, news: boolean, takeNotificationTargetRef: TakeNotificationTargetRef, machines: readonly Machine[] = machinesRef.current) => {
+    const key = paneStorageId(machineId, paneId);
+    const machine = machines.find(({ id }) => id === machineId);
+    const pane = machine?.snapshot?.panes.find((listed) => listed.pane_id === paneId);
+    const previous = statusRef.current.get(key);
+    early.current.delete(key);
+    if (!machine || !pane || previous === undefined) {
+      if (news) early.current.set(key, { machineId, paneId, takeNotificationTargetRef });
+      return;
+    }
+    const own = statusToTell({ ...pane, ...toldStatus(pane) });
+    statusRef.current.set(key, own);
+    if (news) {
+      onPaneStatus(machine, { type: "pane-status", pane_id: paneId, agent_status: own, finish_id: pane.finish_id }, takeNotificationTargetRef, true);
+      return;
+    }
+    const next = toTell(machine.id, pane);
+    statusRef.current.set(key, next);
+    if (!isAgentBusy(next)) turnStartRef.current.delete(key);
+    dismissResolvedAlert({ machineId: machine.id, paneId }, previous, next);
   }, []);
   const onPaneExited = useCallback((machine: Machine, message: PaneExitedMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
@@ -311,5 +353,5 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     if (alertsOnRef.current && document.visibilityState === "visible") showDroplet({ machineId: machine.id, paneId: "", agent: null, title: machine.name, machine: null, kind: "lost" });
     if (alertsOnRef.current && !pushOnRef.current) void showTerminalsLostNotification(machine.name, machine.id);
   }, []);
-  return { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost };
+  return { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onAsk, onPaneExited, onTerminalsLost };
 }

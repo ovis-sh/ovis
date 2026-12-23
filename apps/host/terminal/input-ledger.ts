@@ -72,6 +72,8 @@ interface PaneWrites {
   seq: number;
   /** Counts input hand-offs once each, excluding verified automatic replies. */
   input: number;
+  /** Counts what the composer and the queue handed off: messages and lines, never an answer to a question. */
+  messages: number;
   writes: { seq: number; writer: Writer }[];
 }
 
@@ -96,7 +98,7 @@ export class InputLedger {
     if (pane === undefined) {
       const start = this.retired.get(paneId) ?? this.retiredFloor;
       this.retired.delete(paneId);
-      pane = { seq: start, input: start, writes: [] };
+      pane = { seq: start, input: start, messages: start, writes: [] };
     }
     this.panes.delete(paneId);
     this.panes.set(paneId, pane);
@@ -123,6 +125,7 @@ export class InputLedger {
   record(paneId: string, writer: Writer): void {
     const pane = this.recordStamp(paneId, writer);
     if (writer.kind !== "typing" || !writer.reply) pane.input++;
+    if (writer.kind === "ovis" && (writer.source === "composer" || writer.source === "pending")) pane.messages++;
   }
 
   private recordStamp(paneId: string, writer: Writer): PaneWrites {
@@ -156,6 +159,11 @@ export class InputLedger {
   /** For draft checks only. Output stamps still count every reply. */
   inputMark(paneId: string): number {
     return this.panes.get(paneId)?.input ?? this.mark(paneId);
+  }
+
+  /** Changes with every message and line that the composer or the queue handed to `paneId`. */
+  messageMark(paneId: string): number {
+    return this.panes.get(paneId)?.messages ?? this.mark(paneId);
   }
 
   /**

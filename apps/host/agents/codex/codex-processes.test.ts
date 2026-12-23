@@ -645,6 +645,17 @@ it("resolves Windows codex descendants under shell_pid when foreground_processes
   expect(nonWindowsTableCalls).toBe(0);
 });
 
+it("leaves the app servers of the shell's Codex out of its Codex processes", async () => {
+  const rows: ProcessRow[] = [
+    { pid: 1001, parent: 500, path: "pwsh.exe", commandLine: "pwsh.exe", started: 100 },
+    { pid: 1004, parent: 1001, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe", started: 130 },
+    { pid: 1005, parent: 1004, path: "C:\\codex\\bin\\codex.exe", commandLine: "codex.exe app-server --listen unix:// --managed-daemon", started: 140 },
+    { pid: 1006, parent: 1004, path: "C:\\codex\\bin\\codex.exe", commandLine: "codex.exe app-server daemon pid-update-loop", started: 141 },
+  ];
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
+  expect((await windowsShellCodex(1001, async () => rows))?.map((entry) => entry.pid)).toEqual([1004]);
+});
+
 it("adds the native Codex an npm launcher runs when herdr names the launcher alone on Windows", async () => {
   const launcher = { pid: 1003, name: "node.exe", argv: ["C:\\nodejs\\node.exe", "C:\\npm/node_modules/@openai/codex/bin/codex.js"] };
   const native = { pid: 1004, parent: 1003, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe resume x", started: 130 };
