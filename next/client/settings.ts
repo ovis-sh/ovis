@@ -34,22 +34,26 @@ export const settings = {
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 
+/** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
+const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latte": "light", "tokyo-night": "dark", "tokyo-night-day": "light" };
+
 /**
- * The theme somebody chose for light or for dark, by the name both its halves have here; one this client has no colours
- * for is Codex. A record from before there was one for each has its palette, and Amber where it names none.
+ * The theme somebody chose for light or for dark; one this client has no colours for is Codex. A record from before
+ * there was one for each has its palette, and Amber where it names none.
  */
-function palette(mode: "dark" | "light"): string {
+function chosen(mode: "dark" | "light"): string {
   const own = mode === "dark" ? "Dark" : "Light", themes = saved("ovis:themes") as Record<string, unknown> | null;
   const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (record === null ? "codex" : "amber");
-  return typeof name === "string" ? name.replace(/-(?:latte|day)$/, "") : "codex";
+  return typeof name === "string" ? name : "codex";
 }
 
 /** Light or dark, as chosen or as the device is, and the colours chosen for it. */
 export function followTheme(): void {
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const paint = (): void => {
-    const theme = settings.theme ?? (dark.matches ? "dark" : "light");
-    Object.assign(document.documentElement.dataset, { theme, palette: palette(theme) });
+    const mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
+    // both halves of a pair have one name here
+    Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
   };
   dark.addEventListener?.("change", paint);
   paint();

@@ -144,13 +144,14 @@ function Waiting({ place, now, status, sent, chosen }: { place: Place; now: numb
   const { pc, pane } = place;
   const question = questionIn(pc, pane.id);
   const at = question?.asked ?? pane.since;
+  const about = question?.about?.trim().split("\n").at(-1);
   return (
     <li><a href={linkTo(pc, pane.id)} aria-current={chosen ? "page" : undefined} className={`${ROW} py-1.5 pl-2 text-text hover:bg-row-hover aria-[current]:bg-row`}>
       <Mark agent={pane.agent} />
       <span className="min-w-0 flex-1 leading-tight">
         <span className="flex items-baseline gap-2"><b className="truncate font-medium">{pane.title}</b>{at !== undefined && <small className="ml-auto flex-none text-xs text-dim">{ago(at, now)}</small>}</span>
         <small className="mt-0.5 block truncate text-xs text-dim">{troubleIn(sent, place) ? <span className="text-blocked">{t.notHandedOver}</span>
-          : status === "done" ? pane.said ?? t.finished : question?.about ? <code>{question.about.trim().split("\n").at(-1)}</code> : question?.text ?? t.question}</small>
+          : status === "done" ? pane.said ?? t.finished : about ? <code>{about}</code> : question?.text ?? t.question}</small>
       </span>
       <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} /></span>
     </a></li>
