@@ -36,33 +36,39 @@ async function linesIn(file: FileHandle, from: number, to: number): Promise<Line
   return lines;
 }
 
-/** The lines without those somebody went back behind; null where a line from `since` on went back behind it. */
-function standing(lines: readonly Line[], place: (line: Json) => Place | null, since = 0): Line[] | null {
-  const kept: Line[] = [];
-  let last: string | null = null;
+/**
+ * The lines of the conversation as it stands: where somebody went back to an earlier message, those after it are out.
+ * null where a line from `since` on went back to one that is not among these from `since` on.
+ */
+function standing(lines: readonly Line[], place: (line: Json) => Place | null, since: number): Line[] | null {
+  interface Step { line: Line; before: Step | null }
+  const steps = new Map<string, Step>();
+  let step: Step | null = null, last: string | undefined;
   for (const line of lines) {
     const here = place(line.value);
-    if (here?.prompt && here.parent !== last) {
-      const parent = kept.findLastIndex(({ value }) => place(value)?.id === here.parent);
-      if (parent >= 0) {
-        const [first] = kept.splice(parent + 1);
-        if (line.at >= since && first && first.at < since) return null;
-      }
+    if (here?.prompt && last !== undefined && here.parent !== last) {
+      const back: Step | null | undefined = here.parent === null ? null : steps.get(here.parent);
+      if (line.at >= since && !(back && back.line.at >= since)) return null;
+      if (back !== undefined) step = back;
     }
-    if (here) last = here.id;
-    kept.push(line);
+    step = { line, before: step };
+    if (!here) continue;
+    last = here.id;
+    steps.set(last, step);
   }
-  return kept;
+  const kept: Line[] = [];
+  for (; step; step = step.before) kept.push(step.line);
+  return kept.reverse();
 }
 
-/** The lines from the first on whose answers all have their calls among them, so that no page parts the two. */
-function closed(lines: readonly Line[], tell: (line: Json) => Told[]): Line[] {
+/** Where the lines begin whose answers all have their calls among them, so that no page parts the two. */
+function closed(lines: readonly Line[], tell: (line: Json) => Told[]): number {
   const told = lines.map(({ value }) => tell(value));
   let start = 0;
   for (;;) {
     const calls = new Set(told.slice(start).flat().flatMap((item) => item.type === "call" ? [item.call] : []));
     const loose = told.findLastIndex((items, at) => at >= start && items.some((item) => item.type === "answer" && !calls.has(item.call)));
-    if (loose < 0) return lines.slice(start);
+    if (loose < 0) return start;
     start = loose + 1;
   }
 }
@@ -128,9 +134,12 @@ export function jsonlRecords({ of, tell: told, place = () => null }: {
       const end = from.before === undefined ? size : Number(from.before);
       for (let window = WINDOW; ; window *= 4) {
         const start = Math.max(0, end - window);
-        const lines = standing(await linesIn(file, start, end), place)!;
-        const page = start === 0 ? lines : closed(lines, tell);
-        const read = stretch(page, tell, start === 0 ? null : String(page[0]?.at), lines.at(-1)?.end ?? start);
+        const lines = standing(await linesIn(file, start, end), place, start === 0 ? Infinity : 0);
+        // somebody went back to a line before these
+        if (!lines) continue;
+        const first = start === 0 ? 0 : closed(lines, tell);
+        const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
+        const read = stretch(lines.slice(first), tell, before, lines.at(-1)?.end ?? start);
         if (start === 0 || read.entries.length >= PAGE) return read;
       }
     }),
