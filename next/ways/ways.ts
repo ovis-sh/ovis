@@ -10,11 +10,26 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("link", { name: /--retry 옵션/ }));
     deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기", "내보내기 버튼"]);
     deepEqual(await page.locator(".workspace h3 span").allTextContents(), ["checkout-api", "cli-tools", "landing"]);
+    await page.getByRole("button", { name: "Search" }).tap();
     await page.getByRole("searchbox").fill("landing");
     deepEqual(await page.locator(".workspace .title").allTextContents(), ["첫 화면 문구"]);
     await page.getByRole("searchbox").fill("");
-    await page.getByRole("button", { name: "맥미니" }).tap();
-    deepEqual(await page.locator(".workspace .title").allTextContents(), ["--retry 옵션"]);
+    await page.getByRole("button", { name: "Search" }).tap();
+    // nothing is folded that nobody folded, and what somebody did fold stays so
+    await page.reload();
+    await see(page.getByText("첫 화면 문구"));
+    equal(await page.locator(".workspace .title").count(), 5);
+    await page.getByRole("button", { name: "쓰래드리퍼" }).tap();
+    deepEqual(await page.locator(".workspace .title").allTextContents(), ["--retry 옵션", "첫 화면 문구"]);
+    await page.reload();
+    await see(page.getByText("첫 화면 문구"));
+    deepEqual(await page.locator(".workspace .title").allTextContents(), ["--retry 옵션", "첫 화면 문구"]);
+    // what is looked for is found there too
+    await page.getByRole("button", { name: "Search" }).tap();
+    await page.getByRole("searchbox").fill("재시도");
+    deepEqual(await page.locator(".workspace .title").allTextContents(), ["재시도 테스트"]);
+    await page.getByRole("searchbox").fill("");
+    await page.getByRole("button", { name: "Search" }).tap();
   } },
 
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
@@ -22,14 +37,25 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("--retry 옵션"));
     await see(page.getByText("첫 화면 문구"));
     await written(page);
+    const lost: string[] = [];
+    page.on("response", (answer) => { if (answer.url().includes("/next/assets/") && !answer.url().endsWith(".woff2") && !answer.ok()) lost.push(answer.url()); });
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
     await page.reload();
     await see(page.getByText("--retry 옵션"));
     ok(await page.locator("header img:visible").evaluate((logo) => (logo as unknown as { decode(): Promise<void> }).decode().then(() => true, () => false)));
     await see(page.locator(".connections").getByText(/^No connection: 쓰래드리퍼, 맥미니, 호스트해치/));
-    await see(page.locator(".workspace").getByText(/맥미니 · Last seen/));
+    await see(page.locator(".pc h2", { hasText: "맥미니" }).getByText(/^Last seen/));
+    // the parts that come after the first picture are here too; letters it never showed are not
+    deepEqual(lost, []);
     pcs.get("")!.off = false;
     await see(page.locator(".connections").getByText(/^No connection: 맥미니, 호스트해치/));
+  } },
+
+  "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
+    await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(window, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
+    await open("/next/");
+    await page.getByRole("button", { name: "쓰래드리퍼" }).tap();
+    deepEqual(await page.locator(".workspace .title").allTextContents(), ["--retry 옵션", "첫 화면 문구"]);
   } },
 
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {

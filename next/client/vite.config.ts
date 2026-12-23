@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
@@ -8,7 +9,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [react()],
+  plugins: [tailwindcss(), react()],
   server: { proxy: { "/v1": { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true } } },
   // the phones the apps run on today
   build: { outDir: "../../dist/next", emptyOutDir: true, target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"] },

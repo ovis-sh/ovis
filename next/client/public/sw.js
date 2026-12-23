@@ -49,10 +49,12 @@ async function keepPage(answer) {
   // another page than ours, as one to sign in, or the one that is kept
   if (files.length === 0 || html === before) return;
   await all.addAll(files);
-  // its pictures came before this was there to keep them; only its code names them
+  // its pictures and the parts it fetches later came before this was there to keep them; only its code names them
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
-  const pictures = [...new Set(code.join().match(/\/next\/assets\/[\w.-]+\.png/g))];
-  await all.addAll(pictures);
+  const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
+  // one that is not to be had takes no other with it: it is asked for again when it is needed
+  await Promise.all([...named].map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
-  for (const { url } of await all.keys()) if (![PAGE, ...files, ...pictures].includes(new URL(url).pathname)) await all.delete(url);
+  // letters stay: they are many files, and the same in the next page
+  for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
 }
