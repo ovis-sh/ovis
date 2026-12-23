@@ -14,6 +14,8 @@ function boxOn(screen: Screen): Cell[][] {
   const rows = screen.split(/\r?\n/).map(cells);
   while (rows.length > 0 && !words(rows.at(-1)!)) rows.pop();
   const at = rows.findLastIndex((row) => !/^ *┃/.test(words(row)));
+  // where it reaches the top of the pane, some of it may be out of sight
+  if (at < 0) return [];
   return rows.slice(at + 1).map((row) => {
     const line = row.findIndex(({ char }) => char === "┃"), outside = row[line - 1]?.back, inside = row.slice(line + 1);
     // beside a wide conversation stands another column
@@ -30,7 +32,8 @@ function dialogOn(screen: Screen): Dialog | null {
 }
 
 /** Whether a tool may run. Which of its buttons the keys are on, only the colours tell. */
-function permission(box: readonly Cell[][], [[, title = ""] = [], ...parts]: string[][]): Dialog | null {
+function permission(box: readonly Cell[][], [head, ...parts]: string[][]): Dialog | null {
+  const title = head?.[1] ?? "";
   const line = box.findLast((row) => /^ +Allow once +(?:Always allow +)?Reject(?: |$)/.test(words(row)));
   if (!line) return null;
   const labels = words(line).match(/Allow once|Always allow|Reject/g)!, text = words(line);
@@ -76,7 +79,7 @@ function form(parts: string[][], columns: number): Dialog | null {
   return {
     asked: { text, about: lines.join("\n\n") || null, many, write, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
     ticks: rows.map(({ taken }) => taken), own: !writing ? null : last.label === OWN && last.more.length === 0 ? [] : [last.label, ...last.more],
-    page: `${pages} ${text}`, keys: rows.map((_, at) => at < 9 ? String(at + 1) : null),
+    page: [...pages ?? [], text].join("\n"), keys: rows.map((_, at) => at < 9 ? String(at + 1) : null),
   };
 }
 
