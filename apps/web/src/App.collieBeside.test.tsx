@@ -685,6 +685,30 @@ describe("a question card of the Collie, for the person who is elsewhere", () =>
     } finally { stop(); }
   });
 
+  it("alerts for each card that comes while the Collie stands at a prompt of its own, and for no end of one", async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    try {
+      await app(async ({ says, status }) => {
+        await says(connects());
+        await status("c1", "working");
+        await status("c1", "blocked");
+        expect(drops.splice(0)).toEqual(["c1 blocked"]);
+        later();
+        await says(asks(card("open")));
+        expect(drops.splice(0)).toEqual(["c1 blocked"]);
+        later();
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        expect(drops.splice(0)).toEqual(["c1 blocked"]);
+        later();
+        await status("c1", "blocked");
+        await says(asks(card("withdrawn", "q1", 2), card("open", "q2", 1, NOW + 9)));
+        await says(asks(card("withdrawn", "q1", 2), card("withdrawn", "q2", 2, NOW + 10)));
+        expect([tabSays("c1"), ...drops]).toEqual(["blocked"]);
+      }, { start: "m1" });
+    } finally { stop(); }
+  });
+
   it("leaves the Collie's own Chat as it is: at rest, and its box takes a message", async () => {
     await app(async ({ says, status }) => {
       await chatDrawn();

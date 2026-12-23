@@ -129,6 +129,24 @@ for (const runtime of ["herdr", "herdr-core"] as const) describe(runtime, () => 
     expect(await heard()).toEqual([ASKS]);
   });
 
+  it("tells each card that comes while the Collie stands at a prompt of its own, and no end of one", async () => {
+    const { is, ask, withdraw, heard, subscribe } = await start();
+    subscribe();
+    is("working", "blocked");
+    expect(await heard()).toEqual([ASKS]);
+    const cards: Ask[] = [];
+    for (const key of ["k1", "k2", "k3"]) {
+      cards.push(ask(key));
+      expect(await heard()).toEqual([ASKS]);
+      is("blocked");
+      // the book takes two at a time
+      if (cards.length === 2) withdraw(cards.shift()!);
+      expect(await heard()).toEqual([]);
+    }
+    for (const card of cards) withdraw(card);
+    expect(await heard()).toEqual([]);
+  });
+
   it("does not tell the same question again after a restart, a gap, a move or another conversation in its pane", async () => {
     const before = await start();
     before.subscribe();

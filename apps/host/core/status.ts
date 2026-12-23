@@ -837,13 +837,14 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }
   /**
    * A question card began to wait in the pane, or stopped (asks.ts). Each is a question of its own, also beside another:
-   * push hears the agent's own status between the two. The end tells nothing: the person was there, or the agent works on.
+   * push hears the agent's own status between the two, or that it works on where that is a prompt of its own. The end
+   * tells nothing: the person was there, or the agent works on.
    */
   function askChanged(paneId: string, waiting: boolean): void {
     // a pane that ended took its question along, and its end is told
     if (!roster.finishOwner(paneId)) return;
     const told = alertStatus(completions.current(paneId) ?? roster.pane(paneId)?.agent_status ?? "unknown", waitingOn(paneId));
-    if (waiting) push.onStatus(paneId, told).catch(logPushError);
+    if (waiting) push.onStatus(paneId, told === "blocked" ? "working" : told, "local", told).catch(logPushError);
     if (waiting || asking(paneId) || isAgentBusy(cards.alerted(paneId, told))) { alert(paneId, told); return; }
     push.closed(paneId);
     push.assume(paneId, told);

@@ -11,7 +11,9 @@ import type { Translate } from "./i18n.ts";
 
 /** `folder` tells a worktree from another one under the same workspace ID, which herdr gives out again. */
 export interface LookedAt { readonly machineId: string; readonly collie: string; readonly workspace: string; readonly folder: string }
-export interface Look extends LookedAt {
+/** `visit` counts the times the person went to one: a message that named it may be known to have gone only after the next. */
+export interface Visit extends LookedAt { readonly visit: number }
+export interface Look extends Visit {
   /** a message named it since: once it is no longer beside the Collie, the next one need not */
   readonly told: boolean;
   /** the person left it out, until they look at it again */
@@ -39,9 +41,9 @@ export function lookAt(machineId: string, snapshot: SessionSnapshot | null | und
 export function looked(looks: Looks, { machineId, collie, workspace, folder }: LookedAt, again: boolean): Looks {
   const at = { machineId, collie, workspace, folder };
   const before = looks.find((look) => ofCollie(look, at));
-  if (!before) return [...looks, { ...at, told: false, out: false }];
-  if (!sameLook(before, at)) return looks.map((look) => look === before ? { ...at, told: false, out: false } : look);
-  return again && (before.told || before.out) ? looks.map((look) => look === before ? { ...at, told: false, out: false } : look) : looks;
+  if (!before) return [...looks, { ...at, visit: 0, told: false, out: false }];
+  if (sameLook(before, at) && !again) return looks;
+  return looks.map((look) => look === before ? { ...at, visit: before.visit + 1, told: false, out: false } : look);
 }
 
 /** What stands on the screen without being gone to: the one named already stays the one, while it is there too. */
@@ -49,19 +51,21 @@ export function inSight(looks: Looks, shown: readonly LookedAt[]): Looks {
   return shown.reduce((now, at) => now.some((look) => shown.some((each) => sameLook(look, each)) && ofCollie(look, at)) ? now : looked(now, at, false), looks);
 }
 
-export const marked = (looks: Looks, at: LookedAt, mark: "told" | "out"): Looks =>
-  looks.some((look) => sameLook(look, at) && !look[mark]) ? looks.map((look) => sameLook(look, at) ? { ...look, [mark]: true } : look) : looks;
+export function marked(looks: Looks, at: Visit, mark: "told" | "out"): Looks {
+  const meant = looks.find((look) => sameLook(look, at) && look.visit === at.visit);
+  return !meant || meant[mark] ? looks : looks.map((look) => look === meant ? { ...look, [mark]: true } : look);
+}
 
 /** What a message to this Collie names now. A worktree that is gone is nothing to name. */
-export interface Named { readonly at: LookedAt; readonly beside: boolean; readonly name: string; /** another checkout of the project goes by the name too */ readonly shared: boolean }
+export interface Named { readonly at: Visit; readonly beside: boolean; readonly name: string; /** another checkout of the project goes by the name too */ readonly shared: boolean }
 export function named(looks: Looks, machineId: string, collie: string, snapshot: SessionSnapshot, shown: readonly LookedAt[]): Named | null {
   const look = looks.find((each) => ofCollie(each, { machineId, collie }));
   if (!look || look.out || snapshot.collies?.includes(collie) !== true) return null;
   const beside = shown.some((each) => sameLook(each, look));
   const workspace = collieWorktrees(snapshot, collie).find((each) => each.workspace_id === look.workspace && each.worktree?.checkout_path === look.folder);
   if (!workspace || (look.told && !beside)) return null;
-  const { machineId: machine, workspace: id, folder } = look;
-  return { at: { machineId: machine, collie, workspace: id, folder }, beside, name: workspace.label, shared: sharesName(snapshot, workspace) };
+  const { machineId: machine, workspace: id, folder, visit } = look;
+  return { at: { machineId: machine, collie, workspace: id, folder, visit }, beside, name: workspace.label, shared: sharesName(snapshot, workspace) };
 }
 
 const sharesName = (snapshot: SessionSnapshot, workspace: WorkspaceInfo): boolean =>
@@ -73,7 +77,7 @@ const NAME_CHARS = 80;
 
 /** The line itself, in the person's language: the name, and the branch and the folder, which only this worktree has. */
 export function lookLine({ at, beside, name }: Named, branch: string | null, t: Translate): string {
-  const short = plain(name), cut = short.length > NAME_CHARS ? `${short.slice(0, NAME_CHARS)}…` : short;
+  const short = plain(name), cut = short.length > NAME_CHARS ? `${short.slice(0, NAME_CHARS - 1)}…` : short;
   const worktree = `"${cut}" (${[...(branch === null ? [] : [plain(branch)]), plain(at.folder)].join(", ")})`;
   return `[${t(beside ? "Worktree open beside this chat: {worktree}" : "Worktree I looked at last: {worktree}", { worktree })}]`;
 }
@@ -85,14 +89,14 @@ export const withLook = (message: string, line: string): string => line === "" |
 export interface OfferedLook {
   readonly named: Named;
   readonly branch: string | null;
-  readonly mark: (at: LookedAt, mark: "told" | "out") => void;
+  readonly mark: (at: Visit, mark: "told" | "out") => void;
 }
 export const CollieLookContext = createContext<OfferedLook | null>(null);
 
 function readLook(value: unknown): Look[] {
   const look = value as Partial<Look> | null;
   if (!look || typeof look !== "object" || [look.machineId, look.collie, look.workspace, look.folder].some((part) => typeof part !== "string")) return [];
-  return [{ machineId: look.machineId!, collie: look.collie!, workspace: look.workspace!, folder: look.folder!, told: look.told === true, out: look.out === true }];
+  return [{ machineId: look.machineId!, collie: look.collie!, workspace: look.workspace!, folder: look.folder!, visit: Number(look.visit) || 0, told: look.told === true, out: look.out === true }];
 }
 
 /** This window's, as what stands beside its Collies is (lib/collieBeside.ts): a phone draws its page again often. */

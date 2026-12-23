@@ -9,7 +9,7 @@ import { DEFAULT_SETTINGS } from "../lib/settings-model.ts";
 
 const pane = "collie-look-pane", draftKey = `ovis:composer-draft:${pane}`;
 const LINE = '[Worktree open beside this chat: "fix-cart" (feat/fix-cart, /shop/fix-cart)]';
-const AT = { machineId: "local", collie: pane, workspace: "w2", folder: "/shop/fix-cart" };
+const AT = { machineId: "local", collie: pane, workspace: "w2", folder: "/shop/fix-cart", visit: 0 };
 let page: Page;
 let sent: unknown[][];
 let marks: string[];
@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 const offered = (more: Partial<OfferedLook["named"]> = {}, branch: string | null = "feat/fix-cart"): OfferedLook =>
-  ({ named: { at: AT, beside: true, name: "fix-cart", shared: false, ...more }, branch, mark: (at, mark) => { marks.push(`${mark} ${at.workspace}`); } });
+  ({ named: { at: AT, beside: true, name: "fix-cart", shared: false, ...more }, branch, mark: (at, mark) => { marks.push(`${mark} ${at.workspace}${at.visit > 0 ? ` visit ${at.visit}` : ""}`); } });
 const show = (look: OfferedLook | null, more: Partial<ComposerProps> = {}) => {
   const props: ComposerProps = { paneId: pane, agent: "claude", agentStatus: "idle", connected: true, autoFocus: false, onSend: (...args) => { sent.push(args); return result; }, onAbort: () => {}, onUploadImage: async () => "", ...more };
   return page.render(<CollieLookContext.Provider value={look}><Composer {...props} /></CollieLookContext.Provider>);
@@ -65,6 +65,17 @@ describe("the worktree a message to the Collie names", () => {
     await send("Merge this");
     expect(sent.map((args) => args[0])).toEqual([`Merge this\n\n${LINE}`]);
     expect(marks).toEqual([]);
+  });
+
+  it("is told on the visit its message named, where the person went back to it before the message was known to have gone", async () => {
+    let gone: (went: true) => void = () => {};
+    result = new Promise<true>((resolve) => { gone = resolve; });
+    await show(offered({ beside: false }));
+    await send("Merge this");
+    await show(offered({ beside: false, at: { ...AT, visit: 1 } }));
+    expect(marks).toEqual([]);
+    await act(async () => { gone(true); });
+    expect(marks).toEqual(["told w2"]);
   });
 
   it("can be left out, with the keys in the box after it", async () => {

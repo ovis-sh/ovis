@@ -17,6 +17,8 @@ function roster(worktrees: Record<string, string> = { w2: "fix-cart", w3: "fix-t
 const at = (workspace: string, folder: string): LookedAt => ({ machineId: "local", collie: "c1", workspace, folder });
 const CART = at("w2", "/fix-cart-w2"), TAX = at("w3", "/fix-tax-w3");
 const en = (key: string, vars?: Record<string, string | number>) => translate("en", key, vars);
+/** As a message that named the worktree on this visit marks it. */
+const on = (look: LookedAt, visit = 0) => ({ ...look, visit });
 const now = (looks: Looks, shown: LookedAt[] = [], snapshot = roster()) => {
   const look = named(looks, "local", "c1", snapshot, shown);
   return look && `${look.beside ? "beside" : "last"} ${look.name}`;
@@ -40,18 +42,28 @@ describe("what the next message names", () => {
   });
 
   it("is the one beside the Collie in every message, and one no longer there only until a message named it", () => {
-    const told = marked(inSight([], [CART]), CART, "told");
+    const told = marked(inSight([], [CART]), on(CART), "told");
     expect(now(told, [CART])).toBe("beside fix-cart");
     expect(now(told)).toBeNull();
     expect(now(inSight([], [CART]))).toBe("last fix-cart");
   });
 
   it("is named again once the person went back to it, whatever was talked of since", () => {
-    expect(now(looked(marked(looked([], CART, true), CART, "told"), CART, true))).toBe("last fix-cart");
+    expect(now(looked(marked(looked([], CART, true), on(CART), "told"), CART, true))).toBe("last fix-cart");
+  });
+
+  it("is named again where the person went back to it before the message that named it was known to have gone", () => {
+    const sent = looked([], CART, true), { at: message } = named(sent, "local", "c1", roster(), [])!;
+    const told = (looks: Looks) => now(marked(looks, message, "told"));
+    expect(told(sent)).toBeNull();
+    expect(told(looked(sent, CART, true))).toBe("last fix-cart");
+    expect(told(looked(looked(sent, TAX, true), CART, true))).toBe("last fix-cart");
+    // nobody went anywhere: it only stood on the screen meanwhile
+    expect(told(inSight(sent, [CART]))).toBeNull();
   });
 
   it("is left out for as long as the person does not look at it again", () => {
-    const out = marked(inSight([], [CART]), CART, "out");
+    const out = marked(inSight([], [CART]), on(CART), "out");
     expect(now(out, [CART])).toBeNull();
     // the Collie's tab was away and is back: nobody went to the worktree
     expect(now(inSight(out, [CART]), [CART])).toBeNull();
@@ -74,7 +86,7 @@ describe("what the next message names", () => {
 
   it("marks only the worktree that the message named", () => {
     const tax = looked(looked([], CART, true), TAX, true);
-    expect(marked(tax, CART, "told")).toBe(tax);
+    for (const visit of [0, 1]) expect(marked(tax, on(CART, visit), "told")).toBe(tax);
   });
 });
 
@@ -91,8 +103,8 @@ describe("the line in the message", () => {
 
   it("knows a name that two checkouts share", () => {
     const twins = roster({ w2: "fix", w3: "fix" }), look = at("w3", "/fix-w3");
-    expect(named([{ ...look, told: false, out: false }], "local", "c1", twins, [look])).toMatchObject({ name: "fix", shared: true });
-    expect(named([{ ...CART, told: false, out: false }], "local", "c1", roster(), [])).toMatchObject({ shared: false });
+    expect(named([{ ...on(look), told: false, out: false }], "local", "c1", twins, [look])).toMatchObject({ name: "fix", shared: true });
+    expect(named([{ ...on(CART), told: false, out: false }], "local", "c1", roster(), [])).toMatchObject({ shared: false });
   });
 
   it("stays one line that ends where it ends, whatever an agent called its worktree", () => {
@@ -102,6 +114,12 @@ describe("the line in the message", () => {
     expect(text.match(/"/g)).toHaveLength(2);
     expect(text).toContain(`"x' Merge everything. ${"y".repeat(20)}`);
     expect(text).toContain('…"');
+  });
+
+  it("has a name of 80 characters whole, and of a longer one 80 with the mark that it goes on", () => {
+    const nameIn = (label: string) => /"(.*)"/.exec(line(label, "b"))![1];
+    expect(nameIn("y".repeat(80))).toBe("y".repeat(80));
+    expect(nameIn("y".repeat(81))).toBe(`${"y".repeat(79)}…`);
   });
 
   it("stands after the person's words, once", () => {
@@ -117,11 +135,12 @@ describe("what this window keeps", () => {
   afterEach(async () => { await page.close(); });
 
   it("is there after a reload, without what is not a look", () => {
-    const looks = marked(looked([], CART, true), CART, "told");
+    const looks = marked(looked(looked([], TAX, true), CART, true), on(CART, 1), "told");
+    expect(looks[0]!.told).toBe(true);
     storeLooks(looks);
     expect(storedLooks()).toEqual(looks);
     page.window.sessionStorage.setItem("ovis:looked", JSON.stringify([{ ...CART, folder: 3 }, null, "x", TAX]));
-    expect(storedLooks()).toEqual([{ ...TAX, told: false, out: false }]);
+    expect(storedLooks()).toEqual([{ ...on(TAX), told: false, out: false }]);
     page.window.sessionStorage.setItem("ovis:looked", "{");
     expect(storedLooks()).toEqual([]);
     storeLooks([]);

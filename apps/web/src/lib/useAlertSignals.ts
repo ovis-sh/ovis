@@ -249,15 +249,16 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     settleByRoster(machine);
     tidyAlerts([machine]);
   }, []);
-  const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
+  /** `asks`: a question card began to wait in the pane, which is news whatever the agent itself says. */
+  const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef, asks = false) => {
     const key = paneStorageId(machine.id, message.pane_id);
     agentPanes.current.heard(key, message.agent_status);
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
     const own = statusToTell(message);
     const card = askingRef.current(machine.id).has(message.pane_id);
     const status = card ? "blocked" : own;
-    // a prompt of the agent itself beside its waiting card is one more question
-    const previous = card && own === "blocked" && pane && statusToTell(pane) !== "blocked" ? "working" : statusRef.current.get(key);
+    // a prompt of the agent itself beside its waiting card is one more question, and so is a card beside its prompt
+    const previous = own === "blocked" && (asks || (card && pane && statusToTell(pane) !== "blocked")) ? "working" : statusRef.current.get(key);
     statusRef.current.set(key, status);
     latest.current.get(machine.id)?.told.add(key);
     dismissResolvedAlert({ machineId: machine.id, paneId: message.pane_id }, previous, status);
@@ -289,7 +290,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
       if (due === "never") return;
       if (due === "wait") { held.current.set(key, { machineId: machine.id, tell: (machine, pane, word) => { tell({ inApp: true, notification: true }, undefined, { machine, pane, turn: turnAs(word) }); } }); return; }
     }
-    const agentKind = card && own !== "blocked" ? "question" : answered.current.has(pane) ? undefined : pane.agent_kind;
+    const agentKind = asks || (card && own !== "blocked") ? "question" : answered.current.has(pane) ? undefined : pane.agent_kind;
     if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }
     // the card and the sound do not name what is asked: they wait only where this device chose the two apart
     const alike = alertsAllow(alertsRef.current, "blocked", "permission") === alertsAllow(alertsRef.current, "blocked");
@@ -320,7 +321,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const own = statusToTell({ ...pane, ...toldStatus(pane) });
     statusRef.current.set(key, own);
     if (news) {
-      onPaneStatus(machine, { type: "pane-status", pane_id: paneId, agent_status: own, finish_id: pane.finish_id }, takeNotificationTargetRef);
+      onPaneStatus(machine, { type: "pane-status", pane_id: paneId, agent_status: own, finish_id: pane.finish_id }, takeNotificationTargetRef, true);
       return;
     }
     const next = toTell(machine.id, pane);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { inSight, lookAt, looked, marked, named, sameLook, storedLooks, storeLooks, type LookedAt, type Looks, type Named } from "./collieLook.ts";
+import { inSight, lookAt, looked, marked, named, sameLook, storedLooks, storeLooks, type LookedAt, type Looks, type Named, type Visit } from "./collieLook.ts";
 import { useSettingsSelector } from "./settingsSelectors.ts";
 
 interface OnScreen { readonly machineId: string; readonly snapshot: SessionSnapshot | null | undefined; readonly paneId: string | null }
@@ -23,7 +23,7 @@ export function useCollieLooks(inUse: OnScreen, beside: readonly OnScreen[]) {
     setLooks((now) => on ? inSight(used === null ? now : looked(now, used, went), shown) : NONE);
   }, [on, used, shown]);
   useEffect(() => { storeLooks(looks); }, [looks]);
-  const mark = useCallback((at: LookedAt, mark: "told" | "out"): void => setLooks((now) => marked(now, at, mark)), []);
+  const mark = useCallback((at: Visit, mark: "told" | "out"): void => setLooks((now) => marked(now, at, mark)), []);
   /** its name was pressed: also where it stands beside the Collie already */
   const lookAgain = useCallback((machineId: string, collie: string, workspace: string): void => {
     setLooks((now) => now.reduce((all, look) => look.machineId === machineId && look.collie === collie && look.workspace === workspace ? looked(all, look, true) : all, now));
