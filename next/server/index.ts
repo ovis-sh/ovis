@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, type Changes, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { changes, patch } from "./changes.ts";
 import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused } from "./files.ts";
 import { List } from "./list.ts";
@@ -22,7 +23,20 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen)|chat(?:\/([^/]+))?)$/;
+/** Why a file was not given, not written or not compared. */
+function refusal(error: unknown): Response {
+  if (error instanceof Refused) {
+    const answer = failure(error.status, error.code, error.message);
+    if (error.tag) answer.headers.set("etag", error.tag);
+    return answer;
+  }
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
+  return failure(500, "failed", "This could not be read or written");
+}
+
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -61,17 +75,16 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       const text = await request.bytes();
       if (access.aborted) return failure(403, "revoked", "This device may not write any more");
       return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, text) } });
-    } catch (error) {
-      if (error instanceof Refused) {
-        const answer = failure(error.status, error.code, error.message);
-        if (error.tag) answer.headers.set("etag", error.tag);
-        return answer;
-      }
-      const { code } = error as NodeJS.ErrnoException;
-      if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
-      if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
-      return failure(500, "failed", "The file could not be read or written");
-    }
+    } catch (error) { return refusal(error); }
+  }
+
+  /** What changed in the pane's repository, or in one file of it. */
+  async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
+    try {
+      const { folder } = await runtime.running(pane), path = asked.get("path");
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    } catch (error) { return refusal(error); }
   }
 
   return {
@@ -87,6 +100,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);
+      if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       const refused = use("POST");
       if (refused) return refused;

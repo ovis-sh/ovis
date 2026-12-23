@@ -233,6 +233,28 @@ export const Folder = z.object({
 });
 export type Folder = z.infer<typeof Folder>;
 
+/**
+ * GET /v1/panes/:pane/changes: the files of the pane's Git repository that are not as in its last commit, or with
+ * `?of=branch` as where its branch left the main one; what is not committed counts in both.
+ *
+ * With `?from=&path=`, and `&was=` for a renamed one, what changed in one of them since the commit `from`, as Git writes
+ * it, in plain text. One that is `new` has no such text: all of the file is.
+ */
+export const Changes = z.object({
+  /** The repository's folder, which every `path` begins in. */
+  root: z.string(),
+  /** null where no branch is checked out. */
+  branch: z.nullable(z.string()),
+  /** What the branch is compared with; null for the last commit. */
+  main: z.nullable(z.string()),
+  from: z.string(),
+  /** By path. `new`: Git does not know the file yet. The lines `added` and `removed`, null where Git does not count them. */
+  files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: z.enum(["new", "added", "changed", "renamed", "deleted", "conflict"]), added: z.nullable(z.number()), removed: z.nullable(z.number()) })),
+  /** There are more. */
+  cut: z.boolean(),
+});
+export type Changes = z.infer<typeof Changes>;
+
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 export type Failure = z.infer<typeof Failure>;
