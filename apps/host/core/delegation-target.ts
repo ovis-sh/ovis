@@ -123,8 +123,9 @@ export async function successorOf(snapshot: SessionSnapshot, pin: DelegationPin)
   const front = await agentInFront(pane.pane_id, pin.agent);
   if (!front) return front;
   const target = await pinTarget(snapshot, pane.pane_id);
-  // a Pi still unused as it got its task is not followed into a new process: nothing proves that one shows the same branch
-  const same = target?.pin.agent === pin.agent ? sameConversation(pin.binding, target.pin.binding) : undefined;
+  // a Pi still unused as it got its task is not followed into a new process: nothing proves that one shows the same branch,
+  // and one still unused itself has nothing of the task, though both are bound to the file they would write
+  const same = target?.pin.agent === pin.agent ? target.first !== target.pin.binding && sameConversation(pin.binding, target.pin.binding) : undefined;
   return same ? target!.pin : same === false ? null : undefined;
 }
 

@@ -849,12 +849,13 @@ describe("native task lifecycle", () => {
 
     // Pi names its branch anew in each process: nothing proves that a new one shows the branch that got the task
     it.each([["a Pi in use, and keeps its task on its session file only", false], ["a new Pi, and ends its task", true]])("takes no report of another branch once its person started again %s", async (_which, unused) => {
-      for (const session of ["first", "second"]) {
+      // the new process shows that session, written, or is still unused itself and would write it to the same file
+      for (const [session, empty] of [["first", false], ["second", false], ["first", true]] as const) {
         const { client, state, task, later, back } = await killed("pi", unused);
         await later(0, "unknown");
         back(state.pid + 1);
-        Object.assign(state, { session, selection: "sibling" });
-        expect([session, await later(WORKER_GONE_MS, "idle")]).toMatchObject([session, session === "first" && !unused ? { state: "working" } : { state: "unknown", reason: "task_worker_gone" }]);
+        Object.assign(state, { session, selection: "sibling", unused: empty });
+        expect([session, empty, await later(WORKER_GONE_MS, "idle")]).toMatchObject([session, empty, session === "first" && !unused && !empty ? { state: "working" } : { state: "unknown", reason: "task_worker_gone" }]);
         await expect(client.tasks.report(task.id, { by: "B", outcome: "completed", summary: "of another branch" })).rejects.toMatchObject({ code: "task_target_changed" });
         mock.restore();
       }

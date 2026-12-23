@@ -38,8 +38,10 @@ export class RestLooks {
 
   /** The runtime called the pane at rest: `tell` is run once, after its look, or now where none is to come. */
   told(paneId: string, tell: () => void): void {
-    this.rests.get(paneId)?.cancel?.();
-    const rest: Rest = { tell };
+    const before = this.rests.get(paneId);
+    before?.cancel?.();
+    // a read under way is still waited for, though it began before this
+    const rest: Rest = { looking: before?.looking === true, tell };
     this.rests.set(paneId, rest);
     if (this.owes(paneId)) rest.cancel = this.schedule(LOOK_MS, () => { if (rest.looking) rest.late = true; else this.tell(rest); });
     else this.tell(rest);

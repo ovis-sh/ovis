@@ -51,6 +51,20 @@ it("does not tell a rest as unread while a read of it is under way, however slow
   }
 });
 
+it("waits for a read under way also where the rest is told again meanwhile", () => {
+  const { rests, told, tell, timesOut } = looks();
+  rests.told("p", tell("first"));
+  const slow = rests.begin("p");
+  rests.told("p", tell("again"));
+  timesOut();
+  expect([told, rests.waits("p")]).toEqual([[], true]);
+  // it ends with a card, which is known by the end of its sweep
+  slow(true);
+  expect(told).toEqual([]);
+  rests.settle();
+  expect([told, rests.waits("p")]).toEqual([["again"], false]);
+});
+
 it("counts the reads that say nothing for as long as the pane rests, and tells its rest at once after the last of them", () => {
   const { rests, told, tell } = looks();
   for (let read = 0; read < FAILED_READS_END; read++) {
