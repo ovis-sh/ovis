@@ -45,6 +45,11 @@ export interface Agent {
 
   /** Its own record of what was said. */
   records?: Records;
+  /**
+   * While it works its pane stays in that conversation, as tried with the program: a new one waits for the end of the turn,
+   * or is refused. OpenCode and omp go to a new one at once, and their status tells nothing of it.
+   */
+  staysAtWork?: true;
   /** What is left of its accounts' allowance, as the program tells it. */
   limits?(): Promise<Omit<Limit, "kind" | "id" | "agent">[]>;
 }

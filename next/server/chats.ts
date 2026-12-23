@@ -36,16 +36,16 @@ export class Chats {
   async find(pane: string, said = ""): Promise<Found> {
     const at = Date.now();
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
-    const records = state && agentOf(state.agent)?.records;
-    if (!records) return { terminal, chat: null };
+    const agent = state && agentOf(state.agent), records = agent?.records;
+    if (!state || !records) return { terminal, chat: null };
     const pid = running.processes[0]?.pid, { mark, status } = state, busy = status === "working" || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
     const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
-    const agrees = paths[shown], sameStatus = busy && last?.mark === mark;
-    const record = agrees ?? (sameStatus || (busy && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
+    const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && last?.mark === mark;
+    const record = agrees ?? (sameStatus || (stays && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
     return { terminal, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
