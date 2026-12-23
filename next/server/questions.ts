@@ -15,6 +15,17 @@ export interface Look {
 /** For a dialog that only the terminal can show: the person is told that there is one. */
 const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
 
+/** Whether two questions read the same: one asked again, or still the same one. */
+export const alike = (one: Question, other: Question): boolean =>
+  JSON.stringify([one.text, one.about, one.options]) === JSON.stringify([other.text, other.about, other.options]);
+
+/** For so many questions it is remembered what became of them. */
+const KEPT = 1_000;
+function keep(map: Map<string, number>, id: string, value: number): void {
+  map.set(id, value);
+  if (map.size > KEPT) map.delete(map.keys().next().value!);
+}
+
 /**
  * The questions on the screens of the agents. A question's id says which time it was asked: it is made of the runtime's
  * mark, which moves on with every change of the status, and of what the dialog says. So the same dialog asked again is
@@ -50,7 +61,8 @@ export class Questions {
       const look = await this.look(pane);
       if (!look?.agent?.question || looks === 5) return look;
       const { question, state: { status } } = look;
-      if (question ? status === "blocked" && question.options.length > 0 : true) return look;
+      // no question is believed at the second look: a program that draws itself anew shows none for a moment
+      if (question ? status === "blocked" && question.options.length > 0 : looks > 1) return look;
       await Bun.sleep(100);
     }
   }
@@ -64,7 +76,7 @@ export class Questions {
   hand(id: string): string {
     const [like] = id.split("~") as [string];
     const times = (this.#answered.get(like) ?? 0) + 1;
-    this.#answered.set(like, times);
+    keep(this.#answered, like, times);
     return `${like}~${times}`;
   }
 
@@ -72,7 +84,7 @@ export class Questions {
     const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
-    if (!this.#seen.has(id)) this.#seen.set(id, Date.now());
+    if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());
     return { kind: "question", id, pane, asked: since ?? this.#seen.get(id)!, ...asked };
   }
 }

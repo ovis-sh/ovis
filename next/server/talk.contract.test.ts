@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import type { Question, Receipt } from "../protocol/v1.ts";
+import type { Entity, Question, Receipt } from "../protocol/v1.ts";
 import { createNext } from "./index.ts";
 import { LIVE, until } from "./live.fixture.ts";
-import { Questions } from "./questions.ts";
 import { scripted } from "./scripted.fixture.ts";
 
 /** The promises of the way from a tap to a terminal, each against a real runtime and an agent that keeps every byte it was typed. */
@@ -19,16 +18,23 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const agent = scripted(socket);
     await agent();
     let next = createNext(live.runtime, live.root);
-    let questions = new Questions(live.runtime);
+    /** What a client is told first. */
+    const entities = async (): Promise<Entity[]> => {
+      const reader = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+      const { value } = await reader.read();
+      await reader.cancel();
+      return (JSON.parse(new TextDecoder().decode(value).slice("data: ".length)) as { entities: Entity[] }).entities;
+    };
     const post = async (what: string, body: object): Promise<Receipt> => {
       const request = new Request(`http://pc/v1/panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) });
       return await (await next.fetch(request))!.json() as Receipt;
     };
     return {
       agent, post,
-      asked: () => until(async () => (await questions.settled(pane))?.question) as Promise<Question>,
+      /** The question the list shows, once it can be read. */
+      asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.options.length > 0)) as Promise<Question>,
       answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
-      restart() { next = createNext(live.runtime, live.root); questions = new Questions(live.runtime); },
+      restart() { next = createNext(live.runtime, live.root); },
       [Symbol.asyncDispose]: () => live[Symbol.asyncDispose](),
     };
   }
@@ -48,7 +54,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
 
   it("gives no answer to another question, also not to the same one asked again at once", async () => {
     await using ovis = await open();
-    await ovis.agent({ ask: ["ls", "ls", "rm -r build"] });
+    await ovis.agent({ ask: ["ls", "ls", "rm -r build"], after: 100 });
     const first = await ovis.asked();
     expect(await ovis.answer(first.id, 1)).toMatchObject({ result: "delivered" });
     const late = await ovis.answer(first.id, 1);

@@ -1,12 +1,12 @@
 import type { Press } from "../agents/agent.ts";
 import type { Answer, Receipt } from "../protocol/v1.ts";
-import type { Look, Questions } from "./questions.ts";
+import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
-/** For so long after a dialog has come up nothing is handed in: Claude passes over Enter for its first 150 ms or so, lest somebody answers by accident. */
+/** For so long after a dialog has come up nothing is typed: Claude passes over keys for its first 150 ms or so, lest somebody answers by accident. */
 const FRESH_MS = 400;
 /** On a PC so busy that a look takes seconds, time alone says nothing: so many looks it gets in any case. */
 const LOOKS = 12;
@@ -40,17 +40,21 @@ export class Talk {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         let look = await this.questions.look(pane);
         if (!last && look?.question?.id !== id) look = await this.questions.settled(pane);
+        const question = look?.question ?? null;
         // words of ours may have gone to what stands there now
-        if (look?.question?.id !== id) return last && "text" in last.press ? { result: "unclear" } : { result: "gone", now: look?.question ?? null };
+        if (!look || question?.id !== id) return last && "text" in last.press ? { result: "unclear" } : { result: "gone", now: question };
         const press = look.agent?.press?.(look.screen, { options, text });
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
-        if ("last" in press && this.questions.shownFor(id) < FRESH_MS) continue;
+        if (this.questions.shownFor(id) < FRESH_MS) continue;
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
-        if (still) return (await this.#see(pane, (now) => now?.question?.id !== still)).seen ? { result: "delivered" } : { result: "unclear" };
+        if (!still) continue;
+        // it is gone, or its like is asked anew. One that only is not drawn over yet stands there while the agent works
+        const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked"));
+        return { result: seen ? "delivered" : "unclear" };
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
