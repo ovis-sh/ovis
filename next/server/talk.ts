@@ -31,9 +31,12 @@ function shown(screen: string, words: string): number[] {
 }
 /** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
-  const bare = (row: string): string => squeezed(row).replace(/^[^\p{L}\p{N}[]+/u, "");
-  const first = bare(words.split("\n").find((row) => bare(row)) ?? "").slice(0, 10), all = Bun.stripANSI(screen).split("\n").map(bare);
-  return [all.filter((row) => row.includes(first) || /\[(?:paste|image)/i.test(row)).length, all.filter((row) => row.startsWith(first) || /^\[(?:paste|image)/i.test(row)).length];
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10);
+  const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
+    const at = [row.indexOf(first), row.search(/\[(?:paste|image)/i)].filter((found) => found >= 0);
+    return at.length ? [row.slice(0, Math.min(...at))] : [];
+  });
+  return [before.length, before.filter((row) => !/[\p{L}\p{N}]/u.test(row)).length];
 }
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
