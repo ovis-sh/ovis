@@ -526,6 +526,13 @@ const TYPED_COLOURS: Readonly<Record<string, readonly string[]>> = {
   opencode: ["2;238;238;238", "2;255;255;255"],
 };
 
+/** Whether the agent's own input box is drawn on this screen, empty or not; null for an agent whose box no recognizer knows. */
+export function inputBoxDrawn(agent: string | null | undefined, screen: ScreenSnapshot): boolean | null {
+  if (agent == null || !Object.hasOwn(DRAFT_RECOGNIZERS, agent)) return null;
+  const state = DRAFT_RECOGNIZERS[agent]!(screen);
+  return state !== "gone" && state !== "unknown";
+}
+
 export function readsTypedDraft(agent: string | null | undefined): boolean {
   return agent != null && REPORTS_TYPED.has(agent);
 }

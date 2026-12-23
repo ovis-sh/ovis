@@ -21,6 +21,7 @@ import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-
 import { agyBinding } from "../panes/agy-selection.ts";
 import { agySelectionToSend } from "./agy-redraw.ts";
 import { codexChatShown, type ShownCodexChat } from "../panes/codex-chat-shown.ts";
+import { requireTerminal } from "../panes/terminal-holder.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
@@ -236,6 +237,8 @@ export interface TargetWriterDeps {
 export interface TargetWriterOptions {
   /** Verified pane (or live getter once `pendingContext` resolves) so OmO/Codex checks always have the pane's cwd and metadata. */
   readonly pane?: HerdrPane | (() => HerdrPane | undefined) | undefined;
+  /** The pane's processes, as this send read them: Herdr 1 closes a connection that says nothing for 5 s, so the last look asks only the kernel. */
+  readonly processes?: (() => ProcessInfo | undefined) | undefined;
   readonly agentOnly?: boolean | undefined;
   readonly submittedAgyVisit?: string | undefined;
   /** The message itself: it tells Codex's box from a list where it starts like a row of one. */
@@ -264,6 +267,7 @@ export function isStandaloneCodexCommand(pane: HerdrPane | undefined, command: u
  * - Asynchronous `confirm()` (checked on the connected transport after connect / `hc attach`):
  *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, foreground PID+birth (`stillInFront`), and
  *   on Windows Codex's own input box on the live screen.
+ * - `hasTerminal()`, for a write into the terminal alone: no program the agent opened there takes the keys (terminal-holder.ts).
  *
  * Centralizing these on `Writer` eliminates per-path bypasses (#6646, #6651, #6659, #6671).
  */
@@ -383,9 +387,12 @@ export function createTargetWriter(
     return stillCurrent();
   };
 
+  const hasTerminal = () => requireTerminal(paneId, identity.agent, options.processes?.()).then(() => true, fail);
+
   const targetGuard: WriteTargetGuard = {
     confirm,
     stillCurrent,
+    hasTerminal,
     refusal: () => failure,
   };
   return { ...base, targetGuard };

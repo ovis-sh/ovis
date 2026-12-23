@@ -1,0 +1,35 @@
+{
+  "target": "apps/host/core/screen-waits.ts",
+  "mutants": [
+    {
+      "name": "each-refusal-starts-a-wait",
+      "before": "if (running === undefined) void this.look(paneId);",
+      "after": "void this.look(paneId);",
+      "breaks": "aPaneHasOneWait"
+    },
+    {
+      "name": "an-editor-gets-a-dialogs-time",
+      "before": "wait.forMs === Infinity ? Infinity : Math.min(running?.deadline ?? Infinity, this.now() + wait.forMs)",
+      "after": "running?.deadline ?? this.now() + wait.forMs",
+      "breaks": "noQueuedMessageIsForgotten"
+    },
+    {
+      "name": "a-look-at-an-earlier-screen-counts",
+      "before": "if (this.waits.get(paneId) !== wait) continue;",
+      "after": "",
+      "breaks": "nothingWrongWasLetGo"
+    },
+    {
+      "name": "a-wait-that-ended-is-kept",
+      "before": "      this.waits.delete(paneId);\n      this.letGo(paneId, wait);",
+      "after": "      this.letGo(paneId, wait);",
+      "breaks": "noQueuedMessageIsForgotten"
+    },
+    {
+      "name": "at-rest-lets-go-under-an-editor",
+      "before": "return this.waits.get(paneId)?.terminal === true;",
+      "after": "return false;",
+      "breaks": "afterAnEditorOnlyALookLetsGo"
+    }
+  ]
+}

@@ -244,6 +244,26 @@ describe("the recorded sinks", () => {
     expect(order).toEqual(["still:true", "confirm", "still:false"]);
   });
 
+  test.each(["text", "keys", "prompt"] as const)("asks whether the target has the terminal right before each %s write, and writes nothing where it has not", async method => {
+    let has = true;
+    const order: string[] = [];
+    const writer: Writer = {
+      kind: "ovis", source: "composer",
+      targetGuard: { stillCurrent: () => true, confirm: async () => { order.push("confirm"); return true; }, hasTerminal: async () => { order.push("terminal"); return has; } },
+    };
+    const results: boolean[] = [];
+    const handoff = async (check?: () => Promise<boolean>) => { results.push(await check!()); };
+    spyOn(herdr, "paneSendText").mockImplementation(async (...args) => handoff(args[4]));
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (...args) => handoff(args[4]));
+    spyOn(herdr, "agentPrompt").mockImplementation(async (...args) => handoff(args[5]));
+    for (has of [true, false]) {
+      if (method === "text") await inputController.sendText(writer, "p", "x");
+      else if (method === "keys") await inputController.sendKeys(writer, "p", ["Enter"]);
+      else await inputController.promptAgent(writer, "p", "x");
+    }
+    expect([results, order]).toEqual([[true, false], ["terminal", "confirm", "terminal"]]);
+  });
+
   test("refuses liveRequest synchronously when targetGuard.stillCurrent returns false", () => {
     let still = true;
     const writer: Writer = { kind: "ovis", source: "composer", targetGuard: { stillCurrent: () => still } };

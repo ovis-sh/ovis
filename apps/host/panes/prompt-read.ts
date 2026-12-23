@@ -10,7 +10,7 @@ import { ompTranscriptPath, paneRunsOmo } from "./transcript-paths.ts";
 import { ConversationNotStarted } from "../agents/common/conversation-shared.ts";
 import { codexTranscriptPath, paneCodexHomePlaced } from "../agents/codex/codex.ts";
 import { type QueuedQuestion, unansweredCodexQuestions } from "../agents/codex/codex-questions.ts";
-import { HerdrError, paneRead, paneScrollInfo } from "../herdr/client.ts";
+import { HerdrError, paneRead, paneScrollInfo, type ProcessInfo } from "../herdr/client.ts";
 import { ovisWriter, admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { piTranscriptPath } from "../agents/pi/pi.ts";
 import type { OmoAsks } from "../agents/common/omo-ask.ts";
@@ -980,7 +980,7 @@ export interface PromptRequestOptions {
   approvals?: ApprovalHub;
   answerDeadlineMs?: number;
   clock?: AnswerClock;
-  beforeKey?: ((paneId: string, agent: string, deadline: AbortSignal) => Promise<void>) | undefined;
+  beforeKey?: ((paneId: string, agent: string, deadline: AbortSignal, processes: () => Promise<ProcessInfo | null | undefined>) => Promise<void>) | undefined;
 }
 
 /**

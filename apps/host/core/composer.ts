@@ -20,6 +20,7 @@ import { codexMessageSelection, confirmCodexMessage } from "../agents/codex/code
 import { selectionCurrent } from "../panes/selection-current.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
 import { paneAgentOf } from "../panes/pane-agent.ts";
+import { requireTerminal } from "../panes/terminal-holder.ts";
 import { paneProcessRoots } from "../panes/transcript-paths.ts";
 import type { CommandSend } from "../panes/outcome.ts";
 import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.ts";
@@ -635,6 +636,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           noteSubmitted(paneId, pasted, undefined, sentAt);
           return;
         }
+        if (claude) await requireTerminal(paneId, identity?.agent, seen);
         if (claude && !sendAnyway) {
           if (clearDraft === undefined) {
             try {
@@ -723,6 +725,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         seen ??= hermesRoots?.processes;
         inTime();
         if (hermes) {
+          await requireTerminal(paneId, identity?.agent, seen);
           beforeScreen = await freeHermesInput(paneId, identity ?? undefined);
           inTime();
         }

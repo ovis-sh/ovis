@@ -14,6 +14,7 @@ import { hermesLauncherArgv, hermesRelaunchedArgv } from "../fixtures/hermes-ins
 import * as herdr from "../herdr/client.ts";
 import * as jobs from "../platform/foreground-job.ts";
 import * as agySelection from "./agy-selection.ts";
+import * as terminal from "./terminal-holder.ts";
 import { beforeKey } from "./prompt-answer-keys.ts";
 import { contentId, trustsAnswered } from "./prompt-askings.ts";
 import { readPrompt } from "./prompt-read.ts";
@@ -65,7 +66,8 @@ async function on<T>(name: string, run: () => Promise<T>): Promise<T> {
   try { return await run(); } finally { Object.defineProperty(process, "platform", platform); }
 }
 
-const spies = [looks, omoLooks, below, spyOn(bridge, "piAskActivity").mockResolvedValue("absent"), spyOn(agySelection, "agySelection").mockResolvedValue("first"),
+const holder = spyOn(terminal, "terminalHolder").mockResolvedValue(null);
+const spies = [looks, omoLooks, below, holder, spyOn(bridge, "piAskActivity").mockResolvedValue("absent"), spyOn(agySelection, "agySelection").mockResolvedValue("first"),
   spyOn(recordCards, "recordRequest").mockResolvedValue(null), spyOn(herdr, "agentGet").mockResolvedValue({} as never)];
 afterEach(() => { trustsAnswered.clear(); });
 afterAll(() => { for (const spy of spies) spy.mockRestore(); });
@@ -251,6 +253,21 @@ describe("an answer whose agent left the front after the card was read", () => {
 });
 
 describe("the look right before each key", () => {
+  test("one answer asks herdr once which processes the pane has, for all its keys", async () => {
+    await withPane("hermes", "blocked", hermesQuestion, async (pane) => {
+      inFront("hermes", "agent");
+      const { id } = (await card())!;
+      let at = 0;
+      pane.onSent = (key) => { if (key === "down") pane.screen = hermesQuestionAt(++at); };
+      holder.mockClear();
+      expect([await answer(id, { option_index: 1 }), pane.sent]).toEqual([{ status: 200, code: undefined }, ["down", "enter"]]);
+      const asks = holder.mock.calls.map(([, , known]) => known as () => Promise<herdr.ProcessInfo | null | undefined>);
+      looks.mockClear();
+      expect((await Promise.all(asks.map((ask) => ask()))).map((info) => info?.shell_pid)).toEqual([SHELL_PID, SHELL_PID]);
+      expect(looks).toHaveBeenCalledTimes(1);
+    });
+  });
+
   const look = (agent: string, signal = new AbortController().signal) => beforeKey("p_1", agent, signal).then(() => true, () => false);
 
   test.each(["omp", "pi", "hermes", "kiro", "agy", "devin", "claude"])("%s", async (agent) => {
@@ -264,6 +281,13 @@ describe("the look right before each key", () => {
     }
   });
 
+  // a card can stay on the screen above a window's editor, or below one that draws a line at a time
+  test.each(["claude", "hermes", "omp", "agy"])("sends %s none while a program it opened has the terminal", async (agent) => {
+    inFront(agent, "agent");
+    holder.mockResolvedValueOnce({ pid: 77, birth: 1, after: 60_000, tty: "/dev/pts/9", ownJob: false });
+    expect([await on("linux", () => look(agent)), await on("linux", () => look(agent))]).toEqual([false, true]);
+  });
+
   test.each(["omp", "hermes", "kiro"])("%s's ends with the answer's deadline, and sends nothing then", async (agent) => {
     looks.mockReset();
     looks.mockReturnValue(new Promise(() => undefined));
@@ -271,6 +295,14 @@ describe("the look right before each key", () => {
     const looked = on("linux", () => look(agent, deadline.signal));
     deadline.abort();
     expect(await looked).toBe(false);
+  });
+
+  test.each([["refuses", { pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true }], ["goes on", null]] as const)("what has the terminal decides once the deadline is over too: %s", async (_, program) => {
+    inFront("pi", "agent");
+    const deadline = new AbortController();
+    deadline.abort();
+    holder.mockResolvedValueOnce(program);
+    expect(await on("linux", () => look("pi", deadline.signal))).toBe(program === null);
   });
 });
 

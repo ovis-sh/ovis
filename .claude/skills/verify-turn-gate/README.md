@@ -37,8 +37,16 @@ keeps the queue waiting. Neither run predicts when the agent reads a message in 
 status at any time there is no moment at which nothing more comes. It does not ask that the
 message is sent: after the start timeout it is held, and the person sends it.
 
-Closing a Claude dialog restores the previous status only if it still applies. If a sender
-has since committed another message, the old status cannot prove that the new turn ended.
+Closing a Claude dialog, or a program the agent opened in its terminal (the editor of its Ctrl+G),
+restores the previous status only if it still applies. If a sender has since committed another
+message, the old status cannot prove that the new turn ended. A queue request refused for such a
+program at rest is queued with nothing typed, and waits for that program's end from then on. Until
+that wait is over the queue claims nothing, whatever says that the agent is at rest: under the
+program herdr can repeat what it read before.
+
+Two things about that wait are left out of the runs, because they decide nothing and would double
+`turns-moved`: a message the queue takes up while the wait runs, as it claims nothing, and a wait for
+the id a pane had before it moved, once no send under that id can meet it.
 
 ## What is real code and what is described
 
@@ -232,7 +240,14 @@ old delivery leases. It does not count a replacement as evidence that a turn fin
   between `committing` and the Enter's arrival (`limit-slow-enter`; with herdr alone reading, answering and telling its
   events in between, `turns-late-slow-enter` holds), or when an Enter that arrives
   during a turn waits in the agent's own queue past that turn's end and runs as a turn of its own
-  (`limit-own-queue`). A turn something else starts (typing at herdr's
+  (`limit-own-queue`). Nor can it when the queue's wait for a program the agent opened ends
+  before herdr has read the agent again (`limit-unread-program`): opened right after an Enter, it
+  covers a turn herdr has not read, and herdr goes on calling the agent at rest until it is closed,
+  longer than the 10 s that Enter's turn is waited for.
+  The main runs take it that herdr has read the agent by the wait's second
+  look (`terminalReturned` in `apps/host/panes/terminal-holder.ts`), 2 s after the first that found
+  the program gone, and has told its events too where none come late. Measured: 0.14 s after, Codex
+  0.179.0 without its hooks on Herdr 0.9.5, on a PC under heavy load. A turn something else starts (typing at herdr's
   terminal, a turn the agent resumes by itself) breaks no rule: `turns-other-turn` holds with such a
   turn. Also assumed: the agent begins a turn it has in its own queue, and herdr reads a turn's
   start, well within the 10 s start timeout, counted from the end of the send. After that timeout the wait is over, and a message

@@ -1,6 +1,6 @@
 import type { InteractivePrompt, PromptAnswer } from "../../../packages/protocol/protocol.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { HerdrError, paneRead } from "../herdr/client.ts";
+import { HerdrError, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
 
 const CARD = ovisWriter("card");
@@ -121,8 +121,10 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       // before each key: the look the key needs (beforeKey), then, for an omp card read under an open ask call, that
       // call is still the pane's one open call: omp asking again since the last read takes none of this card's keys
       const ompCall = agent === "omp" ? parsedPrompt?.ompCall : undefined;
+      let known: Promise<ProcessInfo | null | undefined> | undefined;
+      const processes = () => known ??= paneProcessInfo(body.pane_id).catch(() => { known = undefined; return null; });
       const guardKey = async (paneId: string, keyAgent: string, signal: AbortSignal): Promise<void> => {
-        await keyGuard(paneId, keyAgent, signal);
+        await keyGuard(paneId, keyAgent, signal, processes);
         // a key-driven card of pi's own goes to pi only while pi holds the pane (piOwnsInput)
         if (parsedPrompt?.responder?.startsWith("pi-") && !(await piOwnsInput(paneId))) throw new PiNotInFront("foreground");
         // dsh-tui's question card goes to dsh only while herdr still reports it waiting on the user: a dsh that died under

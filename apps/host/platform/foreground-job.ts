@@ -6,10 +6,10 @@
  * process. Only processes below `pid` and in its process group count: what the terminal's keyboard
  * reaches. Elsewhere (Windows has no foreground job) nothing is read.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { darwinArgv, darwinProcessGroup } from "./darwin-process.ts";
-import { argvWords } from "./linux-process.ts";
+import { argvOf, argvWords, childrenOf } from "./linux-process.ts";
 
 export interface JobProcess { pid: number; name: string; argv: string[] }
 
@@ -116,4 +116,89 @@ export async function jobProcessesBelow(pid: number, platform: string = process.
     if (platform === "darwin") return darwinBelow(pid);
   } catch { /* the process ended, or its /proc entry is not ours to read */ }
   return null;
+}
+
+/** A program an agent started and gave its terminal to. */
+export interface TerminalChild {
+  pid: number;
+  /** ticks after boot */
+  birth: number;
+  /** how long after the agent it started, in ms */
+  after: number;
+  tty: string;
+  /** it has a job of its own in front: the kernel stops the agent if that reads the terminal meanwhile */
+  ownJob: boolean;
+}
+
+/** An agent's launchers and the shells an editor is started through: a path of programs with one terminal is short. */
+const TERMINAL_DEPTH = 12;
+const statNow = (pid: number) => { try { return parseStat(readProc(`/proc/${pid}/stat`)); } catch { return null; } };
+/** `/dev/tty`: whichever terminal a process has */
+const OWN_TTY = 0x500;
+/** Whether a process's standard input is the terminal with the number `tty` (`stat`'s), and not one a program made for itself. */
+function hasInput(pid: number, tty: number): boolean {
+  const input = `/proc/${pid}/fd/0`;
+  // a file may be on a drive that no longer answers: only a terminal is asked for its number
+  try { return /^\/dev\/(?:pts\/|tty)/u.test(readlinkSync(input)) && [tty, OWN_TTY].includes(statSync(input).rdev); } catch { return false; }
+}
+/** `/dev/pts/7` for the number `stat` gives that terminal */
+const ptsPath = (tty: number): string => `/dev/pts/${(tty & 0xff) | (tty >>> 12 & 0xfff00)}`;
+const childrenBelow = (pid: number): Iterable<number> => { try { return new Set(childrenOf(pid, "skip")); } catch { return []; } };
+
+/**
+ * Linux: the program in the terminal's foreground, below the innermost process of the agent (`owns`), whose standard input
+ * is that terminal: an editor the agent opened, say. A tool server, a hook or a command of the agent's has a pipe, a
+ * socket or /dev/null there, so nothing below those is looked at. null where there is none, and where /proc does not say.
+ */
+export function linuxTerminalChild(shell: number, owns: (process: JobProcess) => boolean): TerminalChild | null {
+  if (!Number.isSafeInteger(shell) || shell <= 1) return null;
+  const terminal = statNow(shell);
+  if (terminal === null || !terminal.tty || !(terminal.front > 1)) return null;
+  let found: TerminalChild | null = null;
+  /** Goes down from `pid`, below `agent` and below what it `opened`; whether a process of the agent is there. */
+  const visit = (pid: number, own: typeof terminal, agent: typeof terminal | null, opened: TerminalChild | null, depth: number): boolean => {
+    const isAgent = owns({ pid, name: own.name, argv: argvOf(pid) ?? [] });
+    // an agent may keep others from reading what it has open (Codex does), so its own standard input is not asked for
+    if (!isAgent && pid !== shell && !hasInput(pid, terminal.tty)) return false;
+    const mine = !isAgent && agent !== null && opened === null && own.group === terminal.front
+      ? { pid, birth: own.birth, after: (own.birth - agent.birth) * 10, tty: ptsPath(terminal.tty), ownJob: own.group !== agent.group } : null;
+    let agentBelow = false;
+    for (const next of depth < TERMINAL_DEPTH ? childrenBelow(pid) : []) {
+      const at = statNow(next);
+      if (at !== null && at.state !== "Z" && at.tty === terminal.tty
+        && visit(next, at, isAgent ? own : agent, isAgent ? null : opened ?? mine, depth + 1)) agentBelow = true;
+    }
+    // what an agent stands below is its launcher; of two programs the newer one
+    if (mine !== null && !agentBelow && (found === null || mine.birth > found.birth)) found = mine;
+    return isAgent || agentBelow;
+  };
+  visit(shell, terminal, null, null, 0);
+  return found;
+}
+
+/**
+ * Whether the terminal takes whole lines, as it does for a shell script or `cat` and for no agent that draws its own input
+ * box. null where it does not say.
+ */
+export async function takesLines(tty: string): Promise<boolean | null> {
+  try {
+    const stty = Bun.spawn(["stty", "-F", tty, "-a"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...process.env, LC_ALL: "C" } });
+    const words = (await new Response(stty.stdout).text()).split(/[\s;]+/u);
+    return words.includes("icanon") ? true : words.includes("-icanon") ? false : null;
+  } catch { return null; }
+}
+
+/**
+ * Linux: whether `pid`, or a program below it that has the same terminal, waits in a read of it, as nano, `less` and `cat` do:
+ * what is typed goes there. The kernel's name for that wait is the one of a read from a socket too, so a program with a
+ * socket is not said to. False as well for one that waits another way (vim), and where the kernel names no waits.
+ */
+export function readsTerminal(pid: number, tty = statNow(pid)?.tty, depth = 0): boolean {
+  if (!tty || !hasInput(pid, tty)) return false;
+  const proc = `/proc/${pid}`;
+  try {
+    if (readdirSync(`${proc}/task`).some((task) => readProc(`${proc}/task/${task}/wchan`) === "wait_woken")
+      && !readdirSync(`${proc}/fd`).some((fd) => readlinkSync(`${proc}/fd/${fd}`).startsWith("socket:"))) return true;
+  } catch { /* it ended, or closed a file meanwhile */ }
+  return depth < TERMINAL_DEPTH && [...childrenBelow(pid)].some((child) => readsTerminal(child, tty, depth + 1));
 }

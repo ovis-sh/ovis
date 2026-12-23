@@ -98,6 +98,23 @@ describe("codexOwnScreenOpen", () => {
       "  Browsing · ↑↓/jk scroll · ←→/hl prompts · ⌃t details · ↵ rewind · esc back"].join("\n")), "under the composer").toBeTrue();
   });
 
+  it("knows the editor of Ctrl+G by the sentence under the box, which stays drawn while a window's editor is open", () => {
+    // Codex 0.179.0 with EDITOR="code --wait": 50, 40, 30, 24 and 16 columns
+    for (const end of ["Save and close external editor to continue.", "Save and close external editor to cont", "Save and close external edit", "Save and close externa", "Save and close"]) {
+      for (const box of ["› Ask Codex to do anything", "› a draft\n  of two lines"]) {
+        const screen = under(box, "", "  GPT-5.5 default · /home/user/work", `  ${end}`);
+        expect([end, codexOwnScreenOpen(screen), codexBoxShown(screen)]).toEqual([end, true, false]);
+      }
+    }
+    for (const rows of [
+      ["› Save and close external editor to continue.", "", "  GPT-5.5 default · /home/user/work", "  ← for agents · ? for shortcuts"],
+      ["› a draft", "  Save and close external editor to continue.", "", "  GPT-5.5 default · /home/user/work"],
+      ["› Ask Codex to do anything", "", "  GPT-5.5 default · /home/user/work ·", "  Save and close"],
+      ["› Ask Codex to do anything", "", "  GPT-5.5 default · /home/user/work", "  Save and close external editor to continue. Now"],
+      ["› Ask Codex to do anything", "", "  GPT-5.5 default · /home/user/work", "  Save"],
+    ]) expect([rows, codexOwnScreenOpen(under(...rows))]).toEqual([rows, false]);
+  });
+
   it("reads the prompt browser's label alone as its footer only on a screen as narrow as the panes Codex draws it in", () => {
     // 0.167.2 at 15 and at 10 columns (seen, not recorded): the transcript's last rows, then the label
     const at15 = ["/ T R A N S C R", "  >_ OpenAI Co…", "     …atch/proj", "› hello narrow", "  check", "■ Conversation", "interrupted -",

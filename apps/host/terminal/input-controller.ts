@@ -20,9 +20,11 @@ function confirmWrite(writer: Writer, check?: SendOptions["confirm"]): SendOptio
   const target = writer.kind === "ovis" ? writer.targetGuard : undefined;
   const confirmTarget = target?.confirm;
   const stillCurrent = target?.stillCurrent;
-  if (!confirmTarget && !stillCurrent) return check;
+  const hasTerminal = target?.hasTerminal;
+  if (!confirmTarget && !stillCurrent && !hasTerminal) return check;
   return async () => {
     if (stillCurrent && !stillCurrent()) return false;
+    if (hasTerminal && !await hasTerminal()) return false;
     if (check && !await check()) return false;
     if (confirmTarget && !await confirmTarget()) return false;
     // A dialog or foreground check can yield across a same-process thread/session switch.

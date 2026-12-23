@@ -11,6 +11,7 @@ import { pendingFault, pendingText, submitFraming, WithheldEnterError, type With
 import { type Client, type SocketLike, connectionOf, send } from "./connections.ts";
 import { hostConnection, personConnection } from "./connection-kinds.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
+import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import type { HerdrPane, PendingMessage, PendingRemoval } from "../../../packages/protocol/protocol.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { logSubmitRefused } from "../platform/connection-diagnostics.ts";
@@ -28,12 +29,13 @@ import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
 import { selectionCurrent } from "../panes/selection-current.ts";
+import { TERMINAL_HELD, TerminalHeldRefusal } from "../panes/terminal-holder.ts";
 import { claudeGeneration, claudeGenerationAt, claudeJustStarted, localClaude } from "../agents/claude/claude-selection.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
 import { taskKey, TaskReceipts } from "./task-receipts.ts";
 import type { HarnessTask } from "../agents/common/command-driver.ts";
-import { noAgent, type PendingContextRead, TARGET_CHANGED, targetChanged, type createPendingTextDispatch } from "./pending-dispatch.ts";
+import { noAgent, type PendingContextRead, TARGET_CHANGED, targetChanged, type createPendingTextDispatch, type PendingTextDispatch } from "./pending-dispatch.ts";
 import { isStandaloneCodexCommand, onlyShellInFront, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, type SubmittedTarget } from "./target-guard.ts";
 import { omoRequiresLivePin, omoSwitchedFrom } from "./omo-target.ts";
 import { takesKeys } from "./keyed-paste.ts";
@@ -66,11 +68,12 @@ export type PendingFramesContext = {
   requestBook: (client: Client) => PendingRequestBook<SubmitReply>;
   requestFingerprint: (message: Frame<"submit">, agentOnly: boolean) => string;
   pendingLease: (owner: Client, paneId: string) => BrowserLease;
-  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean, submittedOmoDisplayed?: string | null) => Promise<PendingContextRead>;
+  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean, submittedOmoDisplayed?: string | null, admitted?: boolean) => Promise<PendingContextRead>;
   pinPiSession: (submitted: ReturnType<typeof submittedPi> | undefined, identity: PendingIdentity, confirmed: boolean, processes?: ProcessInfo) => Promise<typeof PI_SESSION_UNKNOWN | undefined>;
   omoUnpinnedFault: (identity: PendingIdentity) => typeof TARGET_CHANGED | undefined;
   typedWhileOmpStarted: (paneId: string) => boolean;
   dispatchPendingText: ReturnType<typeof createPendingTextDispatch>;
+  waitForScreen: PendingTextDispatch["waitForScreen"];
   authorizePending: (owner: Client, paneId: string, lease: PendingLease) => void;
   replayPendingOutcome: (owner: Client, paneId: string, id: string) => boolean;
   draftConfirmations: WeakMap<SocketLike, Map<string, { draft: string | null; identity: PendingIdentity; box?: string | null; }>>;
@@ -97,7 +100,7 @@ export type PendingFramesContext = {
   LAUNCH_GONE: { code: string; message: string };
 };
 
-export function createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
+export function createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, waitForScreen, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
   // per connection and pane: the message whose Claude paste had its Enter withheld (WithheldEnterError), as pasted and where
   const withheldConfirmations = new WeakMap<SocketLike, Map<string, { text: string; identity: PendingIdentity; pasted: string }>>();
   function matchesTarget({ pane, identity }: Pick<PendingContextRead, "pane" | "identity">, target: string | undefined, agentOnly: boolean): boolean {
@@ -324,7 +327,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold";
             let context: PendingContextRead;
             try {
-              context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard, arrival.omoDisplayedSession);
+              context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard, arrival.omoDisplayedSession, true);
             } catch (error) {
               // A detach during the submission proof can precede even the lane's
               // first lease check. Preserve the pinned draft without write authority.
@@ -387,7 +390,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             const cardBlocked = context.cardBlocked || cardWaiting(message.pane_id);
             const native = agent !== undefined && canQueueText(agent, text) && (agent !== "claude" || localClaude(agent));
             if (native && agent === "codex") context.identity.requireEmptyCodexEditor = true;
-            let waited = false;
+            let waited = false, underProgram = false;
             if (!cardBlocked && (native || (!context.working && !held))) {
               // A request that raced the turn's finish still needs cancellable
               // paste + Enter; agent.prompt commits its key inside herdr.
@@ -401,6 +404,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
                   .finally(() => { pending.sent(message.pane_id); });
                 if (typed.ok) return { ...typed, sending_at: sendingAt };
                 if (typed.code === "pending_wait") waited = true;
+                else if (typed.code === "agent_blocked" && typed.check === TERMINAL_HELD) underProgram = !context.working && !pending.waiting(message.pane_id);
                 else if (!(native && (typed.code === "native_queue_unavailable" || (typed.code === "input_draft" && typed.refusal)))) return typed;
               }
             }
@@ -412,6 +416,13 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             requireTarget();
             const item = pending.enqueue(client, message.pane_id, message.id, text, lease!, context.identity, holdRow, agentOnly, initialHold);
             if (target !== undefined) item.message.pending_target = target;
+            // waits for the program's end from now on, as a queued message refused for it: what herdr says can be as old as the program
+            const before = pending.current(message.pane_id);
+            if (underProgram && isAgentAtRest(before)) {
+              const now = pending.mark(message.pane_id);
+              pending.observe(message.pane_id, "blocked", now);
+              waitForScreen(new TerminalHeldRefusal(), item, before, now);
+            }
             // the lease was last checked before the awaits above (pinPiSession, a send put off): a page that left the pane
             // meanwhile was held by holdPending before this row existed, so it is held now as that would have held it
             try {
@@ -608,7 +619,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             nonPiOnly: true, delegated, verified: current?.identity, clearDraft: message.clear_draft, confirmation: draftConfirmations.get(client)?.get(message.pane_id), withheld: withheldAction(),
             sendAnyway: message.send_anyway === true, agentOnly, sendNow: message.resend_id !== undefined, afterWriteFailure,
             writer: messageWriter("composer", client, message.pane_id, current?.identity, {
-              pane: current?.pane, agentOnly, text: framed.text,
+              pane: current?.pane, processes: () => current?.processes, agentOnly, text: framed.text,
               submittedAgyVisit: current?.identity.agent === "agy" ? arrival.agyVisit : undefined,
               standaloneCodexCommand,
             }), submittedClaude: claude,
