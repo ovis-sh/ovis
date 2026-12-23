@@ -96,6 +96,8 @@ describe("a pull request's reach into the browser jobs", () => {
 
   const NAMED_NOT_READ: Record<string, string[]> = {
     "scripts/conventions.test.ts": ["scripts/demo-server.ts"],
+    // the word, not the folder
+    "next/x": ["scripts/composer-draft-demo-regression.ts", "scripts/terminal-sync-output-regression.ts"],
   };
 
   it("reads a path a script names relative to its own folder, `../` included", () => {
