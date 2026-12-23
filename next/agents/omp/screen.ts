@@ -40,7 +40,7 @@ function approval({ title, parts: [body = [], keys = []] }: Box): Dialog | null 
   const rows: { pointer: boolean; label: string }[] = [];
   for (const line of body.slice(first)) {
     if (/^. \S/.test(line)) rows.push({ pointer: POINTED.test(line), label: line.slice(2) });
-    else rows.at(-1)!.label += ` ${line.trim()}`;
+    else if (rows.length > 0) rows.at(-1)!.label += ` ${line.trim()}`;
   }
   const before = body.slice(0, box < 0 ? first : box), about = before.map((line) => line.replace(/ ?[█│]$/, "")), cut = before.some((line) => /[█│…]$/.test(line));
   const dialog = pointed({
@@ -51,7 +51,8 @@ function approval({ title, parts: [body = [], keys = []] }: Box): Dialog | null 
 
 /** The questions of omp 18: a page for each, the answers under a line, and a page with a button at the end. */
 function ask({ parts: [heading = [], body = [], keys = []], columns }: Box): Dialog | null {
-  const words = heading.filter((line, at) => at > 0 || !line.startsWith(" ")), text = joined(words, columns);
+  // at the right edge it says that there is more of the question
+  const words = heading.filter((line, at) => at > 0 || !line.startsWith(" ")), cut = words.some((line) => / {2,}…$/.test(line)), text = joined(words, columns).replace(/ {2,}…/g, " …");
   if (!/(?:⏎|Enter|\u{f0311}) \w/u.test(joined(keys)) || !text) return null;
   const { head, rows, tail } = answersIn(body);
   if (text === "Review answers") {
@@ -61,7 +62,7 @@ function ask({ parts: [heading = [], body = [], keys = []], columns }: Box): Dia
   // its last answer opens a box to write in, so without it some are out of sight
   if (head.some(Boolean) || tail.some(Boolean) || !OTHER.test(rows.at(-1)?.label ?? "")) return null;
   const many = rows[0]!.many;
-  const asked: Asked = { text, about: null, many, write: false, options: options(rows.map(({ label }) => label), rows.map(({ more }) => more.length > 0 ? joined(more, columns - 4) : null)) };
+  const asked: Asked = { text, about: null, ...cut ? { cut } : {}, many, write: false, options: options(rows.map(({ label }) => label), rows.map(({ more }) => more.length > 0 ? joined(more, columns - 4) : null)) };
   return pointed(asked, rows, many ? rows.map(({ taken }) => taken) : []);
 }
 
