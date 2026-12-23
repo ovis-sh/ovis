@@ -32,6 +32,19 @@ export function joined(lines: readonly string[], columns = Infinity): string {
   return text;
 }
 
+/** Lines a terminal wrapped at `columns`, as they were before: a line goes on where the next one's first word had no room. */
+export function unwrapped(lines: readonly string[], columns: number): string[] {
+  const whole: string[] = [];
+  let width = 0;
+  for (const line of lines.map((line) => line.trim())) {
+    const word = Bun.stringWidth(line.split(" ")[0]!);
+    if (whole.length > 0 && width + 1 + word > columns) whole.push(`${whole.pop()}${width + word > columns && word >= columns ? "" : " "}${line}`);
+    else whole.push(line);
+    width = Bun.stringWidth(line);
+  }
+  return whole;
+}
+
 /** Whether these lines are `text`, wrapped anywhere: within a line every space counts. */
 export function showsText(lines: readonly string[], text: string): boolean {
   let rest = text.replace(/\s+/g, " ").trim();
