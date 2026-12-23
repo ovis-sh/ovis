@@ -80,6 +80,8 @@ jobs:
           # both sides are measured by this revision's harness
           rm -rf "$scratch/base/scripts/render-bench-panes"
           cp -R scripts/render-bench-panes "$scratch/base/scripts/"
+          # a base from before the engine moved has it in the old place
+          [ -d "$scratch/base/packages/terminal/ghostty" ] || sed -i 's#packages/terminal/ghostty#apps/web/src/lib/ghostty#' "$scratch/base/scripts/render-bench-panes/page.ts"
           (cd "$scratch/base" && bun install --frozen-lockfile) &
           base_install=$!
           fg_status=0
