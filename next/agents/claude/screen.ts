@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
+import { type Cell, cells, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -140,12 +140,6 @@ function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
   if (options.length < 2 || options.includes(null)) return null;
   const [name] = title.split(" Your ");
   return { ...on, take: "s", asked: { text: `${name} for this session`, about: null, many: false, write: false, options: options.flatMap((option) => option ?? []) } };
-}
-
-/** Lines without the indent they share. */
-function dedented(lines: readonly string[]): string {
-  const indent = Math.min(...lines.map((line) => line.search(/\S/)));
-  return lines.map((line) => line.slice(indent)).join("\n");
 }
 
 export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;

@@ -11,7 +11,7 @@ type Tool = Extract<Entry, { type: "tool" }>;
 export type Told =
   | Without<Exclude<Entry, Tool>, "id">
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
-  | { type: "answer"; call: string; ok: boolean; text: string };
+  | { type: "answer"; call: string; ok: boolean | null; text: string };
 
 /** Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same file. */
 export interface Place { id: string; parent: string | null; prompt: boolean }
