@@ -80,9 +80,10 @@ bun scripts/verify-ui.ts
 
 In CI, a PR's own run leaves out the integration tests, and takes the UI suites and the browser scripts that
 relate to its change ([scripts/ci-browser-select.ts](scripts/ci-browser-select.ts)). The merge queue runs the
-integration tests and every script before it merges, but for a change to `next/` alone, which leaves both to the
-[daily run](.github/workflows/full-ci.yml) on `main`. To run them all on a branch first:
-`gh workflow run ci.yml --ref <branch>`.
+integration tests and every script before it merges. A change to `next/` alone leaves both to the
+[daily run](.github/workflows/full-ci.yml) on `main`, and there and on its PR also the unit tests that read
+nothing of `next/` ([scripts/ci-next-tests.ts](scripts/ci-next-tests.ts)) and the jobs and models that cannot.
+To run them all on a branch first: `gh workflow run ci.yml --ref <branch>`.
 
 The **herdr-core live contract** job runs once against the hc Ovis ships. To run a live test
 locally, set `OVIS_TEST_HC_BIN` to that release's `herdr-core` executable. On a version bump,

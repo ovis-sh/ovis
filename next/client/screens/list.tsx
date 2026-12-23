@@ -37,12 +37,12 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   /** Finished and looked at on this device is as good as at rest. */
   const statusOf = ({ pc, pane }: Place): Status => isRead(seen, `${pc.address}|${pane.id}`, pane) ? "idle" : pane.status;
   const asked = ({ pc, pane }: Place): number => questionIn(pc, pane.id)?.asked ?? pane.since ?? 0;
-  // the one that has waited longest leads and new ones come in after it: nothing moves under a thumb
-  const waiting = (["blocked", "done"] as const).flatMap((status) => places.filter((place) => place.pane.agent && statusOf(place) === status).sort((a, b) => asked(a) - asked(b)));
+  // what an error stopped comes before what is finished; of each kind the one that has waited longest leads and new ones come in after it: nothing moves under a thumb
+  const waiting = (["blocked", "done"] as const).flatMap((status) => places.filter((place) => place.pane.agent && statusOf(place) === status).sort((a, b) => Number(b.pane.failed ?? false) - Number(a.pane.failed ?? false) || asked(a) - asked(b)));
   const limits = pcs.flatMap(({ entities }) => [...entities.values()].filter((entity): entity is Limit => entity.kind === "limit"));
   // the ones that wait stand on top already
   const others = places.filter((place) => place.pane.agent && !waiting.includes(place));
-  const busy = others.filter((place) => statusOf(place) === "working"), ready = others.filter((place) => !busy.includes(place));
+  const busy = others.filter((place) => statusOf(place) === "working" || place.pane.failed), ready = others.filter((place) => !busy.includes(place));
   // what is looked for shows also where it was folded away
   const agents = word !== "" || isOpen("agents", !narrow), rest = word !== "" || isOpen("ready", false);
   const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${ROW} pl-2 text-dim hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong`}>
@@ -136,7 +136,7 @@ function State({ place, status, sent }: { place: Place; status: Status; sent: re
   if (troubleIn(sent, place)) return <small className="flex-none text-xs text-blocked">{t.notHandedOver}</small>;
   if (openIn(sent, place)) return <small className="flex-none text-xs">{t.unsent}</small>;
   // nobody tells the status of a plain terminal
-  return place.pane.agent && <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} /></span>;
+  return place.pane.agent && <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={place.pane.failed} /></span>;
 }
 
 /** What waits: a row as the others, with what it is about under its name. */
@@ -151,9 +151,9 @@ function Waiting({ place, now, status, sent, chosen }: { place: Place; now: numb
       <span className="min-w-0 flex-1 leading-tight">
         <span className="flex items-baseline gap-2"><b className="truncate font-medium">{pane.title}</b>{at !== undefined && <small className="ml-auto flex-none text-xs text-dim">{ago(at, now)}</small>}</span>
         <small className="mt-0.5 block truncate text-xs text-dim">{troubleIn(sent, place) ? <span className="text-blocked">{t.notHandedOver}</span>
-          : status === "done" ? pane.said ?? t.finished : about ? <code>{about}</code> : question?.text ?? t.question}</small>
+          : status === "done" ? pane.said ?? (pane.failed ? t.stopped : t.finished) : about ? <code>{about}</code> : question?.text ?? t.question}</small>
       </span>
-      <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} /></span>
+      <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={pane.failed} /></span>
     </a></li>
   );
 }

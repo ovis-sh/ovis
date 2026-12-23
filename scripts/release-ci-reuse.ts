@@ -197,14 +197,21 @@ export function runProblem(run: Run): Finding | null {
  * was skipped once, its name's expressions unread and written GitHub's way.
  */
 export const NEXT_ONLY_SKIPS = [
+  "Native macOS session identity",
+  "Rust PTY host",
+  "Hook kill tests (container)",
   "Integration tests (${{ matrix.shard }}/${{ strategy.job-total }})",
   "Browser regression (ui-regression)",
   "Browser regression (other scripts${{ (((strategy.job-total > 1) && format(' {0}/{1}', matrix.shard, strategy.job-total)) || '') }})",
 ];
-const HEAVY_JOB = /^(Integration tests|Browser regression) \(/;
+/** Such a run's other jobs: Fast checks has one part, of its own name, so no run that lost a part passes for one. */
+export const NEXT_ONLY_JOBS = [
+  ...CI_JOBS.filter((name) => !NEXT_ONLY_SKIPS.includes(name) && !/^(?:Fast checks|Integration tests) \(/.test(name)),
+  "Fast checks (next)",
+];
 
 export function namesProblem(names: string[], nextOnly = false): string | null {
-  const expected = [...CI_JOBS, ...matrixJobs(CI_BROWSER_SHARDS)].filter((name) => !nextOnly || !HEAVY_JOB.test(name));
+  const expected = nextOnly ? NEXT_ONLY_JOBS : [...CI_JOBS, ...matrixJobs(CI_BROWSER_SHARDS)];
   const missing = expected.filter((name) => !names.includes(name));
   const unexpected = names.filter((name, index) => !expected.includes(name) || names.indexOf(name) !== index);
   if (missing.length + unexpected.length === 0) return null;
@@ -220,7 +227,7 @@ export function namesProblem(names: string[], nextOnly = false): string | null {
  * has ended without passing; a completed one is a yes only when every job belongs to that attempt
  * of that run, passed, and the names are ci.yml's. A skipped job is not a passed one, but with
  * `nextOnly` (a merge queue run of a change to next/ alone): then NEXT_ONLY_SKIPS may be skipped,
- * each of them and nothing else.
+ * each of them and nothing else, beside exactly NEXT_ONLY_JOBS.
  */
 export function jobsFinding(answer: unknown, run: Run, commit: Commit, nextOnly = false): Finding {
   const list = record(answer);
