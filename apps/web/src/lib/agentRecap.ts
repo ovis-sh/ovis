@@ -1,5 +1,5 @@
 import { displayWidth } from "../../../../packages/protocol/secret-prompt.ts";
-import type { ScreenRows } from "./terminalScreen.ts";
+import type { ScreenRows } from "../../../../packages/terminal/terminalScreen.ts";
 
 export interface AgentRecap {
   summary: string;

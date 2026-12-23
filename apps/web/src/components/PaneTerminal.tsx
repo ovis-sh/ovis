@@ -1,7 +1,7 @@
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fontSettled, terminalFontStack } from "../lib/fontFamily.ts";
-import type { GhosttyFit, GhosttyTerminal } from "../lib/ghostty/terminal.ts";
+import type { GhosttyFit, GhosttyTerminal } from "../../../../packages/terminal/ghostty/terminal.ts";
 import "./PaneTerminal.css";
 
 import { HerdrSocket } from "../lib/ws.ts";
@@ -22,7 +22,7 @@ import { paneLensFlags, type PeekRequest, type TerminalPeek } from "../lib/termi
 import { chatComposerMounted } from "../lib/paneLens.ts";
 import { useChatReadOnly } from "../lib/chatReadOnly.ts";
 import { FrameGate, inputRowState, readScreen, readScreenLines, readsInputRow, type InputRowState } from "../lib/inputRow.ts";
-import { frameRows } from "../lib/terminalScreen.ts";
+import { frameRows } from "../../../../packages/terminal/terminalScreen.ts";
 import { outcomeCommand } from "../lib/outcomeChip.ts";
 import { composerLift, greetingMemory, greetingFits, greetingFolder, roomOverComposer, showsGreeting } from "../lib/greeting.ts";
 import { answerHint, answerRefusal } from "../lib/promptAnswer.ts";
@@ -43,7 +43,7 @@ import { PanePlaceholder, PaneTerminalBanners } from "./PaneTerminalBanners.tsx"
 import { TerminalSelectionHandles, TerminalSelectionRow } from "./TerminalSelectionParts.tsx";
 import { HeldQueue, heldRowNotes } from "./HeldQueue.tsx";
 import { answerLeftFor, clearAnswerLeft, noteAnswerLeft, paneNoticeItems, subscribeAnswerLeft } from "./paneNotices.tsx";
-import type { TouchSelectionHandles } from "../lib/touchSelection.ts";
+import type { TouchSelectionHandles } from "../../../../packages/terminal/touchSelection.ts";
 import { SecretInput } from "./SecretInput.tsx";
 import "./ChatView.css";
 import "./ChatTimeline.css";
@@ -69,14 +69,14 @@ import type { TerminalColors } from "../lib/themes.ts";
 import { learnFromSend } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
-import { keyboardUp } from "../lib/keyboard.ts";
-import { keyboardControl } from "../lib/keyboardControl.ts";
+import { keyboardUp } from "../../../../packages/terminal/keyboard.ts";
+import { keyboardControl } from "../../../../packages/terminal/keyboardControl.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
 import { WebPanelContext } from "../lib/webPanel.ts";
 import { hyperlinkFilter } from "../lib/terminalFileLinks.ts";
 import { terminalLabel } from "../lib/terminalLabel.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
-import { MIRROR_WRAP_QUERY } from "../lib/terminalFold.ts";
+import { MIRROR_WRAP_QUERY } from "../../../../packages/terminal/terminalFold.ts";
 import { modalOpen } from "../lib/focus.ts";
 import { connectedSockets } from "../lib/paneTerminalShared.ts";
 import { useTerminalMount, type TerminalPasteReview, type TerminalSelectionOffer } from "../lib/useTerminalMount.ts";

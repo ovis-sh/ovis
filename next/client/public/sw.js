@@ -4,9 +4,9 @@ const PAGE = "/next/";
 const PATIENCE_MS = 1_500;
 const cache = caches.open("ovis-next");
 
-self.addEventListener("install", () => { self.skipWaiting(); });
-// the page that installed this one came past it, so it is read once more
-self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim().then(() => fetch(PAGE)).then(keep).catch(() => {})); });
+// the page that installs this one came past it, so it is read once more: here, for while it activates every page waits
+self.addEventListener("install", (event) => { event.waitUntil(fetch(PAGE).then(keep).catch(() => {}).then(() => self.skipWaiting())); });
+self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
 
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);

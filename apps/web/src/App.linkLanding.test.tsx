@@ -6,7 +6,7 @@ import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { SettingsDialog } from "./components/lazySurfaces.ts";
 import { installAppGlobals } from "./lib/appWindow.fixture.ts";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
-import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
+import { GhosttyTerminal } from "../../../packages/terminal/ghostty/terminal.ts";
 import * as targets from "./lib/notificationTarget.ts";
 import { holdIntervals, openPage, type Page } from "./lib/page.fixture.ts";
 import { SettingsProvider } from "./lib/settings.ts";

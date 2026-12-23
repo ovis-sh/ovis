@@ -1,6 +1,6 @@
 import { useContext, type RefObject } from "react";
 import { AppWindow, ClipboardCopy, Cpu, History, Image as ImageIcon, Keyboard, LockKeyhole, Mouse, MoveHorizontal, PanelBottom, TextCursorInput } from "lucide-react";
-import { RENDERER_CHOICES } from "../lib/ghostty/rendererPick.ts";
+import { RENDERER_CHOICES } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 
 import { secretFieldOn, terminalScrollbackBytes, useSettings } from "../lib/settings.ts";
 import type { TerminalDisplayMode } from "../lib/settings-model.ts";

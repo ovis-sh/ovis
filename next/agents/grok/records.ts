@@ -1,0 +1,68 @@
+import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import type { Records } from "../agent.ts";
+import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+
+const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
+
+/** The conversation Grok says this process is in, then the one herdr or its command names, then the newest of its folder. */
+const of: Records["of"] = async ({ folder, processes, session }) => {
+  const open: Json[] = await readFile(join(HOME, "active_sessions.json"), "utf8").then(JSON.parse).catch(() => []);
+  const names = [
+    ...processes.flatMap(({ pid }) => open.filter((own) => own["pid"] === pid).sort((a, b) => String(b["opened_at"]).localeCompare(String(a["opened_at"]))).map((own) => String(own["session_id"]))), session,
+    ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume|-s|--session-id)$/.test(argv[at - 1] ?? ""))),
+  ];
+  const sessions = join(HOME, "sessions");
+  const found = await Promise.all((await readdir(sessions).catch(() => [])).map(async (group) => {
+    // a long folder's group has a short name, and the folder in a file
+    const here = group === encodeURIComponent(folder) || (await readFile(join(sessions, group, ".cwd"), "utf8").catch(() => "")).trim() === folder;
+    const ids = await readdir(join(sessions, group)).catch(() => []);
+    return await Promise.all(ids.filter((id) => here || names.includes(id)).map(async (id) => {
+      const path = join(sessions, group, id, "updates.jsonl");
+      return await stat(path).then(({ mtimeMs }) => [{ path, mtimeMs }], () => []);
+    }));
+  }));
+  const rank = (path: string): number => { const at = names.indexOf(basename(dirname(path))); return at < 0 ? names.length : at; };
+  return found.flat(2).sort((a, b) => rank(a.path) - rank(b.path) || b.mtimeMs - a.mtimeMs).slice(0, 20).map(({ path }) => path);
+};
+
+/** What an update says to a person. */
+function tell(line: Json): Told[] {
+  const { update, _meta: meta } = line["params"] as { update: Json; _meta?: Json };
+  const at: number | null = meta?.["agentTimestampMs"] ?? (line["timestamp"] * 1000 || null);
+  const text = (type: "text" | "thinking" | "note", words: unknown): Told[] => typeof words === "string" && words.trim() ? [{ type, at, text: words.trim() }] : [];
+  switch (update["sessionUpdate"]) {
+    case "user_message_chunk": {
+      const words = textOf([update["content"]]).trim();
+      return words && !update["_meta"]?.hideFromScrollback ? [{ type: "user", at, text: words, files: [] }] : [];
+    }
+    case "agent_message_chunk": return text("text", update["content"].text);
+    case "agent_thought_chunk": return text("thinking", update["content"].text);
+    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {} }];
+    case "tool_call_update": {
+      const { status, content, rawOutput: raw } = update;
+      if (status !== "completed" && status !== "failed") return [];
+      return [{
+        type: "answer", call: update["toolCallId"], ok: status === "completed" && !raw?.exit_code,
+        text: textOf((content ?? []).flatMap((block: Json) => block["content"] ?? [])) || String(raw?.Content?.content ?? raw?.EditsApplied?.tool_output_for_prompt ?? ""),
+      }];
+    }
+    // what the model's service answered in the place of a reply
+    case "retry_state": return update["type"] === "failed" ? text("note", update["message"]) : [];
+    case "turn_completed": return update["stop_reason"] === "cancelled" ? text("note", "Turn cancelled") : [];
+    case "auto_compact_completed": return text("note", ["Conversation summarized", update["summary_preview"]].filter(Boolean).join("\n\n"));
+    default: return [];
+  }
+}
+
+const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block["type"] === "text" ? block["text"] : `[${block["type"]}]`).join("\n");
+
+export const records = jsonlRecords({
+  of, tell,
+  place: ({ params }) => {
+    const { update } = params;
+    if (update.sessionUpdate === "rewind_marker") return { without: String(update.target_prompt_index) };
+    return update.sessionUpdate === "user_message_chunk" ? { id: String(update._meta.promptIndex), parent: null, prompt: false } : null;
+  },
+});

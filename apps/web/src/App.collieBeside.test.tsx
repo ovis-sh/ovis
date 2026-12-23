@@ -11,7 +11,7 @@ import * as timelineLoader from "./components/chatTimelineLoader.ts";
 import { installAppGlobals } from "./lib/appWindow.fixture.ts";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
 import { DROPLET_REPEAT_MS, onDroplet } from "./lib/droplet.ts";
-import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
+import { GhosttyTerminal } from "../../../packages/terminal/ghostty/terminal.ts";
 import { changedProps, memoProps } from "./lib/memoProps.fixture.ts";
 import { actUntil, openPage, reactProps, type Page } from "./lib/page.fixture.ts";
 import { SettingsProvider, useSettings } from "./lib/settings.ts";

@@ -3,8 +3,8 @@ import { modifyOtherKeysLevel } from "./keys.ts";
 import { parseOsc52 } from "./osc52.ts";
 import { reserveOsc52Copy, type Osc52Reservation } from "./osc52Clipboard.ts";
 import { hasNativeClipboardWrite, writeOsc52Clipboard } from "./clipboard.ts";
-import { createSecretScreen, throttledReads } from "./secretScreen.ts";
-import { screenRows, terminalScreen } from "./terminalScreen.ts";
+import { createSecretScreen, throttledReads } from "../../../../packages/terminal/secretScreen.ts";
+import { screenRows, terminalScreen } from "../../../../packages/terminal/terminalScreen.ts";
 import type { TerminalMount, Disposable, OutputMode } from "./terminalMountContext.ts";
 
 /**

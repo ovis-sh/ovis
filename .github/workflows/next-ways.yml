@@ -19,7 +19,7 @@ jobs:
   ways:
     name: Ways through the new client
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +35,7 @@ jobs:
       - name: Install the browsers
         run: |
           bash scripts/ci-drop-microsoft-apt.sh
-          sudo bash scripts/ci-bounded-retry.sh 300 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps webkit
+          sudo bash scripts/ci-bounded-retry.sh 120 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps webkit
           bun node_modules/playwright-core/cli.js install --only-shell chromium webkit
       - name: Walk them
         run: bun next/ways/run.ts
