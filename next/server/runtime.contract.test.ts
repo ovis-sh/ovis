@@ -93,7 +93,14 @@ describe("the list of a real runtime", () => {
       await hc("run", "--bg", "--no-parent", "--cwd", join(root, "api"), "--label", "herdr.space=2", "sleep", "60");
       const runtime = core(socket);
       await until(() => runtime.read(), ({ panes }) => panes[0]?.status === "blocked");
-      await follow(new List(runtime, "test", 50), () => ask(socket, "terminal.keys", { terminal: "t1", keys: ["enter"] }), () => hc("server", "stop"));
-    } finally { await hc("server", "stop").catch(() => undefined); }
+      await follow(new List(runtime, "test", 50), () => ask(socket, "terminal.keys", { terminal: "t1", keys: ["enter"] }), async () => {
+        // not `server stop`, which ends the terminals first and answers for a moment that there are none
+        process.kill((await ask(socket, "server.status") as { pid: number }).pid, "SIGKILL");
+      });
+    } finally {
+      // the terminals live on in a process of their own: only a core that is asked to stop ends that too
+      await hc("server", "start").catch(() => undefined);
+      await hc("server", "stop").catch(() => undefined);
+    }
   }, 60_000);
 });
