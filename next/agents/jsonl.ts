@@ -128,7 +128,10 @@ export function jsonlRecords({ of, tell: told, place = () => null }: {
       if ("after" in from) {
         const after = Number(from.after);
         if (after > size) return null;
-        const lines = standing(await linesIn(file, Math.max(0, after - WINDOW), size), place, after);
+        // the line before is needed to see that somebody went back
+        let window = WINDOW, near = await linesIn(file, Math.max(0, after - window), size);
+        while (window < after && !near.some(({ at }) => at < after)) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
+        const lines = standing(near, place, after);
         return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, lines.at(-1)?.end ?? after);
       }
       const end = from.before === undefined ? size : Number(from.before);
