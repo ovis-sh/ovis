@@ -94,7 +94,8 @@ export class Talk {
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation) {
-        if ((await this.chats.find(pane)).chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
+        const { chat } = await this.chats.find(pane);
+        if (!chat?.sure || chat.conversation !== conversation) return { result: "refused", why: "conversation" };
         // reading the records takes long enough for somebody to type something
         before = await this.#look(pane);
       }

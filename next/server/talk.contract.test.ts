@@ -154,8 +154,8 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await ovis.agent({ said: ovis.record("a", login) });
     await other.agent({ said: ovis.record("b", invoice) });
     const inRecord = ({ from }: Chat): boolean => from === "record";
-    const first = await until(() => ovis.chat(), inRecord);
-    expect([first, await until(() => other.chat(), inRecord)].map(texts)).toEqual([login, invoice]);
+    const first = await until(() => ovis.chat(), inRecord), theirs = await until(() => other.chat(), inRecord);
+    expect([first, theirs].map(texts)).toEqual([login, invoice]);
 
     // it goes on, and the list says so
     const from = { conversation: first.conversation!, after: first.after! }, mark = await ovis.mark();
@@ -173,9 +173,15 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect((await ovis.agent()).typed).toBe("");
     expect(await ovis.message("Go on", { conversation: moved.conversation })).toMatchObject({ result: "delivered" });
 
-    // what no record agrees with is its terminal's text, and no other conversation
-    await other.agent({ said: ["● Nobody wrote this down."] });
-    const screen = await until(() => other.chat(), ({ from }) => from === "screen");
+    // a long answer that is not written down yet hides all of it: within one turn it is the same
+    expect((await ovis.chat()).conversation).toBe(moved.conversation);
+    await ovis.agent({ said: ["● A long answer."] });
+    expect((await ovis.chat()).conversation).toBe(moved.conversation);
+
+    // what no record agrees with is its terminal's text, and no other conversation: also when it is at work by then
+    await other.agent({ said: ["● Nobody wrote this down."], working: true });
+    const screen = await until(() => other.chat(), ({ from }) => from === "screen", 5_000);
+    expect(await other.message("Go on", { conversation: theirs.conversation })).toMatchObject({ result: "refused", why: "conversation" });
     expect(screen).toMatchObject({ conversation: null, fresh: true, entries: [{ type: "text", text: expect.stringContaining("Nobody wrote this down.") }] });
   }, 60_000);
 });

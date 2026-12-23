@@ -4,8 +4,8 @@ import type { Chat } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
-/** A pane's terminal, and the record that agrees with it, where one does. */
-interface Found { terminal: string; chat: { conversation: string; records: Records; record: string } | null }
+/** A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a moment ago. */
+interface Found { terminal: string; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
 
@@ -13,7 +13,7 @@ export interface From { conversation?: string | undefined; before?: string | und
 const LINES = 300;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
 const WATCHED = 8;
-/** Between two looks this close together nobody ends a turn, goes to another conversation and has it at work. */
+/** Between two looks this close together hardly anybody ends a turn, goes to another conversation and has it at work. */
 const CLOSE_MS = 3_000;
 
 /**
@@ -21,7 +21,7 @@ const CLOSE_MS = 3_000;
  * `/clear`, `/resume` and whatever else moves a program on to another record, without knowing any of them.
  */
 export class Chats {
-  /** What agreed with a pane's terminal last, and how the pane was at the last look. */
+  /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. */
   #known = new Map<string, { record: string; pid: number | undefined; mark: string; busy: boolean; at: number }>();
   /** The lines a record is known by, as long as it has not grown. */
   #lines = new Map<string, { size: number; lines: string[] }>();
@@ -38,11 +38,11 @@ export class Chats {
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const at = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
-    const sameTurn = busy && last && (last.mark === mark || (last.busy && Date.now() - last.at < CLOSE_MS));
-    const record = paths[at] ?? (sameTurn ? known : undefined);
+    const agrees = paths[at], sameStatus = busy && last?.mark === mark;
+    const record = agrees ?? (sameStatus || (busy && last?.busy && Date.now() - last.at < CLOSE_MS) ? known : undefined);
     if (!record) { this.#known.delete(pane); return { terminal, chat: null }; }
-    this.#known.set(pane, { record, pid, mark, busy, at: Date.now() });
-    return { terminal, chat: { conversation: Bun.hash(record).toString(36), records, record } };
+    this.#known.set(pane, { record, pid, mark: agrees ? mark : last!.mark, busy, at: Date.now() });
+    return { terminal, chat: { conversation: Bun.hash(record).toString(36), records, record, sure: agrees !== undefined || sameStatus } };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
