@@ -148,7 +148,7 @@ describe("ci.yml's use of them", () => {
     expect(ci.jobs["changes"]!.outputs).toMatchObject({ browser_scripts: "${{ steps.related.outputs.scripts }}", browser_parts: "${{ steps.related.outputs.parts }}" });
   });
 
-  it("names some only in CI's own run of a pull request that the merge queue has not turned back", () => withTempDir("ci-related-", async (dir) => {
+  it("names some only in CI's own run of a pull request that the merge queue has not let go", () => withTempDir("ci-related-", async (dir) => {
     const git = (...args: string[]): void => {
       const result = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir } });
       if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -167,13 +167,13 @@ describe("ci.yml's use of them", () => {
     git("switch", "-q", "main");
     commit("another-pull-request.ts");
     git("merge", "-q", "--no-ff", "-m", "the run's merge commit", "topic");
-    // a gh that says why the queue let #11 and #12 go, and a bun that prints the paths it was given
+    // a gh that counts the times the queue let a pull request go, #12 alone once, and a bun that prints the paths it was given
     mkdirSync(join(dir, "bin"));
     writeFileSync(join(dir, "bin/gh"), `#!/bin/sh
 [ -z "$GH_DOWN" ] || exit 1
 case "$*" in
-  *"owner=o "*"name=r "*"number=11 "*REMOVED_FROM_MERGE_QUEUE_EVENT*) printf '%s\\n' manual merge_conflict;;
-  *"owner=o "*"name=r "*"number=12 "*REMOVED_FROM_MERGE_QUEUE_EVENT*) printf '%s\\n' manual failed_checks merge_conflict;;
+  *"owner=o "*"name=r "*"number=1 "*REMOVED_FROM_MERGE_QUEUE_EVENT*) echo 0;;
+  *"owner=o "*"name=r "*"number=12 "*REMOVED_FROM_MERGE_QUEUE_EVENT*) echo 1;;
 esac
 `, { mode: 0o755 });
     writeFileSync(join(dir, "bin/bun"), '#!/bin/sh\necho "$1 $(tr \'\\n\' \' \')"\n', { mode: 0o755 });
@@ -187,9 +187,8 @@ esac
     expect(await said({})).toEqual([0, "scripts/ci-browser-select.ts apps/one.ts apps/two.ts \n"]);
     // the merge queue, main, a run by hand, a Release's call of this workflow, a change that cannot reach the jobs
     for (const other of [{ GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }, { GITHUB_WORKFLOW: "Release" }, { BROWSER: "false" }]) expect(await said(other)).toEqual([0, ""]);
-    // out of the queue by hand or for a conflict, and for a failed check
-    expect((await said({ NUMBER: "11" }))[1]).toBe((await said({}))[1]);
-    expect(await said({ NUMBER: "12" })).toEqual([0, ""]);
+    // let go by the queue before, and an answer that says neither
+    for (const number of ["12", "13"]) expect(await said({ NUMBER: number })).toEqual([0, ""]);
     // a failure names nothing, and does not fail the job
     expect(step["continue-on-error"]).toBe(true);
     expect(await said({ GH_DOWN: "1" })).toEqual([1, ""]);
