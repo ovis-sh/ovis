@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keep } from "./upload.ts";
 
-const body = (...parts: Uint8Array[]): ReadableStream<Uint8Array> => new Response(new Blob(parts as BlobPart[])).body!;
+const body = (...parts: Uint8Array[]): ReadableStream<Uint8Array> => new ReadableStream({ start(stream) { for (const part of parts) stream.enqueue(part); stream.close(); } });
 
 it("keeps an attached file beside the work, under a name of its own that cannot leave the folder", async () => {
   const folder = mkdtempSync(join(tmpdir(), "upload-"));

@@ -13,7 +13,7 @@ const texts = ({ entries }: Chat): string[] => entries.flatMap((entry) => "text"
 
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
-  /** Ovis with an agent in a pane: `post` sends a request, `restart` ends Ovis and starts it again, `another` opens a second agent. */
+  /** Ovis with an agent in a pane: `restart` ends Ovis and starts it again, `another` opens a second agent. */
   async function open() {
     const live = await start();
     process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
@@ -39,6 +39,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
+        stop: () => post("stop", {}),
         /** What the list tells of its chat. */
         mark: async () => (await entities()).flatMap((entity) => entity.kind === "pane" && entity.id === pane ? [entity.chat] : [])[0],
         chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
@@ -85,8 +86,8 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect((await Promise.all([ovis.message("Fix it"), ovis.message("and\nthis")])).map(({ result }) => result)).toEqual(["delivered", "delivered"]);
     expect((await ovis.agent()).messages).toEqual(["Fix it", "Fix it", "and\nthis"]);
     // and it stops when it is told to, once
-    expect(await ovis.post("stop", {})).toMatchObject({ result: "delivered" });
-    expect(await ovis.post("stop", {})).toMatchObject({ result: "delivered" });
+    expect(await ovis.stop()).toMatchObject({ result: "delivered" });
+    expect(await ovis.stop()).toMatchObject({ result: "delivered" });
     expect((await ovis.agent()).typed).toEndWith(`${ENTER}\x1b`);
   }, 60_000);
 
