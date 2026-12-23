@@ -15,6 +15,8 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
+  /** By pane, the agent that was at rest there and asked nothing at the last reading; unknown while nobody listened. */
+  #resting: Map<string, string> | undefined;
   /** By pane, the questions of the last reading. */
   #asking = new Map<string, Question>();
   /** By pane, until when it is looked at because something was typed into it. */
@@ -58,6 +60,7 @@ export class List {
       if (this.#listeners.size > 0) await this.refresh();
     }
     this.#watching = false;
+    this.#resting = undefined;
   }
 
   async #read(): Promise<void> {
@@ -73,9 +76,14 @@ export class List {
     }
   }
 
-  /** Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first seconds. */
+  /**
+   * Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first
+   * seconds. It also calls an agent at rest that waits in a dialog it does not know: so one that has just come to rest is
+   * looked at for a while.
+   */
   async #ask(panes: readonly Pane[]): Promise<void> {
-    for (const { id, status } of panes) if (status === "working" && this.#expected.has(id)) this.expect(id);
+    const resting = new Map(panes.flatMap(({ id, agent, status }) => agent && (status === "idle" || status === "done") ? [[id, agent.id] as const] : [])), were = this.#resting;
+    for (const { id, status } of panes) if ((status === "working" && this.#expected.has(id)) || (were && resting.has(id) && were.get(id) !== resting.get(id))) this.expect(id);
     const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
@@ -85,6 +93,10 @@ export class List {
     // only now: while nobody listened nobody looked either
     for (const [id, end] of this.#expected) if (end < Date.now()) this.#expected.delete(id);
     this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
+    // at the first reading each may wait in one for long. They are looked at once, and at the next: that list is not to wait for them all
+    if (!were) for (const id of resting.keys()) if (!this.#expected.has(id)) this.#expected.set(id, 0);
+    for (const id of this.#asking.keys()) resting.delete(id);
+    this.#resting = resting;
   }
 
   #take(entities: readonly Entity[]): void {

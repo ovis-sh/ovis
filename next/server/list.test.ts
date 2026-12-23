@@ -57,6 +57,28 @@ it("shows a dialog that a message opened, however long the agent worked before, 
   expect(list.all()).toMatchObject({ entities: [{}, {}, {}, { kind: "question", pane: "p" }] });
 });
 
+it("shows a dialog in which an agent waits that the runtime calls at rest, also one from before anybody listened", async () => {
+  const dialog = await Bun.file(join(import.meta.dir, "../agents/agy/recordings/1.5.19-edit-file.txt")).text();
+  let status: "idle" | "working" = "idle", screen = dialog, looks = 0;
+  const panes = (): Reading["panes"] => [{ ...reading.panes[0]!, agent: { id: "agy", name: "Antigravity" }, status }];
+  const runtime: Runtime = { ...fake({ reading }), read: async () => ({ ...reading, panes: panes() }), state: async () => ({ agent: "agy", status, mark: status, since: null }), screen: async () => { looks++; return screen; } };
+  const list = new List(runtime, "desk");
+  const asks = async (): Promise<boolean> => { await list.refresh(); return JSON.stringify(list.all()).includes('"kind":"question"'); };
+  expect([await asks(), await asks()]).toEqual([false, true]);
+  [status, screen] = ["working", "Reading"];
+  expect(await asks()).toBe(false);
+  // it comes to rest a moment before its dialog is drawn
+  status = "idle";
+  expect(await asks()).toBe(false);
+  screen = dialog;
+  expect(await asks()).toBe(true);
+  // one that rests without a dialog costs one look and no more
+  [screen, looks] = ["Done", 0];
+  const calm = new List(runtime, "desk");
+  for (let times = 0; times < 4; times++) await calm.refresh();
+  expect(looks).toBe(1);
+});
+
 it("ends the stream with the right to read it", async () => {
   let endRight = (): void => {};
   let released = false;
