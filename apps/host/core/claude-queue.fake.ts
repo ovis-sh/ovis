@@ -75,7 +75,7 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
   const facts = { attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true,
     member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 120 };
   const delivery = createPendingDelivery({
-    options: { submitDelayMs: 0, claudeStartPollMs: start.pollMs ?? 5, claudeStartMs: start.ms ?? 5_000 }, ...(start.typed ? { typedInto: start.typed } : {}), launchedAs: (_pane, argv) => start.launchedAs?.(argv) ?? false, clients: new Set([owner]), attachments: new Map(),
+    options: { submitDelayMs: 0, claudeStartPollMs: start.pollMs ?? 100, claudeStartMs: start.ms ?? 5_000 }, ...(start.typed ? { typedInto: start.typed } : {}), launchedAs: (_pane, argv) => start.launchedAs?.(argv) ?? false, clients: new Set([owner]), attachments: new Map(),
     sight: (() => ({ facts: () => facts, write: () => {} })) as unknown as Parameters<typeof createPendingDelivery>[0]["sight"],
     laneBusy: () => busy, serialize, lastTyped: new Map(), submitText: async (...[, , , , , , submission]) => { writes.push("immediate"); bound.push(submission?.submittedClaude); }, authorizeSocket: () => {},
     clientSnapshot: async (): Promise<SessionSnapshot> => ({ panes: [await selectedClaudePane(row)], agents: [], layouts: [],

@@ -17,8 +17,8 @@ interface Dialog {
   take: string;
 }
 
-const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Advanced Reasoning$|Select Reasoning Level for |Question \d+\/\d+)/;
-const KEYS = /^(?:press enter to confirm or esc to cancel|enter (?:select|continue|default) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
+const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Hooks need review$|Advanced Reasoning$|Select Reasoning Level for |Question \d+\/\d+)/;
+const KEYS = /^(?:press enter to confirm or esc to cancel|enter (?:select|continue|default|confirm) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
 
@@ -61,6 +61,7 @@ function dialogOn(screen: Screen): Dialog | null {
     const text = joined(about.flat());
     return text ? { ...on, asked: { text, about: title.slice(1).map((line) => line.trim()).join(""), many: false, write: false, options: plain(rows, pane) } } : null;
   }
+  if (/^ {2}Hooks/.test(title[0]!)) return { ...on, asked: { text: title[0]!.trim(), about: joined(title.slice(1)), many: false, write: false, options: plain(rows, pane) } };
   const options = /^ {2}(?:Would|Do) you/.test(title[0]!) ? plain(rows, pane) : columns(rows, pane);
   return options && { ...on, asked: { text: joined(title), about: told, ...cut ? { cut } : {}, many: false, write: false, options } };
 }
@@ -110,7 +111,7 @@ export function input(screen: Screen): "empty" | "draft" | null {
   const end = lines.findIndex((line, row) => row > at && (isRule(lines[at - 1]) ? isRule(line) : !line));
   const under = end < 0 ? [] : lines.slice(end + 1).filter(Boolean);
   // a list of Codex's has its keys there
-  if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss)\b|│/.test(line))) return null;
+  if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
   const [mark, ...typed] = cells(raw[at]!).filter(({ char }) => char.trim());
   if (mark!.char === "!") return "draft";
   // blanks somebody typed stand in the place of its grey words

@@ -1,11 +1,12 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Event, type Failure } from "../protocol/v1.ts";
+import { Answer, type Event, type Failure, Message, type Receipt, Stop, type Uploaded } from "../protocol/v1.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { keep } from "./upload.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
@@ -18,7 +19,7 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/answer$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -26,21 +27,34 @@ const PANE = /^\/v1\/panes\/([^/]+)\/answer$/;
  */
 export function createNext(runtime: Runtime, folder: string | null = null, questions = new Questions(runtime), list = new List(runtime, hostname(), 1_000, questions)): Next {
   const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")));
+  /** What types: each checks its body, and answers with a receipt. */
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
+    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
+    message: (pane, body, access) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access) : null; },
+    stop: (pane, body, access) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access) : null; },
+  };
+
   return {
     async fetch(request, until) {
-      const { pathname } = new URL(request.url);
+      const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
-      const [, pane] = PANE.exec(pathname) ?? [];
-      if (!pane) return failure(404, "not_found", `There is no ${pathname}`);
+      const [, id, what] = PANE.exec(pathname) ?? [];
+      if (!id || !what) return failure(404, "not_found", `There is no ${pathname}`);
+      const pane = decodeURIComponent(id);
       const refused = use("POST");
       if (refused) return refused;
+      if (what === "files") {
+        const path = await runtime.running(pane).then(({ folder }) => keep(folder, searchParams.get("name") ?? "", request.body)).catch(() => undefined);
+        return path ? Response.json({ path } satisfies Uploaded)
+          : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
+      }
       const access = new AbortController(), done = until?.(() => access.abort());
       try {
-        const given = Answer.safeParse(await request.json().catch(() => null));
-        if (!given.success) return failure(400, "invalid", "This is no answer");
-        const receipt = await talk.answer(decodeURIComponent(pane), given.data, access.signal);
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal);
+        if (!receipt) return failure(400, "invalid", `This is no ${what}`);
+        if (what === "message" && receipt.result !== "refused") list.expect(pane);
         void list.refresh();
         return Response.json(receipt);
       } finally { done?.(); }

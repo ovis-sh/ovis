@@ -35,6 +35,11 @@ export interface Agent {
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
   queueKey?: string;
+  /**
+   * The same for what stops its work, where that is not `esc`, by what the screen shows now. null where it shows none: the
+   * key that stops one agent quits another that has just come to rest.
+   */
+  stop?(screen: Screen): string | null;
 
   /** Its own record of what was said. */
   records?: Records;
@@ -69,6 +74,8 @@ export interface Records {
   read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
+  /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
+  mark(record: string): Promise<string>;
 }
 
 /** What the runtime knows of the program in a pane. */

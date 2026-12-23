@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
 import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
@@ -13,7 +13,7 @@ const reading: Reading = {
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {
   const none = (): never => { throw new Error("The list only reads"); };
-  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, state: none, screen: none, history: none, type: none, running: none };
+  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, state: none, screen: none, history: none, type: none, running: none, open: none, watched: none };
 }
 
 it("keeps the list while the runtime does not answer, and says so", async () => {
@@ -37,6 +37,24 @@ it("shows the question of an agent that has just started, while the runtime does
   const list = new List(runtime, "desk");
   await list.refresh();
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
+});
+
+it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {
+  let screen = "", looks = 0;
+  const now = { reading };
+  const runtime: Runtime = { ...fake(now), state: async () => ({ agent: "claude", status: "working", mark: "1", since: null }), screen: async () => { looks++; return screen; } };
+  const list = new List(runtime, "desk");
+  await list.refresh();
+  expect(looks).toBe(0);
+  list.expect("p");
+  await list.refresh();
+  screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.356-trust.txt")).text();
+  now.reading = { ...reading, panes: [{ ...reading.panes[0]!, status: "idle" }] };
+  try {
+    setSystemTime(Date.now() + 60_000);
+    await list.refresh();
+  } finally { setSystemTime(); }
+  expect(list.all()).toMatchObject({ entities: [{}, {}, {}, { kind: "question", pane: "p" }] });
 });
 
 it("ends the stream with the right to read it", async () => {

@@ -69,8 +69,11 @@ async function compareAll(): Promise<Compared[]> {
     try {
       // Claude takes a message once Ovis has seen it at rest
       const atRest = async (): Promise<boolean> => JSON.stringify(await before.list()).includes('"idle"');
-      if (asks) await pc.need("prompt");
-      else await until(atRest, 15_000);
+      if (asks) {
+        await pc.need("prompt");
+        // the old Ovis reads the screen, the new one waits for herdr to say that the agent waits, a moment later
+        await until(async () => await newOvis(ask).question(pc.world.names.claude) !== null, 15_000);
+      } else await until(atRest, 15_000);
       return await run({ before, after: newOvis(ask), pane: pc.world.names.claude, typed: () => pc.world.typed() });
     } finally { await pc.stop(); }
   };

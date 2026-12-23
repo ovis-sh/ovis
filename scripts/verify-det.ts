@@ -30,6 +30,7 @@ const WORKSPACE_PACKAGE_ROOTS: Readonly<Record<string, string>> = {
   "@ovis/mux": "packages/mux",
   "@ovis/protocol": "packages/protocol",
   "@ovis/sdk": "packages/sdk",
+  "@ovis/terminal": "packages/terminal",
 };
 
 const PILLAR_MATCHERS: Readonly<Record<DetPillar, RegExp>> = {
