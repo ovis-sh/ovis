@@ -23,8 +23,8 @@ const CLOSE_MS = 3_000;
 export class Chats {
   /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. */
   #known = new Map<string, { record: string; pid: number | undefined; mark: string; busy: boolean; at: number }>();
-  /** The lines a record is known by, as long as it has not grown. */
-  #lines = new Map<string, { size: number; lines: string[] }>();
+  /** The lines a record is known by, as long as it has not changed. */
+  #lines = new Map<string, { mark: string; lines: string[] }>();
   #watched: string[] = [];
 
   constructor(private readonly runtime: Runtime) {}
@@ -65,7 +65,7 @@ export class Chats {
   async marks(): Promise<Map<string, string>> {
     const marks = await Promise.all(this.#watched.map(async (pane) => {
       // a pane that is gone has none
-      const mark = await this.find(pane).then(({ terminal, chat }) => chat ? `${chat.conversation}.${Bun.file(chat.record).size}` : Bun.hash(terminal).toString(36), () => null);
+      const mark = await this.find(pane).then(async ({ terminal, chat }) => chat ? `${chat.conversation}.${await chat.records.mark(chat.record)}` : Bun.hash(terminal).toString(36)).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));
     return new Map(marks.flat());
@@ -84,13 +84,14 @@ export class Chats {
   }
 
   async #linesOf(records: Records, path: string): Promise<string[]> {
-    const { size } = Bun.file(path), kept = this.#lines.get(path);
-    if (kept?.size === size) return kept.lines;
-    // one that cannot be read is nobody's
-    const lines = await records.read(path).then((stretch) => stretch?.shown.slice(-50) ?? [], () => []);
-    if (this.#lines.size > 1_000) this.#lines.clear();
-    this.#lines.set(path, { size, lines });
-    return lines;
+    try {
+      const mark = await records.mark(path), kept = this.#lines.get(path);
+      if (kept?.mark === mark) return kept.lines;
+      const lines = (await records.read(path))?.shown.slice(-50) ?? [];
+      if (this.#lines.size > 1_000) this.#lines.clear();
+      this.#lines.set(path, { mark, lines });
+      return lines;
+    } catch { return []; /* one that cannot be read is nobody's */ }
   }
 }
 

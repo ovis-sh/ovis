@@ -96,8 +96,7 @@ export class Talk {
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation) {
-        const { chat } = await this.chats.find(pane);
-        if (!chat?.sure || chat.conversation !== conversation) return { result: "refused", why: "conversation" };
+        if (!await this.#isIn(pane, conversation)) return { result: "refused", why: "conversation" };
         // reading the records takes long enough for somebody to type something
         before = await this.#look(pane);
       }
@@ -114,8 +113,7 @@ export class Talk {
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
-      const chat = conversation ? (await this.chats.find(pane)).chat : null;
-      if (chat && chat.conversation !== conversation) return { result: "unclear" };
+      if (conversation && !await this.#isIn(pane, conversation)) return { result: "unclear" };
       access?.throwIfAborted();
       for (const key of (state.status === "working" && agent?.queueKey || "enter").split(" ")) await this.runtime.type(pane, { key });
 
@@ -154,6 +152,12 @@ export class Talk {
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
+  }
+
+  /** Whether the terminal shows for certain that the pane is in this conversation. */
+  async #isIn(pane: string, conversation: string): Promise<boolean> {
+    const { chat } = await this.chats.find(pane);
+    return chat !== null && chat.sure && chat.conversation === conversation;
   }
 
   /** What is there now. A dialog that was answered just now is gone a moment before the status says so. */
