@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ACCOUNT_OS_NAMES } from "../../../../packages/protocol/account-asker.ts";
 import { newRecordId, signAccountRecord } from "../../../../packages/crypto/account-records.ts";
 import { keepAddPcWaiting } from "../lib/account/addThisPc.ts";
-import { desktopAccount } from "../lib/account/desktop.ts";
 import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import { accountDeviceDay, type RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
 import { registeredDeviceLastUse, registeredDeviceName } from "../lib/account/deviceWords.ts";
@@ -119,7 +118,7 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
       throw new Error(t("{name} could not be removed. Try again.", { name: name(row) }));
     }
   };
-  const canManage = !!shell || desktopAccount() !== null;
+  const canManage = !!shell;
   const canRemove = (row: RegisteredDevice) => typeof list === "object" && list.signerNo !== null &&
     (row.current || removableInAccount(row, list, canManage, settling));
   return <><section className="account-manage-part" aria-label={t("My devices")}>

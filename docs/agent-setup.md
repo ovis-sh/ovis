@@ -31,7 +31,7 @@ in its skills folder (`CLAUDE_CONFIG_DIR`, else `~/.claude/skills`). With an exi
 update, so each copy matches the running `ovis`, with that version in its frontmatter (`metadata.version`) and a
 `.ovis-skill.json` record beside it. Only a copy with that record is Ovis's: one you edited, linked or put there
 yourself (with the curl below, too) stays as it is, as does a skills folder linked out of your home, and Settings →
-Agents says it is customized. When two Ovis of different versions run on one PC (the desktop app and the herdr
+Agents says it is customized. When two Ovis of different versions run on one PC (a checkout and the herdr
 plugin), the later one's copy stays. Settings → Agents shows each skill's version beside the app's, with Install or
 Update and Remove; in a terminal:
 

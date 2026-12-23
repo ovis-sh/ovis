@@ -45,15 +45,13 @@ export function tailscalePlan(access: RemoteAccess | null): Exclude<PhonePlan, {
 
 /**
  * The name a device pairs under: the Ovis app as the app (`inApp`: the phone app's Capacitor bridge;
- * the Mac app says so in its user agent), since its WebView's user agent reads as Chrome on Android,
- * and the desktop app as itself (Electron's user agent), so the account's device list tells its key from
- * a browser's; else the browser, then the device.
+ * the Mac app says so in its user agent), since its WebView's user agent reads as Chrome on Android; else the
+ * browser, then the device.
  */
 export function deviceLabel(userAgent: string, maxTouchPoints = 0, inApp = false): string {
   const ua = userAgent;
   const device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || (/Macintosh/.test(ua) && maxTouchPoints > 1) ? "iPad" : /Android/.test(ua) ? "Android" : /Macintosh/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux" : "Device";
   if (inApp || /\bOvisMac\//.test(ua)) return t("Ovis app ({device})", { device });
-  if (/\bElectron\//.test(ua)) return t("Ovis Desktop ({device})", { device });
   const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\/|Chromium\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : null;
   return browser ? `${browser} (${device})` : device;
 }
@@ -61,9 +59,9 @@ export function deviceLabel(userAgent: string, maxTouchPoints = 0, inApp = false
 const DEVICES = ["iPhone", "iPad", "Android", "Mac", "Windows", "Chromebook", "Linux", "Device"] as const;
 type NamedDevice = (typeof DEVICES)[number];
 const BROWSERS = ["Edge", "Firefox", "Chrome", "Safari"];
-/** "Ovis app" and "Ovis Desktop" in each language a device may have paired in */
-const APP_NAMES = ["Ovis app ({device})", "Ovis Desktop ({device})", ...[APP_NAMES_KO, APP_NAMES_JA, APP_NAMES_ZH].flatMap((names) => Object.values(names))]
-  .map((name) => name.replace(/ \(\{device\}\)$/, ""));
+/** "Ovis app" in each language a device may have paired in, and the name devices paired from the desktop app keep */
+const APP_NAMES = [...["Ovis app ({device})", ...[APP_NAMES_KO, APP_NAMES_JA, APP_NAMES_ZH].flatMap((names) => Object.values(names))]
+  .map((name) => name.replace(/ \(\{device\}\)$/, "")), "Ovis Desktop", "Ovis 데스크톱", "Ovis デスクトップ", "Ovis 桌面版"];
 
 /**
  * The device in a name {@link deviceLabel} made, whatever language it was made in, the older "Android · Chrome" form

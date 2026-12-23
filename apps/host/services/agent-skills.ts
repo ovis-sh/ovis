@@ -7,7 +7,7 @@
  * Each copy is stamped with the app's version (metadata.version), and .ovis-skill.json beside it names that version and
  * the copy's sha256. Only a copy with that record and its hash is Ovis's: any other (edited, linked, written there by
  * the person, or reached through a link out of the home) is never written or removed. Every Ovis on the PC (the
- * desktop app, the herdr plugin, `ovis skill`) shares one home, so what is per person lives there too: whether the
+ * herdr plugin, `ovis skill`) shares one home, so what is per person lives there too: whether the
  * person removed the skills, and the folders an install made (~/.config/ovis/agent-skills.json). A start installs or
  * updates the skills unless they were removed, and an Ovis older than a copy leaves that copy alone.
  */

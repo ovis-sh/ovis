@@ -124,7 +124,7 @@ const opening = (signInReturn !== null ? null : reader !== null ? FileReader.pre
   : query.get("settings") ? SettingsDialog.preload() : null)?.catch(() => undefined);
 if (shellMode() === "relay") bootRelayShell(mount, renderApp, () => Promise.all([loadRelayShell(), languageReady, opening]).then(([shell]) => shell));
 else {
-  // Install before the first roster, selection and socket. Both the desktop app and regular browsers drive other PCs directly (via account or browser-saved pairings).
+  // Install before the first roster, selection and socket. A browser drives other PCs directly (via account or browser-saved pairings).
   if (signInReturn === null && reader === null) {
     const peers = browserOtherPcs();
     installOtherPcs(peers);

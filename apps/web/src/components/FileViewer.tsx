@@ -432,8 +432,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   // A PDF is shown by the browser's own viewer (zoom, find, print) where that draws every page in a frame: a
   // desktop browser. Elsewhere PdfView draws the pages itself: Chrome on Android and Android's WebView have no
   // built-in viewer (pdfViewerEnabled false) and draw nothing in a frame, and iOS Safari and the app's WebKit
-  // views (a touch screen) draw only the first page there. The desktop app's window says for itself
-  // whether it has the viewer (pdfViewerEnabled).
+  // views (a touch screen) draw only the first page there.
   const touch = useMediaQuery("(pointer: coarse)");
   const builtInPdf = navigator.pdfViewerEnabled === true && !touch && (!relay || getTransport().kind === "relay");
   const download = useResourceUrlState(savedHere || info === null || mediaDownload ? null : fileUrl(info.path, paneId, true));

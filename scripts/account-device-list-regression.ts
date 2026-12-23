@@ -71,13 +71,12 @@ try {
           waitUntil: "domcontentloaded",
           checkErrors: where,
           beforeGoto: async (_page, context) => {
-            await context.addInitScript((service) => {
-              Object.defineProperty(window, "ovisAccount", { value: {
-                service, providers: ["github"],
-                start: () => { throw new Error("The fixture already has a sign-in"); },
-                open: () => { throw new Error("The fixture does not open an external page"); },
-              } });
-            }, ACCOUNT_SERVICE);
+            // a PC's own page names the account service it signs in with
+            await context.route((address) => address.href.startsWith(baseUrl), async (route) => {
+              if (route.request().resourceType() !== "document") return route.fallback();
+              const response = await route.fetch();
+              return route.fulfill({ response, body: (await response.text()).replace(/<head[^>]*>/, (head) => `${head}<meta name="ovis-pc-account-service" content="${ACCOUNT_SERVICE}">`) });
+            });
             await context.route(`${ACCOUNT_SERVICE}/**`, async (route) => {
               const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PUT, DELETE" };
               if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });

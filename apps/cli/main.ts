@@ -25,7 +25,6 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
     const code = await runMcpCommand(process.argv.slice(2));
     if (code !== 0) process.exit(code);
   },
-  "core-free": () => import("../host/herdr-core/core-free.ts").then(async (entry) => process.exit(await entry.coreFree())),
 };
 
 const USAGE = `usage: ovis-server <${Object.keys(ENTRIES).join("|")}> [arguments]`;

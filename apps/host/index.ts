@@ -15,7 +15,6 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
-import { recordDesktopListener } from "./services/desktop-listener.ts";
 import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
@@ -46,7 +45,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -55,7 +54,6 @@ import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService 
 import { startChosenRuntime } from "./herdr-core/runtime-start.ts";
 import { answeredTerminalEnv } from "./herdr-core/terminal-env.ts";
 import { moveService, type HcInstaller } from "./services/machines/runtime-move-service.ts";
-import { herdrImportSocket } from "./services/machines/runtime-move.ts";
 import { moveLockPath } from "./services/machines/runtime-move-lock.ts";
 import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
@@ -391,7 +389,7 @@ export function createServer(
   // hc's settings file is the person's own too: it takes only the choice they made here, and the one amount it names
   // where they named none, the history hc keeps for each terminal (as much as a browser keeps). A choice made once is
   // written again at each start (nothing when it says so already), so a write that failed, or an hc updated to take the
-  // key since, ends up as the switch shows; none of that by itself on a core the desktop app does not own (startCoreConfig)
+  // key since, ends up as the switch shows (startCoreConfig)
   let restoreLostScreen = preferences.get().settings.restoreLostScreen;
   void startCoreConfig(restoreLostScreen);
   preferences.subscribe((next) => {
@@ -765,7 +763,6 @@ export function createServer(
       switching: () => options.runtimeService?.switching?.() ?? false,
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
-      ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
     }) : null,
     options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog, portalStartup,
     accountMove,
@@ -1049,15 +1046,12 @@ async function startServing(): Promise<void> {
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
-      // the desktop app's own server brings herdr's work into its core instead of moving to it
-      ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
       portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       ...(startEnv["OVIS_CODEX_THREAD_ID"] === "0" ? {} : {
         codexStatuslineHome: () => defaultCodexHome(capabilities().spawner === "core" ? answeredTerminalEnv(startEnv) : null),
       }),
-      desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });
     ownership?.listening(instance.port, instance.hostname);
     if (profile) {
@@ -1091,19 +1085,11 @@ async function startServing(): Promise<void> {
     await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
-  let clearDesktopListener: (() => void) | undefined;
-  const desktopRecord = process.env["OVIS_DESKTOP_APP"] === "1" ? process.env["OVIS_DESKTOP_COMMAND_RECORD"] : undefined;
-  if (desktopRecord !== undefined) {
-    try { clearDesktopListener = recordDesktopListener(desktopRecord, process.pid); }
-    catch (error) { console.error("Cannot record the desktop listener:", error); }
-  }
   telemetry.start();
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
-    try { clearDesktopListener?.(); }
-    catch (error) { console.error("Cannot clear the desktop listener record:", error); }
     telemetry.stop();
     // the supervisor kills a server 6 s after SIGTERM (apps/host/supervisor.ts): what the drain has not saved by
     // SHUTDOWN_DRAIN_MS the browser sends again, as its request then fails

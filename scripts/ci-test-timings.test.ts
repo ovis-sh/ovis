@@ -6,20 +6,18 @@ import { lastAttemptArtifacts } from "./ci-browser-timings.ts";
 import { CHECK_ARTIFACT, suiteTestFiles, testFiles } from "./ci-test-timings.ts";
 
 const repo = join(import.meta.dir, "..");
-// The desktop app's tests run in its own workflow (desktop-check.yml runs `bun test` in apps/desktop).
-const DESKTOP = "apps/desktop/";
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 describe("the unit and integration file list", () => {
-  it("holds every tracked test file but the desktop app's, so a new or moved folder runs in CI", () => {
+  it("holds every tracked test file, so a new or moved folder runs in CI", () => {
     const git = Bun.spawnSync(["git", "ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: repo });
     expect(git.exitCode).toBe(0);
     const tracked = git.stdout.toString().split("\0").filter((file) => file !== "" && existsSync(join(repo, file)));
     expect(tracked.length).toBeGreaterThan(1000);
     const listed = new Set(testFiles());
-    expect(tracked.filter((file) => !file.startsWith(DESKTOP) && !listed.has(file)),
+    expect(tracked.filter((file) => !listed.has(file)),
       "Add these files' folder to the roots of testFiles() in scripts/ci-test-timings.ts: CI's unit and integration runs read only those folders.").toEqual([]);
   });
 

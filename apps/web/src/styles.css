@@ -2108,8 +2108,8 @@ button {
   }
 }
 
-/* The macOS desktop window (hiddenInset) and retired Ovis for Mac wrapper fold the title bar away
-   and mark the traffic lights' corner as an iPad window's (the rules below): the wide header takes
+/* The retired Ovis for Mac wrapper folds the title bar away
+   and marks the traffic lights' corner as an iPad window's (the rules below): the wide header takes
    the bar's height, drags the window, and leaves room for the lights' right edge. The narrow one
    keeps its own height, which its 44px buttons need. */
 :root[data-mac-title-bar] {

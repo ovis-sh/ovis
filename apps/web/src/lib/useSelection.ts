@@ -3,7 +3,7 @@ import { paneStorageId, type Machine } from "../../../../packages/protocol/machi
 import { currentOtherPcs, otherPcServer } from "./relay/otherPcs.ts";
 import { fetchSession } from "./api.ts";
 import { fileFromLink, noteAfterSelection, resolveLink, type AppLink, type LinkNote } from "./deepLink.ts";
-import { linkLanding, machineGone, notificationLanding, notificationTargetFromSearch, sameLink, onNotificationTarget, type NotificationTarget } from "./notificationTarget.ts";
+import { machineGone, notificationLanding, notificationTargetFromSearch, sameLink, onNotificationTarget, type NotificationTarget } from "./notificationTarget.ts";
 import { pageSearch } from "./pageQuery.ts";
 import type { TerminalPeek } from "./terminalPeek.ts";
 import { markSelection, type SelectionMark } from "./selectionMark.ts";
@@ -357,7 +357,7 @@ export function useSelectPane({ pendingLink, pendingFile, setLinkLanded, selecti
   return { selectPane };
 }
 
-export function useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait, onLanding }: {
+export function useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLanding }: {
   machinesRef: RefObject<Machine[]>;
   selectTargetRef: RefObject<SelectTarget>;
   selectionHint: RefObject<SelectionHint>;
@@ -368,14 +368,12 @@ export function useNotificationTargets({ machinesRef, selectTargetRef, selection
   rosterSeq: RefObject<number>;
   setLinkTick: Dispatch<SetStateAction<number>>;
   load: () => Promise<void>;
-  onLinkWait?: () => void;
-  /** a link or a tapped alert is about to show its place: what lies over the pane gives way to it */
+  /** a tapped alert is about to show its place: what lies over the pane gives way to it */
   onLanding?: () => void;
 }) {
-  const onLinkWaitRef = useRef(onLinkWait); onLinkWaitRef.current = onLinkWait;
   const onLandingRef = useRef(onLanding); onLandingRef.current = onLanding;
   const takeNotificationTarget = useCallback((target: NotificationTarget): void => {
-    const show = (machineId: string, paneId: string | null, view?: PaneView): void => {
+    const show = (machineId: string, paneId: string, view?: PaneView): void => {
       onLandingRef.current?.();
       selectTargetRef.current(machineId, paneId, view, true);
     };
@@ -385,18 +383,6 @@ export function useNotificationTargets({ machinesRef, selectTargetRef, selection
       setLinkTick((tick) => tick + 1);
       if (stale) void load();
     };
-    // a desktop link lands as the address's own link does: its pane once the roster says it is the
-    // link's, and until then no pane at all, only its PC, so nothing draws or attaches a pane it may not mean
-    if (target.link) {
-      const link = target.link;
-      const landing = linkLanding(machinesRef.current, link);
-      if (landing.kind === "select") { show(link.machine, landing.pane, link.view ?? undefined); return; }
-      if (sameLink(pendingLink.current, link)) return;
-      show(link.machine, null);
-      onLinkWaitRef.current?.();
-      wait(link, landing.stale);
-      return;
-    }
     const landing = notificationLanding(machinesRef.current, target);
     if (landing.kind === "select") {
       show(target.machine_id, target.pane_id, target.view);

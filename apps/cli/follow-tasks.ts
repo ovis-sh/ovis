@@ -371,9 +371,7 @@ async function paneChange(client: OvisClient, paneId: string, signal: AbortSigna
 /** Refusals that waiting does not change. Any other failure is taken for a host that is on its way down or up. */
 const REFUSED: ReadonlySet<string> = new Set(["usage", "unauthorized", "forbidden", "not_found", "unsupported", "conflict"]);
 function away(error: unknown): boolean {
-  const { kind, code } = toOvisError(error);
-  // a desktop app that was opened again listens elsewhere, and names that as a conflict
-  return !REFUSED.has(kind) || code === "desktop_listener_changed";
+  return !REFUSED.has(toOvisError(error).kind);
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {

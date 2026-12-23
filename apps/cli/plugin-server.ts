@@ -6,7 +6,7 @@ import { stateDirRefusal } from "../host/services/machines/machine-profile.ts";
 import { connectionBarred, NO_NETWORK, NO_NETWORK_HINT } from "../../packages/sdk/no-network.ts";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { APP_STATE_DIR, CONFIG_FILES, desktopPort, fileVars, GIVEN_STATE_DIR, machineProfile, origin } from "./plugin-context.ts";
+import { APP_STATE_DIR, CONFIG_FILES, fileVars, GIVEN_STATE_DIR, machineProfile, origin } from "./plugin-context.ts";
 
 const RECORD_MAX_BYTES = 4096;
 
@@ -118,9 +118,7 @@ export function ownerFetch(door: string, input: string | URL | Request, init?: R
 
 export function serverFetch(path: string, init: RequestInit = {}, door = serverDoor()): Promise<Response> {
   if (door !== null) return ownerFetch(door, `http://localhost${path}`, init);
-  // A desktop command has a verified loopback target; neither a proxy nor a redirect can answer for it.
-  const options = desktopPort === null ? init : { ...init, proxy: false, redirect: "error" as const };
-  return fetch(`${origin}${path}`, options);
+  return fetch(`${origin}${path}`, init);
 }
 
 export interface AppHealth {

@@ -175,7 +175,7 @@ describe("release gates", () => {
     }
   });
 
-  it("holds the host, the bridge and the desktop app to SSH-1 while the channel lacks its hardening, and nothing else", () => {
+  it("holds the host and the bridge to SSH-1 while the channel lacks its hardening, and nothing else", () => {
     const gates = readGates(readFileSync(join(import.meta.dir, "..", GATES_FILE), "utf8"));
     // the channel alone: none of the markers its hardening adds, each named as missing, whatever the gate file lists
     const ssh1 = gates.find((gate) => gate.id === "SSH-1")!;
@@ -184,7 +184,7 @@ describe("release gates", () => {
     expect(hardening.length).toBeGreaterThan(0);
     for (const kind of ARTIFACT_KINDS) {
       const problems = gateProblems(channelOnly, gatesFor(gates, [kind]));
-      const held = ["host", "bridge", "desktop"].includes(kind);
+      const held = ["host", "bridge"].includes(kind);
       expect([kind, problems.map((problem) => problem.slice(0, problem.indexOf(":")))]).toEqual([kind, held ? ["Release gate SSH-1"] : []]);
       if (held) for (const marker of hardening) expect([kind, problems[0]]).toEqual([kind, expect.stringContaining(marker)]);
     }
@@ -312,7 +312,7 @@ describe("gatesAt", () => {
   });
 
   it("reads --artifact as known kinds, each once", () => {
-    expect(readArtifactKinds("host,desktop,mobile")).toEqual(["host", "desktop", "mobile"]);
+    expect(readArtifactKinds("host,mobile")).toEqual(["host", "mobile"]);
     for (const text of ["", "host,", "web", "host,host", "Host"]) expect(() => readArtifactKinds(text)).toThrow("--artifact");
   });
 

@@ -33,7 +33,7 @@ it.each([
     open: (key) => { opened.push(key); return new Promise(() => {}); },
     events: () => noop,
   });
-  Object.assign(page.window, { ovisAccount: { service: "https://account.test", start: noop, open: noop } });
+  const health = spyOn(Api, "fetchBridgeHealth").mockRejectedValue(new Error("not asked here"));
   installOtherPcs(others);
   try {
     const id = "b".repeat(32);
@@ -70,7 +70,7 @@ it.each([
     await page.render(null);
     installOtherPcs(null);
     dropKeptPcFacts();
-    Reflect.deleteProperty(page.window, "ovisAccount");
+    health.mockRestore();
     fetchMachines.mockRestore();
     // Refresh the SSR snapshot from the restored storage, not the test page's removal.
     try { await page.close(); } finally { readRemovals(); }

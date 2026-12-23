@@ -8,9 +8,8 @@
 import type { BunFile } from "bun";
 import { existsSync } from "node:fs";
 import { join, normalize, resolve, sep } from "node:path";
-import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, pagePolicy, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy } from "../../../packages/protocol/web-policy.ts";
+import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy } from "../../../packages/protocol/web-policy.ts";
 import { GLOBAL_RELAY, REGIONAL_RELAYS } from "../../../packages/protocol/relay-regions.ts";
-import { RENDER_HOST_HTML, RENDER_HOST_PATH } from "../../../packages/protocol/render-host.ts";
 import { ASSETS } from "../platform/entries.ts";
 
 export { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy };
@@ -216,11 +215,6 @@ export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?
   // absolute once, from where the server started: join() drops a leading "./", and a sibling such as dist-old is not inside
   const dist = resolve(named);
   return async (pathname, acceptEncoding, origin) => {
-    // the desktop app's window draws an agent's page from another PC of the account in this render host, under the page's
-    // own sandboxed policy (always enforced: it is what keeps the page's scripts away from the app), as app.ovis.sh does
-    if (RENDER_HOST_PATH.test(pathname)) {
-      return new Response(RENDER_HOST_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": REVALIDATE, "content-security-policy": pagePolicy(null) } });
-    }
     const indexPath = join(dist, "index.html");
     if (!existsSync(indexPath)) {
       return new Response(

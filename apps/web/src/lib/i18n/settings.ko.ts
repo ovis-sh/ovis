@@ -1,7 +1,7 @@
 /**
  * Korean for the keys only the settings files use:
  * components/SettingsDialog.tsx and its Settings*Page.tsx pages (with THEME_NAMES), components/SignOutRow.tsx, components/KeyBarSettings.tsx,
- * components/SettingsControls.tsx, components/TelemetryControls.tsx, components/LinkBrowserRow.tsx, components/TerminalCommandRow.tsx, lib/paletteSettings.ts.
+ * components/SettingsControls.tsx, components/TelemetryControls.tsx, components/LinkBrowserRow.tsx, lib/paletteSettings.ts.
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_KO: Record<string, string> = {
@@ -324,9 +324,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Restarting Ovis on herdr TUI…": "herdr TUI로 Ovis를 다시 시작하는 중…",
   "The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.": "여기서 Herdr 앱을 골랐지만 응답하는 herdr-core가 없어 herdr TUI를 보여 줍니다.",
   "Ovis could not start herdr-core, so herdr TUI is shown for this run. Ovis's log says why.": "Ovis가 herdr-core를 시작하지 못해 이번 실행에서는 herdr TUI를 보여 줍니다. 이유는 Ovis 로그에 있습니다.",
-  "herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).": "herdr TUI의 터미널은 이 PC에서 계속 돌고 있습니다. 보려면 브라우저의 Ovis(herdr 플러그인)를 여세요.",
-  "herdr TUI is installed on this PC but not running. To see its terminals, start herdr and run Ovis as a herdr plugin.": "herdr TUI가 이 PC에 설치되어 있지만 실행 중이 아닙니다. 터미널을 보려면 herdr를 시작하고 Ovis를 herdr 플러그인으로 실행하세요.",
-  "The Ovis desktop app always shows its own Herdr app's terminals. To show herdr TUI's terminals, run Ovis as a herdr plugin instead.": "Ovis 데스크톱 앱은 언제나 자체 Herdr 앱의 터미널을 보여 줍니다. herdr TUI의 터미널을 보려면 Ovis를 herdr 플러그인으로 실행하세요.",
   "OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.": "이 PC가 보여 줄 터미널은 Ovis 실행 환경의 OVIS_RUNTIME이 정합니다. 바꾸려면 그 값을 바꾸세요.",
   "Show the Herdr app's terminals?": "Herdr 앱의 터미널을 볼까요?",
   "Show herdr TUI's terminals?": "herdr TUI의 터미널을 볼까요?",
@@ -368,16 +365,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Increase interface font size": "인터페이스 글자 크기 키우기",
   "Forget this PC?": "이 PC를 잊을까요?",
   "This phone's key for it is deleted here, and the PC keeps listing this phone until it is revoked there. Pairing again takes a new QR code from the PC.": "이 폰에서 해당 키를 삭제합니다. PC에서는 폐기하기 전까지 이 폰이 목록에 남습니다. 다시 페어링하려면 PC의 새 QR 코드가 필요합니다.",
-  "Terminal command": "터미널 명령",
-  "Use ovis in a terminal": "터미널에서 ovis 쓰기",
-  "Adds the ovis command for this app: in a new terminal window, ovis login, ovis status and ovis approve work on this app's Ovis.": "이 앱의 ovis 명령을 추가합니다. 새 터미널 창에서 ovis login, ovis status, ovis approve가 이 앱의 Ovis에 동작합니다.",
-  "Add the command": "명령 추가",
-  "Adding the command…": "명령 추가 중…",
-  "Couldn't add the ovis command.": "ovis 명령을 추가하지 못했습니다.",
-  "{path} is the ovis command of another Ovis install: it stays as it is, and this app adds none.": "{path}은 다른 Ovis 설치의 ovis 명령입니다. 그대로 두고 이 앱은 명령을 추가하지 않습니다.",
-  "{path} comes first on your terminal's PATH, so ovis runs that one.": "터미널 PATH에서 {path}이 먼저 나오므로 ovis는 그것을 실행합니다.",
-  "{dir} is not on your terminal's PATH: add it there to run ovis.": "{dir} 폴더가 터미널 PATH에 없습니다. PATH에 추가해야 ovis를 실행할 수 있습니다.",
-  "Added ~/.local/bin to your PATH in {path}: open a new terminal window to run ovis.": "{path}에서 ~/.local/bin을 PATH에 추가했습니다. 새 터미널 창을 열어 ovis를 실행하세요.",
   "Ask before shell commands": "셸 명령 전에 묻기",
   "Add text key": "글 키 추가",
   "Key name (optional)": "키 이름(선택)",

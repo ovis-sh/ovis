@@ -6,7 +6,7 @@ import { codexShellHook } from "./codex-shell-hook.ts";
 import { coreEnvironment, lacksLoginEnv, coreStartEnv, forCore, loginTerminalEnv, shellHooksFor, terminalEnvFor, userTerminalEnv, withShellHook, withTerminalCommand, writeShellHooks } from "./terminal-env.ts";
 import { encodeFrame, FRAME_DATA, HcConnection, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 
-it("puts the desktop app's ovis command first on its terminals' PATH, once, and names it in full in OVIS_CLI", () => {
+it("puts the ovis command of OVIS_TERMINAL_COMMAND_DIR first on the terminals' PATH, once, and names it in full in OVIS_CLI", () => {
   const list = (...folders: string[]) => folders.join(delimiter);
   const folder = join("/", "Application Support", "Ovis", "cli");
   const OVIS_CLI = join(folder, process.platform === "win32" ? "ovis.cmd" : "ovis");
@@ -31,7 +31,7 @@ it.skipIf(process.platform === "win32")("names install.sh's ovis in OVIS_CLI, an
   writeFileSync(join(bin, "ovis"), "#!/bin/sh\n# ovis launcher, written by install.sh\n");
   expect(withTerminalCommand({ PATH: "/usr/bin" }, base)).toEqual({ PATH: `/usr/bin:${bin}`, OVIS_CLI: join(bin, "ovis") });
   expect(withTerminalCommand({ PATH: `/opt/x:${bin}:/usr/bin` }, base)).toEqual({ PATH: `/opt/x:${bin}:/usr/bin`, OVIS_CLI: join(bin, "ovis") });
-  // the desktop app's own wins: its terminals belong to its server
+  // the folder the server names wins
   expect(withTerminalCommand({ PATH: "/usr/bin" }, { ...base, OVIS_TERMINAL_COMMAND_DIR: "/app/cli" })).toEqual({ PATH: "/app/cli:/usr/bin", OVIS_CLI: "/app/cli/ovis" });
   // deleting the launcher invalidates the cache
   rmSync(join(bin, "ovis"));

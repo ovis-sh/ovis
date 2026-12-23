@@ -28,7 +28,7 @@ function binaryDigest(installed: string): string {
  * so a rewrite of either within one tick of the file clock still counts; only the binary's hash is
  * cached, so attaches do not hash it again.
  */
-export function installedBinaryDigest(installed: string, packageJson: string | null = COMPILED ? null : join(dirname(installed), "..", "package.json")): string | null {
+function installedBinaryDigest(installed: string, packageJson: string | null = COMPILED ? null : join(dirname(installed), "..", "package.json")): string | null {
   try {
     const record = JSON.parse(readFileSync(`${installed}.json`, "utf8")) as { sha256?: unknown; version?: unknown };
     const version = packageJson === null ? builtVersion : (JSON.parse(readFileSync(packageJson, "utf8")) as { version?: unknown }).version;

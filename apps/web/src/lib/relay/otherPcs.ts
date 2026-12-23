@@ -779,7 +779,7 @@ export function currentOtherPcs(): OtherPcs | null {
   return installed;
 }
 
-/** Other PCs opened by this browser, desktop window or phone. */
+/** Other PCs opened by this browser or phone. */
 export function useOtherPcRows(store: RosterStore) {
   const [pcs] = useState(currentOtherPcs);
   useEffect(() => {

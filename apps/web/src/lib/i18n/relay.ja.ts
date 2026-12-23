@@ -193,4 +193,6 @@ export const RELAY_JA: Record<string, string> = {
   "{name} is ready to open on this device.": "このデバイスで {name} を開く準備ができました。",
   "Approve this device on {pc}'s screen": "{pc} の画面でこのデバイスを承認してください",
   "The PC shows the same code.": "PC にも同じコードが表示されます。",
+  "Your account was deleted.": "アカウントを削除しました。",
+  "Cancel your subscription first, then delete the account.": "先にサブスクリプションを解約してから、アカウントを削除してください。",
 };

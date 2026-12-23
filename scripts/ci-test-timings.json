@@ -739,7 +739,6 @@
   "apps/web/src/lib/pushHealth.test.ts": 0,
   "apps/web/src/lib/recent-directories.test.ts": 0,
   "apps/web/src/lib/reconnectGrace.test.ts": 0,
-  "apps/web/src/lib/relay/accountController.desktop.test.ts": 0,
   "apps/web/src/lib/relay/accountController.methods.native.test.ts": 0,
   "apps/web/src/lib/relay/boot.test.ts": 0,
   "apps/web/src/lib/relay/device.test.ts": 0,

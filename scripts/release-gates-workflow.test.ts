@@ -19,8 +19,8 @@ const checkoutRef = (job: Job): string | undefined => job.steps?.find((step) => 
  */
 const GATED: Record<string, { job: string; published: (workflow: Workflow) => string | undefined; kinds: string }> = {
   // every publishing job of the beta builds needs.pick.outputs.sha: the beta tag installs take the host from, the PTY
-  // host and launcher, the desktop beta (which bundles the server) and the Android nightly
-  "beta.yml": { job: "pick", published: (workflow) => workflow.jobs["pick"]!.outputs?.["sha"], kinds: "host,desktop,mobile" },
+  // host and launcher, and the Android nightly
+  "beta.yml": { job: "pick", published: (workflow) => workflow.jobs["pick"]!.outputs?.["sha"], kinds: "host,mobile" },
   // the site and its demo, built from apps/web like the hosted client
   "pages.yml": { job: "build", published: (workflow) => checkoutRef(workflow.jobs["build"]!), kinds: "site" },
   "shell-preview.yml": { job: "shell-build", published: (workflow) => checkoutRef(workflow.jobs["shell-build"]!), kinds: "site" },
@@ -52,26 +52,11 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
     holds: (workflow) => runs(workflow.jobs["preflight"], 'bun scripts/release-guards.ts --release "$RELEASE_VERSION"') &&
       Object.keys(workflow.jobs).filter((id) => !readOnly(workflow, workflow.jobs[id]!)).every((id) => waitsFor(workflow, id, "preflight")),
   },
-  "desktop.yml": {
-    why: "attaches only with a vX.Y.Z tag, the files built from refs/tags/<tag>",
-    holds: (workflow) => {
-      const { build, feed } = workflow.jobs;
-      return JSON.stringify(writeJobs(workflow)) === '["attach"]' && waitsFor(workflow, "attach", "feed") && feed?.if === "inputs.tag != ''" &&
-        checkoutRef(feed) === "refs/tags/${{ inputs.tag }}" && checkoutRef(build!) === "${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}" &&
-        runs(build, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]');
-    },
-  },
   "pty-sidecar-attach.yml": {
     why: "attaches only to a vX.Y.Z tag, the binaries built from refs/tags/<tag>",
     holds: (workflow) => JSON.stringify(writeJobs(workflow)) === '["attach"]' && waitsFor(workflow, "attach", "build") && waitsFor(workflow, "build", "gate") &&
       (workflow.jobs["build"] as Job & { with?: Record<string, string> }).with?.["ref"] === "refs/tags/${{ inputs.tag }}" &&
       runs(workflow.jobs["gate"], '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]'),
-  },
-  "desktop-rollout.yml": {
-    why: "rewrites the update feeds of a published release and uploads nothing else",
-    // gh release upload stands only in the shared release_upload (release-upload.test.ts), whose every call names the feeds
-    holds: (workflow, text) => JSON.stringify(writeJobs(workflow)) === '["attach"]' && !/gh release (?:create|edit)\b/.test(text) &&
-      [...text.matchAll(/^\s*release_upload "(.+)$/gm)].map((match) => match[1]).join() === '$RELEASE_TAG" "$RELEASE_FILES" latest*.yml',
   },
   "ios-testflight.yml": {
     why: "uploads only a vX.Y.Z release tag built from the verified attested commit SHA in an isolated main-only environment",
@@ -118,7 +103,7 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
 };
 /** Every other workflow: it holds no publishing permission and runs no publishing command. */
 const PUBLISHES_NOTHING = [
-  "ci-flakes.yml", "ci.yml", "codeql.yml", "deps.yml", "desktop-check.yml", "first-run.yml", "formal-full.yml", "from-zero.yml", "growth-snapshot.yml", "image-text.yml",
+  "ci-flakes.yml", "ci.yml", "codeql.yml", "deps.yml", "first-run.yml", "formal-full.yml", "from-zero.yml", "growth-snapshot.yml", "image-text.yml",
   "metrics.yml", "pr-title.yml", "pty-sidecar.yml", "queue-flakes.yml", "release-validate.yml", "remote-bundles-platforms.yml", "render-bench.yml",
   "size-budgets.yml", "skill.yml", "soak.yml", "upgrade-probe.yml", "windows-install.yml", "windows-terminal-qa.yml",
 ];

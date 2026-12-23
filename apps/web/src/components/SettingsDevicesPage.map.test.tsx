@@ -122,6 +122,11 @@ function pickNode(node: SVGGElement): Promise<void> {
 
 const heldRow = () => page.container.querySelector<HTMLElement>(".settings-account-held");
 const heldName = () => heldRow()?.querySelector(".account-head .settings-label")?.textContent ?? null;
+/** the account service this PC's own page signs in with */
+const pcService = (service: string): void => {
+  Object.defineProperty(page.window, "isSecureContext", { configurable: true, value: true });
+  document.head.insertAdjacentHTML("beforeend", `<meta name="ovis-pc-account-service" content="${service}">`);
+};
 const googleSignIn: AccountSession = { service: "https://account.fixture.test", account: "fixture", provider: "google",
   access_token: "fixture-access", refresh_token: "fixture-refresh", expires_at: 1_900_000_000_000 };
 
@@ -161,14 +166,14 @@ it("holds the place of the account row the last read showed while a hosted PC pa
   await actUntil(() => heldRow() === null, "the held row to go once nobody is signed in");
 });
 
-it("holds the account row's place in the desktop window only while its first read of the stored sign-in is out", async () => {
+it("holds the account row's place on the PC's own page only while its first read of the stored sign-in is out", async () => {
   noteAccountRow("github");
-  Object.assign(page.window, { ovisAccount: { service: "https://account.fixture.test", start: noop, open: noop } });
+  pcService("https://account.fixture.test");
   const session = Promise.withResolvers<AccountSession | undefined>();
   // on the prototype, where the method lives: a spy on the instance leaves it an own `session` when restored, which
   // hides a later file's spy on AccountService.prototype in the same process (AccountManage.ui's)
   const read = spyOn(AccountService.prototype, "session").mockReturnValue(session.promise);
-  undo.push(() => { read.mockRestore(); Reflect.deleteProperty(page.window, "ovisAccount"); });
+  undo.push(() => read.mockRestore());
 
   await page.render(settingsPage([host], gate("closed")));
   // the account section draws nothing before its first read answers: the held row alone takes the place
@@ -346,14 +351,11 @@ it("Sign out drops account PCs from the desktop list and map before revocation f
   };
   await indexedAccountStore.set("session", session);
   await indexedAccountStore.set("signin_key", { account: session.account, sign_in_id: session.sign_in_id!, key: await newKey(), no: 1 });
-  Object.assign(page.window, { ovisAccount: { service: session.service, start: noop, open: noop } });
+  pcService(session.service);
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: (key) => key,
     open: async () => { throw Error("folded browser tree is not opened here"); }, events: () => noop });
   installOtherPcs(others);
-  undo.push(() => {
-    installOtherPcs(null);
-    Reflect.deleteProperty(page.window, "ovisAccount");
-  });
+  undo.push(() => installOtherPcs(null));
   const relay = "wss://relay.example";
   const pair = generateKeyPair();
   const addedAt = new Date(Date.now() - 86_400_000).toISOString();
@@ -374,7 +376,7 @@ it("Sign out drops account PCs from the desktop list and map before revocation f
     if (path === "/v1/signout") { revoking = true; return reply.promise; }
     return new Response(null, { status: 404 });
   }, { preconnect: globalThis.fetch.preconnect }));
-  function Desktop() {
+  function OwnPage() {
     const { machines, setMachines } = useRosterState();
     useLayoutEffect(() => setMachines(wireRows), [setMachines]);
     return <PagePcs machines={machines} browserDrive shown>
@@ -383,9 +385,9 @@ it("Sign out drops account PCs from the desktop list and map before revocation f
         onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} onShowDevicesFromSearch={noop} />
     </PagePcs>;
   }
-  await page.render(<SettingsProvider><Desktop /></SettingsProvider>);
+  await page.render(<SettingsProvider><OwnPage /></SettingsProvider>);
   await actUntil(() => Object.keys(drawnPcs()).length === 3 && page.container.querySelector(".account-head-btn[aria-label]") !== null,
-    "the signed-in desktop to draw its tree, account link and code pairing");
+    "the signed-in page to draw its tree, account link and code pairing");
   const names = () => ({ list: Object.keys(listedPcs()).sort(), map: Object.keys(drawnPcs()).sort() });
   expect(names()).toEqual({ list: ["Account link", "Account tree", "Code PC"], map: ["Account link", "Account tree", "Code PC"] });
   await act(async () => page.one<HTMLButtonElement>(".account-head-btn[aria-label]").click());
@@ -395,7 +397,7 @@ it("Sign out drops account PCs from the desktop list and map before revocation f
     // Neither the account service's response nor a replacement roster has arrived.
     expect(names()).toEqual({ list: ["Code PC"], map: ["Code PC"] });
     await page.render(null);
-    await page.render(<SettingsProvider><Desktop /></SettingsProvider>);
+    await page.render(<SettingsProvider><OwnPage /></SettingsProvider>);
     await actUntil(() => JSON.stringify(names()) === JSON.stringify({ list: ["Code PC"], map: ["Code PC"] }),
       "the reloaded page to read the ended sign-in and keep only the code pairing");
   } finally {
@@ -424,9 +426,9 @@ it("draws a PC removed here as its row in the list words it, and says nothing of
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: (key) => key,
     open: async () => { throw Error("removed PC must not open"); }, events: () => noop });
   installOtherPcs(others);
-  Object.assign(page.window, { ovisAccount: { service: "https://account.fixture.test", start: noop, open: noop } });
+  pcService("https://account.fixture.test");
   const read = spyOn(AccountService.prototype, "session").mockResolvedValue(undefined);
-  undo.push(() => { read.mockRestore(); installOtherPcs(null); Reflect.deleteProperty(page.window, "ovisAccount"); });
+  undo.push(() => { read.mockRestore(); installOtherPcs(null); });
   const accountSource: AccountPcsSource = {
     store: memoryAccountStore(), account: async () => "acct",
     list: async () => ({ account: "acct", pcs: [lab], browserSignInId: "si-1" }),

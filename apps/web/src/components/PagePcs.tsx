@@ -40,7 +40,7 @@ interface PageFacts extends Pick<ShellPcsView, "status" | "accountOff" | "rechec
   /** a removal the account service said of this window's own sign-in, not of one PC: its rows give that reason */
   readonly removedBy: (serverId: string) => "account" | undefined;
   /**
-   * a removed PC's one way back, its rows' Add back: on a browser or desktop window, a PC removed here, which ends the
+   * a removed PC's one way back, its rows' Add back: in a browser, a PC removed here, which ends the
    * removal; on the hosted page, a PC that removed this device, whose own page asks to join it again
    */
   readonly addBack: (serverId: string) => (() => void) | undefined;

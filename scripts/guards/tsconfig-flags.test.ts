@@ -35,7 +35,6 @@ const INTRODUCED = [
   "tsconfig.tools.json exactOptionalPropertyTypes",
   "packages/crypto/vendor/paseo-e2ee/tsconfig.json noUncheckedIndexedAccess",
   "packages/crypto/vendor/paseo-e2ee/tsconfig.json verbatimModuleSyntax",
-  "apps/desktop/tsconfig.json notRun",
 ];
 
 /**

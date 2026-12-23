@@ -2,14 +2,11 @@ import { isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
 import type { AgentStatus } from "../../../../packages/protocol/protocol.ts";
 import { alertBodyIn, blockedAlertKind, ENDED_NOTIFICATION_BODY, ERROR_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, PERMISSION_NOTIFICATION_BODY, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY, type AlertKind } from "../../../../packages/protocol/notify-policy.ts";
 import { currentLanguage } from "./i18n.ts";
-import { bringWindowBack } from "./desktopLink.ts";
-import { callNative, hasNativeMethod, hasNativePlugin, inDesktopApp, PUSH_PLUGIN } from "./nativeApp.ts";
-import { pageInFront } from "./presence.ts";
+import { callNative, hasNativeMethod, hasNativePlugin, PUSH_PLUGIN } from "./nativeApp.ts";
 
 /**
  * Tab alerts: Web Notifications for pane status transitions while this page is open
- * but hidden, and in the desktop app, whose covered window still counts as visible, while its window
- * is not the one in use. A device with a push subscription (lib/push.ts) gets the same alerts from
+ * but hidden. A device with a push subscription (lib/push.ts) gets the same alerts from
  * the server instead, and App skips these. Notification exists only in secure contexts
  * (https or localhost) - a plain-http LAN deployment reports "unsupported", and the bell
  * there switches only the in-app alerts.
@@ -78,15 +75,12 @@ export async function requestNotificationPermission(): Promise<NotificationState
   return permission === "granted" ? "granted" : permission === "denied" ? "denied" : "default";
 }
 
-/** The alerts this page made itself, each under its pane's tag: the desktop app's carry none of their own (`show`). */
+/** The alerts this page made itself, each under its pane's tag. */
 const openPageNotifications = new Map<Notification, string>();
 
-/**
- * The worker that shows this page's alerts. None in the desktop app: Electron has a service worker but nothing behind
- * its notifications, so showNotification resolves and shows nothing, and getNotifications never settles.
- */
+/** The worker that shows this page's alerts. */
 async function alertWorker(): Promise<ServiceWorkerRegistration | undefined> {
-  if (inDesktopApp() || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return undefined;
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return undefined;
   return navigator.serviceWorker.getRegistration();
 }
 
@@ -200,21 +194,17 @@ export async function closeAlerts(over: (alert: { machineId: string; paneId: str
 /**
  * Shown through the service worker when there is one: Android Chrome has no
  * `new Notification()`, and the worker's notificationclick (apps/web/public/sw.js) selects the
- * pane. The constructor is for a page without a worker, and for the desktop app (`alertWorker`).
- * There an alert goes without its tag, and the pane's earlier one is closed here: on Linux Electron gives two alerts
- * of one tag the same ID, so the first one's closing marks the second as closed and it could not be taken back.
+ * pane. The constructor is for a page without a worker.
  */
 async function show(paneId: string | null, title: string, notice: { body: string; kind?: AlertKind | undefined }, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
   if (typeof globalThis.Notification === "undefined") return;
   if (globalThis.Notification.permission !== "granted") return;
-  const desktop = inDesktopApp();
-  if (desktop ? pageInFront() : typeof document !== "undefined" && !document.hidden) return;
+  if (typeof document !== "undefined" && !document.hidden) return;
   const tag = paneId === null ? pcNotificationTag(machineId) : paneNotificationTag(paneId, machineId);
   const alertId = crypto.randomUUID();
   const options: NotificationOptions = { body: notice.body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId, ...(notice.kind ? { kind: notice.kind } : {}) }, icon: "/icons/icon-192.png?v=sheep2" };
   try {
-    // no wait in the desktop app: an answer that comes at once must find the alert to close
-    const registration = desktop ? undefined : await alertWorker();
+    const registration = await alertWorker();
     if (registration?.active) {
       // iOS keeps the pane's earlier alerts despite the tag: close them as a push does (apps/web/public/sw.js),
       // only the ones up before this alert, so one shown meanwhile stays
@@ -232,19 +222,13 @@ async function show(paneId: string | null, title: string, notice: { body: string
       }
       return;
     }
-    if (desktop) delete options.tag;
-    for (const [alert, shownAs] of openPageNotifications) {
-      if (shownAs !== tag) continue;
-      openPageNotifications.delete(alert);
-      // elsewhere the tag takes its place, and the old handle could close the new alert
-      if (desktop) alert.close();
-    }
+    // the tag takes its place, and the old handle could close the new alert
+    for (const [alert, shownAs] of openPageNotifications) if (shownAs === tag) openPageNotifications.delete(alert);
     const notification = new globalThis.Notification(title, options);
     openPageNotifications.set(notification, tag);
     notification.addEventListener("close", () => openPageNotifications.delete(notification));
     notification.addEventListener("click", () => {
-      if (desktop) notification.close();
-      if (!bringWindowBack()) window.focus();
+      window.focus();
       onClick?.();
     });
   } catch {

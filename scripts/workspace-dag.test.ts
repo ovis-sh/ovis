@@ -107,7 +107,7 @@ interface Manifest { name: string; license?: unknown; dependencies?: Record<stri
 
 /**
  * The workspaces a manifest declares it may import. An app in `bundled` (workspace-dag.json) ships a bundle, so it lists
- * what it bundles among its devDependencies and electron-builder packs none of those folders; every other workspace
+ * what it bundles among its devDependencies; every other workspace
  * imports at run time, so only its dependencies count.
  */
 function declaredWorkspaces(dir: string, json: Manifest, bundled: readonly string[]): string[] {
@@ -184,7 +184,7 @@ async function realGraph(): Promise<Graph> {
     deps: declaredWorkspaces(dir, json, policy.bundled).map((dep) => dirOf.get(dep) ?? dep),
   }));
   // the files git keeps or would keep: a workspace's ignored build output (the phone shell's www/ and the pages copied
-  // into its native projects, the desktop bundle in out/) is no source of its own
+  // into its native projects) is no source of its own
   const git = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...dirs], { cwd: repo });
   if (git.exitCode !== 0) throw new Error(`git ls-files could not list the workspaces' files: ${git.stderr.toString()}`);
   const listed = git.stdout.toString().split("\0");
@@ -314,8 +314,8 @@ describe("the workspace graph", () => {
 
     it("counts a bundled app's devDependencies as what it imports, and no other workspace's", () => {
       const manifest = { name: "@ovis/x", dependencies: { "@ovis/crypto": "workspace:*", react: "^19" }, devDependencies: { "@ovis/protocol": "workspace:*", typescript: "^7" } };
-      expect(declaredWorkspaces("apps/desktop", manifest, ["apps/desktop"])).toEqual(["@ovis/crypto", "@ovis/protocol"]);
-      expect(declaredWorkspaces("packages/mux", manifest, ["apps/desktop"])).toEqual(["@ovis/crypto"]);
+      expect(declaredWorkspaces("apps/mobile", manifest, ["apps/mobile"])).toEqual(["@ovis/crypto", "@ovis/protocol"]);
+      expect(declaredWorkspaces("packages/mux", manifest, ["apps/mobile"])).toEqual(["@ovis/crypto"]);
     });
   });
 });

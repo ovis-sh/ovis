@@ -104,30 +104,6 @@ MIT, Copyright (c) 2026 goat-si contributors. The MIT license text below applies
 hub-and-spoke connection model, presence/route mapping, accessibility controls, and theme styling
 are Ovis's own.
 
-## Ovis for the desktop
-
-The desktop app (`apps/desktop`) ships these programs unmodified, downloaded at build time from
-their official releases and checked against the SHA-256 pinned in `apps/desktop/scripts/runtimes.ts`.
-None of them is in this repository.
-
-- [herdr-core](https://github.com/herdrdev/herdr-core) 0.1.23 (`hc`), under Apache-2.0, from
-  `releases.herdr.dev`. Its `LICENSE` and `THIRD-PARTY-NOTICES` ship beside it, in the app's
-  `resources/ovis/licenses/herdr-core/`.
-- [Bun](https://github.com/oven-sh/bun) 1.5.0, under MIT. Its `LICENSE.md` ships beside it, in
-  `resources/ovis/licenses/bun/`. Bun statically links JavaScriptCore and WebKit (LGPL-2) and the
-  other libraries that file lists; the sources of the WebKit it links are at
-  [oven-sh/WebKit](https://github.com/oven-sh/WebKit).
-- [Electron](https://github.com/electron/electron) 45, under MIT, Copyright (c) Electron
-  contributors and GitHub Inc. Its `LICENSE` and Chromium's `LICENSES.chromium.html` ship in the
-  app as electron-builder puts them there.
-
-The app's main process bundles [electron-updater](https://github.com/electron-userland/electron-builder)
-6.8.11 (MIT) and the packages it uses: builder-util-runtime, debug, fs-extra, has-flag, js-yaml,
-jsonfile, lazy-val, lodash.escaperegexp, lodash.isequal, ms, supports-color and universalify (MIT),
-semver (ISC), and graceful-fs and sax (Blue Oak Model License 1.0.0). Their license texts, with
-their copyright notices, ship in the app as `out/THIRD_PARTY_LICENSES.txt`, which
-`apps/desktop/scripts/build.ts` writes from the packages the bundle took in.
-
 ## oh-my-pi figure tokens
 
 `src/lib/svgFigure.ts` adapts the figure token vocabulary and the token and root-tag resolution of

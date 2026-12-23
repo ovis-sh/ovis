@@ -45,19 +45,6 @@ https://github.com/user-attachments/assets/2f030569-1004-425e-835d-9e775ec6e4c8
 
 > **Setting it up with a coding agent?** Point it at [INSTALL.md](../INSTALL.md), a step-by-step guide written for agents.
 
-**With the desktop app, in four steps:**
-
-1. **Get the app** for [Mac](https://ovis.sh/Ovis-mac-arm64.dmg) ([Intel](https://ovis.sh/Ovis-mac-x64.dmg)), [Windows](https://ovis.sh/Ovis-win-x64.exe) or [Linux](https://ovis.sh/Ovis-linux-x64.deb) (Debian or Ubuntu, x64; [all builds](#the-desktop-app) has the others). It needs nothing else.
-2. **Open it and start an agent.** The app runs terminals of its own: **New workspace** starts Claude Code, Codex or another agent installed on this computer, in a folder you pick.
-3. **Add this PC to your account.** Open **Settings → PCs & devices → Add a connection → Ovis relay**, sign in with GitHub, Google or Apple, and choose **Add this PC to my account**.
-4. **Open it on your phone.** Get the [iPhone app](https://apps.apple.com/app/id6824664162) or the [Android app](https://play.google.com/store/apps/details?id=sh.ovis.app), or open [app.ovis.sh](https://app.ovis.sh) in any browser, sign in to the same account and open this PC.
-
-Stuck? [The desktop app](#the-desktop-app) has the details, [Through an account](#through-an-account) the sign-in, and [Support](https://ovis.sh/support/) the rest.
-
-### With herdr or the Herdr app
-
-To see the terminals you already have in herdr or the Herdr app, set Ovis up beside it instead.
-
 **1. Install it** with one line, on Linux (x64, arm64) or macOS:
 
 ```bash
@@ -111,16 +98,6 @@ how many are still working or waiting for you.
 
 **3. Take it with you.** Scan the installer's QR code with a phone signed in to the same Tailscale account, then install the app from the browser. No Tailscale? Turn on the [Ovis relay](#through-the-ovis-relay) and scan its QR code instead. See [On your phone](#on-your-phone).
 
-### The desktop app
-
-The desktop app carries everything Ovis needs: the Ovis server, herdr-core (`hc`) for its terminals, and Bun to run the server. Nothing else has to be installed, not even herdr.
-
-- **Mac:** [Apple silicon](https://ovis.sh/Ovis-mac-arm64.dmg) or [Intel](https://ovis.sh/Ovis-mac-x64.dmg); drag it to **Applications**.
-- **Windows (x64):** [Ovis-win-x64.exe](https://ovis.sh/Ovis-win-x64.exe); run it. If Windows shows **Windows protected your PC**, choose **More info** → **Run anyway**.
-- **Linux:** on Debian or Ubuntu, the `.deb` for [x64](https://ovis.sh/Ovis-linux-x64.deb) or [arm64](https://ovis.sh/Ovis-linux-arm64.deb) (`sudo apt install ./Ovis-linux-*.deb`); elsewhere the AppImage, [x64](https://ovis.sh/Ovis-linux-x64.AppImage) or [arm64](https://ovis.sh/Ovis-linux-arm64.AppImage) (`chmod +x Ovis-linux-*.AppImage`).
-
-Its terminals are its own. The app starts a herdr-core of its own (the session `ovis`), apart from herdr's sessions and from the Herdr app's terminals, so it shows neither of those: to see them in Ovis, install with the one line above instead ([Herdr app terminals](#herdr-app-terminals)). Closing the window leaves Ovis running in the tray, so a phone or a browser keeps reaching it; **Quit Ovis** there stops the server, and the terminals keep running for the next start. A phone connects as with any other install ([On your phone](#on-your-phone)). [apps/desktop/README.md](../apps/desktop/README.md) has the rest: where the app keeps its files, its tray menu and its updates.
-
 ### In a terminal
 
 **The phone address, again:** run the one-line installer again. On a PC where the app is installed it installs nothing and prints the address and its QR code, serving the app to your tailnet first if nothing does yet. From a checkout, `bun apps/cli/plugin.ts phone` does the same.
@@ -136,8 +113,6 @@ ovis status    # whether the app runs, where, its account and its version (--jso
 ovis audit     # the remote action log: where it is, its size, its last write error (--tail <n>: its last lines)
 ovis --help    # every command; ovis <command> --help for one
 ```
-
-**In the desktop app**, **Settings → About → Terminal command → Add the command** puts `ovis` on your PATH (`~/.local/bin/ovis` on a Mac and Linux, the app's `cli` folder on Windows), running against the app's own server; open a new terminal window afterwards. An `ovis` another install put there is never replaced: Settings names it instead.
 
 A terminal Ovis opens needs none of this: it has the app's `ovis` first on its PATH, and its full path in `OVIS_CLI` (on a one-line install, the installer's `~/.local/bin/ovis`), so `ovis status` and the other commands reach this app from it. zsh and bash keep that folder first without any file of yours being changed; in another shell, `"$OVIS_CLI"` still works.
 
@@ -186,10 +161,7 @@ The compiled server stays in `~/.local/share/ovis` (`bin`, `releases` and `plugi
 - **The [Herdr app](https://herdr.dev/download/)** is herdr's own desktop app. Its terminals run on **[herdr-core](https://herdr.dev/core)** (`hc`).
 - **Ovis** is an independent project on top of them: a chat, a phone app and a browser client for the same terminals.
 
-Ovis replaces none of them. The terminals it shows from herdr or the Herdr app are the same live ones, so you use both at once, with nothing to move over. Which terminals you see depends on how Ovis was installed:
-
-- **The one-line install** shows your herdr sessions (herdr 0.9.3 or newer). On Linux or macOS with no herdr and no earlier Ovis plugin, it shows herdr-core's terminals instead, the Herdr app's where it is there and its herdr-core answers (with none answering, herdr's, and nothing is downloaded for the app) ([Herdr app terminals](#herdr-app-terminals)). On Windows the installer starts on herdr unless herdr-core is installed and herdr is not.
-- **The desktop app** keeps terminals of its own ([The desktop app](#the-desktop-app)).
+Ovis replaces none of them. The terminals it shows from herdr or the Herdr app are the same live ones, so you use both at once, with nothing to move over. The one-line install shows your herdr sessions (herdr 0.9.3 or newer). On Linux or macOS with no herdr and no earlier Ovis plugin, it shows herdr-core's terminals instead, the Herdr app's where it is there and its herdr-core answers (with none answering, herdr's, and nothing is downloaded for the app) ([Herdr app terminals](#herdr-app-terminals)). On Windows the installer starts on herdr unless herdr-core is installed and herdr is not.
 
 ## Supported agents
 
@@ -470,19 +442,19 @@ To stop trusting `app.ovis.sh` too, host the app yourself. `bun run build:shell`
 
 Signing in links your devices once instead of pairing each phone with each PC. It's optional: a pairing code and the QR code of a PC's own address work with or without an account.
 
-1. Sign in with one of the sign-ins the account service offers (GitHub, Google, Apple): in the iPhone and Android apps, which open on it, in the desktop app, on a PC's own page (**Settings → PCs & devices**), or on a phone at `app.ovis.sh`, which opens on **Connect a PC** with the desktop's three tabs, **Ovis relay** (its sign-in, chosen first), **Tailscale** and **SSH**, so nothing asks for a sign-in first (a hosted app built with `OVIS_ACCOUNT_SERVICE_URL=off` opens on **Add a PC** instead). Once it has a PC, `app.ovis.sh` opens straight into the PC this device opened last; Back from it leads to the front page. There is nothing to create first: your first sign-in makes the account. **Your PCs** lists the PCs of your account and the ones this phone is already paired with.
+1. Sign in with one of the sign-ins the account service offers (GitHub, Google, Apple): in the iPhone and Android apps, which open on it, on a PC's own page (**Settings → PCs & devices**), or on a phone at `app.ovis.sh`, which opens on **Connect a PC** with the desktop's three tabs, **Ovis relay** (its sign-in, chosen first), **Tailscale** and **SSH**, so nothing asks for a sign-in first (a hosted app built with `OVIS_ACCOUNT_SERVICE_URL=off` opens on **Add a PC** instead). Once it has a PC, `app.ovis.sh` opens straight into the PC this device opened last; Back from it leads to the front page. There is nothing to create first: your first sign-in makes the account. **Your PCs** lists the PCs of your account and the ones this phone is already paired with.
 2. A phone already paired by QR code needs nothing more: the next time it opens each PC, it moves that pairing into the account by itself. Until then the PC's row says **Ready · not in the account yet**, since removing the phone through the account would not reach it.
 3. That's all a new device needs: signing in to the account lets it open every PC of the account, with nothing to approve. A PC on an older Ovis may show a waiting line until it's updated; the app tries again by itself.
 
-**Signing in a PC.** The desktop app signs in through your browser. A PC's own page (a browser at the PC's address) and a PC with no screen (`ovis login`, see [In a terminal](#in-a-terminal)) show one code instead, with a QR code that fills it in: open `account.ovis.sh/link` on any device, check the code, sign in and confirm. The page says which PC asked, its system and roughly where from ("Asked by Desk (Linux), near Seoul, South Korea"): continue only if you started it on your own PC just now. Signing in only lists the PC in your account; a device already in the account then asks **Add this PC to your account?**, and **Add** there adds it.
+**Signing in a PC.** A PC's own page (a browser at the PC's address) and a PC with no screen (`ovis login`, see [In a terminal](#in-a-terminal)) show one code, with a QR code that fills it in: open `account.ovis.sh/link` on any device, check the code, sign in and confirm. The page says which PC asked, its system and roughly where from ("Asked by Desk (Linux), near Seoul, South Korea"): continue only if you started it on your own PC just now. Signing in only lists the PC in your account; a device already in the account then asks **Add this PC to your account?**, and **Add** there adds it.
 
-**Ways to sign in.** **Settings → PCs & devices → Manage account** lists your account's sign-in methods with their latest changes (when, what, and the number of the device that made it), the plan, its devices and PCs, and **Delete account** last. In the desktop app, the phone apps and at `app.ovis.sh`, **Add Google** (or **Add GitHub**, **Add Apple**) adds one on purpose, and **Remove** takes one away, except the one this device signed in with.
+**Ways to sign in.** **Settings → PCs & devices → Manage account** lists your account's sign-in methods with their latest changes (when, what, and the number of the device that made it), the plan, its devices and PCs, and **Delete account** last. In the phone apps and at `app.ovis.sh`, **Add Google** (or **Add GitHub**, **Add Apple**) adds one on purpose, and **Remove** takes one away, except the one this device signed in with.
 
 **One email, one account.** Where the account service has this turned on, when you first sign in with a new method whose verified email already belongs to your Ovis account, Ovis adds the method to that account instead of making a second one. It doesn't for an account that already has that kind of method: that sign-in makes a separate account. Every device of the account is told. The device that signed in says **Signed in to the account made with GitHub** (with the masked email). A method you remove is never added by email again. If Ovis says it could not check your email, sign in again.
 
 **The account's other PCs.** **Manage account** lists every device and PC of the account. **Disconnect** on a device (a lost phone or browser) disconnects it from every PC of the account. A PC the account has not heard from for 15 minutes (reinstalled, given away, turned off) has **Remove**, which only takes it off the account's list: it revokes nothing, and a PC that is used again is listed again when a device of your account opens it. On a PC in the account, with the relay on, the **Ovis relay** tab of **Add a connection** is the signed-in line and the phone's QR code only: the account's PCs are in the sidebar ([Adding a PC](account.md#adding-a-pc)). To put another PC in the account, sign in on it with the same account.
 
-In a browser, in a phone app, or in the desktop app, expand another PC of your account in the sidebar to open its workspaces directly over the relay with your signed-in device's key. Signing out closes those connections.
+In a browser or in a phone app, expand another PC of your account in the sidebar to open its workspaces directly over the relay with your signed-in device's key. Signing out closes those connections.
 
 In **Settings → PCs & devices → Connection map**, follow the line from your viewing device to the PC you opened. A dashed line means relay and a solid green line means direct. The time beside the PC is the latest round trip measured on that connection. The host's incoming connection count can be zero while you work on another PC from this device.
 
@@ -496,7 +468,7 @@ Who gets into a PC is still decided by that PC alone, in **Settings → PCs & de
 
 1. Sign out, then sign in with that Google to open the other account and see what is in it.
 2. If that account has another way to sign in, sign out and sign in to it that way, then remove Google under **Settings → PCs & devices → Manage account → Ways to sign in** (the method a device signed in with can't be removed from that device).
-3. If Google is that account's only way to sign in, it can't be removed yet. To keep that account, first give it another way in: in the desktop app, a phone app or at `app.ovis.sh`, signed in to it with Google, add a sign-in no account uses yet (another GitHub or Apple), then sign in with that and remove Google as in step 2. If nothing in that account is needed, you can delete it instead (**Delete account**, same place); its PCs keep the devices it added until you revoke them on each PC.
+3. If Google is that account's only way to sign in, it can't be removed yet. To keep that account, first give it another way in: in a phone app or at `app.ovis.sh`, signed in to it with Google, add a sign-in no account uses yet (another GitHub or Apple), then sign in with that and remove Google as in step 2. If nothing in that account is needed, you can delete it instead (**Delete account**, same place); its PCs keep the devices it added until you revoke them on each PC.
 4. Sign in to this account again and choose **Add Google**.
 
 Don't delete this account instead: the other account may already have a sign-in of the same kind (each account has one per provider), and then it still couldn't take this one.
@@ -881,9 +853,7 @@ offers **Switch**, which saves the choice and restarts Ovis on it. Text left uns
 runtime's panes waits in **Recover unsent text**. A start that fails on the chosen runtime goes back
 to the previous one. Only a device that drives this PC can switch, and only under Ovis's own
 launcher (the one-line install or `bun run start`); when `OVIS_RUNTIME` is set, it decides. On Windows
-the automatic choice stays on herdr. The desktop app always serves its own bundled herdr-core, and
-Settings cannot switch it: to see herdr TUI's terminals, install Ovis with the one-line installer
-instead.
+the automatic choice stays on herdr.
 
 On a phone using herdr, choose **Reading mode → Read a copy** to search, select and scroll
 up to 2,000 recent lines without moving another viewer. Use **Refresh** for newer output.
@@ -968,7 +938,7 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | `OVIS_OPENAI_API_KEY` | unset | OpenAI API key for [voice input](#voice-input). Set here, it cannot be changed from the app |
 | `OVIS_OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API root for voice input |
 | `OVIS_AUTO_UPDATE` | `0` | `1` installs new releases without asking |
-| `OVIS_UPDATE_CHANNEL` | unset (`stable`, or `beta` in a beta build of the desktop app) | `beta` also offers the [beta builds](#beta-builds) made from main; `stable` turns them off whatever the state dir's `update-channel` file says |
+| `OVIS_UPDATE_CHANNEL` | unset (`stable`) | `beta` also offers the [beta builds](#beta-builds) made from main; `stable` turns them off whatever the state dir's `update-channel` file says |
 | `OVIS_CODEX_APP_SERVER` | unset (off) | Set to `1` on the Ovis host to use a private app server for supported new Codex launches on local herdr-core on Linux and macOS. This lets Chat send turns and answer approvals directly, and finish `$skill`, `/review`, `/rename`, `/goal`, `/status`, `/usage`, `/mcp` and `/skills` without the terminal. Codex's own remote control (`/rc`) is unavailable in these panes. |
 | `OVIS_CODEX_THREAD_ID` | unset (on) | Set to `0` before the first local Codex launch to skip [automatic thread ID setup](sdk-sessions.md#identify-a-local-codex-conversation). It leaves an ID already on the status line in place. |
 | `OVIS_CODEX_SHELL` | unset (off) | Set to `1` to enable the [Codex integration in new Bash and zsh terminals](sdk-sessions.md#follow-codex-in-an-interactive-shell). This also uses a private server for supported commands. |
@@ -976,7 +946,7 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | `OVIS_PUSH_SUBJECT` | this repository's URL | VAPID contact URL or `mailto:` address |
 | `OVIS_BUNDLE_MANIFEST` | unset | Remote-PC bundle manifest (path or URL) that overrides local and published bundles |
 | `OVIS_HERDR_BIN` | `herdr` | herdr executable used for terminal attach |
-| `OVIS_RUNTIME` | chosen | `herdr-core` shows the terminals of [herdr-core](https://herdr.dev/core) (`hc`), the core the Herdr desktop app runs on, instead of herdr's TUI server. Set, it wins over Settings: see [Herdr app terminals](#herdr-app-terminals). The desktop app always uses its own herdr-core |
+| `OVIS_RUNTIME` | chosen | `herdr-core` shows the terminals of [herdr-core](https://herdr.dev/core) (`hc`), the core the Herdr desktop app runs on, instead of herdr's TUI server. Set, it wins over Settings: see [Herdr app terminals](#herdr-app-terminals) |
 | `OVIS_HC_BIN` | found | The hc executable used with `OVIS_RUNTIME=herdr-core`, and the only one tried when set: one whose `--version` does not say `hc …` stops the server (see [Herdr app terminals](#herdr-app-terminals)). `HC_SESSION` and `HC_SOCKET` pick the core as for any hc command |
 | `OVIS_SSH` | `ssh` (Git for Windows' on Windows) | OpenSSH client for [remote PCs](#remote-pcs-over-ssh); the `sftp` and `ssh-keygen` beside it are used too |
 | `OVIS_APP_NAME` | unset (`Ovis`) | The name the installed app has on a phone or computer, for example the PC's name, so each PC's app can be told apart. An app already installed takes the new name when the browser next updates it. Keep it short: a home screen cuts a long label |
@@ -1013,14 +983,6 @@ did not is never offered one. To opt in, write `beta` to the `update-channel` fi
 (`~/.config/ovis/update-channel`, or `OVIS_STATE_DIR`'s), or set `OVIS_UPDATE_CHANNEL=beta`. The
 next check, within 5 minutes, offers the newest beta, and it installs like a release. To leave,
 remove the file or write `stable`: nothing is downgraded, and the PC waits for the next release.
-
-A beta build of the desktop app has a switch for it: **Settings → About → Get beta updates** (Mac and
-Linux; there are no beta builds of the Windows app). A release build does not show it: to get the
-betas there, install a beta build of the app from the
-[desktop-beta](https://github.com/ovis-sh/ovis/releases/tag/desktop-beta) release, which then
-follows the betas by itself, also through the releases it updates to. Turning it off downgrades
-nothing: the app keeps the beta it runs until a newer release. `OVIS_UPDATE_CHANNEL` wins over the
-switch, which is then not shown.
 
 ### Updating herdr
 
@@ -1068,7 +1030,7 @@ The snapshot is the last one a browser reported to this server, not a list of de
 | `Mod+Shift+O` | New workspace (`Mod+Shift+N` too, in the installed app: a Chrome tab keeps `Ctrl+Shift+N` for an incognito window) |
 | `Mod+Shift+↑` / `↓` | Previous / next pane |
 | `Mod+Shift+[` / `]` | Previous / next tab (on a Mac a browser tab keeps `⌘⇧[` / `]` for its own tabs, and the installed app's page gets them) |
-| `Mod+Shift+,` | Settings (`⌘,` too, in the Mac and desktop apps: a browser tab keeps `⌘,` for its own settings) |
+| `Mod+Shift+,` | Settings (`⌘,` too, in the Mac app: a browser tab keeps `⌘,` for its own settings) |
 
 Selecting a pane or opening chat focuses its message box on desktop, while touch screens keep
 focus where it was. **Mod+Shift+E** focuses the selected pane's input in any mode, including the

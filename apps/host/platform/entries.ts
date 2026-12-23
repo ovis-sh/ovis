@@ -21,7 +21,6 @@ export const ENTRIES = {
   "approval-hook": "apps/host/approvals/relay.ts",
   "codex-shell": "apps/host/approvals/codex-shell.ts",
   "codex-view": "apps/host/approvals/codex-view.ts",
-  "core-free": "apps/host/herdr-core/core-free.ts",
 } as const;
 
 export type EntryName = keyof typeof ENTRIES;

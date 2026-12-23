@@ -4,8 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { accountServiceUrl } from "../account/mailbox.ts";
-import { pagePolicy } from "../../../packages/protocol/web-policy.ts";
-import { accountServiceOrigin, accountShell, appName, CONTENT_SECURITY_POLICY, contentSecurityPolicy, manifestBody, parseFrameAncestors, renameManifest, renameShell, requestOrigin, serveStatic, shellContentSecurityPolicy, staticSite } from "./static.ts";
+import { accountServiceOrigin, accountShell, appName, CONTENT_SECURITY_POLICY, contentSecurityPolicy, manifestBody, parseFrameAncestors, renameManifest, renameShell, requestOrigin, shellContentSecurityPolicy, staticSite } from "./static.ts";
 
 // The sources Vite builds from: apps/web/public/ is copied into dist/ as it is, and the meta survives the build.
 const root = join(import.meta.dir, "../../..");
@@ -174,18 +173,6 @@ describe("the PC's own pages and the account service", () => {
   });
 });
 
-describe("a PC's render host for the desktop app's window", () => {
-  const id = "0123456789abcdef0123456789abcdef";
-  it("answers /s/<id>/~render with the render host under the page's own sandboxed policy, and nothing else", async () => {
-    const host = await serveStatic(`/s/${id}/~render`);
-    expect(host.headers.get("content-security-policy")).toBe(pagePolicy(null));
-    expect(await host.text()).toContain("ovis-render");
-    for (const path of [`/s/${id}/`, `/s/${id}/~render/x`, "/s/not-a-pc/~render", "/~render"]) {
-      expect((await serveStatic(path)).headers.get("content-security-policy")).not.toBe(pagePolicy(null));
-    }
-  });
-});
-
 describe("OVIS_FRAME_ANCESTORS", () => {
   const frameAncestors = (origin?: string, options?: { allowFrameAncestors?: boolean }) =>
     contentSecurityPolicy(origin, options).split("; ").find((directive) => directive.startsWith("frame-ancestors "));
@@ -245,11 +232,8 @@ describe("OVIS_FRAME_ANCESTORS", () => {
     } finally { warn.mockRestore(); }
   });
 
-  it("keeps /callback and the render host out of OVIS_FRAME_ANCESTORS", async () => {
+  it("keeps /callback out of OVIS_FRAME_ANCESTORS", () => {
     process.env["OVIS_FRAME_ANCESTORS"] = "https://dashboard.example.ts.net";
-    const id = "0123456789abcdef0123456789abcdef";
-    const render = await serveStatic(`/s/${id}/~render`);
-    expect(render.headers.get("content-security-policy")).toBe(pagePolicy(null));
     expect(frameAncestors(undefined, { allowFrameAncestors: false })).toBe("frame-ancestors 'none'");
   });
 });

@@ -657,7 +657,7 @@ jobs:
           # publish made the release without them: one that is there already is this job's own from an attempt before, or a stop
           release_upload "$RELEASE_TAG" "" dist-shell.tar.gz dist-shell.tar.gz.sha256
   # The store apps, built from the tag with the attested shell shell-attach put on the release: App Review (submitted,
-  # released once approved) and Google Play's production track. Called like desktop, so no token here can start a run;
+  # released once approved) and Google Play's production track. Called as workflows, so no token here can start a run;
   # each one's secrets stay in its own environment (ios-release, android-release), and each runs only while its
   # repository variable is on (docs/development.md#releasing).
   ios-store:
@@ -691,18 +691,3 @@ jobs:
       PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     permissions:
       contents: read
-  desktop:
-    needs: publish
-    uses: ./.github/workflows/desktop.yml
-    with:
-      tag: v${{ inputs.version }}
-    secrets:
-      MAC_DEVELOPER_ID_P12: ${{ secrets.MAC_DEVELOPER_ID_P12 }}
-      MAC_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}
-      MAC_NOTARY_KEY_P8: ${{ secrets.MAC_NOTARY_KEY_P8 }}
-      MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
-      MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
-      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-    permissions:
-      contents: write

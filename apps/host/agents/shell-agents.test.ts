@@ -261,7 +261,7 @@ function rcFixture(rc = ":", shellName = "zsh") {
 
 it("finds an agent a pane's interactive shell puts on PATH (zsh's .zshrc), and keeps the login PATH where that shell gives none", async () => {
   const f = rcFixture();
-  // the login shell alone misses it: what hid Claude Code from the desktop app's agent list on a Mac
+  // the login shell alone misses it: what hid Claude Code from an app's agent list on a Mac
   expect(await new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe: loginPathProbe({ shell: f.shell, env: f.env }) }).executable("gjc")).toBeNull();
   expect(await once(agentPathProbe({ shell: f.shell, env: f.env }))).toEqual({ path: `${f.rcBin}:${f.loginBin}:/usr/bin:/bin` });
   expect(await new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe: agentPathProbe({ shell: f.shell, env: f.env }) }).executable("gjc")).toBe(f.gjc);

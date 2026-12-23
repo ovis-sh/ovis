@@ -193,4 +193,6 @@ export const RELAY_ZH: Record<string, string> = {
   "{name} is ready to open on this device.": "此设备已准备好打开 {name}。",
   "Approve this device on {pc}'s screen": "请在 {pc} 的屏幕上批准此设备",
   "The PC shows the same code.": "PC 上会显示相同的代码。",
+  "Your account was deleted.": "账户已删除。",
+  "Cancel your subscription first, then delete the account.": "请先取消订阅，再删除账户。",
 };

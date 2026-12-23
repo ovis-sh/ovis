@@ -13,7 +13,6 @@ import { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { resolveAgentTasks } from "../panes/agent-task-session.ts";
 import { BackgroundWait } from "../panes/background-wait.ts";
 import { CardWaits, type Roster } from "../panes/card-waits.ts";
-import { DESKTOP_ACTIVITY_FILE, desktopActivityCounts, trackDesktopActivity } from "../services/desktop-activity.ts";
 import { codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
@@ -117,7 +116,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     pushLoopbackHttp?: boolean;
     backgroundWait?: { grace: number; limit: number };
     statusNow?: () => number;
-    desktopActivity?: boolean;
     openCodeState?: OpenCodePromptState;
     opencodeDb?: string;
     openCodeStateDir?: string;
@@ -605,13 +603,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   machines?.subscribe((event) => { mutes.heard(event); }, { internal: true });
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 
-  const desktopActivity = options.desktopActivity === true ? trackDesktopActivity({
-    path: join(options.stateDir ?? defaultStateDir(), DESKTOP_ACTIVITY_FILE),
-    counts: async () => desktopActivityCounts((await clientSnapshot()).panes),
-  }) : null;
-
   function broadcastAll(message: ServerMessage): void {
-    if (message.type === "pane-status" || message.type === "pane-exited" || message.type === "session-changed") desktopActivity?.changed();
     observed?.(message);
     machines?.localMessage(message);
     broadcastMessage(clients, message);
@@ -1222,7 +1214,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     for (const timer of codexLookTimers) clearTimeout(timer);
     codexLookTimers.clear();
     for (const tracker of [agy, codex, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, copilotActivity, plans]) tracker.stop();
-    desktopActivity?.stop();
     untrackOpenCode();
     stopMutes();
     mutes.stop();

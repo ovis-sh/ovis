@@ -3,7 +3,7 @@
   "host": "apps/host",
   "shared": ["packages/protocol", "packages/crypto", "packages/mux", "packages/ghostty-wasm", "packages/account", "packages/sdk"],
   "site": "apps/web/site",
-  "native": ["apps/mobile", "apps/desktop"],
+  "native": "apps/mobile",
   "scripts": ["scripts", "apps/cli"],
   "integrations": "apps/host/integrations",
   "telemetry": "apps/telemetry",
