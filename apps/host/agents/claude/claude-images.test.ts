@@ -16,12 +16,13 @@ let leases: { mockRestore(): void } | undefined;
  * took over a minute.
  */
 const sizes: (() => void)[] = [];
+const realSizes = () => { for (const restore of sizes.splice(0).reverse()) restore(); };
 /** Every transcript of this test counts as a long one, its index's digest marked at each 4 KiB. */
 const asLong = () => { sizes.push(longTranscriptForTests(0, 4 * 1024)); };
 /** A record past this is one the lookup cannot judge: an eighth of the real limit. */
 const smallShapes = () => { sizes.push(shapeLimitForTests(512 * 1024)); };
 /** Such a record, naming `named`. */
-const unreadable = (named: string) => line({ type: "file-history-snapshot", messageId: named, snapshot: { files: Array.from({ length: 150_000 }, () => "a") } });
+const unreadable = (named: string, elements = 150_000) => line({ type: "file-history-snapshot", messageId: named, snapshot: { files: Array.from({ length: elements }, () => "a") } });
 beforeEach(() => {
   const reader = new TranscriptReader({
     open: async (path) => {
@@ -40,7 +41,7 @@ beforeEach(() => {
 const roots: string[] = [];
 afterEach(() => {
   leases?.mockRestore();
-  for (const restore of sizes.splice(0).reverse()) restore();
+  realSizes();
   setSystemTime();
   forgetTranscriptState();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -754,11 +755,14 @@ describe("finding a picture's record", () => {
     expect(Buffer.from(kept!.bytes).equals(other)).toBe(true);
   });
 
-  it("refuses as the search does when a record it cannot judge names the picture's uuid before it", async () => {
+  it.each(["the first MiB", "a later MiB"])("refuses as the search does when a record it cannot judge, past the limit in %s of it, names the picture's uuid before it", async (past) => {
     const drawn = line({ type: "user", uuid: id(1), message: { content: [picture] } });
-    expect(await both(transcript(unreadable(id(1)) + drawn), `${id(1)}:0`)).toBeNull();
-    exact(await both(transcript(unreadable(id(2)) + drawn), `${id(1)}:0`));
-    exact(await both(transcript(drawn + unreadable(id(1))), `${id(1)}:0`));
+    // the real limit, 4 MiB, is passed only after a few of the windows a record is read in
+    if (past === "a later MiB") realSizes();
+    const unread = (named: string) => unreadable(named, past === "a later MiB" ? 1_200_000 : undefined);
+    expect(await both(transcript(unread(id(1)) + drawn), `${id(1)}:0`)).toBeNull();
+    exact(await both(transcript(unread(id(2)) + drawn), `${id(1)}:0`));
+    exact(await both(transcript(drawn + unread(id(1))), `${id(1)}:0`));
   });
 
   const readBytes = async (run: () => Promise<unknown>): Promise<number> => {
@@ -1012,7 +1016,7 @@ describe("finding a picture's record", () => {
     expect(tried).toBeGreaterThan(150);
   }, 60_000);
 
-  /** Past the scan's window (16 MiB) only the first 64 KiB and the last bytes tell the file's revision, so a record rewritten in place between them goes unseen. */
+  /** Past the scan's window (16 MiB, where a test sets no other) only the first 64 KiB and the last bytes tell the file's revision, so a record rewritten in place between them goes unseen. */
   const clearedInPlace = (mib = 17) => {
     const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
     const head = line({ type: "progress", data: "p".repeat(64 * 1024) }) + line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
