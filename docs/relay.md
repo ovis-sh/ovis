@@ -34,8 +34,10 @@ when and for how long, and how much goes each way. The rhythm of the traffic sho
 in a terminal goes out at once as a small frame, so the timing of keystrokes is visible, and so is
 the size of what the PC sends back. Nothing is padded, and no cover traffic hides any of this.
 Terminal output of 256 bytes or more is zstd-compressed before it is encrypted, so its size is the
-compressed size; what that can and cannot reveal is in
-[Terminal output control](terminal-flow-control.md#compression).
+compressed size. Each viewer's stream of each pane is compressed on its own, and what you type never is.
+What remains is a secret printed into a pane: someone who can make that pane print chosen guesses soon after,
+and who sees that viewer's frame sizes, could learn from which guesses compress better. SSH's compression
+has the same exposure.
 
 `relay.ovis.sh` writes no logs and uses the address only to rate-limit connections. It keeps only
 usage counters for capacity planning: per PC (under a hash of its relay ID), bytes each way, time
@@ -623,8 +625,7 @@ fresh sign-in, as before.
 **What is kept.** On both ends the mux engine, its streams and, on the PC, the session's core client
 stay parked for the window. Their timers stop while the carrier is gone. Each end keeps a copy of
 every frame it sent that the other hasn't acknowledged yet; that buffer is exactly the frames in
-flight, so it is bounded by the flight limit
-([relay-mux-limits.md](relay-mux-limits.md#resume-buffer)). Nothing is written to disk: restarting
+flight, so it holds at most 424 KiB each way. Nothing is written to disk: restarting
 the PC or reloading the page ends the session, and the next connection is a full handshake.
 
 **How it goes.** The phone opens a new carrier and, in place of a Noise hello, sends
@@ -701,7 +702,7 @@ and is shown on that route.
 **A pane that kept printing.** While a device is away its terminal sockets are marked away, so it
 never pauses a pane another viewer is watching. The pane arrives after the resume with no repaint
 as long as the device's stream stays within the existing output limits
-([terminal flow control](terminal-flow-control.md)). They count what was already pending for that
+([`apps/host/terminal/output-window.ts`](../apps/host/terminal/output-window.ts)). They count what was already pending for that
 viewer and how long it has stalled, not only what the pane printed during the gap, so a viewer
 already near a limit can be stopped even when the pane prints little. One that passes the limits
 repaints once, on the device that was away, and other viewers notice nothing.
@@ -800,7 +801,7 @@ For reviewers and other clients: `FrameType` and the payload types in
   on a direct connection: a terminal whose reader stops acknowledging output is closed with 4008, on
   its own socket only (on a device away for a resume, its stream is reset instead, which the device
   reads as a lost connection after the resume and attaches again from), except a herdr-core pane's only viewer, which is held for up to 60 seconds
-  and gets the screen painted again when it reads on ([terminal flow control](terminal-flow-control.md)).
+  and gets the screen painted again when it reads on.
   A herdr-core terminal's output goes out in frames of up to 40 KiB gathered over 8 ms, not one frame
   per chunk hc sends, so a burst is a few hundred sealed records and mux frames rather than thousands.
 
@@ -866,9 +867,8 @@ A phone has one connection to the PC, so the mux shares it out:
   100 Mbit/s, and longer on a slow link, though the scheduler still puts interactive frames first.
 - **Memory reserved.** Before it admits a stream, a session reserves that stream's receive window
   against one cap of 12 MiB for all its streams together, not 12 MiB per stream.
-  The measurements behind these values are in `docs/relay-mux-limits.md`
-  ([`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts),
-  [`packages/mux/relay-mux-engine.ts`](../packages/mux/relay-mux-engine.ts)).
+  These values are set in [`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts) and
+  [`packages/mux/relay-mux-engine.ts`](../packages/mux/relay-mux-engine.ts).
 - **Scheduling.** Control frames go first, at most 8 in a row while data waits. Interactive streams
   (WebSockets such as the terminal's `/ws`, and the PC list's event stream) and bulk streams
   (everything else) then take turns, four interactive frames to one bulk, round robin within each.
@@ -948,7 +948,7 @@ WebSocket close codes the app can see through the relay:
 | `1007` | a text message that isn't valid UTF-8 |
 | `1008` | the device was revoked ("Device access revoked") |
 | `1009` | a message over its limit (1 MiB, or 3 MiB from the PC with `large-ws-messages`) |
-| `4008` | a terminal's reader fell too far behind ([terminal flow control](terminal-flow-control.md)) |
+| `4008` | a terminal's reader fell too far behind |
 
 Close codes of the encrypted channel and of resume. The relay doesn't carry a close code from one
 side to the other, so a refusal the other end has to read also travels as a message:

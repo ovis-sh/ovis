@@ -205,7 +205,7 @@ const npmName = (spec: string): string => spec.startsWith("@") ? `@${spec.slice(
  * Every command the catalog may hold, as "platform|command", byte for byte. A command is accepted
  * only when it is in this list exactly: nothing parses shell, so nothing can be added before or
  * after it, and no version, argument or space can change. Changing or adding a command means
- * changing it here too, after reading the vendor's page (docs/agent-catalog.md).
+ * changing it here too, after reading the vendor's page.
  */
 export const APPROVED_COMMANDS: ReadonlySet<string> = new Set([
   "macos|curl -fsSL https://claude.ai/install.sh | bash",
