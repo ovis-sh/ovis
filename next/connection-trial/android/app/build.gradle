@@ -1,0 +1,23 @@
+plugins { id "com.android.application" version "8.13.0" }
+
+android {
+    namespace "sh.ovis.trial.connection"
+    compileSdk 36
+    defaultConfig {
+        applicationId "sh.ovis.trial.connection" // its own app: nothing of Ovis's apps is touched
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "trial 1"
+    }
+    // Signed with the machine's debug key: enough to install by hand, useless for a store.
+    buildTypes { release { signingConfig signingConfigs.debug } }
+    splits { abi { enable true; reset(); include "arm64-v8a", "x86_64" } }
+    sourceSets.main.assets.srcDirs = ["../../page"]
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation files("libs/phone.aar") // built by android/build.sh
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+}

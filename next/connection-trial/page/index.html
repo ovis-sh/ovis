@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ovis 연결 시험</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --ok: #1a8f4c; --wait: #b57200; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: calc(16px + env(safe-area-inset-top)) 16px 32px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 24px 0 4px; }
+  button { font: inherit; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; }
+  button.main { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .row button { flex: 1 1 40%; }
+  #now { font-size: 22px; font-weight: 600; color: var(--wait); }
+  #now.connected { color: var(--ok); }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; }
+  td:first-child, th:first-child { text-align: left; }
+  small, th { opacity: .7; }
+</style>
+<h1>Ovis 연결 시험</h1>
+<div id="now" role="status"></div>
+<div id="how"></div>
+<small id="problem"></small>
+
+<div id="unpaired" hidden>
+  <p>PC에서 시험 프로그램을 켜고, 화면에 나온 코드를 찍어 주세요.</p>
+  <button class="main" onclick="tell('scan')">코드 찍기</button>
+</div>
+
+<div id="paired" hidden>
+  <h2>연결에 걸린 시간</h2>
+  <table id="steps"></table>
+
+  <h2>답 보내기</h2>
+  <div class="row"><button onclick="tell('send 예')">예</button><button onclick="tell('send 아니요')">아니요</button></div>
+  <div id="sent" role="status"></div>
+
+  <h2>지금까지</h2>
+  <table id="numbers"></table>
+
+  <h2>시험</h2>
+  <div class="row">
+    <button onclick="tell('alert')">10초 뒤 알림으로 묻기</button>
+    <button onclick="tell('trial')">다시 연결 100번</button>
+    <button onclick="tell('scan')">다른 PC 찍기</button>
+  </div>
+  <small>알림이 뜨면 화면을 잠근 채 알림의 “예”나 “아니요”를 눌러 보세요.</small>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const relays = { tc301a: '뉴욕', tc302a: '샌프란시스코', tc303a: '프랑크푸르트', tc304a: '도쿄' };
+  const steps = { relay: '중계 서버를 거쳐 PC를 찾음', pair: '이 폰을 PC에 등록함', answer: 'PC의 첫 응답', direct: '직접 연결됨' };
+  const seconds = (ms) => (ms / 1000).toFixed(2) + '초';
+  const tell = (what) => (window.trial ?? window.webkit.messageHandlers.trial).postMessage(what);
+  const table = (id, rows) => $(id).replaceChildren(...rows.map((cells, i) => {
+    const tr = document.createElement('tr');
+    for (const c of cells) tr.append(Object.assign(document.createElement(i || id === 'steps' ? 'td' : 'th'), { textContent: c }));
+    return tr;
+  }));
+  // The app calls this with the core's state whenever it changes.
+  function show(s) {
+    $('unpaired').hidden = s.Phase !== 'unpaired';
+    $('paired').hidden = s.Phase === 'unpaired';
+    $('now').className = s.Phase;
+    $('now').textContent = { unpaired: '아직 연결한 PC가 없어요', off: '꺼짐', connecting: `연결하는 중${s.Attempt > 1 ? ` (${s.Attempt}번째)` : ''}`, connected: `${s.PC}에 연결됨` }[s.Phase];
+    const relay = relays[s.Relay.split('.')[0]] ?? s.Relay;
+    const path = { relay: `중계 서버(${relay})를 거쳐`, lan: '같은 네트워크로 직접', internet: '인터넷으로 직접', tailscale: 'Tailscale 안으로' }[s.Path];
+    $('how').textContent = s.Phase === 'connected' ? `${path}${s.Rtt ? `, 왕복 ${s.Rtt} ms` : ''}` : '';
+    $('problem').textContent = s.Phase === 'connected' ? '' : s.Problem;
+    table('steps', (s.Steps ?? []).map((x) => [steps[x.Name], seconds(x.Ms)]));
+    $('sent').textContent = s.Unsent ? `보내는 중 ${s.Unsent}개` : s.LastSent ? 'PC가 받았다고 확인했어요' : '';
+    const row = (name, n) => [name, n.N, ...(n.N ? [seconds(n.P50), seconds(n.P95), seconds(n.Max)] : ['-', '-', '-'])];
+    table('numbers', [['', '횟수', '중간', '95%', '최대'], row('다시 열 때 연결', s.Resumes), row('답이 확인될 때까지', s.Answers)]);
+    if (s.Trial) $('problem').textContent = `다시 연결 시험 ${s.Trial}`;
+  }
+</script>
+</html>

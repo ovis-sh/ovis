@@ -1,0 +1,86 @@
+# Lives on the branch trial/connection only and never reaches main. Builds the iPhone test app and lets it talk from a
+# simulator on one hosted runner to the PC program on another, which stands in a different network.
+name: Connection trial (temporary)
+on:
+  push:
+    branches: [trial/connection]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: connection-trial
+  cancel-in-progress: true
+env:
+  GH_TOKEN: ${{ github.token }}
+defaults:
+  run:
+    working-directory: next/connection-trial
+jobs:
+  phone:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: next/connection-trial/go.mod, cache: false }
+      - name: Build
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)/Contents/Developer"
+          xcodebuild -version
+          ios/build.sh
+          cd ios
+          build() { xcodebuild -project ConnectionTrial.xcodeproj -scheme ConnectionTrial -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO "$@" | grep -E "error|warning: |BUILD" ; }
+          build -destination 'generic/platform=iOS Simulator' ARCHS=arm64
+          build -destination 'generic/platform=iOS'
+          cd build/Build/Products/Release-iphoneos
+          ls -l ConnectionTrial.app/ConnectionTrial; mkdir Payload; cp -R ConnectionTrial.app Payload/; zip -qr app.ipa Payload; ls -l app.ipa
+          cd "$GITHUB_WORKSPACE/next/connection-trial" && zip -qr project.zip page ios -x 'ios/build/*' 'ios/tools/*'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: iphone-project, path: next/connection-trial/project.zip }
+      - name: Start a simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1
+          xcrun simctl install booted ios/build/Build/Products/Release-iphonesimulator/ConnectionTrial.app
+          echo ready > ready
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: ready, path: next/connection-trial/ready }
+      - name: Connect, then a hundred resumes and forty real trips to another app
+        run: |
+          until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n code -D code 2>/dev/null; do sleep 3; done
+          app=sh.ovis.trial.connection
+          xcrun simctl launch booted $app -code "$(cat code/code)"; sleep 10
+          xcrun simctl io booted screenshot connected.png
+          xcrun simctl terminate booted $app; xcrun simctl launch booted $app -trial 100; sleep 200
+          xcrun simctl io booted screenshot trial.png
+          for _ in $(seq 40); do xcrun simctl launch booted com.apple.Preferences; sleep 1; xcrun simctl launch booted $app; sleep 2; done > /dev/null
+          sleep 3; xcrun simctl io booted screenshot after.png
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: screens, path: next/connection-trial/*.png, if-no-files-found: ignore }
+  pc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: next/connection-trial/go.mod, cache: false }
+      - name: Show a code when the phone is ready
+        run: |
+          mkdir out && ./build.sh out
+          until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n ready -D ready 2>/dev/null; do
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]|select(.name=="phone").conclusion')" = failure ] && exit 1
+            sleep 5
+          done
+          (nohup out/pc -dir state -text < /dev/null > pc.txt 2>&1 &)
+          until grep -q ^ovis1 pc.txt; do sleep 0.2; done; grep ^ovis1 pc.txt > code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: code, path: next/connection-trial/code }
+      - name: Wait for the phone
+        run: |
+          until [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]|select(.name=="phone").status')" = completed ]; do sleep 10; done
+          wc -l state/answers.jsonl; mkdir logs; cp state/*.jsonl logs/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: logs, path: next/connection-trial/logs }

@@ -1,0 +1,5 @@
+tools/
+Phone.xcframework/
+build/
+xcuserdata/
+project.xcworkspace/
