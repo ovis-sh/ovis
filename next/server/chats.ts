@@ -31,8 +31,8 @@ export class Chats {
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const records = state && agentOf(state.agent)?.records;
     if (!records) return { terminal, chat: null };
-    const paths = await records.of(running), pid = running.processes[0]?.pid;
-    const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
+    const pid = running.processes[0]?.pid, last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
+    const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const at = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it
     const record = paths[at] ?? (state.status === "working" || state.status === "blocked" ? known : undefined);

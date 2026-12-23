@@ -19,8 +19,9 @@ it("acts once for a request, also after a restart, and not at all for one a cras
     const second = new Receipts(file);
     expect([await second.once("a", act), await second.once("b", act)]).toEqual([gone, { request: "b", result: "unclear" }]);
     expect(acts).toBe(1);
-    await second.once("d", act);
-    expect([await new Receipts(file).once("d", act), acts]).toEqual([{ ...gone, request: "d" }, 2]);
+    // cut off before it was written down whole, so before anything was typed for it
+    const cut = { ...gone, request: "c" };
+    expect([await second.once("c", act), await new Receipts(file).once("c", act), acts]).toEqual([cut, cut, 2]);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 

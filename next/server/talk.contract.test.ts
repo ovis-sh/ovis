@@ -2,10 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Chat, Entity, Question, Receipt } from "../protocol/v1.ts";
-import { Chats } from "./chats.ts";
 import { createNext } from "./index.ts";
 import { LIVE, until } from "./live.fixture.ts";
-import { Questions } from "./questions.ts";
 import { scripted } from "./scripted.fixture.ts";
 
 /** The promises of the way from a tap to a terminal, each against a real runtime and an agent that keeps every byte it was typed. */
@@ -20,8 +18,14 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const live = await start();
     process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
     let next = createNext(live.runtime, live.root);
-    const settled = (pane: string) => new Questions(live.runtime, new Chats(live.runtime)).settled(pane);
     const ask = async (path: string, init?: RequestInit): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init)))!.json();
+    /** What a client is told first. */
+    const entities = async (): Promise<Entity[]> => {
+      const reader = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+      const { value } = await reader.read();
+      await reader.cancel();
+      return (JSON.parse(new TextDecoder().decode(value).slice("data: ".length)) as { entities: Entity[] }).entities;
+    };
     const another = async () => {
       const socket = join(live.root, `agent-${crypto.randomUUID().slice(0, 8)}.sock`);
       const pane = await live.open(live.root, [process.execPath, join(import.meta.dir, "scripted.fixture.ts"), socket]);
@@ -31,9 +35,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         ask(`panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) }) as Promise<Receipt>;
       return {
         pane, agent,
-        asked: () => until(async () => (await settled(pane))?.question) as Promise<Question>,
+        /** The question the list shows, once it can be read. */
+        asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
+        /** What the list tells of its chat. */
+        mark: async () => (await entities()).flatMap((entity) => entity.kind === "pane" && entity.id === pane ? [entity.chat] : [])[0],
         chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
       };
     };
@@ -50,13 +57,6 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         mkdirSync(folder, { recursive: true });
         writeFileSync(join(folder, `${name}.jsonl`), `${lines.join("\n")}\n`);
         return words.map((text, at) => `${at % 2 ? "●" : "❯"} ${text}`);
-      },
-      /** What the list tells of a pane's chat. */
-      async mark(pane: string): Promise<string | undefined> {
-        const reader = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
-        const all = JSON.parse(new TextDecoder().decode((await reader.read()).value).slice("data: ".length)) as { entities: Entity[] };
-        await reader.cancel();
-        return all.entities.flatMap((entity) => entity.kind === "pane" && entity.id === pane ? [entity.chat] : [])[0];
       },
       [Symbol.asyncDispose]: () => live[Symbol.asyncDispose](),
     };
@@ -111,7 +111,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
 
   it("gives no answer to another question, also not to the same one asked again at once", async () => {
     await using ovis = await open();
-    await ovis.agent({ ask: ["ls", "ls", "rm -r build"] });
+    await ovis.agent({ ask: ["ls", "ls", "rm -r build"], after: 100 });
     const first = await ovis.asked();
     expect(await ovis.answer(first.id, 1)).toMatchObject({ result: "delivered" });
     const late = await ovis.answer(first.id, 1);
@@ -145,9 +145,9 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect([first, await until(() => other.chat(), inRecord)].map(texts)).toEqual([login, invoice]);
 
     // it goes on, and the list says so
-    const from = { conversation: first.conversation!, after: first.after! }, mark = await ovis.mark(ovis.pane);
+    const from = { conversation: first.conversation!, after: first.after! }, mark = await ovis.mark();
     ovis.record("a", [...login, "And the logout"]);
-    expect(await ovis.mark(ovis.pane)).not.toBe(mark);
+    expect(await ovis.mark()).not.toBe(mark);
     expect(await ovis.chat(from)).toMatchObject({ fresh: false, entries: [{ type: "user", text: "And the logout" }] });
 
     // it goes on with another conversation, as after /clear or /resume
