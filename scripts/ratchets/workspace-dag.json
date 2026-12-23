@@ -14,9 +14,6 @@
     "apps/cli": {
       "apps/host": [
         "**"
-      ],
-      "apps/tui": [
-        "**"
       ]
     },
     "apps/desktop": {

@@ -57,7 +57,6 @@
         "@ovis/mux": "workspace:*",
         "@ovis/protocol": "workspace:*",
         "@ovis/sdk": "workspace:*",
-        "@ovis/tui": "workspace:*",
       },
     },
     "apps/desktop": {
@@ -117,15 +116,6 @@
       "name": "@ovis/telemetry",
       "version": "0.0.0",
       "dependencies": {
-        "@ovis/protocol": "workspace:*",
-      },
-    },
-    "apps/tui": {
-      "name": "@ovis/tui",
-      "version": "0.0.0",
-      "dependencies": {
-        "@ovis/ghostty-wasm": "workspace:*",
-        "@ovis/hc": "workspace:*",
         "@ovis/protocol": "workspace:*",
       },
     },
@@ -370,8 +360,6 @@
     "@ovis/sdk": ["@ovis/sdk@workspace:packages/sdk"],
 
     "@ovis/telemetry": ["@ovis/telemetry@workspace:apps/telemetry"],
-
-    "@ovis/tui": ["@ovis/tui@workspace:apps/tui"],
 
     "@ovis/web": ["@ovis/web@workspace:apps/web"],
 

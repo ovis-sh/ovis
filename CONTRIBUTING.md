@@ -3,7 +3,7 @@
 Thanks for helping. Questions and chat go to the [Ovis Discord](https://ovis.sh/discord). Bugs and
 ideas go in an [issue](https://github.com/ovis-sh/ovis/issues); security problems never do: see
 [SECURITY.md](SECURITY.md). Releases and the settings made once outside the repository are in the
-[development guide](docs/development.md), and the UI's design rules in [DESIGN.md](DESIGN.md).
+[development guide](docs/development.md).
 
 Contributions are under the repository's [MIT license](LICENSE): opening a PR licenses your changes
 under it, and there is nothing else to sign. Say in the PR when code is adapted from another

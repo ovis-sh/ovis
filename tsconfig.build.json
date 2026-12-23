@@ -38,9 +38,6 @@
       "path": "./packages/ghostty-wasm/tsconfig.web.json"
     },
     {
-      "path": "./packages/ghostty-wasm/tsconfig.bun.json"
-    },
-    {
       "path": "./apps/telemetry"
     },
     {
@@ -57,9 +54,6 @@
     },
     {
       "path": "./tsconfig.server.json"
-    },
-    {
-      "path": "./apps/tui/tsconfig.json"
     },
     {
       "path": "./apps/cli/tsconfig.json"

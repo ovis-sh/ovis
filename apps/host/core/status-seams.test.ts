@@ -18,7 +18,7 @@ const { hub } = useStatusFixtures();
 function traced() {
   const trace: string[] = [];
   const pending = new PendingInputs<unknown, unknown>(() => {});
-  for (const method of ["baseline", "status", "forget"] as const) {
+  for (const method of ["baseline", "status", "heard", "forget"] as const) {
     const original = (pending[method] as (...args: unknown[]) => unknown).bind(pending);
     spyOn(pending, method).mockImplementation(((...args: unknown[]) => { trace.push(`pending.${method} ${args.slice(0, 3).join(" ")}`); return original(...args); }) as never);
   }
@@ -131,7 +131,7 @@ it("answers each collector event with the queue's gate, at the snapshot's own ti
   expect(during(() => handlers.onBaseline([p1, p2], new Set(["w1:p2"]), 1111))).toEqual(["pending.baseline w1:p1 idle 1111", "drain w1:p1"]);
   // the collector tells newly found agents once
   expect([handlers.onReconciled([p1, p2] as never, true), handlers.onReconciled([p1, p2] as never, true)]).toEqual([true, false]);
-  expect(during(() => handlers.onStatus("w1:p1", "working", "claude"))).toEqual(["hook-agent w1:p1 claude", "pending.status w1:p1 working", "drain w1:p1", "frame pane-status w1:p1 working", "alert working"]);
+  expect(during(() => handlers.onStatus("w1:p1", "working", "claude"))).toEqual(["hook-agent w1:p1 claude", "pending.heard w1:p1 working", "drain w1:p1", "frame pane-status w1:p1 working", "alert working"]);
   // a resync drains a pane with a newer event too, and gives its gate only the panes without one
   expect(during(() => handlers.onResync([{ ...p1, agent_status: "idle" }, { ...p2, agent_status: "idle" }] as never, new Set(["w1:p2"]), 2222)))
     .toEqual(["pending.baseline w1:p1 done 2222", "drain w1:p1", "drain w1:p2"]);

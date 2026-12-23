@@ -29,6 +29,7 @@ import * as birth from "../platform/process-start.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery, FIRST_MESSAGE_OWNER } from "./pending.ts";
 import { createSubmitText } from "./composer.ts";
+import { piBinding, piTarget } from "./pi-target.ts";
 
 const unix = it.skipIf(process.platform === "win32");
 const cleanup: Array<() => Promise<void>> = [];
@@ -43,13 +44,14 @@ const message = (id: string, parentId: string | null, role: string) =>
 /**
  * `linked`: Pi's agent directory is reached through a symlink, as with a linked ~/.pi or a macOS temp folder.
  * `extension`: false runs Pi with no pi extension at all, so no socket answers for it.
+ * `unused`: nothing was said to Pi yet, so its file is only a name, and no report of it is there.
  */
-async function fixture(legacy = false, linked = false, extension = true) {
+async function fixture(legacy = false, linked = false, extension = true, unused = false) {
   const real = mkdtempSync(join(tmpdir(), "pb-"));
   const root = linked ? `${real}-alias` : real;
   if (linked) symlinkSync(real, root);
   mkdirSync(join(root, "sessions"));
-  const path = join(root, "sessions", "test.jsonl");
+  const path = join(root, "sessions", unused ? "2026-12-18T10-00-00-000Z_0198f2c4-1b2a-7c3d-8e4f-123456789abc.jsonl" : "test.jsonl");
   const bus = new EventEmitter();
   const bridge = createPiAskBridge({
     socketPath: join(root, PI_ASK_BRIDGE_DIRECTORY, "41001.sock"), pid: 41001,
@@ -61,7 +63,8 @@ async function fixture(legacy = false, linked = false, extension = true) {
   cleanup.push(async () => { await bridge.stop(); rmSync(root, { recursive: true, force: true }); rmSync(real, { recursive: true, force: true }); });
   const prompt = message("prompt", null, "user");
   const a = message("A", "prompt", "assistant"), b = message("B", "prompt", "assistant");
-  writeFileSync(path, [{ type: "session", version: 3, id: "header" }, prompt, a, b].map(line).join(""));
+  const write = () => writeFileSync(path, [{ type: "session", version: 3, id: "header" }, prompt, a, b].map(line).join(""));
+  if (!unused) write();
   let branch: Array<{ id: string }> = [];
   let missing = false;
   const select = async (...entries: Array<{ id: string }>) => {
@@ -78,11 +81,11 @@ async function fixture(legacy = false, linked = false, extension = true) {
       fetch: () => Response.json({ version: 1, pid: 41001, sessionFile: path, flows: [], openCalls: [] }) });
     stopLegacy = () => server.stop(true);
     cleanup.unshift(stopLegacy);
-  } else if (extension) await select(a);
+  } else if (extension) await (unused ? select() : select(a));
   const processes = [{ pid: 41001, name: "pi", argv: ["pi"] }];
   const pane: HerdrPane = {
     pane_id: "p", terminal_id: "p", tab_id: "t", workspace_id: "w", focused: true, revision: 1,
-    agent: "pi", cwd: root, agent_status: "working", agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path },
+    agent: "pi", cwd: root, agent_status: "working", agent_session: unused ? null : { agent: "pi", source: "herdr:pi", kind: "path", value: path },
   };
   // each answer brings its own report object, as herdr's does
   const snapshot = async () => ({ panes: [{ ...pane, agent_session: pane.agent_session && { ...pane.agent_session } }], agents: [{ ...pane }] }) as unknown as SessionSnapshot;
@@ -94,7 +97,7 @@ async function fixture(legacy = false, linked = false, extension = true) {
   let lookups = 0, beside = false;
   // the submission lookup's last round has asked herdr again (lookup 1's agentAfter)
   const roundAsked = Promise.withResolvers<void>();
-  const f = { a, b, root, path, bus, select, pane, leaf: () => branch.at(-1)?.id,
+  const f = { a, b, root, path, bus, select, pane, firstMessage: () => { branch.push(prompt, a); write(); }, leaf: () => branch.at(-1)?.id,
     // the pane snapshots the delivery reads; after besideRound() they answer only once the submission lookup's round has
     // asked, so that lookup runs beside the admission snapshot and neither of their reads is ordered after the other
     snapshot: (): Promise<SessionSnapshot> => beside ? roundAsked.promise.then(snapshot) : snapshot(),
@@ -138,7 +141,7 @@ async function fixture(legacy = false, linked = false, extension = true) {
   return Object.assign(f, { lookup, lookupStarted: lookupStarted.promise, stopLegacy });
 }
 
-function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>, submitText?: ReturnType<typeof createSubmitText>) {
+function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>, submitText?: ReturnType<typeof createSubmitText>, lifetime?: string) {
   // Hold the synthetic Agy owner steady so only Pi evidence can veto the test writer.
   spyOn(agy, "agySelection").mockResolvedValue("owner");
   spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
@@ -158,7 +161,7 @@ function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>
   };
   const clients = new Set([owner]);
   const delivery = createPendingDelivery({
-    options: { submitDelayMs: 0 }, clients, attachments: new Map(),
+    options: { submitDelayMs: 0, ...(lifetime !== undefined && { currentLifetime: () => lifetime }) }, clients, attachments: new Map(),
     sight: (() => ({ facts: () => facts, write: () => {} })) as unknown as Parameters<typeof createPendingDelivery>[0]["sight"],
     // the test's snapshot stands for herdr's answer: its reports are marked as they arrive, as readOmoSnapshot marks them
     serialize, lastTyped: new Map(), submitText: submitText ?? (async () => { writes.push("unpinned composer"); }), authorizeSocket: () => {},
@@ -929,6 +932,29 @@ async function deliver(f: Awaited<ReturnType<typeof fixture>>, route: "queue" | 
   await serialize("p", () => {});
   return { writes, delivery, owner, frames, serialize, attaches };
 }
+
+unix.each([
+  ["is still unused", ["paste", "Enter"]],
+  ["got its first message meanwhile", ["paste", "Enter"]],
+  ["shows another branch", []],
+  ["shows another branch after the paste", ["paste"]],
+] as const)("sends to the target of an unused Pi that %s", async (then, wrote) => {
+  const f = await fixture(false, false, true, true);
+  f.pane.agent_status = "idle";
+  const writes: string[] = [];
+  const { delivery, owner, frames } = writer(writes, f.snapshot, undefined, "life");
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => {
+    writes.push(enter ? "Enter" : "paste");
+    if (!enter && then === "shows another branch after the paste") void f.select();
+  } }));
+  const target = piBinding(f.pane, (await piTarget("p")).seen, "life")!;
+  expect(target).toEqual(expect.any(String));
+  if (then === "got its first message meanwhile") f.firstMessage();
+  if (then === "shows another branch") await f.select();
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "TASK", payload: "TASK", delivery: "immediate", agent_only: true, expected_target: target });
+  expect(writes).toEqual([...wrote]);
+  expect(frames.find(frame => frame.type === "submit-result")).toMatchObject(wrote.length === 2 ? { ok: true } : { ok: false });
+});
 
 // herdr reports the path as Pi wrote it; the lookup resolves the file it authorizes. Both name one session.
 unix.each(directRoutes)("Pi %s sends to a session whose store is reached through a symlink", async route => {

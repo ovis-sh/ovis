@@ -1,6 +1,6 @@
 /**
- * Text and matches in an engine's kept rows, in screen points: the text of a range, the word or line under a point,
- * and the module's search over the screen and the history. The engine hands in its memory, its terminal and its
+ * Text and matches in an engine's kept rows, in screen points: the text of a range and the module's search over
+ * the screen and the history. The engine hands in its memory, its terminal and its
  * searcher, and guards each call.
  */
 import { AT, check, type EngineMemory } from "./memory.ts";
@@ -46,37 +46,6 @@ export function textOf(mem: EngineMemory, terminal: number, range: ScreenRange):
   return text;
 }
 
-/** the word under a point, as a double click selects it; null on a blank */
-export function wordAt(mem: EngineMemory, terminal: number, point: ScreenPoint): ScreenRange | null {
-  const options = mem.scratch + AT.selectOptions, o = mem.f.GhosttyTerminalSelectWordOptions;
-  if (!gridRef(mem, terminal, point, options + o.ref)) return null;
-  const dv = mem.view();
-  dv.setUint32(options + o.size, mem.module.sizes.GhosttyTerminalSelectWordOptions, true);
-  dv.setUint32(options + o.boundary_codepoints, 0, true);
-  dv.setUint32(options + o.boundary_codepoints_len, 0, true);
-  const selection = mem.scratch + AT.selection;
-  const result = mem.x.ghostty_terminal_select_word(terminal, options, selection);
-  if (result === mem.e.GhosttyResult.NO_VALUE) return null;
-  check(result, "select_word");
-  return rangeOf(mem, terminal, selection);
-}
-
-/** the line under a point, as a triple click selects it (a soft-wrapped line whole); null on a blank row */
-export function lineAt(mem: EngineMemory, terminal: number, point: ScreenPoint): ScreenRange | null {
-  const options = mem.scratch + AT.selectOptions, o = mem.f.GhosttyTerminalSelectLineOptions;
-  if (!gridRef(mem, terminal, point, options + o.ref)) return null;
-  const dv = mem.view();
-  dv.setUint32(options + o.size, mem.module.sizes.GhosttyTerminalSelectLineOptions, true);
-  dv.setUint32(options + o.whitespace, 0, true);
-  dv.setUint32(options + o.whitespace_len, 0, true);
-  dv.setUint8(options + o.semantic_prompt_boundary, 0);
-  const selection = mem.scratch + AT.selection;
-  const result = mem.x.ghostty_terminal_select_line(terminal, options, selection);
-  if (result === mem.e.GhosttyResult.NO_VALUE) return null;
-  check(result, "select_line");
-  return rangeOf(mem, terminal, selection);
-}
-
 /** Every match of `needle` that `searcher` finds, newest first; an empty needle ends the search (GhosttyEngine.search). */
 export function search(mem: EngineMemory, terminal: number, searcher: number, needle: string): ScreenRange[] {
   const x = mem.x;
@@ -119,16 +88,4 @@ export function search(mem: EngineMemory, terminal: number, searcher: number, ne
   } finally {
     x.ghostty_wasm_free(list, count * stride);
   }
-}
-
-/** Selects the next match of `searcher`'s last search toward older or newer rows (GhosttyEngine.searchStep). */
-export function searchStep(mem: EngineMemory, terminal: number, searcher: number, toward: "older" | "newer"): ScreenRange | null {
-  const x = mem.x;
-  const option = mem.e.GhosttySearchOption;
-  const result = x.ghostty_search_set(searcher, toward === "older" ? option.SELECT_NEXT : option.SELECT_PREV, 0);
-  if (result === mem.e.GhosttyResult.NO_VALUE) return null;
-  check(result, "search select");
-  const selection = mem.scratch + AT.selection;
-  check(x.ghostty_search_get(searcher, mem.e.GhosttySearchData.SELECTED_MATCH, selection), "search selected");
-  return rangeOf(mem, terminal, selection);
 }

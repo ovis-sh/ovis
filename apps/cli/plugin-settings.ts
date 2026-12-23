@@ -1,6 +1,6 @@
 /**
  * Ovis's own settings files, as the plugin reads them: `env` and `.env` in its config dir. apps/cli/plugin.ts reads them
- * at import, and `ovis tui` reads them without that import (apps/cli/plugin-tui.ts).
+ * at import.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

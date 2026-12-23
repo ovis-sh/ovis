@@ -567,13 +567,12 @@ describe("ovis sdk CLI", () => {
   });
 
   it("delegates ovis sdk --help and ovis mcp --help in plugin-cli to full sdkHelp() and mcpHelp()", () => {
-    const ctx = { tui: true };
-    expect(parseCommand(["sdk", "--help"], ctx)).toEqual({ kind: "help", text: sdkHelp() });
-    expect(parseCommand(["sdk", "-h"], ctx)).toEqual({ kind: "help", text: sdkHelp() });
-    expect(parseCommand(["help", "sdk"], ctx)).toEqual({ kind: "help", text: sdkHelp() });
-    expect(parseCommand(["mcp", "--help"], ctx)).toEqual({ kind: "help", text: mcpHelp() });
-    expect(parseCommand(["mcp", "-h"], ctx)).toEqual({ kind: "help", text: mcpHelp() });
-    expect(parseCommand(["help", "mcp"], ctx)).toEqual({ kind: "help", text: mcpHelp() });
+    expect(parseCommand(["sdk", "--help"])).toEqual({ kind: "help", text: sdkHelp() });
+    expect(parseCommand(["sdk", "-h"])).toEqual({ kind: "help", text: sdkHelp() });
+    expect(parseCommand(["help", "sdk"])).toEqual({ kind: "help", text: sdkHelp() });
+    expect(parseCommand(["mcp", "--help"])).toEqual({ kind: "help", text: mcpHelp() });
+    expect(parseCommand(["mcp", "-h"])).toEqual({ kind: "help", text: mcpHelp() });
+    expect(parseCommand(["help", "mcp"])).toEqual({ kind: "help", text: mcpHelp() });
     expect(sdkHelp()).toContain(DEFAULT_OVIS_URL);
     expect(sdkHelp("call")).toContain(DEFAULT_OVIS_URL);
     expect(mcpHelp()).toContain(DEFAULT_OVIS_URL);

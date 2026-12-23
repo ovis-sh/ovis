@@ -41,8 +41,7 @@ import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 // install was cut off, so a server that runs from it can be stopped.
 import { canServe, commandServer, FALLBACK_PORTS, freePort, savedPort, settledPort } from "./plugin-port.ts";
 import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
-import { dispatchBareCommand, isBareTui, runTui } from "./plugin-tui.ts";
-import { parseCommand, shortAccount, unknownCommand, type CliContext } from "./plugin-cli.ts";
+import { parseCommand, shortAccount, unknownCommand } from "./plugin-cli.ts";
 import { desktopCommandRecord, ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, readPluginSettings, renameLegacySettings } from "./plugin-settings.ts";
 import { adoptLegacyEnv, logRenamed } from "../host/platform/legacy-env.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
@@ -58,14 +57,11 @@ import { exitAfterOutput, watchOutputStreams } from "./cli-output.ts";
 import type { McpCommandDeps } from "./mcp-server.ts";
 
 // a setting the shell still holds under its name from before the rename: this run reads it under its name now, and nothing it
-// starts (`ovis tui`'s terminals, the server) is handed the old one; renameLegacySettings below writes it to the settings files
+// starts (the server) is handed the old one; renameLegacySettings below writes it to the settings files
 const startedWith = { ...process.env };
 adoptLegacyEnv(process.env);
-// `ovis tui` comes first: the screen needs nothing of this install's state, so it starts before the work below reads the
-// state dirs or copies an old install's settings (adoptLegacyConfig).
 const words = process.argv.slice(2);
-const cliContext: CliContext = { tui: platform() !== "win32" };
-const early = parseCommand(words, cliContext);
+const early = parseCommand(words);
 watchOutputStreams();
 async function runMcpCli(args: readonly string[], deps: McpCommandDeps = {}): Promise<never> {
   let signalled = false;
@@ -74,11 +70,10 @@ async function runMcpCli(args: readonly string[], deps: McpCommandDeps = {}): Pr
   if (signalled) process.exit(code);
   return await exitAfterOutput(code);
 }
-if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui" || words[0] === "sdk" || words[1] === "sdk" || words[0] === "mcp" || words[1] === "mcp")) {
+if (early.kind === "help" && (words[0] === "sdk" || words[1] === "sdk" || words[0] === "mcp" || words[1] === "mcp")) {
   process.stdout.write(early.text);
   await exitAfterOutput(0);
 }
-if (early.kind === "run" && early.command === "tui") await exitAfterOutput(await runTui(early.args));
 if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")) {
   // the Ovis this command belongs to, as `ovis status` finds it (in a desktop app's terminal, that app), unless OVIS_URL or --url names another
   // the settings read over the environment as started, as `ovis status` reads them: a file's old name gives way only to a new name set before this run adopted the shell's old ones
@@ -87,7 +82,6 @@ if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")
     ? await (await import("./sdk-cmd.ts")).runSdkCommand(early.args, { ownHost })
     : await runMcpCli(early.args, { ownHost }));
 }
-if (import.meta.main) await dispatchBareCommand(words);
 
 let desktopPort: number | null = null;
 // help and the version are answered here without a server, so they work with the app closed
@@ -883,16 +877,13 @@ async function withLogoutIo(run: (io: Pick<import("./plugin-logout.ts").LogoutIo
   } finally { lines?.close(); }
 }
 
-/** Plain `ovis`: the terminal screen where a person sits at a terminal and a core runs (runBareTui, above). A script, a
- * pipe or no core gets `status`, as every release gave it. */
-
-// install.sh's launcher greps this file for COMMAND_ALIASES (apps/cli/plugin-runtime.ts), "link" and "tui" to tell a
+// install.sh's launcher greps this file for COMMAND_ALIASES (apps/cli/plugin-runtime.ts), "link" to tell a
 // checkout that knows a command from one that predates it: keep each of them named here
 export async function runPlugin(): Promise<void> {
   const words = process.argv.slice(2);
   // internal (apps/host/supervisor.ts), so it is no command of the CLI's
   if (words[0] === "launcher-handover") await exitAfterOutput(await launcherHandover(words.slice(1)));
-  if (isBareTui(words)) await exitAfterOutput(await status());
+  if (words[0] === undefined) await exitAfterOutput(await status());
   const parsed = early;
   if (parsed.kind === "help") {
     process.stdout.write(parsed.text);
@@ -929,7 +920,6 @@ export async function runPlugin(): Promise<void> {
     case "logout": return await exitAfterOutput(await logout());
     case "phone": return await exitAfterOutput(await phone());
     case "phone-setup": return await exitAfterOutput(await phoneSetup());
-    case "tui": return await exitAfterOutput(await runTui(args));
     case "sdk": return await exitAfterOutput(await (await import("./sdk-cmd.ts")).runSdkCommand(args));
     case "mcp": return await runMcpCli(args);
     case "skill": return await exitAfterOutput(await skillCommand(args));

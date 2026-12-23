@@ -340,4 +340,12 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Attached 1 line ({chars} chars) as {name}.": "已将 1 行（{chars} 个字符）作为 {name} 附加。",
   "Approve": "批准",
   "Reasoning": "推理",
+  "Worktree open beside this chat: {worktree}": "在此对话旁打开的工作树：{worktree}",
+  "Worktree I looked at last: {worktree}": "我最后查看的工作树：{worktree}",
+  "Beside this chat: {name}": "此对话旁：{name}",
+  "Looked at last: {name}": "最后查看的工作树：{name}",
+  "Leave {name} out of your messages": "不在消息中注明 {name}",
+  "Worktree named in your message": "消息中注明的工作树",
+  "Goes with your message: {line}": "随消息一起发送：{line}",
+  "Not sent with a command or an answer": "不会随命令或回答发送",
 };

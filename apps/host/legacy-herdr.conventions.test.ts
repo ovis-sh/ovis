@@ -14,7 +14,7 @@ import { workspaceImports } from "../../scripts/workspace-imports.ts";
  * (workflows, shell and PowerShell scripts, package.json). Test code (scripts/source-scan.ts isTestCode) is the one
  * exception: a test of the herdr runtime stands in for herdr's socket at the address the client dials.
  */
-const { host, web, tui, shared, scripts, hc } = HOME;
+const { host, web, shared, scripts, hc } = HOME;
 const LEGACY = `${host}/herdr/legacy/`;
 const SELECTOR = `${host}/herdr/runtime-select.ts`;
 /** The selector's terminal half: apart, so what only asks herdr a question (the supervisor) never loads the PTY host. */
@@ -139,7 +139,7 @@ describe("legacy herdr", () => {
   const stems = legacyStems(known);
 
   it("reads every root", () => {
-    for (const root of [...[host, web, tui, shared, ...folders(scripts), ...folders(hc)].map((folder) => `${folder}/`), ".claude/skills/"]) {
+    for (const root of [...[host, web, shared, ...folders(scripts), ...folders(hc)].map((folder) => `${folder}/`), ".claude/skills/"]) {
       expect(code.some((file) => file.startsWith(root)), `no code file under ${root}: the check would not read it`).toBe(true);
     }
     expect(all.some((file) => file.startsWith(".github/") && isRunner(file))).toBe(true);

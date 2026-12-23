@@ -1,6 +1,17 @@
 {
   "limit": 1500,
-  "roles": ["web", "host", "shared", "tui", "hc", "scripts", "site", "native", "relay", "pushRelay", "telemetry"],
+  "roles": [
+    "web",
+    "host",
+    "shared",
+    "hc",
+    "scripts",
+    "site",
+    "native",
+    "relay",
+    "pushRelay",
+    "telemetry"
+  ],
   "files": {
     "apps/mobile/ios/App/App/HerdrBridgeViewController.swift": 1908
   },

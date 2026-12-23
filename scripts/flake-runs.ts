@@ -19,8 +19,6 @@ export const MAX_TESTS = MAX_LINE_TESTS;
 export const MAX_TEST = MAX_NAME + 20;
 // a relative path of named segments, in any script (a test file may be named `café.test.ts`); no spaces or controls
 const FILE = /^[\p{L}\p{M}\p{N}_@+.-]+(?:\/[\p{L}\p{M}\p{N}_@+.-]+)*$/u;
-/** A soak's property-test seed, as the variable the file reads it from: `MODEL_SEED=1234`. */
-const SEED = /^[A-Z][A-Z0-9_]{0,40}=\d{1,12}$/;
 
 export interface Annotation {
   readonly title: string | null;
@@ -37,17 +35,15 @@ export function recordOf(line: string): FlakeRecord | null {
   let value: unknown;
   try { value = JSON.parse(line.slice(RECORD_PREFIX.length)); } catch { return null; }
   if (typeof value !== "object" || value === null) return null;
-  const { suite, file, tests, retry, run, attempt, event, sha, runner, job, resources, seed } = value as Record<string, unknown>;
+  const { suite, file, tests, retry, run, attempt, event, sha, runner, job, resources } = value as Record<string, unknown>;
   if (!text(suite) || !SUITES.includes(suite) || !text(file) || file.length > MAX_FILE || !FILE.test(file) || file.split("/").includes("..")) return null;
   if (!Array.isArray(tests) || tests.length > MAX_TESTS || !tests.every((test) => text(test) && test.length <= MAX_TEST)) return null;
   if (!textOrNull(run) || !textOrNull(runner) || !textOrNull(job)) return null;
   // a record from before the field was written says nothing of it, and was a retry that passed; any other value is no record
   if (retry !== undefined && retry !== "passed" && retry !== "failed" && retry !== "not-rerun") return null;
-  if (seed !== undefined && (typeof seed !== "string" || !SEED.test(seed))) return null;
   return {
     suite: suite as FlakeRecord["suite"], file, tests, retry: retry ?? "passed",
     run, attempt: orNull(attempt, isCount), event: orNull(event, text), sha: orNull(sha, text), runner, job, resources: resourcesOf(resources),
-    ...(seed === undefined ? {} : { seed }),
   };
 }
 
@@ -136,7 +132,7 @@ export function rerunPasses(previous: readonly Job[], current: readonly Job[]): 
 export function mergeRecords(records: readonly FlakeRecord[]): FlakeRecord[] {
   const merged = new Map<string, FlakeRecord>();
   for (const record of records) {
-    const key = `${record.suite}\n${record.file}\n${record.retry}\n${record.seed ?? ""}`;
+    const key = `${record.suite}\n${record.file}\n${record.retry}`;
     const before = merged.get(key);
     merged.set(key, before === undefined ? record : { ...before, tests: [...new Set([...before.tests, ...record.tests])] });
   }

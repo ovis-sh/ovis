@@ -79,7 +79,6 @@ describe("a pull request's reach into the browser jobs", () => {
 
   it.each([
     ["unit tests", ["apps/host/relay/service.test.ts", "apps/web/src/components/Sidebar.test.tsx", "scripts/check.test.ts", "apps/host/integrations/gjc.test.ts"]],
-    ["the terminal client", ["apps/tui/main.ts", "apps/tui/view/paint.ts"]],
     ["the push worker and the site", ["apps/push-relay/worker.ts", "ovis-site/index.html"]],
     ["the phone apps' own folders", ["apps/mobile/android/app/build.gradle", "apps/mobile/ios/App/Info.plist", "apps/mobile/store/listing.json"]],
     ["the installers", ["install.sh", "install.ps1"]],

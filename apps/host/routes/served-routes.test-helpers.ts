@@ -213,10 +213,8 @@ export const SERVED: Readonly<Record<RoutePath, string>> = {
   "workspace/prs": "GET",
   "workspace/rename": "POST",
   "worktree/create": "POST",
-  "worktree/create-checked": "POST",
   "worktree/inventory": "GET",
   "worktree/list": "GET",
   "worktree/open": "POST",
   "worktree/remove": "POST",
-  "worktree/remove-checked": "POST",
 };

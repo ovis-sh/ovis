@@ -84,7 +84,7 @@ GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로
 
 ## 문서
 
-- **[사용자 가이드](docs/guide.md):** [빠른 시작](docs/guide.md#quick-start) · [지원 에이전트](docs/guide.md#supported-agents) · [휴대폰](docs/guide.md#on-your-phone) · [원격 PC](docs/remote-pcs.md) · [터미널 화면(`ovis tui`)](docs/tui.md) · [설정](docs/guide.md#configuration) · [자주 묻는 질문](docs/guide.md#faq)
+- **[사용자 가이드](docs/guide.md):** [빠른 시작](docs/guide.md#quick-start) · [지원 에이전트](docs/guide.md#supported-agents) · [휴대폰](docs/guide.md#on-your-phone) · [원격 PC](docs/remote-pcs.md) · [설정](docs/guide.md#configuration) · [자주 묻는 질문](docs/guide.md#faq)
 - **[INSTALL.md](INSTALL.md):** 한 줄 설치를 단계별로.
 - **[코딩 에이전트로 PC 설정하기](docs/agent-setup.md):** 붙여 넣을 문장 하나와, 에이전트가 Ovis를 설치하고 PC를 내 계정에 추가할 때 따르는 [스킬](skills/ovis-setup/SKILL.md).
 - **[Ovis 워크스페이스 스킬](skills/ovis-workspace/SKILL.md):** Ovis 터미널 안의 에이전트가 `ovis sdk call`로 자기 패널을 찾고, 열려 있는 것을 나열하고, 탭을 열고 패널을 분할합니다. 내가 연 탭은 건드리지 않습니다.
@@ -94,7 +94,7 @@ GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로
 
 ## 기여
 
-준비 과정과 검사는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있고, [개발 문서](docs/development.md), [DESIGN.md](DESIGN.md), [SECURITY.md](SECURITY.md)도 참고하세요. 코딩 에이전트는 누군가의 설치를 도울 때 [INSTALL.md](INSTALL.md)를, PC를 설정해 계정에 추가할 때 [ovis-setup 스킬](skills/ovis-setup/SKILL.md)을 따릅니다.
+준비 과정과 검사는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있고, [개발 문서](docs/development.md)와 [SECURITY.md](SECURITY.md)도 참고하세요. 코딩 에이전트는 누군가의 설치를 도울 때 [INSTALL.md](INSTALL.md)를, PC를 설정해 계정에 추가할 때 [ovis-setup 스킬](skills/ovis-setup/SKILL.md)을 따릅니다.
 
 ## 감사
 

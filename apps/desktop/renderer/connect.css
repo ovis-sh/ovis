@@ -1,5 +1,5 @@
 :root { color-scheme: dark light; --bg: #12100e; --panel: #181613; --border: #2d2924; --text: #d8d0c3; --dim: #9b9183; --strong: #f2ebdf; --accent: #f0a830; --primary: #e8e0d3; --primary-text: #181613; --ok: #93c36b; --danger: #ff7b70; }
-/* DESIGN.md's light column (amber) */
+/* amber's light colours in apps/web/src/styles.css */
 @media (prefers-color-scheme: light) {
   :root { --bg: #eeeae2; --panel: #faf8f3; --border: #dcd4c6; --text: #2a251f; --dim: #685e52; --strong: #16120d; --accent: #8c5000; --primary: #2a251f; --primary-text: #faf8f3; --ok: #2f6317; --danger: #a82323; }
 }

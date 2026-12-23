@@ -24,7 +24,6 @@ const PLANTS: readonly Plant[] = [
   { project: "packages/protocol/tsconfig.web.json", file: "packages/protocol/pane-tokens.ts", ...callsBun },
   { project: "packages/protocol/tsconfig.bun.json", file: "packages/protocol/runtime-api.ts", ...usesDom },
   { project: "packages/ghostty-wasm/tsconfig.web.json", file: "packages/ghostty-wasm/pool.ts", ...callsBun },
-  { project: "packages/ghostty-wasm/tsconfig.bun.json", file: "packages/ghostty-wasm/rows.ts", ...usesDom },
   { project: "packages/crypto/tsconfig.web.json", file: "packages/crypto/base64url.ts", ...callsBun },
   { project: "packages/crypto/tsconfig.bun.json", file: "packages/crypto/relay-server-proof.ts", ...usesDom },
   { project: "apps/telemetry/tsconfig.json", file: "apps/telemetry/worker.ts", ...callsBun },
@@ -33,14 +32,12 @@ const PLANTS: readonly Plant[] = [
   { project: "apps/push-relay/tsconfig.json", file: "apps/push-relay/worker.ts", ...usesDom },
   { project: "apps/relay/tsconfig.worker.json", file: "apps/relay/worker.ts", ...callsBun },
   { project: "apps/relay/tsconfig.worker.json", file: "apps/relay/worker.ts", ...usesDom },
-  { project: "apps/tui/tsconfig.json", file: "apps/tui/model/focus.ts", ...setsUndefined },
   { project: "apps/cli/tsconfig.json", file: "apps/cli/plugin-state.ts", ...setsUndefined },
   { project: "apps/relay/tsconfig.bun.json", file: "apps/relay/bun.ts", ...usesDom },
   { project: "tsconfig.server.json", file: "apps/host/index.ts", ...usesDom },
   { project: "tsconfig.server.json", file: "apps/host/index.ts", ...setsUndefined },
   { project: "apps/web/tsconfig.web.json", file: "apps/web/src/main.tsx", ...callsBun },
   { project: "apps/web/tsconfig.web.json", file: "apps/web/src/main.tsx", ...setsUndefined },
-  { project: "apps/tui/tsconfig.json", file: "apps/web/src/lib/status.ts", ...usesDom },
 ];
 
 // These projects run with `bun check -p` alongside tsconfig.build.json, which must still pass.

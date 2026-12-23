@@ -27,7 +27,7 @@ stays in `terminals.list`. A pane ID always addresses its current occupant, even
 switch. A saved conversation has its own ID.
 
 Each row keeps the host's original `status` and provides `displayStatus` for the
-[pane badge](agent-status.md). A failed turn can report `idle`, and a turn with background
+pane badge. A failed turn can report `idle`, and a turn with background
 work left can report `done`. Their badges are `failed` and `waiting`. A status alone cannot
 identify the conversation or authorize a send.
 
@@ -48,7 +48,7 @@ Close each stream you open with `pc.events()` when you finish reading.
 
 ## Send a message or change a setting
 
-Use `live.commands()` to find the [commands and skills](agent-commands.md) the agent offers.
+Use `live.commands()` to find the commands and skills the agent offers.
 Send the agent's own syntax with `live.send(message)`. Some commands need interaction in
 Terminal. Model and effort changes use the pane's existing Chat controls.
 
@@ -87,7 +87,8 @@ Examples include a Codex turn on a verified thread and commands bound to a speci
 
 For Claude Code, Pi and Antigravity, the host decides the target itself. For Claude Code, it checks the
 foreground process against its current session record. For Pi, the running extension must
-confirm the selected branch of a saved session file. For Antigravity the host checks the
+confirm the selected branch of a saved session file, or, before the first message, the file it is about to
+save its new session in. A target read before that first message stays good after it. For Antigravity the host checks the
 foreground owner and the current conversation visit before the paste and Enter. A hook report or a file path alone is
 not enough, so an older host gives these agents no target. Neither does a pane on a
 herdr-core machine bridge, a machine this PC's core reaches (`hc machine add`): its
@@ -394,7 +395,7 @@ A task can end without a report. Its `reason` says what the host saw:
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
 | `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed, its time ran out, or a Codex on a server of its own ended. |
-| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. |
+| `unknown` | `task_worker_gone` | The worker's process ended while its tab stayed open, and nobody started it again there in the same conversation. A Pi that was new when it got the task counts as gone even then. |
 | `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
 None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
@@ -640,9 +641,11 @@ The underlying terminal history follows herdr-core's own retention policy.
 command examples and `ovis sdk guide recovery` for a lost response. MCP grants for
 `sessions.spawn`, `tasks.assign`, `tasks.artifact` and each `jobs.*` tool require the exact tool names in `--only`.
 
-[The live matrix](live-agent-matrix.md) checks each task operation with each agent on both runtimes.
-`bun scripts/native-agents-live.ts` reports local prerequisites without launching agents. With
-`--live` it starts a disposable host for each runtime and prints one JSON line per cell.
+`bun scripts/native-agents-live.ts` checks each task operation with each agent on both runtimes. On its
+own it reports local prerequisites without launching agents. With `--live` it starts a disposable host
+for each runtime and prints one JSON line per cell. The top of the script says what the test PC needs.
+The cells of an agent that is missing or signed out are `unsupported`: they never ran, and the command can
+still exit 0. Read the cells and the `summary` line, not only the exit code.
 
 The `handoffs` mode of the same script has one agent delegate to another, for a single ordered pair or the complete set.
 On a disposable test PC with signed-in Claude Code, Codex and Antigravity, set
@@ -755,6 +758,8 @@ await pc.asks.withdraw(ask.id, { by: own.paneId })
 ```
 
 `choices` holds two or three, the recommended one first. Two questions of one conversation can wait at once, for seven days.
+While one waits, the Collie's row and tab show the question mark on every page of its PC that has Collies on, and the
+person's devices get the alert for questions.
 
 | Agent | Question cards |
 | --- | --- |

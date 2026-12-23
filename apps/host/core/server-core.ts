@@ -156,6 +156,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     ...askJournal(options.stateDir),
     send: sendAsPage,
     publish: (all) => { for (const client of clients) send(client, asksFrame(client, all)); },
+    waits: (paneId, waiting) => { status.askChanged(paneId, waiting); },
     now: () => Date.now(),
     roster: async () => askRoster(await passiveSnapshot()),
     gone: (paneId) => paneGet(paneId).then(() => false, (error: unknown) => error instanceof HerdrError && error.code === "pane_not_found"),
@@ -176,6 +177,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   });
   pendingFrames.tasks.watch((receipt, key) => delegations.receipt(receipt, key));
   const status = createStatusHub({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin, collies,
+    // a journal that cannot be read must not cost an alert
+    asking: (terminal) => { try { return asks.waitsIn(terminal); } catch { return false; } },
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
     observed: (message) => { delegations.observe(message); asks.observe(message); workers.observe(message); },

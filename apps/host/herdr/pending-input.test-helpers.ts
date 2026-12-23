@@ -100,6 +100,15 @@ export async function pendingInputFixture() {
   const sendText = herdrClient.paneSendText;
   const sendKeys = herdrClient.paneSendKeys;
   const processInfo = herdrClient.paneProcessInfo;
+  const agentGet = herdrClient.agentGet;
+  const agentReads: { pane: string; read: Promise<unknown> }[] = [];
+  /** every read of the pane's agent the server has asked for is answered, with those an answer led to */
+  const looked = async (pane: string): Promise<void> => {
+    for (let answered = -1; answered !== agentReads.length;) {
+      answered = agentReads.length;
+      await Promise.allSettled(agentReads.filter((entry) => entry.pane === pane).map((entry) => entry.read));
+    }
+  };
   const failedPiIdentityLookups = new Set<string>();
   let connectHold: { rpc: "text" | "keys"; reached: () => void; release: Promise<void> } | null = null;
   const holding = async (rpc: "text" | "keys"): Promise<void> => {
@@ -112,6 +121,7 @@ export async function pendingInputFixture() {
   const originalHerdrClient = { ...herdrClient };
   await mock.module("./client.ts", () => ({
     ...originalHerdrClient,
+    agentGet: (...args: Parameters<typeof agentGet>) => { const read = agentGet(...args); agentReads.push({ pane: args[0], read }); return read; },
     agentPrompt: async (...args: Parameters<typeof agentPrompt>) => { herdrWrites.push(`prompt ${args[0]}`); return agentPrompt(...args); },
     paneSendText: async (...args: Parameters<typeof sendText>) => { herdrWrites.push(`text ${args[0]}`); if (args[1].startsWith("\u001b[200~")) await holding("text"); return sendText(...args); },
     paneSendKeys: async (...args: Parameters<typeof sendKeys>) => { herdrWrites.push(`keys ${args[0]}`); await holding("keys"); return sendKeys(...args); },
@@ -164,6 +174,7 @@ process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write("\\x1
       try { await closeTestWorkspaces(items.map(item => item.workspace)); }
       finally {
         connectHold = null;
+        agentReads.length = 0;
         fakePiTranscripts.clear();
         failedPiIdentityLookups.clear();
         forgetAbsentClaudePanes([]);
@@ -244,6 +255,9 @@ process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write("\\x1
           const front = info?.foreground_processes?.map((entry) => ({ pid: entry.pid, argv: entry.argv?.map((arg) => basename(arg)) }));
           throw new Error(`${error instanceof Error ? error.message : String(error)}; reported ${value} as ${agent}, herdr had ${before} before it; herdr's pane: ${JSON.stringify(told)}; in front: ${JSON.stringify(front)}`, { cause: error });
         });
+      // the page hears of the event before the queue has the turn's begin or end, which it takes from herdr's answer to a
+      // look of its own (apps/host/core/turn-looks.ts): a message sent in between is queued, not typed or refused at once
+      await looked(pane);
     };
     const showScreen = async (text: string, ending = text) => {
       const drawn = async () => (await paneRead({ paneId: pane, source: "visible", format: "ansi" })).text;
