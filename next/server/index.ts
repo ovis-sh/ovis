@@ -8,7 +8,7 @@ import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { keep } from "./upload.ts";
 
-/** Ends a stream when the right to read it ends: takes the stream's own end, answers how to stop waiting for it. */
+/** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
 
 export interface Next {
@@ -28,10 +28,10 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files)$/;
 export function createNext(runtime: Runtime, folder: string | null = null, questions = new Questions(runtime), list = new List(runtime, hostname(), 1_000, questions)): Next {
   const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
-  const acts: Record<string, (pane: string, body: unknown) => Promise<Receipt> | null> = {
-    answer: (pane, body) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data) : null; },
-    message: (pane, body) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data) : null; },
-    stop: (pane, body) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data) : null; },
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
+    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
+    message: (pane, body, access) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access) : null; },
+    stop: (pane, body, access) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access) : null; },
   };
 
   return {
@@ -50,11 +50,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
         return path ? Response.json({ path } satisfies Uploaded)
           : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
       }
-      const receipt = await acts[what]!(pane, await request.json().catch(() => null));
-      if (!receipt) return failure(400, "invalid", `This is no ${what}`);
-      if (what === "message") list.expect(pane);
-      void list.refresh();
-      return Response.json(receipt);
+      const access = new AbortController(), done = until?.(() => access.abort());
+      try {
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal);
+        if (!receipt) return failure(400, "invalid", `This is no ${what}`);
+        if (what === "message") list.expect(pane);
+        void list.refresh();
+        return Response.json(receipt);
+      } finally { done?.(); }
     },
   };
 }

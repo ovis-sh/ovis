@@ -28,17 +28,18 @@ export class Talk {
 
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly receipts: Receipts) {}
 
-  answer(pane: string, given: Answer): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#answer(pane, given));
+  /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
+  answer(pane: string, given: Answer, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, given.request, () => this.#answer(pane, given, access));
   }
 
   /** Into the terminal at once: what works on something else puts it into its own queue. */
-  message(pane: string, given: Message): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#message(pane, given));
+  message(pane: string, given: Message, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, given.request, () => this.#message(pane, given, access));
   }
 
-  stop(pane: string, { request }: Stop): Promise<Receipt> {
-    return this.#once(pane, request, () => this.#stop(pane));
+  stop(pane: string, { request }: Stop, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#stop(pane, access));
   }
 
   #once(pane: string, request: string, act: () => Promise<Result>): Promise<Receipt> {
@@ -54,20 +55,21 @@ export class Talk {
     });
   }
 
-  async #answer(pane: string, { question: id, options, text }: Answer): Promise<Result> {
+  async #answer(pane: string, { question: id, options, text }: Answer, access?: AbortSignal): Promise<Result> {
     let last: { press: Press; at: number } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         let look = await this.questions.look(pane);
-        if (!last && look?.question?.id !== id) look = await this.questions.settled(pane);
+        if (look?.question?.id !== id) look = await this.questions.settled(pane);
         const question = look?.question ?? null;
-        // words of ours may have gone to what stands there now
-        if (!look || question?.id !== id) return last && "text" in last.press ? { result: "unclear" } : { result: "gone", now: question };
+        // a key of ours may have gone to what stands there now
+        if (!look || question?.id !== id) return last ? { result: "unclear" } : { result: "gone", now: question };
         const press = look.agent?.press?.(look.screen, { options, text });
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
         if (this.questions.shownFor(id) < FRESH_MS) continue;
+        access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
@@ -82,7 +84,7 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  async #message(pane: string, { text, files }: Message): Promise<Result> {
+  async #message(pane: string, { text, files }: Message, access?: AbortSignal): Promise<Result> {
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
     // "@src/a" last leaves the agent's list of files open, and Enter would take one of those
@@ -98,11 +100,13 @@ export class Talk {
       if (held === "draft") return { result: "refused", why: "draft" };
       if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
 
+      access?.throwIfAborted();
       typed = true;
       await this.runtime.type(pane, { text: words });
       // Enter only where the words stand in the line: in a dialog that came up meanwhile it would be an answer
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
+      access?.throwIfAborted();
       await this.runtime.type(pane, { key: state.status === "working" && agent?.queueKey || "enter" });
 
       const command = words.startsWith("/"), shown = times(before.screen, words);
@@ -123,7 +127,7 @@ export class Talk {
     }
   }
 
-  async #stop(pane: string): Promise<Result> {
+  async #stop(pane: string, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
       const look = await this.#look(pane);
@@ -132,6 +136,7 @@ export class Talk {
       if (look.question) return { result: "refused", why: "question" };
       const works = (now: Look | null): boolean => now?.state.status === "working" || now?.state.status === "unknown";
       if (!works(look)) return { result: "delivered" };
+      access?.throwIfAborted();
       typed = true;
       await this.runtime.type(pane, { key: "esc" });
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
