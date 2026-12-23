@@ -16,7 +16,7 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
-  /** By pane, the agent that was at rest there and asked nothing at the last reading; unknown while nobody listened. */
+  /** By pane, the agent that was at rest there and asked nothing at the last reading. */
   #resting: Map<string, string> | undefined;
   /** By pane, the questions of the last reading. */
   #asking = new Map<string, Question>();
@@ -58,12 +58,13 @@ export class List {
   async #watch(): Promise<void> {
     if (this.#watching) return;
     this.#watching = true;
+    // each may wait in a dialog from before. The next reading looks once, as the first is not to wait for them all
+    for (const id of this.#resting?.keys() ?? []) if (!this.#expected.has(id)) this.#expected.set(id, 0);
     while (this.#listeners.size > 0) {
       await Bun.sleep(this.everyMs);
       if (this.#listeners.size > 0) await this.refresh();
     }
     this.#watching = false;
-    this.#resting = undefined;
   }
 
   async #read(): Promise<void> {
@@ -87,17 +88,17 @@ export class List {
   async #ask(panes: readonly Pane[]): Promise<void> {
     const resting = new Map(panes.flatMap(({ id, agent, status }) => agent && (status === "idle" || status === "done") ? [[id, agent.id] as const] : [])), were = this.#resting;
     for (const { id, status } of panes) if ((status === "working" && this.#expected.has(id)) || (were && resting.has(id) && were.get(id) !== resting.get(id))) this.expect(id);
+    const failed = new Set<string>();
     const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
-      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
+      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => void failed.add(id));
       return [id, look === undefined ? before : look?.question] as const;
     });
-    // only now: while nobody listened nobody looked either
-    for (const [id, end] of this.#expected) if (end < Date.now()) this.#expected.delete(id);
-    this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
-    // at the first reading each may wait in one for long. They are looked at once, and at the next: that list is not to wait for them all
-    if (!were) for (const id of resting.keys()) if (!this.#expected.has(id)) this.#expected.set(id, 0);
+    const asking = await Promise.all(looks);
+    // only now: while nobody listened nobody looked either. What could not be read is looked at again
+    for (const [id, end] of this.#expected) if (end < Date.now() && !failed.has(id)) this.#expected.delete(id);
+    this.#asking = new Map(asking.flatMap(([id, question]) => question ? [[id, question] as const] : []));
     for (const id of this.#asking.keys()) resting.delete(id);
     this.#resting = resting;
   }
