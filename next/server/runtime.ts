@@ -1,10 +1,11 @@
-import type { Pane, Pc, Status, Workspace } from "../protocol/v1.ts";
+import type { Change, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
   version: string;
   workspaces: Workspace[];
+  tabs: Tab[];
   panes: Pane[];
 }
 
@@ -46,6 +47,8 @@ export interface Runtime {
   running(pane: string): Promise<Running>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
+  /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. */
+  change(change: Change): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
 }

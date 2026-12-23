@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Event, type Failure, Message, type Receipt, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, Change, type Changed, type Event, type Failure, Message, type Receipt, Stop, type Uploaded } from "../protocol/v1.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -49,6 +49,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/layout") {
+        const change = Change.safeParse(await request.json().catch(() => null));
+        if (request.method !== "POST" || !change.success) return use("POST") ?? failure(400, "invalid", "This is no change of a layout");
+        try { return Response.json({ pane: await runtime.change(change.data) } satisfies Changed); } catch (error) {
+          return failure(409, "not_done", error instanceof Error ? error.message : String(error));
+        } finally { void list.refresh(); }
+      }
       const [, id, what] = PANE.exec(pathname) ?? [];
       if (!id || !what) return failure(404, "not_found", `There is no ${pathname}`);
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket");

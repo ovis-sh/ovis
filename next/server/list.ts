@@ -61,10 +61,10 @@ export class List {
 
   async #read(): Promise<void> {
     try {
-      const { version, workspaces, panes } = await this.runtime.read();
+      const { version, workspaces, tabs, panes } = await this.runtime.read();
       await this.#ask(panes);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...workspaces, ...panes, ...this.#asking.values()]);
+      this.#take([this.#pc, ...workspaces, ...tabs, ...panes, ...this.#asking.values()]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };

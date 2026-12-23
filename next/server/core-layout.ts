@@ -1,0 +1,83 @@
+import type { Shape } from "../protocol/v1.ts";
+
+/** A workspace as a document of herdr-core says it: the Herdr app's `herdr-app`, or Ovis's own `ovis-layout` (docs/herdr-core-layout.md). */
+export interface Kept { id: string; name: string | null; folder: string | null; tabs: { id: string; name: string | null; shape: Shape | null; alone: string | null }[] }
+
+/** The workspace of the terminals no workspace names. The old Ovis has this id for it too. */
+export const OTHER = "hc-other";
+
+type Part = { shape: Shape; weight: number };
+type Node = Record<string, unknown>;
+const listOf = (value: unknown): Node[] => Array.isArray(value) ? value.filter((one) => one !== null && typeof one === "object") as Node[] : [];
+const textOf = (value: unknown): string | null => typeof value === "string" && value ? value : null;
+/** No pane gets so little that nothing of it is seen. */
+export const fair = (share: number): number => Math.min(0.9, Math.max(0.1, share));
+
+/** Parts beside or under each other, each with its share of the whole. */
+function row([first, ...rest]: readonly Part[], split: "right" | "down" = "right"): Shape | null {
+  const second = rest.length ? row(rest, split) : null;
+  if (!first || !second) return first?.shape ?? null;
+  return { split, share: fair(first.weight / rest.reduce((sum, { weight }) => sum + weight, first.weight)), first: first.shape, second };
+}
+
+/** A tab of Ovis's document: `{leaf}`, or `{split, ratio, first, second}`. */
+function ownShape(node: Node | undefined): Shape | null {
+  const pane = textOf(node?.["leaf"]);
+  if (pane || !node) return pane ? { pane } : null;
+  const [first, second] = [ownShape(node["first"] as Node), ownShape(node["second"] as Node)];
+  return first && second ? { split: node["split"] === "down" ? "down" : "right", share: fair(Number(node["ratio"]) || 0.5), first, second } : first ?? second;
+}
+const ownNode = (shape: Shape): Node => "pane" in shape ? { leaf: shape.pane } : { split: shape.split, ratio: shape.share, first: ownNode(shape.first), second: ownNode(shape.second) };
+
+/** A tab of the app's: a terminal, or a column or a row of nodes with a weight or a width each. What it stacks or hides stands beside the rest here, in reach. */
+function appShape(node: Node): Shape | null {
+  const pane = textOf((node["content"] as Node | undefined)?.["terminal"]);
+  if (pane) return { pane };
+  return row(listOf(node["children"]).flatMap((child): Part[] => {
+    const shape = appShape(child), { px, weight } = (child["size"] ?? {}) as { px?: number; weight?: number };
+    return shape ? [{ shape, weight: px ? px / 1_000 : weight ?? 1 }] : [];
+  }), node["type"] === "column" ? "down" : "right");
+}
+
+/** null where no Herdr app arranges this core. */
+export const appLayout = (document: unknown): Kept[] | null => document === null || document === undefined ? null : listOf((document as Node)["spaces"]).map((space) => ({
+  id: String(space["id"]), name: textOf(space["name"]), folder: textOf(space["folder"]),
+  tabs: listOf(space["tabs"]).map((tab) => ({ id: String(tab["id"]), name: textOf(tab["name"]), shape: appShape((tab["root"] ?? {}) as Node), alone: null })),
+}));
+
+export const ownLayout = (document: unknown): Kept[] => listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
+  id: String(workspace["id"]), name: null, folder: null,
+  tabs: listOf(workspace["tabs"]).map((tab) => ({ id: String(tab["id"]), name: null, shape: ownShape(tab["root"] as Node | undefined), alone: textOf(tab["zoomed"]) })),
+}));
+/** Whether that document is one to write, not a newer Ovis's. */
+export const isOwn = (document: unknown): boolean => document === null || document === undefined || (document as Node)["schema"] === 1;
+export const ownDocument = (workspaces: readonly Kept[]): Node => ({
+  schema: 1, workspaces: workspaces.map(({ id, tabs }) => ({ id, tabs: tabs.map(({ id: tab, shape, alone }) => ({ id: tab, zoomed: alone, root: ownNode(shape!) })) })),
+});
+
+export const panesOf = (shape: Shape): string[] => "pane" in shape ? [shape.pane] : [...panesOf(shape.first), ...panesOf(shape.second)];
+
+/** The shape of a tab with these panes: as it was kept, without those that are gone, and with those it does not know at its right. */
+export function withPanes(kept: Shape | null | undefined, panes: readonly string[]): Shape {
+  const left = new Set(panes);
+  const still = (shape: Shape): Shape | null => {
+    if ("pane" in shape) return left.delete(shape.pane) ? shape : null;
+    const first = still(shape.first), second = still(shape.second);
+    return first && second ? { ...shape, first, second } : first ?? second;
+  };
+  const known = kept ? still(kept) : null;
+  return row([...known ? [{ shape: known, weight: panes.length - left.size }] : [], ...[...left].map((pane) => ({ shape: { pane }, weight: 1 }))])!;
+}
+
+/** `shape` with `made` right of or under `pane`, half each. */
+export function splitAt(shape: Shape, pane: string, made: string, split: "right" | "down"): Shape {
+  if ("pane" in shape) return shape.pane === pane ? { split, share: 0.5, first: shape, second: { pane: made } } : shape;
+  return { ...shape, first: splitAt(shape.first, pane, made, split), second: splitAt(shape.second, pane, made, split) };
+}
+
+/** `shape` with another share for the split at the end of `path`: false for `first`, true for `second`. */
+export function shareAt(shape: Shape, [second, ...path]: readonly boolean[], share: number): Shape {
+  if ("pane" in shape) return shape;
+  if (second === undefined) return { ...shape, share: fair(share) };
+  return second ? { ...shape, second: shareAt(shape.second, path, share) } : { ...shape, first: shareAt(shape.first, path, share) };
+}
