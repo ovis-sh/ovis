@@ -14,6 +14,12 @@ export interface Seen {
   document: { value?: unknown; version: number };
 }
 
+/** Whether Ovis may change how the panes of this tab stand: labels make it one, so that it can take another pane, and nobody else arranges it. */
+export const isOurs = ({ terminals, byApp, document }: Omit<Seen, "workspaces" | "tabs" | "panes">, { id, shape }: Tab): boolean => {
+  const [first] = panesOf(shape);
+  return !byApp && isOwn(document.value) && terminals.find(({ address }) => address === first)?.labels["herdr.tab"] === id;
+};
+
 /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
 const SHARED = ["ovis.workspace", "ovis.worktree"];
 const pick = (labels: Record<string, string>, names: readonly string[]): Record<string, string> => Object.fromEntries(names.flatMap((name) => labels[name] ? [[name, labels[name]]] : []));
@@ -27,8 +33,6 @@ export async function changeCore(
 ): Promise<string | null> {
   const seen = await look();
   const labelsOf = ({ terminals }: Seen, pane: string): Record<string, string> => terminals.find(({ address }) => address === pane)?.labels ?? {};
-  /** One that labels make, which can take another pane, not the place of a terminal by itself. */
-  const isMade = (now: Seen, tab: Tab): boolean => labelsOf(now, panesOf(tab.shape)[0]!)["herdr.tab"] === tab.id;
   const label = (panes: readonly string[], labels: Record<string, string>) => Promise.all(panes.map((terminal) => ask("terminal.label", { terminal, labels })));
   const end = (panes: readonly string[]) => Promise.all(panes.map(async (terminal) => {
     await ask("terminal.kill", { terminal });
@@ -51,14 +55,14 @@ export async function changeCore(
   };
   const mayArrange = (now: Seen, id: string): void => {
     mayChange(now);
-    if (!isMade(now, tabOf(now, { tab: id }))) throw new Error("This terminal is in no tab that can be divided");
+    if (!isOurs(now, tabOf(now, { tab: id }))) throw new Error("This terminal is in no tab that can be divided");
   };
   /** Writes the document with one tab changed; from the start again where somebody else has written it in between. */
   const arrange = async (id: string, edit: (tab: Tab) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
     mayArrange(now, id);
     const workspaces = now.workspaces.filter((workspace) => workspace.id !== OTHER).map((workspace): Kept => ({
       id: workspace.id, name: null, folder: null,
-      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && isMade(now, tab)).map((tab) => tab.id === id ? { ...tab, ...edit(tab) } : tab),
+      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && isOurs(now, tab)).map((tab) => tab.id === id ? { ...tab, ...edit(tab) } : tab),
     }));
     try { await ask("doc.set", { name: "ovis-layout", value: ownDocument(workspaces), version: now.document.version }); } catch (error) {
       if (tries === 1 || !(error instanceof Refusal && error.kind === "conflict")) throw error;

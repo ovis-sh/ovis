@@ -9,7 +9,8 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   await using live = await start();
   const { runtime, root, socket } = live;
   const first = await live.open(root, ["sh"]);
-  // hc has no workspaces of its own: a client makes one by labels
+  // hc has no workspaces of its own: a client makes one by labels, and a terminal without them is in no tab that takes another
+  expect((await runtime.read()).tabs.map(({ fixed }) => fixed)).toEqual([runtime.kind === "herdr-core" ? true : undefined]);
   if (runtime.kind === "herdr-core") await ask(socket, "terminal.label", { terminal: first, labels: { "herdr.space": "1", "herdr.tab": "1", "ovis.workspace": "Shop" } });
   /** Its panes by the order they were made in: `a|(b/c)`, with the one that has all of the tab in capitals. */
   const made = [first];
@@ -32,6 +33,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   };
 
   expect(await change({ do: "split", pane: first, to: "right" })).toBe("(a|b)");
+  expect((await runtime.read()).tabs.map(({ fixed }) => fixed)).toEqual([undefined]);
   expect(await change({ do: "split", pane: made[1]!, to: "down" })).toBe("(a|(b/c))");
   const { workspace, tabs: [tab] } = await shown();
   expect(await change({ do: "share", tab: tab!.id, path: [true], share: 0.3 })).toBe("(a|(b/30c))");

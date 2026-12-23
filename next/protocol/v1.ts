@@ -59,6 +59,8 @@ export const Tab = z.object({
   shape: Shape,
   /** The one of its panes that has all of the tab for now. */
   alone: z.nullable(id),
+  /** How its panes stand is not Ovis's to change: `split`, `share` and `alone` are refused. */
+  fixed: z.optional(z.literal(true)),
 });
 export type Tab = z.infer<typeof Tab>;
 

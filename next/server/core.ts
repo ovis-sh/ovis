@@ -3,7 +3,7 @@ import { agentNamed, isAgent } from "../agents/index.ts";
 import type { Pane, Status } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
-import { changeCore, type Seen } from "./core-change.ts";
+import { changeCore, isOurs, type Seen } from "./core-change.ts";
 import { appLayout, type Kept, OTHER, ownLayout, panesOf, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
@@ -116,7 +116,8 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     const { terminals } = Terminals.parse(await ask(socket, "terminal.list"));
     first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
     const layout = appLayout(app!.value);
-    return { ...arrange(terminals, layout, ownLayout(own!.value), first), terminals, byApp: layout !== null, document: own! };
+    const read = arrange(terminals, layout, ownLayout(own!.value), first), by = { terminals, byApp: layout !== null, document: own! };
+    return { ...read, ...by, tabs: read.tabs.map((tab) => isOurs(by, tab) ? tab : { ...tab, fixed: true }) };
   };
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {
