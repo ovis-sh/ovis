@@ -13,7 +13,7 @@ import { FrameGate } from "./inputRow.ts";
 import { NO_STICKY_MODIFIERS } from "../../../../packages/terminal/keys.ts";
 import { MachineSessionRegistry } from "./machineSession.ts";
 import { openPage, type Page } from "./page.fixture.ts";
-import { hyperlinkFilter } from "./terminalFileLinks.ts";
+import { hyperlinkFilter } from "../../../../packages/terminal/terminalSelection/fileLinks.ts";
 import { useTerminalMount, type TerminalMountDeps } from "./useTerminalMount.ts";
 
 export class FakeSocket extends SocketListeners {

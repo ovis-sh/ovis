@@ -17,7 +17,7 @@ import { isMacPlatform } from "./shortcuts.ts";
 import { keyboardHoldsGrid, keyboardUp, onKeyboardChange } from "../../../../packages/terminal/keyboard.ts";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
 import { isWebLink, openExternal } from "./externalLink.ts";
-import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./terminalFileLinks.ts";
+import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "../../../../packages/terminal/terminalSelection/fileLinks.ts";
 import { shouldOpenWebPage } from "./webPanel.ts";
 import { fitLineHeight } from "../../../../packages/terminal/terminalLineHeight.ts";
 import { layoutScroll } from "../../../../packages/terminal/layoutScroll.ts";

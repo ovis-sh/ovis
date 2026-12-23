@@ -73,7 +73,7 @@ import { keyboardUp } from "../../../../packages/terminal/keyboard.ts";
 import { keyboardControl } from "../../../../packages/terminal/keyboardControl.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
 import { WebPanelContext } from "../lib/webPanel.ts";
-import { hyperlinkFilter } from "../lib/terminalFileLinks.ts";
+import { hyperlinkFilter } from "../../../../packages/terminal/terminalSelection/fileLinks.ts";
 import { terminalLabel } from "../lib/terminalLabel.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { MIRROR_WRAP_QUERY } from "../../../../packages/terminal/terminalFold.ts";
