@@ -1,7 +1,7 @@
 import type { DialogReader } from "./registry.ts";
 import { pickerPlan } from "./interaction-plan.ts";
 import { parseClaudeModelSwitch } from "./claude-model-switch.ts";
-import { asks, CLAUDE_MORE_LINES_RE, claudeKeys, type ClaudeKeys, confirms, keepsToSession, lastClaudeKeys, leaves, slides } from "./claude-keys.ts";
+import { asks, CLAUDE_DIALOG_RULE_RE, CLAUDE_MORE_LINES_RE, claudeKeys, claudeKeysOver, type ClaudeKeys, confirms, keepsToSession, lastClaudeKeys, leaves, slides } from "./claude-keys.ts";
 import { type InteractivePromptAnswer, type InteractivePromptStep } from "../../../packages/protocol/protocol.ts";
 import { displayWidth } from "../../../packages/protocol/secret-prompt.ts";
 import { piActiveTab } from "./pi-ask-tabs.ts";
@@ -523,7 +523,7 @@ function claudeTabStepsAt(bar: { tabs: { label: string; answered: boolean }[] },
 
 // A single question has an Ask · label. Multiple questions have space-separated tabs ending in Submit.
 function claudeAskHead(lines: string[], beforeIndex: number): { index: number; chip: string | null; bar: { index: number; whole: boolean; tabs: { label: string; answered: boolean }[] } | null } | null {
-  const rule = findLastIndex(lines.slice(Math.max(0, beforeIndex - 60), beforeIndex), (line) => SOLID_RULE_RE.test(cleanLine(line)));
+  const rule = findLastIndex(lines.slice(Math.max(0, beforeIndex - 60), beforeIndex), (line) => SOLID_RULE_RE.test(cleanLine(line)) || CLAUDE_DIALOG_RULE_RE.test(line.trimEnd()));
   if (rule < 0) return null;
   const from = Math.max(0, beforeIndex - 60) + rule + 1;
   const index = lines.findIndex((line, at) => at >= from && cleanLine(line) !== "");
@@ -809,7 +809,9 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     // Claude's own text opens with ● too ("● Results table follows:"): a call is a tool name and "("
     // (an MCP call reads "● server - tool (MCP)(…)")
     const callIndex = findLastIndex(lines.slice(0, questionIndex), (line) => /^●\s+[\w.:-]+(?:\s[\w.:-]+)*(?:\s\(MCP\))?\(/.test(cleanLine(line)));
-    const rules = lines.slice(0, questionIndex).flatMap((line, index) => index > callIndex && SOLID_RULE_RE.test(cleanLine(line)) ? [index] : []);
+    // and under an answered dialog's keys, which may still stand between the two
+    const from = Math.max(callIndex, hintIndex < 0 ? -1 : claudeKeysOver(lines, hintIndex)?.end ?? -1);
+    const rules = lines.slice(0, questionIndex).flatMap((line, index) => index > from && SOLID_RULE_RE.test(cleanLine(line)) ? [index] : []);
     const ruleIndex = callIndex >= 0 ? rules[0] ?? -1 : rules.at(-1) ?? -1;
     // a long command pushes the panel's rule and tool name off the top of the screen: the
     // numbered rows and Claude's own key hint under them, with what is left of the panel above

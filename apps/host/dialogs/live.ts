@@ -4,7 +4,7 @@ import { registry } from "./registry.ts";
 import { CODEX_ASK_HINT_RE, CODEX_ASYNC_ASK_HINT_RE, CODEX_CONTINUE_HINT_RE } from "./codex.ts";
 import { OMO_FOOTER_LINES, OMO_HINT_LINES, OMO_NOT_FOOTER_RE, OMO_OPTIONS_HINT_RE, OMO_PENDING_HINT_RE, OMO_REVIEW_HINT_RE, OMO_TYPING_HINT_RE, omoModelListWaits } from "./omo.ts";
 import { CLAUDE_ASK_HINT_RE, claudeListWaits, withoutClaudeSidePanel, withoutClaudeTasks } from "./claude.ts";
-import { asks, claudeKeys, confirms, keepsToSession, leaves, plans, slides } from "./claude-keys.ts";
+import { asks, claudeKeys, claudeKeysTwice, confirms, keepsToSession, leaves, plans, slides } from "./claude-keys.ts";
 import { OMP_CLIPPED_SINGLE_HINT_RE, OMP_MULTI_CLIPPED_HINT_RE, OMP_MULTI_HINT_RE, OMP_REVIEW_HINT_RE, OMP_SINGLE_CLIPPED_HINT_RE, OMP_SINGLE_HINT_RE, ompApprovalPanelShown } from "./omp.ts";
 import { HERMES_HINT_RE } from "./hermes.ts";
 import { AGY_APPROVAL_HINT_RE, AGY_ASK_HINT_RE, parseAgyTrust } from "./agy.ts";
@@ -87,7 +87,8 @@ function omoFooterIsActive(lines: string[]): boolean {
 }
 
 export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolean {
-  const cleanLines = Bun.stripANSI(screen).split(/\r?\n/).map(cleanLine);
+  const lines = Bun.stripANSI(screen).split(/\r?\n/);
+  const cleanLines = lines.map(cleanLine);
   const visible = cleanLines.filter((line) => line && !isDivider(line));
   // Claude Code 2.1.340 draws a hint below the review. Older panels end at the last answer row.
   const shown = prompt.responder === "claude-submit" ? withoutClaudeTasks(visible, (lines, end) => CLAUDE_SUBMIT_TAIL_RE.test(lines[end - 1] ?? "") || asks(claudeKeys(lines, end - 1)))
@@ -96,6 +97,7 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   const last = shown.at(-1) ?? "";
   // the keys Claude's dialog ends in, a line that is nothing else (claude-keys.ts)
   const keys = prompt.responder.startsWith("claude-") ? claudeKeys(shown) : null;
+  if (keys && claudeKeysTwice(lines)) return false;
   // The menu is still at the bottom. A narrow pane wraps its hint, so the last line alone can
   // be the hint's tail (`cancel`): the lines before it count only when the match runs into
   // the last one, never for a hint that ended above later output (an answered, stale menu).

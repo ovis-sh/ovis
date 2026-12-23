@@ -124,6 +124,38 @@ describe("a dialog with output right under its keys is answered", () => {
   });
 });
 
+describe("an answered dialog with another dialog's keys on the screen's last lines", () => {
+  /** The last `count` drawn lines of a dialog. */
+  const tail = (name: string, count: number) => recorded["2.1.356"]![name]!.filter((line) => line.trim()).slice(-count).join("\n");
+  const cards = drawn.filter(([version, name]) => read(screen(name, version)) !== null);
+  const kinds = ["approve-bash", "approve-edit", "approve-fetch", "auto-ask", "auto-default", "auto-check", "effort", "goal", "model", "model-switch", "plan", "question-one", "trust"];
+  const keys = [...new Set([...kinds, "model-46", "effort-46", "plan-46", "auto-check-46", "approve-bash-30"].flatMap((name) => [1, 2, 3].map((count) => tail(name, count))))]
+    .filter((lines) => read(`${lines}\n`) === null);
+
+  test.each(cards)("%s's %s is no card", (version, name) => {
+    for (const lines of keys) for (const between of ["", "Some output\n"]) expect(read(`${screen(name, version)}${between}${lines}\n`), lines).toBeNull();
+  });
+
+  // the first line of the narrow model list's keys alone, and its last two, which name `s`
+  test.each([["approve-bash", 1], ["approve-edit", 2], ["approve-fetch", 2]])("%s over the last %i of the narrow model list's lines", (name, count) => {
+    expect(tail("model-46", 1).trim()).toStartWith("· esc to cancel");
+    for (const version of VERSIONS) expect(read(`${screen(name, version)}${tail("model-46", count)}\n`), version).toBeNull();
+  });
+
+  test("the whole new dialog under it is the card, with its own title and words", () => {
+    for (const under of kinds) {
+      const lines = recorded["2.1.356"]![under]!;
+      const whole = `${lines.slice(lines.findLastIndex((line) => /^(?:─{8,}|▔{3,}.*)$/.test(line.trimEnd()))).join("\n")}\n`;
+      const alone = read(screen(under))!;
+      for (const [version, name] of cards) {
+        const both = read(screen(name, version) + whole);
+        expect({ title: both?.title, question: both?.question, labels: labels(both) }, `${version} ${name} + ${under}`).toEqual({ title: alone.title, question: alone.question, labels: labels(alone) });
+        if (alone.kind === "approval") expect(both!.body).toBe(alone.body);
+      }
+    }
+  });
+});
+
 describe("the auto mode screen that has keys for answers", () => {
   const keys = (shown: string) => {
     const prompt = read(shown);
@@ -200,6 +232,10 @@ describe("Claude's line of keys", () => {
     for (const lines of [[" Esc to cancel · ctrl+x ctrl+k twice to", " stop background agents"], [" Esc to cancel · ctrl+x", " ctrl+k twice to stop", " background agents"]]) {
       expect(keys(...lines), lines[0]).toEqual({ start: 0, end: lines.length - 1, does: { esc: "cancel", "ctrl+xctrl+k": "stopbackgroundagents" } });
     }
+    // of two dialogs' keys, or with a later hint where Esc's was not the first, it is not one line
+    expect(keys(" tab to amend · esc to cancel", " · esc to cancel")).toBeNull();
+    expect(keys(" enter to confirm · esc to cancel", " · tab to amend")).toBeNull();
+    expect(keys(" Esc to cancel ·", " Tab to amend")).toEqual({ start: 0, end: 1, does: { esc: "cancel", tab: "amend" } });
     // another line of keys over it is not its first line
     expect(keys("  ←/→ to adjust", "  enter to save · esc to cancel")).toMatchObject({ start: 1 });
   });

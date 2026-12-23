@@ -1,6 +1,6 @@
 import type { DialogReader } from "./registry.ts";
 import { type InteractivePrompt } from "../../../packages/protocol/protocol.ts";
-import { CLAUDE_MORE_LINES_RE } from "./claude-keys.ts";
+import { CLAUDE_DIALOG_RULE_RE, CLAUDE_MORE_LINES_RE } from "./claude-keys.ts";
 import { copilotQuestionPanel } from "./copilot-question.ts";
 import { createHash } from "node:crypto";
 import { type AnswerStep, type CardWords, KEY, type MenuRow, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, normalizeText, own, parseNumberedRows, plainLines, publicPrompt, sequentialRows, parsedByPublicPrompt } from "./shared.ts";
@@ -243,9 +243,6 @@ function copilotDialog(lines: string[], shown: number[]): number[] | null {
     && keys.map((index) => cleanLine(lines[index]!)).join(" ") === COPILOT_WHOLE_HINT
     ? shown.filter((index) => index > top && index < bottom) : null;
 }
-
-/** The rule Claude Code draws over each of its dialogs, from the pane's first column. A plan's own rules are indented. */
-const CLAUDE_DIALOG_RULE_RE = /^(?:─{8,}|▔{3,}.*)$/u;
 
 /**
  * The rows of a dialog of Claude Code's that no reader knows: all that stands under the rule over it, whatever its keys

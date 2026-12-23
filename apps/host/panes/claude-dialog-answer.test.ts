@@ -70,6 +70,19 @@ test("sends nothing for an approval that was answered in the terminal, with the 
   });
 });
 
+// the narrow model list's keys: `s` picks a model there, and Enter saves one as the default
+test.each([["approve-bash", 1], ["approve-edit", 2]])("sends nothing for %s with the last lines of a later /model under it", async (name, count) => {
+  const screen = claudeScreen(name);
+  await withPane("claude", "blocked", screen, async (pane) => {
+    const prompt = (await card())!;
+    pane.screen = `${screen}${claudeDialogs["model-46"]!.filter((line) => line.trim()).slice(-count).join("\n")}\n`;
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") })).toMatchObject({ status: 409, code: "prompt_changed" });
+    const now = await card();
+    if (now) expect(now.fallback).toBe(true);
+    expect(pane.sent).toEqual([]);
+  });
+});
+
 // a dot inside the dialog is no call's: it marks the row Enter takes
 test.each([["● Delete", "  Keep"], ["  ● Delete", "    Keep"]])("still refuses the answer once a dot in Claude's dialog moved from %j", async (first, second) => {
   const menu = (rows: string[]) => `● Running it\n\n${"─".repeat(80)}\n  Remove the staging database?\n\n${rows.join("\n")}\n\n  enter to choose · esc to cancel\n`;
