@@ -482,7 +482,7 @@ async function history(seed: number, machineId: "local" | "srv", dir: string, ph
     log.push(`${clock / 1000}s end`);
     await advance(330);
     for (const p of panes.values()) if (p.status === "blocked" && p.told === 0 && !p.mutedSince && !p.failed) faults.add("asks and was never told");
-  } finally { jest.useRealTimers(); }
+  } finally { run++; jest.useRealTimers(); }
   return { fault: faults.size ? `seed ${seed} (${machineId}): ${[...faults].join("; ")}\n  ${log.join("\n  ")}` : null, askings };
 }
 
@@ -494,9 +494,12 @@ it.each(["local", "srv"] as const)("tells each question once in any history, who
   first.subscribe(fake.subscription, { input: true, done: "always", error: false });
   // the push service answers at once and reads the alert as it is: the clock the histories move waits for no socket and no cipher
   const phone: Phone = { takes: () => true };
-  const request = spyOn(webpush, "generateRequestDetails").mockImplementation(({ endpoint }, payload) => ({ endpoint, method: "POST", headers: {}, body: Buffer.from(payload as string) }));
-  const answer = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) =>
-    new Response(null, { status: phone.takes(JSON.parse(new TextDecoder().decode(init!.body as Uint8Array<ArrayBuffer>)) as PushPayload) ? 201 : 400 }), { preconnect: globalThis.fetch.preconnect }));
+  const request = spyOn(webpush, "generateRequestDetails").mockImplementation(({ endpoint }, payload) => ({ endpoint, method: "POST", headers: {}, body: Buffer.from(payload as string) }) as never);
+  const answer = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
+    // an alert that a test before this one left waiting goes to that one's phone
+    const taken = url === fake.subscription.endpoint && phone.takes(JSON.parse(new TextDecoder().decode(init!.body as Uint8Array<ArrayBuffer>)) as PushPayload);
+    return new Response(null, { status: taken ? 201 : 400 });
+  }, { preconnect: globalThis.fetch.preconnect }));
   // each alert that is refused is logged
   const logged = spyOn(console, "error").mockImplementation(() => {});
   let askings = 0;
