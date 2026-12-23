@@ -24,7 +24,7 @@ const WITH: Record<string, number> = { shift: 1, alt: 2, ctrl: 4 };
 function bytesOf(key: string, paint: string): string {
   if (ARROWS[key]) return `\x1b${paint.includes("\x1b[?1h") ? "O" : "["}${ARROWS[key]}`;
   const [, modifiers, name] = /^((?:(?:shift|alt|ctrl)\+)*)(.+)$/.exec(key)!, held = modifiers!.split("+").filter(Boolean);
-  const code = KEYS[name!] ?? ([...name!].length === 1 ? name!.codePointAt(0)! : undefined), mask = held.reduce((sum, one) => sum + WITH[one]!, 0);
+  const code = KEYS[name!] ?? (/^.$/su.test(name!) ? name!.codePointAt(0)! : undefined), mask = held.reduce((sum, one) => sum + WITH[one]!, 0);
   if (code === undefined) throw new Error(`No key ${key}`);
   // kitty's way, where a program asks for it: the keys whose old bytes mean two things
   if (paint.split("\x1b").some((part) => /^\[=[1-9]\d*;1u/.test(part)) && (mask || name === "esc")) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
