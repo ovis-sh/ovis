@@ -221,7 +221,10 @@ export interface PreferencesSync {
   closed(): void;
   /** the server's shared settings were read once, or the server has none: until then a shared setting here may be stale */
   known: boolean;
-  /** the event stream was lost or closed and is not open again: what others change does not arrive */
+  /**
+   * what others change does not arrive: from the event stream's loss or close until a new one brought its opening
+   * document. The roster's reads in the stream's place count as open (`resubscribed`) and bring none
+   */
   cut: boolean;
 }
 
@@ -374,6 +377,9 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     }
   }, [absorb, resume]);
 
+  /** a document of the event stream's, which brings the next ones too */
+  const fromStream = useCallback((remote: SharedPreferences) => { setCut(false); receive(remote); }, [receive]);
+
   const settled = useCallback(() => {
     inFlight.current = null;
     const arrived = held.current;
@@ -405,7 +411,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     streamLostRef.current = false;
     streamClosed.current = false;
     setStreamLost(false);
-    setCut(false);
+    setCut(true);
     // only a refused change waits for the opening document (a newer save made elsewhere wins over it): an
     // account-joined device's stream on a PC from before such devices had a paired device's rights carries none, so the rest goes now
     awaitingDocumentRef.current = refused.current !== null;
@@ -579,5 +585,5 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     };
   }, [enabled, loaded, paused, streamLost, awaitingDocument, pending, attempt, sendNow]);
 
-  return { receive, saveError, paused, retrying, retry, resubscribed, disconnected, closed, known: loaded || none, cut };
+  return { receive: fromStream, saveError, paused, retrying, retry, resubscribed, disconnected, closed, known: loaded || none, cut };
 }

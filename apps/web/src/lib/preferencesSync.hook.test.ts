@@ -376,14 +376,18 @@ describe("preferences sync real send path", () => {
     expect(client.settings.showUsage).toBe(false);
   });
 
-  it("says that others' changes do not arrive from the stream's loss or close until it is open again", async () => {
+  it("says that others' changes do not arrive from the stream's loss or close until a new one brought its document", async () => {
     const client = await open();
-    const seen = [client.cut];
-    for (const step of ["disconnected", "closed", "resubscribed", "closed", "resubscribed"] as const) {
-      await act(async () => { client[step](); });
-      seen.push(client.cut);
+    expect(client.cut).toBe(false);
+    for (const loss of ["disconnected", "closed"] as const) {
+      await act(async () => { client[loss](); });
+      expect(client.cut).toBe(true);
+      // the roster read in the stream's place says so too, and brings no document
+      await act(async () => { client.resubscribed(); });
+      expect(client.cut).toBe(true);
+      await act(async () => { client.receive(store.get()); });
+      expect(client.cut).toBe(false);
     }
-    expect(seen).toEqual([false, true, true, false, true, false]);
   });
 
   it("keeps a migrated device-local System pair on upgrade without a correcting PUT (h3)", async () => {
