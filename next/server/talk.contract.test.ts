@@ -40,6 +40,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
         stop: () => post("stop", {}),
+        screen: () => live.runtime.screen(pane),
         listed: async () => (await entities()).find((entity): entity is Pane => entity.kind === "pane" && entity.id === pane)!,
         chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
       };
@@ -93,6 +94,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   it("types over nobody's words, and no message into a question", async () => {
     await using ovis = await open();
     await ovis.agent({ draft: "half a thou" });
+    await until(() => ovis.screen(), (screen) => screen.includes("half a thou"));
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft" });
     await ovis.agent({ draft: "", ask: ["npm test"] });
     await ovis.asked();

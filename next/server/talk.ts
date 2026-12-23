@@ -29,6 +29,12 @@ function shown(screen: string, words: string): number[] {
   const all = squeezed(screen);
   return [all.split(head(words)).length, all.split(tail(words)).length, all.split(/\[(?:paste|image)/i).length];
 }
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
+function rows(screen: string, words: string): [hold: number, begin: number] {
+  const bare = (row: string): string => squeezed(row).replace(/^[^\p{L}\p{N}[]+/u, "");
+  const first = bare(words.split("\n").find((row) => bare(row)) ?? "").slice(0, 10), all = Bun.stripANSI(screen).split("\n").map(bare);
+  return [all.filter((row) => row.includes(first) || /\[(?:paste|image)/i.test(row)).length, all.filter((row) => row.startsWith(first) || /^\[(?:paste|image)/i.test(row)).length];
+}
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
 
@@ -120,11 +126,15 @@ export class Talk {
       typed = true;
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
-      const old = shown(before.screen, words);
+      const old = shown(before.screen, words), [held0, began0] = rows(before.screen, words);
       const stands = (now: Look): boolean => {
         const holds = line(now);
         // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
-        if (holds === "draft") return !tail(words) || more(shown(now.screen, words), old);
+        if (holds === "draft") {
+          // what somebody typed since the last look would go with them: then they stand in a row, but do not begin one
+          const [hold, begin] = rows(now.screen, words);
+          return !tail(words) || (more(shown(now.screen, words), old) && (hold <= held0 || begin > began0));
+        }
         return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
