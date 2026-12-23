@@ -19,6 +19,8 @@
  * - `anAnswerIsNoTyping`: an answer to a question that a look saw never holds the message as typing does.
  * - `neverWaitsUnseen`: where Claude named nothing within the bound, the message says so: it is held, not left waiting with
  *   nothing that looks.
+ * - `holdsOnlyLateOnes`: it says so only after the bound, and not in the look that first saw a conversation: the queue takes
+ *   that one a moment later.
  * - `sendNowIsNoDeadButton`: once Claude has named a conversation, a Send now of a held message is refused only for words in the box, for
  *   another Claude, or for a conversation the message was bound to and that is over.
  *
@@ -67,6 +69,12 @@ let trouble: Trouble | null = null;
 let seen: string | undefined = undefined;
 
 let code: string | null = null;
+/** a look for a conversation was told of one */
+let told = false;
+/** the last look was the first that was */
+let justTold = false;
+/** the message was called not started right after that look */
+let hasty = false;
 let ended = false;
 let wrong: string | null = null;
 let dead: string | null = null;
@@ -111,6 +119,7 @@ function hold(_item: Item, fault: { code: string }): void {
   if (item.message.state !== "queued" && item.message.state !== "held") return;
   item.message.state = "held";
   code = fault.code;
+  if (justTold && code === CLAUDE_NOT_STARTED.code) hasty = true;
 }
 const end = (): void => { hold(item, { code: "changed" }); ended = true; };
 
@@ -124,7 +133,12 @@ const start = createClaudeStart({
     if (!up) answering = false;
     return up;
   },
-  named: async () => (await read()).claudeSelection !== undefined,
+  named: async () => {
+    const there = (await read()).claudeSelection !== undefined;
+    justTold = there && !told;
+    told ||= there;
+    return there;
+  },
   conversation: () => seen,
   launched: () => true,
   open: () => !ended && (item.message.state === "queued" || item.message.state === "held"),
@@ -277,5 +291,5 @@ export const goesOnlyWhereItWasMeantTo = (): boolean => wrong === null;
 export const goesByItself = (): boolean => !(resting() && claude === "named" && nobodyInterfered() && (looked || wakeUp === null)) || item.message.state === "sending";
 export const anAnswerIsNoTyping = (): boolean => !(code === TYPED_WHILE_CLAUDE_STARTED.code && nobodyInterfered());
 export const neverWaitsUnseen = (): boolean => !(resting() && watching && wakeUp === null && start.unnamed(item)) || item.message.state !== "queued";
-export const holdsOnlyLateOnes = (): boolean => code !== CLAUDE_NOT_STARTED.code || late;
+export const holdsOnlyLateOnes = (): boolean => code !== CLAUDE_NOT_STARTED.code || (late && !hasty);
 export const sendNowIsNoDeadButton = (): boolean => dead === null;

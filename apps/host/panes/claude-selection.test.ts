@@ -910,12 +910,17 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     it("waits under Claude's folder-trust question with nothing typed, and goes once the person has answered it", async () => {
       unnamed();
       let typed = 0;
-      const queue = starting({ typed: () => typed, ms: 40 });
+      const queue = starting({ typed: () => typed });
+      const now = Date.now;
+      let ahead = 0;
+      using _clock = spyOn(Date, "now").mockImplementation(() => now() + ahead);
       queue.show(trust);
       await queue.first();
       queue.rest();
+      await queue.looked(1);
       // longer than a start may take: the question waits for the person
-      await queue.looked(6);
+      ahead = 60_000;
+      await queue.looked(3);
       expect(queue.firsts()).toMatchObject([{ state: "queued" }]);
       expect(queue.writes).toEqual([]);
       typed += 2;

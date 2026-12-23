@@ -12,7 +12,7 @@ import type { PendingItem } from "./pending.ts";
 export interface PaneInput { typed: number; sent: number }
 
 export const CLAUDE_START_POLL_MS = 250;
-/** As long as a launch may take to bring its agent up (herdr's agent.start). A question Claude asks meanwhile does not count. */
+/** As long as a launch may take to bring its agent up (herdr's agent.start). Counted anew once a question of Claude's is answered, as only then does it go on starting. */
 export const CLAUDE_START_MS = 60_000;
 /** Something went into the terminal before the message did: it may stand in Claude's box, or have started a turn. */
 export const TYPED_WHILE_CLAUDE_STARTED = { code: "typed_while_waiting", message: "Something was typed in this terminal while Claude was starting. Check it there, then send this message" };
@@ -123,13 +123,18 @@ export function createClaudeStart<Processes>({ input, own, asks, named, conversa
       watched.add(item);
       const { paneId } = item;
       void (async () => {
-        let until = Date.now() + startMs;
+        let until = Date.now() + startMs, there = false;
         while (Date.now() < until) {
           // a question waits for a person: it is looked at less often, and as long as it is up
           await Bun.sleep(start.asks ? pollMs * 4 : pollMs);
           if (!starting(item)) return;
           if (await look(item, start).catch(() => start.asks)) until = Date.now() + startMs;
-          else if (await named(paneId).catch(() => false)) drain(paneId);
+          else if (await named(paneId).catch(() => false)) {
+            // seen in time: the queue gets as long to take it
+            if (!there) until = Date.now() + startMs;
+            there = true;
+            drain(paneId);
+          }
         }
         if (starting(item) && item.message.state === "queued") hold(item, CLAUDE_NOT_STARTED);
       })();

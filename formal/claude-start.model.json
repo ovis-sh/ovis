@@ -28,8 +28,8 @@
     },
     {
       "name": "a-named-conversation-wakes-nobody",
-      "before": "else if (await named(paneId).catch(() => false)) drain(paneId);",
-      "after": "else await named(paneId);",
+      "before": "            there = true;\n            drain(paneId);\n",
+      "after": "            there = true;\n",
       "breaks": "goesByItself"
     },
     {
@@ -67,6 +67,12 @@
       "before": "proven: item.identity.processPid != null }",
       "after": "proven: true }",
       "breaks": "goesOnlyWhereItWasMeantTo"
+    },
+    {
+      "name": "what-the-last-look-saw-is-called-not-started",
+      "before": "            if (!there) until = Date.now() + startMs;\n",
+      "after": "",
+      "breaks": "holdsOnlyLateOnes"
     }
   ]
 }

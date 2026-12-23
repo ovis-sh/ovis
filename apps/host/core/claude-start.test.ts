@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { ANOTHER_CLAUDE, createClaudeStart, TYPED_WHILE_CLAUDE_STARTED } from "./claude-start.ts";
 import type { PendingItem } from "./pending.ts";
 
@@ -15,6 +15,27 @@ function first(processPid: number | null, own = false) {
   const identity = (session: string) => ({ agent: "claude", terminalId: "t", session, processPid: 7, claudeSelection: session, claudeSession: session });
   return { item, held, shows: (session: string) => { now = session; }, bind: (session: string) => start.bind(item, identity(session), null) };
 }
+
+describe("the watch of a Claude that starts", () => {
+  it("does not call a Claude not started whose conversation the last look in time has seen", async () => {
+    const item = { paneId: "p", message: { state: "queued" }, identity: { processPid: 7 } } as unknown as PendingItem;
+    const held: string[] = [], sent = Promise.withResolvers<void>();
+    let now = 0;
+    using _clock = spyOn(Date, "now").mockImplementation(() => now);
+    const start = createClaudeStart<null>({
+      // the look ends after the time a start may take, as it does where the PC slept meanwhile
+      input: () => ({ typed: 0, sent: 0 }), own: async () => true, asks: async () => false, named: async () => { now = 60_000; return true; },
+      conversation: () => "A", launched: () => true, open: () => true, hold: (_item, fault) => { held.push(fault.code); },
+      // the queue takes the conversation a moment later
+      drain: () => queueMicrotask(() => { item.identity.claudeSelection = "A"; sent.resolve(); }),
+      pollMs: 1,
+    });
+    start.begin(item, { typed: 0, sent: 0 });
+    start.watch(item);
+    await sent.promise;
+    expect(held).toEqual([]);
+  });
+});
 
 describe("the conversation of a launch's first message", () => {
   it("is the first one its process names", async () => {
