@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
   # hosted_only (pages.yml's validation and the Release's, through release-validate.yml): every job GitHub-hosted and no
   # Actions cache restored, since every job of the caller's run can write the artifacts it publishes
-  # (scripts/privileged-jobs-workflow.test.ts).
+  # (scripts/privileged-jobs-workflow.test.ts). full-ci.yml's daily run passes it to keep off our own machines.
   workflow_call:
     inputs:
       hosted_only:
@@ -501,21 +501,22 @@ jobs:
             ./next/server/terminal.contract.test.ts
             ./next/server/talk.contract.test.ts
           )
-          # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
+          # these read herdr's session as well: each an isolated test herdr of its own (the test-herdr preload), as one closes
+          # every workspace it did not find there, never the browser scripts'
           herdr_files=(
             ./apps/host/services/machines/runtime-move-service.contract.test.ts
             ./scripts/compare/compare.contract.test.ts
           )
           export OVIS_TEST_HC_BIN="$RUNNER_TEMP/hc/$HC_VERSION/herdr-core"
           "$OVIS_TEST_HC_BIN" --version | grep -Fx "hc $HC_VERSION"
-          # Run files in parallel (each spawns its own isolated hc socket/folder) and herdr_files concurrently on its
+          # Run files in parallel (each spawns its own isolated hc socket/folder) and herdr_files concurrently, each on an
           # isolated herdr session; every file still runs, prints its log & time, and failed files are named at the end.
           logs="$RUNNER_TEMP/hc-logs-$HC_VERSION"
           rm -rf "$logs" && mkdir -p "$logs"
           run_one() {
             local idx="$1" mode="$2" file="$3" started=$SECONDS status=0
             if [ "$mode" = herdr ]; then
-              HERDR_TEST_MODE=integration HERDR_TEST_SESSION=ovis-hc-live bun test "$file" >"$logs/$idx.log" 2>&1 || status=$?
+              HERDR_TEST_MODE=integration HERDR_TEST_SESSION="ovis-hc-live-$idx" bun test "$file" >"$logs/$idx.log" 2>&1 || status=$?
             else
               bun test "$file" >"$logs/$idx.log" 2>&1 || status=$?
             fi
