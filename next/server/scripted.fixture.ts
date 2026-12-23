@@ -22,6 +22,8 @@ export interface Orders {
   draft?: string;
   /** What it does with the next Enter or paste: nothing at all. */
   deaf?: "enter" | "paste";
+  /** Asks about these commands the moment words are pasted. */
+  interrupt?: string[];
   working?: boolean;
 }
 
@@ -32,7 +34,7 @@ export const scripted = (socket: string) => async (orders: Orders = {}): Promise
 if (import.meta.main) {
   const told: Told = { typed: "", messages: [], answers: [] };
   const said: string[] = [];
-  let asks: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, cursor = 0;
+  let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, cursor = 0;
 
   const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
   let reported: Promise<unknown> = Promise.resolve();
@@ -45,7 +47,7 @@ if (import.meta.main) {
   const draw = (): void => {
     const rule = "─".repeat(process.stdout.columns || 80);
     const dialog = [rule, " Bash command", "", ` ${asks[0]}`, "", " Do you want to proceed?", ...OPTIONS.map((option, at) => ` ${at === cursor ? "❯" : " "} ${at + 1}. ${option}`), "", " esc to cancel · tab to amend"];
-    const box = [rule, `❯ ${draft || "\x1b[7mT\x1b[0m\x1b[2mry \"fix the login\"\x1b[0m"}`.replaceAll("\n", "\r\n  "), rule, "  ? for shortcuts"];
+    const box = [rule, `❯ ${draft || "\x1b[7mT\x1b[0m\x1b[2mry \"fix the login\"\x1b[0m"}`.replaceAll("\n", "\r\n  "), rule, "\x1b[2m  ? for shortcuts\x1b[0m"];
     process.stdout.write(`\x1b[2J\x1b[H${[...said.slice(-12), "", ...(open ? dialog : box)].join("\r\n")}`);
   };
   const show = async (): Promise<void> => {
@@ -79,7 +81,10 @@ if (import.meta.main) {
     for (const [, paste, key] of text.matchAll(/\x1b\[200~([\s\S]*?)\x1b\[201~|(\x1b\[[A-Z]|[\s\S])/g)) {
       if (key) press(key);
       else if (deaf === "paste") deaf = undefined;
-      else if (!open) { draft += paste!.replaceAll("\r", "\n"); draw(); }
+      else if (!open) {
+        draft += paste!.replaceAll("\r", "\n");
+        if (interrupt.length) { asks = interrupt; interrupt = []; void show(); } else draw();
+      }
     }
   });
   Bun.serve({
@@ -89,6 +94,7 @@ if (import.meta.main) {
       if (orders.after !== undefined) after = orders.after;
       if (orders.draft !== undefined) draft = orders.draft;
       if (orders.deaf) deaf = orders.deaf;
+      if (orders.interrupt) interrupt = orders.interrupt;
       if (orders.working !== undefined) { working = orders.working; report(); }
       if (orders.ask) { asks = orders.ask; await show(); } else draw();
       await reported;
