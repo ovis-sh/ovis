@@ -311,13 +311,13 @@ export function rowHtml(line: ScreenLine, cols: number, theme: RendererTheme, sc
 
 const cursorColumn = (cursor: FoldCursor | null, cols: number): number => cursor === null || cursor.x < 0 ? -1 : Math.min(cursor.x, cols - 1);
 
-/** The column after the last cell that shows something. */
-function endOf(line: ScreenLine, cols: number, scratch: ScreenCell, cursor: FoldCursor | null): number {
+/** The column after the last cell that shows something. `goesOn`: the next row is the rest of this one, and a space between them counts. */
+function endOf(line: ScreenLine, cols: number, scratch: ScreenCell, cursor: FoldCursor | null, goesOn = false): number {
   let end = 0;
   for (let x = 0; x < cols; x++) {
     const cell = line.getCell(x, scratch);
     if (!cell) break;
-    if (!blank(cell)) end = x + Math.max(1, cell.getWidth());
+    if (!blank(cell) || (goesOn && cell.getChars())) end = x + Math.max(1, cell.getWidth());
   }
   return Math.max(end, cursorColumn(cursor, cols) + 1);
 }
@@ -443,9 +443,10 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
   view.setAttribute("aria-hidden", "true");
   const rows: HTMLDivElement[] = [];
   const drawn: string[] = [];
-  // the rows of a table move sideways together
+  // the rows of a table move sideways together, and it stays where it was moved to while other rows come and go
   let wide: readonly boolean[] = [];
   const tables: HTMLDivElement[] = [];
+  let held: string[][] = [];
   const probe = element("terminal-fold-probe");
   probe.innerHTML = `<span>${"0".repeat(16)}</span>`;
   // the rows drawn: libghostty's while it holds the screen (terminalScreen.ts viewRows)
@@ -508,19 +509,22 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     xterm.style.left = Math.round(left) !== 0 ? `${Math.round(left)}px` : "";
   };
   /** Puts the rows of each table in a box of its own, and takes them out again. */
-  const gather = (): void => {
-    const parts: HTMLElement[] = [probe], inside: HTMLElement[][] = [];
+  const gather = (texts: readonly string[]): void => {
+    const parts: HTMLElement[] = [probe], inside: HTMLElement[][] = [], before = held;
+    held = [];
     for (const [y, row] of rows.entries()) {
       if (!wide[y]) { parts.push(row); continue; }
-      if (!wide[y - 1]) { parts.push(tables[inside.length] ??= element("terminal-fold-table")); inside.push([]); }
+      if (!wide[y - 1]) { parts.push(tables[inside.length] ??= element("terminal-fold-table")); inside.push([]); held.push([]); }
       inside.at(-1)!.push(row);
+      held.at(-1)!.push(texts[y]!);
     }
     if (hasOnly(view, parts) && inside.every((children, i) => hasOnly(tables[i]!, children))) return;
     const moved = tables.map(({ scrollLeft }) => scrollLeft);
     view.replaceChildren(...parts);
     for (const [i, children] of inside.entries()) {
       tables[i]!.replaceChildren(...children);
-      tables[i]!.scrollLeft = moved[i] ?? 0;
+      // known by its words: its lines are like those of others
+      tables[i]!.scrollLeft = moved[before.findIndex((texts) => texts.some((text) => /[\p{L}\p{N}]/u.test(text) && held[i]!.includes(text)))] ?? 0;
     }
   };
   const draw = (start: number, end: number): void => {
@@ -564,12 +568,12 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     for (let y = Math.max(0, start); y <= Math.min(end, term.rows - 1); y++) {
       const line = lineAt(y), cursor = cursorAt(y);
       const html = !line ? "" : !shapes ? rowHtml(line, term.cols, theme, scratch, contrast, cursor)
-        : shapedHtml(shaped[y]!, texts[y]!.trimEnd().length, endOf(line, term.cols, scratch, cursor), (from, to) => cellsHtml(line, from, to, term.cols, theme, scratch, contrast, cursor, wide[y]));
+        : shapedHtml(shaped[y]!, texts[y]!.trimEnd().length, endOf(line, term.cols, scratch, cursor, lineAt(y + 1)?.isWrapped), (from, to) => cellsHtml(line, from, to, term.cols, theme, scratch, contrast, cursor, wide[y]));
       if (html === drawn[y]) continue;
       drawn[y] = html;
       rows[y]!.innerHTML = html;
     }
-    if (shapes) gather();
+    if (shapes) gather(texts);
     align();
     onDrawn();
   };
@@ -680,18 +684,19 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
   const copy = (event: ClipboardEvent): void => {
     const selection = document.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     if (!active || !range || range.collapsed || !view.contains(range.commonAncestorContainer)) return;
-    const buffer = reader();
-    let text = "";
+    const buffer = reader(), lines: string[] = [];
     for (const [y, row] of rows.entries()) {
       if (!range.intersectsNode(row)) continue;
       const part = document.createRange();
       part.selectNodeContents(row);
       if (row.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
       if (row.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
-      if (text && !buffer.getLine(buffer.viewportY + y)?.isWrapped) text = `${text.trimEnd()}\n`;
-      text += part.toString();
+      const goesOn = lines.length > 0 && buffer.getLine(buffer.viewportY + y)?.isWrapped === true;
+      // the mark ends before this row
+      if (lines.length > 0 && part.collapsed && row.textContent) continue;
+      lines.push((goesOn ? lines.pop()! : "") + part.toString());
     }
-    event.clipboardData?.setData("text/plain", text.trimEnd());
+    event.clipboardData?.setData("text/plain", lines.map((line) => line.trimEnd()).join("\n"));
     event.preventDefault();
   };
   if (shapes) host.addEventListener("copy", copy);
