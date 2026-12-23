@@ -53,6 +53,9 @@
       "path": "./apps/web/tsconfig.web.json"
     },
     {
+      "path": "./next/tsconfig.bun.json"
+    },
+    {
       "path": "./tsconfig.server.json"
     },
     {

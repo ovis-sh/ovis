@@ -32,7 +32,7 @@
     "server": "bun run apps/host/index.ts",
     "start": "bun run build && bun run apps/host/managed.ts",
     "typecheck": "bun scripts/typecheck.ts",
-    "lint": "bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/web packages server scripts formal",
+    "lint": "bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/web packages next server scripts formal",
     "check": "bun scripts/check.ts",
     "postinstall": "bun scripts/install-stamp.ts",
     "test": "bun test",
