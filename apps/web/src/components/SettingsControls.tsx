@@ -538,8 +538,8 @@ export function Stepper({ label, value, text, min, max, decreaseLabel, increaseL
     // aria-disabled at an end, not disabled: a press keeps the focus on the button instead of dropping it to the page
     <div className="settings-stepper relative isolate inline-flex items-center pointer-fine:h-[var(--control-h)]" role="group" aria-label={label} aria-describedby={sentence}>
       <button type="button" className={stepperButtonClass} aria-label={decreaseLabel} title={decreaseLabel} aria-disabled={current <= min || undefined} onClick={() => { if (current > min) step(-1); }}><Minus aria-hidden="true" /></button>
-      {unit === undefined ? <output className="min-w-[3.5em] pointer-coarse:min-w-[calc(var(--touch-target)+2ch)] text-text-strong font-mono text-sm text-center" aria-live="polite">{text}</output> : <span className="settings-stepper-field inline-flex self-stretch items-center justify-center min-w-[3.5em] text-text-strong font-mono text-sm has-[>.settings-stepper-value[data-armed]]:text-[length:max(var(--fs-input),var(--fs-sm))]">
-        <input className="settings-stepper-value box-border self-stretch w-[2.5ch] min-w-[var(--pointer-target)] min-h-[var(--pointer-target)] pointer-coarse:min-w-[var(--touch-target)] pointer-coarse:min-h-[var(--touch-target)] p-0 border-0 rounded-sm bg-transparent text-inherit [font:inherit] text-end aria-[invalid=true]:text-status-blocked" type="text" inputMode="numeric" aria-label={label} title={range} value={shown}
+      {unit === undefined ? <output className="min-w-[3.5em] pointer-coarse:min-w-[calc(var(--touch-target)+2ch)] text-text-strong font-mono text-sm leading-[normal] text-center" aria-live="polite">{text}</output> : <span className="settings-stepper-field relative inline-flex self-stretch items-center justify-center min-w-[3.5em] pointer-coarse:min-w-[calc(var(--touch-target)+2ch)] max-w-[8em] min-h-[var(--pointer-target)] pointer-coarse:min-h-[var(--touch-target)] text-text-strong font-mono text-sm leading-[normal] has-[>.settings-stepper-value[data-armed]]:text-[length:max(var(--fs-input),var(--fs-sm))]">
+        <input className="settings-stepper-value absolute inset-0 box-border w-full h-full p-0 border-0 rounded-sm bg-transparent text-inherit [font:inherit] text-center aria-[invalid=true]:text-status-blocked" style={{ paddingInlineEnd: `${unit.length}ch` }} type="text" inputMode="numeric" aria-label={label} title={range} value={shown}
           aria-describedby={range === undefined ? undefined : rangeId}
           aria-invalid={refused || (draft !== null && typed === null) ? true : undefined} autoComplete="off" spellCheck={false}
           onChange={(event) => { setRefused(false); setDraft(event.target.value); }} onBlur={commit}
@@ -548,7 +548,8 @@ export function Stepper({ label, value, text, min, max, decreaseLabel, increaseL
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Enter") commit(); else if (event.key === "Escape" && draft !== null) { event.stopPropagation(); setRefused(false); setDraft(null); }
           }} />
-        <span aria-hidden="true">{unit}</span>
+        {/* the unit follows the number, which is in the field: both together stand in the middle, as a size that is not typed does */}
+        <span aria-hidden="true" className="relative min-w-0 overflow-hidden tracking-normal whitespace-pre pointer-events-none"><span className="invisible">{shown}</span>{unit}</span>
         {/* the field is not announced as it changes: the size the -/+ buttons or a typed number set is */}
         <output className="visually-hidden" aria-live="polite">{text}</output>
       </span>}
