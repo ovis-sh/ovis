@@ -270,3 +270,16 @@ it("serves static assets with expected Content-Type headers", () => withTempDir(
   expect((await site("/assets/mod.wasm")).headers.get("content-type")).toBe("application/wasm");
   expect((await site("/raw")).headers.get("content-type")).toBe("application/octet-stream");
 }));
+
+it("serves the new client's page for every path under /next, and no page for a file that is gone", () => withTempDir("next-client-", async (dir) => {
+  mkdirSync(join(dir, "next", "assets"), { recursive: true });
+  writeFileSync(join(dir, "index.html"), "old");
+  const site = staticSite(dir);
+  const text = async (path: string) => (await site(path)).text();
+  // a build of the old client alone
+  expect(await text("/next/")).toBe("old");
+  writeFileSync(join(dir, "next", "index.html"), "new");
+  writeFileSync(join(dir, "next", "assets", "a.js"), "code");
+  expect(await Promise.all(["/next", "/next/", "/next/pane/p", "/next/assets/a.js", "/nextcloud", "/"].map(text))).toEqual(["new", "new", "new", "code", "old", "old"]);
+  expect([(await site("/next/pane/p")).headers.get("cache-control"), (await site("/next/assets/b.js")).status]).toEqual(["no-cache", 404]);
+}));

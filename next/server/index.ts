@@ -69,19 +69,28 @@ const PULSE_MS = 15_000;
 function events(list: List, until: Until | undefined): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
-  const end = (): void => { for (const stop of ends.splice(0)) stop(); };
   let open = true;
   let due: (() => string) | undefined;
   let wake = (): void => {};
-  const tell = (text: () => string): void => { due = text; wake(); };
+  const end = (): void => {
+    open = false;
+    due = undefined;
+    wake();
+    for (const stop of ends.splice(0)) stop();
+  };
+  /** Undone at the end, or at once where the end came first. */
+  const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
+  const tell = (text: () => string): void => {
+    if (!open) return;
+    due = text;
+    wake();
+  };
   const body = new ReadableStream<Uint8Array>({
     async start(stream) {
-      ends.push(() => { open = false; wake(); });
-      if (until) ends.push(until(() => { if (open) stream.close(); end(); }));
       const pulse = setInterval(() => { if (!due) tell(() => ":\n\n"); }, PULSE_MS);
-      ends.push(() => clearInterval(pulse));
-      const stop = await list.listen((event) => tell(due ? () => line(list.all()) : () => line(event)));
-      if (open) ends.push(stop); else stop();
+      atEnd(() => clearInterval(pulse));
+      if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
+      atEnd(await list.listen((event) => tell(due ? () => line(list.all()) : () => line(event))));
     },
     async pull(stream) {
       while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });

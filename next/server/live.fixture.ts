@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ask } from "./ask.ts";
 import { core } from "./core.ts";
@@ -24,7 +25,8 @@ export interface Live extends AsyncDisposable {
 }
 
 function place(): { root: string; env: Record<string, string | undefined> } {
-  const root = realpathSync(mkdtempSync("/tmp/next-"));
+  // a socket's path has to be short, which the temp folder of a Mac is not
+  const root = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "next-")));
   for (const folder of ["config", "state", "run"]) mkdirSync(join(root, folder), { mode: 0o700 });
   return { root, env: {
     PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next",
