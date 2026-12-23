@@ -9,7 +9,6 @@ import type { HcInstaller } from "../services/machines/runtime-move-service.ts";
 import type { RelayService } from "../relay/service.ts";
 import type { Telemetry } from "../services/telemetry.ts";
 import type { UsageService } from "../services/usage/usage.ts";
-import type { PeerUsageSync } from "../services/usage/usage-peer.ts";
 import type { SystemSampler } from "../services/system-stats.ts";
 import type { CLIProxyService } from "../services/usage/cliproxy.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
@@ -69,7 +68,6 @@ export type ServerOptions = {
   accountService?: { url: string; fetch?: (request: Request) => Promise<Response> };
   telemetry?: Telemetry;
   usage?: UsageService;
-  peerUsageSync?: PeerUsageSync;
   system?: SystemSampler | null;
   /** Tests supply an isolated proxy service, never a user's configured instance. */
   cliProxy?: CLIProxyService;

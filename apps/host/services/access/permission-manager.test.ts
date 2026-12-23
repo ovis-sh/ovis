@@ -31,7 +31,6 @@ it("applies the same watch policy to this host, its local alias and a different 
 
 it("keeps narrow watch exceptions tied to their own verb, principal and route", () => {
   const relay: Access = { ...watch, via: "relay" };
-  expect(refusal(relay, "/api/usage/peer", "POST")).toBe("read_only");
   expect(refusal(relay, "/api/account/link", "POST", { provisional: true })).toBeUndefined();
   expect(refusal(relay, "/api/account/link", "PUT", { provisional: true })).toBe("read_only");
   expect(refusal(watch, "/api/push/subscribe", "POST")).toBeUndefined();

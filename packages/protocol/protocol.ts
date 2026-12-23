@@ -587,7 +587,6 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         and one whose keys do not match, so nothing is enumerated; 403 status_unavailable to the open LAN, which
  *         signs in as no device and so owns no record (asked before any subscription is looked at)
  *  GET    /api/usage[?refresh=1]         -> UsageReport (plan limits of the AI subscriptions signed in on this PC)
- *  POST   /api/usage/peer                -> PeerUsageSyncResponse (connected peer PC exchanges opaque hashed shared-account observations)
  *  GET    /api/usage/login              -> usage provider discovery
  *         `providers` is a comma-separated list of usage provider IDs the client knows. These routes
  *         only report IDs in that list that the server knows. Absent means every one.
@@ -613,7 +612,7 @@ export interface ApiError {
 
 export type { PaneFindMatch, PaneFindRequest, PaneFindResponse } from "./find.ts";
 
-export type { UsageProviderId, UsageWindow, UsageResets, UsageCredits, UsageProblem, UsageFailure, UsageRecorder, UsageRecorded, ProviderUsage, PeerUsageWindow, PeerUsageObservation, PeerUsageOffer, PeerUsageSyncRequest, PeerUsageMatch, PeerUsageSyncResponse, UsageReport, MissingCommand, StatuslineState } from "./usage.ts";
+export type { UsageProviderId, UsageWindow, UsageResets, UsageCredits, UsageProblem, UsageFailure, UsageRecorder, UsageRecorded, ProviderUsage, UsageReport, MissingCommand, StatuslineState } from "./usage.ts";
 
 export type { CLIProxyStatus, CLIProxyProvider, CLIProxyLogin, CLIProxyLoginStatus } from "./cliproxy.ts";
 

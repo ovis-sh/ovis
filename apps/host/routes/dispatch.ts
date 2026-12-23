@@ -33,7 +33,6 @@ import type { accountRowsFor } from "../account/account-row-source.ts";
 import type { RelayService } from "../relay/service.ts";
 import type { SystemSampler } from "../services/system-stats.ts";
 import type { UsageAccountList } from "../services/usage/usage-account-list.ts";
-import type { PeerUsageSync } from "../services/usage/usage-peer.ts";
 import type { JoinNotices } from "../services/access/join-notices.ts";
 import type { PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { HerdrSidebarConfig } from "../herdr-host/herdr-sidebar.ts";
@@ -101,7 +100,6 @@ export interface RequestServices {
   readonly usageLogin: UsageLoginService;
   readonly usage: UsageService;
   readonly usageAccounts: UsageAccountList;
-  readonly peerUsageSync?: PeerUsageSync;
   readonly systemSampler: SystemSampler | null;
   /** the state folder's fonts/, served to every device that may read this PC (apps/host/services/user-fonts.ts) */
   readonly fontsDir: string;

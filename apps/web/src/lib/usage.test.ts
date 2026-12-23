@@ -197,7 +197,7 @@ describe("usage meters", () => {
 
   const withProblem = (problem: ProviderUsage["problem"], recorded?: ProviderUsage["recorded"]): ProviderUsage => ({ ...provider("claude", [window(40)]), problem, ...(recorded ? { recorded } : {}) });
 
-  it("takes a number as what is used now when the server read it without a problem, a tool still records it, or a peer PC supplied a live reading", () => {
+  it("takes a number as what is used now when the server read it without a problem, a tool still records it, or another PC's live reading stands in", () => {
     expect(isCurrent(withProblem(null))).toBe(true);
     expect(isCurrent(withProblem("expired"))).toBe(false);
     expect(isCurrent({ ...withProblem("expired"), readOn: { pc: "Desk", at: NOW } })).toBe(true);
@@ -288,11 +288,10 @@ describe("usage meters", () => {
   const stored = (storage: Storage) => JSON.parse(storage.getItem("ovis.usage.readings") ?? "{}") as Record<string, { at: number; usage: { windows: UsageWindow[] } }>;
   const session = (used: number): UsageWindow => ({ ...window(used, "session"), resets_at: iso(2 * hour) });
   const weekly = (used: number): UsageWindow => ({ ...window(used, "week", "Fable"), resets_at: iso(48 * hour) });
-  const reading = (age: number, windows: UsageWindow[], skew = 0, peer?: string) => heldReport(null, {
+  const reading = (age: number, windows: UsageWindow[], skew = 0) => heldReport(null, {
     server_time: iso(skew),
     providers: [{
       ...provider("claude", windows, "me@example.com"), key, plan: "max", checked_at: iso(skew - age),
-      ...(peer === undefined ? {} : { read_on: peer }),
     }],
   }, { wall: NOW, running: 0 });
   const shown = (held: HeldReport, pc: typeof desk) => sharedReport(held.report, held, pc).providers[0]!;
@@ -327,22 +326,6 @@ describe("usage meters", () => {
       rememberReadings(second, target, NOW);
       expect(amounts(stored(storage)[key]!.usage.windows)).toEqual(merged);
     }
-  }));
-
-  it("does not resurrect a peer's evicted reading or individual window from browser storage", () => readings((storage) => {
-    rememberReadings(reading(minute, [session(85)], 0, "PC B"), desk, NOW);
-    expect(stored(storage)).toEqual({});
-    const local = reading(20 * minute, [session(15)]);
-    rememberReadings(local, desk, NOW);
-    expect(shown(local, desk).windows).toEqual([session(15)]);
-    expect(shown(reading(30 * minute, [session(10)]), laptop).windows).toEqual([session(15)]);
-
-    storage.clear();
-    const hybrid = reading(0, [{ ...session(60), checked_at: iso(-2 * minute), read_on: "PC B" }, weekly(80)]);
-    rememberReadings(hybrid, desk, NOW);
-    expect(stored(storage)[key]?.usage.windows).toEqual([weekly(80)]);
-    const restored = [{ ...session(20), checked_at: iso(-5 * minute) }, weekly(80)];
-    expect(shown(reading(0, restored), desk).windows).toEqual(restored);
   }));
 
   it("merges local and hub rows sharing same_account into one display entry, prefers healthy fresher readings, and keeps distinct accounts separate", () => {

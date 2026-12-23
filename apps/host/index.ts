@@ -11,7 +11,7 @@ import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
 import { serverUrl } from "./herdr-core/core-lock.ts";
@@ -87,8 +87,7 @@ import { CLIProxyService } from "./services/usage/cliproxy.ts";
 import { CLIProxyRoutes } from "./routes/cliproxy-routes.ts";
 import { UsageLoginService } from "./services/usage/usage-login.ts";
 import { UsageAccountList } from "./services/usage/usage-account-list.ts";
-import { PeerUsageSync } from "./services/usage/usage-peer.ts";
-import { homedir, hostname as hostName } from "node:os";
+import { homedir } from "node:os";
 import { installAgentSkills } from "./services/agent-skills.ts";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
@@ -415,18 +414,6 @@ export function createServer(
   usageLogin.persistTo(stateDir);
   const usage = options.usage ?? new UsageService(undefined, undefined, (refresh, skipped) => cliProxy.report(refresh, skipped));
   const usageAccounts = new UsageAccountList(stateDir, usage, () => cliProxy.hiddenChanged());
-  const peerUsageSync = options.peerUsageSync ?? new PeerUsageSync({
-    peers: () => (machines?.list() ?? []).flatMap((machine) => {
-      if (machine.id === LOCAL_MACHINE || !machine.enabled || machine.state !== "connected") return [];
-      const endpoint = machines!.endpoint(machine.id);
-      if (!endpoint) return [];
-      return [{ id: machine.id, name: machine.name, endpoint }];
-    }),
-    knownPeerIds: () => new Set((machines?.list() ?? []).filter((machine) => machine.id !== LOCAL_MACHINE && machine.enabled).map((machine) => machine.id)),
-    localName: () => machines?.list().find((machine) => machine.id === LOCAL_MACHINE)?.name ?? hostName(),
-    clientId: () => serverIdNow() ?? createHash("sha256").update(stateDir).digest("hex").slice(0, 32),
-    bootId,
-  });
   const hiddenAccounts = (hidden: unknown): Set<string> => new Set(Array.isArray(hidden) ? hidden.filter((key): key is string => typeof key === "string") : []);
   // an account hidden in Settings (the shared usageHidden) or removed from Ovis has its sign-in looked up no more (#3333)
   let removedReadable = true;
@@ -723,7 +710,7 @@ export function createServer(
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
-    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
+    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
     accountMove,
     browserPanels,
     browserControls,

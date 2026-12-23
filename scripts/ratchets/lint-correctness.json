@@ -149,7 +149,6 @@
   "apps/host/services/usage/usage-login-prompt.ts": 2,
   "apps/host/services/usage/usage-login.contract.test.ts": 1,
   "apps/host/services/usage/usage-login.ts": 3,
-  "apps/host/services/usage/usage-peer.test.ts": 7,
   "apps/host/services/usage/usage.test.ts": 4,
   "apps/host/skills/claude.test.ts": 3,
   "apps/host/skills/codex.test.ts": 2,

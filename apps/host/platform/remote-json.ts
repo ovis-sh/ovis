@@ -15,8 +15,6 @@ export const REMOTE_LIMITS = {
   proxy: 64 * MiB,
   /** a watching device's pane/prompt, parsed here so its hidden fields can be removed */
   watchedPrompt: MiB,
-  /** another PC's GET /api/usage?local=1 answer for peer-PC usage synchronization */
-  usage: 256 * KiB,
 } as const;
 
 /** Fixed messages: neither carries the URL, the token or any of the answer. */
