@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { availableParallelism } from "node:os";
 import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../apps/host/pty/host.ts";
 import { readTestTimings, suiteTestFiles, testFiles, testQueue } from "./ci-test-timings.ts";
+import { nextTests } from "./ci-next-tests.ts";
 import { install, PTY_HOST } from "./pty-sidecar.ts";
 import { retryAlone, type FileRun } from "./queue-flakes.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
@@ -28,12 +29,15 @@ const kind: "unit" | "integration" = suite;
 // from the runner's start, its setup included: what the tests ran under (scripts/runner-resources.ts)
 const clock = resourceClock();
 const timings = readTestTimings();
-// CI splits each suite into parts by the files' seconds: INTEGRATION_SHARD, UNIT_SHARD ("k/n"). The part is this
+// CI splits each suite into parts by the files' seconds: INTEGRATION_SHARD, UNIT_SHARD ("k/n", or "next"). The part is this
 // runner's alone: a test that starts check.ts or this script again must not inherit it
 const shard = process.env[suite === "integration" ? "INTEGRATION_SHARD" : "UNIT_SHARD"]?.trim();
 delete process.env["INTEGRATION_SHARD"];
 delete process.env["UNIT_SHARD"];
-const selected = suiteTestFiles(testFiles(process.cwd()), suite, { timings, shard });
+// "next": the one part of a change to next/ alone (ci.yml's Detect changes)
+const onlyNext = suite === "unit" && shard === "next";
+const files = suiteTestFiles(testFiles(process.cwd()), suite, { timings, shard: onlyNext ? undefined : shard });
+const selected = onlyNext ? nextTests(files) : files;
 if (!selected.length) throw new Error(`No ${suite} tests found`);
 const herdr = process.env["OVIS_HERDR_BIN"] || "herdr";
 if (suite === "integration" && !Bun.which(herdr)) {
