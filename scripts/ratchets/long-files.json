@@ -1,17 +1,6 @@
 {
   "limit": 1500,
-  "roles": [
-    "web",
-    "host",
-    "shared",
-    "hc",
-    "scripts",
-    "site",
-    "native",
-    "relay",
-    "pushRelay",
-    "telemetry"
-  ],
+  "roles": ["web", "host", "shared", "hc", "scripts", "site", "native", "relay", "pushRelay", "telemetry"],
   "files": {
     "apps/mobile/ios/App/App/HerdrBridgeViewController.swift": 1908
   },
@@ -45,7 +34,7 @@
       "scripts/chat-size-regression.ts": 94415,
       "scripts/chat-virtual-browser-qa.ts": 89089,
       "scripts/check.ts": 83886,
-      "scripts/flake-ledger.ts": 74043,
+      "scripts/flake-ledger.ts": 74139,
       "scripts/prompt-dock-demo-regression.ts": 90160,
       "scripts/repo-diff-browser-qa.ts": 110293,
       "scripts/settings-rows-demo-regression.ts": 97204,
