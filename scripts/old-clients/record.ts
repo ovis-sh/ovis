@@ -207,10 +207,10 @@ const named = new Set([...code.matchAll(/[`"'(}]\/?api\/([a-z][A-Za-z0-9/_-]*(?:
 const routes = new Set(lines.flatMap((line) => "request" in line ? [line.request.replace(/^\w+ \/api\/|\?.*$/g, "")] : []));
 const isAsked = (name: string): boolean => [...routes].some((route) => new RegExp(`^${name.split("*").map(RegExp.escape).join(".*")}$`).test(route));
 const missed = [...named].filter((name) => !(name in LEFT_OUT) && !isAsked(name)).sort();
-const folder = path(import.meta.dir, "recordings");
-mkdirSync(folder, { recursive: true });
-writeFileSync(path(folder, `${version}.jsonl`), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
 console.log(`${version}: ${lines.length} lines, ${routes.size} routes`);
 if (silent.length > 0) { console.error(`${version} asked nothing, or had no answer in time, in ${silent.join(", ")}`); process.exit(1); }
 if (missed.length > 0) { console.error(`${version} names routes that nothing here asks for:\n  ${missed.join("\n  ")}`); process.exit(1); }
+const folder = path(import.meta.dir, "recordings");
+mkdirSync(folder, { recursive: true });
+writeFileSync(path(folder, `${version}.jsonl`), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
 process.exit(0);
