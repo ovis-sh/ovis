@@ -685,7 +685,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
 
   describe("a launch's first message, while its Claude is still starting", () => {
     const unnamed = () => rmSync(join(root, "sessions", `${front.pid}.json`));
-    const starting = (start: { typed?: () => number; ms?: number; namedLate?: boolean } = {}) => {
+    const starting = (start: Parameters<typeof claudeQueue>[4] = {}) => {
       const queue = claudeQueue(pane, Promise.resolve(), step => box(step === "paste" ? "" : "FIRST"), false, start);
       queue.show(box(""));
       return queue;
@@ -765,6 +765,23 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(queue.writes).toEqual(sent);
     });
 
+    it("goes on Send now also where the person had Claude start over after it was held", async () => {
+      unnamed();
+      let typed = 0;
+      const queue = starting({ typed: () => typed });
+      await queue.first();
+      queue.rest();
+      typed++;
+      select(original);
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+      select(next);
+      expect(await queue.steer()).toMatchObject({ ok: false, code: "pending_target_changed" });
+      expect(queue.writes).toEqual([]);
+      expect(await queue.steer(1)).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
+
     it("is held where something was typed after Claude had named its conversation", async () => {
       let typed = 0;
       const queue = starting({ typed: () => typed });
@@ -781,6 +798,87 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       inputLedger.record(pane, ovisWriter("composer", "another"));
       expect(await queue.drain()).toEqual([]);
       expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+    });
+
+    it.each(["composer", "pending"] as const)("is held where another message (%s) went while nobody looked, and had Claude change the conversation", async (source) => {
+      unnamed();
+      const queue = starting({ pollMs: 60_000 });
+      await queue.first();
+      // a /clear or a /resume
+      inputLedger.record(pane, ovisWriter(source, "another"));
+      select(next);
+      queue.rest();
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+      expect(queue.writes).toEqual([]);
+      expect(await queue.steer()).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
+
+    it("takes no message for an answer to Claude's question, not one that went before a look saw the question answered either", async () => {
+      unnamed();
+      const queue = starting({ typed: () => typed, pollMs: 60_000 });
+      let typed = 0;
+      queue.show(trust);
+      await queue.first();
+      queue.rest();
+      await queue.looked(1);
+      typed += 2;
+      queue.show(box(""));
+      inputLedger.record(pane, ovisWriter("pending", "another"));
+      select(next);
+      queue.rest();
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "typed_while_waiting" } }]);
+      expect(queue.writes).toEqual([]);
+    });
+
+    describe("where the launch answered before its Claude stood in front, as Herdr 1 does while the shell still starts", () => {
+      const settings = "0123abcd.json";
+      const launchedAs = (argv: readonly string[]) => argv.some(word => word.endsWith(settings));
+      const shell = 4_194_001;
+      const inFront = (argv: string[]) => spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: pane, shell_pid: shell, foreground_processes: [{ pid: front.pid, name: "claude", argv }] });
+      const early = async () => {
+        unnamed();
+        spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: pane, shell_pid: shell, foreground_processes: [{ pid: shell, name: "bash", argv: ["bash"] }, { pid: 4_194_002, name: "lesspipe" }] });
+        const queue = starting({ launchedAs });
+        await queue.first();
+        return queue;
+      };
+
+      it("goes into the Claude that runs as the launch started it", async () => {
+        const queue = await early();
+        inFront(["claude", "--settings", `/hooks/${settings}`]);
+        queue.rest();
+        select(original);
+        await queue.settled;
+        expect(queue.writes).toEqual(sent);
+      });
+
+      it("is held for a person where another Claude stands there first, and only their Send now takes that one", async () => {
+        const queue = await early();
+        inFront(["claude"]);
+        queue.rest();
+        select(original);
+        await queue.settled;
+        expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "pending_target_changed" } }]);
+        expect(queue.writes).toEqual([]);
+        expect(await queue.steer()).toMatchObject({ ok: true });
+        expect(queue.writes).toEqual(sent);
+      });
+
+      it("needs one more Send now where the conversation changed after the one it was held for", async () => {
+        const queue = await early();
+        inFront(["claude"]);
+        queue.rest();
+        select(original);
+        await queue.settled;
+        select(next);
+        expect(await queue.steer()).toMatchObject({ ok: false, code: "pending_target_changed" });
+        expect(queue.writes).toEqual([]);
+        expect(await queue.steer(1)).toMatchObject({ ok: true });
+        expect(queue.writes).toEqual(sent);
+      });
     });
 
     it.each(["/clear", "/resume"])("is held after a %s that came before it went", async () => {

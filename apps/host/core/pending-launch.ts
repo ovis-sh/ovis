@@ -28,7 +28,7 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
 }) {
   /** As samePendingIdentity, where a conversation the message is not bound to yet is no other one. */
   const sameTarget = (item: PendingItem, identity: PendingIdentity): boolean => samePendingIdentity(item.identity,
-    claudeStart.unbound(item) ? { ...identity, claudeSelection: undefined } : identity);
+    claudeStart.unbound(item) ? { ...identity, session: null, claudeSelection: undefined, claudeSession: undefined } : identity);
   const read = (item: PendingItem, paneId = item.paneId): Promise<Read> =>
     currentIdentity(paneId, item.identity.processPid ?? null, item.identity.agent === "pi" ? "pi" : null, item.identity);
   /**
@@ -83,7 +83,7 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
       else if (launchReportLost(item, identity)) continue;
       else if (targetChanged(item, identity)) holdFor(item, TARGET_CHANGED);
       // nothing is learned from a read that could not tell the process's start
-      else if (!birthUnread(item, identity) && !learn(item, identity, shellPid, processes, held)) await claudeStart.bind(item, identity);
+      else if (!birthUnread(item, identity) && !learn(item, identity, shellPid, processes, held)) await claudeStart.bind(item, identity, processes);
     }
   }
   async function bindLaunched(item: PendingItem): Promise<"bound" | "wait" | "ended"> {
@@ -97,7 +97,7 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
     if (learn(item, identity, shellPid, processes, held)) throw targetChangedBy("launch-identity-learned");
     if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
     if (claudeStart.unbound(item) && !targetChanged(item, identity)) {
-      await claudeStart.bind(item, identity);
+      await claudeStart.bind(item, identity, processes);
       if (claudeStart.unnamed(item)) return "wait";
     }
     // another Pi target is no binding: the send would otherwise go on with what an earlier read learned

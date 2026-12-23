@@ -49,6 +49,24 @@
       "before": "item.message.state === \"queued\" && watched.has(item)",
       "after": "false && watched.has(item)",
       "breaks": "goesByItself"
+    },
+    {
+      "name": "a-later-message-is-not-seen",
+      "before": " && now.sent === start.from.sent",
+      "after": "",
+      "breaks": "goesOnlyWhereItWasMeantTo"
+    },
+    {
+      "name": "a-later-message-counts-as-an-answer",
+      "before": "start.from = { ...start.from, typed: input(item.paneId).typed };",
+      "after": "start.from = input(item.paneId);",
+      "breaks": "goesOnlyWhereItWasMeantTo"
+    },
+    {
+      "name": "takes-the-first-claude-it-sees-for-the-launched-one",
+      "before": "proven: item.identity.processPid != null }",
+      "after": "proven: true }",
+      "breaks": "goesOnlyWhereItWasMeantTo"
     }
   ]
 }

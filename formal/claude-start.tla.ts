@@ -5,8 +5,9 @@
  * Imports and drives the production `createClaudeStart`. Claude may ask a question as it starts, shows its box, and names
  * its conversation in its own record; every read of the screen, of that record and of the process in front takes effect
  * as it is asked for and is told later, so between any two of them the person can answer the question, type words, say
- * /clear, leave Claude and start another one; the page can go; the runtime can report the pane at rest; and the person can
- * press Send now.
+ * /clear, or have a message that came later sent first, a /clear too; another Claude can take the terminal, started where
+ * Ovis sees no typing (Herdr's own window); the page can go; the runtime can report the pane at rest; and the person can
+ * press Send now. The launch knows its process, or it answered before that stood in front, as Herdr 1 does.
  *
  * Verifies
  * - `goesOnlyWhereItWasMeantTo`: by itself the message goes only into the first conversation of the launched process, never
@@ -21,20 +22,20 @@
  * - `sendNowIsNoDeadButton`: once Claude has named a conversation, a Send now of a held message is refused only for words in the box, for
  *   another Claude, or for a conversation the message was bound to and that is over.
  *
- * Bounds: 1 message, 1 question, and one of these: words are typed, a /clear, another Claude, the page goes, or the bound
- * passes; the larger bounds take any of them together. Presses, looks and status events are not bounded.
+ * Bounds: 1 message, 1 question, and one of these: words are typed, a /clear, a later message that clears, another Claude,
+ * the page goes, or the bound passes. A process not known is taken only where another Claude can come. Presses, looks and
+ * status events are not bounded.
  * Assumes, as measured with 2.1.354: what is typed ahead of the box, /clear and Enter too, stays in it as words; the record
- * names a new conversation as /clear is done. Another Claude comes to the front only where the person typed.
+ * names a new conversation as /clear is done. The launched Claude runs with arguments of its own launch, another one never.
  * Written out here: the queue's own steps around the start (`drainPending`, `learnLaunched`, `bindLaunched`, the claim, and
  * the look before the write at the record, the box and the question), which `claude-selection.test.ts` and
  * `pending-input-submit.contract.test.ts` run for real, and `pending-turn-gate.tla.ts` and `PendingLease.tla` check further.
- * Left out: the moment between the look before the write and the bytes; words that were sent and began a turn; and a
- * screen or a record that cannot be read.
+ * Left out: a launched Claude whose arguments cannot be read, which is held as another one is; the moment between the look
+ * before the write and the bytes; words that were sent and began a turn; and a screen or a record that cannot be read.
  *
  * Traceability: `apps/host/core/claude-start.ts`, `apps/host/core/pending-launch.ts`, `apps/host/core/pending.ts`
  * (`queueFirstMessage`, `drainPending`), `apps/host/core/pending-frames.ts` (`pending-action`)
  */
-import { FULL } from "./bounds.ts";
 import { CLAUDE_NOT_STARTED, CLAUDE_START_MS, createClaudeStart, goesOnceStarted, type PaneInput, TYPED_WHILE_CLAUDE_STARTED } from "../apps/host/core/claude-start.ts";
 
 type Item = Parameters<ReturnType<typeof createClaudeStart>["watch"]>[0];
@@ -50,6 +51,7 @@ let page = true;
 let late = false;
 /** what the person did once, and the count of their keys */
 let typed = 0;
+let sent = 0;
 let asked = false;
 let wrote = false;
 /** a look saw the question before its answer came */
@@ -59,7 +61,7 @@ let missedQuestion = false;
 let answering = false;
 let clearedWithAnswer = false;
 /** what came between so far */
-type Trouble = "words" | "clear" | "another" | "page" | "late";
+type Trouble = "words" | "clear" | "message" | "another" | "page" | "late";
 let trouble: Trouble | null = null;
 /** the last conversation that any read of the record saw */
 let seen: string | undefined = undefined;
@@ -87,7 +89,7 @@ const step = (): Promise<void> => new Promise((resolve) => { steps.push(resolve)
 /** The message has gone, or was refused for good: nothing that follows tells more. */
 const over = (): boolean => item.message.state === "sending" || ended;
 const may = (what: Trouble): boolean => {
-  if (over() || !(FULL || trouble === null || trouble === what)) return false;
+  if (over() || (trouble !== null && trouble !== what)) return false;
   trouble = what;
   return true;
 };
@@ -100,7 +102,7 @@ const pid = (): number => other ? 2 : 1;
 const item = { paneId: "p", message: { state: "queued" }, identity: {} } as unknown as Item;
 
 async function read(): Promise<Identity> {
-  const now = { processPid: pid(), claudeSelection: record() } as Identity;
+  const now = { processPid: pid(), claudeSelection: record(), claudeSession: record() } as Identity;
   if (now.claudeSelection !== undefined) seen = now.claudeSelection;
   await step();
   return now;
@@ -113,8 +115,8 @@ function hold(_item: Item, fault: { code: string }): void {
 const end = (): void => { hold(item, { code: "changed" }); ended = true; };
 
 const start = createClaudeStart({
-  input: () => ({ typed, write: 0 }),
-  since: (_pane, from) => typed !== from.typed,
+  input: () => ({ typed, sent }),
+  own: async (_pane, processes: Identity) => processes.processPid === 1,
   asks: async () => {
     const up = claude === "asks" && !other;
     if (up) questionSeen = true;
@@ -139,12 +141,17 @@ function serialize(task: () => Promise<void>): void {
 /** `targetChanged`: another process than the one learned, or another conversation than the one bound. */
 const changedTarget = (now: Identity): boolean => (item.identity.processPid != null && now.processPid !== item.identity.processPid)
   || (item.identity.claudeSelection !== undefined && now.claudeSelection !== item.identity.claudeSelection);
+/** `learn`: the first process seen, and the first conversation. */
+function learn(now: Identity): void {
+  item.identity.processPid ??= now.processPid;
+  item.identity.claudeSession ??= now.claudeSession;
+}
 /** `learnLaunched`'s and `bindLaunched`'s part: what a read teaches the message, and whether Claude is still to name one. */
 async function bind(always: boolean): Promise<"bound" | "wait" | "changed"> {
   const now = await read();
   if (changedTarget(now)) return "changed";
-  item.identity.processPid ??= now.processPid;
-  if (always || start.unbound(item)) await start.bind(item, now);
+  learn(now);
+  if (always || start.unbound(item)) await start.bind(item, now, now);
   return start.unnamed(item) ? "wait" : "bound";
 }
 /** The look before the write: what is in front, its conversation, its box and a question on the screen. */
@@ -178,19 +185,19 @@ function drain(): void {
   });
 }
 
-/** `queueFirstMessage`, once the launch answered: with the process it started, or not, which its first read tells unless another is there. */
+/** `queueFirstMessage`, once the launch answered: with its process in front, or before that. */
 export const create = (knowsProcess: boolean): void => {
-  if (created || !(knowsProcess || other)) return;
+  if (created || !(knowsProcess || may("another"))) return;
   created = true;
-  const from: PaneInput = { typed: 0, write: 0 };
+  const from: PaneInput = { typed: 0, sent: 0 };
   serialize(async () => {
     const now = await read();
     if (knowsProcess) item.identity.processPid = 1;
     start.begin(item, from);
     if (!page) hold(item, { code: "unattended" });
     if (!changedTarget(now)) {
-      item.identity.processPid ??= now.processPid;
-      await start.bind(item, now);
+      learn(now);
+      await start.bind(item, now, now);
     }
     watching = start.unnamed(item);
     start.watch(item);
@@ -216,8 +223,8 @@ export const lookAgain = (): void => {
 
 export const question = (): void => { if (!over() && claude === "starting" && !asked && !other) { claude = "asks"; asked = true; changed(); } };
 export const answer = (): void => { if (!over() && claude === "asks" && !other) { claude = "starting"; answering = true; missedQuestion = !questionSeen; keys(); } };
-export const boxShows = (): void => { if (!over() && claude === "starting") { claude = "box"; changed(); } };
-export const names = (): void => { if (!over() && claude === "box") { claude = "named"; changed(); } };
+export const boxShows = (): void => { if (!over() && claude === "starting" && !other) { claude = "box"; changed(); } };
+export const names = (): void => { if (!over() && claude === "box" && !other) { claude = "named"; changed(); } };
 export const typeWords = (): void => { if (!wrote && claude !== "asks" && !other && may("words")) { words = wrote = true; keys(); } };
 export const clear = (): void => {
   if (conversation !== "first" || other || words || (claude !== "box" && claude !== "named") || !may("clear")) return;
@@ -225,19 +232,30 @@ export const clear = (): void => {
   clearedWithAnswer = answering;
   keys();
 };
-export const anotherClaude = (): void => { if (!other && claude !== "asks" && may("another")) { other = true; words = false; keys(); } };
+/** Send now on a message that came later, or an agent's: a /clear. */
+export const laterMessage = (): void => { if (conversation === "first" && claude === "named" && !other && !words && may("message")) { conversation = "cleared"; sent += 1; changed(); } };
+/** Nothing of the first Claude is seen again: how far it had come makes no other state. */
+export const anotherClaude = (): void => {
+  if (other || !may("another")) return;
+  other = asked = true;
+  claude = "named";
+  words = answering = missedQuestion = false;
+  changed();
+};
 export const pageGoes = (): void => { if (page && may("page")) { page = false; if (created) hold(item, { code: "unattended" }); } };
 export const boundPasses = (): void => { if (created && !late && may("late")) late = true; };
 /** A status event of the runtime. */
 export const paneRests = (): void => { if (resting() && item.message.state === "queued") drain(); };
 
+/** What the press was for: a refusal is right where it changed before the message went. */
+const terminal = (): string => [typed, sent, other].join(" ");
 export const sendNow = (): void => {
   if (!resting() || over() || goesOnceStarted(item)) return;
   const steered = seen;
   const could = claude === "named" && !other && !words && steered === record()
     && (item.identity.claudeSelection === undefined || item.identity.claudeSelection === record());
   serialize(async () => {
-    const before = typed;
+    const before = terminal();
     const refused = await (async (): Promise<string | null> => {
       const bound = await bind(false);
       if (bound !== "bound") return bound;
@@ -249,11 +267,11 @@ export const sendNow = (): void => {
     })();
     if (refused === null) item.message.state = "sending";
     else hold(item, { code: refused });
-    if (refused !== null && could && typed === before) dead = refused;
+    if (refused !== null && could && terminal() === before) dead = refused;
   });
 };
 
-const nobodyInterfered = (): boolean => typed === (asked && claude !== "asks" ? 1 : 0) && !missedQuestion && page && !late;
+const nobodyInterfered = (): boolean => typed === (asked && claude !== "asks" ? 1 : 0) && sent === 0 && !other && !missedQuestion && page && !late;
 
 export const goesOnlyWhereItWasMeantTo = (): boolean => wrong === null;
 export const goesByItself = (): boolean => !(resting() && claude === "named" && nobodyInterfered() && (looked || wakeUp === null)) || item.message.state === "sending";

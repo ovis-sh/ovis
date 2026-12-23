@@ -33,6 +33,7 @@ import { inputLedger, type Writer } from "../terminal/input-ledger.ts";
 import { typingGuards } from "../terminal/input-guard.ts";
 import { claudeGeneration, foregroundChoice, localClaude, unlessOvertaken } from "../agents/claude/claude-selection.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
+import { claudeCommandLines } from "../agents/claude/transcript-claude.ts";
 import { HerdrError, type HerdrFailureView, paneFarProcesses, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { claudeHeldIsGrey, isClaudeHeld } from "../agents/claude/claude-input.ts";
@@ -162,7 +163,7 @@ const PI_EXTENSION_MISSING = { code: "input_not_ready", message: "The web UI's p
 const TYPED_WHILE_WAITING = { code: "typed_while_waiting", message: "Something was typed in this terminal while omp was starting. Check its input line there, then send this message" };
 const FIRST_MESSAGE_RECEIPTS = 8;
 
-export function createPendingDelivery({ options, clients, devices, attachments, sight, serialize, laneBusy = () => true, lastTyped, typedInto = () => 0, captureLifetime, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
+export function createPendingDelivery({ options, clients, devices, attachments, sight, serialize, laneBusy = () => true, lastTyped, typedInto = () => 0, launchedAs = () => false, captureLifetime, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
   options: { pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; claudeStartPollMs?: number; claudeStartMs?: number; openCodeStateDir?: string; codexHome?: string;
     currentLifetime?: () => string | undefined; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
   clients: Set<Client>;
@@ -173,6 +174,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   serialize: <T>(paneId: string, task: () => T | Promise<T>) => Promise<T>;
   lastTyped: ReadonlyMap<string, number>;
   typedInto?: (paneId: string) => number;
+  /** `argv` is the command line of the last launch in the pane, and of no other agent there */
+  launchedAs?: (paneId: string, argv: readonly string[]) => boolean;
   captureLifetime?: () => () => boolean;
   submitText: ReturnType<typeof createSubmitText>;
   authorizeSocket: (client: Client) => void;
@@ -662,10 +665,10 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   const omoUnpinnedFault = (id: PendingIdentity): typeof TARGET_CHANGED | undefined => omoUnpinned(id) ? TARGET_CHANGED : undefined;
   /** what OmO's holder lookup needs of a pane not read in this check: its cwd as the tracker knows it */
   const omoPaneOf = (paneId: string): HerdrPane => ({ pane_id: paneId, cwd: omo.sessionOf(paneId)?.cwd ?? null } as HerdrPane);
-  const paneInput = (paneId: string): PaneInput => ({ typed: typedInto(paneId), write: inputLedger.mark(paneId) });
+  const paneInput = (paneId: string): PaneInput => ({ typed: typedInto(paneId), sent: inputLedger.messageMark(paneId) });
   const claudeStart = createClaudeStart({
     input: paneInput,
-    since: (paneId, from) => typedInto(paneId) !== from.typed || inputLedger.composedSince(paneId, from.write),
+    own: async (paneId, processes: ProcessInfo | undefined) => (await claudeCommandLines(paneId, processes)).some((argv) => launchedAs(paneId, argv)),
     asks: async (paneId) => {
       const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
       return parseInteractivePrompt("claude", screen, null, true) !== null || registry.waits("claude", screen);
@@ -1193,7 +1196,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   function askFirstMessage(requester: string | null): FirstMessageAsk {
     const ask: Asked = {
       page: requester === null ? undefined : [...clients].find((client) => client.data.connectionId === requester && present(client)),
-      paneId: null, left: false, fault: null, early: new Map(), from: { typed: 0, write: 0 },
+      paneId: null, left: false, fault: null, early: new Map(), from: { typed: 0, sent: 0 },
       at: (paneId) => {
         if (ask.paneId !== null) return;
         ask.paneId = paneId;
@@ -1262,7 +1265,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         requesters.set(item, page);
         requested.set(page, (requested.get(page) ?? new Set()).add(item));
       } else if (attended) pending.holdItem(item, FIRST_MESSAGE_UNATTENDED);
-      if (!lost) await claudeStart.bind(item, identity);
+      if (!lost) await claudeStart.bind(item, identity, processes);
       return item.message;
     }).finally(() => ask.end());
     const queued = pending.get(FIRST_MESSAGE_OWNER, paneId, message.id);
