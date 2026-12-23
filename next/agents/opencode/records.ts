@@ -106,4 +106,6 @@ export const records: Records = {
     const answer = told.find((item) => item.type === "answer" && item.call === call.call);
     return [givenOf(call.input), answer?.type === "answer" ? answer.text : ""].filter(Boolean).join("\n\n");
   })),
+  // the answer being written stands in one of the last rows, before what was sent meanwhile
+  mark: async (record) => conversation(record, (rows) => Bun.hash(JSON.stringify(rows(0, Infinity, 3))).toString(36)),
 };

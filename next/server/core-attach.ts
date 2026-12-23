@@ -1,14 +1,4 @@
-import { createConnection } from "node:net";
-
-/** The frames of herdr-core's connections (its schema/README.md): `[channel u32][kind u8][length u32][payload]`. */
-const DATA = 0, CREDIT = 1, CLOSE = 2, HEAD = 9;
-function frame(channel: number, kind: number, payload: string | Uint8Array): Buffer {
-  const body = Buffer.from(payload as string), head = Buffer.alloc(HEAD);
-  head.writeUInt32LE(channel, 0);
-  head[4] = kind;
-  head.writeUInt32LE(body.length, 5);
-  return Buffer.concat([head, body]);
-}
+import { CLOSE, DATA, Frames } from "./core-frames.ts";
 
 /** Where a first paint ends, and what stands before its screen: a clear for the main one, a switch for the alternate one. */
 const END = "\x1b[?9001", CLEAR = "\x1b[H\x1b[2J", ALTERNATE = "\x1b[?1049h";
@@ -44,58 +34,38 @@ function bytesOf(key: string, paint: string): string {
  * there by then. An attached viewer gets a paint of the whole screen first, and what it types goes in at once.
  * It has the terminal's own size, as one that types sets it. Resolved once herdr-core has taken what was typed.
  */
-export function attach(
-  socket: string, { address, cols, rows }: { address: string; cols: number; rows: number },
+export async function attach(
+  socket: string, { address: terminal, cols, rows }: { address: string; cols: number; rows: number },
   write?: (keys: (key: string) => string) => string, ms = 10_000,
 ): Promise<{ screen: string; alternate: boolean }> {
-  return new Promise((resolve, reject) => {
-    const connection = createConnection(socket);
-    const decoder = new TextDecoder();
-    let rest: Buffer = Buffer.alloc(0), framed = false, paint = "", seen: { screen: string; alternate: boolean } | undefined;
-    const fail = (why: string): void => { connection.destroy(); reject(new Error(`terminal.attach: ${why}`)); };
-    connection.setTimeout(ms, () => fail(`no answer in ${ms} ms`));
-    connection.once("error", (error) => fail(error.message));
-    connection.once("close", () => fail("closed without an answer"));
-    connection.once("connect", () => connection.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { framed: true, generation: 1 } })}\n`));
-
-    const answered = (line: Buffer): void => {
-      const { error } = JSON.parse(line.toString()) as { error?: { message: string } };
-      if (error) fail(error.message);
-    };
-    const took = (channel: number, kind: number, payload: Buffer): void => {
-      if (channel === 0) return answered(payload);
+  const frames = new Frames(socket, ms);
+  const painted = Promise.withResolvers<string>(), left = Promise.withResolvers<void>(), failed = Promise.withResolvers<never>();
+  const fail = (why: string): void => failed.reject(new Error(`terminal.attach: ${why}`));
+  failed.promise.catch(() => {});
+  const timer = setTimeout(() => fail(`no answer in ${ms} ms`), ms);
+  void frames.ended.then(() => fail("closed without an answer"));
+  const decoder = new TextDecoder();
+  let paint = "";
+  try {
+    const channel = await frames.attach({ terminal, cols, rows, observe: !write }, (kind, payload, from) => {
       if (kind === CLOSE) {
-        if (!seen) return fail("the terminal ended");
-        connection.destroy();
-        return resolve(seen);
+        left.resolve();
+        fail("the terminal ended");
       }
-      if (kind !== DATA || seen) return;
-      const credit = Buffer.alloc(4);
-      credit.writeUInt32LE(payload.length);
-      connection.write(frame(channel, CREDIT, credit));
+      if (kind !== DATA) return;
+      from.credit(payload.length);
       paint += decoder.decode(payload, { stream: true });
       const end = paint.indexOf(END);
-      if (end < 0) return;
-      const all = paint.slice(0, end), alternate = all.includes(ALTERNATE), shown = all.split(alternate ? ALTERNATE : CLEAR).at(-1)!;
-      seen = { screen: styled(shown).replaceAll("\r\n", "\n"), alternate };
-      if (write) connection.write(frame(channel, DATA, write((key) => bytesOf(key, shown))));
-      connection.write(frame(channel, CLOSE, ""));
-    };
-    connection.on("data", (part: Buffer) => {
-      rest = Buffer.concat([rest, part]);
-      try {
-        if (!framed) {
-          const end = rest.indexOf("\n");
-          if (end < 0) return;
-          answered(rest.subarray(0, end));
-          framed = true;
-          rest = rest.subarray(end + 1);
-          connection.write(frame(0, DATA, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "terminal.attach", params: { terminal: address, cols, rows, observe: !write } })));
-        }
-        for (let length; rest.length >= HEAD && rest.length >= (length = HEAD + rest.readUInt32LE(5)); rest = rest.subarray(length)) {
-          took(rest.readUInt32LE(0), rest[4]!, rest.subarray(HEAD, length));
-        }
-      } catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+      if (end >= 0) painted.resolve(paint.slice(0, end));
     });
-  });
+    const all = await Promise.race([painted.promise, failed.promise]);
+    const alternate = all.includes(ALTERNATE), shown = all.split(alternate ? ALTERNATE : CLEAR).at(-1)!;
+    if (write) channel.send(DATA, write((key) => bytesOf(key, shown)));
+    channel.send(CLOSE);
+    await Promise.race([left.promise, failed.promise]);
+    return { screen: styled(shown).replaceAll("\r\n", "\n"), alternate };
+  } finally {
+    clearTimeout(timer);
+    frames.end();
+  }
 }
