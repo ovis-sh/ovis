@@ -127,6 +127,11 @@ for (const runtime of ["herdr", "herdr-core"] as const) describe(runtime, () => 
     expect(await heard()).toEqual([]);
     is("working", "blocked");
     expect(await heard()).toEqual([ASKS]);
+    // moved with both open: neither is news at the new place
+    row.pane_id = "w2:p1";
+    handlers.onPaneMoved!(COLLIE, "w2:p1", "blocked");
+    is("blocked");
+    expect(await heard()).toEqual([]);
   });
 
   it("tells each card that comes while the Collie stands at a prompt of its own, and no end of one", async () => {

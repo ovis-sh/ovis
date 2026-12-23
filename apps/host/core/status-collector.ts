@@ -12,6 +12,7 @@ import type { CardWaits } from "../panes/card-waits.ts";
 import type { startStatusCollector } from "../herdr-host/collector.ts";
 import type { CompletionTracker } from "../panes/completion.ts";
 import { capabilities, readsPromptCards } from "../runtime/capabilities.ts";
+import type { PaneAlert } from "./pane-alert.ts";
 import type { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { herdrLifetime, type Finishes } from "../panes/finishes.ts";
@@ -37,8 +38,7 @@ export type StatusCollectorHub = {
   readonly broadcastAll: (message: ServerMessage) => void;
   readonly completions: CompletionTracker;
   readonly paneStatus: (paneId: string, status: AgentStatus, about?: { background_tasks?: number; plan?: PlanSummary | null; context?: PaneContext | null; core_status_time?: CoreStatusTime; }) => ServerMessage;
-  /** `hears`: what web push hears of a pane whose agent told this status. `asking`: whether a question card waits there. */
-  readonly alert: ((paneId: string, status: AgentStatus) => void) & { readonly hears: (paneId: string, reported: AgentStatus) => AgentStatus; readonly asking: (paneId: string) => boolean };
+  readonly alert: PaneAlert;
   readonly waitingOn: (paneId: string) => boolean;
   readonly resting: (paneId: string, agent: string | null | undefined, status: AgentStatus) => AgentStatus;
   readonly push: PushService;

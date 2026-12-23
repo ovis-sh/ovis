@@ -26,6 +26,7 @@ import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge
 import { coreConnection, coreIdentity, hcMachine } from "../herdr-core/runtime.ts";
 import { capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
+import { createPaneAlert } from "./pane-alert.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { type CollieBook, namingCollies } from "./collies.ts";
@@ -99,7 +100,7 @@ const CARD_UNWATCHED_EVERY = 3;
 /** how long after it came to rest a screen is still looked at (readsPromptCards): two rounds of the panes nobody watches */
 const CARD_RESTED_MS = 2 * CARD_UNWATCHED_EVERY * CARD_READ_MS;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies, asking: asksIn }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies, asking }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -261,28 +262,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   const restedAt = lifetime.map<string, number>();
   const statusNow = options.statusNow ?? Date.now;
   const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, statusNow() - (restedAt.get(pane.pane_id) ?? -Infinity) < CARD_RESTED_MS);
-  /**
-   * A Collie whose question card waits is at rest, and no status says that it asks. Web push hears it as any agent that
-   * waits for an answer. The pages are told nothing here: only a device that shows Collies marks the pane, by the card
-   * itself (apps/web/src/lib/useWaitingAsks.ts).
-   */
-  const asking = (paneId: string): boolean => {
-    const occupant = roster.finishOwner(paneId);
-    return !!occupant?.agent && asksIn?.(occupant.terminal_id) === true;
-  };
-  /** What web push hears of a pane whose agent told `reported`. */
-  const alerted = (paneId: string, reported: AgentStatus): AgentStatus => asking(paneId) ? "blocked" : cards.alerted(paneId, reported);
-  /** panes whose agent stopped at a prompt of its own beside its waiting question card: one more question, told as such */
-  const prompted = lifetime.set<string>();
-  const alert = Object.assign((paneId: string, status: AgentStatus): void => {
-    const reported = failures.display(paneId, status);
-    if (!asking(paneId) || cards.alerted(paneId, reported) !== "blocked") prompted.delete(paneId);
-    else if (!prompted.has(paneId)) {
-      prompted.add(paneId);
-      push.onStatus(paneId, "working", "local", reported).catch(logPushError);
-    }
-    push.onStatus(paneId, alerted(paneId, reported), "local", reported).catch(logPushError);
-  }, { hears: alerted, asking });
+  const alert = createPaneAlert({
+    push, logPushError: (error) => { logPushError(error); }, display: (paneId, status) => failures.display(paneId, status), cards: () => cards, prompted: lifetime.set<string>(),
+    asking: (paneId) => { const occupant = roster.finishOwner(paneId); return !!occupant?.agent && asking?.(occupant.terminal_id) === true; },
+  });
   /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
   const uncarry = (paneId: string): void => {
     const status = cards.uncarry(paneId);
@@ -309,7 +292,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       // A question found on the screen may be the new conversation's own. Alerted for already, it is not news to push
       // until a read of the screen says otherwise (apps/host/panes/card-waits.ts).
       carried = cardsReadOn(pane) && push.toldQuestion(id) && cards.carry(id, pane.agent_status);
-      push.newConversation(carried || asking(id) ? { ...pane, agent_status: "blocked" } : pane);
+      push.newConversation(carried || alert.asking(id) ? { ...pane, agent_status: "blocked" } : pane);
     } else if (change === "terminal" || (change === "agent" && cards.asks(id))) push.closed(id);
     else if (change === "absent") uncarry(id);
     if (!carried) cards.forget(id);
@@ -840,19 +823,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // the rows say what it waits on from the next snapshot
     broadcastAll({ type: "session-changed" });
   }
-  /**
-   * A question card began to wait in the pane, or stopped (asks.ts). Each is a question of its own, also beside another:
-   * push hears the agent's own status between the two, or that it works on where that is a prompt of its own. The end
-   * tells nothing: the person was there, or the agent works on.
-   */
+  /** A question card began to wait in the pane, or stopped (asks.ts). A pane that ended took its question along, and its end is told. */
   function askChanged(paneId: string, waiting: boolean): void {
-    // a pane that ended took its question along, and its end is told
-    if (!roster.finishOwner(paneId)) return;
-    const told = alertStatus(completions.current(paneId) ?? roster.pane(paneId)?.agent_status ?? "unknown", waitingOn(paneId));
-    if (waiting) push.onStatus(paneId, told === "blocked" ? "working" : told, "local", told).catch(logPushError);
-    if (waiting || asking(paneId) || isAgentBusy(cards.alerted(paneId, told))) { alert(paneId, told); return; }
-    push.closed(paneId);
-    push.assume(paneId, told);
+    if (roster.finishOwner(paneId)) alert.askChanged(paneId, waiting, alertStatus(completions.current(paneId) ?? roster.pane(paneId)?.agent_status ?? "unknown", waitingOn(paneId)));
   }
   /** never two reads at once: a slow read skips a tick rather than pile up */
   let cardReading: Promise<void> | null = null;
@@ -1134,7 +1107,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     uncarry(from);
     roster.moved(from, to);
     launchedAgents.moved(from, to);
-    if (prompted.delete(from)) prompted.add(to);
+    alert.moved(from, to);
     const destination = completions.moved(from, to);
     if (destination === undefined) {
       turns.moved(from, to);
