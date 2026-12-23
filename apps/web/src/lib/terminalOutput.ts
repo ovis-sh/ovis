@@ -1,5 +1,5 @@
 import { terminalText } from "../../../../packages/protocol/terminal-zstd.ts";
-import { modifyOtherKeysLevel } from "./keys.ts";
+import { modifyOtherKeysLevel } from "../../../../packages/terminal/keys.ts";
 import { parseOsc52 } from "./osc52.ts";
 import { reserveOsc52Copy, type Osc52Reservation } from "./osc52Clipboard.ts";
 import { hasNativeClipboardWrite, writeOsc52Clipboard } from "./clipboard.ts";

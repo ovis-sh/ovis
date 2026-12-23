@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Entity, Question, Receipt } from "../protocol/v1.ts";
+import type { Chat, Entity, Pane, Question, Receipt } from "../protocol/v1.ts";
 import { createNext, type Until } from "./index.ts";
 import { LIVE, until } from "./live.fixture.ts";
 import { scripted } from "./scripted.fixture.ts";
@@ -8,16 +9,16 @@ import { scripted } from "./scripted.fixture.ts";
 /** The promises of the way from a tap to a terminal, each against a real runtime and an agent that keeps every byte it was typed. */
 const DOWN = "\x1b[B", ENTER = "\r", pasted = (text: string) => `\x1b[200~${text}\x1b[201~`;
 
+const texts = ({ entries }: Chat): string[] => entries.flatMap((entry) => "text" in entry ? [entry.text] : []);
+
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
-  /** An agent in a pane, and Ovis: `post` sends a request, `restart` ends Ovis and starts it again. */
+  /** Ovis with an agent in a pane: `restart` ends Ovis and starts it again, `another` opens a second agent. */
   async function open() {
     const live = await start();
-    const socket = join(live.root, "agent.sock");
-    const pane = await live.open(live.root, [process.execPath, join(import.meta.dir, "scripted.fixture.ts"), socket]);
-    const agent = scripted(socket);
-    await agent();
+    process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
     let next = createNext(live.runtime, live.root);
+    const ask = async (path: string, init?: RequestInit, access?: Until): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init), access))!.json();
     /** What a client is told first. */
     const entities = async (): Promise<Entity[]> => {
       const reader = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
@@ -25,18 +26,39 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
       await reader.cancel();
       return (JSON.parse(new TextDecoder().decode(value).slice("data: ".length)) as { entities: Entity[] }).entities;
     };
-    const post = async (what: string, body: object, access?: Until): Promise<Receipt> => {
-      const request = new Request(`http://pc/v1/panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) });
-      return await (await next.fetch(request, access))!.json() as Receipt;
+    const another = async () => {
+      const socket = join(live.root, `agent-${crypto.randomUUID().slice(0, 8)}.sock`);
+      const pane = await live.open(live.root, [process.execPath, join(import.meta.dir, "scripted.fixture.ts"), socket]);
+      const agent = scripted(socket);
+      await agent();
+      const post = (what: string, body: object, access?: Until) =>
+        ask(`panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) }, access) as Promise<Receipt>;
+      return {
+        pane, agent, post,
+        /** The question the list shows, once it can be read. */
+        asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
+        answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
+        message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
+        stop: () => post("stop", {}),
+        screen: () => live.runtime.screen(pane),
+        listed: async () => (await entities()).find((entity): entity is Pane => entity.kind === "pane" && entity.id === pane)!,
+        chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
+      };
     };
     return {
-      agent, post,
-      /** The question the list shows, once it can be read. */
-      asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.options.length > 0)) as Promise<Question>,
-      answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
-      message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
-      stop: () => post("stop", {}),
+      ...await another(), another,
       restart() { next = createNext(live.runtime, live.root); },
+      /** A conversation in Claude's records, the person's words and Claude's by turns, as its screen shows it. */
+      record(name: string, words: readonly string[]): string[] {
+        const lines = words.map((text, at) => JSON.stringify({
+          type: at % 2 ? "assistant" : "user", uuid: `${name}-${at}`, parentUuid: at ? `${name}-${at - 1}` : null, promptSource: at % 2 ? undefined : "typed",
+          message: { content: [{ type: "text", text }] },
+        }));
+        const folder = join(live.root, "claude/projects", live.root.replace(/[^A-Za-z0-9]/g, "-"));
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, `${name}.jsonl`), `${lines.join("\n")}\n`);
+        return words.map((text, at) => `${at % 2 ? "●" : "❯"} ${text}`);
+      },
       [Symbol.asyncDispose]: () => live[Symbol.asyncDispose](),
     };
   }
@@ -72,6 +94,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   it("types over nobody's words, and no message into a question", async () => {
     await using ovis = await open();
     await ovis.agent({ draft: "half a thou" });
+    await until(() => ovis.screen(), (screen) => screen.includes("half a thou"));
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft" });
     await ovis.agent({ draft: "", ask: ["npm test"] });
     await ovis.asked();
@@ -133,5 +156,55 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(again).toMatchObject({ result: "gone", now: { about: "Bash command\n\nnpm test" } });
     expect(await ovis.answer(again.result === "gone" ? again.now!.id : "", 1)).toMatchObject({ result: "delivered" });
     expect(await ovis.agent()).toMatchObject({ typed: ENTER + ENTER, answers: ["npm test: Yes"] });
+  }, 60_000);
+
+  it("shows the conversation that its terminal shows, and sends nothing into another", async () => {
+    await using ovis = await open();
+    const other = await ovis.another();
+    const login = ["Fix the login", "The login works again."], invoice = ["Write the invoice", "The invoice is in out/invoice.pdf."];
+    await ovis.agent({ said: ovis.record("a", login) });
+    await other.agent({ said: ovis.record("b", invoice) });
+    const inRecord = ({ from }: Chat): boolean => from === "record";
+    const first = await until(() => ovis.chat(), inRecord), theirs = await until(() => other.chat(), inRecord);
+    expect([first, theirs].map(texts)).toEqual([login, invoice]);
+
+    // it goes on, and the list says so
+    const from = { conversation: first.conversation!, after: first.after! }, { chat } = await ovis.listed();
+    ovis.record("a", [...login, "And the logout"]);
+    expect((await ovis.listed()).chat).not.toBe(chat);
+    expect(await ovis.chat(from)).toMatchObject({ fresh: false, entries: [{ type: "user", text: "And the logout" }] });
+
+    // it goes on with another conversation, as after /clear or /resume
+    const news = ["What is new here?", "Three commits since yesterday."];
+    await ovis.agent({ said: ovis.record("c", news) });
+    const moved = await until(() => ovis.chat(from), ({ conversation }) => conversation !== null && conversation !== first.conversation);
+    expect(moved.fresh).toBe(true);
+    expect(texts(moved)).toEqual(news);
+    expect(await ovis.message("Go on", { conversation: first.conversation })).toMatchObject({ result: "refused", why: "conversation" });
+    expect((await ovis.agent()).typed).toBe("");
+    // a conversation that began as this one has the same words already
+    ovis.record("fork", [...news, "Go on", "The last one is from today."]);
+    expect(await ovis.message("Go on", { conversation: moved.conversation })).toMatchObject({ result: "delivered" });
+    ovis.record("c", [...news, "Go on"]);
+
+    // it goes on with another one, or with a new one, just when the words go in: they stand there, and nobody sends them
+    const last = invoice[1]!, tries = [["Go on", login], ["Go on", []], [last, []]] as const;
+    for (const [words, moves] of tries) {
+      await other.agent({ draft: "", said: ovis.record("b", invoice), moves: [...moves] });
+      expect(await other.message(words, { conversation: theirs.conversation })).toMatchObject({ result: "unclear" });
+    }
+    expect(await other.agent({ draft: "" })).toMatchObject({ typed: tries.map(([words]) => pasted(words)).join(""), messages: [] });
+
+    // a long answer that is not written down yet hides all of it: within one turn it is the same
+    await until(() => ovis.listed(), ({ status }) => status === "working");
+    expect((await ovis.chat()).conversation).toBe(moved.conversation);
+    await ovis.agent({ said: ["● A long answer."] });
+    expect((await ovis.chat()).conversation).toBe(moved.conversation);
+
+    // what no record agrees with is its terminal's text, and no other conversation: also when it is at work by then
+    await other.agent({ said: ["● Nobody wrote this down."], working: true });
+    const screen = await until(() => other.chat(), ({ from }) => from === "screen", 5_000);
+    expect(await other.message("Go on", { conversation: theirs.conversation })).toMatchObject({ result: "refused", why: "conversation" });
+    expect(screen).toMatchObject({ conversation: null, fresh: true, entries: [{ type: "text", text: expect.stringContaining("Nobody wrote this down.") }] });
   }, 60_000);
 });

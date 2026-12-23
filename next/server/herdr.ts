@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
-import { Status } from "../protocol/v1.ts";
+import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
 import { pasted, type Runtime, titleOf } from "./runtime.ts";
@@ -12,6 +12,11 @@ const Snapshot = z.object({
   snapshot: z.object({
     version: z.string(),
     workspaces: z.array(z.object({ workspace_id: z.string(), label: z.string() })),
+    tabs: z.array(z.object({ tab_id: z.string(), workspace_id: z.string(), number: z.number(), label: z.string() })),
+    layouts: z.array(z.object({
+      tab_id: z.string(), zoomed: z.boolean(), focused_pane_id: z.string(), panes: z.array(z.object({ pane_id: z.string() })),
+      splits: z.array(z.object({ id: z.string(), direction: z.enum(["right", "down"]), ratio: z.number() })),
+    })),
     panes: z.array(z.object({
       pane_id: z.string(), workspace_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
@@ -32,7 +37,19 @@ const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
 const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
+const Made = z.object({ pane_id: z.string() });
 const Read = z.object({ read: z.object({ text: z.string() }) });
+
+/** herdr names each split by the way to it (`split_1_01`: first, then second), and tells the panes in their order. */
+function shapeOf({ panes, splits }: z.infer<typeof Snapshot>["snapshot"]["layouts"][number]): Shape {
+  const left = [...panes], at = new Map(splits.map((split) => [split.id.replace(/^split_\d+_(?:root)?/, ""), split]));
+  const shape = (path: string): Shape => {
+    const split = at.get(path);
+    if (!split) return { pane: left.shift()!.pane_id };
+    return { split: split.direction, share: split.ratio, first: shape(`${path}0`), second: shape(`${path}1`) };
+  };
+  return shape("");
+}
 
 /** What herdr lays its panes out in while no window of its own is open. */
 const NO_WINDOW = { width: 120, height: 40 };
@@ -64,12 +81,18 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   return {
     kind: "herdr",
     async read() {
-      const { version, workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
+      const { version, workspaces, tabs, layouts, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
       return {
         version,
         workspaces: workspaces.map(({ workspace_id: id, label }) => ({
           kind: "workspace", id, name: label, panes: panes.filter((pane) => pane.workspace_id === id).map((pane) => pane.pane_id),
+          tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
         })),
+        tabs: tabs.flatMap(({ tab_id: id, label, number }) => {
+          const layout = layouts.find((one) => one.tab_id === id);
+          // a tab without a name is called by its number
+          return layout ? [{ kind: "tab" as const, id, name: label && label !== String(number) ? label : null, shape: shapeOf(layout), alone: layout.zoomed ? layout.focused_pane_id : null }] : [];
+        }),
         panes: await Promise.all(panes.map(async (pane) => {
           const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
           const folder = pane.foreground_cwd || pane.cwd || "";
@@ -89,7 +112,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       // `visible` is what somebody scrolled to; `recent` ends where the screen does, and may begin above a screen with empty rows
       return scroll?.offset_from_bottom ? await text(pane, { source: "recent", format: "ansi", strip_ansi: false, lines: scroll.viewport_rows }) : visible;
     },
-    history: (pane, lines) => text(pane, { source: "recent_unwrapped", lines }),
+    // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
+    history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
     async type(pane_id, input) {
       if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
       else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
@@ -105,6 +129,19 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         return JSON.stringify([zoomed, panes.length, panes.find((pane) => pane.pane_id === pane_id)?.rect]);
       };
       return await herdrTerminal(command, socket, { terminal, pid: shell, place }, wanted, take);
+    },
+    async change(change) {
+      switch (change.do) {
+        case "new_tab": return z.object({ root_pane: Made }).parse(await ask("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
+        case "split": return z.object({ pane: Made }).parse(await ask("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
+        case "close": await ask("pane.close", { pane_id: change.pane }); break;
+        case "close_tab": await ask("tab.close", { tab_id: change.tab }); break;
+        case "name": await ask("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
+        case "name_tab": await ask("tab.rename", { tab_id: change.tab, label: change.name }); break;
+        case "share": await ask("layout.set_split_ratio", { tab_id: change.tab, path: change.path, ratio: change.share }); break;
+        case "alone": await ask("pane.zoom", { pane_id: change.pane, mode: change.on ? "on" : "off" }); break;
+      }
+      return null;
     },
     async watched(pane) {
       const { width, height } = (await layout(pane)).area;

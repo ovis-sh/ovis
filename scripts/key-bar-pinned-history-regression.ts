@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { BrowserContext, CDPSession, Locator, Page } from "playwright-core";
-import { KEY_BAR_FULL_ITEMS, KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../apps/web/src/lib/keyBar.ts";
+import { KEY_BAR_FULL_ITEMS, KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../packages/terminal/keyBar.ts";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import terminalFixture from "../apps/web/site/demo/fixtures/terminal.json";
 import { withDemoBrowser } from "./demo-browser.ts";

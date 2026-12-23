@@ -1,10 +1,11 @@
-import type { Pane, Pc, Status, Workspace } from "../protocol/v1.ts";
+import type { Change, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
   version: string;
   workspaces: Workspace[];
+  tabs: Tab[];
   panes: Pane[];
 }
 
@@ -39,13 +40,15 @@ export interface Runtime {
   state(pane: string): Promise<State | null>;
   /** What a pane shows, a line per row with its colours (SGR). The last row is the last one now, wherever somebody scrolled to. */
   screen(pane: string): Promise<string>;
-  /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. */
+  /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. Of a program on the alternate screen, its screen. */
   history(pane: string, lines: number): Promise<string>;
   /** Types at once. When it fails, nobody knows whether the input arrived. */
   type(pane: string, input: Input): Promise<void>;
   running(pane: string): Promise<Running>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
+  /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. */
+  change(change: Change): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
 }

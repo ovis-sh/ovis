@@ -7,8 +7,8 @@ import { LANGUAGE_SETTINGS, type LanguageSetting } from "./i18n/language.ts";
 import { AGENT_GROUP_SORTS, type AgentGroupSort } from "../../../../packages/protocol/attention.ts";
 import { sanitizeFontFamily } from "./fontFamily.ts";
 import { sanitizeUiFontSize } from "./typography.ts";
-import { sanitizeKeyBarExtras } from "./keys.ts";
-import { DEFAULT_KEY_BAR_ITEMS, migrateKeyBarItems, sanitizeKeyBarItems } from "./keyBar.ts";
+import { sanitizeKeyBarExtras } from "../../../../packages/terminal/keys.ts";
+import { recordedKeyBar, sanitizeKeyBarItems } from "../../../../packages/terminal/keyBar.ts";
 import { sanitizeAppearance, sanitizeMarkdownStyle } from "./themeBoot.ts";
 import { PREDICTIVE_ECHO_CHOICES, type PredictiveEcho } from "../../../../packages/terminal/terminalInput/predict.ts";
 import { RENDERER_CHOICES } from "../../../../packages/terminal/ghostty/rendererPick.ts";
@@ -71,14 +71,10 @@ export function sanitizeSettings(raw: unknown): Settings {
   const lineHeight = record["terminalLineHeight"];
   const chatFont = record["chatFontSize"];
   const keyBarExtras = sanitizeKeyBarExtras(record["keyBarExtras"], DEFAULT_SETTINGS.keyBarExtras);
-  const keyBarFallback = Array.isArray(record["keyBarExtras"])
-    ? migrateKeyBarItems(keyBarExtras)
-    : DEFAULT_KEY_BAR_ITEMS;
   return {
     terminalInputMode: record["terminalInputMode"] === "line" || record["terminalInputMode"] === "direct" ? record["terminalInputMode"] : "auto",
     keyBarExtras,
-    keyBarItems: sanitizeKeyBarItems(record["keyBarItems"], keyBarFallback),
-    keyBarCustomItems: Array.isArray(record["keyBarCustomItems"]) ? sanitizeKeyBarItems(record["keyBarCustomItems"], []) : null,
+    ...recordedKeyBar(record),
     keyBarOwnKeys: sanitizeKeyBarItems(record["keyBarOwnKeys"], []),
     keyBarRevision: sanitizeKeyBarRevision(record["keyBarRevision"]),
     keyBarCustomStyle: record["keyBarCustomStyle"] === "lean" ? "lean" : "full",

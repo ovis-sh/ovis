@@ -1,9 +1,9 @@
 /** Pinned from 82d556b9 apps/web/src/lib/settings.ts for old-tab migration tests. Never used by the app. */
-import { DEFAULT_KEY_BAR_ITEMS, migrateKeyBarItems, sanitizeKeyBarItems } from "./keyBar.ts";
+import { DEFAULT_KEY_BAR_ITEMS, migrateKeyBarItems, sanitizeKeyBarItems } from "../../../../packages/terminal/keyBar.ts";
 import { sanitizeShortcutOverrides } from "./shortcutBindings.ts";
 import { sanitizeFontFamily } from "./fontFamily.ts";
 import { sanitizeUiFontSize } from "./typography.ts";
-import { sanitizeKeyBarExtras } from "./keys.ts";
+import { sanitizeKeyBarExtras } from "../../../../packages/terminal/keys.ts";
 import { LANGUAGE_SETTINGS, type LanguageSetting } from "./i18n.ts";
 import { CHAT_WIDTHS, DIFF_STYLES, type Settings as ModelSettings, type ChatWidth } from "./settings-model.ts";
 import { QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, USAGE_KEYS_MAX, TERMINAL_FONT_MIN, TERMINAL_FONT_MAX, TERMINAL_WHEEL_SPEED_MIN, TERMINAL_WHEEL_SPEED_MAX, CHAT_FONT_MIN, CHAT_FONT_MAX } from "./settings-sanitize.ts";

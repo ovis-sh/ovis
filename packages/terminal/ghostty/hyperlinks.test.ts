@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { terminalFileLinkProvider, terminalFileLinks } from "../../../apps/web/src/lib/terminalFileLinks.ts";
+import { terminalFileLinkProvider, terminalFileLinks } from "../terminalSelection/fileLinks.ts";
 import { hyperlinkProvider } from "./hyperlinks.ts";
 import { ghosttyRows } from "./screenRows.ts";
 import { GhosttyVt } from "./vt.ts";

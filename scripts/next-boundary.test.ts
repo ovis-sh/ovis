@@ -7,7 +7,7 @@ import { fail, files, read, stripComments } from "./source-scan.ts";
  * The new Ovis (next/) takes nothing from the code it replaces, so that code can go in one piece. It imports its own
  * folders, each only what stands here, and packages the root package.json names. The old code may import next/.
  */
-const MAY_IMPORT: Record<string, readonly string[]> = { protocol: [], agents: ["protocol"], server: ["protocol", "agents"], client: ["protocol"] };
+const MAY_IMPORT: Record<string, readonly string[]> = { protocol: [], agents: ["protocol"], server: ["protocol", "agents"], client: ["protocol"], ways: ["protocol"] };
 
 const { dependencies, devDependencies } = JSON.parse(read("package.json")) as Record<"dependencies" | "devDependencies", Record<string, string>>;
 const PACKAGES = Object.keys({ ...dependencies, ...devDependencies });

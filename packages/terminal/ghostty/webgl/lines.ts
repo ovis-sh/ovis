@@ -8,7 +8,7 @@ const NONE: readonly CellLine[] = Object.freeze([]);
 
 /**
  * The lines a cell draws over its text: its underline and its strike, as the DOM rows' text-decoration does. A guessed
- * cell (typing drawn ahead of its echo) draws the faint underline of PaneTerminal.css's .ghostty-predicted in place of its
+ * cell (typing drawn ahead of its echo) draws the faint underline of terminal.css's .ghostty-predicted in place of its
  * own underline, so it never needs more lines than its slot holds.
  */
 export function cellLines(flags: number, predicted: boolean): readonly CellLine[] {

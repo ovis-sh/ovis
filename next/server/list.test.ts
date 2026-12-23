@@ -2,18 +2,19 @@ import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
 import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
+import { appLayout, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
 import { type Reading, type Runtime, titleOf } from "./runtime.ts";
 
 const reading: Reading = {
-  version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"] }],
+  version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
   panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" }],
 };
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {
   const none = (): never => { throw new Error("The list only reads"); };
-  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, state: none, screen: none, history: none, type: none, running: none, open: none, watched: none };
+  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none };
 }
 
 it("keeps the list while the runtime does not answer, and says so", async () => {
@@ -36,7 +37,7 @@ it("shows the question of an agent that has just started, while the runtime does
   const runtime: Runtime = { ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "claude", status: "unknown", mark: "1", since: null }), screen: async () => screen };
   const list = new List(runtime, "desk");
   await list.refresh();
-  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
 });
 
 it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {
@@ -54,7 +55,7 @@ it("shows a dialog that a message opened, however long the agent worked before, 
     setSystemTime(Date.now() + 60_000);
     await list.refresh();
   } finally { setSystemTime(); }
-  expect(list.all()).toMatchObject({ entities: [{}, {}, {}, { kind: "question", pane: "p" }] });
+  expect(list.all()).toMatchObject({ entities: [{}, {}, {}, {}, { kind: "question", pane: "p" }] });
 });
 
 it("ends the stream with the right to read it", async () => {
@@ -75,7 +76,7 @@ it("listens to nothing once the right to read ended, even before the first event
   const stopped = Promise.withResolvers<void>();
   const listen = list.listen.bind(list);
   list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
-  const answer = await createNext(fake({ reading }), null, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  const answer = await createNext(fake({ reading }), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
   await stopped.promise;
   expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
@@ -84,12 +85,12 @@ it("listens to nothing once the right to read ended, even before the first event
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
-  const reader = (await createNext(fake(now), null, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+  const reader = (await createNext(fake(now), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });
   for (const words of ["One", "Two", "Three"]) await title(words);
-  expect(await next()).toMatchObject({ type: "all", entities: [{ kind: "pc" }, { kind: "workspace" }, { title: "Three" }] });
+  expect(await next()).toMatchObject({ type: "all", entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { title: "Three" }] });
   await title("Four");
   expect(await next()).toMatchObject({ type: "change", put: [{ title: "Four" }] });
   await reader.cancel();
@@ -97,21 +98,42 @@ it("keeps nothing for a reader that fell behind, and tells it everything afresh"
 
 it("orders herdr-core's terminals by the layout, a started one beside the one that started it, another machine's not at all", () => {
   const terminal = (address: string, more: object = {}) => ({ address, state: "live", cwd: `/${address}`, labels: {}, records: {}, ...more });
-  const own = { workspaces: [{ id: "b", tabs: [{ root: { split: "right", first: { leaf: "t3" }, second: { leaf: "t2" } } }] }, { id: "a", tabs: [] }] };
+  const own = ownLayout({ schema: 1, workspaces: [{ id: "b", tabs: [{ id: "b1", root: { split: "down", ratio: 0.3, first: { leaf: "t3" }, second: { split: "right", ratio: 0.5, first: { leaf: "gone" }, second: { leaf: "t2" } } } }] }, { id: "a", tabs: [] }] });
   const terminals = [
-    terminal("t1", { labels: { "herdr.space": "a", "ovis.workspace": "Shop" } }), terminal("t2", { labels: { "herdr.space": "b" } }), terminal("t3", { labels: { "herdr.space": "b" } }),
+    terminal("t1", { labels: { "herdr.space": "a", "ovis.workspace": "Shop" } }), terminal("t2", { labels: { "herdr.space": "b", "herdr.tab": "b1", "ovis.tab": "Logs" } }), terminal("t3", { labels: { "herdr.space": "b", "herdr.tab": "b1" } }),
     terminal("t4", { parent: "t1" }), terminal("t5"), terminal("vps/t6"), terminal("t7", { state: "finished" }),
   ];
   const names = ({ workspaces }: Omit<Reading, "version">) => workspaces.map(({ id, name, panes }) => `${id} ${name}: ${panes.join(" ")}`);
-  expect(names(arrange(terminals, {}, own))).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
+  const ours = arrange(terminals, null, own);
+  expect(names(ours)).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
+  // a tab without those that are gone, and one of its own for each terminal that is in none
+  expect(ours.tabs[0]).toEqual({ kind: "tab", id: "b1", name: "Logs", alone: null, shape: { split: "down", share: 0.3, first: { pane: "t3" }, second: { pane: "t2" } } });
+  expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b1"], ["a:t1", "a:t4"], ["hc-other:t5"]]);
   // where the Herdr app arranges the core, its document says what is where
-  const app = { spaces: [{ id: "x", name: "Mine", tabs: [{ root: { content: { terminal: "t5" } } }] }] };
+  const app = appLayout({ spaces: [{ id: "x", name: "Mine", tabs: [{ id: "x1", name: "Notes", root: { content: { terminal: "t5" } } }] }] });
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
+  // right after it also where another tab came first, and a name somebody gave stays, the agent's own too
+  const started = arrange([
+    terminal("t1", { labels: { "herdr.space": "a" } }), terminal("t2", { labels: { "herdr.space": "a", "herdr.tab": "a2", "ovis.tab": "Claude Code" }, status: { app: "claude", state: "idle" } }),
+    terminal("t3", { parent: "t1" }), terminal("t4", { parent: "t3" }),
+  ], null, []);
+  expect(started.tabs.map(({ id, name }) => [id, name])).toEqual([["a:t1", null], ["a:t3", null], ["a:t4", null], ["a2", "Claude Code"]]);
+  // a height in pixels is one of about a window's, and the rest is shared by weight
+  const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "column", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
+  expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "down", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
+  // and inside such a part, of that part
+  const inside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 500 }, type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { content: { terminal: "t2" } }] }, { content: { terminal: "t3" } }] } }] }] });
+  expect(inside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.5, first: { split: "right", share: 0.6, first: { pane: "t1" }, second: { pane: "t2" } }, second: { pane: "t3" } });
+  // the terminals of a tab whose id another workspace has too stay together
+  const twice = arrange(["t1", "t2", "t3"].map((address) => terminal(address, { labels: { "herdr.space": address === "t1" ? "b" : "c", "herdr.tab": "b1" } })), null, own);
+  expect(twice.workspaces.map(({ tabs, panes }) => [tabs, panes])).toEqual([[["b1"], ["t1"]], [["c:b1"], ["t2", "t3"]]]);
+  // a newer Ovis's document says nothing to this one
+  expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toEqual([]);
 });
 
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
   const status = (turn: number, labels: Record<string, string>) =>
-    arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], {}, {}, new Map([["t1", 1]])).panes[0]!.status;
+    arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
 });
 
