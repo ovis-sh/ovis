@@ -1,7 +1,7 @@
 import type * as z from "zod/mini";
 import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import type { Runtime } from "./runtime.ts";
-import type { Grid, Look, Terminal } from "./terminal.ts";
+import type { Grid, Look, Looks, Terminal } from "./terminal.ts";
 import type { Turns } from "./turns.ts";
 
 /** A connection, as who is handed it uses it. */
@@ -28,7 +28,7 @@ const DONE = 1000, AGAIN = 1012;
 interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
 
 /** Where a viewer is. `sizes`: it wants to size it; `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
-interface Place { room: Room; grid: Grid; sizes: boolean; told: (string | Uint8Array)[]; seen: number; look?: Look }
+interface Place { room: Room; grid: Grid; sizes: boolean; told: (string | Uint8Array)[]; seen: number; look?: Look; looks?: Looks }
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
@@ -160,6 +160,7 @@ export class Terminals {
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
       if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
+      if (place.looks) terminal.looks?.(place.looks);
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
         const { wire } = viewer;
@@ -183,6 +184,10 @@ export class Terminals {
       this.#size(place, true);
     }
     if (word?.type === "own") this.#size(place, false);
+    if (word?.type === "looks") {
+      place.looks = word;
+      void place.room.terminal.then((terminal) => { if (place.room.sizing.at(-1) === place) terminal.looks?.(word); }, () => {});
+    }
   }
 
   /** Whether that can be: it was told so many, and has not said to have seen more. */
@@ -199,7 +204,11 @@ export class Terminals {
     const { room } = place, sized = room.sizing.at(-1) === place;
     place.sizes = sizes;
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
-    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
+    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => {
+      const { grid = null, looks } = room.sizing.at(-1) ?? {};
+      if (looks) terminal.looks?.(looks);
+      terminal.size(grid);
+    }, () => {});
   }
 
   #leave(viewer: Viewer, lost: boolean): void {

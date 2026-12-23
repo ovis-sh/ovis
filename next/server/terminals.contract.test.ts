@@ -168,7 +168,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   }, 30_000);
 });
 
-const [{ here, start }] = LIVE;
+const [{ here, start }, core] = LIVE;
 it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it when asked to", async () => {
   await using live = await start();
   const pane = await live.open(live.root, ["sh"]);
@@ -187,4 +187,20 @@ it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it 
   await until(() => one.closed, Boolean);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "taken" });
   three.leave();
+}, 30_000);
+
+it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the size of a cell of who typed last", async () => {
+  await using live = await core.start();
+  const terminals = new Terminals(live.runtime, new Turns()), pane = await live.open(live.root, ["sh"]);
+  const one = look(terminals, pane, { fit: "always" }), two = look(terminals, pane);
+  one.say({ type: "looks", text: "#eeeeee", back: "#102030", cursor: "#ffffff", cell: [9, 21] });
+  two.say({ type: "looks", text: "#111111", back: "#fafbfc", cursor: "#000000", cell: [17, 38] });
+  // asks at once, and shows the 34 bytes of the answer; and again after the next key
+  const ask = "printf '\\033]11;?\\033\\\\\\033[16t'";
+  one.type(`stty raw -echo; ${ask}; dd bs=1 count=34 2>/dev/null | cat -v; dd bs=1 count=1 2>/dev/null; ${ask}; exec cat -v\r`);
+  await two.shows("^[]11;rgb:1010/2020/3030^[\\^[[6;21;9t");
+  two.type("!");
+  await two.shows("^[]11;rgb:fafa/fbfb/fcfc^[\\^[[6;38;17t");
+  one.leave();
+  two.leave();
 }, 30_000);

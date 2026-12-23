@@ -3,6 +3,9 @@ export interface Grid { columns: number; rows: number }
 
 export const same = (one: Grid | null, other: Grid | null): boolean => one?.columns === other?.columns && one?.rows === other?.rows;
 
+/** The colours of a screen, `#rrggbb`, and how many pixels a cell of it has across and down. */
+export interface Looks { text: string; back: string; cursor: string; cell: [number, number] }
+
 /** One who looks at a terminal, and puts on a screen what it is given, in this order. */
 export interface Reader {
   /** A whole new screen begins, of this size. What was shown until now may stand until `shown`. */
@@ -33,6 +36,8 @@ export interface Terminal {
   type(bytes: Uint8Array): Promise<void>;
   /** The size somebody wants it to have. null: the one it has where nobody here wants another. */
   size(wanted: Grid | null): void;
+  /** What a program that asks is told of the screen of who types. */
+  looks?(looks: Looks): void;
   /** Lets go of it, once all that was typed is through. Until this settles it may be open still. */
   leave(): Promise<void>;
 }

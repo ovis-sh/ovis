@@ -249,12 +249,16 @@ export type TerminalWord = z.infer<typeof TerminalWord>;
  *          size types or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
+ *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
+ *          the runtime knows how
  */
+const colour = z.string().check(z.regex(/^#[0-9a-f]{6}$/i));
 export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells }),
   z.object({ type: z.literal("own") }),
   z.object({ type: z.literal("there") }),
+  z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([z.int(), z.int()]) }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;
 

@@ -1,4 +1,4 @@
-import { type Channel, CLOSE, DATA, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
+import { type Channel, CLOSE, DATA, FACTS, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
 import { AHEAD, type Grid, type Look, type Reader, type Terminal } from "./terminal.ts";
 
 /** Where a paint of the whole screen ends. */
@@ -25,12 +25,12 @@ function sizeOf({ columns, rows }: Grid): Buffer {
  */
 export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
   const frames = new Frames(socket);
-  let hand: Promise<Channel> | undefined;
+  let hand: Promise<Channel> | undefined, display: object | undefined;
   const typing = (): Promise<Channel> => {
     const { columns: cols, rows } = wanted ?? now;
     if (hand) return hand;
     // what is printed goes to the observers; here it is only let go by
-    const mine = hand = frames.attach({ terminal, cols, rows }, (kind, payload, channel) => {
+    const mine = hand = frames.attach({ terminal, cols, rows, ...display && { display } }, (kind, payload, channel) => {
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
@@ -120,6 +120,12 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
         handDoes((channel) => channel.send(CLOSE));
         hand = undefined;
       }
+    },
+    looks({ text, back, cursor, cell }) {
+      const next = { fg: text, bg: back, cursor, cell };
+      if (JSON.stringify(next) === JSON.stringify(display)) return;
+      display = next;
+      handDoes((channel) => channel.send(FACTS, JSON.stringify(next)));
     },
     async leave() {
       await typed;
