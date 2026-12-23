@@ -1,4 +1,5 @@
-import { type Entity, type Event, keyOf, type Pc } from "../protocol/v1.ts";
+import { type Entity, type Event, keyOf, type Pane, type Pc, type Question } from "../protocol/v1.ts";
+import { Questions } from "./questions.ts";
 import type { Runtime } from "./runtime.ts";
 
 /**
@@ -11,8 +12,10 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
+  /** By pane, the questions of the last reading, and null for a pane that may ask something its runtime does not call blocked. */
+  #asking = new Map<string, Question | null>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly questions = new Questions(runtime)) {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
 
@@ -47,13 +50,25 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, panes } = await this.runtime.read();
+      await this.#ask(panes);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...workspaces, ...panes]);
+      this.#take([this.#pc, ...workspaces, ...panes, ...[...this.#asking.values()].flatMap((question) => question ?? [])]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc")]);
     }
+  }
+
+  /** Looks for questions where one is told, and where one was. */
+  async #ask(panes: readonly Pane[]): Promise<void> {
+    const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || this.#asking.has(id))).map(async ({ id }) => {
+      const before = this.#asking.get(id);
+      // of a pane that ends just now nothing can be read
+      const look = await (before && !before.options.length ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
+      return [id, look === undefined ? before : look?.question] as const;
+    });
+    this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
   }
 
   #take(entities: readonly Entity[]): void {

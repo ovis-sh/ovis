@@ -1,0 +1,72 @@
+import type { Agent, Asked, Screen } from "../agents/agent.ts";
+import { agentOf } from "../agents/index.ts";
+import type { Question } from "../protocol/v1.ts";
+import type { Runtime, State } from "./runtime.ts";
+
+/** One look at a pane with an agent: all of it from one moment. */
+export interface Look {
+  state: State;
+  agent: Agent | undefined;
+  screen: Screen;
+  /** What it asks; without options and `write` where only its terminal shows that. */
+  question: Question | null;
+}
+
+/** For a dialog that only the terminal can show: the person is told that there is one. */
+const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
+
+/**
+ * The questions on the screens of the agents. A question's id says which time it was asked: it is made of the runtime's
+ * mark, which moves on with every change of the status, and of what the dialog says. So the same dialog asked again is
+ * another question, and a question keeps its id when Ovis starts again.
+ */
+export class Questions {
+  /** How often an answer was handed in to a dialog that looks like this one and has this mark: what stands there then is another question. */
+  #answered = new Map<string, number>();
+  #asked = new Map<string, number>();
+
+  constructor(private readonly runtime: Runtime) {}
+
+  /** null for a pane without an agent. */
+  async look(pane: string): Promise<Look | null> {
+    for (;;) {
+      const state = await this.runtime.state(pane);
+      if (!state) return null;
+      const screen = await this.runtime.screen(pane);
+      // the status changed meanwhile: this screen may show the question before or after
+      if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
+      const agent = agentOf(state.agent);
+      const read = agent?.question?.(screen) ?? null;
+      // of a dialog that shows only a part of its command nobody may answer the whole
+      const asked = read && !read.cut ? read : read || state.status === "blocked" ? UNREADABLE : null;
+      return { state, agent, screen, question: asked && this.#question(pane, state, asked) };
+    }
+  }
+
+  /** The same, but given a moment while the screen and the status do not agree: programs tell and draw one a little after the other. */
+  async settled(pane: string): Promise<Look | null> {
+    for (let looks = 1; ; looks++) {
+      const look = await this.look(pane);
+      if (!look?.agent?.question || looks === 5) return look;
+      const { question, state: { status } } = look;
+      if (question ? status === "blocked" && question.options.length > 0 : true) return look;
+      await Bun.sleep(100);
+    }
+  }
+
+  /** An answer to `id` was handed in: from now on what stands there is another question, whose id this answers. */
+  hand(id: string): string {
+    const [like] = id.split("~") as [string];
+    const times = (this.#answered.get(like) ?? 0) + 1;
+    this.#answered.set(like, times);
+    return `${like}~${times}`;
+  }
+
+  #question(pane: string, { mark, since }: State, { cut: _, ...asked }: Asked): Question {
+    const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
+    const times = this.#answered.get(like);
+    const id = times ? `${like}~${times}` : like;
+    if (since === null && !this.#asked.has(id)) this.#asked.set(id, Date.now());
+    return { kind: "question", id, pane, asked: since ?? this.#asked.get(id)!, ...asked };
+  }
+}

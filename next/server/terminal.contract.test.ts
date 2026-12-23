@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { ask } from "./ask.ts";
-import { LIVE, until } from "./live.ts";
+import { LIVE, until } from "./live.fixture.ts";
 
 /** Reads a paste and keys, asks for cursor keys in their other form as full-screen programs do, and shows what came. */
 const PROGRAM = ["sh", "-c", "i=0; while [ $i -lt 90 ]; do echo old $i; i=$((i+1)); done; printf '\\033[?1h\\033[?2004h\\033[2J\\033[Hready \\033[2mgrey\\033[0m\\n'; stty raw -echo; exec cat -v"];

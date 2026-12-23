@@ -1,0 +1,101 @@
+/**
+ * A stand-in for Claude Code in a pane of a test: it draws Claude's box and its question before a command, tells the
+ * runtime its state, and keeps what it was typed and what it made of it. The test gives it orders over a socket.
+ *
+ *   bun scripted.fixture.ts <socket>
+ */
+import { ask } from "./ask.ts";
+import { until } from "./live.fixture.ts";
+
+export interface Told {
+  /** Every byte that was typed. */
+  typed: string;
+  messages: string[];
+  /** The commands somebody answered, each with the option. */
+  answers: string[];
+}
+export interface Orders {
+  /** Asks about these commands, one after the other: the next is on the screen `after` ms after an answer. */
+  ask?: string[];
+  after?: number;
+  /** Words somebody typed in the terminal and did not send. */
+  draft?: string;
+  /** What it does with the next Enter or paste: nothing at all. */
+  deaf?: "enter" | "paste";
+  working?: boolean;
+}
+
+/** Gives it orders, and tells what it did so far. */
+export const scripted = (socket: string) => async (orders: Orders = {}): Promise<Told> =>
+  await until(async () => await (await fetch("http://agent/", { unix: socket, method: "POST", body: JSON.stringify(orders) })).json() as Told);
+
+if (import.meta.main) {
+  const told: Told = { typed: "", messages: [], answers: [] };
+  const said: string[] = [];
+  let asks: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, cursor = 0;
+
+  const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
+  let reported: Promise<unknown> = Promise.resolve();
+  const report = (state = open ? "blocked" : working ? "working" : "idle"): void => {
+    if (herdr) reported = reported.then(() => ask(herdr, "pane.report_agent", { pane_id, source: "scripted", agent: "claude", state }));
+    else process.stdout.write(`\x1b]7501;state=${state}:app=claude-code\x1b\\`);
+  };
+
+  const OPTIONS = ["Yes", "Yes, and don't ask again for this command", "No"];
+  const draw = (): void => {
+    const rule = "─".repeat(process.stdout.columns || 80);
+    const dialog = [rule, " Bash command", "", ` ${asks[0]}`, "", " Do you want to proceed?", ...OPTIONS.map((option, at) => ` ${at === cursor ? "❯" : " "} ${at + 1}. ${option}`), "", " esc to cancel · tab to amend"];
+    const box = [rule, `❯ ${draft || "\x1b[7mT\x1b[0m\x1b[2mry \"fix the login\"\x1b[0m"}`.replaceAll("\n", "\r\n  "), rule, "  ? for shortcuts"];
+    process.stdout.write(`\x1b[2J\x1b[H${[...said.slice(-12), "", ...(open ? dialog : box)].join("\r\n")}`);
+  };
+  const show = async (): Promise<void> => {
+    if (after) { draw(); await Bun.sleep(after); }
+    open = asks.length > 0;
+    cursor = 0;
+    if (open) report();
+    draw();
+  };
+  const press = (key: string): void => {
+    if (key === "\r" && deaf === "enter") { deaf = undefined; return; }
+    if (!open) {
+      if (key === "\r" && draft) { told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
+      else if (key === "\x1b" && working) { working = false; report(); }
+      else if (key >= " " && !key.startsWith("\x1b")) draft += key;
+    } else if (key === "\x1b[A") cursor = Math.max(0, cursor - 1);
+    else if (key === "\x1b[B") cursor = Math.min(OPTIONS.length - 1, cursor + 1);
+    else if (key === "\r") {
+      told.answers.push(`${asks.shift()}: ${OPTIONS[cursor]}`);
+      open = false;
+      report("working");
+      void show();
+      return;
+    }
+    draw();
+  };
+
+  process.stdin.setRawMode(true).on("data", (bytes: Buffer) => {
+    const text = bytes.toString();
+    told.typed += text;
+    for (const [, paste, key] of text.matchAll(/\x1b\[200~([\s\S]*?)\x1b\[201~|(\x1b\[[A-Z]|[\s\S])/g)) {
+      if (key) press(key);
+      else if (deaf === "paste") deaf = undefined;
+      else if (!open) { draft += paste!.replaceAll("\r", "\n"); draw(); }
+    }
+  });
+  Bun.serve({
+    unix: process.argv[2]!,
+    async fetch(request) {
+      const orders = await request.json() as Orders;
+      if (orders.after !== undefined) after = orders.after;
+      if (orders.draft !== undefined) draft = orders.draft;
+      if (orders.deaf) deaf = orders.deaf;
+      if (orders.working !== undefined) { working = orders.working; report(); }
+      if (orders.ask) { asks = orders.ask; await show(); } else draw();
+      await reported;
+      return Response.json(told);
+    },
+  });
+  process.stdout.write("\x1b[?2004h");
+  report();
+  draw();
+}

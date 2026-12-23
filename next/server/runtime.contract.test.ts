@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Entity, Event } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { List } from "./list.ts";
-import { LIVE, type Live, until } from "./live.ts";
+import { LIVE, type Live, until } from "./live.fixture.ts";
 
 /** The list as a person sees it: names instead of the runtime's ids. */
 function shown(entities: readonly Entity[]): unknown {
