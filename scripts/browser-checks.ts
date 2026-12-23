@@ -332,6 +332,7 @@ function buildIndex(root: string): RepoIndex {
     // not the script's: they would tie every script that loads the harness to one another
     const harnesses = new Set<string>();
     const direct = new Set<string>();
+    const reads = new Set<string>();
     const pending = [script];
     while (pending.length > 0) {
       const current = pending.pop()!;
@@ -356,13 +357,13 @@ function buildIndex(root: string): RepoIndex {
         const child = `scripts/${match[1]!}`;
         if (existsSync(join(root, child))) follow(child);
       }
-      // a folder it reads whole, whose files it names as it runs
+      // a folder it reads whole, whose files it names as it runs: also one that is new there, or gone
       for (const match of text.matchAll(/join\(import\.meta\.dir,\s*["']([\w-]+)["']\)/g)) {
-        for (const file of walkFiles(root, `scripts/${match[1]!}`)) if (CODE_FILE.test(file)) follow(file);
+        reads.add(`scripts/${match[1]!}/`);
+        for (const file of walkFiles(root, `scripts/${match[1]!}`)) if (CODE_FILE.test(file) && !TEST_SOURCE.test(file)) follow(file);
       }
     }
     const tokens = new Set<string>();
-    const reads = new Set<string>();
     for (const own of ownScripts) {
       for (const token of extractCouplingTokens(readText(own))) tokens.add(token);
       for (const match of readText(own).matchAll(NAMED_FILE)) reads.add(`${match[1]!}/${match[2]!}`);
@@ -420,6 +421,11 @@ function normalizeTarget(root: string, raw: string): { kind: "surface"; id: stri
  * file's importers mostly lead to apps/host/index.ts, which says nothing: one that names no surface has none.
  */
 export const CLIENT_CODE = /^(?:apps\/web\/src|packages\/(?!hc\/)[\w-]+)\//;
+
+/** Whether what a script reads takes in `path`: a file by its folder and name, or a folder it reads whole ("scripts/cases/"). */
+function readsFile(reads: ReadonlySet<string>, path: string): boolean {
+  return reads.has(path.split("/").slice(-2).join("/")) || reads.has(`${posix.dirname(path)}/`);
+}
 
 /** The surfaces a file's own name belongs to. */
 function surfacesOf(path: string): string[] {
@@ -554,7 +560,7 @@ export function findBrowserChecks(targets: readonly string[], options: { root?: 
       } else if (direct.has(path)) {
         score += 45;
         reasons.push(`imports ${path}`);
-      } else if (index.scriptReads.get(script)!.has(path.split("/").slice(-2).join("/"))) {
+      } else if (readsFile(index.scriptReads.get(script)!, path)) {
         score += 45;
         reasons.push(`reads ${path}`);
       }
