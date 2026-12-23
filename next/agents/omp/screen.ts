@@ -135,6 +135,8 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
   if (keys) return { at, key: keys[chosen[0]!]!, last: true };
   const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;
   if (other >= 0) return to(other, "space");
+  // on the row for own words Enter opens a line to write on
+  if (asked.many && !text && OTHER.test(asked.options[cursor]?.label ?? "Other: ")) return { at, key: "up" };
   if (!text) return kept ? null : asked.many ? { at, key: "enter", last: true } : to(chosen[0]!, "enter", true);
   if (!own) return to(write, "enter");
   // a number or a name may stand there from the start

@@ -22,6 +22,8 @@ it("ticks what is chosen, then hands it in", () => {
   expect(press(several, option("1"))).toMatchObject({ key: "space" });
   expect(press(several, option("2"))).toMatchObject({ key: "down" });
   expect(press(several.replace("❯ ☐", "❯ ☑"), option("1"))).toMatchObject({ key: "enter", last: true });
+  // Enter would open a line to write on there
+  expect(press(several.replace("❯ ☐ Desktop", "  ☑ Desktop").replace("  ☐ Other", "❯ ☐ Other"), option("1"))).toMatchObject({ key: "up" });
 });
 
 it("writes own words in the line or the box that is for them", () => {
