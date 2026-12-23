@@ -644,6 +644,8 @@ command examples and `ovis sdk guide recovery` for a lost response. MCP grants f
 `bun scripts/native-agents-live.ts` checks each task operation with each agent on both runtimes. On its
 own it reports local prerequisites without launching agents. With `--live` it starts a disposable host
 for each runtime and prints one JSON line per cell. The top of the script says what the test PC needs.
+The cells of an agent that is missing or signed out are `unsupported`: they never ran, and the command can
+still exit 0. Read the cells and the `summary` line, not only the exit code.
 
 The `handoffs` mode of the same script has one agent delegate to another, for a single ordered pair or the complete set.
 On a disposable test PC with signed-in Claude Code, Codex and Antigravity, set
