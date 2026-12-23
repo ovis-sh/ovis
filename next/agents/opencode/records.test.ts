@@ -32,6 +32,18 @@ it("tells a call again under its id once it has ended, beside another that still
   expect(await records.detail(record, "2.0")).toBe("command: make\n\ndone");
 });
 
+it("has another mark after each change, also of a row or of what was taken back, and else the same", async () => {
+  const marks = [await records.mark(record)];
+  row(2, "assistant", { time: {}, content: [shell("running", "make")] });
+  marks.push(await records.mark(record));
+  store.run("UPDATE session_message SET data = ? WHERE seq = 2", [JSON.stringify({ time: { completed: 5 }, content: [shell("completed", "make")] })]);
+  marks.push(await records.mark(record));
+  store.run("UPDATE session_v2 SET revert = ?", [JSON.stringify({ messageID: "msg_1" })]);
+  marks.push(await records.mark(record));
+  expect(new Set(marks).size).toBe(4);
+  expect(await records.mark(record)).toBe(marks[3]!);
+});
+
 it("does not go on from a message that was taken back", async () => {
   row(2, "user", { text: "wrong" });
   const { after } = (await records.read(record))!;
