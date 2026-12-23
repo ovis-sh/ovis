@@ -4,6 +4,7 @@ import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
 function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({})) {
@@ -13,7 +14,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
     kind: "herdr", read: none, history: none, running: none, open: none, watched: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
-  const talk = new Talk(runtime, new Questions(runtime), new Receipts(null));
+  const talk = new Talk(runtime, new Questions(runtime), new Receipts(null), new Turns());
   return {
     typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,

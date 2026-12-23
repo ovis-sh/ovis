@@ -6,6 +6,8 @@ import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { Terminals, type Wired } from "./terminals.ts";
+import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -14,19 +16,22 @@ export type Until = (end: () => void) => () => void;
 export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. */
   fetch(request: Request, until?: Until): Promise<Response | null>;
+  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `types`: it may type, not only look. */
+  socket(url: URL, types: boolean): Wired | null;
 }
 
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|terminal)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
  */
 export function createNext(runtime: Runtime, folder: string | null = null, questions = new Questions(runtime), list = new List(runtime, hostname(), 1_000, questions)): Next {
-  const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")));
+  const turns = new Turns(), terminals = new Terminals(runtime, turns);
+  const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
@@ -35,6 +40,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
   };
 
   return {
+    socket({ pathname, searchParams }, types) {
+      const [, pane, what] = PANE.exec(pathname) ?? [];
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+    },
     async fetch(request, until) {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
@@ -42,6 +51,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
       const [, id, what] = PANE.exec(pathname) ?? [];
       if (!id || !what) return failure(404, "not_found", `There is no ${pathname}`);
+      if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket");
       const pane = decodeURIComponent(id);
       const refused = use("POST");
       if (refused) return refused;
