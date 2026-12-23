@@ -382,18 +382,18 @@ describe("the pane beside a Collie and the rest of the page", () => {
 // App draws again for many things the panes do not show. The pane area is memoized so that they cost it nothing, which one
 // prop made anew in App undoes for every person, also with the switch off.
 describe("the pane area while the page draws again with nothing changed", () => {
-  const drawnAgain = async (): Promise<string[]> => {
-    // what a page still loads is a change: wait for a turn that brings none
-    let before = memoProps(page.container, AppPaneSlots);
-    for (let quiet = 0; quiet < 20; quiet++) {
-      await act(async () => { await new Promise<void>((resolve) => { setImmediate(resolve); }); });
-      const now = memoProps(page.container, AppPaneSlots);
-      if (now !== before) { before = now; quiet = 0; }
+  /** The props of the pane area that App makes anew each time it is drawn, none being the page's own change. */
+  const madeAnew = async (): Promise<string[]> => {
+    // what the page still loads changes them too, and is over at some time: only a prop made anew is new every time
+    const deadline = Bun.nanoseconds() + 5e9;
+    for (;;) {
+      const before = memoProps(page.container, AppPaneSlots);
+      const drawn = reactProps(page.one(".app"));
+      await act(async () => { page.window.dispatchEvent(new page.window.PopStateEvent("popstate")); });
+      expect(reactProps(page.one(".app"))).not.toBe(drawn);
+      const changed = changedProps(before, memoProps(page.container, AppPaneSlots));
+      if (changed.length === 0 || Bun.nanoseconds() > deadline) return changed;
     }
-    const drawn = reactProps(page.one(".app"));
-    await act(async () => { page.window.dispatchEvent(new page.window.PopStateEvent("popstate")); });
-    expect(reactProps(page.one(".app"))).not.toBe(drawn);
-    return changedProps(before, memoProps(page.container, AppPaneSlots));
   };
 
   it.each<[string, { collie?: boolean; phone?: boolean; name?: string; split?: SplitState; shown?: string }]>([
@@ -409,7 +409,7 @@ describe("the pane area while the page draws again with nothing changed", () => 
       await chatDrawn();
       if (name) await press(name);
       await shows(shown);
-      expect(await drawnAgain()).toEqual([]);
+      expect(await madeAnew()).toEqual([]);
     }, { collie, view: "chat" });
   });
 });
