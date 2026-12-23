@@ -759,7 +759,7 @@ export function Composer({
       if (result === false) turnedAway?.();
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
-      if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
+      if (typeof result === "string" && (!showsAnswer(result, askedOf) || waitEnded(result))) return;
       if (typeof result === "object" && "withheld" in result) {
         if (sentComments.length || sentAttachments.length || message !== sent) {
           setNote(submitNote("submit_partial", result.note));
@@ -767,7 +767,7 @@ export function Composer({
         }
         withheldDraft.current = { key: draftKey, replacements };
       }
-      if (typeof result !== "boolean" && !waitEnded(result)) setNote(result);
+      if (typeof result !== "boolean") setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
       // a sent image's label typed again is text
