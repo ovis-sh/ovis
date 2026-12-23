@@ -30,9 +30,9 @@ interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; 
 /** Where a viewer is. `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
 interface Place { room: Room; grid: Grid; told: (string | Uint8Array)[]; seen: number; look?: Look }
 
-/** Somebody who looks at a terminal, over all the connections it needs for that. */
+/** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
-  id: string;
+  key: string;
   /** Its connection, and whether it was greeted on it: it is told nothing before. */
   wire: Wire | null;
   greeted: boolean;
@@ -73,15 +73,15 @@ export class Terminals {
 
   #enter(wire: Wire, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
     for (const [id, old] of this.#viewers) if (!old.wire && Date.now() - old.lastHere > COUNTED_MS) this.#viewers.delete(id);
-    const known = this.#viewers.get(query.viewer), before = known?.wire;
-    const viewer = known ?? { id: query.viewer, wire, greeted: false, place: null, typed: 0, last: Promise.resolve(), lastHere: 0 };
-    this.#viewers.set(viewer.id, viewer);
+    const key = `${types} ${pane} ${query.viewer}`, known = this.#viewers.get(key), before = known?.wire;
+    const viewer = known ?? { key, wire, greeted: false, place: null, typed: 0, last: Promise.resolve(), lastHere: 0 };
+    this.#viewers.set(key, viewer);
     clearTimeout(viewer.leaving);
     Object.assign(viewer, { wire, greeted: false });
     before?.close(DONE);
 
     const grid = { columns: query.columns, rows: query.rows }, { place } = viewer;
-    const goesOn = place?.room.pane === pane && query.seen !== undefined && this.#saw(place, query.seen);
+    const goesOn = place !== null && query.seen !== undefined && this.#saw(place, query.seen);
     if (goesOn) {
       place.grid = grid;
       if (place.room.sizing.at(-1) === place) this.#size(place);
@@ -150,10 +150,10 @@ export class Terminals {
     viewer.last = this.turns.take(room.pane, async () => {
       const terminal = await room.terminal.catch(() => null);
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
-      if (!terminal || this.#viewers.get(viewer.id) !== viewer) return;
+      if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
       if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place);
       try { await terminal.type(own); } catch {
-        this.#viewers.delete(viewer.id);
+        this.#viewers.delete(viewer.key);
         const { wire } = viewer;
         this.#leave(viewer, false);
         return wire?.close(AGAIN);
@@ -168,7 +168,8 @@ export class Terminals {
     try { said = JSON.parse(message); } catch { return; }
     const word = ViewerWord.safeParse(said).data;
     if (word?.type === "seen") this.#saw(place, word.frames);
-    if (word?.type === "size" && types) {
+    if (!types) return;
+    if (word?.type === "size") {
       place.grid = { columns: word.columns, rows: word.rows };
       this.#size(place);
     }
@@ -185,17 +186,19 @@ export class Terminals {
   }
 
   #size(place: Place): void {
-    const { room, grid } = place;
+    const { room } = place;
     room.sizing = [...room.sizing.filter((other) => other !== place), place];
-    void room.terminal.then((terminal) => terminal.size(grid), () => {});
+    this.#resize(room);
   }
 
   /** The size goes back to who wanted one before, or to what it is without anybody here. */
   #unsize(place: Place): void {
     const { room } = place, sized = room.sizing.at(-1) === place;
     room.sizing = room.sizing.filter((other) => other !== place);
-    if (sized && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
+    if (sized && room.places.size) this.#resize(room);
   }
+
+  #resize(room: Room): void { void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {}); }
 
   #leave(viewer: Viewer, lost: boolean): void {
     viewer.wire = null;

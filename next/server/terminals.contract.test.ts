@@ -117,10 +117,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
 
   it("lets one who may only look do nothing else", async () => {
     const pane = await shell();
-    const pc = look(terminals, pane, { columns: "100", rows: "30", fit: "always" }), guest = look(terminals, pane, { columns: "40", rows: "10", fit: "always" }, false);
+    // even by the name of one who may do more
+    const viewer = crypto.randomUUID(), pc = look(terminals, pane, { viewer, columns: "100", rows: "30", fit: "always" }), guest = look(terminals, pane, { viewer, columns: "40", rows: "10", fit: "always" }, false);
     await Promise.all([pc.size(), guest.size()]);
     guest.type("echo guest\r");
     guest.say({ type: "size", columns: 40, rows: 10 });
+    guest.say({ type: "own" });
     pc.type("echo own; stty size\r");
     await guest.shows("30 100");
     expect(Bun.stripANSI(guest.text)).not.toContain("guest");

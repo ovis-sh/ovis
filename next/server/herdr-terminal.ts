@@ -52,7 +52,7 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
   const readers = new Map<Reader, { waits: boolean; ahead: number }>();
   const modes = new Map<string, string>();
   let [own, place] = await Promise.all([sizeOf(asked.pid), asked.place()]);
-  let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
+  let grid = wanted ?? own, sized = 0, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
 
   const give = (reader: Reader, state: { ahead: number }, text: string): void => {
     if (!text) return;
@@ -135,14 +135,17 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     });
     return child;
   };
-  /** All it was typed goes through first. It is there for a moment longer where herdr does not answer. */
+  const resize = (to: Grid): void => {
+    grid = to;
+    sized = Date.now();
+    attach.terminal!.resize(to.columns, to.rows);
+  };
+  /** All it was typed goes through first, and its last size. It is there for a moment longer where herdr does not answer. */
   const letGo = async (): Promise<void> => {
     const child = attach;
     if (child.exitCode !== null) return;
-    if (!same(grid, own)) {
-      child.terminal!.resize(own.columns, own.rows);
-      await Bun.sleep(SIZED_MS);
-    }
+    if (!same(grid, own)) resize(own);
+    await Bun.sleep(Math.max(0, sized + SIZED_MS - Date.now()));
     child.terminal!.write(LEAVE);
     const late = setTimeout(() => child.kill(), 1_000);
     await child.exited;
@@ -217,9 +220,8 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
       wanted = next;
       const now = wanted ?? own;
       if (over || moving || same(now, grid)) return;
-      grid = now;
       for (const state of readers.values()) state.waits = true;
-      attach.terminal!.resize(grid.columns, grid.rows);
+      resize(now);
       paint();
     },
     async leave() {
