@@ -203,10 +203,11 @@ export function AppDialogs({
         }}
       /></LazySurface></MachineContext.Provider>}
       <Droplet onOpen={(machineId, paneId) => {
-        if (!machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === paneId)) return;
+        if (!machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === paneId)) return false;
         // Files lists the pane it was opened on, and would open its paths on the new one
         setFilesOpen(false);
         selectTargetRef.current(machineId, paneId);
+        return true;
       }} />
       {settingsOpen && <LazySurface mode="modal" onClose={closeSettings} resetKey={settingsOpen}><SettingsDialog opensAll={() => ownWindowHere(health?.auth) && machineSessions.peek("local")?.socket?.accountOpensAll() === true} withdrawn={() => machineSessions.peek("local")?.socket?.accountReleaseWithdrawn() === true} machines={machines} auth={auth} picturesByDefault={picturesByDefault} herdrVersion={shownHealth?.herdr?.version ?? null} herdrRuntime={shownHealth?.herdr ? shownHealth.herdr.runtime ?? "herdr" : null} herdrCore={shownHealth?.herdr_core ?? null} herdrRuntimeFacts={shownHealth?.herdr_runtime ?? null} herdrRestoreScreen={shownHealth?.herdr?.restore_screen === true} bootId={shownHealth?.web_ui?.boot_id ?? null} onServerRestarted={() => { void readLocalHealth(); void readBridgeHealth(); void load(); }} security={security} open={settingsOpen} section={settingsSection} linkPage={settingsLinkPage} linkSection={settingsLinkSection} onPage={onSettingsPage} onClose={closeSettings} onUsageLogin={(paneId) => { closeSettings(); selectTarget("local", paneId, "terminal"); void load(); }} onOpenPane={(machineId, paneId) => { closeSettings(); selectTarget(machineId, paneId, "terminal"); void load(); }} actions={actions} updates={updates} onEnableNotifications={enableNotifications} saveError={settingsSaveError} savePaused={settingsSavePaused} saveRetrying={settingsSaveRetrying} onRetrySave={retrySettingsSave} overPreview={viewing !== null || diffViewing !== null || webPage !== null} /></LazySurface>}
       {filesDialog}

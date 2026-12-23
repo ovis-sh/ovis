@@ -38,10 +38,9 @@ interface Batch { generation: number | null; day: string; add: Partial<Record<Te
 
 export class HostUse {
   private batch: Batch | null = null;
-  /** the queued messages told as waiting, and whether each was also told as stuck */
-  private readonly waiting = new Map<string, boolean>();
-  /** the counting generation `waiting` is of: a message told before the notice or an off is not told as over after it */
-  private waitingOf: number | null = null;
+  /** the queued messages seen: the counting generation each began in (null: nothing was counted), and whether it was told as stuck.
+   * Of one from before the notice or an off nothing is told after it. */
+  private readonly waiting = new Map<string, { of: number | null; stuck: boolean }>();
 
   constructor(private readonly options: {
     /** the counting generation now, or null while nothing is counted */
@@ -90,21 +89,22 @@ export class HostUse {
   /** What a pane's queue tells its page: a message is told once as waiting, once as stuck if it was, and once as over. */
   queue(messages: readonly PendingMessage[], removed: readonly PendingRemoval[] = []): void {
     const generation = this.options.generation();
-    if (generation !== this.waitingOf) this.waiting.clear();
-    this.waitingOf = generation;
-    if (generation === null) return;
     for (const { id, state, error } of messages) {
-      const known = this.waiting.get(id);
-      const stuck = state === "uncertain" || (state === "held" && error !== undefined);
+      let known = this.waiting.get(id);
       if (known === undefined) {
         if (this.waiting.size >= MAX_WAITING) this.waiting.delete(this.waiting.keys().next().value!);
+        this.waiting.set(id, known = { of: generation, stuck: false });
         this.count("queue_wait");
       }
-      if (stuck && known !== true) this.count("queue_stuck");
-      this.waiting.set(id, known === true || stuck);
+      if (known.of !== generation || known.stuck || !(state === "uncertain" || (state === "held" && error !== undefined))) continue;
+      known.stuck = true;
+      this.count("queue_stuck");
     }
     for (const { id, outcome } of removed) {
-      if (!this.waiting.delete(id)) continue;
+      const known = this.waiting.get(id);
+      if (known === undefined) continue;
+      this.waiting.delete(id);
+      if (known.of !== generation) continue;
       this.count(outcome === "discarded" ? "queue_withdrawn" : outcome === "dismissed" ? "queue_unsure" : "queue_sent");
     }
   }

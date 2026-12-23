@@ -63,11 +63,12 @@ describe("what runs without a page, for the anonymous counts", () => {
     expect(today()).toEqual({ counts: { queue_sent: 1, queue_stuck: 1, queue_wait: 1, queue_withdrawn: 1 }, shown: [] });
   });
 
-  test("a message queued before an off says nothing by how it ended after it", () => {
+  test("a message queued before an off says nothing after it", () => {
     const { telemetry, today } = server();
     telemetry.host.queue([message("a", "queued")]);
     telemetry.change({ enabled: false });
     telemetry.change({ enabled: true });
+    telemetry.host.queue([message("a", "held", "send_failed")]);
     telemetry.host.queue([], [{ id: "a", outcome: "sent" }]);
     expect(today()).toEqual({ counts: {}, shown: [] });
   });

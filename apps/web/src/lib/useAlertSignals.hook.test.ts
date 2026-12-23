@@ -527,7 +527,7 @@ describe("an alert that is over", () => {
     windowIs("front");
     page.setGlobals({ ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
     const failed = { turn_failed: true } as const;
-    const api = await signals({ ...DEFAULT_ALERTS, error: true }, { beside: createElement(SettingsProvider, null, createElement(Droplet, { onOpen: () => {} })) });
+    const api = await signals({ ...DEFAULT_ALERTS, error: true }, { beside: createElement(SettingsProvider, null, createElement(Droplet, { onOpen: () => true })) });
     const card = () => page.window.document.querySelector(".droplet")?.getAttribute("data-phase");
     api.roster(machine("working"));
     await act(async () => { api.status(machine("idle", failed), status("idle", failed)); });

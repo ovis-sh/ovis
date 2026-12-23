@@ -33,7 +33,8 @@ function reducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
-export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string) => void }) {
+/** `onOpen` answers whether the pane was still there to open. */
+export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string) => boolean }) {
   const t = useT();
   const statusIndicators = useSettingsSelector((settings) => settings.statusIndicators);
   const [current, setCurrent] = useState<QueuedDroplet | null>(null);
@@ -212,10 +213,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
             return;
           }
           if (phaseRef.current === "out") return;
-          if (opens) {
-            tally(() => usageCounters.paneUse("in_app_alert", current.machineId));
-            onOpen(current.machineId, current.paneId);
-          }
+          if (opens && onOpen(current.machineId, current.paneId)) tally(() => usageCounters.paneUse("in_app_alert", current.machineId));
           leave();
         }}
         onPointerDown={onPointerDown}

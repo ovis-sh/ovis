@@ -78,7 +78,9 @@ type RailProps = Omit<ChatMinimapProps, "positions"> & {
 const MinimapRail = memo(function MinimapRail({ rows, turnRows, slots, currentSlot, scroller, onJump, onWheel }: RailProps) {
   const t = useT();
   const machineId = useMachineId();
-  useShownCount("minimap", useContext(PaneShownContext) && useMediaQuery("(min-width: 769px)"), machineId);
+  const paneShown = useContext(PaneShownContext);
+  const wide = useMediaQuery("(min-width: 769px)");
+  useShownCount("minimap", paneShown && wide, machineId);
   const count = turnRows.length;
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
