@@ -1,0 +1,156 @@
+/** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
+import { type FileHandle, open } from "node:fs/promises";
+import type { Entry } from "../protocol/v1.ts";
+import type { Records, Stretch } from "./agent.ts";
+
+export type Json = Record<string, any>;
+type Without<Kind, Key extends string> = Kind extends unknown ? Omit<Kind, Key> : never;
+type Tool = Extract<Entry, { type: "tool" }>;
+
+/** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
+export type Told =
+  | Without<Exclude<Entry, Tool>, "id">
+  | { type: "call"; call: string; at: number | null; name: string; input: Json }
+  | { type: "answer"; call: string; ok: boolean; text: string };
+
+/** Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same file. */
+export interface Place { id: string; parent: string | null; prompt: boolean }
+
+interface Line { at: number; end: number; value: Json }
+
+/** A page is made of whole windows of the file, the first of this size, until it has so many entries. */
+const WINDOW = 256 * 1024, PAGE = 40;
+
+/** The whole lines that begin between two bytes. The last line may still be being written: it is no line yet. */
+async function linesIn(file: FileHandle, from: number, to: number): Promise<Line[]> {
+  const start = Math.max(0, from - 1);
+  const { buffer } = await file.read(Buffer.alloc(to - start), 0, to - start, start);
+  const lines: Line[] = [];
+  let at = from === 0 ? 0 : buffer.indexOf(10) + 1;
+  if (from > 0 && at === 0) return lines;
+  for (let end; (end = buffer.indexOf(10, at)) >= 0; at = end + 1) {
+    let value: unknown;
+    try { value = JSON.parse(buffer.toString("utf8", at, end)); } catch { /* a line cut by a crash */ }
+    if (value && typeof value === "object") lines.push({ at: start + at, end: start + end + 1, value });
+  }
+  return lines;
+}
+
+/** The lines without those somebody went back behind; null where a line from `since` on went back behind it. */
+function standing(lines: readonly Line[], place: (line: Json) => Place | null, since = 0): Line[] | null {
+  const kept: Line[] = [];
+  let last: string | null = null;
+  for (const line of lines) {
+    const here = place(line.value);
+    if (here?.prompt && here.parent !== last) {
+      const parent = kept.findLastIndex(({ value }) => place(value)?.id === here.parent);
+      if (parent >= 0) {
+        const [first] = kept.splice(parent + 1);
+        if (line.at >= since && first && first.at < since) return null;
+      }
+    }
+    if (here) last = here.id;
+    kept.push(line);
+  }
+  return kept;
+}
+
+/** The lines from the first on whose answers all have their calls among them, so that no page parts the two. */
+function closed(lines: readonly Line[], tell: (line: Json) => Told[]): Line[] {
+  const told = lines.map(({ value }) => tell(value));
+  let start = 0;
+  for (;;) {
+    const calls = new Set(told.slice(start).flat().flatMap((item) => item.type === "call" ? [item.call] : []));
+    const loose = told.findLastIndex((items, at) => at >= start && items.some((item) => item.type === "answer" && !calls.has(item.call)));
+    if (loose < 0) return lines.slice(start);
+    start = loose + 1;
+  }
+}
+
+/** What a person reads of a call: what the agent says it is for, else the command, the file or the words it is about. */
+const summaryOf = ({ name, input }: { name: string; input: Json }): string =>
+  firstLine(input["command"] === undefined && input["prompt"] === undefined ? null : input["description"]) ?? shownOf(input) ?? firstLine(input["description"]) ?? name;
+
+/** What the agent's screen shows of a call. */
+const shownOf = (input: Json): string | null =>
+  [input["command"], input["file_path"], input["notebook_path"], input["path"], input["pattern"], input["query"], input["url"], input["questions"]?.[0]?.question ?? input["questions"]?.[0]?.title].map(firstLine).find(Boolean) ?? null;
+const firstLine = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim().split("\n")[0]! : null;
+
+/** Everything a tool was given, its texts as they are and not as JSON has them. */
+const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
+  typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
+
+function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
+  const entries: Entry[] = [], shown: string[] = [];
+  const open = new Map<string, { entry: Tool; line: number }>();
+  for (const line of lines) {
+    for (const [index, item] of tell(line.value).entries()) {
+      const id = `${line.at}.${index}`;
+      if (item.type === "answer") {
+        const asked = open.get(item.call);
+        if (asked) asked.entry.ok = item.ok;
+        open.delete(item.call);
+      } else if (item.type === "call") {
+        const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
+        entries.push(entry);
+        open.set(item.call, { entry, line: line.at });
+        shown.push(shownOf(item.input) ?? "");
+      } else {
+        entries.push({ id, ...item });
+        if (item.type === "user" || item.type === "text") shown.push(...item.text.split("\n"));
+        // a call that a message follows was given up
+        if (item.type === "user") open.clear();
+      }
+    }
+  }
+  const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting) };
+}
+
+export function jsonlRecords({ of, tell, place = () => null }: {
+  of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
+}): Records {
+  const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
+    await using file = await open(record);
+    return await read(file, (await file.stat()).size);
+  };
+  return {
+    of,
+    read: (record, from = {}) => reading(record, async (file, size) => {
+      if ("after" in from) {
+        const after = Number(from.after);
+        if (after > size) return null;
+        const lines = standing(await linesIn(file, Math.max(0, after - WINDOW), size), place, after);
+        return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, lines.at(-1)?.end ?? after);
+      }
+      const end = from.before === undefined ? size : Number(from.before);
+      for (let window = WINDOW; ; window *= 4) {
+        const start = Math.max(0, end - window);
+        const lines = standing(await linesIn(file, start, end), place)!;
+        const page = start === 0 ? lines : closed(lines, tell);
+        const read = stretch(page, tell, start === 0 ? null : String(page[0]?.at), lines.at(-1)?.end ?? start);
+        if (start === 0 || read.entries.length >= PAGE) return read;
+      }
+    }),
+    detail: (record, entry) => reading(record, async (file, size) => {
+      const [at, index] = entry.split(".").map(Number) as [number, number];
+      let call: Extract<Told, { type: "call" }> | undefined;
+      for (let from = at, window = WINDOW; from < size;) {
+        const lines = await linesIn(file, from, Math.min(size, from + window));
+        for (const { value } of lines) {
+          const told = tell(value);
+          if (!call) {
+            const item = told[index];
+            if (item?.type !== "call") return null;
+            call = item;
+          }
+          const answer = told.find((item) => item.type === "answer" && item.call === call?.call);
+          if (answer?.type === "answer") return `${givenOf(call.input)}\n\n${answer.text}`;
+        }
+        if (from + window >= size) break;
+        if (lines.length > 0) from = lines.at(-1)!.end; else window *= 4;
+      }
+      return call ? givenOf(call.input) : null;
+    }),
+  };
+}
