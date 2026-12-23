@@ -1,0 +1,110 @@
+import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import * as os from "node:os";
+import { join } from "node:path";
+import { Limits } from "./limits.ts";
+
+const home = mkdtempSync(join(os.homedir(), ".next-limits-")), state = join(home, "ovis");
+const kept = { ...process.env };
+const HOUR = 3_600_000, real = Date.now;
+let later = 0;
+
+/** What was asked: whose key, which address or what the hub was given; and what is answered. */
+let asked: string[] = [], answers: (url: string) => Response = () => Response.json({});
+const maker = spyOn(globalThis, "fetch").mockImplementation((async (url: string, { headers, body }: { headers: Record<string, string>; body?: string }) => {
+  asked.push(`${headers["authorization"]!.slice("Bearer ".length)} ${body ?? url}`);
+  return answers(url);
+}) as typeof fetch);
+const now = spyOn(Date, "now").mockImplementation(() => real() + later);
+
+const write = (name: string, value: unknown): Promise<number> => Bun.write(join(home, name), JSON.stringify(value));
+const token = (claims: unknown): string => `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x`;
+const claude = async (folder: string, id: string, email: string, key: string, expiresAt = Date.now() + HOUR): Promise<void> => {
+  await write(folder === ".claude" ? ".claude.json" : `${folder}/.claude.json`, { oauthAccount: { accountUuid: id, emailAddress: email } });
+  await write(`${folder}/.credentials.json`, { claudeAiOauth: { accessToken: key, expiresAt } });
+};
+/** What is known after the makers have answered. */
+async function read(limits: Limits): Promise<string[]> {
+  limits.now();
+  await Bun.sleep(150);
+  return limits.now().map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
+}
+
+beforeAll(() => { mkdirSync(state); process.env["HOME"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
+afterEach(() => { asked = []; later = 0; });
+afterAll(() => { for (const spy of [maker, now]) spy.mockRestore(); Object.assign(process.env, kept); rmSync(home, { recursive: true }); });
+
+const USAGE = { five_hour: { utilization: 25, resets_at: "2027-01-01T00:00:00Z" }, seven_day: { utilization: 60, resets_at: null }, limits: [{ kind: "weekly_all", percent: 60 }, { kind: "weekly_scoped", group: "weekly", percent: 5, scope: { model: { display_name: "Fable" } } }, { kind: "weekly_scoped", percent: 9 }] };
+const OTHER = { rate_limit: { primary_window: { used_percent: 40, limit_window_seconds: 18_000, reset_at: 1_800_000_000 }, secondary_window: { used_percent: 10, limit_window_seconds: 604_800 } }, plan_type: "pro" };
+// on macOS the keychain of whoever runs this would be asked
+const there = it.skipIf(process.platform === "darwin");
+
+there("reads each account that is signed in here, not a hidden one, and not again before five minutes are over", async () => {
+  await claude(".claude", "one", "one@example.com", "key-one");
+  await claude(".claude-work", "two", "two@example.com", "key-two");
+  await claude(".claude-old", "three", "three@example.com", "key-three", Date.now() - 1);
+  const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" } });
+  await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
+  answers = (url) => Response.json(url.includes("anthropic") ? USAGE : OTHER);
+  const hidden = new Set(["claude:two"]), limits = new Limits(state, () => hidden);
+  const all = ["claude:one, session 0.25, week 0.6, week Fable 0.05", "claude:three, signed_out", "codex:me__shop, session 0.4, week 0.1"];
+  expect(await read(limits)).toEqual(all);
+  expect(asked.map((ask) => ask.split(" ")[0]!).sort()).toEqual(["key-one", codex].sort());
+  expect(limits.now().find(({ id }) => id === "codex:me__shop")).toMatchObject({ plan: "pro", windows: [{ resets: 1_800_000_000_000 }, { resets: null }] });
+
+  asked = [];
+  later = 2 * 60_000;
+  expect(await read(limits)).toEqual(all);
+  expect(asked).toEqual([]);
+  // hidden now, it is gone at once; and with all of them off nobody is asked
+  hidden.add("claude:one");
+  expect(limits.now().map(({ id }) => id)).not.toContain("claude:one");
+  expect(await read(new Limits(state, () => null))).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
+there("keeps the last numbers when the maker does not answer, and waits as long as it says", async () => {
+  await claude(".claude", "one", "one@example.com", "key-one");
+  answers = () => Response.json(USAGE);
+  const limits = new Limits(state, () => new Set(["claude:two", "claude:three", "codex:me__shop"]));
+  await read(limits);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
+  later = 6 * 60_000;
+  expect(await read(limits)).toEqual(["claude:one, session 0.25, week 0.6, week Fable 0.05, failed"]);
+  asked = [];
+  later = 15 * 60_000;
+  await read(limits);
+  expect(asked).toEqual([]);
+  later = 17 * 60_000;
+  await read(limits);
+  expect(asked).toHaveLength(1);
+});
+
+there("has the hub ask where this PC cannot, one account once, and stops at a refused key", async () => {
+  for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true });
+  await claude(".claude", "one", "One@example.com", "key-one", Date.now() - 1);
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  await write("ovis/cliproxy-hidden.json", { accounts: { "claude:cliproxy:before.json": ["index:claude:7"] } });
+  const files = [
+    { provider: "claude", auth_index: "1", name: "one.json", email: "one@example.com" }, { provider: "codex", auth_index: "2", name: "two.json", email: "two@example.com", id_token: { chatgpt_account_id: "shop" } },
+    { provider: "claude", auth_index: "3", name: "off.json", disabled: true }, { provider: "gemini", auth_index: "4" }, { provider: "claude", auth_index: "7", name: "now.json", email: "hidden@example.com" },
+  ];
+  // the hub's calls go out side by side: what each one asks is in its own body
+  maker.mockImplementation((async (url: string, { headers, body }: { headers: Record<string, string>; body?: string }) => {
+    asked.push(`${headers["authorization"]!.slice("Bearer ".length)} ${body ?? url}`);
+    return Response.json(body ? { status_code: 200, body: JSON.stringify(body.includes("anthropic") ? USAGE : OTHER) } : { files });
+  }) as typeof fetch);
+  const hidden = (): Set<string> => new Set(["claude:cliproxy:before.json"]);
+  expect(await read(new Limits(state, hidden))).toEqual(["claude:one, session 0.25, week 0.6, week Fable 0.05", "codex:cliproxy:two.json, session 0.4, week 0.1"]);
+  expect(asked.every((ask) => ask.startsWith("hub-key "))).toBe(true);
+  expect(asked.filter((ask) => ask.includes('"auth_index":"7"'))).toEqual([]);
+  expect(asked.find((ask) => ask.includes('"auth_index":"2"'))).toContain('"chatgpt-account-id":"shop","authorization":"Bearer $TOKEN$"');
+
+  asked = [];
+  maker.mockImplementation((async (url: string) => { asked.push(url); return new Response("", { status: 401 }); }) as unknown as typeof fetch);
+  const limits = new Limits(state, hidden);
+  await read(limits);
+  later = 10 * 60_000;
+  await read(limits);
+  expect(asked).toEqual(["http://hub/v8/management/credentials"]);
+});

@@ -83,15 +83,22 @@ export const Question = z.object({
 });
 export type Question = z.infer<typeof Question>;
 
-/** What is left of one account's allowance, as its program says it. */
+/** What is used of one account's allowance, as its program says it. One account is one entity, also where a hub has it too. */
 export const Limit = z.object({
   kind: z.literal("limit"),
   id,
   agent: id,
+  /** Its address, or another name to know it by. */
   account: z.string(),
-  read: time,
-  /** `used` from 0 to 1. */
-  windows: z.array(z.object({ name: z.string(), used: z.number(), resets: z.nullable(time) })),
+  plan: z.nullable(z.string()),
+  /** When the numbers were read; null before the first time. */
+  read: z.nullable(time),
+  /** `used` from 0 to 1. `of`: what it is about alone, a model say; null for all. Past `resets` it is used no more. */
+  windows: z.array(z.object({ span: z.enum(["session", "day", "week", "month"]), of: z.nullable(z.string()), used: z.number(), resets: z.nullable(time) })),
+  /** What may be used beyond that: money (`currency`) or the program's own credits, spent and at most, or what is left of them. */
+  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()) })),
+  /** Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does not open its keychain. */
+  problem: z.nullable(z.enum(["signed_out", "locked", "failed"])),
 });
 export type Limit = z.infer<typeof Limit>;
 
