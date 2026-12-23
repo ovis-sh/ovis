@@ -1,0 +1,49 @@
+import { readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Records } from "../agent.ts";
+import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+
+const BRAIN = join(homedir(), ".gemini", "antigravity-cli", "brain");
+
+/** The one herdr names, then the newest of all: Antigravity does not say in which folder a conversation was. */
+const of: Records["of"] = async ({ session }) => {
+  const found = await Promise.all((await readdir(BRAIN).catch(() => [])).map(async (name) => {
+    const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
+    return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
+  }));
+  return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
+};
+
+/** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */
+function tell(line: Json): Told[] {
+  const at = Date.parse(line["created_at"]) || null, step: number = line["step_index"];
+  const words: string = line["content"] ?? "";
+  const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
+  switch (line["type"]) {
+    case "USER_INPUT": {
+      const text = (/^<USER_REQUEST>([^]*)<\/USER_REQUEST>/.exec(words)?.[1] ?? words).trim();
+      return text ? [{ type: "user", at, text, files: [] }] : [];
+    }
+    case "PLANNER_RESPONSE": return [
+      ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
+      ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
+      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}) })),
+      ...note(line["error"]),
+    ];
+    // a command that goes on in the background is RUNNING, and has answered all the same
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? "") }];
+    case "ERROR_MESSAGE": return note(line["error"]);
+    default: return [];
+  }
+}
+
+const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
+  ...CommandLine === undefined ? {} : { command: CommandLine }, ...Path === undefined ? {} : { path: Path }, ...toolSummary === undefined ? {} : { description: toolSummary }, ...rest,
+});
+
+export const records = jsonlRecords({
+  of, tell,
+  // going back to an earlier message counts on from its step
+  place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
+});
