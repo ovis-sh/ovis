@@ -30,18 +30,21 @@ export class Chats {
   constructor(private readonly runtime: Runtime) {}
 
   async find(pane: string): Promise<Found> {
+    const at = Date.now();
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const records = state && agentOf(state.agent)?.records;
     if (!records) return { terminal, chat: null };
     const pid = running.processes[0]?.pid, { mark, status } = state, busy = status === "working" || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
-    const at = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
+    const shown = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
-    const agrees = paths[at], sameStatus = busy && last?.mark === mark;
-    const record = agrees ?? (sameStatus || (busy && last?.busy && Date.now() - last.at < CLOSE_MS) ? known : undefined);
-    if (!record) { this.#known.delete(pane); return { terminal, chat: null }; }
-    this.#known.set(pane, { record, pid, mark: agrees ? mark : last!.mark, busy, at: Date.now() });
+    const agrees = paths[shown], sameStatus = busy && last?.mark === mark;
+    const record = agrees ?? (sameStatus || (busy && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
+    // one that looked later may be done before this one: what it saw stays
+    const newest = (this.#known.get(pane)?.at ?? 0) <= at;
+    if (!record) { if (newest) this.#known.delete(pane); return { terminal, chat: null }; }
+    if (newest) this.#known.set(pane, { record, pid, mark: agrees ? mark : last!.mark, busy, at });
     return { terminal, chat: { conversation: Bun.hash(record).toString(36), records, record, sure: agrees !== undefined || sameStatus } };
   }
 
@@ -61,10 +64,12 @@ export class Chats {
     return chat?.conversation === conversation ? await chat.records.detail(chat.record, entry) : null;
   }
 
-  /** By pane, what changes with its chat, for the panes whose chat was read last. */
-  async marks(): Promise<Map<string, string>> {
+  /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
+  async marks(panes: readonly string[]): Promise<Map<string, string>> {
+    this.#watched = this.#watched.filter((pane) => panes.includes(pane));
+    for (const pane of this.#known.keys()) if (!panes.includes(pane)) this.#known.delete(pane);
     const marks = await Promise.all(this.#watched.map(async (pane) => {
-      // a pane that is gone has none
+      // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, chat }) => chat ? `${chat.conversation}.${await chat.records.mark(chat.record)}` : Bun.hash(terminal).toString(36)).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));

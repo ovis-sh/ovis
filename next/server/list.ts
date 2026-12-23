@@ -63,7 +63,7 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, panes } = await this.runtime.read();
-      const [chats] = await Promise.all([this.chats.marks(), this.#ask(panes)]);
+      const [chats] = await Promise.all([this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
       this.#take([this.#pc, ...workspaces, ...panes.map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...this.#asking.values()]);
     } catch (error) {
