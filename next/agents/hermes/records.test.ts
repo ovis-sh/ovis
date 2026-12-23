@@ -23,7 +23,9 @@ it("tells a call again once its answer has come, and nothing of what was taken b
   const next = (await records.read(record, { after: first.after }))!;
   expect(next.entries.at(-1)).toMatchObject({ id: "2.1", ok: false });
   expect(await records.detail(record, "2.1")).toBe("command: make\n\nno rule");
+  const mark = await records.mark(record);
   row("user", "wrong");
+  expect(await records.mark(record)).not.toBe(mark);
   const { after } = (await records.read(record, { after: next.after }))!;
   store.run("UPDATE messages SET active = 0 WHERE id = 4");
   expect(await records.read(record, { after })).toBeNull();

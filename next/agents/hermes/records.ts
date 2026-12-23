@@ -60,11 +60,13 @@ function typed(content: string, at: number): Told[] {
   return content ? [{ type: "user", at, text: skill ? `/${skill} ${more}`.trim() : words, files }] : [];
 }
 
+/** What `/undo` took back is not active any more; what was summarized was said all the same. */
+const SAID = "FROM messages WHERE session_id = ? AND (active = 1 OR compacted = 1)";
+
 function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
   const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
   using store = new Database(record.slice(0, cut), { readonly: true });
-  // what `/undo` took back is not active any more; what was summarized was said all the same
-  const query = store.query<Json, [string, number, number, number]>("SELECT * FROM messages WHERE session_id = ? AND (active = 1 OR compacted = 1) AND id >= ? AND id < ? ORDER BY id DESC LIMIT ?");
+  const query = store.query<Json, [string, number, number, number]>(`SELECT * ${SAID} AND id >= ? AND id < ? ORDER BY id DESC LIMIT ?`);
   return read((from, to, most) => query.all(id, from, to, most).reverse().map((value) => ({ at: value["id"], end: value["id"] + 1, value })));
 }
 
@@ -92,4 +94,10 @@ export const records: Records = {
     const answer = rows(at, END, -1).flatMap(({ value }) => value["role"] === "tool" && value["tool_call_id"] === call.call ? tell(value) : [])[0];
     return [givenOf(call.input), answer?.type === "answer" ? answer.text : ""].filter(Boolean).join("\n\n");
   })),
+  // a row stays as it was written, and is only taken back later
+  mark(record) {
+    const cut = record.lastIndexOf("#");
+    using store = new Database(record.slice(0, cut), { readonly: true });
+    return Promise.resolve(store.query(`SELECT count(*), max(id) ${SAID}`).values(record.slice(cut + 1)).join());
+  },
 };
