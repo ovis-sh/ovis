@@ -4,6 +4,7 @@ import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machi
 import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { changeTime, changeTimes } from "./agentStateSince.ts";
+import { toldStatus } from "./rosterStore.ts";
 import { liveSeqs, newSeqMemory, shownStatus, stateSeqs, type SeenRecord, type SeqMemory } from "./sidebarOrder.ts";
 import { cleanSeen, loadSeen, saveSeen, seenKey, SEEN_LIMIT, subscribeSeen } from "./seenFinishes.ts";
 import { conversationFinishEvidence } from "./panePresentation.ts";
@@ -403,7 +404,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       }
       const presented: SeenPresentation = frontKey !== null && arriving.current === frontKey && pageUse.inUse() ? "new" : "held";
       if (pane && arriving.current === frontKey) arriving.current = null;
-      if (pane?.agent_status === "done" && !pane.background_wait && pane.finish_id !== undefined && pane.finish_id > 0) {
+      if (pane && toldStatus(pane).agent_status === "done" && !pane.background_wait && pane.finish_id !== undefined && pane.finish_id > 0) {
         const answer = conversationFinishEvidence.answer(seenKey(machine.id, epoch, pane.pane_id), pane.finish_id);
         saveSeen(machine.id, epoch, pane.pane_id, pane.finish_id, answer);
         const finish: SeenFinish = { pc: machine.id, epoch, pane: pane.pane_id, id: pane.finish_id, ...(answer === undefined ? {} : { answer }) };

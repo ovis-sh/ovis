@@ -24,7 +24,7 @@ function host() {
     return binding ? [[pane.pane_id, binding]] : [];
   })));
   spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "A", shell_pid: 1, foreground_processes: [{ pid: 2, name: "claude", argv: ["claude"] }] } as never);
-  const asks = new AskBook({ ...askJournal(), send: order => { orders.push(order); return { abort() {}, done: Promise.resolve({ sent: true }), scope: "s" }; }, publish() {}, now: () => Date.now(),
+  const asks = new AskBook({ ...askJournal(), send: order => { orders.push(order); return { abort() {}, done: Promise.resolve({ sent: true }), scope: "s" }; }, publish() {}, waits() {}, now: () => Date.now(),
     roster: async () => askRoster(await passiveSnapshot() as never), gone: async () => false });
   const session = (value: string) => value ? { agent: "claude", kind: "id", value, selection: value, source: "ovis:claude" } : null;
   const passiveSnapshot = async () => ({ herdr_lifetime: "r1", collies: state.collies ?? [state.pane], workspaces: [{ workspace_id: "w" }], tabs: [], agents: [], panes: [

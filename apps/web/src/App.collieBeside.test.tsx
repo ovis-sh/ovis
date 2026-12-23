@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout, setSystemTime, spyOn } from "bun:test";
 import { act, Fragment } from "react";
+import type { Ask, AskState } from "../../../packages/protocol/ask.ts";
 import type { MachineEvent } from "../../../packages/protocol/machines.ts";
-import type { HerdrPane, SessionSnapshot, TabInfo, WorkspaceInfo } from "../../../packages/protocol/protocol.ts";
+import type { AgentStatus, HerdrPane, ServerMessage, SessionSnapshot, TabInfo, WorkspaceInfo } from "../../../packages/protocol/protocol.ts";
 import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { App } from "./App.tsx";
 import { AppPaneSlots } from "./AppPaneSlots.tsx";
@@ -9,6 +10,7 @@ import type { ChatTimelineProps, ChatTimelineRow } from "./components/ChatTimeli
 import * as timelineLoader from "./components/chatTimelineLoader.ts";
 import { installAppGlobals } from "./lib/appWindow.fixture.ts";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
+import { DROPLET_REPEAT_MS, onDroplet } from "./lib/droplet.ts";
 import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
 import { changedProps, memoProps } from "./lib/memoProps.fixture.ts";
 import { actUntil, openPage, reactProps, type Page } from "./lib/page.fixture.ts";
@@ -56,9 +58,14 @@ beforeEach(() => {
 });
 afterEach(async () => { await page.close(); });
 
-interface Shown { push: (snapshot: SessionSnapshot) => Promise<void>; herdrFocus: (pane: string) => Promise<void>; turn: (collie: boolean) => Promise<void>; writes: string[] }
+interface Shown {
+  push: (snapshot: SessionSnapshot) => Promise<void>; herdrFocus: (pane: string) => Promise<void>; turn: (collie: boolean) => Promise<void>; writes: string[];
+  status: (pane: string, status: AgentStatus) => Promise<void>;
+  /** What the PC's socket says, on each of the page's connections. */
+  says: (...messages: ServerMessage[]) => Promise<void>;
+}
 
-async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal", pcs = [], follow = false }: { collie?: boolean; start?: string; view?: "chat" | "terminal"; pcs?: (typeof OTHER_PC)[]; follow?: boolean } = {}): Promise<void> {
+async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal", pcs = [], follow = false, listed }: { collie?: boolean; start?: string; view?: "chat" | "terminal"; pcs?: (typeof OTHER_PC)[]; follow?: boolean; /** the page's own read of the PCs waits for this */ listed?: Promise<void> } = {}): Promise<void> {
   const { window } = page;
   const matchesQuery = (query: string): boolean => wide ? query === "(min-width: 769px)" || query === "(hover: hover) and (pointer: fine)" : query.includes("max-width");
   const matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: matchesQuery(query), media: query });
@@ -82,6 +89,7 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if ((init?.method ?? "GET") !== "GET") writes.push(url.pathname);
     if (url.pathname === "/api/health") return Response.json({ auth: { required: false, authenticated: true, role: "drive" }, herdr: { version: "0.9.5", protocol: 22 } });
+    if (url.pathname === "/api/machines") await listed;
     if (url.pathname === "/api/machines") return Response.json({ machines: machines() });
     if (url.pathname === "/api/session") return Response.json({ snapshot: now });
     if (url.pathname.endsWith("pane/conversation")) return Response.json({ source: "claude-transcript", activity: "idle", turns: [
@@ -109,6 +117,11 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
       turn: (collie) => act(async () => { update({ collie }); }),
       push: (snapshot) => { now = snapshot; return event({ type: "machines", machines: machines() }); },
       herdrFocus: (pane) => event({ type: "machine-message", machine_id: "local", message: { type: "pane-focused", pane_id: pane } }),
+      status: async (pane, status) => {
+        await event({ type: "machine-message", machine_id: "local", message: { type: "pane-status", pane_id: pane, agent_status: status } });
+        await actUntil(() => true, "the frame that draws it");
+      },
+      says: (...messages) => act(async () => { for (const wire of sockets) for (const message of messages) wire.read(message); }),
     });
   } finally {
     await page.render(null);
@@ -411,5 +424,309 @@ describe("the pane area while the page draws again with nothing changed", () => 
       await shows(shown);
       expect(await madeAnew()).toEqual([]);
     }, { collie, view: "chat" });
+  });
+});
+
+const chip = (pane = "c1"): HTMLElement | null => slotOf(pane)?.querySelector<HTMLElement>(".collie-look") ?? null;
+/** What the box of this Chat says its next message names. */
+const chipSays = (pane = "c1"): string | null => chip(pane)?.querySelector(".collie-look-name")?.textContent ?? null;
+const goesWith = (pane = "c1"): string | null => chip(pane)?.querySelector(".collie-look-chip")?.getAttribute("title") ?? null;
+const leaveOut = () => click(chip()!.querySelector<HTMLElement>(".collie-look-out")!);
+
+describe("the worktree the person looks at, in the box of its Collie's Chat", () => {
+  it("is the one beside, follows the next name, and is the last one looked at once it is closed", async () => {
+    await app(async ({ writes }) => {
+      await chatDrawn();
+      expect(chip()).toBeNull();
+      await press("fix-cart");
+      await chatDrawn("o1");
+      expect(chipSays()).toBe("Beside this chat: fix-cart");
+      expect(goesWith()).toBe('Goes with your message: [Worktree open beside this chat: "fix-cart" (/w2)]');
+      // only the Collie is told
+      expect(chip("o1")).toBeNull();
+      await press("fix-tax");
+      expect(chipSays()).toBe("Beside this chat: fix-tax");
+      await click(close("z1")[0]!);
+      await shows("c1*");
+      expect(chipSays()).toBe("Looked at last: fix-tax");
+      expect(writes).toEqual([]);
+    });
+  });
+
+  it("is the one the person went to in the sidebar, and still after a reload", async () => {
+    await app(async () => {
+      await sidebar("w3");
+      await shows("z1*");
+      await sidebar("w1");
+      await tab("c1");
+      await shows("c1*");
+      await chatDrawn();
+      expect(chipSays()).toBe("Looked at last: fix-tax");
+      expect(goesWith()).toBe('Goes with your message: [Worktree I looked at last: "fix-tax" (/w3)]');
+    });
+    await app(async () => { await chatDrawn(); expect(chipSays()).toBe("Looked at last: fix-tax"); });
+  });
+
+  it("stays left out in another tab and back, and is named again by its name", async () => {
+    await app(async () => {
+      await press("fix-cart");
+      await leaveOut();
+      expect(chip()).toBeNull();
+      await shows("c1* o1");
+      await tab("m1");
+      await tab("c1");
+      await shows("c1* o1");
+      await chatDrawn();
+      expect(chip()).toBeNull();
+      await press("fix-cart");
+      expect(chipSays()).toBe("Beside this chat: fix-cart");
+    });
+  });
+
+  it("is none once its worktree is gone, nor the worktree that has its place", async () => {
+    await app(async ({ push }) => {
+      await press("fix-cart");
+      expect(chipSays()).toBe("Beside this chat: fix-cart");
+      await push(roster({ w1: ["m1", "c1"], w3: ["z1"] }));
+      await shows("c1*");
+      expect(chip()).toBeNull();
+      const other = roster();
+      await push({ ...other, workspaces: other.workspaces.map((each) => each.workspace_id === "w2" ? { ...each, label: "fix-login", worktree: { ...each.worktree!, checkout_path: "/elsewhere" } } : each) });
+      expect(chip()).toBeNull();
+    });
+  });
+
+  it("is the one beside the Collie in the person's own split too", async () => {
+    storeSplit(ownSplit("a", here("z1")));
+    await app(async () => {
+      await shows("c1* z1");
+      await chatDrawn();
+      expect(chipSays()).toBe("Beside this chat: fix-tax");
+    });
+  });
+
+  it("is the last one looked at on a phone, where nothing stands beside", async () => {
+    wide = false;
+    await app(async () => {
+      await press("fix-cart");
+      await shows("o1*");
+      await chatDrawn("o1");
+      expect(chip("o1")).toBeNull();
+      await act(async () => { page.window.history.back(); });
+      await shows("c1*");
+      await chatDrawn();
+      expect(chipSays()).toBe("Looked at last: fix-cart");
+    });
+  });
+
+  for (const room of ["wide", "phone"]) it(`is not one whose name was pressed with no pane there to go to (${room})`, async () => {
+    wide = room === "wide";
+    page.window.sessionStorage.setItem("ovis:looked", JSON.stringify([{ machineId: "local", collie: "c1", workspace: "w2", folder: "/w2", told: true, out: false }]));
+    await app(async ({ push }) => {
+      await chatDrawn();
+      await push(roster({ ...PLACES, w2: [] }));
+      await press("fix-cart");
+      await shows("c1*");
+      expect(chip()).toBeNull();
+      // one with a pane is named again
+      await push(roster());
+      await press("fix-cart");
+      await shows(wide ? "c1* o1" : "o1*");
+      if (wide) expect(chipSays()).toBe("Beside this chat: fix-cart");
+    });
+  });
+
+  it("does not exist for another agent of the project, nor with the switch off", async () => {
+    page.window.sessionStorage.setItem("ovis:looked", JSON.stringify([{ machineId: "local", collie: "c1", workspace: "w2", folder: "/w2", told: false, out: false }]));
+    await app(async () => {
+      await chatDrawn("m1");
+      expect(chip("m1")).toBeNull();
+      await tab("c1");
+      await chatDrawn();
+      expect(chipSays()).toBe("Looked at last: fix-cart");
+    }, { start: "m1", view: "chat" });
+    await app(async () => {
+      await chatDrawn();
+      expect(chip()).toBeNull();
+      expect(slotOf("c1").querySelector("textarea")!.hasAttribute("aria-describedby")).toBe(false);
+    }, { collie: false, view: "chat" });
+  });
+});
+
+const NOW = Date.now();
+const card = (state: AskState, id = "q1", rev = 1, at = NOW + rev): Ask =>
+  ({ id, rev, from: "c1", agent: "claude", state, question: "Merge fix-cart?", choices: [{ label: "Merge it" }, { label: "Not yet" }], createdAt: at, updatedAt: at });
+const asks = (...cards: Ask[]): ServerMessage => ({ type: "asks", asks: cards });
+/** The PC as a connection begins: its clock is before every card's, unless `late`. */
+const connects = (late = 0): ServerMessage => ({ type: "features", features: ["machine-events"], connection: "c", herdr_lifetime: "new", server_time: NOW + late });
+const tabSays = (pane: string): string | null => all(`[role="tab"][data-tab-id="${pane}:t"] [data-status]`)[0]?.dataset["status"] ?? null;
+const rowSays = (workspace: string): string | null => all(`[data-workspace="${workspace}"] [data-status]`)[0]?.dataset["status"] ?? null;
+
+describe("a question card of the Collie, for the person who is elsewhere", () => {
+  // the same alert again within DROPLET_REPEAT_MS is left out, also one the case before showed: this clock only goes forward
+  const later = () => { setSystemTime(Date.now() + 10 * DROPLET_REPEAT_MS); };
+  beforeEach(later);
+  afterAll(() => { setSystemTime(); });
+
+  it("marks its row and its tab as any agent that waits for an answer, until it is answered or closed", async () => {
+    await app(async ({ says, status }) => {
+      await says(connects());
+      expect([rowSays("w1"), tabSays("c1")]).not.toContain("blocked");
+      await says(asks(card("open")));
+      expect([rowSays("w1"), tabSays("c1")]).toEqual(["blocked", "blocked"]);
+      expect(tabSays("m1")).not.toBe("blocked");
+      expect(document.title).toStartWith("(1)");
+      // its turn ends: it still asks
+      await status("c1", "done");
+      expect([rowSays("w1"), tabSays("c1")]).toEqual(["blocked", "blocked"]);
+      await says(asks(card("sending", "q1", 2)));
+      expect(tabSays("c1")).toBe("done");
+      // the answer did not arrive
+      await says(asks(card("undelivered", "q1", 3)));
+      expect(tabSays("c1")).toBe("blocked");
+      await says(asks(card("withdrawn", "q1", 4)));
+      expect(tabSays("c1")).toBe("done");
+      expect(document.title).not.toStartWith("(");
+    }, { start: "m1" });
+  });
+
+  it("alerts once for a question, not for its end, and not for one that waited before the page was there", async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    try {
+      await app(async ({ says, status }) => {
+        await status("c1", "working");
+        await says(connects(5), asks(card("open")));
+        await status("c1", "done");
+        expect([tabSays("c1"), ...drops]).toEqual(["blocked"]);
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        expect(drops).toEqual(["c1 blocked"]);
+        // every change of any question tells them all again
+        later();
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        expect(drops).toEqual(["c1 blocked"]);
+        await status("c1", "working");
+        await status("c1", "done");
+        await says(asks(card("withdrawn", "q1", 2), card("withdrawn", "q2", 2)));
+        expect(drops).toEqual(["c1 blocked"]);
+        // the next one is told as ever
+        later();
+        await status("c1", "working");
+        await says(asks(card("open", "q3", 1, NOW + 20)));
+        // the connection is lost and there again
+        const back: ServerMessage = { type: "snapshot", snapshot: NOTICE_SNAPSHOT, features: ["machine-events"] };
+        await says(connects(30), back, asks(card("open", "q3", 1, NOW + 20)));
+        expect([tabSays("c1"), ...drops]).toEqual(["blocked", "c1 blocked", "c1 blocked"]);
+        // answered while it was away: a PC with no question says nothing of them
+        await says(connects(40), back);
+        await actUntil(() => tabSays("c1") !== "blocked");
+      }, { start: "m1" });
+    } finally { stop(); }
+  });
+
+  for (const order of ["before the page has its panes", "between the page's own read and its PC's first roster"]) it(`alerts once for a question that comes ${order}`, async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => { list = resolve; });
+    if (order.startsWith("between")) list();
+    try {
+      await app(async ({ says, push, status }) => {
+        if (order.startsWith("between")) await actUntil(() => rowSays("w1") !== null || tabSays("c1") !== null || all('[role="tab"]').length > 1, "the panes");
+        await says(connects(), asks(card("open")));
+        list();
+        await actUntil(() => tabSays("c1") === "blocked", "the mark");
+        await push(roster());
+        expect(drops).toEqual(["c1 blocked"]);
+        later();
+        await push(roster());
+        await status("c1", "working");
+        await status("c1", "done");
+        expect(drops).toEqual(["c1 blocked"]);
+      }, { start: "m1", listed });
+    } finally { stop(); }
+  });
+
+  it("alerts for no question that waited, nor for one that ended, before the page had its panes", async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => { list = resolve; });
+    try {
+      await app(async ({ says, push }) => {
+        await says(connects(5), asks(card("open")));
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        await says(asks(card("withdrawn", "q1", 2), card("withdrawn", "q2", 2, NOW + 10)));
+        await says(asks(card("open", "q3", 1, NOW + 1)));
+        list();
+        await actUntil(() => tabSays("c1") === "blocked", "the mark");
+        await push(roster());
+        expect(drops).toEqual([]);
+      }, { start: "m1", listed });
+    } finally { stop(); }
+  });
+
+  it("alerts for a prompt of the Collie itself beside its waiting card", async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    try {
+      await app(async ({ says, status }) => {
+        await status("c1", "working");
+        await says(connects(), asks(card("open")));
+        expect(drops).toEqual(["c1 blocked"]);
+        later();
+        await status("c1", "blocked");
+        expect([tabSays("c1"), ...drops]).toEqual(["blocked", "c1 blocked", "c1 blocked"]);
+        later();
+        await status("c1", "working");
+        await status("c1", "done");
+        expect([tabSays("c1"), ...drops]).toEqual(["blocked", "c1 blocked", "c1 blocked"]);
+      }, { start: "m1" });
+    } finally { stop(); }
+  });
+
+  it("alerts for each card that comes while the Collie stands at a prompt of its own, and for no end of one", async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    try {
+      await app(async ({ says, status }) => {
+        await says(connects());
+        await status("c1", "working");
+        await status("c1", "blocked");
+        expect(drops.splice(0)).toEqual(["c1 blocked"]);
+        later();
+        await says(asks(card("open")));
+        expect(drops.splice(0)).toEqual(["c1 blocked"]);
+        later();
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        expect(drops.splice(0)).toEqual(["c1 blocked"]);
+        later();
+        await status("c1", "blocked");
+        await says(asks(card("withdrawn", "q1", 2), card("open", "q2", 1, NOW + 9)));
+        await says(asks(card("withdrawn", "q1", 2), card("withdrawn", "q2", 2, NOW + 10)));
+        expect([tabSays("c1"), ...drops]).toEqual(["blocked"]);
+      }, { start: "m1" });
+    } finally { stop(); }
+  });
+
+  it("leaves the Collie's own Chat as it is: at rest, and its box takes a message", async () => {
+    await app(async ({ says, status }) => {
+      await chatDrawn();
+      const box = () => slotOf("c1").querySelector<HTMLElement>('[role="status"][data-status]')?.dataset["status"];
+      const before = box();
+      await says(connects(), asks(card("open")));
+      expect([tabSays("c1"), box()]).toEqual(["blocked", before]);
+      await status("c1", "working");
+      expect([tabSays("c1"), box()]).toEqual(["blocked", "working"]);
+    }, { view: "chat" });
+  });
+
+  it("changes nothing on a device whose switch is off", async () => {
+    await app(async ({ says }) => {
+      await says(connects());
+      const before = [page.container.innerHTML, document.title];
+      await says(asks(card("open")));
+      expect([page.container.innerHTML, document.title]).toEqual(before);
+    }, { collie: false, start: "m1" });
   });
 });

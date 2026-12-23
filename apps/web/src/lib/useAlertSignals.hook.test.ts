@@ -119,11 +119,12 @@ const alertParams = (prefs: AlertPrefs, turnStart = new Map<string, number>(), {
 });
 
 async function signals(prefs: AlertPrefs = DEFAULT_ALERTS, { beside = null, ...now }: { beside?: ReactNode; alertSound?: boolean; open?: string | null } = {}) {
+  let asking: ReadonlySet<string> = new Set();
   let api!: ReturnType<typeof useAlertSignals>;
   const opened: NotificationTarget[] = [];
   const turnStart = new Map<string, number>();
   const params = alertParams(prefs, turnStart, now);
-  function Probe() { api = useAlertSignals({ ...params, locked: false }); return null; }
+  function Probe() { api = useAlertSignals({ ...params, locked: false, askingOf: () => asking }); return null; }
   await page.render(createElement(Fragment, null, createElement(Probe), beside));
   const target = { current: (to: NotificationTarget) => { opened.push(to); } };
   return {
@@ -132,6 +133,8 @@ async function signals(prefs: AlertPrefs = DEFAULT_ALERTS, { beside = null, ...n
     reconnected: () => api.onRosterOpened(),
     moved: (from: string, to: string) => api.onAlertPaneMoved("local", from, to),
     status: (at: Machine, message: ReturnType<typeof status>) => api.onPaneStatus(at, message, target),
+    /** a question card of the pane begins to wait */
+    ask: (at: Machine) => { asking = new Set(["w1:p1"]); api.onAsk("local", "w1:p1", true, target, [at]); },
     exit: (at: Machine) => api.onPaneExited(at, exited, target),
     /** the pane's turn began `ms` ago */
     workedFor: (ms: number) => { for (const key of turnStart.keys()) turnStart.set(key, Date.now() - ms); },
@@ -452,6 +455,32 @@ describe("one rule for the card, the sound and the page's own notification", () 
     prefs.input = true;
     await pass(1_600);
     expect([cards, tray]).toEqual([[], []]);
+  });
+
+  it("tells a question card beside the agent's own prompt as a question, whatever that prompt asks", async () => {
+    windowIs("away");
+    const api = await signals({ ...DEFAULT_ALERTS, permission: false });
+    const prompt = machine("blocked", { agent_kind: "permission" });
+    api.roster(machine("working"));
+    api.status(prompt, status("blocked"));
+    await settle();
+    expect(shown()).toEqual([]);
+    api.ask(prompt);
+    await settle();
+    expect(shown()).toEqual(["input: waiting for your input"]);
+  });
+
+  it("still tells the agent's own prompt when a question card comes before it is known what the prompt asks", async () => {
+    windowIs("away");
+    const api = await signals({ ...DEFAULT_ALERTS, input: false, permission: true });
+    api.roster(machine("working"));
+    api.status(machine("working"), status("blocked"));
+    api.ask(machine("blocked"));
+    await settle();
+    expect(shown()).toEqual([]);
+    api.roster(machine("blocked", { agent_kind: "permission" }));
+    await settle();
+    expect(shown()).toEqual(["permission: waiting for your permission"]);
   });
 
   it("shows no card for a permission this device does not want, and none before it is known to be one", async () => {

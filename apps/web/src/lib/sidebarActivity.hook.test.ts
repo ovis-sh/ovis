@@ -10,6 +10,7 @@ import { agentRoster } from "./agentRoster.ts";
 import { loadSeen, receiveSeen, saveSeen, seenKey, SEEN_LIMIT } from "./seenFinishes.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { conversationFinishEvidence } from "./panePresentation.ts";
+import { RosterStore } from "./rosterStore.ts";
 import { shareSeen } from "./api.ts";
 import { PAGE_USE } from "./presence.ts";
 
@@ -1000,6 +1001,15 @@ describe("sidebar finish acknowledgement through React effects", () => {
     expect(loadSeen("local", "server-a")).toEqual({});
     await client.update(roster({ a: 1 }));
     expect(client.status("a")).toBe("done");
+  });
+
+  it("marks the finish of an agent whose question card waits, which its Chat shows", async () => {
+    const store = new RosterStore();
+    store.setMachines(roster({ a: 1 }));
+    store.setAsking("local", new Set(["a"]));
+    const client = await open(store.roster, "a");
+    expect(client.status("a")).toBe("blocked");
+    expect(loadSeen("local", "server-a")).toEqual({ a: 1 });
   });
 
   it("does not cache a retired epoch's scope again while it retires", async () => {

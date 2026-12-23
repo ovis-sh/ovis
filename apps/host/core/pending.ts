@@ -20,6 +20,7 @@ import { closeMention } from "../agents/common/command-driver.ts";
 import { agySelectionToSend } from "./agy-redraw.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
 import { CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed } from "./claude-live-box.ts";
+import { createClaudeStart, type PaneInput } from "./claude-start.ts";
 import { AGENT_PICKER_MESSAGE, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
 import { maskedPrompt } from "./masked-prompt.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
@@ -28,10 +29,11 @@ import { queuePane } from "./native-queue.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { AttachmentView, TerminalSighting } from "./terminals.ts";
 import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import type { Writer } from "../terminal/input-ledger.ts";
+import { inputLedger, type Writer } from "../terminal/input-ledger.ts";
 import { typingGuards } from "../terminal/input-guard.ts";
 import { claudeGeneration, foregroundChoice, localClaude, unlessOvertaken } from "../agents/claude/claude-selection.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
+import { claudeCommandLines } from "../agents/claude/transcript-claude.ts";
 import { HerdrError, type HerdrFailureView, paneFarProcesses, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { claudeHeldIsGrey, isClaudeHeld } from "../agents/claude/claude-input.ts";
@@ -85,6 +87,8 @@ export type FirstMessageOwner = { readonly firstMessages: true };
 export const FIRST_MESSAGE_OWNER: FirstMessageOwner = { firstMessages: true };
 export type PendingOwner = Client | FirstMessageOwner;
 export type Asked = FirstMessageAsk & { page: Client | undefined; paneId: string | null; left: boolean; fault: { code: string; message: string } | null;
+  /** what had gone into the pane as its launch began */
+  from: PaneInput;
   /** what happened to a pane before the request knew which pane is its own (herdr may tell of the pane before it answers the create) */
   early: Map<string, { left: boolean; fault: { code: string; message: string } | null }> };
 const PANE_GONE = "pane_not_found";
@@ -162,8 +166,8 @@ const PI_EXTENSION_MISSING = { code: "input_not_ready", message: "The web UI's p
 const TYPED_WHILE_WAITING = { code: "typed_while_waiting", message: "Something was typed in this terminal while omp was starting. Check its input line there, then send this message" };
 const FIRST_MESSAGE_RECEIPTS = 8;
 
-export function createPendingDelivery({ options, clients, devices, attachments, sight, serialize, laneBusy = () => true, lastTyped, typedInto = () => 0, captureLifetime, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
-  options: { pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; openCodeStateDir?: string; codexHome?: string;
+export function createPendingDelivery({ options, clients, devices, attachments, sight, serialize, laneBusy = () => true, lastTyped, typedInto = () => 0, launchedAs = () => false, captureLifetime, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
+  options: { pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; claudeStartPollMs?: number; claudeStartMs?: number; openCodeStateDir?: string; codexHome?: string;
     currentLifetime?: () => string | undefined; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
   clients: Set<Client>;
   devices?: Pick<DeviceStore, "canDrive" | "gated" | "onRevoke" | "endWithGate">;
@@ -173,6 +177,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   serialize: <T>(paneId: string, task: () => T | Promise<T>) => Promise<T>;
   lastTyped: ReadonlyMap<string, number>;
   typedInto?: (paneId: string) => number;
+  /** `argv` is the command line of the last launch in the pane, and of no other agent there */
+  launchedAs?: (paneId: string, argv: readonly string[]) => boolean;
   captureLifetime?: () => () => boolean;
   submitText: ReturnType<typeof createSubmitText>;
   authorizeSocket: (client: Client) => void;
@@ -662,8 +668,24 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   const omoUnpinnedFault = (id: PendingIdentity): typeof TARGET_CHANGED | undefined => omoUnpinned(id) ? TARGET_CHANGED : undefined;
   /** what OmO's holder lookup needs of a pane not read in this check: its cwd as the tracker knows it */
   const omoPaneOf = (paneId: string): HerdrPane => ({ pane_id: paneId, cwd: omo.sessionOf(paneId)?.cwd ?? null } as HerdrPane);
+  const paneInput = (paneId: string): PaneInput => ({ typed: typedInto(paneId), sent: inputLedger.messageMark(paneId) });
+  const claudeStart = createClaudeStart({
+    input: paneInput,
+    own: async (paneId, processes: ProcessInfo | undefined) => (await claudeCommandLines(paneId, processes)).some((argv) => launchedAs(paneId, argv)),
+    asks: async (paneId) => {
+      const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
+      return parseInteractivePrompt("claude", screen, null, true) !== null || registry.waits("claude", screen);
+    },
+    named: async (paneId) => await foregroundChoice(paneId) !== null,
+    conversation: claudeGeneration,
+    launched: (item) => launchBound.has(item) && localClaude(item.identity.agent),
+    open: (item) => launchBoundIn(item.paneId).includes(item),
+    drain: drainPending,
+    hold: holdFor,
+    pollMs: options.claudeStartPollMs, startMs: options.claudeStartMs,
+  });
   const { learn, holdChangedLaunch, learnLaunched, bindLaunched } = createLaunchBinding({ launchBound, launchedNames, launchBoundIn, holdFor, processName,
-    currentIdentity, runsOtherProgram });
+    currentIdentity, runsOtherProgram, claudeStart });
   /**
    * Its process is the agent's in front of the pane, as a command outcome picks it (agentProcessInFront): `bound`
    * (the process a message was bound to, or its launch reported) while it is among those in front, else the
@@ -1178,10 +1200,11 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   function askFirstMessage(requester: string | null): FirstMessageAsk {
     const ask: Asked = {
       page: requester === null ? undefined : [...clients].find((client) => client.data.connectionId === requester && present(client)),
-      paneId: null, left: false, fault: null, early: new Map(),
+      paneId: null, left: false, fault: null, early: new Map(), from: { typed: 0, sent: 0 },
       at: (paneId) => {
         if (ask.paneId !== null) return;
         ask.paneId = paneId;
+        ask.from = paneInput(paneId);
         const before = ask.early.get(paneId);
         ask.early.clear();
         if (before?.left) ask.left = true;
@@ -1201,7 +1224,6 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    */
   async function queueFirstMessage(paneId: string, raw: string, kind: string, requester: string | null | FirstMessageAsk = null, launchedPid: number | null = null, current = captureLifetime?.()): Promise<PendingMessage> {
     const text = pendingText(raw), submittedClaude = localClaude(kind) ? claudeGeneration(paneId) : undefined;
-    const cold = localClaude(kind) && !submittedClaude && !laneBusy(paneId);
     const ask = typeof requester === "object" && requester !== null ? requester as Asked : askFirstMessage(requester) as Asked;
     ask.at(paneId);
     const page = ask.page;
@@ -1223,7 +1245,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
           && runsAgentProgram(processes?.foreground_processes?.find((entry) => entry.pid === identity.processPid) ?? {}, kind)
           ? { processPid: identity.processPid, processBirth: identity.processBirth } : {};
       const sessions = identity.agent === kind
-        ? { session: identity.session, codexSelection: identity.codexSelection, claudeSelection: submittedClaude, claudeRecovery: cold ? identity.claudeSelection : undefined,
+        ? { session: identity.session, codexSelection: identity.codexSelection, claudeSelection: submittedClaude,
           agySelection: identity.agySelection, agyVisit: identity.agyVisit, omoSession: identity.omoSession ?? null,
           ...(identity.omoSessionHeld ? { omoSessionHeld: true } : {}), claudeSession: identity.claudeSession ?? null } : { session: null };
       // hc can still report Codex as idle after the shell returns. Remote process IDs cannot pin a send here.
@@ -1240,14 +1262,18 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         target, false, false, attended ? ask.fault ?? noPiSession ?? noOmoSession : FIRST_MESSAGE_UNATTENDED);
       launchBound.add(item);
       if (kind === "omp" && !ompStarts.has(paneId)) ompStarts.set(paneId, { typed: typedCount(paneId), until: Date.now() + (options.ompStartupMs ?? OMP_STARTUP_MS) });
-      learn(item, identity, shellPid, processes, held);
+      claudeStart.begin(item, ask.from);
+      const lost = learn(item, identity, shellPid, processes, held);
       // asked again: the first listing above is a send, and a page whose socket it closes has left by now
       if (attended && present(page) && !ask.left) {
         requesters.set(item, page);
         requested.set(page, (requested.get(page) ?? new Set()).add(item));
       } else if (attended) pending.holdItem(item, FIRST_MESSAGE_UNATTENDED);
+      if (!lost) await claudeStart.bind(item, identity, processes);
       return item.message;
     }).finally(() => ask.end());
+    const queued = pending.get(FIRST_MESSAGE_OWNER, paneId, message.id);
+    if (queued) claudeStart.watch(queued);
     drainPending(paneId);
     return { ...message };
   }
