@@ -16,7 +16,7 @@ const END = "\x1b[?9001", CLEAR = "\x1b[H\x1b[2J", ALTERNATE = "\x1b[?1049h";
 const styled = (paint: string): string => paint.split("\x1b").map((part, at) =>
   at === 0 ? part : /^\[[\d;:]*m/.test(part) ? `\x1b${part}` : part.replace(/^(?:\[[0-?]*[ -/]*[@-~]|\][^\p{Cc}]*\p{Cc}?|[PX^_].*|[ -/]*[0-Z\\^-~])/su, "")).join("");
 
-const KEYS: Record<string, number> = { enter: 13, tab: 9, esc: 27, space: 32, backspace: 127 };
+const KEYS: Record<string, number> = { enter: 13, tab: 9, esc: 27, escape: 27, space: 32, backspace: 127 };
 const ARROWS: Record<string, string> = { up: "A", down: "B", right: "C", left: "D" };
 const WITH: Record<string, number> = { shift: 1, alt: 2, ctrl: 4 };
 
@@ -32,7 +32,7 @@ function bytesOf(key: string, paint: string): string {
   // a letter with shift is a key of its own ("A")
   const shiftable = !held.includes("shift") || name! in KEYS;
   // kitty's way, where a program asks for it: the keys whose old bytes mean two things
-  if (code !== undefined && shiftable && paint.split("\x1b").some((part) => /^\[=[1-9]\d*;1u/.test(part)) && (mask || name === "esc")) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
+  if (code !== undefined && shiftable && paint.split("\x1b").some((part) => /^\[=[1-9]\d*;1u/.test(part)) && (mask || code === 27)) return `\x1b[${code}${mask ? `;${mask + 1}` : ""}u`;
   if (key === "shift+tab") return "\x1b[Z";
   if (code === undefined || held.includes("shift") || (held.includes("ctrl") && !/^[a-z]$/.test(name!))) throw new Error(`No key ${key}`);
   return `${held.includes("alt") ? "\x1b" : ""}${String.fromCodePoint(held.includes("ctrl") ? code & 31 : code)}`;

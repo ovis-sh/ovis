@@ -107,7 +107,7 @@ export class Talk {
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
       access?.throwIfAborted();
-      await this.runtime.type(pane, { key: state.status === "working" && agent?.queueKey || "enter" });
+      for (const key of (state.status === "working" && agent?.queueKey || "enter").split(" ")) await this.runtime.type(pane, { key });
 
       const command = words.startsWith("/"), shown = times(before.screen, words);
       let empty = 0;
