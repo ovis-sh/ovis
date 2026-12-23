@@ -28,6 +28,7 @@ import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { createPaneAlert } from "./pane-alert.ts";
 import { PaneRests } from "./pane-rests.ts";
+import { statusForQueue } from "./queue-status.ts";
 import { StatusVerification } from "./status-verification.ts";
 import { createTurnLooks } from "./turn-looks.ts";
 import type { SessionManager } from "./session-manager.ts";
@@ -379,22 +380,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (status === "working" && (event || (before !== undefined && before !== "working"))) claudeAgents.busy(paneId, "herdr");
     else if (status !== "working") claudeAgents.quiet(paneId, event);
   }
-  /**
-   * The status the pane's queued input goes by: a Claude pane shown at rest while a busy signal
-   * whose turn was never written holds it (ClaudeSubagentStatus.holdsQueue) is not ready for it.
-   * Nor is one whose turn Claude resumed by itself (a /loop wakeup, a scheduled task, a background
-   * task's notice) and no rest was written since, which herdr may still read at rest, or at rest
-   * again (loopHolds, #3494): that hold is the transcript's alone, so no word of herdr's begins or
-   * ends it.
-   */
+  /** The status the pane's queued input goes by (queue-status.ts). */
   function queueStatus(paneId: string, status: AgentStatus): AgentStatus {
-    if (!isAgentAtRest(status)) return status;
-    if (roster.agent(paneId) === "copilot" && turns.get(paneId)?.stopped?.kind === "copilot") return "working";
-    if (roster.agent(paneId) !== "claude") return status;
-    // nor one at rest on its Stop hook's word alone: another Stop hook may keep the turn going (turns.checkStops), and a
-    // queued message typed into it would be taken in mid-turn. herdr's own rest releases it
-    if (turns.get(paneId)?.stopped) return "working";
-    return (turns.get(paneId)?.heard === "working" && claudeAgents.holdsQueue(paneId)) || claudeAgents.loopHolds(paneId) ? "working" : status;
+    return statusForQueue(paneId, status, { roster, turns, claudeAgents });
   }
   const stopSubmitted = onChatSubmitted((paneId, prompt, sentAt) => {
     lifetime.observe();
