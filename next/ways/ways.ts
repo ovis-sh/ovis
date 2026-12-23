@@ -52,7 +52,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
-    await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(window, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
+    await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(globalThis, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
     await open("/next/");
     await page.getByRole("button", { name: "쓰래드리퍼" }).tap();
     deepEqual(await page.locator(".workspace .title").allTextContents(), ["--retry 옵션", "첫 화면 문구"]);
