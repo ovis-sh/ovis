@@ -78,7 +78,8 @@ async function startCore(): Promise<Live> {
     async [Symbol.asyncDispose]() {
       // the terminals live on in a process of their own: only a core that is asked to stop ends that too
       await hc("server", "start").catch(() => undefined);
-      await hc("server", "stop").catch(() => undefined);       rmSync(root, { recursive: true, force: true });
+      await hc("server", "stop").catch(() => undefined);
+      rmSync(root, { recursive: true, force: true });
     },
   };
 }
