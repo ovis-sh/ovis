@@ -36,7 +36,7 @@ function saidBy(row: Json): Told[] {
       const reasoning = String(row["reasoning"] ?? "").trim(), called = parsed(row["tool_calls"] ?? "[]") as Json[] | null;
       return [
         ...reasoning ? [{ type: "thinking" as const, at, text: reasoning }] : [],
-        ...text ? [{ type: row["display_kind"] === "failed_turn" ? "note" as const : "text" as const, at, text }] : [],
+        ...text ? [row["display_kind"] === "failed_turn" ? { type: "note" as const, at, text, failed: true as const } : { type: "text" as const, at, text }] : [],
         ...(called ?? []).map((call): Told => {
           const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = inputOf(given);
           // a tool that is loaded only when it is called, called by way of another

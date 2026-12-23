@@ -2,6 +2,7 @@ import { DEFAULT_DARK_ANSI } from "./ghostty/ansiPalette.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
 import type { RendererTheme } from "./ghostty/renderer.ts";
 import { fromLab, lab } from "./colorMath.ts";
+import { type RowShape, shapeOf, sketch } from "./foldShape.ts";
 import { canPanTerminalGrid, forwardWheel } from "./terminalWheel.ts";
 import { viewRows, type ScreenCell, type ScreenLine, type ScreenRows } from "./terminalScreen.ts";
 import { GHOSTTY_DREW_EVENT } from "./ghostty/viewMoved.ts";
@@ -305,18 +306,29 @@ const cursorStyle = (shape: FoldCursor["shape"], theme: RendererTheme): string =
  * column (a write that filled the row, waiting to wrap) it stands on the last cell, as xterm draws it.
  */
 export function rowHtml(line: ScreenLine, cols: number, theme: RendererTheme, scratch: ScreenCell, minimumContrast = 1, cursor: FoldCursor | null = null): string {
+  return cellsHtml(line, 0, endOf(line, cols, scratch, cursor), cols, theme, scratch, minimumContrast, cursor);
+}
+
+const cursorColumn = (cursor: FoldCursor | null, cols: number): number => cursor === null || cursor.x < 0 ? -1 : Math.min(cursor.x, cols - 1);
+
+/** The column after the last cell that shows something. `goesOn`: the next row is the rest of this one, and a space between them counts. */
+function endOf(line: ScreenLine, cols: number, scratch: ScreenCell, cursor: FoldCursor | null, goesOn = false): number {
   let end = 0;
   for (let x = 0; x < cols; x++) {
     const cell = line.getCell(x, scratch);
     if (!cell) break;
-    if (!blank(cell)) end = x + Math.max(1, cell.getWidth());
+    if (!blank(cell) || (goesOn && cell.getChars())) end = x + Math.max(1, cell.getWidth());
   }
-  const at = cursor === null || cursor.x < 0 ? -1 : Math.min(cursor.x, cols - 1);
-  if (at >= 0) end = Math.max(end, at + 1);
+  return Math.max(end, cursorColumn(cursor, cols) + 1);
+}
+
+/** `aligned`: a wide letter is as wide as two of the others, whatever the font makes of it, for what stands behind it in a table. */
+function cellsHtml(line: ScreenLine, from: number, end: number, cols: number, theme: RendererTheme, scratch: ScreenCell, minimumContrast: number, cursor: FoldCursor | null, aligned = false): string {
+  const at = cursorColumn(cursor, cols);
   let html = "";
   let text = "";
   let style = "";
-  for (let x = 0; x < end; x++) {
+  for (let x = from; x < end; x++) {
     const cell = line.getCell(x, scratch);
     if (!cell) break;
     if (cell.getWidth() === 0) continue;
@@ -330,6 +342,12 @@ export function rowHtml(line: ScreenLine, cols: number, theme: RendererTheme, sc
       style = next;
       continue;
     }
+    if (aligned && cell.getWidth() === 2) {
+      html += `${run(text, style)}<span class="terminal-fold-double"${next ? ` style="${next}"` : ""}>${escapeHtml(drawn)}</span>`;
+      text = "";
+      style = next;
+      continue;
+    }
     if (next !== style) {
       html += run(text, style);
       text = "";
@@ -338,6 +356,21 @@ export function rowHtml(line: ScreenLine, cols: number, theme: RendererTheme, sc
     text += drawn;
   }
   return html + run(text, style);
+}
+
+/** A row in its shape, with all its cells in their order. */
+function shapedHtml(shape: RowShape, used: number, end: number, cells: (from: number, to: number) => string): string {
+  if (shape.gives) {
+    let html = "", at = 0;
+    // a coloured row goes on to its end behind the last sign
+    for (const [from, to] of end > used ? [...shape.gives, [used, end] as const] : shape.gives) {
+      html += `<span>${cells(at, from)}</span><span class="gives" style="flex-grow:${to - from}">${cells(from, to)}</span>`;
+      at = to;
+    }
+    return `<div class="terminal-fold-one">${html}<span>${cells(at, end)}</span></div>`;
+  }
+  const { hang = 0, until = end } = shape, rest = cells(hang, until) + (until < end ? `<span hidden>${cells(until, end)}</span>` : "");
+  return hang ? `<div class="terminal-fold-hangs" style="--hang:${hang}"><span>${cells(0, hang)}</span>${rest}</div>` : rest;
 }
 
 const trimUrl = (url: string): string => {
@@ -387,7 +420,12 @@ export interface TerminalFoldOptions {
   onTap: () => void;
   onLink: (target: FoldLinkTarget, event: MouseEvent) => boolean;
   onPan: () => void;
+  /** Rules, boxes, lists, bars and tables are drawn for the width there is (foldShape.ts), and not broken as text. */
+  shapes?: boolean;
 }
+
+const element = (name: string): HTMLDivElement => Object.assign(document.createElement("div"), { className: name });
+const hasOnly = (parent: HTMLElement, children: readonly HTMLElement[]): boolean => parent.children.length === children.length && children.every((child, i) => parent.children[i] === child);
 
 type CaretDocument = Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
 const caretAt = (x: number, y: number): { node: Node; offset: number } | null => {
@@ -400,12 +438,17 @@ const caretAt = (x: number, y: number): { node: Node; offset: number } | null =>
   return range ? { node: range.startContainer, offset: range.startOffset } : null;
 };
 
-export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { foreign, wrap, onWide, onDrawn, onTap, onLink, onPan }: TerminalFoldOptions): TerminalFold {
-  const view = document.createElement("div");
-  view.className = "terminal-fold";
+export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { foreign, wrap, onWide, onDrawn, onTap, onLink, onPan, shapes = false }: TerminalFoldOptions): TerminalFold {
+  const view = element("terminal-fold");
   view.setAttribute("aria-hidden", "true");
   const rows: HTMLDivElement[] = [];
   const drawn: string[] = [];
+  // the rows of a table move sideways together, and it stays where it was moved to while other rows come and go
+  let wide: readonly boolean[] = [];
+  const tables: HTMLDivElement[] = [];
+  let held: string[][] = [];
+  const probe = element("terminal-fold-probe");
+  probe.innerHTML = `<span>${"0".repeat(16)}</span>`;
   // the rows drawn: libghostty's while it holds the screen (terminalScreen.ts viewRows)
   const reader = (): ScreenRows => viewRows(term);
   let active = false;
@@ -465,6 +508,26 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     if (Math.abs(xterm.scrollLeft - scroll) >= 1) xterm.scrollLeft = scroll;
     xterm.style.left = Math.round(left) !== 0 ? `${Math.round(left)}px` : "";
   };
+  /** Puts the rows of each table in a box of its own, and takes them out again. */
+  const gather = (texts: readonly string[]): void => {
+    const parts: HTMLElement[] = [probe], inside: HTMLElement[][] = [], before = held;
+    held = [];
+    for (const [y, row] of rows.entries()) {
+      if (!wide[y]) { parts.push(row); continue; }
+      if (!wide[y - 1]) { parts.push(tables[inside.length] ??= element("terminal-fold-table")); inside.push([]); held.push([]); }
+      inside.at(-1)!.push(row);
+      held.at(-1)!.push(texts[y]!);
+    }
+    if (hasOnly(view, parts) && inside.every((children, i) => hasOnly(tables[i]!, children))) return;
+    const moved = tables.map(({ scrollLeft }) => scrollLeft);
+    view.replaceChildren(...parts);
+    for (const [i, children] of inside.entries()) {
+      tables[i]!.replaceChildren(...children);
+      // the one it has most rows in common with: another may have the same lines, and the same head
+      const common = before.map((texts) => texts.filter((text) => /[\p{L}\p{N}]/u.test(text) && held[i]!.includes(text)).length), most = Math.max(0, ...common);
+      tables[i]!.scrollLeft = most ? moved[common.indexOf(most)]! : 0;
+    }
+  };
   const draw = (start: number, end: number): void => {
     const theme = term.options.theme ?? {};
     const grid = screen();
@@ -474,8 +537,7 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     view.style.color = theme.foreground ?? "";
     view.style.background = theme.background ?? "";
     while (rows.length < term.rows) {
-      const row = document.createElement("div");
-      row.className = "terminal-fold-row";
+      const row = element("terminal-fold-row");
       view.append(row);
       rows.push(row);
       drawn.push("");
@@ -488,14 +550,31 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     const scratch = buffer.getNullCell();
     const shape = term.cursorShape();
     const cursorY = buffer.baseY + buffer.cursorY - buffer.viewportY;
+    const lineAt = (y: number): ScreenLine | undefined => buffer.getLine(buffer.viewportY + y);
+    const cursorAt = (y: number): FoldCursor | null => shape !== null && y === cursorY ? { x: buffer.cursorX, shape } : null;
+    const contrast = term.options.minimumContrastRatio ?? 1;
+    let texts: string[] = [], shaped: RowShape[] = [];
+    if (shapes) {
+      if (!probe.isConnected) view.prepend(probe);
+      const cell = probe.firstElementChild!.getBoundingClientRect().width / 16;
+      view.style.setProperty("--fold-cell", `${cell}px`);
+      // nothing is measured in a box that is not shown
+      const room = Math.floor(probe.getBoundingClientRect().width / cell + 0.01) || term.cols;
+      texts = rows.map((_, y) => { const line = lineAt(y); return line ? sketch(line, term.cols, scratch, cursorAt(y)?.x) : ""; });
+      shaped = texts.map((text, y) => shapeOf(text, term.cols, room, texts[y - 1], texts[y + 1]));
+      wide = shaped.map((shape) => shape.wide === true);
+      // what stands above and under a row is part of its shape
+      [start, end] = [0, term.rows - 1];
+    }
     for (let y = Math.max(0, start); y <= Math.min(end, term.rows - 1); y++) {
-      const line = buffer.getLine(buffer.viewportY + y);
-      const cursor = shape !== null && y === cursorY ? { x: buffer.cursorX, shape } : null;
-      const html = line ? rowHtml(line, term.cols, theme, scratch, term.options.minimumContrastRatio ?? 1, cursor) : "";
+      const line = lineAt(y), cursor = cursorAt(y);
+      const html = !line ? "" : !shapes ? rowHtml(line, term.cols, theme, scratch, contrast, cursor)
+        : shapedHtml(shaped[y]!, texts[y]!.trimEnd().length, endOf(line, term.cols, scratch, cursor, lineAt(y + 1)?.isWrapped), (from, to) => cellsHtml(line, from, to, term.cols, theme, scratch, contrast, cursor, wide[y]));
       if (html === drawn[y]) continue;
       drawn[y] = html;
       rows[y]!.innerHTML = html;
     }
+    if (shapes) gather(texts);
     align();
     onDrawn();
   };
@@ -537,6 +616,8 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
   const measured = new ResizeObserver(() => sync());
   const grid = screen();
   if (grid) measured.observe(grid);
+  // how much fits is the shapes' own business; text wraps by itself
+  if (shapes) measured.observe(probe);
   const textAt = (x: number, y: number): { row: number; offset: number; text: string; node: Text } | null => {
     const caret = caretAt(x, y);
     if (!caret || !(caret.node instanceof Text)) return null;
@@ -579,14 +660,20 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
       const line = buffer.getLine(buffer.viewportY + hit.row);
       const col = line ? columnAt(line, term.cols, hit.offset, scratch) : -1;
       if (col >= 0 && onText(hit.row, hit.offset, hit.offset + 1, event.clientX, event.clientY) && onLink({ row: hit.row, col }, event)) return;
-      const web = webLinkAt(hit.text, hit.offset);
-      if (web && onText(hit.row, web.start, web.end, event.clientX, event.clientY) && onLink({ url: web.url }, event)) return;
+      let { text, offset } = hit;
+      // an address the program's own width broke is whole again
+      const goesOn = (y: number): boolean => shapes && buffer.getLine(buffer.viewportY + y)?.isWrapped === true;
+      for (let y = hit.row; y > 0 && goesOn(y); y--) { const before = rows[y - 1]!.textContent ?? ""; text = before + text; offset += before.length; }
+      for (let y = hit.row + 1; y < rows.length && goesOn(y); y++) text += rows[y]!.textContent ?? "";
+      const web = webLinkAt(text, offset);
+      if (web && onText(hit.row, hit.offset, hit.offset + 1, event.clientX, event.clientY) && onLink({ url: web.url }, event)) return;
     }
     onTap();
   };
   // xterm's wheel handler is on the grid, which the view covers: the folded rows pan in the host while
   // they can, and past their edge the wheel goes on to xterm, which scrolls the mirror's history
   const wheel = (event: WheelEvent): void => {
+    if (Math.abs(event.deltaX) > Math.abs(event.deltaY) && (event.target as Element).closest(".terminal-fold-table")) return;
     if (canPanTerminalGrid(host, event.deltaY)) {
       onPan();
       return;
@@ -594,6 +681,26 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     event.preventDefault();
     if (term.element) forwardWheel(term.element, event);
   };
+  /** What is marked in the rows, as they are in the grid: a row the program broke itself is one line again. */
+  const copy = (event: ClipboardEvent): void => {
+    const selection = document.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (!active || !range || range.collapsed || !view.contains(range.commonAncestorContainer)) return;
+    const buffer = reader(), lines: string[] = [];
+    for (const [y, row] of rows.entries()) {
+      if (!range.intersectsNode(row)) continue;
+      const part = document.createRange();
+      part.selectNodeContents(row);
+      if (row.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+      if (row.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+      const goesOn = lines.length > 0 && buffer.getLine(buffer.viewportY + y)?.isWrapped === true;
+      // the mark ends before this row
+      if (lines.length > 0 && part.collapsed && row.textContent) continue;
+      lines.push((goesOn ? lines.pop()! : "") + part.toString());
+    }
+    event.clipboardData?.setData("text/plain", lines.map((line) => line.trimEnd()).join("\n"));
+    event.preventDefault();
+  };
+  if (shapes) host.addEventListener("copy", copy);
   view.addEventListener("click", tap);
   view.addEventListener("wheel", wheel, { passive: false });
   return {
@@ -607,6 +714,7 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
       measured.disconnect();
       view.removeEventListener("click", tap);
       view.removeEventListener("wheel", wheel);
+      host.removeEventListener("copy", copy);
       view.remove();
       host.removeAttribute("data-folded");
       if (term.element) { term.element.style.top = ""; term.element.style.left = ""; term.element.scrollLeft = 0; }

@@ -55,8 +55,10 @@ export const Pane = z.object({
   chat: z.optional(z.string()),
   /** When its status became what it is, where that is known. */
   since: z.optional(time),
-  /** The last words of an agent that is `done`, one line. */
+  /** The last words of an agent at rest, one line. */
   said: z.optional(z.string()),
+  /** Its last turn ended with an error, which `said` tells: it is not finished, and goes on only when somebody writes. */
+  failed: z.optional(z.boolean()),
   /** The next message the program proposes by itself. */
   suggestion: z.optional(z.string()),
 });
@@ -144,6 +146,10 @@ export type Uploaded = z.infer<typeof Uploaded>;
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
+/** POST /v1/panes/:pane/seen, of a pane that is `done`: somebody looked at the work that ended at its `since`. It is `idle` then, on every device. */
+export const Seen = z.object({ since: z.nullable(time) });
+export type Seen = z.infer<typeof Seen>;
+
 /**
  * What became of an answer or a message, only as far as the PC could see it on the screen:
  *   delivered  the program took it
@@ -170,7 +176,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string() }),
+  /** What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. */
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 

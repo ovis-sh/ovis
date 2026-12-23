@@ -63,7 +63,7 @@ export const BROWSER_SURFACES: readonly BrowserSurface[] = [
   {
     id: "terminal",
     summary: "Attached and mirrored panes, libghostty rendering, selection, scrollback, fonts, pinch and mobile key bar",
-    sources: /^(?:apps\/web\/src\/components\/(?:Terminal|Mirror|KeyBar)|apps\/web\/src\/lib\/(?:terminal|ghostty|keyBar|mirror|xterm)|server\/(?:pty\/|core\/terminal|(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?mirror\.ts))/,
+    sources: /^(?:apps\/web\/src\/components\/(?:Terminal|Mirror|KeyBar)|apps\/web\/src\/lib\/(?:terminal|ghostty|keyBar|mirror|xterm)|packages\/terminal\/|server\/(?:pty\/|core\/terminal|(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?mirror\.ts))/,
     scripts: /^scripts\/(?:ui-terminal|ui-ime|terminal-|mirror-|core-history-|core-kept-grid-|key-bar-|sticky-modifiers-|codex-drag-|pane-input-focus-|pane-paging-|application-paging-|replay-clipboard-)/,
   },
   {

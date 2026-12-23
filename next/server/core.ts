@@ -154,5 +154,10 @@ export function core(socket: string): Runtime {
       const { cols, rows } = await single(pane);
       return cols !== UNWATCHED.cols || rows !== UNWATCHED.rows;
     },
+    async seen(terminal, since) {
+      const { turn, labels, status_ms } = await single(terminal);
+      if ((status_ms ?? null) === since && !((turn ?? 0) <= Number(labels["herdr.seen"] || -1))) await ask(socket, "terminal.label", { terminal, labels: { "herdr.seen": String(turn ?? 0) } });
+      return true;
+    },
   };
 }

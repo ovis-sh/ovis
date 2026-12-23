@@ -4,7 +4,7 @@ import { settings } from "./settings.ts";
 const en = {
   noConnection: "No connection", connecting: "Connecting…", lastSeen: (when: string) => `Last seen ${when}`,
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis", runtimeSilent: (what: string) => `${what} does not answer. Trying again.`,
-  allPcs: "All PCs", waitingForYou: "Waiting for you", workspaces: "Workspaces", nothingOpen: "Nothing is open on this PC.",
+  waitingForYou: "Waiting for you", workspaces: "Workspaces", agents: "Agents", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", settings: "Settings", left: "Left", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", finished: "Finished.", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
   now: "now", minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`, yesterday: "yesterday",
@@ -37,7 +37,7 @@ export type Words = typeof en;
 const ko: Words = {
   noConnection: "연결 안 됨", connecting: "연결하는 중…", lastSeen: (when) => `${when}에 마지막으로 봄`,
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
-  allPcs: "모든 PC", waitingForYou: "나를 기다려요", workspaces: "작업공간", nothingOpen: "이 PC에 열린 것이 없어요.",
+  waitingForYou: "나를 기다려요", workspaces: "워크스페이스", agents: "에이전트", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", left: "남은 한도", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", finished: "끝났어요.", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
   now: "방금", minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`, yesterday: "어제",

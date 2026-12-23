@@ -146,7 +146,8 @@ export class Talk {
         if (left === "draft") return false;
         // out of the line is not enough: a program that draws itself anew shows an empty one too. A turn may be over by now
         const began = mark !== state.mark && (status === "working" || (rests(state) && rests(now.state)));
-        if (began || (held && tail(words) && more(shown(now.screen, words), old))) return left !== null || command;
+        const queued = agent?.queued ? agent.queued(now.screen) > agent.queued(before.screen) : false;
+        if (began || queued || (held && tail(words) && more(shown(now.screen, words), old))) return left !== null || command;
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing
         return command && (left === null ? status !== "blocked" : empty >= STAYS_EMPTY);
       });
