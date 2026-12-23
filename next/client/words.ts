@@ -8,21 +8,27 @@ const en = {
   nothingFound: "Nothing found.", search: "Search", settings: "Settings", left: "Left", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", finished: "Finished.", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
   now: "now", minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`, yesterday: "yesterday",
-  working: "Working", workingFor: (time: string) => `Working ${time}`,
+  working: "Working",
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.",
+  more: "More", nextWaiting: "Open the next one that waits", copyLink: "Copy link", openInOld: "Open in the old Ovis",
+  connected: "Connected", needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
   // the question card
-  seeTerminal: "See the terminal", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", ownWords: "Say it in your own words", submit: "Send answer",
+  grants: { once: "This time only", always: "Keep allowing", deny: "Deny" }, orOwnWords: "Or type your own answer",
+  typeNumber: (range: string) => `Type ${range} to choose…`, typeNumberOrWords: (range: string) => `Type ${range} or your own reply…`, typeNumbers: "Type the numbers you choose, e.g. 1 3", typeAnswer: "Type your reply…",
+  chooseFirst: (range: string) => `Choose one of the options above: type ${range}.`,
+  seeTerminal: "See the terminal", wholeQuestion: "Whole question", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", ownWords: "Say it in your own words", submit: "Send answer",
   sending: "Sending…", waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.",
   answerGone: "Too late: the question was gone. Nothing was typed.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.", dismiss: "Dismiss", answered: "Answered",
   // the chat
   loading: "Reading the conversation…", empty: "Nothing said yet.", older: "Show earlier messages", chatFailed: "The conversation could not be read.", tryAgain: "Try again",
   fromScreen: "No record of this conversation was found. This is the terminal's text.", toEnd: "To the newest", newBelow: "New below",
+  seconds: (n: number) => `${n}s`, workingNow: "Working…", needsYou: "Needs you", did: { edit: "Edited", write: "Wrote", read: "Read", command: "Ran" }, wrap: "Wrap lines",
   workedFor: (time: string) => `Worked ${time}`, edits: (n: number) => n === 1 ? "1 edit" : `${n} edits`, commands: (n: number) => n === 1 ? "1 command" : `${n} commands`,
   reads: (n: number) => n === 1 ? "1 read" : `${n} reads`, tools: (n: number) => n === 1 ? "1 other tool" : `${n} other tools`, thought: "Thought",
   filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, copy: "Copy", copied: "Copied", failedTool: "failed", nothingMore: "There is nothing more.",
   // the composer
-  messageTo: (name: string) => `Message ${name}`, attach: "Attach files", removeFile: (name: string) => `Remove ${name}`, send: "Send", stop: "Stop", stopping: "Stopping…",
+  messageTo: (name: string) => `Message ${name}…`, attach: "Attach files", removeFile: (name: string) => `Remove ${name}`, send: "Send", stop: "Stop", stopping: "Stopping…",
   stopUnclear: "It may still be working. Look at the terminal.",
   delivered: "Delivered", messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   why: {
@@ -41,17 +47,23 @@ const ko: Words = {
   nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", left: "남은 한도", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", finished: "끝났어요.", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
   now: "방금", minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`, yesterday: "어제",
-  working: "일하는 중", workingFor: (time) => `${time}째`,
+  working: "일하는 중",
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.",
-  seeTerminal: "터미널에서 보기", answerInTerminal: "Ovis가 읽지 못하는 질문이에요. 터미널에서 답하세요.", ownWords: "직접 써서 답하기", submit: "답 보내기",
+  more: "더 보기", nextWaiting: "다음 응답 필요 패널 열기", copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기",
+  connected: "연결됨", needYou: (n) => `응답 필요 ${n}개`,
+  grants: { once: "이번만", always: "계속 허용", deny: "거부" }, orOwnWords: "또는 직접 답변 입력",
+  typeNumber: (range) => `${range} 중 하나를 입력…`, typeNumberOrWords: (range) => `${range} 또는 직접 답변 입력…`, typeNumbers: "고른 번호를 입력하세요. 예: 1 3", typeAnswer: "답변 입력…",
+  chooseFirst: (range) => `위 선택지 중 하나를 고르세요. ${range}를 입력하세요.`,
+  seeTerminal: "터미널에서 보기", wholeQuestion: "질문 전체", answerInTerminal: "Ovis가 읽지 못하는 질문이에요. 터미널에서 답하세요.", ownWords: "직접 써서 답하기", submit: "답 보내기",
   sending: "보내는 중…", waitsForConnection: "연결이 없어요. 15분 안에 연결되면 보내요.",
   answerGone: "늦었어요. 질문이 이미 사라져서 아무것도 입력하지 않았어요.", answerUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
   answerExpired: "15분 동안 연결이 없어 이 답을 버렸어요. 질문이 아직 있으면 다시 답하세요.", answerRefused: "답하지 못했어요. 아무것도 입력하지 않았어요.", dismiss: "닫기", answered: "답함",
   loading: "대화를 읽는 중…", empty: "아직 나눈 말이 없어요.", older: "이전 대화 보기", chatFailed: "대화를 읽지 못했어요.", tryAgain: "다시 해 보기",
-  fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.", toEnd: "맨 아래로", newBelow: "아래에 새 글",
-  workedFor: (time) => `${time} 일함`, edits: (n) => `편집 ${n}`, commands: (n) => `명령 ${n}`, reads: (n) => `읽기 ${n}`, tools: (n) => `다른 도구 ${n}`, thought: "생각함",
-  filesChanged: (n) => `파일 ${n}개 바뀜`, copy: "복사", copied: "복사함", failedTool: "실패", nothingMore: "더 볼 것이 없어요.",
-  messageTo: (name) => `${name}에게 메시지`, attach: "파일 붙이기", removeFile: (name) => `${name} 빼기`, send: "보내기", stop: "멈추기", stopping: "멈추는 중…",
+  fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.", toEnd: "맨 아래로", newBelow: "새 메시지",
+  seconds: (n) => `${n}초`, workingNow: "작업 중…", needsYou: "응답 필요", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, wrap: "줄 바꿈",
+  workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함",
+  filesChanged: (n) => `파일 ${n}개 변경됨`, copy: "복사", copied: "복사함", failedTool: "실패", nothingMore: "더 볼 것이 없어요.",
+  messageTo: (name) => `${name}에게 메시지…`, attach: "파일 붙이기", removeFile: (name) => `${name} 빼기`, send: "보내기", stop: "멈추기", stopping: "멈추는 중…",
   stopUnclear: "아직 일하고 있을 수 있어요. 터미널을 보세요.",
   delivered: "전달됨", messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
   why: {
@@ -74,3 +86,23 @@ export const ago = (at: number, now = Date.now()): string => lasted(now - at) ??
 /** The clock's time today, with the day before that. */
 export const clock = (at: number): string => new Intl.DateTimeFormat(language,
   Date.now() - at < DAY / 2 ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
+/** How long something took, with its seconds: `2m 36s`. */
+export function spent(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000)), rest = seconds % 60, whole = lasted((seconds - rest) * 1000);
+  return [...whole ? [whole] : [], ...!whole || (rest > 0 && seconds < 3600) ? [t.seconds(rest)] : []].join(" ");
+}
+
+/** What a yes or a no to an agent grants: this once, every time from now on, or nothing. Read off its own words and never guessed: any others have none. */
+export type Grant = keyof Words["grants"];
+export function grants(labels: readonly string[]): (Grant | null)[] {
+  const said = labels.map((label): Grant | "yes" | null => {
+    const words = label.replace(/\s*[([][^)\]]*[)\]]\s*$/u, "").trim().toLowerCase();
+    if (/^(?:(?:no|deny|reject|block)\b|always (?:deny|reject|block)\b)/u.test(words)) return "deny";
+    if (!/^(?:yes|allow|approve|always)\b/u.test(words)) return null;
+    if (/\balways\b|\b(?:don'?t|do not|never) ask(?: me)? again\b|\ballow all\b|\b(?:for|during) (?:the rest of )?this (?:session|project)\b|\bfrom now on\b/u.test(words)) return "always";
+    if (/\bonce\b|\bone time\b|\bthis time\b|\bjust this\b/u.test(words)) return "once";
+    return /^(?:yes|allow|approve)(?:,? (?:proceed|allow|approve|run (?:it|command)))?$/u.test(words) ? "yes" : null;
+  });
+  // a bare yes means this once where another one keeps allowing, and says nothing by itself
+  return said.map((grant) => grant !== "yes" ? grant : said.includes("always") ? "once" : null);
+}
