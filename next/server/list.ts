@@ -76,13 +76,14 @@ export class List {
   /** Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first seconds. */
   async #ask(panes: readonly Pane[]): Promise<void> {
     for (const { id, status } of panes) if (status === "working" && this.#expected.has(id)) this.expect(id);
-    for (const [id, end] of this.#expected) if (end < Date.now()) this.#expected.delete(id);
     const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
       return [id, look === undefined ? before : look?.question] as const;
     });
+    // only now: while nobody listened nobody looked either
+    for (const [id, end] of this.#expected) if (end < Date.now()) this.#expected.delete(id);
     this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
   }
 

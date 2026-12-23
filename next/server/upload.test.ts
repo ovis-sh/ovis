@@ -7,6 +7,7 @@ import { keep } from "./upload.ts";
 const body = (...parts: Uint8Array[]): ReadableStream<Uint8Array> => new ReadableStream({ start(stream) { for (const part of parts) stream.enqueue(part); stream.close(); } });
 
 it("keeps an attached file beside the work, under a name of its own that cannot leave the folder", async () => {
+  delete process.env["OVIS_PASTE_DIR"];
   const folder = mkdtempSync(join(tmpdir(), "upload-"));
   try {
     const bytes = new TextEncoder().encode("one");
