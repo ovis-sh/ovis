@@ -23,7 +23,6 @@ const KINDS: [string, Partial<AccessInput>, boolean][] = [
   ["a driving device paired here", { loopback: false, device: drive, gated: true }, true],
   ["a driving device paired over the relay", { relayPeer: drive as AccessInput["relayPeer"] }, true],
   ["an open-LAN visitor with nothing paired", { loopback: false }, false],
-  ["a Portal visitor that drives", { portal: { proven: true, user: "guest", auth: "credential", role: "drive" } }, false],
   ["a watching device paired here", { loopback: false, device: watch, gated: true }, false],
   ["a watching device over the relay", { relayPeer: watch as AccessInput["relayPeer"] }, false],
 ];

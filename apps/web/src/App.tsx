@@ -5,13 +5,12 @@ import { Activity, type CSSProperties, type ReactNode, type RefObject, useCallba
 import { Bell, CircleHelp, FileDiff, FolderOpen, GitPullRequest, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
-import { authenticate, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
+import { authenticate, fetchAgentKinds, movePaneBeside, shareSeen, signOut, swapPaneWith } from "./lib/api.ts";
 import { useOptimisticMachines } from "./lib/optimisticRoster.ts";
 import { prefetchAgentKinds } from "./lib/dialogCache.ts";
 import { warmPaneSwitch } from "./lib/hoverPrefetch.ts";
 import { hostedAccountItems, openGroupItems, useGroupClosedWhenEmpty, useMoreMenu } from "./lib/moreMenu.ts";
 import { displayPaneTitle, tabPaneTitle } from "./components/SidebarParts.tsx";
-import { endSignIn } from "./lib/signOut.ts";
 import { type PaneActions } from "./components/PaneCanvas.tsx";
 import { MachineSessionsProvider } from "./lib/machineSessionContext.tsx";
 import { paneCovered, paneContentKey, paneContentPresented } from "./lib/panePresentation.ts";
@@ -285,7 +284,7 @@ export function App() {
   const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown } = usePreferencesSync(locked === false);
   const tabLabelWatching = auth?.role === "watch";
   // a file is edited only from a browser that drives this PC, as the server checks too (apps/host/services/files/file-edit.ts)
-  const fileEditable = auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open";
+  const fileEditable = auth?.role === "drive" && auth.via !== "open";
   useEffect(() => {
     setTabLabelLearning(settings.autoTabNames, tabLabelWatching);
     const settle = (): void => settleTabLabels(machines);
@@ -379,17 +378,15 @@ export function App() {
     await removePushSubscription().catch(() => undefined);
     setPushOn(false);
     resetPushHealth();
-    let reload = false;
     try {
-      ({ reload } = await endSignIn(auth?.via));
+      await signOut();
     } catch {
       throw new Error(t("Could not sign out. Try again."));
     } finally {
       // The response may have been lost after the cookie was cleared.
-      if (!reload) await loadHealth();
+      await loadHealth();
     }
-    if (reload) window.location.reload();
-  }, [auth?.via, loadHealth, t]);
+  }, [loadHealth, t]);
 
   const { selectedMachineRef, selectTarget, selectTargetRef, picks, takesKeyboard, noPane } = useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick: () => { setupGuide.stepAside(); }, onGo: collieBeside.leave, closeTo: collieBeside.back });
 
@@ -808,7 +805,7 @@ export function App() {
 
   return (
     <RosterContext.Provider value={store}>
-    <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open"} machines={machines} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
+    <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "open"} machines={machines} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
     <RosterActivity alertsRef={alertsRef} listed={machines} shown={sidebarMachines} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId}
       presentedPaneId={presentedPaneId} panePresence={panePresence} untoldFinishes={untoldFinishes}
       onOpen={onRosterOpen}>

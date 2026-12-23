@@ -327,7 +327,6 @@ describe("phoneWay", () => {
     expect(phoneWay(relay("serve_only"), false, auth("local"))).toBe("other");
     expect(phoneWay(relay("identity_unreadable"), false, auth("local"))).toBe("other");
     expect(phoneWay(relay(null), false, auth("device", "watch"))).toBe("other");
-    expect(phoneWay(relay(null), false, auth("portal"))).toBe("other");
   });
 });
 

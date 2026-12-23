@@ -42,7 +42,6 @@ import * as pushModule from "../services/notify/push-requests.ts";
 import * as prompt from "../panes/prompt.ts";
 import * as updateApi from "../services/updates/update-api.ts";
 import * as herdrUpdate from "../services/updates/herdr-update.ts";
-import * as portal from "../services/access/portal.ts";
 import * as relayRoutes from "../relay/routes.ts";
 import * as accountRoutes from "../account/routes.ts";
 import * as telemetry from "../services/telemetry.ts";
@@ -120,7 +119,7 @@ beforeAll(() => {
   for (const [module, name] of [
     [machineApi, "handleMachineRequest"], [auth, "handleAuthRequest"],
     [joinNotices, "handleJoinSeen"], [tailnetNodes, "handleTailnetNodeRequest"], [deviceRequests, "handleDeviceRequest"],
-    [updateApi, "handleUpdateRequest"], [herdrUpdate, "handleHerdrUpdateRequest"], [portal, "handlePortalRequest"],
+    [updateApi, "handleUpdateRequest"], [herdrUpdate, "handleHerdrUpdateRequest"],
     [accountRoutes, "handleAccountRequest"], [relayRoutes, "handleRelayRequest"], [telemetry, "handleTelemetryRequest"],
     [preferencesModule, "handlePreferencesRequest"], [seenModule, "handleSeenRequest"], [systemStats, "handleSystemRequest"],
     [userFonts, "handleUserFontsRequest"], [usageModule, "handleUsageRequest"], [usageModule, "handleSharedUsageRequest"], [usageModule, "handleStatuslineRequest"],
@@ -224,7 +223,7 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "GET", "/api/machines/local/unknown"],
   ["owner", "GET", "/ws"],
   ["owner", "GET", "/ws?machine_id=m1"],
-  // sign-in, devices, updates, Portal, the account and the relay
+  // sign-in, devices, updates, the account and the relay
   ["owner", "GET", "/api/auth"],
   ["owner", "DELETE", "/api/auth"],
   ["owner", "GET", "/api/devices/pending"],
@@ -235,8 +234,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "GET", "/api/updates"],
   ["owner", "POST", "/api/updates/install"],
   ["owner", "POST", "/api/herdr/update"],
-  ["owner", "GET", "/api/portal"],
-  ["owner", "GET", "/api/portal/status"],
   ["owner", "GET", "/api/account/status"],
   ["owner", "POST", "/api/account/ssh-add"],
   ["owner", "GET", "/api/relay"],
@@ -384,8 +381,6 @@ const EXPECTED: readonly string[] = [
   "owner GET /api/updates => 299 unmatched timeout(60) handleUpdateRequest",
   "owner POST /api/updates/install => 299 unmatched timeout(60) handleUpdateRequest",
   "owner POST /api/herdr/update => 299 /api/herdr/update timeout(60) handleHerdrUpdateRequest",
-  "owner GET /api/portal => 299 unmatched timeout(60) handlePortalRequest",
-  "owner GET /api/portal/status => 299 unmatched timeout(60) handlePortalRequest",
   "owner GET /api/account/status => 299 unmatched timeout(60) handleAccountRequest",
   "owner POST /api/account/ssh-add => 299 unmatched timeout(60) handleAccountRequest",
   "owner GET /api/relay => 299 unmatched timeout(60) handleRelayRequest",

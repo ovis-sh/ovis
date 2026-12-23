@@ -27,7 +27,6 @@ const BODY_BYTES = 64 * 1024;
 export type AuditWho =
   | { readonly via: "relay" | "device"; readonly device: string; readonly label: string }
   | { readonly via: "tailscale"; readonly login: string; readonly node?: string }
-  | { readonly via: "portal"; readonly user: string }
   | { readonly via: "token" | "open"; readonly address?: string }
   /** the connection server of another PC that manages this one (its bridge token or channel) */
   | { readonly via: "bridge" }
@@ -77,7 +76,6 @@ export function auditActor(facts: {
       return access.device === undefined ? { who: { via: "token", ...address }, ...labels }
         : { who: { via: access.via, device: access.device.id, label: access.device.label }, ...labels };
     case "tailscale": return { who: { via: "tailscale", login: access.login ?? "", ...(facts.node === null ? {} : { node: facts.node }) }, ...labels };
-    case "portal": return { who: { via: "portal", user: access.portal?.user ?? "" }, ...labels };
     case "local":
     case "token":
     case "open":

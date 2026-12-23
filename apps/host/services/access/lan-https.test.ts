@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { forgetAuthAttempts } from "./auth.ts";
 import { handleRequest, type ServerContext } from "../../routes/dispatch.ts";
 import { createServer } from "../../index.ts";
-import { PortalService } from "./portal.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer, selfSignedCertificate } from "./lan-https.ts";
 
 const dirs: string[] = [];
@@ -273,21 +272,6 @@ describe("the LAN HTTPS listener", () => {
       expect(() => store.assertRelayPairing()).not.toThrow();
     } finally {
       await app.stop();
-    }
-  });
-
-  it("does not take Portal's proof there", async () => {
-    const stateDir = tempDir();
-    const portal = new PortalService({ stateDir });
-    const proof = spyOn(portal, "vouches").mockReturnValue(true);
-    const app = createServer({ ...base, stateDir, portal });
-    try {
-      const headers = { host: "192.168.1.10:7318", "x-portal-proof": "proof", "x-portal-user": "owner@example.com", "x-portal-auth": "oidc" };
-      expect((await handleRequest(new Request(`${origin}/api/devices`, { headers }), lanContext(app)))!.status).toBe(401);
-      expect((await handleRequest(new Request(`${origin}/api/devices`, { headers }), { ...lanContext(app), lanHttps: false }))!.status).toBe(200);
-    } finally {
-      await app.stop();
-      proof.mockRestore();
     }
   });
 

@@ -40,9 +40,9 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
     if (!updateRequestAllowed(request)) return jsonResponse({ error: { code: "forbidden", message: "a runtime switch must come from this app's own page" } }, 403);
-    // only a driving owner, never a watching device, a stranger on an open install or a Portal visitor
+    // only a driving owner, never a watching device or a stranger on an open install
     // (the move's own boundary, moveDriver below)
-    if (!(access.level === "full" && access.role === "drive" && access.via !== "open" && access.via !== "portal")) return jsonResponse({ error: { code: "forbidden", message: "only a device that drives this PC can switch its runtime" } }, 403);
+    if (!(access.level === "full" && access.role === "drive" && access.via !== "open")) return jsonResponse({ error: { code: "forbidden", message: "only a device that drives this PC can switch its runtime" } }, 403);
     if (!options.runtimeService) return jsonResponse({ error: { code: "runtime_locked", message: "this server cannot switch its runtime" } }, 409);
     let body: unknown;
     try { body = await request.json(); } catch { return badRequest("invalid_json", "send { \"runtime\": \"herdr\" | \"herdr-core\" }"); }
@@ -52,9 +52,9 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
   })();
 
   // who may move this PC's runtime: a driving owner, or the connection server holding the bridge token,
-  // which already drives every pane here. A Portal visitor never, whatever its role. A relay device that
-  // drives may: a connection server reaches a PC added through the relay as one
-  const moveDriver = bridgeAuthorized || access.level === "full" && access.role === "drive" && access.via !== "open" && access.via !== "portal";
+  // which already drives every pane here. A relay device that drives may: a connection server reaches a PC
+  // added through the relay as one
+  const moveDriver = bridgeAuthorized || access.level === "full" && access.role === "drive" && access.via !== "open";
 
   const requireMovePost = (driverMsg: string, pageMsg: string): NonNullable<typeof ctx.services.runtimeMove> | Response => {
     if (!moveDriver) return jsonResponse({ error: { code: "forbidden", message: driverMsg } }, 403);

@@ -53,7 +53,6 @@
     "scripts/phone-glass-header-demo-regression.ts",
     "scripts/phone-safe-area-demo-regression.ts",
     "scripts/phone-setup.contract.test.ts",
-    "scripts/portal-regression.ts",
     "scripts/relay-e2e-regression.ts",
     "scripts/relay-media-browser-qa.ts",
     "scripts/release-guards.test.ts",

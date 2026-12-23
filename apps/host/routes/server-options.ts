@@ -7,7 +7,6 @@ import type { HerdrUpdater } from "../services/updates/herdr-update.ts";
 import type { HerdrCoreFacts } from "../../../packages/protocol/machines.ts";
 import type { RuntimeService } from "../herdr-core/runtime-choice.ts";
 import type { HcInstaller } from "../services/machines/runtime-move-service.ts";
-import type { PortalService } from "../services/access/portal.ts";
 import type { RelayService } from "../relay/service.ts";
 import type { Telemetry } from "../services/telemetry.ts";
 import type { UsageService } from "../services/usage/usage.ts";
@@ -72,7 +71,6 @@ export type ServerOptions = {
   runtimeService?: RuntimeService | undefined;
   herdrCoreInstaller?: HcInstaller | undefined;
   launchAccepted?: () => boolean;
-  portal?: PortalService | undefined;
   relay?: RelayService | (() => RelayService);
   accountService?: { url: string; fetch?: (request: Request) => Promise<Response> };
   telemetry?: Telemetry;

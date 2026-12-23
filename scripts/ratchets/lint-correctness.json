@@ -136,8 +136,6 @@
   "apps/host/routes/machine-update.test.ts": 4,
   "apps/host/routes/pane-routes.test.ts": 18,
   "apps/host/services/access/device-requests.test.ts": 2,
-  "apps/host/services/access/portal.test.ts": 1,
-  "apps/host/services/access/portal.ts": 1,
   "apps/host/services/access/tailnet-nodes.contract.test.ts": 1,
   "apps/host/services/files/file-tasks.ts": 3,
   "apps/host/services/files/file-tasks.types.test.ts": 4,

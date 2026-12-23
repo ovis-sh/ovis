@@ -448,7 +448,7 @@ describe("buildOrbitModel", () => {
     expect([model.center.connectedCount, green]).toEqual([2, 2]);
   });
 
-  it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {
+  it("leaves a device the account let in, seen by a guest, neither connected nor offline", () => {
     const model = buildOrbitModel({
       rowOf: sessionRow, links: [],
       machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })],

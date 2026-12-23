@@ -26,7 +26,6 @@ const BY_WORD: Readonly<Record<string, { under: string; subject: RegExp }>> = {
   [`${host}/routes/ask-routes.ts`]: { under: "asks", subject: /^action$/ },
   [`${host}/routes/native-task-routes.ts`]: { under: "native-tasks", subject: /^action$/ },
   [`${host}/routes/browser-routes.ts`]: { under: "browser-panels", subject: /^rest\[\d\]!?$/ },
-  [`${host}/services/access/portal.ts`]: { under: "portal", subject: /^action$/ },
 };
 
 /** How many regular expressions over /api/ paths each file has. */

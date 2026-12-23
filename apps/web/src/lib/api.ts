@@ -31,10 +31,10 @@ export const {
 } = host.settings;
 
 export const {
-  fetchRemoteAccess, serveOnTailscale, openTailscaleApp, fetchPortal, requestPortal, issuePortalInvite,
+  fetchRemoteAccess, serveOnTailscale, openTailscaleApp,
   fetchRelay, requestRelayDirect, requestRelayOffer, fetchListReason, fetchHealth, fetchDevices,
   startPairing, endPairing, renameDevice, markJoinSeen, fetchTailnetNodes, blockTailnetNodes,
-  answerTailnetNode, revokeDevice, revokeAllDevices, signOut, signOutOfPortal, fetchPushKey,
+  answerTailnetNode, revokeDevice, revokeAllDevices, signOut, fetchPushKey,
   registerPushSubscription, unregisterPushSubscription, sendTestPush, fetchPushSubscriptionStatus,
 } = host.access;
 
