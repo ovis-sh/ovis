@@ -1,17 +1,24 @@
 import { Entity, Event, keyOf, known } from "../protocol/v1.ts";
 
-/** What the client knows of a PC. A lost connection leaves `entities` as they were. */
+/** What the client knows of a PC. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
 export interface PcView {
+  /** Where the PC answers; the empty one is where the page came from. */
+  address: string;
   connection: "connecting" | "live" | "lost" | "signed_out";
   entities: ReadonlyMap<string, Entity>;
+  /** When it last said something; null for a PC never seen. */
+  seen: number | null;
 }
+
+/** What is kept of a PC between two visits. */
+export interface PcKept { entities: readonly unknown[]; seen: number }
 
 /** The PC says something every 15 seconds; one this quiet is gone, though the browser may not have noticed. */
 const SILENT_MS = 40_000;
 
 /** One PC, kept current over its event stream until it is closed. */
 export class PcConnection {
-  #view: PcView = { connection: "connecting", entities: new Map() };
+  #view: PcView;
   #changed = new Set<() => void>();
   #stream: AbortController | undefined;
   /** when the open stream last said something; 0 between two streams */
@@ -19,8 +26,10 @@ export class PcConnection {
   #closed = false;
   #goOn = (): void => {};
 
-  /** `address` is where the PC answers; the empty one is where the page came from. */
-  constructor(private readonly address = "", private readonly retryMs = 2_000) { void this.#run(); }
+  constructor(private readonly address = "", private readonly retryMs = 2_000, before?: PcKept) {
+    this.#view = { address, connection: "connecting", entities: byKey(before?.entities ?? []), seen: before?.seen ?? null };
+    void this.#run();
+  }
 
   readonly view = (): PcView => this.#view;
   readonly subscribe = (changed: () => void): (() => void) => {
@@ -73,7 +82,7 @@ export class PcConnection {
       for (let text = ""; ;) {
         const { done, value } = await reader.read();
         if (done) return "lost";
-        this.#heard = Date.now();
+        this.#heard = this.#view.seen = Date.now();
         const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");
         text = parts.pop()!;
         for (const part of parts) if (part.startsWith("data: ")) this.#take(JSON.parse(part.slice("data: ".length)));
@@ -90,9 +99,10 @@ export class PcConnection {
     // a newer PC's event of a kind this client does not know
     if (!event.success) return;
     const { data } = event;
-    const entities = new Map(data.type === "all" ? [] : this.#view.entities);
+    const entities = data.type === "all" ? byKey(data.entities) : new Map([...this.#view.entities, ...byKey(data.put)]);
     if (data.type === "change") for (const key of data.gone) entities.delete(key);
-    for (const entity of known(Entity, data.type === "all" ? data.entities : data.put)) entities.set(keyOf(entity), entity);
     this.#show({ connection: "live", entities });
   }
 }
+
+const byKey = (entities: readonly unknown[]): Map<string, Entity> => new Map(known(Entity, entities).map((entity) => [keyOf(entity), entity]));
