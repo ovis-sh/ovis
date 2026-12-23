@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderOpen, Monitor, Search, Settings } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import type { Limit, Pane, Status, Workspace } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -9,6 +9,7 @@ import { linkTo, panesOf, pcOf, questionIn, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
 import { remember, saved } from "../settings.ts";
 import { ago, clock, t } from "../words.ts";
+import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
 /** A pane where it stands. */
 interface Place { pc: PcView; workspace: Workspace; pane: Pane }
@@ -16,10 +17,12 @@ interface Place { pc: PcView; workspace: Workspace; pane: Pane }
 /** A row of the list, and one that only heads others. */
 const ROW = "flex min-h-7 w-full items-center gap-2 rounded-md pr-2 text-left touch:min-h-11";
 const HEAD = `${ROW} pl-2 text-xs font-semibold text-dim`;
-/** The lines from a workspace to what is open in it: one down along the rows, one across to each. */
+/** A row that opens something, and is lit while that is open. */
+const OPENS = `${ROW} text-dim hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong`;
+/** The lines from a folder to its worktrees: one down along the rows, one across to each. */
 const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-4.25 before:w-px before:bg-hair-strong last:before:bottom-1/2 after:absolute after:top-1/2 after:left-4.25 after:h-px after:w-3 after:bg-hair-strong";
 
-/** What waits for a person first, then all workspaces in the order each PC has them. `chosen` is the pane shown beside it. */
+/** What waits for a person first, then the folders and their worktrees in the order each PC has them, then every agent. `chosen` is the pane shown beside it. */
 export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: string | undefined }) {
   const now = useNow();
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
@@ -31,7 +34,7 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const many = pcs.length > 1;
 
   const word = wanted?.trim().toLowerCase() ?? "";
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || [pane.title, pane.agent?.name, workspace.name, pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || [pane.title, pane.agent?.name, workspace.name, workspace.branch, pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -45,9 +48,40 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const busy = others.filter((place) => statusOf(place) === "working" || place.pane.failed), ready = others.filter((place) => !busy.includes(place));
   // what is looked for shows also where it was folded away
   const agents = word !== "" || isOpen("agents", !narrow), rest = word !== "" || isOpen("ready", false);
-  const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${ROW} pl-2 text-dim hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong`}>
-    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim">{place.workspace.name}</small></span><State place={place} status={statusOf(place)} sent={sent} />
+  const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
+    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim">{nameOf(place.workspace)}</small></span><State place={place} status={statusOf(place)} sent={sent} />
   </a></li>;
+
+  // where one was last in a workspace, else what stands in front there
+  const last = [...chosen === undefined ? [] : [chosen], ...viewed()];
+  /** The row of a workspace. `folded` are the ones under it that are not shown: it speaks for them too. */
+  const row = (pc: PcView, workspace: Workspace, folded: readonly Workspace[], place: "top" | "head" | "under"): ReactNode => {
+    const own = panesOf(pc, workspace).map((pane): Place => ({ pc, workspace, pane })), keys = own.map(keyOf), before = last.find((key) => keys.includes(key));
+    const opens = own.find((each) => keyOf(each) === before) ?? own.find(({ pane }) => pane.id === workspace.front) ?? own[0]!;
+    const hidden = folded.flatMap((other) => panesOf(pc, other).map((pane): Place => ({ pc, workspace: other, pane })));
+    const urgency = (each: Place): number => {
+      const status = statusOf(each);
+      // work that ended beside it does not hide that what it opens still works
+      if (status === "done" && !each.pane.failed && each.workspace === workspace && statusOf(opens) === "working") return 5;
+      return troubleIn(sent, each) ? 0 : status === "blocked" ? 1 : each.pane.failed ? 2 : status === "done" ? 3 : status === "working" ? 4 : openIn(sent, each) ? 6 : 7;
+    };
+    const first = [...own, ...hidden].filter(({ pane }) => pane.agent).sort((a, b) => urgency(a) - urgency(b))[0];
+    const note = branchNote(workspace);
+    return <a href={linkTo(pc, opens.pane.id)} title={[workspace.folder, workspace.branch].filter(Boolean).join(" · ") || undefined} aria-current={chosen !== undefined && keys.includes(chosen) ? "page" : undefined} className={`peer group ${OPENS} ${{ top: "pl-2", head: "pl-8.5", under: "relative pl-10.5" }[place]}`}>
+      {place === "top" ? <Folder size={18} className="flex-none touch:text-text" /> : place === "under" && (opens.pane.agent ? <Mark agent={opens.pane.agent} tint="text-text" /> : <GitBranch size={18} className="flex-none touch:text-text" />)}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{nameOf(workspace)}</span>
+        {note && <small className="invisible min-w-0 shrink-[9999] truncate text-xs font-normal text-dim group-hover:visible group-focus-visible:visible touch:visible">{note}</small>}
+        {folded.length > 0 && <small className="flex-none text-xs font-normal tabular-nums">+{folded.length}</small>}</span>
+      {first && <State place={first} status={statusOf(first)} sent={sent} />}
+    </a>;
+  };
+  /** What there is to show of a folder: all of it, or what fits what is looked for, below its folder. */
+  const shownOf = (pc: PcView, { workspace, under }: Branch): Branch[] => {
+    const fit = (other: Workspace): boolean => placesOf(pc, other).length > 0, named = [workspace.name, workspace.branch].some((text) => text?.toLowerCase().includes(word));
+    const left = named ? under : under.filter(fit);
+    return left.length > 0 || fit(workspace) ? [{ workspace, under: left }] : [];
+  };
+  const trees = pcs.map((pc) => ({ pc, branches: treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0)).flatMap((branch) => shownOf(pc, branch)) }));
 
   if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href="/">{t.openOvis}</a></section>;
   return (
@@ -58,23 +92,25 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
           <h2 className={HEAD}>{t.waitingForYou}</h2>
           <ul className="waiting">{waiting.map((place) => <Waiting key={keyOf(place)} place={place} now={now} status={statusOf(place)} sent={sent} chosen={chosen === keyOf(place)} />)}</ul>
         </section>}
-        {places.length === 0 && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
-        {pcs.map((pc) => {
-          const groups = workspacesOf(pc).map((workspace) => ({ workspace, places: placesOf(pc, workspace) })).filter(({ places }) => places.length > 0 || !word), shut = many && !word && !isOpen(`pc:${pc.address}`);
-          return groups.length > 0 && <section key={pc.address} className="pc mb-2">
+        {trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
+        {trees.map(({ pc, branches }) => {
+          const shut = many && !word && !isOpen(`pc:${pc.address}`);
+          return branches.length > 0 && <section key={pc.address} className="pc mb-2">
             {many && <h2><Fold open={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={14} className="flex-none" /><span className="truncate">{pcOf(pc)?.name}</span>
               {!isOn(pc) && pc.seen !== null && <small className="ml-auto truncate font-normal">{t.lastSeen(clock(pc.seen))}</small>}</Fold></h2>}
-            {!shut && groups.map(({ workspace, places }) => {
+            {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
               const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key);
-              return <section key={workspace.id} className={`workspace ${isOn(pc) ? "" : "opacity-60"}`}>
-                <h3><button type="button" className={`${ROW} pl-2 text-dim hover:bg-row-hover`} aria-expanded={open} onClick={() => fold(key)}>{open ? <FolderOpen size={18} className="flex-none text-text" /> : <ChevronRight size={18} className="flex-none text-text" />}<span className="truncate">{workspace.name}</span></button></h3>
-                {open && <ul>{places.map((place) => <li key={place.pane.id} className={TREE}>
-                  <a href={linkTo(pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${ROW} relative pl-10.5 text-dim hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong`}>
-                    <Mark agent={place.pane.agent} tint="text-text" /><span className="title min-w-0 flex-1 truncate">{place.pane.title}</span><State place={place} status={statusOf(place)} sent={sent} />
-                  </a>
-                </li>)}</ul>}
-              </section>;
-            })}
+              // the one that is open beside the list stays in sight
+              const shown = under.filter((other) => open || other.panes.some((pane) => chosen === `${pc.address}|${pane}`));
+              return <li key={workspace.id} className="workspace">
+                <div className="relative">
+                  {row(pc, workspace, under.filter((other) => !shown.includes(other)), under.length > 0 ? "head" : "top")}
+                  {/* as wide as a finger needs, over the edge of the list, with the folder where the other rows have theirs */}
+                  {under.length > 0 && <button type="button" className="absolute inset-y-0 left-0 grid w-8.5 place-items-center rounded-md text-dim hover:bg-hover peer-aria-[current]:text-strong touch:-left-2.5 touch:text-text touch:w-11 touch:pl-2.5" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key)}>{open ? <FolderOpen size={18} /> : <Folder size={18} />}</button>}
+                </div>
+                {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
+              </li>;
+            })}</ul>}
           </section>;
         })}
       </div>
