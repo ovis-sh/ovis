@@ -32,8 +32,23 @@ it("tells a rest no read said anything of once its time is over, and goes on owi
   const { rests, told, tell, timesOut } = looks();
   rests.told("p", tell("done"));
   rests.begin("p")(false);
+  rests.settle();
+  expect(told).toEqual([]);
   timesOut();
   expect([told, rests.owes("p"), rests.waits("p")]).toEqual([["done"], true, false]);
+});
+
+it("does not tell a rest as unread while a read of it is under way, however slow", () => {
+  for (const said of [true, false]) {
+    const { rests, told, tell, timesOut } = looks();
+    rests.told("p", tell("done"));
+    const slow = rests.begin("p");
+    timesOut();
+    slow(said);
+    expect([told, rests.waits("p")]).toEqual([[], true]);
+    rests.settle();
+    expect([told, rests.owes("p"), rests.waits("p")]).toEqual([["done"], !said, false]);
+  }
 });
 
 it("counts the reads that say nothing for as long as the pane rests, and tells its rest at once after the last of them", () => {

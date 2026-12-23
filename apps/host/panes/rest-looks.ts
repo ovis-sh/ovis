@@ -1,7 +1,7 @@
 /**
  * The rests of an agent the runtime calls at rest while it asks its person something (`asksAtRest`, Pi on herdr). What such
  * a rest means is on the screen: so each one is told only once a read of the screen begun after it said something, a card or
- * none (card-waits.ts), or LOOK_MS later where none did. A rest looked at is not read again: one read for each, no matter
+ * none (card-waits.ts), or LOOK_MS later where none did and none is under way. A rest looked at is not read again: one read for each, no matter
  * how long the pane rests. One nobody told is looked at too, as a pane at rest when the server started, or one herdr moved.
  *
  * The rest told over a card can come after the card was answered: herdr takes half a second to tell it. So one told soon
@@ -13,8 +13,8 @@ import { FAILED_READS_END, RESUME_MS } from "./card-waits.ts";
 /** how long a rest waits for its look: past the next sweep of every pane, for a read that failed */
 export const LOOK_MS = 5_000;
 
-/** `looked`: when the last read that said something of it began */
-interface Rest { looked?: number; tell?: (() => void) | undefined; cancel?: () => void }
+/** `looked`: when the last read that said something of it began. `looking`: one began in the sweep under way. `late`: LOOK_MS passed meanwhile */
+interface Rest { looked?: number; looking?: boolean; late?: boolean; tell?: (() => void) | undefined; cancel?: () => void }
 
 const later = (ms: number, run: () => void): () => void => {
   const timer = setTimeout(run, ms);
@@ -41,7 +41,7 @@ export class RestLooks {
     this.rests.get(paneId)?.cancel?.();
     const rest: Rest = { tell };
     this.rests.set(paneId, rest);
-    if (this.owes(paneId)) rest.cancel = this.schedule(LOOK_MS, () => { this.tell(rest); });
+    if (this.owes(paneId)) rest.cancel = this.schedule(LOOK_MS, () => { if (rest.looking) rest.late = true; else this.tell(rest); });
     else this.tell(rest);
   }
 
@@ -61,6 +61,7 @@ export class RestLooks {
   begin(paneId: string): (said: boolean) => void {
     const rest: Rest = this.rests.get(paneId) ?? {};
     const began = this.now();
+    rest.looking = true;
     this.rests.set(paneId, rest);
     return (said) => {
       if (!said) { this.failures.set(paneId, (this.failures.get(paneId) ?? 0) + 1); return; }
@@ -88,10 +89,12 @@ export class RestLooks {
     if (rest) this.tell(rest);
   }
 
-  /** What the reads found is known everywhere: tells the rests they looked at. One looked at too soon after an answer is owed another look, once that time is over. */
+  /** A sweep is over, and what its reads found is known everywhere: tells the rests they looked at, and the late ones. One looked at too soon after an answer is owed another look, once that time is over. */
   settle(): void {
     for (const [paneId, rest] of [...this.rests]) {
-      if (rest.looked === undefined || !rest.tell) continue;
+      rest.looking = false;
+      if (!rest.tell) continue;
+      if (rest.looked === undefined) { if (rest.late) this.tell(rest); continue; }
       const resumes = (this.answers.get(paneId) ?? -Infinity) + RESUME_MS;
       if (rest.looked >= resumes) { this.tell(rest); continue; }
       const again = (): void => { if (rest.tell) this.told(paneId, rest.tell); };

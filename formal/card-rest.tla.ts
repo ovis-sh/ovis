@@ -20,7 +20,7 @@
  * passes once. With `--full` the last of the first 3 reads may fail while a question stands (any of them failing takes more than
  * 3 GB). No read before the first question, and no turn without one.
  * Assumed of the runtime, not checked: it tells an agent at work within RESUME_MS of the answer, and a read of the screen
- * succeeds within LOOK_MS (else that rest is told unread).
+ * that succeeds begins within LOOK_MS (else that rest is told unread).
  * Known weakness, left out: a question answered in its terminal before any read saw it, so that the rest told over it ends
  * the task. It takes an answer typed within about half a second. Left out too: other failed reads, a pane that moves or
  * closes, a change of agent or conversation, and web push.

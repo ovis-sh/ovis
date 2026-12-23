@@ -11,6 +11,7 @@ import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { attachedQueue } from "./pending.fake.ts";
 import { useStatusFixtures, handlers } from "./status.fake.ts";
 import { FAILED_READS_END, RESUME_MS, type CardRead } from "../panes/card-waits.ts";
+import { LOOK_MS } from "../panes/rest-looks.ts";
 import { shouldNotifyStatus } from "../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, InteractivePrompt, ServerMessage } from "../../../packages/protocol/protocol.ts";
 
@@ -335,6 +336,26 @@ describe("a Pi on classic herdr, called at rest while it asks", () => {
     reads.shift()!(permission("p2"));
     await h.status.cardTick();
     expect([h.last().status, h.alerts.includes("done"), waitingAlerts(h.alerts)]).toEqual(["blocked", false, 2]);
+  });
+
+  it("is not told as finished while the first read of its screen is still under way, however slow", async () => {
+    const { h } = await atWork(null);
+    const reads: ((found: CardRead) => void)[] = [];
+    spies.push(spyOn(prompt, "waitingCard").mockImplementation(() => new Promise((ends) => { reads.push(ends); })));
+    const later = setTimeout;
+    const held: (() => void)[] = [];
+    spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== LOOK_MS) return later(run, ms);
+      held.push(run);
+      return later(() => {}, 0);
+    }) as typeof setTimeout));
+    handlers.onStatus("t1", "done", "pi");
+    expect([reads.length, held.length]).toEqual([1, 1]);
+    held[0]!();
+    expect([h.last().status, h.alerts.includes("done")]).toEqual(["working", false]);
+    reads[0]!(permission());
+    await h.status.cardTick();
+    expect([h.last().status, h.alerts.includes("done")]).toEqual(["blocked", false]);
   });
 
   it("is looked at once where it rested before the server started, and asks where a question stands", async () => {
