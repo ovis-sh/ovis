@@ -1,5 +1,5 @@
 import type { GhosttyRun } from "./vt.ts";
-import { prefersReducedMotion } from "../drawerMotion.ts";
+import { prefersReducedMotion } from "../../../../../packages/terminal/platform.ts";
 import { requestShownFrame } from "../shownFrame.ts";
 
 // Bound both the search and the number of old rows the renderer retains across a burst.

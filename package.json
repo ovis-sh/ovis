@@ -23,7 +23,8 @@
     "packages/hc",
     "packages/mux",
     "packages/protocol",
-    "packages/sdk"
+    "packages/sdk",
+    "packages/terminal"
   ],
   "scripts": {
     "dev": "bun --bun vite apps/web",

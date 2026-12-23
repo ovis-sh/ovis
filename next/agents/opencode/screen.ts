@@ -90,7 +90,7 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
   if (!dialog) return null;
   const { asked, ticks, own, page, keys } = dialog, at = JSON.stringify([page, ticks, own]);
   const chosen = ids.map((id) => asked.options.findIndex((option) => option.id === id));
-  if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : (chosen.length === 1) === Boolean(text))) return null;
+  if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
   const to = (key: string | null | undefined, last: boolean): Press | null => key ? { at, key, ...last ? { last: true } : {} } : null;
   const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;
   // while words are being written, a number is one of them
