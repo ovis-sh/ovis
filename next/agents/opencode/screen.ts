@@ -114,3 +114,6 @@ export function input(screen: Screen): "empty" | "draft" | null {
   if (dot?.color) return typed.every(({ color }) => color === dot.color) ? "empty" : "draft";
   return /^Ask anything…/.test(box.map(words).join("").trim()) ? null : "draft";
 }
+
+/** "2 queued · Fix the login": of several it shows the first one only. */
+export const queued = (screen: Screen): number => Number(/^\s*┃\s+(\d+) queued · /m.exec(Bun.stripANSI(screen))?.[1] ?? 0);

@@ -49,6 +49,15 @@ it("gives an agent at work the keys that queue a message, and those that stop it
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
 }, 10_000);
 
+it("knows a message that went into a queue which shows only how many there are", async () => {
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const queue = (many: number, screen: string): string => `  ┃  ${many} queued · The first one\n${screen}`;
+  for (const [after, result] of [[2, "delivered"], [1, "unclear"]] as const) {
+    const { message } = pane("opencode", (typed) => typed === 0 ? queue(1, start!) : typed < 3 ? queue(1, draft!.replace("a draft", "The next one")) : queue(after, start!), () => ({ status: "working" }));
+    expect([after, await message("The next one")]).toEqual([after, result]);
+  }
+}, 15_000);
+
 it("presses no Enter where somebody typed into the line just before the words went in", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
   for (const [stands, result] of [["Fix the login", "delivered"], ["[Pasted ~5 lines]", "delivered"], ["half a thouFix the login", "unclear"], ["half a thou[Pasted ~5 lines]", "unclear"]] as const) {
