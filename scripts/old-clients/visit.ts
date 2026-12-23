@@ -1,5 +1,6 @@
+import { spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import * as os from "node:os";
 import { join as path } from "node:path";
 import { createServer } from "../../apps/host/index.ts";
 import { startFakePushService } from "../../apps/host/services/notify/push.fake.ts";
@@ -47,7 +48,7 @@ export async function openPc(distDir?: string): Promise<Pc> {
 }
 
 async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): Promise<Omit<Pc, "stop">> {
-  const root = mkdtempSync(path(tmpdir(), "ovis-old-"));
+  const root = mkdtempSync(path(os.tmpdir(), "ovis-old-"));
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   const world = await buildWorld(path(root, "home"), undo);
   const bin = path(world.home, "bin");
@@ -56,6 +57,9 @@ async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): P
   // nor a browser of its own that an agent could use
   const kept = Object.fromEntries(["HOME", "PATH", "CLAUDE_CONFIG_DIR", "OVIS_CHROME_PATH", "OVIS_HERDR_BIN", "GIT_ALLOW_PROTOCOL"].map((name) => [name, process.env[name]]));
   undo.push(() => { for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  // homedir() does not read process.env: without this the host would see this account's own files
+  const home = spyOn(os, "homedir").mockReturnValue(world.home);
+  undo.push(() => home.mockRestore());
   // and no internet: git clones from its own disk alone, and this host asks nobody outside
   const herdr = process.env["OVIS_HERDR_BIN"] || Bun.which("herdr") || "";
   Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none"), OVIS_HERDR_BIN: herdr, GIT_ALLOW_PROTOCOL: "file" });
