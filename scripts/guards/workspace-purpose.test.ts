@@ -14,6 +14,7 @@ type Manifest = { name: string; purpose?: unknown };
 const MIN_IMPORTERS = 2;
 /** packages with one importer that stay apart from it: the terminal engine is a wasm build with a wrapper and tests of its own */
 const ONE_IMPORTER: ReadonlySet<string> = new Set(["packages/ghostty-wasm"]);
+const importersNeeded = (dir: string): number => ONE_IMPORTER.has(dir) ? 1 : MIN_IMPORTERS;
 const ONE_LINE = /^[^\r\n\u2028\u2029]+$/;
 
 function purposeProblems(workspaces: ReadonlyMap<string, Manifest>, importers: ReadonlyMap<string, ReadonlySet<string>>): string[] {
@@ -25,7 +26,7 @@ function purposeProblems(workspaces: ReadonlyMap<string, Manifest>, importers: R
     }
     if (!dir.startsWith("packages/")) continue;
     const users = [...(importers.get(dir) ?? [])].sort();
-    if (users.length < (ONE_IMPORTER.has(dir) ? 1 : MIN_IMPORTERS)) {
+    if (users.length < importersNeeded(dir)) {
       problems.push(`${dir} is a shared package that ${users.length ? `only ${users[0]}` : "no other workspace"} imports. Fix: move it into the workspace that uses it, or import it where a second one needs it`);
     }
   }
@@ -47,7 +48,7 @@ function workspaceImporters(dirs: readonly string[]): Map<string, Set<string>> {
       if (from === undefined || to === undefined || from === to) continue;
       const users = importers.get(to) ?? new Set<string>();
       importers.set(to, users.add(from));
-      if (users.size >= MIN_IMPORTERS) pending.delete(to);
+      if (users.size >= importersNeeded(to)) pending.delete(to);
     }
   };
   // Look first where a package is named directly. Only parsed imports count. Escaped names
