@@ -36,7 +36,7 @@ function draw(): void {
   const line = "─".repeat(process.stdout.columns || 80);
   const dialog = [line, " Bash command", "", `   ${COMMAND}`, "   Send the commits to the server", "", " This command requires approval", "", " Do you want to proceed?",
     ...OPTIONS.map((option, i) => ` ${i === chosen ? "❯" : " "} ${i + 1}. ${option}`), "", " Esc to cancel · Tab to amend"];
-  const box = [line, `❯ ${draft}`, line, "  ? for shortcuts"];
+  const box = [line, `❯ ${draft.replaceAll("\n", "\r\n  ")}`, line, "  ? for shortcuts"];
   process.stdout.write(`\x1b[2J\x1b[H${[...said, "", ...(asked ? dialog : box)].join("\r\n")}`);
 }
 
@@ -75,7 +75,7 @@ process.stdin.setRawMode(true).on("data", (bytes: Buffer) => {
     if (rest.startsWith("\x1b[200~")) {
       const end = rest.indexOf("\x1b[201~");
       if (end < 0) { pasting = rest; break; }
-      draft += rest.slice(6, end);
+      draft += rest.slice(6, end).replace(/\r\n?/g, "\n");
       rest = rest.slice(end + 6);
       continue;
     }
