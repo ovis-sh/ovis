@@ -35,8 +35,11 @@ export interface Agent {
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
   queueKey?: string;
-  /** The same for what stops its work, where that is not `esc`. */
-  stopKey?: string;
+  /**
+   * The same for what stops its work, where that is not `esc`, by what the screen shows now. null where it shows none: the
+   * key that stops one agent quits another that has just come to rest.
+   */
+  stop?(screen: Screen): string | null;
 
   /** Its own record of what was said. */
   records?: Records;

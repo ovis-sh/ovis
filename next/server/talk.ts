@@ -13,6 +13,8 @@ const PASTE_MS = 300;
 const FRESH_MS = 400;
 /** On a PC so busy that a look takes seconds, time alone says nothing: so many looks it gets in any case. */
 const LOOKS = 12;
+/** What stops an agent is not pressed again sooner: Hermes quits at a second Ctrl+C within 2 s. */
+const AGAIN_MS = 2_000;
 /** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
 const STAYS_EMPTY = 10;
 
@@ -33,6 +35,7 @@ const rests = ({ status }: Look["state"]): boolean => status === "idle" || statu
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
   #last = new Map<string, Promise<unknown>>();
+  #stopped = new Map<string, number>();
 
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts) {}
 
@@ -153,15 +156,22 @@ export class Talk {
   async #stop(pane: string, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      const look = await this.#look(pane);
+      const works = (now: Look | null): boolean => now?.state.status === "working" || now?.state.status === "unknown";
+      const keys = ({ agent, screen }: Look): string | null =>
+        Date.now() < (this.#stopped.get(pane) ?? 0) + AGAIN_MS ? null : agent?.stop ? agent.stop(screen) : "esc";
+      let look = await this.#look(pane);
+      // the status may be behind its screen, which then shows no work any more
+      if (look && !look.question && works(look) && !keys(look)) look = (await this.#see(pane, (now) => !now || now.question !== null || !works(now) || keys(now) !== null, 1)).look;
       if (!look) return { result: "refused", why: "no_agent" };
       // there the same key says no
       if (look.question) return { result: "refused", why: "question" };
-      const works = (now: Look | null): boolean => now?.state.status === "working" || now?.state.status === "unknown";
       if (!works(look)) return { result: "delivered" };
+      const key = keys(look);
+      if (!key) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
       typed = true;
-      await this.#press(pane, look.agent?.stopKey ?? "esc");
+      this.#stopped.set(pane, Date.now());
+      await this.#press(pane, key);
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
       return { result: (await this.#see(pane, (now) => !works(now))).seen ? "delivered" : "unclear" };
     } catch {
