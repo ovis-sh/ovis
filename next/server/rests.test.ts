@@ -1,4 +1,6 @@
 import { expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry, Pane } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
@@ -31,4 +33,29 @@ it("tells of an agent at work only since when: its words are not the last ones y
 it("says that an error ended the turn, and with which words", async () => {
   expect(await told([asked, said, { type: "note", id: "3", at: 4_000, text: "API Error: 529 overloaded", failed: true }], "idle")).toMatchObject({ since: 4_000, failed: true, said: "API Error: 529 overloaded" });
   expect(await told([asked, said, { type: "note", id: "3", at: 4_000, text: "Compacted" }], "idle")).not.toHaveProperty("failed");
+});
+
+it("keeps what somebody looked at, also after a restart, until the agent worked again", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "seen-"));
+  const runtime = { state: async () => null, screen: async () => "", seen: async () => false } as unknown as Runtime;
+  let entries = [asked, said];
+  const start = (): Rests => new Rests(runtime, { last: async () => entries } as unknown as Chats, join(folder, "seen.json"));
+  let rests = start();
+  const status = async (now: Pane["status"]): Promise<Pane["status"]> => {
+    rests.of([{ ...pane, status: now }]);
+    await Bun.sleep(0);
+    return rests.of([{ ...pane, status: now }])[0]!.status;
+  };
+  try {
+    expect(await status("done")).toBe("done");
+    await rests.seen("p", 1_000);
+    expect(await status("done")).toBe("done");
+    await rests.seen("p", 2_000);
+    expect(await status("done")).toBe("idle");
+    rests = start();
+    expect(await status("done")).toBe("idle");
+    expect(await status("working")).toBe("working");
+    entries = [...entries, { ...said, id: "3", at: 5_000 }];
+    expect(await status("done")).toBe("done");
+  } finally { rmSync(folder, { recursive: true }); }
 });
