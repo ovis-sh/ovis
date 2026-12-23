@@ -965,8 +965,8 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
       (row?.querySelector<HTMLElement>(".agent-select") ?? sectionRef.current?.querySelector<HTMLElement>(".agent-section-toggle"))?.focus({ preventScroll: true });
     }
   }, [foldedHelpers, shownGroups, stateFolds, restingLine]);
-  const toggleHelpers = (key: string): void => {
-    tally(() => usageCounters.count("agent_helpers_fold"));
+  const toggleHelpers = (key: string, machineId: string): void => {
+    tally(() => usageCounters.paneUse("agent_helpers_fold", machineId));
     const stored = loadOpenHelpers();
     const live = new Set(machines.flatMap((machine) => machine.snapshot?.panes.map((pane) => sidebarPinKey(machine.id, pane.pane_id)) ?? []));
     const kept = pruneSidebarPins(stored.filter((held) => held !== key), live, machines, hidden);
@@ -983,7 +983,7 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
     const more = helpers.some((row) => !foldedHelpers.has(row));
     const helpersOfTitle = t("Helpers of {title}", { title: describe(agentRow).title });
     return <li className="agent-helpers relative" key={`helpers:${key}`} data-helpers-of={key} data-more={more ? "" : undefined} hidden={hidden || undefined}>
-      <button type="button" className="agent-helpers-toggle flex items-center gap-[var(--space-1)] w-full min-h-[var(--side-row)] py-0 pr-0 pl-[var(--space-6)] border-0 rounded-md bg-transparent text-text-dim text-meta font-[var(--fw-medium)] leading-[var(--lh-tight)] text-left cursor-pointer focus-visible:outline-offset-[calc(var(--ring-offset)*-1)] hover-fine:hover:bg-[var(--side-hover)] hover-fine:hover:text-text" aria-expanded={open} title={helpersOfTitle} onClick={() => toggleHelpers(key)}>
+      <button type="button" className="agent-helpers-toggle flex items-center gap-[var(--space-1)] w-full min-h-[var(--side-row)] py-0 pr-0 pl-[var(--space-6)] border-0 rounded-md bg-transparent text-text-dim text-meta font-[var(--fw-medium)] leading-[var(--lh-tight)] text-left cursor-pointer focus-visible:outline-offset-[calc(var(--ring-offset)*-1)] hover-fine:hover:bg-[var(--side-hover)] hover-fine:hover:text-text" aria-expanded={open} title={helpersOfTitle} onClick={() => toggleHelpers(key, agentRow.machine.id)}>
         {open ? <ChevronDown className={cn(SECTION_CARET_CLASS, "me-0")} aria-hidden="true" /> : <ChevronRight className={cn(SECTION_CARET_CLASS, "me-0")} aria-hidden="true" />}
         <span className="agent-helpers-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" aria-hidden="true">{t("Helpers")}</span>
         <span className="visually-hidden">{helpersOfTitle}</span>

@@ -128,7 +128,8 @@ export function createSettingsCount(options: SettingsCountOptions) {
     };
     options.send({ list: SETTINGS_LIST, device, kind: options.kind(), opened, changed: settled, generation }).then(() => {
       retries = 0;
-      if (opened && allowed()) options.openedDay.write(day);
+      // one answered after an off, or an off and on, is no opening of the count that runs now
+      if (opened && allowed() && generation === (status?.counts_generation ?? 0)) options.openedDay.write(day);
       answered();
     }, (error: unknown) => {
       if ((error as { status?: unknown } | null)?.status === 403) { refused = true; answered(); return; }

@@ -104,6 +104,11 @@ describe("which settings are told as changed", () => {
       .toEqual({ theme: "light", markdownStyle: "plain", statusIndicators: "symbols", language: "ko", darkTheme: "tokyo-night" });
     expect(changed({ terminalWheelSpeed: 5, terminalScrollbackMb: 50, chatFontSize: 9, terminalFontSize: 22 }))
       .toEqual({ terminalWheelSpeed: "4_to_6", terminalScrollbackMb: "50_mb", chatFontSize: "smaller", terminalFontSize: "larger" });
+    // a file size the chat has too by now still scales the source, unless both were chosen alike
+    const file = { fileFontSize: 18, chatFontSize: 18 };
+    expect(changed({ ...file, fileFontBase: { size: 18, chat: 14, ui: 14 } })).toEqual({ fileFontSize: "larger", chatFontSize: "larger" });
+    expect(changed({ ...file, fileFontBase: { size: 18, chat: 18, ui: 14 } })).toEqual({ chatFontSize: "larger" });
+    expect(changed(file)).toEqual({ chatFontSize: "larger" });
     expect(changed({ agentSort: { by: "name", reverse: true } })).toEqual({ agentSort: "name_reversed" });
     expect(changed({ enterSends: true }, phone)).toEqual({ enterSends: "on" });
     expect(changed({ enterSends: false })).toEqual({ enterSends: "off" });
