@@ -4,7 +4,7 @@ import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
-import type { Reading, Runtime } from "./runtime.ts";
+import { type Reading, type Runtime, titleOf } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"] }],
@@ -51,6 +51,18 @@ it("ends the stream with the right to read it", async () => {
   expect(released).toBe(true);
 });
 
+it("listens to nothing once the right to read ended, even before the first event", async () => {
+  let released = false;
+  const list = new List(fake({ reading }), "desk");
+  const stopped = Promise.withResolvers<void>();
+  const listen = list.listen.bind(list);
+  list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
+  const answer = await createNext(fake({ reading }), list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  await stopped.promise;
+  expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
+  expect(released).toBe(true);
+});
+
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
@@ -83,4 +95,9 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], {}, {}, new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+});
+
+it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {
+  const titled = (said: string) => titleOf(null, { id: "claude", name: "Claude Code" }, said, "/home/sam/shop");
+  expect(["✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old", ""].map(titled)).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop", "shop"]);
 });
