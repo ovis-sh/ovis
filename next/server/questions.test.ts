@@ -15,7 +15,7 @@ it("shows the whole command of a dialog higher than its pane from the record, of
     const asked = "Create seventy parts", said = "I create the seventy parts now.", command = Array.from({ length: 70 }, (_, at) => `touch part-${at}`).join(" && \\\n");
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
-      kind: "herdr", read: none, type: none, open: none, watched: none,
+      kind: "herdr", read: none, type: none, open: none, watched: none, change: none,
       state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 1 }),
       screen: async () => screen,
       history: async () => { meanwhile(); return `❯ ${asked}\n● ${said}\n${dialog}`; },
