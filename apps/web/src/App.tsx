@@ -847,7 +847,7 @@ export function App() {
           {listError && <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} onScreen={wideScreen ? !sidebarCollapsed || sidebarPeeking : drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onNew={openNewOn}
               onOpenWorkspacePr={settings.showPullRequests ? openWorkspacePr : undefined}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>

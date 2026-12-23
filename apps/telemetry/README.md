@@ -39,7 +39,8 @@ being away from its default, whichever value it had; `values` has the fixed word
 
 In the report, `could` is the number of installs whose app knew the setting as it is meant now (their
 `list` is at least the setting's `since`) and was opened on that kind of device in the last 28 days.
-With none of those it says `not known`; a 0 means that they could have told of it and none did.
+With none of those it says `not known`; a 0 means that they could have told of it and none did. The use
+of what a setting offers is asked only of days sent by the app version that told of the settings.
 
 ## Deploy
 

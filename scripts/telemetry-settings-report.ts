@@ -13,9 +13,8 @@ type Row = Record<string, unknown>;
 
 export const SETTINGS_TABLE = "Does the receiver keep settings yet";
 export const SETTING_SIDES = "Installs that told of their settings in the last 28 days, per kind of device and list of settings, by on how many days the app was opened there (under 7: nothing can be kept yet)";
-export const SETTING_STATES = "Each setting's states per kind of device and list";
-export const SETTING_USE_OF = "Installs with button counts among those that tell of their settings, per width and list, the last 7 finished days";
-export const SETTING_USE = "Counters used by installs that tell of their settings, per width and list, the last 7 finished days";
+export const SETTING_STATES = "Those installs, and each setting's states among them, per kind of device and list";
+export const SETTING_USE = "Installs with button counts from the app version that told of their settings, and the counters they used, per width and list, the last 7 finished days";
 
 export const SETTING_OUTCOMES = "Every setting: of the installs that could have told of it (could), how many left it at its default (never), and how many changed it away from that and tried, gave up, have new or kept the change; already: those of them that had it changed before counting began. The least kept first";
 export const SETTING_CHOICES = "Which choice, for the settings that have fixed words: installs per word and state";
@@ -23,28 +22,37 @@ export const SETTING_USES = "Settings that offer something to press or type in: 
 
 const NOT_KNOWN = "not known";
 
-const SIDES = `(SELECT install_id, 'phone' AS kind, phone AS side FROM setting_states WHERE phone IS NOT NULL AND day >= date('now', '-28 days')
-  UNION ALL SELECT install_id, 'computer' AS kind, computer AS side FROM setting_states WHERE computer IS NOT NULL AND day >= date('now', '-28 days')) AS s`;
-/** each install's button counts of the last 7 finished days, for those that tell of their settings: only their app has these counters */
-const COUNTED = `(SELECT c.install_id AS install, 'narrow' AS width, c.narrow AS side, t.list AS list FROM counts c JOIN t ON t.install_id = c.install_id WHERE c.narrow IS NOT NULL AND c.day >= date('now', '-7 days') AND c.day < date('now')
-  UNION ALL SELECT c.install_id, 'wide', c.wide, t.list FROM counts c JOIN t ON t.install_id = c.install_id WHERE c.wide IS NOT NULL AND c.day >= date('now', '-7 days') AND c.day < date('now')) AS u`;
-const TELLING = "WITH t AS (SELECT install_id, MAX(COALESCE(json_extract(phone, '$.list'), 0), COALESCE(json_extract(computer, '$.list'), 0)) AS list FROM setting_states)";
+const SIDES = `s AS (SELECT kind, json_extract(side, '$.list') AS list, side FROM (
+  SELECT 'phone' AS kind, phone AS side FROM setting_states WHERE phone IS NOT NULL AND day >= date('now', '-28 days')
+  UNION ALL SELECT 'computer', computer FROM setting_states WHERE computer IS NOT NULL AND day >= date('now', '-28 days')))`;
+/**
+ * each install's button counts of the last 7 finished days, for those that tell of their settings, and only the days of
+ * the version that told: an older one may not have had the counter
+ */
+const COUNTED = `u AS (SELECT c.install_id AS install, c.narrow, c.wide,
+  MAX(COALESCE(json_extract(t.phone, '$.list'), 0), COALESCE(json_extract(t.computer, '$.list'), 0)) AS list
+  FROM counts c JOIN setting_states t ON t.install_id = c.install_id AND t.version = c.version
+  WHERE c.day >= date('now', '-7 days') AND c.day < date('now')),
+  w AS (SELECT install, list, 'narrow' AS width, narrow AS side FROM u WHERE narrow IS NOT NULL UNION ALL SELECT install, list, 'wide', wide FROM u WHERE wide IS NOT NULL)`;
 const oneLine = (sql: string): string => sql.replace(/\s+/g, " ").trim();
 
 /** Asked first: a receiver that has no such table yet knows nothing of any setting, and the rest of the report is as before. */
 export const SETTINGS_TABLE_QUERY = { title: SETTINGS_TABLE, hidden: true, sql: "SELECT COUNT(*) AS tables FROM sqlite_master WHERE type = 'table' AND name = 'setting_states';" };
 
+/**
+ * One statement each for the installs that could have told (`setting`, `counter` NULL) and what they told: read apart, a
+ * reading that arrives in between would make more of them than there are.
+ */
 export const SETTINGS_QUERIES: ReadonlyArray<{ title: string; sql: string; hidden?: boolean }> = [
-  { title: SETTING_SIDES, sql: oneLine(`SELECT s.kind, json_extract(s.side, '$.list') AS list, COUNT(*) AS installs,
-    SUM(json_extract(s.side, '$.opened') = 'under_3') AS days_under_3, SUM(json_extract(s.side, '$.opened') = '3_to_6') AS days_3_to_6,
-    SUM(json_extract(s.side, '$.opened') = '7_or_more') AS days_7_or_more FROM ${SIDES} GROUP BY s.kind, list ORDER BY s.kind DESC, list;`) },
-  { title: SETTING_STATES, hidden: true, sql: oneLine(`SELECT s.kind, json_extract(s.side, '$.list') AS list, item.key AS setting, item.value AS state,
-    json_extract(s.side, '$.values.' || item.key) AS word, COUNT(*) AS installs,
-    SUM(EXISTS (SELECT 1 FROM json_each(s.side, '$.before') AS b WHERE b.value = item.key)) AS already
-    FROM ${SIDES} CROSS JOIN json_each(s.side, '$.states') AS item GROUP BY s.kind, list, setting, state, word;`) },
-  { title: SETTING_USE_OF, hidden: true, sql: oneLine(`${TELLING} SELECT u.width, u.list, COUNT(DISTINCT u.install) AS installs FROM ${COUNTED} GROUP BY u.width, u.list;`) },
-  { title: SETTING_USE, hidden: true, sql: oneLine(`${TELLING} SELECT u.width, u.list, item.key AS counter, COUNT(DISTINCT u.install) AS installs
-    FROM ${COUNTED} CROSS JOIN json_each(u.side, '$.counts') AS item GROUP BY u.width, u.list, counter;`) },
+  { title: SETTING_STATES, hidden: true, sql: oneLine(`WITH ${SIDES}
+    SELECT kind, list, json_extract(side, '$.opened') AS opened, NULL AS setting, NULL AS state, NULL AS word, COUNT(*) AS installs, 0 AS already
+    FROM s GROUP BY kind, list, opened
+    UNION ALL SELECT s.kind, s.list, NULL, item.key, item.value, json_extract(s.side, '$.values.' || item.key) AS chosen, COUNT(*),
+    SUM(EXISTS (SELECT 1 FROM json_each(s.side, '$.before') AS b WHERE b.value = item.key))
+    FROM s CROSS JOIN json_each(s.side, '$.states') AS item GROUP BY s.kind, s.list, item.key, item.value, chosen;`) },
+  { title: SETTING_USE, hidden: true, sql: oneLine(`WITH ${COUNTED}
+    SELECT width, list, NULL AS counter, COUNT(DISTINCT install) AS installs FROM w GROUP BY width, list
+    UNION ALL SELECT w.width, w.list, item.key, COUNT(DISTINCT w.install) FROM w CROSS JOIN json_each(w.side, '$.counts') AS item GROUP BY w.width, w.list, item.key;`) },
 ];
 
 const STATES = ["tried", "gave_up", "new", "kept"] as const;
@@ -63,8 +71,23 @@ function defaultOf(setting: string): string {
   return value === undefined ? "(not in this version)" : value === null ? "(by device)" : "(a list)";
 }
 
+const isTotal = (row: Row): boolean => (row["setting"] ?? row["counter"] ?? null) === null;
+
+/** Who told: one line per kind of device and list of settings. */
+export function settingSides(states: readonly Row[]): Row[] {
+  const lines = new Map<string, Row>();
+  for (const row of states.filter(isTotal)) {
+    const key = `${String(row["kind"])} ${String(row["list"])}`;
+    const line = lines.get(key) ?? { kind: row["kind"], list: row["list"], installs: 0, days_under_3: 0, days_3_to_6: 0, days_7_or_more: 0 };
+    for (const column of ["installs", `days_${String(row["opened"])}`]) line[column] = Number(line[column]) + Number(row["installs"]);
+    lines.set(key, line);
+  }
+  return [...lines.values()];
+}
+
 /** One line per counted setting, whether anybody changed it or not. */
-export function settingOutcomes(sides: readonly Row[], states: readonly Row[]): Row[] {
+export function settingOutcomes(states: readonly Row[]): Row[] {
+  const sides = states.filter(isTotal);
   const lines = TELEMETRY_SETTING_NAMES.map((setting) => {
     const { since } = countedSetting(setting);
     const line: Row = { setting, default: defaultOf(setting), shared: SHARED.has(setting) ? "yes" : "" };
@@ -104,7 +127,8 @@ export function settingChoices(states: readonly Row[]): Row[] {
 }
 
 /** For each setting that names the counters of its use, how many installs used them. */
-export function settingUses(of: readonly Row[], used: readonly Row[]): Row[] {
+export function settingUses(used: readonly Row[]): Row[] {
+  const of = used.filter(isTotal);
   return TELEMETRY_SETTING_NAMES.flatMap((setting) => {
     const { since, use = [] } = countedSetting(setting);
     return use.map((counter) => {

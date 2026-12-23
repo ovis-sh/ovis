@@ -33,7 +33,7 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
       return answer;
     },
     device: () => device ??= "a".repeat(32),
-    forgetDevice: () => { device = null; },
+    forget: () => { device = null; openedDay = null; },
     kind: () => "phone",
     visible: () => visible,
     openedDay: { read: () => openedDay, write: (day) => { openedDay = day; } },
@@ -70,6 +70,7 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
     arrive(next: Changed) { changed = next; count.changed(); },
     show(on: boolean) { visible = on; if (on) count.opened(); else count.left(); },
     device: () => device,
+    openedDay: () => openedDay,
     told: () => sent.map(({ opened, changed: values }) => [opened, values]),
   };
 }
@@ -103,6 +104,21 @@ describe("when a page tells its server which settings are changed", () => {
     page.set({});
     await page.pass(10 * SETTLED_MS);
     expect(page.told()).toEqual([[true, {}]]);
+  });
+
+  test("each change has its own minute: one made later neither hides a trial that stood nor hurries its own", async () => {
+    const page = tab();
+    await page.pass(OPENED_MS);
+    page.set({ wrapCode: null });
+    await page.pass(SETTLED_MS - 10_000);
+    page.set({ wrapCode: null, chatWidth: "wide" });
+    await page.pass(10_000);
+    expect(page.told()).toEqual([[true, {}], [false, { wrapCode: null }]]);
+    page.set({ chatWidth: "wide" });
+    await page.pass(SETTLED_MS - 10_000);
+    expect(page.told().slice(2)).toEqual([[false, { chatWidth: "wide", wrapCode: null }]]);
+    await page.pass(10_000);
+    expect(page.told().slice(3)).toEqual([[false, { chatWidth: "wide" }]]);
   });
 
   test("a change that stands is told as a change, and counts as opened with it only at the next opening", async () => {
@@ -206,6 +222,29 @@ describe("when a page tells its server which settings are changed", () => {
     expect(page.told()).toEqual([[false, {}]]);
   });
 
+  test("nor is a change heard from another tab while it reloads", async () => {
+    const page = tab({ reloaded: true, openedDay: "2026-10-07" });
+    page.arrive({ theme: "light" });
+    await page.pass(OPENED_MS);
+    page.arrive({ theme: "dark" });
+    await page.pass(OPENED_MS);
+    expect(page.told()).toEqual([[false, { theme: "light" }], [false, { theme: "dark" }]]);
+  });
+
+  test("a tab keeps the day of an opening only once that was told", async () => {
+    const page = tab();
+    expect(page.openedDay()).toBeNull();
+    await page.pass(OPENED_MS);
+    expect(page.openedDay()).toBe("2026-10-07");
+    const silent = tab({ status: { ...allowed, notice_seen: false } });
+    await silent.pass(SETTLED_MS);
+    silent.count.touched();
+    expect(silent.openedDay()).toBeNull();
+    const lost = tab({ fail: () => new Error("offline") });
+    await lost.pass(OPENED_MS);
+    expect(lost.openedDay()).toBeNull();
+  });
+
   test("tells nothing before the server's word, while off, blocked or before the notice, and nothing to a server of another list", async () => {
     const { settings_list: _none, ...older } = allowed;
     const no: (TelemetryStatus | null)[] = [null, { ...allowed, enabled: false }, { ...allowed, blocked_by_env: true }, { ...allowed, notice_seen: false }, { ...allowed, settings_list: SETTINGS_LIST + 1 }, older];
@@ -232,6 +271,7 @@ describe("when a page tells its server which settings are changed", () => {
     expect(page.device()).not.toBeNull();
     page.count.heard({ ...allowed, enabled: false, counts_generation: 4 });
     expect(page.device()).toBeNull();
+    expect(page.openedDay()).toBeNull();
     page.set({ wrapCode: null });
     await page.pass(10 * SETTLED_MS);
     // a late answer from before the off turns nothing on
@@ -241,6 +281,34 @@ describe("when a page tells its server which settings are changed", () => {
     page.count.heard({ ...allowed, counts_generation: 5 });
     await page.pass(OPENED_MS);
     expect(page.sent.slice(1)).toEqual([expect.objectContaining({ generation: 5, opened: true, changed: { wrapCode: null } })]);
+  });
+
+  test("a lost reading is not repeated: the next one holds the values as they are by then", async () => {
+    let offline = true;
+    const page = tab({ fail: () => offline ? new Error("offline") : undefined });
+    page.arrive({ theme: "light" });
+    await page.pass(OPENED_MS);
+    // reset in another tab, before the retry
+    page.arrive({});
+    offline = false;
+    await page.pass(SETTLED_MS);
+    expect(page.told()[0]).toEqual([true, { theme: "light" }]);
+    expect(page.told().slice(1).every(([, values]) => Object.keys(values as Changed).length === 0)).toBe(true);
+    expect(page.sent.length).toBeGreaterThan(1);
+  });
+
+  test("an opening lost as its day ends is not one of the next day", async () => {
+    let offline = true;
+    const page = tab({ fail: () => offline ? new Error("offline") : undefined });
+    await page.pass(12 * 60 * 60_000 - 30_000);
+    page.show(false);
+    page.show(true);
+    page.set({ wrapCode: null });
+    await page.pass(OPENED_MS);
+    const before = page.sent.length;
+    offline = false;
+    await page.pass(2 * SETTLED_MS);
+    expect(page.told().slice(before)).toEqual([[false, { wrapCode: null }]]);
   });
 
   test("a reading that was lost is told again a few times, and one refused is not", async () => {

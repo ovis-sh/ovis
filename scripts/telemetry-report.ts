@@ -14,7 +14,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TELEMETRY_HARNESSES } from "../packages/protocol/telemetry.ts";
 import {
-  SETTING_CHOICES, SETTING_OUTCOMES, SETTING_SIDES, SETTING_STATES, SETTING_USE, SETTING_USE_OF, SETTING_USES, settingChoices, settingOutcomes, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
+  SETTING_CHOICES, SETTING_OUTCOMES, SETTING_SIDES, SETTING_STATES, SETTING_USE, SETTING_USES, settingChoices, settingOutcomes, settingSides, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
 } from "./telemetry-settings-report.ts";
 
 export const COUNTS_INSTALLS = "Installs that sent button counts, per width, the last 7 finished days";
@@ -152,9 +152,10 @@ if (import.meta.main) {
   if (keepsSettings) for (const query of SETTINGS_QUERIES) await ask(query);
   const rowsOf = (title: string) => results.find((result) => result.title === title)?.rows ?? [];
   results.push({ title: COUNTER_SHARES, rows: counterShares(rowsOf(COUNTS_INSTALLS), rowsOf(COUNTS_BUCKETS), rowsOf(COUNTS_PER_INSTALL)) });
-  results.push({ title: SETTING_OUTCOMES, rows: settingOutcomes(rowsOf(SETTING_SIDES), rowsOf(SETTING_STATES)) });
+  results.push({ title: SETTING_SIDES, rows: settingSides(rowsOf(SETTING_STATES)) });
+  results.push({ title: SETTING_OUTCOMES, rows: settingOutcomes(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_CHOICES, rows: settingChoices(rowsOf(SETTING_STATES)) });
-  results.push({ title: SETTING_USES, rows: settingUses(rowsOf(SETTING_USE_OF), rowsOf(SETTING_USE)) });
+  results.push({ title: SETTING_USES, rows: settingUses(rowsOf(SETTING_USE)) });
   const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES].find((query) => query.title === title)?.hidden);
   const heading = "Telemetry report";
   const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}`;

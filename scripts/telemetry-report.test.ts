@@ -242,7 +242,7 @@ describe.skipIf(process.platform === "win32")("telemetry report", () => {
       RUNTIME_SHARE, RUNTIME_ACTIVITY, RUNTIME_CHANGES,
       ...[COUNTS_INSTALLS, COUNTS_BUCKETS, COUNTS_SHOWN, SWITCHES_BY_AGENT, SWITCH_DAYS_BY_VERSION],
       COUNTER_SHARES,
-      SETTING_OUTCOMES, SETTING_CHOICES, SETTING_USES,
+      SETTING_SIDES, SETTING_OUTCOMES, SETTING_CHOICES, SETTING_USES,
     ]);
     expect(result.report).toContain("| 2026-10-18 | 5 |");
     expect(result.report).toContain("no setting_states table yet: nothing is known of any setting");
@@ -254,7 +254,6 @@ describe.skipIf(process.platform === "win32")("telemetry report", () => {
     expect(result.exitCode).toBe(0);
     expect(result.calls).toHaveLength(QUERIES.length + 1 + SETTINGS_QUERIES.length);
     expect(result.calls.some((call) => /\b(INSERT|UPDATE|DELETE|DROP|ALTER)\b/i.test(call))).toBe(false);
-    expect(result.report).toContain(`## ${SETTING_SIDES}`);
     expect(result.report).not.toContain("no setting_states table yet");
   });
 
@@ -264,7 +263,7 @@ describe.skipIf(process.platform === "win32")("telemetry report", () => {
     const result = await run(false, undefined, ["--html", scratchPage]);
     expect(result.exitCode).toBe(0);
     const page = readFileSync(scratchPage, "utf8");
-    expect([...page.matchAll(/<h2>/g)]).toHaveLength(22);
+    expect([...page.matchAll(/<h2>/g)]).toHaveLength(23);
     expect(page).toContain(`<h2>${COUNTER_SHARES}</h2>`);
   });
 

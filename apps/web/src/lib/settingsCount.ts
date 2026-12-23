@@ -7,11 +7,12 @@
  * a page left open, and still in view OPENED_MS later. A page that reloads was not opened by that. A change is told once
  * it has stood for SETTLED_MS, so one taken back within a minute never was; an app opened again meanwhile is told with the
  * values from before it. A change heard before anything was pressed since the app was opened was made on another device or
- * in another tab: this one was opened with it. One telling waits for the answer to the last, so none overtakes a newer one.
+ * in another tab: this one was opened with it. One telling waits for the answer to the last, so none overtakes a newer one,
+ * and one that was lost is not repeated: the values are read anew.
  */
 import { useEffect } from "react";
 import { COUNTS_ON, SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts";
-import type { TelemetryDeviceKind, TelemetrySettingsReading } from "../../../../packages/protocol/telemetry-settings.ts";
+import { isCountedSetting, type TelemetryDeviceKind, type TelemetrySettingsReading } from "../../../../packages/protocol/telemetry-settings.ts";
 import type { TelemetryStatus } from "../../../../packages/protocol/telemetry.ts";
 import { changeTelemetry, onTelemetryStatus } from "./api.ts";
 import { MOBILE_TERMINAL_QUERY, storedSettings } from "./settings.ts";
@@ -33,10 +34,11 @@ export interface SettingsCountOptions {
   send: (reading: TelemetrySettingsReading) => Promise<unknown>;
   /** this browser's random key for the count, made when first asked for; null where nothing can be stored */
   device: () => string | null;
-  forgetDevice: () => void;
+  /** the counts were turned off: nothing of them stays in this browser */
+  forget: () => void;
   kind: () => TelemetryDeviceKind;
   visible: () => boolean;
-  /** the UTC day this tab was last opened on, kept over a reload */
+  /** the UTC day an opening of this tab was last told, kept over a reload */
   openedDay: { read: () => string | null; write: (day: string) => void };
   now: () => number;
   setTimer: (fn: () => void, ms: number) => () => void;
@@ -48,11 +50,11 @@ export function createSettingsCount(options: SettingsCountOptions) {
   let refused = false;
   /** what differs from the defaults now; null until the page knows the settings all browsers share */
   let read: ((core: boolean) => Changed) | null = null;
-  /** what is told: the last values that stood for SETTLED_MS */
+  /** what is told: each setting as it last stood for SETTLED_MS */
   let settled: Changed = {};
-  let seen = "";
-  /** when a change not told yet was made */
-  let changedAt: number | null = null;
+  /** the values as last heard, and since when those stand that are not in `settled` yet */
+  let last: Changed = {};
+  const since = new Map<string, number>();
   /** an opening not told yet */
   let opening = false;
   let told = "";
@@ -63,15 +65,37 @@ export function createSettingsCount(options: SettingsCountOptions) {
   /** a reading is on its way, and whether there is more to tell once it is answered */
   let sending = false;
   let waiting = false;
-  /** the UTC day this tab was last opened on */
+  /** the UTC day this tab was last opened on, and whether that was in this page: not before its reload */
   let openDay: string | null = null;
+  let openedHere = false;
   let cancelTell: (() => void) | null = null;
   let cancelSettle: (() => void) | null = null;
 
   const today = (): string => new Date(options.now()).toISOString().slice(0, 10);
   const allowed = (): boolean => options.on && !refused && countingAllowed(status) && status?.settings_list === SETTINGS_LIST;
   const values = (): Changed => read?.(status?.active.runtime === "herdr-core") ?? {};
-  const takeValues = (): void => { settled = values(); seen = JSON.stringify(settled); changedAt = null; };
+  const names = (a: Changed, b: Changed) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(isCountedSetting).sort();
+  /** takes every value but one that changed less than SETTLED_MS ago, which stays as it was before */
+  const settle = (): void => {
+    const now = values();
+    const next: Changed = {};
+    for (const name of names(settled, now)) {
+      const changedAt = since.get(name);
+      const waits = changedAt !== undefined && options.now() - changedAt < SETTLED_MS;
+      if (!waits) since.delete(name);
+      const value = (waits ? settled : now)[name];
+      if (value !== undefined) next[name] = value;
+    }
+    settled = next;
+    last = now;
+  };
+  /** tells again as the next waiting change has stood long enough */
+  const settleIn = (): void => {
+    cancelSettle?.();
+    cancelSettle = null;
+    const due = Math.min(...[...since.values()].map((at) => at + SETTLED_MS).filter((at) => at > options.now()));
+    if (Number.isFinite(due)) cancelSettle = options.setTimer(() => { cancelSettle = null; tell(); settleIn(); }, due - options.now());
+  };
   const tellIn = (ms: number): void => {
     cancelTell?.();
     cancelTell = options.setTimer(() => { cancelTell = null; tell(); }, ms);
@@ -80,16 +104,18 @@ export function createSettingsCount(options: SettingsCountOptions) {
   function tell(): void {
     if (read === null || !allowed()) return;
     if (sending) { waiting = true; return; }
-    if (changedAt === null || options.now() - changedAt >= SETTLED_MS) takeValues();
+    settle();
     const generation = status?.counts_generation ?? 0;
     const key = `${today()} ${generation} ${JSON.stringify(settled)}`;
-    const opened = opening;
+    // one still not told as its day ends is not an opening of the next day
+    const opened = opening && openDay === today();
     opening = false;
     if (told === key && (!opened || toldOpened === key)) return;
     const device = options.device();
     if (device === null) return;
     told = key;
     if (opened) toldOpened = key;
+    const day = today();
     sending = true;
     const answered = (): void => {
       sending = false;
@@ -97,8 +123,12 @@ export function createSettingsCount(options: SettingsCountOptions) {
       waiting = false;
       tell();
     };
-    options.send({ list: SETTINGS_LIST, device, kind: options.kind(), opened, changed: settled, generation }).then(() => { retries = 0; answered(); }, (error: unknown) => {
-      if ((error as { status?: unknown } | null)?.status === 403) { refused = true; return; }
+    options.send({ list: SETTINGS_LIST, device, kind: options.kind(), opened, changed: settled, generation }).then(() => {
+      retries = 0;
+      if (opened && allowed()) options.openedDay.write(day);
+      answered();
+    }, (error: unknown) => {
+      if ((error as { status?: unknown } | null)?.status === 403) { refused = true; answered(); return; }
       if (told === key) told = "";
       if (toldOpened === key) toldOpened = "";
       opening ||= opened && options.visible();
@@ -112,7 +142,7 @@ export function createSettingsCount(options: SettingsCountOptions) {
     opening = true;
     pressed = false;
     openDay = today();
-    options.openedDay.write(openDay);
+    openedHere = true;
     tellIn(OPENED_MS);
   };
 
@@ -128,18 +158,19 @@ export function createSettingsCount(options: SettingsCountOptions) {
     /** a setting of this tab may have changed */
     changed(): void {
       if (read === null) return;
-      const now = JSON.stringify(values());
-      if (now === seen) return;
-      if (!pressed && changedAt === null && options.visible()) {
-        takeValues();
-        opening ||= openDay === today();
-        if (cancelTell === null) tell();
-        return;
+      const now = values();
+      let elsewhere = false;
+      for (const name of names(last, now)) {
+        if (last[name] === now[name]) continue;
+        if (!pressed && options.visible() && !since.has(name)) elsewhere = true;
+        else if (now[name] === settled[name]) since.delete(name);
+        else since.set(name, options.now());
       }
-      seen = now;
-      changedAt = options.now();
-      cancelSettle?.();
-      cancelSettle = options.setTimer(() => { cancelSettle = null; tell(); }, SETTLED_MS);
+      last = now;
+      settleIn();
+      if (!elsewhere) return;
+      opening ||= openedHere && openDay === today();
+      if (cancelTell === null) tell();
     },
     heard(next: TelemetryStatus | null): void {
       // a late answer from before an off says nothing about now
@@ -147,7 +178,7 @@ export function createSettingsCount(options: SettingsCountOptions) {
       const first = status === null;
       const before = allowed() ? status?.counts_generation : null;
       status = next;
-      if (next?.enabled === false) options.forgetDevice();
+      if (next?.enabled === false) options.forget();
       if (!allowed() || before === next?.counts_generation) return;
       // counting began, or began anew after an off, in an app that is open; heard for the first time, it only lets go what waits
       if (first) tellIn(OPENED_MS);
@@ -157,7 +188,8 @@ export function createSettingsCount(options: SettingsCountOptions) {
     start(source: (core: boolean) => Changed, reloaded: boolean): () => void {
       read = source;
       openDay = options.openedDay.read();
-      takeValues();
+      since.clear();
+      settle();
       if (reloaded) tellIn(OPENED_MS);
       else opened();
       return () => {
@@ -196,7 +228,9 @@ const settingsCount = createSettingsCount({
   on: COUNTS_ON,
   send: (settings_reading) => changeTelemetry({ settings_reading }),
   device: readDevice,
-  forgetDevice: () => { try { window.localStorage.removeItem(DEVICE_STORAGE_KEY); } catch { /* storage denied: there is none */ } },
+  forget: () => {
+    try { window.localStorage.removeItem(DEVICE_STORAGE_KEY); window.sessionStorage.removeItem(OPENED_STORAGE_KEY); } catch { /* storage denied: there is nothing */ }
+  },
   kind: deviceKind,
   visible: () => document.visibilityState === "visible",
   openedDay: {

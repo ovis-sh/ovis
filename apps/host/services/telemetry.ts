@@ -533,6 +533,7 @@ export class Telemetry {
       readSettings(this.saved.settings_use, reading, utcDay(this.now()), this.options.version);
       try { if (!this.persist()) return false; } catch (error) {
         console.error(`telemetry: the settings reading could not be recorded (${message(error)})`);
+        return false;
       }
     }, () => { this.skipped("a browser's settings reading"); return false; });
   }

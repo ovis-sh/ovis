@@ -14,7 +14,7 @@ import { useMachineId } from "../lib/machineContext.tsx";
 import type { MachineSession } from "../lib/machineSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { paneTabPanelLabel } from "../lib/paneRegion.ts";
-import { PaneOpenContext } from "../lib/paneSubmitContext.ts";
+import { PaneOpenContext, PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { useRosterStore, type RosterStore } from "../lib/rosterStore.ts";
 import { paneStatus } from "../lib/status.ts";
 import { agentPaneName } from "../lib/tabName.ts";
@@ -373,9 +373,9 @@ function TaskList({ tasks, outgoing, reading, onUse, children }: { tasks: readon
   </>;
 }
 
-/** says once a day that a card was drawn: only in the document while one is */
+/** says once a day that a card was drawn in a pane on screen: only in the document while one is */
 function CountShown({ machineId }: { machineId: string }): null {
-  useShownCount("delegated_tasks", true, machineId);
+  useShownCount("delegated_tasks", useContext(PaneShownContext), machineId);
   return null;
 }
 

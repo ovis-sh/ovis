@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TELEMETRY_SETTING_NAMES } from "../packages/protocol/telemetry-settings.ts";
 import {
-  SETTING_SIDES, SETTING_STATES, SETTING_USE, SETTING_USE_OF, settingChoices, settingOutcomes, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
+  SETTING_STATES, SETTING_USE, settingChoices, settingOutcomes, settingSides, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
 } from "./telemetry-settings-report.ts";
 
 type Row = Record<string, unknown>;
@@ -17,19 +17,31 @@ function receiver() {
   const side = (list: number, opened: string, states: Row, values: Row = {}, before: string[] = []) => JSON.stringify({ list, opened, states, values, before });
   const settings = (install: string, phone: string | null, computer: string | null, back = 1) =>
     db.prepare("INSERT INTO setting_states (install_id, day, version, phone, computer) VALUES (?, ?, '0.6.0', ?, ?)").run(install, day(back), phone, computer);
-  const counts = (install: string, narrow: Row | null, wide: Row | null, back = 1) => {
+  const counts = (install: string, narrow: Row | null, wide: Row | null, back = 1, version = "0.6.0") => {
     const json = (used: Row | null) => used === null ? null : JSON.stringify({ counts: used, shown: [] });
-    db.prepare("INSERT INTO counts (day, install_id, version, narrow, wide) VALUES (?, ?, '0.6.0', ?, ?)").run(day(back), install, json(narrow), json(wide));
+    db.prepare("INSERT INTO counts (day, install_id, version, narrow, wide) VALUES (?, ?, ?, ?, ?)").run(day(back), install, version, json(narrow), json(wide));
   };
   const rows = (title: string) => db.query(SETTINGS_QUERIES.find((query) => query.title === title)!.sql).all() as Row[];
-  const outcome = (setting: string) => settingOutcomes(rows(SETTING_SIDES), rows(SETTING_STATES)).find((line) => line["setting"] === setting)!;
+  const outcome = (setting: string) => settingOutcomes(rows(SETTING_STATES)).find((line) => line["setting"] === setting)!;
   return { db, side, settings, counts, rows, outcome };
 }
 
 describe("what became of every setting", () => {
+  it("says who told, by on how many days the app was opened there", () => {
+    const { side, settings, rows } = receiver();
+    settings("a", side(2, "7_or_more", { theme: "kept" }, { theme: "light" }), side(2, "under_3", {}));
+    settings("b", side(2, "under_3", {}), null);
+    settings("c", side(1, "3_to_6", {}), null);
+    expect(new Set(settingSides(rows(SETTING_STATES)))).toEqual(new Set([
+      { kind: "phone", list: 2, installs: 2, days_under_3: 1, days_3_to_6: 0, days_7_or_more: 1 },
+      { kind: "phone", list: 1, installs: 1, days_under_3: 0, days_3_to_6: 1, days_7_or_more: 0 },
+      { kind: "computer", list: 2, installs: 1, days_under_3: 1, days_3_to_6: 0, days_7_or_more: 0 },
+    ]));
+  });
+
   it("has one line per counted setting, and says not known where no install could have told", () => {
     const { rows, outcome } = receiver();
-    const lines = settingOutcomes(rows(SETTING_SIDES), rows(SETTING_STATES));
+    const lines = settingOutcomes(rows(SETTING_STATES));
     expect(lines).toHaveLength(TELEMETRY_SETTING_NAMES.length);
     expect(new Set(lines.map((line) => line["setting"]))).toEqual(new Set(TELEMETRY_SETTING_NAMES));
     expect(outcome("theme")).toMatchObject({ phone_could: 0, phone_never: "not known", phone_kept: "not known", computer_could: 0, computer_tried: "not known" });
@@ -54,7 +66,7 @@ describe("what became of every setting", () => {
   it("puts what nobody keeps first and what is not known last", () => {
     const { side, settings, rows } = receiver();
     settings("a", side(1, "7_or_more", { theme: "kept" }, { theme: "light" }), null);
-    const order = settingOutcomes(rows(SETTING_SIDES), rows(SETTING_STATES)).map((line) => line["setting"]);
+    const order = settingOutcomes(rows(SETTING_STATES)).map((line) => line["setting"]);
     expect(order.indexOf("wrapCode")).toBeLessThan(order.indexOf("theme"));
     expect(order.indexOf("theme")).toBeLessThan(order.indexOf("collie"));
   });
@@ -77,8 +89,10 @@ describe("what became of every setting", () => {
     counts("a", { collie_call: 2, sidebar_filter: 1 }, null);
     counts("a", { collie_call: 1 }, null, 2);
     counts("b", { chat_send: 4 }, null);
+    // its days before the update: that app had neither the counters nor the settings
+    counts("b", null, { chat_send: 4 }, 2, "0.5.0");
     counts("older", { chat_send: 4 }, { chat_send: 1 });
-    const uses = settingUses(rows(SETTING_USE_OF), rows(SETTING_USE));
+    const uses = settingUses(rows(SETTING_USE));
     expect(uses.find((line) => line["setting"] === "collie")).toEqual({ setting: "collie", counter: "collie_call", narrow_could: 1, narrow_used: 1, wide_could: 0, wide_used: "not known" });
     expect(uses.find((line) => line["setting"] === "sidebarFilter")).toMatchObject({ narrow_could: 2, narrow_used: 1 });
     expect(uses.find((line) => line["setting"] === "sidebarPeek")).toMatchObject({ narrow_could: 2, narrow_used: 0 });
