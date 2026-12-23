@@ -53,7 +53,12 @@ const READERS: Partial<Record<CountedHere, (settings: Settings, device: Counting
   pcLoad: ({ pcLoad }) => pcLoad === false ? null : undefined,
   uiFontSize: (settings) => size(settings.uiFontSize, uiFontSize({ ...settings, uiFontSize: null })),
   chatFontSize: (settings) => size(settings.chatFontSize, chatFontSize({ ...settings, chatFontSize: null })),
-  fileFontSize: (settings) => size(settings.fileFontSize, chatFontSize(settings)),
+  fileFontSize: (settings) => {
+    const { fileFontSize: chosen, fileFontBase: base } = settings;
+    const told = size(chosen, chatFontSize(settings));
+    // where the chat has the same size by now, a file's source keeps the scale it was chosen with (applyToDocument)
+    return told !== undefined || chosen === null || base?.size !== chosen ? told : size(chosen * base.ui, base.chat * uiFontSize(settings));
+  },
   terminalFontSize: (settings, { smallTerminal }) => size(settings.terminalFontSize, defaultTerminalFontSize(smallTerminal)),
   terminalLineHeight: (settings, { smallTerminal }) => size(settings.terminalLineHeight, defaultTerminalLineHeight(smallTerminal)),
   terminalWheelSpeed: ({ terminalWheelSpeed: speed }) => speed <= 1 ? undefined : speed <= 3 ? "2_to_3" : speed <= 6 ? "4_to_6" : "7_to_10",
