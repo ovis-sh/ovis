@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Chat, Entity, Question, Receipt } from "../protocol/v1.ts";
+import type { Chat, Entity, Pane, Question, Receipt } from "../protocol/v1.ts";
 import { createNext } from "./index.ts";
 import { LIVE, until } from "./live.fixture.ts";
 import { scripted } from "./scripted.fixture.ts";
@@ -40,8 +40,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
         stop: () => post("stop", {}),
-        /** What the list tells of its chat. */
-        mark: async () => (await entities()).flatMap((entity) => entity.kind === "pane" && entity.id === pane ? [entity.chat] : [])[0],
+        listed: async () => (await entities()).find((entity): entity is Pane => entity.kind === "pane" && entity.id === pane)!,
         chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
       };
     };
@@ -158,9 +157,9 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect([first, theirs].map(texts)).toEqual([login, invoice]);
 
     // it goes on, and the list says so
-    const from = { conversation: first.conversation!, after: first.after! }, mark = await ovis.mark();
+    const from = { conversation: first.conversation!, after: first.after! }, { chat } = await ovis.listed();
     ovis.record("a", [...login, "And the logout"]);
-    expect(await ovis.mark()).not.toBe(mark);
+    expect((await ovis.listed()).chat).not.toBe(chat);
     expect(await ovis.chat(from)).toMatchObject({ fresh: false, entries: [{ type: "user", text: "And the logout" }] });
 
     // it goes on with another conversation, as after /clear or /resume
@@ -174,6 +173,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await ovis.message("Go on", { conversation: moved.conversation })).toMatchObject({ result: "delivered" });
 
     // a long answer that is not written down yet hides all of it: within one turn it is the same
+    await until(() => ovis.listed(), ({ status }) => status === "working");
     expect((await ovis.chat()).conversation).toBe(moved.conversation);
     await ovis.agent({ said: ["● A long answer."] });
     expect((await ovis.chat()).conversation).toBe(moved.conversation);
