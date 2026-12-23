@@ -722,6 +722,7 @@ try {
     const answer = await api(request, url);
     if (answer) return answer;
     if (url.pathname === "/favicon.ico") return new Response(null, { status: 204 });
+    if (url.pathname === "/api/telemetry") return Response.json({ enabled: false });
     return new Response(Bun.file(join(output, url.pathname === "/" ? "index.html" : url.pathname.slice(1))), { headers: { "content-security-policy": policy } });
   } });
   const origin = `http://127.0.0.1:${server.port}`;

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { tempFolders } from "../../../packages/protocol/fs-test-helpers.ts";
 import type { PendingMessage } from "../../../packages/protocol/socket-frames.ts";
 import type { TelemetryCounts } from "../../../packages/protocol/telemetry.ts";
@@ -17,8 +19,9 @@ const COUNTS_URL = "https://telemetry.test/v1/counts";
 function server({ notice = true } = {}) {
   const clock = { now: Date.parse("2026-10-08T12:00:00Z") };
   const sent: TelemetryCounts[] = [];
+  const stateDir = newDir();
   const telemetry = new Telemetry({
-    stateDir: newDir(), version: "0.5.20", env: {}, platform: "linux", arch: "x64", previousVersion: () => null, countsOn: true,
+    stateDir, version: "0.5.20", env: {}, platform: "linux", arch: "x64", previousVersion: () => null, countsOn: true,
     activeUrl: "https://telemetry.test/v1/active", countsUrl: COUNTS_URL, now: () => clock.now, noticeGraceMs: 0,
     fetch: (async (url: string, init: { body: string }) => {
       if (url === COUNTS_URL) sent.push(JSON.parse(init.body) as TelemetryCounts);
@@ -29,7 +32,7 @@ function server({ notice = true } = {}) {
   const see = () => telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
   if (notice) see();
   const today = () => { telemetry.host.flush(); return telemetry.status().counts?.host; };
-  return { telemetry, clock, sent, see, today };
+  return { telemetry, clock, sent, see, today, stateDir };
 }
 
 const call = (client: string | null, method = "POST", headers: Record<string, string> = {}) =>
@@ -60,15 +63,30 @@ describe("what runs without a page, for the anonymous counts", () => {
     expect(today()).toEqual({ counts: { queue_sent: 1, queue_stuck: 1, queue_wait: 1, queue_withdrawn: 1 }, shown: [] });
   });
 
-  test("nothing from before the notice or from before an off is kept, even when it was still on its way", () => {
+  test("nothing from before the notice or from before an off is kept, even when it was still on its way, and what comes after is", () => {
     const { telemetry, see, today } = server({ notice: false });
     telemetry.host.count("sdk_call");
     see();
-    expect(today()).toEqual({ counts: {}, shown: [] });
+    telemetry.host.count("mcp_call");
+    expect(today()).toEqual({ counts: { mcp_call: 1 }, shown: [] });
     telemetry.host.count("sdk_call");
     telemetry.change({ enabled: false });
     telemetry.change({ enabled: true });
-    expect(today()).toEqual({ counts: {}, shown: [] });
+    telemetry.host.count("pc_job");
+    expect(today()).toEqual({ counts: { pc_job: 1 }, shown: [] });
+  });
+
+  test("a day kept by an app that counted no features is sent without saying they were unused", async () => {
+    const { telemetry, clock, sent, stateDir } = server();
+    telemetry.change({ counts: { width: "wide", add: { chat_send: 1 }, shown: [], generation: 0 } });
+    const file = join(stateDir, "telemetry.json");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { counts: { host?: unknown }[] };
+    delete saved.counts[0]!.host;
+    writeFileSync(file, JSON.stringify(saved));
+    clock.now += DAY_MS;
+    await telemetry.active([]);
+    for (let i = 0; i < 100 && sent.length === 0; i++) await Bun.sleep(5);
+    expect(sent.map((message) => [message.wide, "host" in message])).toEqual([[{ counts: { chat_send: 1 }, shown: [] }, false]]);
   });
 
   test("a day with no page open is sent with the next visit", async () => {

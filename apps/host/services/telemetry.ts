@@ -240,7 +240,9 @@ export class Telemetry {
 
   private countsMessage(day: string): TelemetryCounts {
     const entry = this.saved.counts.find((known) => known.day === day);
-    return { event: "counts", day, install_id: this.saved.install_id, version: entry?.version ?? this.options.version, narrow: widthCounts(entry?.narrow ?? null), wide: widthCounts(entry?.wide ?? null), host: widthCounts(entry?.host ?? null) ?? { counts: {}, shown: [] } };
+    return { event: "counts", day, install_id: this.saved.install_id, version: entry?.version ?? this.options.version, narrow: widthCounts(entry?.narrow ?? null), wide: widthCounts(entry?.wide ?? null),
+      // a day kept by an app that counted no features says so by having no `host`: they are not known, not unused
+      ...(entry !== undefined && entry.host === undefined ? {} : { host: widthCounts(entry?.host ?? null) ?? { counts: {}, shown: [] } }) };
   }
 
   private activeMessage(entry?: { day: string; harnesses: TelemetryHarness[]; usage: TelemetryUsage }): TelemetryActive {
@@ -358,7 +360,11 @@ export class Telemetry {
     if (applied === "busy") applied = apply();
     if (applied === "busy") throw new FileBusyError(CHANGE_BUSY);
     if (applied === "superseded") return this.status();
-    if (clean.notice_seen || clean.enabled !== undefined) this.quality?.refresh();
+    if (clean.notice_seen || clean.enabled !== undefined) {
+      this.quality?.refresh();
+      // what waits from before the notice or the off goes nowhere, and what comes now does not wait among it
+      this.host.flush();
+    }
     if (clean.alert_opened) {
       if (this.tally("alerts_opened") === false) throw new FileBusyError(CHANGE_BUSY);
       // a tap alone sends nothing: the day's next visit carries it, so no message tells when it was

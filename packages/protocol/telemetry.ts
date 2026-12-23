@@ -546,7 +546,7 @@ export interface TelemetryWidthCounts {
  * One install's use of the app's controls on one UTC day that has ended, sent once (POST /v1/counts).
  * `version` is the app's version that day. A width the app was not used at that day is null. The
  * kinds of agent, screen and way in of the day are in that day's active row, never in here. `host` is what ran without a
- * page (TELEMETRY_HOST_COUNTERS) and is never null: a day without it is from an app older than the feature counts, so
+ * page (TELEMETRY_HOST_COUNTERS), empty when nothing did: a day without it was kept by an app older than the feature counts, so
  * what that day did not count is not known. A receiver deployed before it existed refuses it and the PC keeps the day, so the Worker goes out first.
  */
 export interface TelemetryCounts {
@@ -556,7 +556,7 @@ export interface TelemetryCounts {
   version: string;
   narrow: TelemetryWidthCounts | null;
   wide: TelemetryWidthCounts | null;
-  host: TelemetryWidthCounts;
+  host?: TelemetryWidthCounts;
 }
 
 /** How many days back a counts message may name: it goes once its day has ended, so a PC off for a while still sends it. */
