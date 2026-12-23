@@ -62,8 +62,11 @@ export type Press = { at: string } & ({ key: string; last?: true } | { text: str
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
   of(running: Running): Promise<string[]>;
-  /** A stretch of a record: the newest entries, those before `before`, or what came after `after`. */
-  read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch>;
+  /**
+   * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
+   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again.
+   */
+  read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
 }
@@ -80,7 +83,10 @@ export interface Running {
 export interface Stretch {
   /** Oldest first. One with an id that was told before replaces it: a tool call that has ended meanwhile. */
   entries: Entry[];
+  /** Lines of these entries that the agent's screen shows too, oldest first: by them a record is known as the pane's. */
+  shown: string[];
   /** Where older entries end; null at the record's beginning. */
   before: string | null;
+  /** Where to go on: at the oldest call that has no answer yet, else at the end. */
   after: string;
 }

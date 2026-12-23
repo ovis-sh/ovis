@@ -37,6 +37,8 @@ function handedIn(screen: string, choice: Choice): string | null {
     if ("text" in next) screen = after(screen, "text", next.text);
     else if (!next.last) screen = after(screen, next.key);
     else {
+      // Enter in /model would change the default
+      expect(next.key).toBe(asked!.text.endsWith("for this session") ? "s" : "enter");
       const row = screen.split("\n").findLast((line) => /^\s*❯ /.test(line))!.replace(/^\s*❯ +(?:\d+\. +)?/, "");
       return [...screen.matchAll(/\[✔\] (.*)/g)].map(([, label]) => label).join(", ") || row.split(/ {2,}| ✔$/)[0]!;
     }
@@ -64,13 +66,13 @@ it("hands in one's own words, alone and beside ticks", () => {
 });
 
 it("leaves alone what somebody typed into the dialog in the terminal", () => {
-  expect(handedIn(recorded("2.1.340-ask-one-typed-120.ansi"), { options: [], text: "all of them" })).toBeNull();
-  expect(handedIn(recorded("2.1.340-ask-tabs-typed-120.ansi"), { options: ["1"], text: null })).toBeNull();
+  expect(handedIn(recorded("2.1.340-ask-one-typed-120.ansi"), { options: [], text: "onlythenewestmonth" })).toBeNull();
+  for (const answer of [{ options: ["2"], text: null }, { options: [], text: "others" }]) expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), answer)).toBeNull();
 });
 
 it("takes an answered dialog, or one that is only quoted, for none", () => {
   const screen = recorded("2.1.356-approve-bash.txt").trimEnd();
-  expect(question(`${screen}\n\n● Done.\n`)).toBeNull();
+  for (const gap of ["\n", "\n\n"]) expect(question(`${screen}${gap}● Done. The tests pass.\n`)).toBeNull();
   const box = `${"─".repeat(119)}\n❯ \n${"─".repeat(119)}\n  ? for shortcuts\n`;
   expect(question(`${screen}\n\n${box}`)).toBeNull();
 });

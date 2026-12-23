@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, paragraphs, unspaced, upTo } from "../screen.ts";
+import { type Cell, cells, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -17,7 +17,12 @@ interface Dialog {
   /** The key that takes the row at `❯`. */
   take: string;
 }
-interface Row { label: string; more: string[]; ticked: boolean | null }
+interface Row extends Omit<Numbered, "indent"> { ticked: boolean | null }
+
+function ticked({ label, more }: Numbered): Row {
+  const [, box, words] = /^\[([ ✔])\] (.*)$/.exec(label) ?? [];
+  return { label: words ?? label, more, ticked: box === undefined ? null : box === "✔" };
+}
 
 /** The width of the rule that opens a dialog. A side panel may stand right of it; a named session's rule ends in one more dash. */
 function openingRule(line: string): number | null {
@@ -35,7 +40,8 @@ const KEY_HINT = /^\S+(?: \S+)? (?:to|for) \S|\.md$/;
 const DASHES = /^\s*╌{8,}$/;
 /** An answer; `❯` is a space by then. */
 const NUMBERED = /^( +(\d+)\. +)(\S.*)$/;
-const PLACEHOLDERS = ["Type something else", "Tell Claude what to change"].map(unspaced);
+const PLACEHOLDERS = ["Type something else", "Tell Claude what to change"];
+const PLAN_HINT = "shift+tab to approve with this feedback";
 
 function dialogOn(screen: Screen): Dialog | null {
   const all = linesOf(screen);
@@ -49,8 +55,9 @@ function dialogOn(screen: Screen): Dialog | null {
 
   const end = lines.findLastIndex((line) => !UNDER.test(line));
   const keysAt = lines.findLastIndex((line, at) => at < end && !line) + 1;
-  const keys = joined(lines.slice(keysAt, end + 1)).split(" · ");
-  if (!keys.every((key) => KEY_HINT.test(key)) || !keys.some((key) => /^esc to (?!interrupt)/i.test(key))) return null;
+  const hints = lines.slice(keysAt, end + 1), keys = joined(hints).split(" · ");
+  // what Claude says next may follow without an empty line, but not in their column
+  if (new Set(hints.map((line) => line.search(/\S/))).size > 1 || !keys.every((key) => KEY_HINT.test(key)) || !keys.some((key) => /^esc to (?!interrupt)/i.test(key))) return null;
 
   const body = lines.slice(0, keysAt);
   const plain = body.map((line) => line.replace("❯", " "));
@@ -61,7 +68,8 @@ function dialogOn(screen: Screen): Dialog | null {
   const start = one >= 0 ? one : plain.findLastIndex((line, at) => at < marked[0]! && column(line) !== column(plain[marked[0]!]!)) + 1;
   const stop = body.findIndex((line, at) => at > start && !line);
   const block = plain.slice(start, stop < 0 ? undefined : stop);
-  const rows = one >= 0 ? numbered(block) : bare(block, width, keys);
+  const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
+  const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
   const under = body.slice(start + block.length).some(Boolean);
   const above = plain.slice(0, start).map((line) => line.replace(/^\s*│ ?/, ""));
   const head = paragraphs(above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")));
@@ -73,7 +81,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const title = joined(head[0]!);
 
   if (/^\s*Ask(?: · |\s{2}|$)/.test(head[0]![0]!)) return under ? null : asked(on, head.slice(1), /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!));
-  if (keys.some((key) => /^s (?:to use|for) this session/.test(key))) return list(on, title);
+  if (keys.some((key) => /^s (?:to use|for) this session/.test(key))) return columns(on, title);
   if (under || rows.some(({ ticked }) => ticked !== null)) return null;
 
   // of a long plan a part is shown, and no dashes under that
@@ -87,25 +95,9 @@ function dialogOn(screen: Screen): Dialog | null {
     ...on, write: plan ? rows.length - 1 : null,
     asked: {
       text: joined(question), about: about.map(dedented).join("\n\n") || null, ...cut ? { cut } : {}, many: false, write: plan,
-      options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more]), detail: null })),
+      options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more], width - 1 - indent), detail: null })),
     },
   };
-}
-
-/** Rows under each other, `1.` first; a line under one is its own when it is indented as its words are. */
-function numbered(block: readonly string[]): Row[] | null {
-  const rows: Row[] = [];
-  let indent = 0;
-  for (const line of block) {
-    const [, before, number, words] = NUMBERED.exec(line) ?? [];
-    if (words && Number(number) === rows.length + 1 && (rows.length === 0 || before!.length === indent)) {
-      indent = before!.length;
-      const [, box, label] = /^\[([ ✔])\] (.*)$/.exec(words) ?? [];
-      rows.push({ label: label ?? words, more: [], ticked: box === undefined ? null : box === "✔" });
-    } else if (line.slice(0, indent).trim() === "") rows.at(-1)!.more.push(line.slice(indent));
-    else return null;
-  }
-  return rows;
 }
 
 /** Rows without numbers, a line each. Where one may be the rest of the line above it, nothing tells which: no rows. */
@@ -131,14 +123,14 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], onSubmit: b
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
     asked: {
-      text: head.map(joined).join("\n\n"), about: null, many, write: true,
+      text: head.map((part) => joined(part)).join("\n\n"), about: null, many, write: true,
       options: rows.slice(0, -1).map(({ label, more }, at) => ({ id: String(at + 1), label: label.replace(/ +✔$/, ""), detail: joined(more) || null })),
     },
   };
 }
 
 /** A list with two columns, as /model draws it. `s` takes a row for this session, where Enter would change the default. */
-function list(on: Omit<Dialog, "asked">, title: string): Dialog | null {
+function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
   const options = on.rows.map(({ label, more }, at) => {
     const [, name, gap, detail] = /^(\S.*?)(\s{2,})(\S.*)$/.exec(label) ?? [];
     // a narrow pane wraps the names too, in the middle of a word
@@ -167,17 +159,20 @@ export function press(screen: Screen, { options, text }: Choice): Press | null {
   const chosen = options.map((id) => offered.findIndex((option) => option.id === id));
   if (chosen.includes(-1) || (many ? chosen.length === 0 && !text : (chosen.length === 1) === Boolean(text))) return null;
 
+  // the row for own words comes first: what somebody typed there in the terminal stays, and so does all else then
+  let typed = false;
+  if (text) {
+    if (write === null || PLACEHOLDERS.includes(text.trim())) return null;
+    const words = [rows[write]!.label, ...rows[write]!.more];
+    const shows = (own: string): boolean => showsText(words, own) || showsText(words, `${own} ${PLAN_HINT}`);
+    typed = shows(text);
+    if (!typed && !PLACEHOLDERS.some(shows)) return null;
+  } else if (many && rows[write!]!.ticked) return null;
   if (many) {
     const other = offered.findIndex((_, row) => rows[row]!.ticked !== chosen.includes(row));
     if (other >= 0) return on(other, { key: "space" });
   }
-  if (text) {
-    if (write === null) return null;
-    const { label, more } = rows[write]!;
-    const words = unspaced([label, ...more].join("")).replace(/shift\+tabtoapprovewiththisfeedback$/, "");
-    if (PLACEHOLDERS.includes(words)) return on(write, { text });
-    if (words !== unspaced(text)) return null;
-  } else if (many && rows[write!]!.ticked) return null; // somebody's own words are ticked there
+  if (text && !typed) return on(write!, { text });
   return on(many ? submit! : text ? write! : chosen[0]!, { key: take, last: true });
 }
 
