@@ -33,8 +33,8 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return !wordsOf(foot.own).some(Boolean) ? null : proposed(foot.own) ? "empty" : "draft";
 }
 
-/** A box over the line, in which Hermes asks: the numbers of its rows answer. */
-interface Dialog { asked: Asked; ticks: boolean[]; write: number; own: string[] | null; at: string }
+/** A box over the line, in which Hermes asks: the numbers of its rows answer. `last` says that the pointer is on the last. */
+interface Dialog { asked: Asked; ticks: boolean[]; last?: boolean; write: number; own: string[] | null; at: string }
 
 function dialogOn(screen: Screen): Dialog | null {
   const foot = footOf(screen);
@@ -98,7 +98,7 @@ function asks(rows: readonly string[], columns: number, own: string[] | null): D
   if (many && (own || ticks.at(-1))) return null;
   return {
     asked: { ...asked, many, write: !many, options: labels.map((label, row) => ({ id: String(row + 1), label: joined(label, columns - 7), detail: null })) },
-    ticks: ticks.slice(0, -1), write: labels.length, own, at: state,
+    ticks: ticks.slice(0, -1), last: block.findLast((line) => ROW.test(line))!.startsWith("  ❯"), write: labels.length, own, at: state,
   };
 }
 
@@ -107,10 +107,13 @@ export const question = (screen: Screen): Asked | null => dialogOn(screen)?.aske
 export function press(screen: Screen, { options, text }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
-  const { asked, ticks, write, own } = dialog, at = JSON.stringify([dialog.at, ticks, own]), chosen = options.map((id) => asked.options.findIndex((option) => option.id === id));
+  const { asked, ticks, last, write, own } = dialog, at = JSON.stringify([dialog.at, ticks, last, own]), chosen = options.map((id) => asked.options.findIndex((option) => option.id === id));
   if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 : chosen.length !== (text ? 0 : 1))) return null;
   if (own) return !text ? null : own.length === 0 ? { at, text } : showsText(own, text) ? { at, key: "enter", last: true } : null;
   if (text) return { at, key: String(write + 1) };
   const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;
-  return other >= 0 ? { at, key: String(other + 1) } : asked.many ? { at, key: "enter", last: true } : { at, key: String(chosen[0]! + 1), last: true };
+  if (other >= 0) return { at, key: String(other + 1) };
+  // there Enter opens the line for own words
+  if (asked.many && last) return { at, key: "up" };
+  return { at, key: asked.many ? "enter" : String(chosen[0]! + 1), last: true };
 }

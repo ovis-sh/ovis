@@ -22,6 +22,8 @@ const parsed = (json: string): Json | null => {
   try { return JSON.parse(json) as Json | null; } catch { return null; }
 };
 
+const inputOf = (given: string | Json): Json => typeof given === "string" ? parsed(given) ?? { arguments: given } : given;
+
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */
 const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return []; } };
 function saidBy(row: Json): Told[] {
@@ -31,21 +33,22 @@ function saidBy(row: Json): Told[] {
   switch (row["role"]) {
     case "user": return typed(text, at);
     case "assistant": {
-      const reasoning = String(row["reasoning"] ?? "").trim(), calls = parsed(row["tool_calls"] ?? "[]") as Json[] | null;
+      const reasoning = String(row["reasoning"] ?? "").trim(), called = parsed(row["tool_calls"] ?? "[]") as Json[] | null;
       return [
         ...reasoning ? [{ type: "thinking" as const, at, text: reasoning }] : [],
         ...text ? [{ type: row["display_kind"] === "failed_turn" ? "note" as const : "text" as const, at, text }] : [],
-        ...(calls ?? []).map((call): Told => {
-          const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = parsed(given) ?? { arguments: given };
+        ...(called ?? []).map((call): Told => {
+          const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = inputOf(given);
           // a tool that is loaded only when it is called, called by way of another
-          const [inner, ...more] = (name === "tool_call" && Array.isArray(input["calls"]) ? input["calls"] : []) as Json[];
-          return { type: "call", at, call: call["id"], ...inner && more.length === 0 ? { name: inner["name"], input: inner["arguments"] ?? {} } : { name, input } };
+          const calls = name === "tool_call" ? inputOf(input["calls"] ?? {}) : null, [inner, ...more] = (Array.isArray(calls) ? calls : []) as Json[];
+          return { type: "call", at, call: call["id"], ...inner && more.length === 0 ? { name: inner["name"], input: inputOf(inner["arguments"] ?? {}) } : { name, input } };
         }),
       ];
     }
     case "tool": {
-      const said = parsed(text), code = said?.["exit_code"];
-      return [{ type: "answer", call: row["tool_call_id"], ok: !(code || said?.["error"]), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text }];
+      // a service that is connected answers with a list
+      const said = parsed(text), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
+      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed, text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text }];
     }
     default: return [];
   }

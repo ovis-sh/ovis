@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, it } from "bun:test";
+import { beforeEach, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ const row = (role: string, content: string, call: string | null = null, calls: s
   store.run("INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, timestamp) VALUES ('one', ?, ?, ?, ?, 1798047244.5)", [role, content, call, calls]);
 };
 const terminal = (id: string, command: string): string => JSON.stringify([{ id, function: { name: "terminal", arguments: JSON.stringify({ command }) } }]);
+
+beforeEach(() => { store.run("DELETE FROM messages"); });
 
 it("tells a call again once its answer has come, and nothing of what was taken back", async () => {
   row("user", "build it");
@@ -43,12 +45,20 @@ it("reads a long conversation page by page, no call apart from its answer", asyn
     seen.unshift(...page.entries);
     before = page.before;
   }
-  expect(seen.slice(3).map((entry) => entry.type === "tool" && entry.ok ? entry.summary : null)).toEqual(Array.from({ length: 100 }, (_, at) => `step ${at}`));
+  expect(seen.map((entry) => entry.type === "tool" && entry.ok ? entry.summary : null)).toEqual(Array.from({ length: 100 }, (_, at) => `step ${at}`));
 });
 
 it("tells a picture by its name, and a skill by the words that called it", async () => {
-  store.run("DELETE FROM messages");
   row("user", "What is this?\n\n[Image attached at: /home/someone/cart.png]\n[screenshot]");
   row("user", '[IMPORTANT: The user has invoked the "tidy" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\nMuch text\n\nThe user has provided the following instruction alongside the skill invocation: only the cart');
   expect((await records.read(record))!.entries).toMatchObject([{ text: "What is this?", files: ["cart.png"] }, { text: "/tidy only the cart", files: [] }]);
+});
+
+it("tells what was called by way of another tool, and which service failed", async () => {
+  const deferred = (id: string, calls: unknown): string => JSON.stringify([{ id, function: { name: "tool_call", arguments: JSON.stringify({ calls }) } }]);
+  row("assistant", "", null, deferred("a", JSON.stringify([{ name: "terminal", arguments: { command: "make" } }])));
+  row("tool", JSON.stringify({ results: [{ index: 0, data: {} }] }), "a");
+  row("assistant", "", null, deferred("b", [{ name: "terminal", arguments: '{"command":"pwd"}' }]));
+  row("tool", JSON.stringify({ results: [{ index: 0, error: { code: "TOOL_ERROR" } }] }), "b");
+  expect((await records.read(record))!.entries).toMatchObject([{ name: "terminal", summary: "make", ok: true }, { name: "terminal", summary: "pwd", ok: false }]);
 });

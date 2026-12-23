@@ -13,6 +13,9 @@ it("answers with the number of a row, and hands ticks in with Enter", () => {
   expect(press(recorded("0.21.5-question.ansi"), option("2"))).toMatchObject({ key: "2", last: true });
   expect(press(recorded("0.21.5-several-56.ansi"), option("1", "2"))).toMatchObject({ key: "2" });
   expect(press(recorded("0.21.5-several-56.ansi"), option("1", "3"))).toMatchObject({ key: "enter", last: true });
+  // on the last row Enter would open the line for own words
+  const last = Bun.stripANSI(recorded("0.21.5-several-56.ansi")).replace("❯ [x] 1.", "  [x] 1.").replace("  [ ] 4.", "❯ [ ] 4.");
+  expect(press(last, option("1", "3"))).toMatchObject({ key: "up" });
 });
 
 it("writes own words where Hermes waits for them, and hands in what stands there", () => {
