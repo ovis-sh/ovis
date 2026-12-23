@@ -7,7 +7,7 @@ import { parseSourceFile } from "../../scripts/ts-api.ts";
 
 // The top-level folders, by role (scripts/ratchets/roots.json), each named by its home: a move of a folder changes
 // roots.json and nothing here. A file of a role with several folders is found with within().
-const { host, hc, web, shared, scripts, site, telemetry, integrations, tui, native, relay, crates } = HOME;
+const { host, hc, web, shared, scripts, site, telemetry, integrations, native, relay, crates } = HOME;
 /** herdr-core's socket transport, in whichever folder of hc holds it. */
 const SOCKET_TRANSPORT = within(hc, "socket-transport.ts");
 /** `path` in each folder of `role` that has it: the plugin's launcher stays in scripts/ for the installs that start it there. */
@@ -55,7 +55,7 @@ describe("PTY sidecar boundary", () => {
   const LOAD = /\bfrom\s*["'](?:@lydell\/)?node-pty[^"']*["']|\bimport\s*\(?\s*["'](?:@lydell\/)?node-pty[^"']*["']|\b(?:require|createRequire\s*\([^()]*(?:\([^()]*\))?[^()]*\))\s*\(\s*["'](?:@lydell\/)?node-pty[^"']*["']/;
 
   // every folder that runs under Bun, by role, so a move of the host, the hc package or the plugin keeps them scanned
-  const scanned = (): string[] => [...under([host, hc, web, shared, scripts, site, telemetry, tui], "**/*.{ts,tsx,mjs,cjs,js}"), `${posix.dirname(web)}/vite.config.ts`]
+  const scanned = (): string[] => [...under([host, hc, web, shared, scripts, site, telemetry], "**/*.{ts,tsx,mjs,cjs,js}"), `${posix.dirname(web)}/vite.config.ts`]
     .filter((file) => file !== `${host}/conventions.test.ts`);
 
   it("reads the PTY host's code and the plugin wherever they sit", () => {
@@ -225,8 +225,8 @@ function unixConnects(file: string, code: string): { file: string; at: string; b
 }
 
 describe("herdr-core's socket transport", () => {
-  // The terminal screen reaches herdr-core through this file so that no core is ever started (hc
-  // connect starts one when none runs). A PATH stand-in sees only a spawn by name; this rule also
+  // herdr-core is reached through this file so that no core is ever started (hc connect starts one
+  // when none runs). A PATH stand-in sees only a spawn by name; this rule also
   // sees one by absolute path, and every file the transport imports, however deep.
   const ENTRY = SOCKET_TRANSPORT;
   const RUNS_HC_OR_HERDR = new Set([`${host}/herdr-core/hc-connect.ts`, `${host}/herdr-core/discovery.ts`, `${host}/herdr/client.ts`]);
@@ -377,7 +377,7 @@ describe("herdr socket", () => {
   const rpcOutsideHerdr = (files: readonly string[], source: (file: string) => string) =>
     scan(files, source, HERDR_RPC, (file) => file.startsWith(`${host}/herdr/`)).offenders;
   // packages/hc/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
-  // packages/hc/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
+  // packages/hc/event-stream.ts opens that hc stream for the adapter
   const HC_STREAM_TYPES = [`${host}/herdr-core/core-wire.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, name)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
   // subscribeEvents, and its two ways to the runtime: herdr's socket, and a runtime served in this process
   const SENT_BY_SUBSCRIBE_EVENTS = [`${host}/herdr/client.ts`, `${host}/herdr/legacy/socket.ts`, `${host}/herdr/wire.ts`];
@@ -533,7 +533,7 @@ describe("server entries", () => {
 
   it("starts the server's own entries only through entryCommand", () => {
     // a *.test-helpers.ts is test support, as a test is: it runs from a checkout, never in the compiled binary
-    const { offenders, stale } = startsByPath([...serverCode(), ...everywhere(scripts, "plugin.ts"), ...everywhere(scripts, "plugin-tui.ts")].filter((file) => file !== `${host}/platform/entries.ts` && !file.endsWith(".test-helpers.ts")), read);
+    const { offenders, stale } = startsByPath([...serverCode(), ...everywhere(scripts, "plugin.ts")].filter((file) => file !== `${host}/platform/entries.ts` && !file.endsWith(".test-helpers.ts")), read);
     fail(offenders,
       `Start the server's own code with entryCommand(name) from ${host}/platform/entries.ts (add the entry to ENTRIES), never with process.execPath and a .ts path: the compiled binary has no such file.`);
     fail(stale, `These files no longer start a file by path: remove them from ALLOWED in ${host}/conventions.test.ts.`);
@@ -558,8 +558,8 @@ describe(`${host}/core/`, () => {
     .filter(({ target }) => target.startsWith(`${host}/core/`) && target !== `${host}/core/index.ts`).map(({ line, specifier }) => `${file}:${line}: ${specifier}`);
 
   it(`is imported from outside only through ${host}/core/index.ts`, () => {
-    // every folder the server is imported from, by role, so a move of tui, telemetry or the integrations keeps them scanned
-    const outside = [...new Set(under([host, hc, web, shared, scripts, site, telemetry, integrations, tui], "**/*.{ts,tsx,mjs,js}"))]
+    // every folder the server is imported from, by role, so a move of telemetry or the integrations keeps them scanned
+    const outside = [...new Set(under([host, hc, web, shared, scripts, site, telemetry, integrations], "**/*.{ts,tsx,mjs,js}"))]
       .filter((file) => !file.startsWith(`${host}/core/`) && !isTestCode(file));
     fail(outside.flatMap((file) => {
       const code = read(file);

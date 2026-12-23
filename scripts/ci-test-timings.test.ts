@@ -34,10 +34,10 @@ describe("the unit and integration file list", () => {
   });
 
   it("balances measured integration files across shards without mixing in unit tests", () => {
-    const files = ["scripts/unit.test.ts", "tui/short.contract.test.ts", "tui/medium.contract.test.ts", "tui/long.contract.test.ts"];
-    const timings = { "tui/short.contract.test.ts": 2, "tui/medium.contract.test.ts": 8, "tui/long.contract.test.ts": 10 };
-    expect(suiteTestFiles(files, "integration", { timings, shard: "1/2" })).toEqual(["tui/long.contract.test.ts"]);
-    expect(suiteTestFiles(files, "integration", { timings, shard: "2/2" })).toEqual(["tui/short.contract.test.ts", "tui/medium.contract.test.ts"]);
+    const files = ["scripts/unit.test.ts", "apps/cli/short.contract.test.ts", "apps/cli/medium.contract.test.ts", "apps/cli/long.contract.test.ts"];
+    const timings = { "apps/cli/short.contract.test.ts": 2, "apps/cli/medium.contract.test.ts": 8, "apps/cli/long.contract.test.ts": 10 };
+    expect(suiteTestFiles(files, "integration", { timings, shard: "1/2" })).toEqual(["apps/cli/long.contract.test.ts"]);
+    expect(suiteTestFiles(files, "integration", { timings, shard: "2/2" })).toEqual(["apps/cli/short.contract.test.ts", "apps/cli/medium.contract.test.ts"]);
   });
 
   it("leaves the longest unit files to the shards without a build and keeps every shard populated", () => {

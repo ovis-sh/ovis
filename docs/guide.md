@@ -128,8 +128,7 @@ Its terminals are its own. The app starts a herdr-core of its own (the session `
 **The `ovis` command:** the installer puts it in `~/.local/bin` (on Windows, `install.ps1` puts `ovis.cmd` on your PATH). It runs the installed Ovis's own command line, so it keeps working after an update or a reinstall. An `ovis` of your own already on your PATH is left as it is, and the installer says so. From a checkout, run `bun apps/cli/plugin.ts <command>` instead.
 
 ```bash
-ovis           # at a terminal with a running herdr-core: its terminals; otherwise: ovis status
-ovis tui       # herdr-core's terminals in this terminal, with herdr's keys (Linux and macOS)
+ovis           # the same as ovis status
 ovis login     # add this PC to your Ovis account (also: ovis add): sign in, type yes, then press Add on your phone
 ovis logout    # take this PC out of its account: Revoke all (code-paired devices too), after a typed yes
 ovis pair      # a pairing code (--relay: the relay QR code and pairing link, renewed until Ctrl+C)
@@ -1151,7 +1150,7 @@ connection.
 <details>
 <summary><b>Does it replace herdr's own TUI?</b></summary>
 
-No. Both attach to the same terminals at the same time. Use the TUI at your desk and the web app anywhere else. Nothing needs to be stopped or handed over. herdr-core has no screen of its own: there, `ovis tui` is the one, with herdr's keys ([Terminal screen](tui.md)).
+No. Both attach to the same terminals at the same time. Use the TUI at your desk and the web app anywhere else. Nothing needs to be stopped or handed over.
 </details>
 
 <details>

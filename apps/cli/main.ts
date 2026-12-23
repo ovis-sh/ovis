@@ -15,7 +15,6 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
   "approval-hook": () => import("../host/approvals/relay.ts").then((entry) => entry.runApprovalRelay()),
   "codex-shell": () => import("../host/approvals/codex-shell.ts").then((entry) => entry.runCodexShell()),
   "codex-view": () => import("../host/approvals/codex-view.ts").then((entry) => entry.runCodexView()),
-  tui: () => import("./tui-entry.ts"),
   sdk: async () => {
     const { runSdkCommand } = await import("./sdk-cmd.ts");
     const code = await runSdkCommand(process.argv.slice(2));
@@ -31,7 +30,7 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
 
 const USAGE = `usage: ovis-server <${Object.keys(ENTRIES).join("|")}> [arguments]`;
 // these answer -h and --help themselves, each with its own usage; askpass's argument is the prompt ssh asks, never a flag
-const OWN_HELP: ReadonlySet<string> = new Set<CliEntryName>(["askpass", "plugin", "remote", "tui", "sdk", "mcp"]);
+const OWN_HELP: ReadonlySet<string> = new Set<CliEntryName>(["askpass", "plugin", "remote", "sdk", "mcp"]);
 const isHelp = (argument: string | undefined) => argument === "-h" || argument === "--help";
 
 const name = process.argv[2];

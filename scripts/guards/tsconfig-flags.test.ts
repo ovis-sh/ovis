@@ -26,7 +26,6 @@ const realGit = gitAt(repo);
 
 // The exceptions the record was introduced with; a base commit without the record holds it to these.
 const INTRODUCED = [
-  "apps/tui/tsconfig.json exactOptionalPropertyTypes",
   "apps/web/tsconfig.web.json exactOptionalPropertyTypes",
   "packages/crypto/vendor/paseo-e2ee/tsconfig.json exactOptionalPropertyTypes",
   "packages/tsconfig.bun.json exactOptionalPropertyTypes",

@@ -3,10 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recordOf } from "./flake-runs.ts";
-import { sightingsOf } from "./flake-ledger.ts";
-import { PARTS, seedRecord, settleAll, shardFrom, shardOf, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
-import { recordLines } from "./queue-flakes.ts";
+import { PARTS, settleAll, shardFrom, shardOf, stepOf, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 
 const repo = join(import.meta.dir, "..");
 const ciYaml = readFileSync(join(repo, ".github/workflows/ci.yml"), "utf8");
@@ -14,7 +11,7 @@ const ciYaml = readFileSync(join(repo, ".github/workflows/ci.yml"), "utf8");
 describe("the soak's parts", () => {
   const ui = uiSuites(ciYaml);
 
-  it("are exactly unit, the three integration shards, the UI suites and the six other browser shards, the seeds and the zoom card", () => {
+  it("are exactly unit, the three integration shards, the UI suites and the six other browser shards and the zoom card", () => {
     const yaml = Bun.YAML.parse(readFileSync(join(repo, ".github/workflows/soak.yml"), "utf8")) as { jobs: { soak: { strategy: { matrix: { part: string[] } } } } };
     expect(yaml.jobs.soak.strategy.matrix.part).toEqual([...PARTS]);
     expect(new Set(PARTS).size).toBe(PARTS.length);
@@ -23,14 +20,11 @@ describe("the soak's parts", () => {
     expect(() => stepOf("browser 5/5", ui)).toThrow();
     expect(PARTS.filter((part) => part.startsWith("integration ")).map((part) => stepOf(part, ui).env["INTEGRATION_SHARD"])).toEqual(["1/3", "2/3", "3/3"]);
     expect(PARTS.filter((part) => /^browser \d/.test(part)).map((part) => stepOf(part, ui).env["BROWSER_SHARD"])).toEqual(["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]);
-    expect(PARTS.filter((part) => part.startsWith("tui seeds ")).map((part) => stepOf(part, ui).env["SOAK_SHARD"])).toEqual(["1/2", "2/2"]);
     expect(PARTS.filter((part) => part.startsWith("zoom card ")).map((part) => stepOf(part, ui).env["SOAK_SHARD"])).toEqual(["1/3", "2/3", "3/3"]);
-    for (const whole of ["tui seeds", "zoom card", "tui seeds 3/2", "zoom card 4/3"]) expect(() => stepOf(whole, ui)).toThrow();
+    for (const whole of ["zoom card", "zoom card 4/3"]) expect(() => stepOf(whole, ui)).toThrow();
   });
 
-  it("split the seeded files and the zoom rounds so that every one is run by exactly one shard", () => {
-    const halves = [1, 2].map((k) => shardOf(TUI_SEEDED, k, 2));
-    expect(halves.flat().sort((a, b) => a.file.localeCompare(b.file))).toEqual([...TUI_SEEDED].sort((a, b) => a.file.localeCompare(b.file)));
+  it("split the zoom rounds so that every one is run by exactly one shard", () => {
     // fewer items than shards: a shard left empty runs nothing, the others still hold each item once
     expect([1, 2, 3].map((k) => shardOf(["only"], k, 3))).toEqual([["only"], [], []]);
     const rounds = Array.from({ length: 10 }, (_, index) => index + 1);
@@ -67,17 +61,6 @@ describe("the soak's parts", () => {
     expect(ui.split(",")).toContain("scripts/ui-regression.ts");
     expect(stepOf("browser ui", ui).env).toEqual({ BROWSER_SCRIPTS: ui, BROWSER_WORKERS: "2" });
     expect(stepOf("browser 3/6", ui).env).toMatchObject({ BROWSER_EXCLUDE: ui, BROWSER_SHARD: "3/6" });
-  });
-
-  it("seed each TUI property test through the variable the file reads, and record a failing seed with the file as its key", () => {
-    for (const { file, variable } of TUI_SEEDED) expect(readFileSync(join(repo, file), "utf8")).toContain(`process.env["${variable}"]`);
-    const record = seedRecord("apps/tui/model/keymap.property.test.ts", "MODEL_SEED", "1234", "(fail) keymap > a binding holds [seed 1234] [2.0ms]\n", {}, null);
-    expect(record).toMatchObject({ retry: "not-rerun", seed: "MODEL_SEED=1234", tests: ["keymap > a binding holds [seed 1234]"] });
-    const read = recordLines(record).map(recordOf);
-    expect(read).toEqual([record]);
-    const origin = { run: null, attempt: 1, event: "workflow_dispatch", sha: null, runner: null, at: "2026-12-11T00:00:00Z" };
-    const twoSeeds = [read[0]!, { ...read[0]!, seed: "MODEL_SEED=99" }].flatMap((one) => sightingsOf(one, "soak", origin));
-    expect(twoSeeds.map(({ test, seed }) => [test, seed])).toEqual([["apps/tui/model/keymap.property.test.ts", "MODEL_SEED=1234"], ["apps/tui/model/keymap.property.test.ts", "MODEL_SEED=99"]]);
   });
 
   it("run the zoom card in four copies at once, each round of each in a folder of its own", async () => {

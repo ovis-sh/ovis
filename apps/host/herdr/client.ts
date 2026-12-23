@@ -391,16 +391,11 @@ const WORKTREE_GIT_TIMEOUT_MS = 60_000;
 
 /**
  * `git worktree remove` of the workspace's checkout; herdr closes the workspace with it and keeps the branch.
- * A browser's confirmed checkout goes with worktree.remove (herdr-core refuses another, herdr ignores it); the
- * screen's, with its core and repository, asks worktree.remove_checked, which a herdr without it refuses
- * instead of deleting unchecked.
+ * The confirmed checkout goes with worktree.remove (herdr-core refuses another, herdr ignores it).
  */
-export async function worktreeRemove(workspaceId: string, force: boolean, socketPath?: string, expected?: { expected_checkout?: string; expected_git_id?: string } | (WorktreeExpectation & { expected_checkout: string; expected_git_id: string })): Promise<{ type: "worktree_removed"; workspace_id: string; path: string; forced: boolean }> {
-  const method = expected && "expected_core" in expected ? "worktree.remove_checked" : "worktree.remove";
-  return queueFocusIfNeeded(socketPath, (socket) => herdrRpc(method, { workspace_id: workspaceId, force, ...expected }, socket, WORKTREE_GIT_TIMEOUT_MS));
+export async function worktreeRemove(workspaceId: string, force: boolean, socketPath?: string, expected?: { expected_checkout?: string; expected_git_id?: string }): Promise<{ type: "worktree_removed"; workspace_id: string; path: string; forced: boolean }> {
+  return queueFocusIfNeeded(socketPath, (socket) => herdrRpc("worktree.remove", { workspace_id: workspaceId, force, ...expected }, socket, WORKTREE_GIT_TIMEOUT_MS));
 }
-
-interface WorktreeExpectation { readonly expected_core: string; readonly expected_repo: string }
 
 export interface WorktreeSourceInfo {
   repo_key: string;
@@ -421,18 +416,17 @@ export interface WorktreeOpenResult {
 }
 
 export async function worktreeCreate(
-  options: { workspaceId: string; branch: string; base?: string | undefined; label?: string | undefined; path?: string | undefined; expected?: WorktreeExpectation },
+  options: { workspaceId: string; branch: string; base?: string | undefined; label?: string | undefined; path?: string | undefined },
   socketPath?: string,
   guard?: () => boolean,
 ): Promise<WorktreeOpenResult> {
-  return herdrRpc(options.expected ? "worktree.create_checked" : "worktree.create", {
+  return herdrRpc("worktree.create", {
     workspace_id: options.workspaceId,
     branch: options.branch,
     ...(options.base === undefined ? {} : { base: options.base }),
     ...(options.label === undefined ? {} : { label: options.label }),
     ...(options.path === undefined ? {} : { path: options.path }),
     focus: false,
-    ...options.expected,
   }, socketPath, WORKTREE_GIT_TIMEOUT_MS, guard);
 }
 

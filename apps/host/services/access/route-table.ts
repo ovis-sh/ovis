@@ -251,12 +251,10 @@ export const ROUTES = {
   "workspace/prs": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "workspace/rename": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "worktree/create": { pc: "api", wait: "long", local: true, watcher: "passes" },
-  "worktree/create-checked": { pc: null, local: true, watcher: "passes" },
   "worktree/inventory": { pc: "api", wait: "short", local: true, watcher: "refused" },
   "worktree/list": { pc: "api", wait: "short", local: true, watcher: "refused" },
   "worktree/open": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "worktree/remove": { pc: "api", wait: "short", local: true, watcher: "passes" },
-  "worktree/remove-checked": { pc: null, local: true, watcher: "passes" },
 } as const satisfies Readonly<Record<string, RouteRow>>;
 
 export type RoutePath = keyof typeof ROUTES;

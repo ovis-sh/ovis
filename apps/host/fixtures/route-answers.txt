@@ -1133,11 +1133,6 @@ worktree/create  POST
   wrong  400 method_not_allowed "use POST"
   beside 14 15 15 2 2 2 1 1 14 15 15 2 64 64 15
 
-worktree/create-checked  POST
-  lists  pc=no local=yes held=80 slow=no watch=read/read/read hub=read panel=no
-  wrong  400 method_not_allowed "use POST"
-  beside 14 15 15 2 2 2 1 1 14 15 15 2 96 97 15
-
 worktree/inventory  GET
   lists  pc=api local=yes held=80 slow=no watch=read_only/read_only/read_only hub=read_only panel=no
   hub    owner guest: sent 75s
@@ -1165,11 +1160,6 @@ worktree/remove  POST
   hub    watch: GET HEAD OPTIONS: sent 75s | POST PUT PATCH DELETE: 403 read_only
   wrong  400 method_not_allowed "use POST"
   beside 14 15 15 2 2 2 1 1 14 15 15 2 62 62 15
-
-worktree/remove-checked  POST
-  lists  pc=no local=yes held=80 slow=no watch=read/read/read hub=read panel=no
-  wrong  400 method_not_allowed "use POST"
-  beside 14 15 15 2 2 2 1 1 14 15 15 2 96 97 15
 
 No route has these paths:
 
@@ -1524,5 +1514,3 @@ The answers by their number:
   93 pc=no local=yes held=80 slow=no watch=read_only/read_only/read_only hub=read panel=no | hub GET sent 75s as the route, POST sent 75s as the route | server GET a route
   94 pc=no local=yes held=80 slow=no watch=read_only/read_only/read_only hub=read panel=no | hub GET sent 75s as the route, POST sent 75s as the route | server GET 400 method_not_allowed "use POST"
   95 pc=api local=yes held=80 slow=no watch=read_only/read_only/read_only hub=read panel=no | hub GET sent 75s, POST sent 75s | server GET a route
-  96 pc=no local=yes held=80 slow=no watch=read/read/read hub=read panel=no | hub GET 404 not_found, POST 403 forbidden | server GET 400 method_not_allowed "use POST"
-  97 pc=no local=yes held=80 slow=no watch=read/read/read hub=read panel=no | hub GET 404 not_found, POST 404 not_found | server GET 400 method_not_allowed "use POST"

@@ -281,7 +281,7 @@ export class GhosttyModule {
   readonly bit: Record<"codepoint" | "content_tag" | "wide" | "style_id" | "hyperlink" | "bg_index" | "bg_r" | "bg_g" | "bg_b", Bits>;
   /** the trap that broke this module for good (an engine made with `events` records it), and the engine whose call it was */
   trap: WebAssembly.RuntimeError | null = null; trappedBy: GhosttyEngine | null = null;
-  /** told in the call that trapped, so the owner (the tui per pane, the browser's pool) stops handing the module out */
+  /** told in the call that trapped, so the owner (the browser's pool) stops handing the module out */
   onTrap: ((trap: WebAssembly.RuntimeError) => void) | null = null;
   private slots: CallbackSlots | null = null;
   private readonly targets = new Map<number, CallbackTarget>();

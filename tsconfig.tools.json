@@ -9,9 +9,6 @@
     },
     {
       "path": "./apps/cli/tsconfig.json"
-    },
-    {
-      "path": "./apps/tui/tsconfig.json"
     }
   ],
   "include": [

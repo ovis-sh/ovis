@@ -1035,9 +1035,6 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     };
   };
   methods["worktree.create"] = async (params, _hand, beforeWrite) => {
-    if (params["expected_core"] !== undefined && params["expected_core"] !== (await hc.hello()).core.id) {
-      throw new AdapterError("worktree_other_core", "The Ovis server serves another core");
-    }
     const workspaceId = paneIdOf(params, "workspace_id");
     const branch = textOf(params, "branch");
     if (!branch) throw new AdapterError("invalid_params", "branch is required");
@@ -1045,9 +1042,6 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     const initial = await inRepository(workspaceId);
     return oneAtATimeFor(initial.repository.repo_key, async (waited) => {
       const { shown, terminals, repository } = waited ? await inRepository(workspaceId) : initial;
-      if (params["expected_repo"] !== undefined && params["expected_repo"] !== repository.repo_key) {
-        throw new AdapterError("worktree_target_changed", "The workspace no longer names the selected repository");
-      }
       // as herdr: a worktree starts from the repository's own checkout, which the caller can ask instead
       if (repository.checkout !== repository.repo_root) throw new AdapterError("linked_worktree_source", `workspace ${workspaceId} is on a linked checkout of ${repository.repo_name}`);
       const path = typeof params["path"] === "string" && params["path"] !== "" ? params["path"] : defaultCheckoutPath(repository.repo_name, branch);
@@ -1123,9 +1117,6 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     });
   };
   methods["worktree.remove"] = async (params) => {
-    if (params["expected_core"] !== undefined && params["expected_core"] !== (await hc.hello()).core.id) {
-      throw new AdapterError("worktree_other_core", "The Ovis server serves another core");
-    }
     const workspaceId = paneIdOf(params, "workspace_id");
     const initial = await ownRead();
     const initialWorkspace = initial.shown.workspaces.find((candidate) => candidate.workspace_id === workspaceId);
@@ -1138,8 +1129,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       if (!workspace) throw new AdapterError("workspace_not_found", `workspace ${workspaceId} not found`);
       const facts = workspace.worktree;
       if (!facts?.is_linked_worktree) throw new AdapterError("not_linked_worktree", `workspace ${workspaceId} is not a linked worktree`);
-      if ((params["expected_checkout"] !== undefined && params["expected_checkout"] !== facts.checkout_path)
-        || (params["expected_repo"] !== undefined && params["expected_repo"] !== facts.repo_key)) {
+      if (params["expected_checkout"] !== undefined && params["expected_checkout"] !== facts.checkout_path) {
         throw new AdapterError("worktree_target_changed", "The workspace no longer names the confirmed checkout");
       }
       // only this workspace closes with the checkout: another one open on it, or with a terminal in it
@@ -1229,13 +1219,11 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     });
   };
 
-  methods["worktree.create_checked"] = methods["worktree.create"];
-  methods["worktree.remove_checked"] = methods["worktree.remove"];
   const STRUCTURAL_WRITES = new Set([
     "workspace.create", "tab.create", "pane.close", "tab.close", "workspace.close",
     "workspace.rename", "tab.rename", "pane.rename", "pane.split", "layout.set_split_ratio",
     "pane.resize", "pane.swap", "pane.zoom", "tab.move", "workspace.move", "pane.move",
-    "worktree.create", "worktree.create_checked", "worktree.open", "worktree.remove", "worktree.remove_checked",
+    "worktree.create", "worktree.open", "worktree.remove",
   ]);
   const INPUT_WRITES = new Set(["pane.send_text", "pane.send_keys", "agent.prompt", "agent.start"]);
   return async (request) => {

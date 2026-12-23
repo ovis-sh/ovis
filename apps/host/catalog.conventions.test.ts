@@ -9,9 +9,7 @@ import { HOME, files, ofRoles, read, under, within } from "../../scripts/source-
 import { parseSourceFile } from "../../scripts/ts-api.ts";
 
 // The top-level folders by role (scripts/ratchets/roots.json), so a move of one changes roots.json and nothing here.
-const { host, hc, web, shared, scripts, docs, tui } = HOME;
-// a path into the screen's own folder ("apps/tui/main.ts" once it moves), which is not an agent's /tui/ route
-const screenPath = (folder: string) => new RegExp(`(^|[^\\w/.-])(?:\\.\\.?/)*${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "g");
+const { host, hc, web, shared, scripts, docs } = HOME;
 
 const registeredReaderIds = new Set(readers.map(({ id }) => id));
 const emptyContext = (home: string) => ({
@@ -87,7 +85,7 @@ const CODEX_OBSERVER = `${host}/agents/codex/codex-live.ts`;
 /** OpenCode's command route, only where commands sent as data call it (docs/agent-commands.md#commands-sent-as-data). */
 const OPENCODE_COMMAND = { file: `${host}/agents/opencode/opencode-service.ts`, text: "/api/session/${}/command" };
 
-function forbiddenBoundaryLiterals(source: string, fileName?: string, screen = tui): string[] {
+function forbiddenBoundaryLiterals(source: string, fileName?: string): string[] {
   const violations: string[] = [];
   const visit = (node: ts.Node): void => {
     const text = ts.isStringLiteralLikeNode(node)
@@ -99,7 +97,7 @@ function forbiddenBoundaryLiterals(source: string, fileName?: string, screen = t
       && !(fileName === CODEX_OBSERVER && (text === "thread/resume" || text === "turn/started"))
       && !(fileName === OPENCODE_COMMAND.file && text === OPENCODE_COMMAND.text)) {
       if (
-        text.replace(screenPath(screen), "$1").includes("/tui/") ||
+        text.includes("/tui/") ||
         ["service.ensure", "turn/start", "thread/resume", "skill.invoke"].some((method) => text.includes(method)) ||
         /\/api\/session\/[^/]+\/command(?:[/?#]|$)/.test(text) ||
         // Only the terminal attachment may take over, after an explicit user request.
@@ -267,10 +265,6 @@ describe("agent command catalog conventions", () => {
 
   it("finds a forbidden command route, not an unrelated route", () => {
     expect(forbiddenBoundaryLiterals('const route = "/tui/command";')).toEqual(["/tui/command"]);
-    expect(forbiddenBoundaryLiterals(`const entries = ["${HOME.tui}/main.ts", "/tui/command"];`, `${HOME.host}/platform/entries.ts`)).toEqual(["/tui/command"]);
-    expect(forbiddenBoundaryLiterals('const route = "/tui/command";', undefined, "moved/tui")).toEqual(["/tui/command"]);
-    expect(forbiddenBoundaryLiterals('const entries = ["moved/tui/main.ts", "../../moved/tui/x.ts"];', undefined, "moved/tui")).toEqual([]);
-    expect(forbiddenBoundaryLiterals('const route = "http://x/moved/tui/command";', undefined, "moved/tui")).toEqual(["http://x/moved/tui/command"]);
     expect(forbiddenBoundaryLiterals('const route = "/api/pane/prompt/answer";')).toEqual([]);
   });
 

@@ -340,7 +340,7 @@ wrapper), a direct call of the ledger's recorders, and a gateless `UNNAMED` fall
 
 The guarantee covers the writes Ovis makes through this server's gate, in the one server that holds the runtime; it
 does not cover every write started from an Ovis UI. Writers that reach hc another way stay the residual risk: herdr's
-own window, `hc attach` and `hc send` from an agent or a script, the Ovis TUI (#6409), and a machine bridge's writes
+own window, `hc attach` and `hc send` from an agent or a script, and a machine bridge's writes
 through its machine-scoped hc connection to another machine's terminals (no lock of that machine is held).
 
 Through another PC, a forwarding PC passes the lease frames on both ways unchanged and adds its mark,
@@ -348,9 +348,8 @@ Through another PC, a forwarding PC passes the lease frames on both ways unchang
 as `input-ledger`, `packages/protocol/hop-marks.ts`). A forwarder from before the lease leaves it unmarked, so the path
 reads as unsupported. The lease covers Ovis's own writers only; the writers below are outside it.
 
-Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`,
-`hc send` from an agent or a script, and the Ovis TUI (`apps/tui`), which writes to its own hc
-channel, its terminal's automatic replies included. hc does not report another client's input, so
+Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`, and
+`hc send` from an agent or a script. hc does not report another client's input, so
 their writes reach a page's stamps as nothing. Nor does it report who is attached: its terminal record
 (`packages/hc/hc-api.generated.ts` `Terminal`), an attach's answer (`AttachResult`) and an events subscription
 (`SubscribeResult`) list no viewers, and `HolderInfo` is the core lock's holder, not a terminal's. So the PC cannot

@@ -21,9 +21,9 @@ import { getTsApi, parseSourceFile } from "./ts-api.ts";
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
 // folder changes its value in ratchets/roots.json and nothing here. A file is named in its role's home; a check reads
 // every folder of a role through under(), folders() and roleOf(). shared's folders after its home are the packages it
-// splits into, which stay on its side; hc leaves the server for the terminal screen too, so it is a role of its own,
-// read beside host by every check but the server's layers and typecheck. A folder not there yet is passed over.
-const { web, host, shared, site, tui, native, scripts, integrations, telemetry, relay, crates, docs, changelog, hc } = HOME;
+// splits into, which stay on its side; hc is a role of its own, read beside host by every check but the server's
+// layers and typecheck. A folder not there yet is passed over.
+const { web, host, shared, site, native, scripts, integrations, telemetry, relay, crates, docs, changelog, hc } = HOME;
 
 // A scan of every source file takes up to 3.5 s on an idle machine, and Bun's own 5 s ran out on a busy one.
 setDefaultTimeout(30_000);
@@ -31,7 +31,7 @@ setDefaultTimeout(30_000);
 /** A list's entries in order, so that two lists compare whatever order each is written in. */
 const sorted = (list: unknown): unknown => Array.isArray(list) ? [...list as unknown[]].sort() : list;
 
-const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui, hc], "**/*.{ts,tsx,mjs,js}"), `${posix.dirname(web)}/vite.config.ts`];
+const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, hc], "**/*.{ts,tsx,mjs,js}"), `${posix.dirname(web)}/vite.config.ts`];
 
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
@@ -428,7 +428,7 @@ function killsByName(file: string, text: string): string[] {
 }
 
 describe("killing by name", () => {
-  const KILL_FILES = under([host, web, shared, scripts, site, telemetry, integrations, tui, native, hc], "**/*.{ts,tsx,mjs,js,sh}")
+  const KILL_FILES = under([host, web, shared, scripts, site, telemetry, integrations, native, hc], "**/*.{ts,tsx,mjs,js,sh}")
     .filter((file) => file !== `${scripts}/conventions.test.ts`);
 
   it("names only what the run made", () => {
@@ -1517,7 +1517,7 @@ describe("the packages' projects", () => {
     }
     for (const project of PACKAGE_PROJECTS.bun) {
       const { compilerOptions } = flavor(project);
-      expect([compilerOptions?.lib, compilerOptions?.types], `${project} has ES2022 and Bun's types alone: a package file the server or the terminal screen imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
+      expect([compilerOptions?.lib, compilerOptions?.types], `${project} has ES2022 and Bun's types alone: a package file the server imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
     }
   });
 
@@ -1530,8 +1530,8 @@ describe("the packages' projects", () => {
 
   it("finds a package project named for neither environment, however deep in the references", () => {
     const configs: Record<string, { references?: { path: string }[] }> = {
-      "tsconfig.build.json": { references: [{ path: `./${tui}/tsconfig.json` }, { path: `./${packages}/account/tsconfig.web.json` }, { path: `./${VENDOR}` }] },
-      [`${tui}/tsconfig.json`]: { references: [{ path: posix.relative(tui, `${packages}/ghostty-wasm/tsconfig.node.json`) }, { path: posix.relative(tui, `${packages}/ghostty-wasm/tsconfig.bun.json`) }] },
+      "tsconfig.build.json": { references: [{ path: `./${host}/tsconfig.json` }, { path: `./${packages}/account/tsconfig.web.json` }, { path: `./${VENDOR}` }] },
+      [`${host}/tsconfig.json`]: { references: [{ path: posix.relative(host, `${packages}/ghostty-wasm/tsconfig.node.json`) }, { path: posix.relative(host, `${packages}/ghostty-wasm/tsconfig.bun.json`) }] },
     };
     const reached = reachedProjects("tsconfig.build.json", (project) => configs[project] ?? {});
     expect(reached).toContain(`${packages}/ghostty-wasm/tsconfig.node.json`);
@@ -1710,8 +1710,6 @@ describe("demo transport", () => {
   });
 
   const DEMO_404: Record<string, string> = {
-    "/api/worktree/create-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
-    "/api/worktree/remove-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
     "/api/session/passive": "another Ovis server's roster read for a device that only watches (machine-api.ts); a browser never asks it",
     "/api/account/pc-proof": "this PC's own proof for its listing: asked only by a signed-in window on this PC itself, which the demo never is",
     "/api/account/enroll": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
@@ -1903,7 +1901,7 @@ describe("the top-level folders", () => {
   });
 
   it("reads every conventions test and the scripts they import, and finds a literal planted in each", () => {
-    expect(SCANNED).toEqual(expect.arrayContaining([SELF, `${host}/conventions.test.ts`, `${host}/catalog.conventions.test.ts`, `${web}/conventions.test.ts`, `${tui}/conventions.test.ts`,
+    expect(SCANNED).toEqual(expect.arrayContaining([SELF, `${host}/conventions.test.ts`, `${host}/catalog.conventions.test.ts`, `${web}/conventions.test.ts`,
       ...["source-scan.ts", "layer-scan.ts", "pc-row-convention.ts", "direct-contexts.ts", "fixed-sleeps.ts"].map((name) => `${scripts}/${name}`)]));
     const missed = SCANNED.filter((file) => {
       const code = read(file);
@@ -1921,7 +1919,7 @@ describe("the top-level folders", () => {
       `const c = "../../${shared}/protocol.ts";`,
       `const d = "{${web},${site}}/**";`,
       `const e = /^(?:${slashed(web)}|${slashed(site)})\\//;`,
-      `const f = \`\${repo}/${tui}/x.ts\`;`,
+      `const f = \`\${repo}/${crates}/x.ts\`;`,
       `const g = [":!${telemetry}"];`,
       `const h = "the server's code, /app/ and @shared/x";`,
       `const i = \`\${dir}/${scripts}\`;`,

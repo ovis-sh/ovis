@@ -60,8 +60,6 @@ export interface Sighting {
    * rerun, or reported by hand on the old tracking issue
    */
   readonly retry: "passed" | "failed" | "not-rerun" | "job-rerun" | "reported";
-  /** a soak's property-test seed, `<variable>=<value>`: the file's issue, and this, replays the failure */
-  readonly seed?: string | null;
   /** the comment a sighting folded in from the old tracking issue came from, and every one when several made it */
   readonly link?: string | null;
   readonly links?: readonly string[];
@@ -118,8 +116,6 @@ const fromOrigin = (origin: Origin) => ({ ...origin, hostType: hostType(origin.r
 /** A record's sightings: one per failed test, or one of the whole file when it named none or more than MAX_TESTS_A_SIGHTING. */
 export function sightingsOf(record: FlakeRecord, source: Source, origin: Origin): Sighting[] {
   const base = { file: record.file, suite: record.suite, retry: record.retry, ...fromOrigin(origin), ...fromResources(record.resources), source };
-  // a seeded property test is one issue whatever seed broke it; the seed, and the tests it failed, are the sighting's
-  if (record.seed !== undefined) return [{ ...base, test: record.file, tests: record.tests.slice(0, 10), testCount: record.tests.length, seed: record.seed }];
   if (record.tests.length === 0 || record.tests.length > MAX_TESTS_A_SIGHTING) return [{ ...base, test: record.file, tests: record.tests.slice(0, 10), testCount: record.tests.length }];
   return record.tests.map((test) => ({ ...base, test: `${record.file} > ${test}`, tests: [test] }));
 }
@@ -188,8 +184,7 @@ export function commentBody(sighting: Sighting, repo: string): string {
   const count = sighting.testCount ?? sighting.tests.length;
   return [
     `Seen in ${run} (attempt ${sighting.attempt ?? "-"}, ${sighting.event === null ? "-" : code(sighting.event)}): ${outcome(sighting)}.${sighting.link ? ` From ${sighting.link}.` : ""} Runner ${sighting.runner === null ? "-" : code(sighting.runner)} (${sighting.hostType}); as it reported them, ${throttle}; ${memory}.${sighting.infraSuspect ? " **infra-suspect**" : ""}`,
-    ...(sighting.seed ? ["", `Seed: ${code(sighting.seed)}; run the file again with it to replay the inputs.`] : []),
-    ...(count > 1 || sighting.seed ? ["", `Failed tests: ${sighting.tests.map(code).join(", ")}${count > sighting.tests.length ? `, and ${count - sighting.tests.length} more` : ""}`] : []),
+    ...(count > 1 ? ["", `Failed tests: ${sighting.tests.map(code).join(", ")}${count > sighting.tests.length ? `, and ${count - sighting.tests.length} more` : ""}`] : []),
     "",
     SIGHTING_MARK,
     "```json",
@@ -227,7 +222,7 @@ export function isSighting(value: unknown): value is Sighting {
     && SOURCES.includes(v["source"] as string) && str(v["at"]) && !Number.isNaN(Date.parse(v["at"] as string))
     && absentOr(v["memoryScope"], (scope) => scope === null || scope === "cgroup" || scope === "host")
     && absentOr(v["testCount"], (count) => Number.isInteger(count) && (count as number) >= 0)
-    && absentOr(v["seed"], strOrNull) && absentOr(v["link"], strOrNull) && absentOr(v["links"], (links) => Array.isArray(links) && links.every(str));
+    && absentOr(v["link"], strOrNull) && absentOr(v["links"], (links) => Array.isArray(links) && links.every(str));
 }
 
 /**
@@ -247,7 +242,7 @@ export function sightingsIn(comments: readonly IssueComment[], key: string | nul
 
 /** One sighting is one test seen in one attempt of one run, whatever the outcome it was written with. */
 const sameSighting = (a: Sighting, b: Sighting): boolean =>
-  a.test === b.test && (a.run ?? a.link ?? null) === (b.run ?? b.link ?? null) && a.attempt === b.attempt && (a.seed ?? null) === (b.seed ?? null);
+  a.test === b.test && (a.run ?? a.link ?? null) === (b.run ?? b.link ?? null) && a.attempt === b.attempt;
 
 /** What a twin's body ends with once it is closed (the workflow's own footer, nothing a test's name can put there): a later run takes it for no twin again. */
 const TWIN_MARK = "Opened at the same time as #";
