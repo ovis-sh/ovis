@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type Fixture, withOwner } from "../../core/agy-owner-gate.fake.ts";
+import { agySelectionToSend } from "../../core/agy-redraw.ts";
 import { REDRAW_WAIT_MS } from "../../core/claude-redraw.ts";
 import { agyBinding, agySelection } from "../../panes/agy-selection.ts";
 import { inputLedger, typingOf } from "../../terminal/input-ledger.ts";
@@ -126,6 +127,37 @@ describe.if(process.platform === "linux")("a send that meets an unused Agy drawi
       expect(f.replies).toMatchObject([{ ok: false, code: "pending_target_changed" }]);
       expect(f.writes).toEqual([]);
     } finally { other.kill(); }
+  }));
+
+  // The first two questions name the process of a look, and the screen is read after them
+  it.each([1, 2])("refuses another Agy that takes the pane after question %i, with its start screen drawn", questions => withOwner(async f => {
+    const other = Bun.spawn(["sleep", "20"]);
+    try {
+      let asked = 0;
+      f.unwritten(() => unused);
+      f.hooks.pid = () => ++asked > questions ? other.pid : process.pid;
+      expect(await agySelectionToSend(f.id)).toBeNull();
+    } finally { other.kill(); }
+  }));
+
+  it("refuses a conversation that opens once the process of the look is named", () => withOwner(async f => {
+    let asked = 0;
+    f.unwritten(() => unused);
+    f.hooks.stalls = method => {
+      if (method === "pane.process_info" && ++asked === 3) f.move("B");
+      return false;
+    };
+    expect(await agySelectionToSend(f.id)).toBeNull();
+  }));
+
+  it("asks Herdr for nothing more than any other look while the start screen stands", () => withOwner(async f => {
+    f.unwritten(() => unused);
+    const asked: string[] = [];
+    f.hooks.stalls = method => { asked.push(method); return false; };
+    await agySelection(f.id);
+    const look = asked.splice(0);
+    expect(await agySelectionToSend(f.id)).toContain("unwritten:agy:");
+    expect(asked).toEqual(look);
   }));
 
   for (const method of ["pane.read", "pane.process_info"]) {
