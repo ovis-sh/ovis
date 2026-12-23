@@ -4,8 +4,11 @@ import type { Chat } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
-/** A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a moment ago. */
-interface Found { terminal: string; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
+/**
+ * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a moment ago. `ahead`: a
+ * fork of it has more of what is there, which may be the words said just now, or the pane has gone on in that one.
+ */
+interface Found { terminal: string; chat: { conversation: string; records: Records; record: string; sure: boolean; ahead: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
 
@@ -22,7 +25,7 @@ const CLOSE_MS = 3_000;
  */
 export class Chats {
   /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. */
-  #known = new Map<string, { record: string; pid: number | undefined; mark: string; busy: boolean; at: number }>();
+  #known = new Map<string, { record: string | undefined; pid: number | undefined; mark: string; busy: boolean; at: number }>();
   /** The lines a record is known by, as long as it has not changed. */
   #lines = new Map<string, { mark: string; lines: string[] }>();
   #watched: string[] = [];
@@ -37,15 +40,14 @@ export class Chats {
     const pid = running.processes[0]?.pid, { mark, status } = state, busy = status === "working" || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
-    const shown = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS);
+    const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
+    const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
     const agrees = paths[shown], sameStatus = busy && last?.mark === mark;
     const record = agrees ?? (sameStatus || (busy && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
-    const newest = (this.#known.get(pane)?.at ?? 0) <= at;
-    if (!record) { if (newest) this.#known.delete(pane); return { terminal, chat: null }; }
-    if (newest) this.#known.set(pane, { record, pid, mark: agrees ? mark : last!.mark, busy, at });
-    return { terminal, chat: { conversation: Bun.hash(record).toString(36), records, record, sure: agrees !== undefined || sameStatus } };
+    if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
+    return { terminal, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus, ahead } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {

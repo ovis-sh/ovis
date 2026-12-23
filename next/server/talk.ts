@@ -130,7 +130,7 @@ export class Talk {
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && stands(now), 1)).seen) return { result: "unclear" };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
-      if (conversation && !await this.#isIn(pane, conversation)) return { result: "unclear" };
+      if (conversation && !await this.#isIn(pane, conversation, true)) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
       const command = words.startsWith("/");
@@ -178,10 +178,10 @@ export class Talk {
     }
   }
 
-  /** Whether the terminal shows for certain that the pane is in this conversation. */
-  async #isIn(pane: string, conversation: string): Promise<boolean> {
+  /** Whether the terminal shows for certain that the pane is in this conversation. With `words` of ours in its line, a fork that has them too is ahead of it. */
+  async #isIn(pane: string, conversation: string, words = false): Promise<boolean> {
     const { chat } = await this.chats.find(pane);
-    return chat !== null && chat.sure && chat.conversation === conversation;
+    return chat !== null && (chat.sure || (words && chat.ahead)) && chat.conversation === conversation;
   }
 
   /** One key, or two parted by a space. */

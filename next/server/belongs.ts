@@ -10,12 +10,12 @@ const NEWEST = 12, LOWEST = 3;
 const LONG = 12, HEAD = 40;
 
 /**
- * Which of these records a terminal shows, by the lines each says it would show, oldest first; -1 for none. The lowest
+ * Which of these records a terminal shows, by the lines each says it would show, oldest first; `at` -1 for none. The lowest
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
- * that agreed last, `just` when that was only a moment ago.
+ * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is there.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false): number {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false): { at: number; ahead: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -56,8 +56,9 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   }
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
-  const shares = found[best]?.places, stays = just && agrees && !found[best]!.ends && [...found[known]!.places.keys()].some((at) => shares!.has(at));
-  return stays ? known : best;
+  if (best === known || !just || !agrees || found[best]!.ends) return { at: best, ahead: false };
+  const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at));
+  return shared.length * 2 >= shown.length ? { at: known, ahead: true } : { at: best, ahead: false };
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */

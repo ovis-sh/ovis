@@ -18,16 +18,19 @@ it.each([
   ["also where both go on for long, and one ends sooner", ["❯ Read the plan in ~/workspace/shop/plans/2026/december/the-", "  login.md and carry it out"], [[`${PLAN}login.md`], [`${PLAN}login.md and carry it out`]], 1],
   ["nothing to compare", ["Welcome back!"], [[], login], -1],
 ] as const)("knows a terminal's record: %s", (_, lines, records, expected) => {
-  expect(belongs(shown(...lines), records)).toBe(expected);
+  expect(belongs(shown(...lines), records).at).toBe(expected);
 });
 
 it("stays in a conversation where another, that began as it did, has the words said just now", () => {
   const own = ["Fix the button", "The button is fixed. All tests pass."], fork = [...own, "Go on", "The next button is fixed too."];
   const just = shown(...own, "❯ Go on");
-  expect(belongs(just, [own, fork], 0, true)).toBe(0);
+  expect(belongs(just, [own, fork], 0, true)).toEqual({ at: 0, ahead: true });
   // it went on with the other one: just now, or while nobody looked
-  expect(belongs(shown(...fork), [own, fork], 0, true)).toBe(1);
-  expect(belongs(just, [own, fork], 0)).toBe(1);
+  expect(belongs(shown(...fork), [own, fork], 0, true).at).toBe(1);
+  expect(belongs(just, [own, fork], 0).at).toBe(1);
+  // one that only says "ok" too is no fork
+  const other = ["ok", "Write the invoice", "The invoice is written.", "And the reminder", "One moment."];
+  expect(belongs(shown("Fix it", ...other.slice(0, -1)), [["Fix it", "ok"], other], 0, true).at).toBe(1);
 });
 
 it("knows the call that a dialog shows a part of", () => {
