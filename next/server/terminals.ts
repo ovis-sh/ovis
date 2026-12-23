@@ -135,7 +135,7 @@ export class Terminals {
       const terminal = await room.terminal;
       if (viewer.place !== place) return;
       place.look = terminal.look({
-        screen: ({ columns, rows }) => tell(JSON.stringify({ type: "screen", columns, rows } satisfies TerminalWord)),
+        screen: ({ columns, rows }) => tell(JSON.stringify({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place } satisfies TerminalWord)),
         print: tell,
         shown: () => tell(JSON.stringify({ type: "shown" } satisfies TerminalWord)),
         end: (why) => void over(why),

@@ -227,7 +227,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           or the server is. What had been sent may be typed or not, which only the person can tell from the screen, and
  *           bytes are counted from 0
  *   typed   so many are typed by now
- *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed
+ *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
+ *           it because this viewer wants it, and not because another one does or it had it before
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -235,7 +236,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), typed: z.nullable(z.number()), goes_on: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
