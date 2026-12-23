@@ -6,8 +6,7 @@ an Ovis host and no separate agent service.
 
 ## Find a live agent
 
-In a terminal of the desktop app, `ovis sdk` reaches that app, on whatever port it picked; elsewhere
-it asks the address `ovis status` reports, and sends the environment's `OVIS_TOKEN` or
+`ovis sdk` asks the address `ovis status` reports, and sends the environment's `OVIS_TOKEN` or
 `OVIS_DEVICE_TOKEN` there only after that address answers as an Ovis (`host_unverified` otherwise).
 For any other host (for example an Ovis whose port is set only in its own service environment), set
 `OVIS_URL`, with the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`, or pass `--url`. `OVIS_URL` and
@@ -687,9 +686,7 @@ const client = createOvisClient({ url, restartWaitMs: 10_000, onRestartWait: ({ 
 ```
 
 `restartWaitMs: 0` turns the wait off. An aborted `signal` ends it. A client with a `transport` of its own has no wait
-unless that transport has a `restart`. The desktop app's own `ovis` command does not wait. A request that was under way as
-the app closed or restarted fails at once with `unreachable` or `outcome_unknown`, and every later one with
-`desktop_listener_changed`, unsent.
+unless that transport has a `restart`.
 
 ## Hand a task to another agent
 

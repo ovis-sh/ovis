@@ -416,7 +416,7 @@ it("cancels an install's follow-up connect as the person's cancel, so its update
   await handle.finished;
 });
 
-it("binds an install's follow-up update to this build's own revision without OVIS_REVISION, as the desktop app runs", async () => {
+it("binds an install's follow-up update to this build's own revision without OVIS_REVISION", async () => {
   const { manager } = fixture();
   const { asked, outcomes, connect } = connects(manager);
   const before = process.env["OVIS_REVISION"];

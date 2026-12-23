@@ -302,7 +302,7 @@ type AccountCheck = ReturnType<typeof usePageAccountCheck>["accountCheck"];
 
 /**
  * Feeds verified directory candidates and browser-saved pairings (including migrated legacy host relay PCs)
- * directly to `OtherPcs`. Works in both Electron desktop and regular browsers, with or without an account.
+ * directly to `OtherPcs`. Works with or without an account.
  */
 export function useBrowserTrees(
   others: OtherPcs | null,

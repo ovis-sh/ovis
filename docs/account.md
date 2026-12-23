@@ -30,7 +30,7 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   account can do exactly what a device paired by QR or code can do there, no more and no less.
 - **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
   app uses existing PC connections to ask those PCs to read the account again. From My PCs or a PC
-  page — in a browser, a phone app, or the Electron desktop app — it also tries short-lived connections to other account
+  page — in a browser or a phone app — it also tries short-lived connections to other account
   PCs it can open automatically, including PCs folded in the sidebar. Each PC closes the key's sessions
   (`auth_revoked`) when its own snapshot shows the removal. An online PC the app cannot reach
   checks every five minutes; an offline PC checks when it comes back. Independent pairings stay.
@@ -38,8 +38,8 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 - **Local controls still work.** **Revoke** and **Revoke all** on a PC's own device list act on that PC
   only, as they always did. On a PC, a device of the account may revoke another device of the same
   account in any order.
-- **Every client opens other account PCs directly.** Browsers, phone apps, and the Electron desktop
-  app all use the same client-direct path (`OtherPcs` and `RelayTransport`,
+- **Every client opens other account PCs directly.** Browsers and phone apps
+  all use the same client-direct path (`OtherPcs` and `RelayTransport`,
   [`apps/web/src/lib/account/browserPcs.ts`](../apps/web/src/lib/account/browserPcs.ts) and
   [`apps/web/src/lib/relay/otherPcs.ts`](../apps/web/src/lib/relay/otherPcs.ts)) to open other PCs of
   the account directly over the relay using the client's registered sign-in key, without proxying
@@ -65,7 +65,7 @@ relay key to the account service (`POST /api/account/pc-proof`), the service lis
 admitted (`POST /api/account/one-press`), the account's devices open it from then on. From a
 terminal, `ovis login` (or `ovis add`) does the same.
 
-In a browser, in a phone app, or in the Electron desktop app, expand another account PC in the
+In a browser or in a phone app, expand another account PC in the
 sidebar to open it directly over the relay with the client's registered sign-in key (`OtherPcs` /
 `RelayTransport`). The client checks the directory's `server_public_key` against the PC's
 `server_id`, connects directly to that PC over its relay (with global fallback to `relay.ovis.sh`),
@@ -106,8 +106,6 @@ Local pairing is separate and unchanged: scan the PC's QR code or paste its `#of
   device removed meanwhile can get in until that read, usually a few seconds: the PC reads when it
   starts and when its relay connection is back after a loss, and a read the account service did not
   answer is made again after about 2 seconds, then 4, 8 and so on, up to the five-minute check.
-- **A coding agent on the desktop app's machine** can use the window's sign-in, just as a browser on
-  that machine signed in to app.ovis.sh could.
 
 ## Compatibility with older apps and PCs
 

@@ -863,7 +863,8 @@ it("a sign-in the account service says was removed drops account PCs, shows the 
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
     open: async () => { throw Error("folded"); }, events: () => noop });
   installOtherPcs(others);
-  Object.assign(page.window, { ovisAccount: { service: session.service, start: noop, open: noop } });
+  Object.defineProperty(page.window, "isSecureContext", { configurable: true, value: true });
+  document.head.insertAdjacentHTML("beforeend", `<meta name="ovis-pc-account-service" content="${session.service}">`);
   const paired = { ...machine, id: "independent", server_id: "b".repeat(32), name: "Paired" };
   const roster: Machine[] = [{ ...machine, id: "local", name: "Local", kind: "local", server_id: "c".repeat(32) }, paired];
   let settingsOpened = 0;
@@ -899,11 +900,10 @@ it("a sign-in the account service says was removed drops account PCs, shows the 
     try {
       await act(async () => [...notice.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Sign in again")!.click());
     } finally { globalThis.Event = ownEvent; }
-    // the sign-in a signed-out desktop has: Add a connection's relay tab, on PCs & devices
+    // the sign-in a signed-out page has: Add a connection's relay tab, on PCs & devices
     expect({ asked: requestedSettingsPage(), tab: takeAddConnection(), settingsOpened }).toEqual({ asked: { page: "environments" }, tab: "relay", settingsOpened: 1 });
   } finally {
     await page.render(null);
-    Reflect.deleteProperty(page.window, "ovisAccount");
     installOtherPcs(null);
   }
 });
@@ -914,7 +914,6 @@ it("a PC removed here reads Removed with one Add back on the sidebar, Settings a
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
     open: async () => { throw Error("a removed PC must not open"); }, events: () => noop });
   installOtherPcs(others);
-  Object.assign(page.window, { ovisAccount: { service: "https://account.fixture.test", start: noop, open: noop } });
   const source: AccountPcsSource = {
     store: memoryAccountStore(), account: async () => "acct",
     list: async () => ({ account: "acct", pcs: [{ ...desk, accountOpen: true }], browserSignInId: "si-1" }),
@@ -938,7 +937,6 @@ it("a PC removed here reads Removed with one Add back on the sidebar, Settings a
     expect(page.one("li.devices-row").getAttribute("data-pc-state")).not.toBe("removed");
   } finally {
     await page.render(null);
-    Reflect.deleteProperty(page.window, "ovisAccount");
     installOtherPcs(null);
   }
 });

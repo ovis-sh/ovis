@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useSettingsSelector } from "./settingsSelectors.ts";
 import { bindingChord, FIXED_SHORTCUT_IDS, formatExactChord, isMacPlatform, parseExactChord, type ExactChord, type ShortcutOverrides } from "./shortcutBindings.ts";
 import { physicalKey } from "./keys.ts";
-import { inDesktopApp, inMacApp } from "./nativeApp.ts";
+import { inMacApp } from "./nativeApp.ts";
 
 import type { AppActions } from "./actions.ts";
 import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts";
@@ -80,11 +80,11 @@ const KEY_TO_ID: Readonly<Record<string, ShortcutId>> = {
 };
 
 /**
- * ⌘, is every Mac app's Settings key. Only the Mac and desktop apps' page gets it: Chrome hands it to a
+ * ⌘, is every Mac app's Settings key. Only the Mac app's page gets it: Chrome hands it to a
  * tab's page first, and a browser tab keeps it for the browser's own settings.
  */
 export function settingsCommaHere(platformIsMac = isMacPlatform()): boolean {
-  return platformIsMac && (inMacApp() || inDesktopApp());
+  return platformIsMac && inMacApp();
 }
 
 export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere()): string[] {

@@ -31,7 +31,7 @@ export interface SupervisorChannel {
 }
 
 export function connectUpdater(channel?: SupervisorChannel): UpdateService {
-  let status = unmanagedUpdateStatus(process.env["OVIS_DESKTOP_APP"] === "1");
+  let status = unmanagedUpdateStatus();
   let notes = noUpdateNotes();
   let installed = noInstalledNotes();
   const managed = Boolean(process.send) && process.env["OVIS_MANAGED"] === "1";

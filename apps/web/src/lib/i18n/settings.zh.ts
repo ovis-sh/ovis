@@ -1,7 +1,7 @@
 /**
  * Simplified Chinese for the keys only the settings files use:
  * components/SettingsDialog.tsx and its Settings*Page.tsx pages (with THEME_NAMES), components/SignOutRow.tsx, components/KeyBarSettings.tsx,
- * components/SettingsControls.tsx, components/TelemetryControls.tsx, components/LinkBrowserRow.tsx, components/TerminalCommandRow.tsx, lib/paletteSettings.ts.
+ * components/SettingsControls.tsx, components/TelemetryControls.tsx, components/LinkBrowserRow.tsx, lib/paletteSettings.ts.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_ZH: Record<string, string> = {
@@ -324,9 +324,6 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Restarting Ovis on herdr TUI…": "正在以 herdr TUI 重启 Ovis…",
   "The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.": "这里选择了 Herdr 应用，但没有 herdr-core 响应，因此显示 herdr TUI。",
   "Ovis could not start herdr-core, so herdr TUI is shown for this run. Ovis's log says why.": "Ovis 无法启动 herdr-core，因此本次运行显示 herdr TUI。原因记录在 Ovis 的日志中。",
-  "herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).": "herdr TUI 的终端仍在这台电脑上运行。要查看它们，请在浏览器中打开 Ovis（herdr 插件）。",
-  "herdr TUI is installed on this PC but not running. To see its terminals, start herdr and run Ovis as a herdr plugin.": "herdr TUI 已安装在这台电脑上，但没有运行。要查看它的终端，请启动 herdr 并以 herdr 插件方式运行 Ovis。",
-  "The Ovis desktop app always shows its own Herdr app's terminals. To show herdr TUI's terminals, run Ovis as a herdr plugin instead.": "Ovis 桌面应用始终显示其自带的 Herdr 应用的终端。要显示 herdr TUI 的终端，请改为以 herdr 插件方式运行 Ovis。",
   "OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.": "这台电脑显示哪种终端由 Ovis 运行环境中的 OVIS_RUNTIME 决定；要切换，请在那里修改。",
   "Show the Herdr app's terminals?": "要显示 Herdr 应用的终端吗？",
   "Show herdr TUI's terminals?": "要显示 herdr TUI 的终端吗？",
@@ -368,16 +365,6 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Increase interface font size": "增大界面字号",
   "Forget this PC?": "忘记这台电脑？",
   "This phone's key for it is deleted here, and the PC keeps listing this phone until it is revoked there. Pairing again takes a new QR code from the PC.": "此手机上的对应密钥将被删除；在电脑上撤销之前，它仍会列出这部手机。重新配对需要电脑上新的二维码。",
-  "Terminal command": "终端命令",
-  "Use ovis in a terminal": "在终端中使用 ovis",
-  "Adds the ovis command for this app: in a new terminal window, ovis login, ovis status and ovis approve work on this app's Ovis.": "为此应用添加 ovis 命令：在新的终端窗口中，ovis login、ovis status 和 ovis approve 将作用于此应用的 Ovis。",
-  "Add the command": "添加命令",
-  "Adding the command…": "正在添加命令…",
-  "Couldn't add the ovis command.": "无法添加 ovis 命令。",
-  "{path} is the ovis command of another Ovis install: it stays as it is, and this app adds none.": "{path} 是另一个 Ovis 安装的 ovis 命令：保持原样，此应用不添加命令。",
-  "{path} comes first on your terminal's PATH, so ovis runs that one.": "终端的 PATH 中 {path} 排在前面，因此 ovis 会运行它。",
-  "{dir} is not on your terminal's PATH: add it there to run ovis.": "{dir} 不在终端的 PATH 中：将其加入 PATH 才能运行 ovis。",
-  "Added ~/.local/bin to your PATH in {path}: open a new terminal window to run ovis.": "已在 {path} 中将 ~/.local/bin 加入 PATH：请打开新的终端窗口运行 ovis。",
   "Ask before shell commands": "运行 shell 命令前询问",
   "Add text key": "添加文本键",
   "Key name (optional)": "按键名称（可选）",

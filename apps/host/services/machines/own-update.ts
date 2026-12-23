@@ -6,7 +6,7 @@ import type { SshConnection } from "./ssh.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import type { JobState, MachineManager } from "./machines.ts";
 import { REMOTE_BUNDLE_VERSION, type RemoteOvis, type SetupStepCode, type SshTarget } from "../../../../packages/protocol/machines.ts";
-import { DESKTOP_APP_UPDATES, REVISION, type UpdateStatus } from "../../../../packages/protocol/update.ts";
+import { REVISION, type UpdateStatus } from "../../../../packages/protocol/update.ts";
 import type { InstallPlan } from "./pc-install.ts";
 import { BRIDGE_ANSWER_MS, bridgeUnreachable, CHANGED_OFFER, MachineActionRequired, newerBundle, OWN_CHECK_RUNNING, OWN_UPDATE_STEPS, setupStepWords } from "./machine-setup.ts";
 import { discard, readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
@@ -85,7 +85,7 @@ export async function ownUpdateOffer(manager: OwnUpdateManager, ssh: SshConnecti
   await locate(located);
   if ("refused" in told) return answer(null, told.refused);
   const status = told.status;
-  if (status?.managed !== true) return { ...answer(status, `That PC's Ovis does not update itself: ${remoteWords(status?.blocked_reason) ?? "it was not started by its updater."}`), ...(status && status.blocked_reason !== DESKTOP_APP_UPDATES ? { fix: "replace" as const } : {}) };
+  if (status?.managed !== true) return { ...answer(status, `That PC's Ovis does not update itself: ${remoteWords(status?.blocked_reason) ?? "it was not started by its updater."}`), ...(status ? { fix: "replace" as const } : {}) };
   const blocked = remoteWords(status.blocked_reason);
   if (blocked) return answer(status, `That PC's Ovis cannot update itself now: ${blocked}`);
   const offered = status.available === true && typeof status.latest_revision === "string" && REVISION.test(status.latest_revision);

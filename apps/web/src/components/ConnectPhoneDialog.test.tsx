@@ -782,7 +782,7 @@ describe("Connect a phone on a phone", () => {
 
   it("pairs a device without signing in with the code wherever the window may pair, and with no address offers the one Tailscale step that makes one", () => {
     const owner = { readOnly: false, canPair: true, portal: null };
-    // the desktop app on loopback with no Tailscale: the code stays (Portal, a proxy, another PC type it), beside the install step
+    // a page on loopback with no Tailscale: the code stays (Portal, a proxy, another PC type it), beside the install step
     expect(localWays({ ...owner, plan: { kind: "missing" } })).toEqual({ address: null, tailscaleStep: { kind: "missing" }, code: true, portal: false, any: true });
     const command = { kind: "command", command: "tailscale serve --bg --https=443 http://127.0.0.1:7317", url: "https://desk.example.ts.net" } as const;
     expect(localWays({ ...owner, plan: command }).tailscaleStep).toEqual(command);

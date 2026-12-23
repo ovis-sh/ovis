@@ -37,8 +37,6 @@ Ovis는 에이전트가 돌아가는 바로 그 컴퓨터에서 실행되고, �
 
 ## 설치
 
-**데스크톱 앱:** [Mac](https://ovis.sh/Ovis-mac-arm64.dmg) ([Intel](https://ovis.sh/Ovis-mac-x64.dmg)) · [Windows](https://ovis.sh/Ovis-win-x64.exe) · [Linux](https://ovis.sh/Ovis-linux-x64.deb) ([모든 빌드](docs/guide.md#the-desktop-app)). 따로 설치할 것이 없습니다. 터미널은 이 앱이 직접 띄운 것만 보입니다. herdr나 Herdr 앱에서 쓰던 터미널을 보려면 데스크톱 앱 대신 아래 명령으로 설치하세요.
-
 **터미널에서,** 세 단계로:
 
 1. **설치:** Linux나 macOS에서는 `curl -fsSL https://ovis.sh/install.sh | sh`, Windows에서는 PowerShell에서 `irm https://ovis.sh/install.ps1 | iex`.
@@ -51,7 +49,7 @@ Ovis는 에이전트가 돌아가는 바로 그 컴퓨터에서 실행되고, �
 
 ## 어디서든 내 PC로
 
-GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로그인하면 계정이 만들어집니다). 그러면 계정에 든 컴퓨터가 내 다른 기기에 나타납니다. Mac, Windows, Linux의 데스크톱 앱, iPhone과 Android 앱, 그리고 [app.ovis.sh](https://app.ovis.sh)를 연 아무 브라우저에요. 앱은 컴퓨터와 같은 Wi-Fi나 Tailscale에 있으면 바로 연결되고, 그렇지 않을 때와 브라우저에서는 종단 간 암호화된 Ovis 릴레이를 거칩니다. 네트워크에는 따로 설정할 것이 없습니다. [계정이 하는 일 →](docs/guide.md#through-an-account)
+GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로그인하면 계정이 만들어집니다). 그러면 계정에 든 컴퓨터가 내 다른 기기에 나타납니다. iPhone과 Android 앱, 그리고 [app.ovis.sh](https://app.ovis.sh)를 연 아무 브라우저에요. 앱은 컴퓨터와 같은 Wi-Fi나 Tailscale에 있으면 바로 연결되고, 그렇지 않을 때와 브라우저에서는 종단 간 암호화된 Ovis 릴레이를 거칩니다. 네트워크에는 따로 설정할 것이 없습니다. [계정이 하는 일 →](docs/guide.md#through-an-account)
 
 - **컴퓨터 추가.** 그 컴퓨터에서 **설정 → PC와 기기 → 연결 추가 → Ovis 릴레이**를 열어 로그인하고 **이 PC를 내 계정에 추가**를 고르세요(릴레이도 함께 켜집니다).
 - **휴대폰이나 다른 기기 추가.** 그 기기에서 같은 계정으로 로그인하고 컴퓨터를 여세요. 승인할 것은 없습니다. 로그인이 곧 열쇠입니다. 잃어버린 기기는 **설정 → PC와 기기 → 계정 관리 → 기기 → 연결 끊기**로 모든 컴퓨터에서 빼냅니다.
@@ -65,7 +63,6 @@ GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로
 - **클릭 한 번이면 실제 터미널.** 휴대폰에는 키 바가 붙습니다.
 - **어디서든 새 에이전트 시작.** 데스크톱에서든 휴대폰에서든 폴더만 고르면 됩니다.
 - **모든 워크스페이스를 한 목록에.** 릴레이나 SSH로 연결한 내 다른 PC까지.
-- **원하는 브라우저로 링크 열기.** 데스크톱 앱에서 웹 링크를 내가 고른 브라우저로 열 수 있습니다(**설정 → 채팅 → 파일**).
 
 [전체 기능 →](docs/guide.md#features)
 

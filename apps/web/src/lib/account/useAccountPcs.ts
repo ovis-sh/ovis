@@ -4,7 +4,6 @@ import { accountNow, AccountService } from "../../../../../packages/account/serv
 import { SignedOutError } from "../../../../../packages/account/service-wire.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession, type AccountStore, type LinkSignIn } from "../../../../../packages/account/store.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, myPcs, type MyPc } from "./myPcs.ts";
-import { desktopAccount } from "./desktop.ts";
 import { useOwnWindowRedirect } from "./ownWindow.ts";
 import { pcListKey } from "./signInKey.ts";
 import { thisDeviceLabel } from "../phone.ts";
@@ -118,7 +117,7 @@ export function useAccountPcs({ source, enabled = true, expect, refresh = 0, bro
 }
 
 /**
- * The page's one account-PC read. Both the Electron desktop app and regular browsers drive other
+ * The page's one account-PC read. A browser drives other
  * account PCs directly through `OtherPcs` once signed in with a registered key, without requiring
  * this PC's own relay to be online.
  */
@@ -164,12 +163,11 @@ export function usePageAccountCheck(watching: boolean, supplied?: AccountPcsSour
     );
     return () => { live = false; };
   }, [mine, watching, reads, source]);
-  const isDesktop = desktopAccount() !== null;
-  const redirect = useOwnWindowRedirect(browser && !watching && !isDesktop);
-  const mode: BrowserMode = browser && !watching ? (isDesktop || redirect ? "local" : "remote") : false;
+  const redirect = useOwnWindowRedirect(browser && !watching);
+  const mode: BrowserMode = browser && !watching ? (redirect ? "local" : "remote") : false;
   const pcs = useAccountPcs({
     source,
-    enabled: mine !== null && (!mode || isDesktop || redirect !== undefined),
+    enabled: mine !== null && (!mode || redirect !== undefined),
     browser: mode,
     ...(mine === null ? {} : { expect: mine }),
     refresh: reads,

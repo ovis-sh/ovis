@@ -73,7 +73,7 @@ Remote PCs stored on the host are **SSH** (`kind: "ssh"`, above), **herdr-core m
 (`kind: "hc"`), and **HTTPS Address** (`kind: "address"`, below). The host no longer stores or
 proxies relay-paired PCs (`kind: "relay"`).
 
-Instead, every client — browsers, phone apps, and the Electron desktop app — opens other PCs of
+Instead, every client — browsers and phone apps — opens other PCs of
 your Ovis account directly from the client over the Ovis relay using its registered sign-in key
 (`OtherPcs` / `RelayTransport`; [Linking devices with an account](account.md#adding-a-pc)). In
 **PCs & devices → Add a connection → Tailscale**, **Connect** opens SSH setup with the PC's
@@ -184,7 +184,7 @@ server's bridge token, which asks for its own install by revision.
 The request must also come from this app's own page: the `X-Herdr-Update: 1` header, same origin,
 no query. Anything else gets 403 `forbidden`. The app sends the header on every PC request.
 
-Other PCs of your Ovis account are not stored on the host; browsers, phone apps and the desktop app
+Other PCs of your Ovis account are not stored on the host; browsers and phone apps
 open them directly over the relay with their own registered sign-in keys
 ([account.md](account.md#adding-a-pc)), and the destination PC enforces that client's permissions
 directly.
@@ -211,7 +211,7 @@ and herdr's default session only.
   the installer would keep its release. When its bridge is older than this app's, the install updates
   it before it ends; otherwise it connects as it is, and its own update is offered on its card, never
   installed unseen. Its settings and data stay; herdr and its sessions
-  keep running. The desktop app's own server is never replaced: it updates with the app.
+  keep running.
 - One whose supervisor is too old to install an update by revision is restarted through its own
   launcher (the herdr plugin's stop and start actions, or the `ovis` user service of Ovis on
   herdr-core), then asked to install the release its card showed. The install ends once that update has

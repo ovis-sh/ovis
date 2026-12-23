@@ -179,7 +179,7 @@ it("keeps the remaining twin's name tail when the other twin is removed here", a
   }));
   const source: AccountPcsSource = { store: memoryAccountStore(), account: async () => "acct", list: async () => ({ account: "acct", pcs: directory, browserSignInId: "signin-1" }) };
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: (key) => key, open: async () => { throw Error("not opened"); }, events: () => noop });
-  Object.assign(page.window, { ovisAccount: { service: "https://account.test", start: noop, open: noop } });
+  const health = spyOn(Api, "fetchBridgeHealth").mockRejectedValue(new Error("not asked here"));
   installOtherPcs(others);
   try {
     page.window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: second.server_id, why: "here", account: "acct", at: 1 }]));
@@ -193,7 +193,7 @@ it("keeps the remaining twin's name tail when the other twin is removed here", a
   } finally {
     await page.render(null);
     installOtherPcs(null);
-    Reflect.deleteProperty(page.window, "ovisAccount");
+    health.mockRestore();
     fetched.mockRestore();
     page.window.localStorage.removeItem("ovis:removed-pcs");
     readRemovals();

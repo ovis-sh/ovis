@@ -45,7 +45,7 @@ let outages = 0;
 /** it was said that a call waits, and one still does */
 let told = false;
 let now = 0;
-/** the caller's own side refuses from now on, as the desktop app's command does once its app is gone */
+/** the caller's own side refuses from now on, as a command does where nothing answers as an Ovis (host_unverified) */
 let shut = false;
 let violation: string | null = null;
 

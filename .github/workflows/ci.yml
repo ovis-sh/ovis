@@ -398,7 +398,7 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         run: bun test ./apps/host/pty/session.test.ts
   herdr-core-live:
-    # Test the hc shipped by the installers and desktop app. Keep the job name stable across
+    # Test the hc shipped by the installers. Keep the job name stable across
     # upgrades so scripts/release-ci-reuse.ts can identify it without a second version list.
     name: herdr-core live contract
     needs: changes
@@ -462,16 +462,13 @@ jobs:
           # OVIS_TEST_HC_BIN is named in this job, or it skips in CI without a word (the hc-live-files guard test)
           files=(
             ./apps/host/routes/saved-launch-mode.contract.test.ts
-            ./apps/desktop/linux/before-remove.live.test.ts
             ./packages/hc/core.fake.live.test.ts
             ./apps/host/herdr-core/core-lock.live.test.ts
             ./apps/host/herdr-core/attach-session.contract.test.ts
-            ./apps/desktop/src/coreSession.live.test.ts
             ./apps/host/herdr-core/live.test.ts
             ./apps/host/agents/resume-report.live.test.ts
             ./apps/host/herdr-core/terminal-env.contract.test.ts
             ./apps/host/herdr-core/runtime-owner.contract.test.ts
-            ./apps/desktop/src/children.contract.test.ts
             ./packages/hc/socket-transport.live.test.ts
           )
           # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'

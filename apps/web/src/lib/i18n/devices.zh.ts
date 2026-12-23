@@ -3,7 +3,7 @@
  * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
  * components/PortalAuth.tsx, components/PortalInvite.tsx, components/RelayPanel.tsx,
  * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
- * components/InstallHint.tsx, components/DesktopAppHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and packages/protocol/portal.ts (PORTAL_AUTH_PROBLEMS).
+ * components/InstallHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and packages/protocol/portal.ts (PORTAL_AUTH_PROBLEMS).
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const DEVICES_ZH: Record<string, string> = {
@@ -163,8 +163,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Add to Home Screen for alerts: {glyph} Share → Add to Home Screen": "接收提醒：{glyph} 分享 → 添加到主屏幕",
   "Install the app for alerts.": "安装应用即可接收提醒。",
   "Install the app for alerts: Menu → Install app": "接收提醒：菜单 → 安装应用",
-  "A new desktop app is out. Sign in and it connects to your other PCs right away.": "新的桌面应用已推出。登录后即可立即连接你的其他 PC。",
-  "It runs its own herdr-core, so this Mac's herdr terminals do not show in it. To keep this app too, choose Keep Both when Finder asks.": "桌面应用使用自己的 herdr-core，因此不会显示这台 Mac 上的 herdr 终端。如需保留此应用，请在 Finder 询问时选择“保留两者”。",
   "Blocked: this PC's relay identity cannot be read. Reset it under More settings in PCs & devices to use the relay again.": "已阻止：无法读取此电脑的中继身份。在“电脑和设备”的“更多设置”中重置后即可再次使用中继。",
   "Another Ovis uses this PC's relay identity, so the two keep disconnecting each other. On the copy, reset it under More settings in PCs & devices.": "另一个 Ovis 正在使用此电脑的中继身份，两者会不断断开对方的连接。请在复制出来的那一台上，到“电脑和设备”的“更多设置”中重置。",
   "A firewall on this PC is blocking port {port}:": "这台电脑的防火墙挡住了端口 {port}：",

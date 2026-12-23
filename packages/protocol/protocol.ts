@@ -169,7 +169,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *   `actions=` (MACHINE_ACTIONS_QUERY) names the actions the client words; an action it did not name, or every one past
  *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone. A POST
  *   answering with one address PC row takes the list as its body's `actions`.
- * GET /api/machines/legacy-relay -> { pcs, complete } for migration to this PC's own browser or desktop window.
+ * GET /api/machines/legacy-relay -> { pcs, complete } for migration to this PC's own browser.
  * DELETE /api/machines/legacy-relay[/:id] removes migrated files. Both routes require the local owner window.
  * GET /api/machines?verify_source_boot=:id -> MachineRoster with verified_source_boot { machine_id, boot_id }:
  *   the boot id of the server behind that PC, asked for during this request (the local one directly,
@@ -209,7 +209,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  GET    /api/session                   -> { snapshot: SessionSnapshot }
  *  POST   /api/runtime                   -> 202 { accepted: true }; body { runtime: "herdr" | "herdr-core" }, X-Herdr-Update: 1,
  *         a driving owner only (not watch, not an open install's stranger): saves the choice (runtime-<port>.json) and has
- *         the launcher restart the server on it (apps/host/herdr-core/runtime-choice.ts); 409 runtime_locked (the desktop app,
+ *         the launcher restart the server on it (apps/host/herdr-core/runtime-choice.ts); 409 runtime_locked (
  *         OVIS_RUNTIME, no launcher, the OS), runtime_unavailable (this PC lacks it, or serves it already), runtime_switching
  *  GET    /api/herdr-ui                  -> HerdrUiConfig (this server PC's herdr [ui] copy_on_select and
  *         [keys] prefix bindings, for local and remote panes alike), no-store

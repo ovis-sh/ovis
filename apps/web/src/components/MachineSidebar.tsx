@@ -25,7 +25,7 @@ import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
 import { rowReach, ShellPcs, unlistedShellPcs } from "./ShellPcs.tsx";
 import { otherPcId, otherPcServer } from "../lib/relay/otherPcs.ts";
 import { ROSTER_POLL_MS } from "../lib/rosterFeed.ts";
-import { DesktopSignInAgain } from "./DesktopSignInAgain.tsx";
+import { SignInAgainNotice } from "./SignInAgainNotice.tsx";
 import { askAddConnection } from "../lib/addConnectionRequest.ts";
 import { requestSettingsPage } from "../lib/paletteSettings.ts";
 import { useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
@@ -390,13 +390,13 @@ export function MachineSidebar(props: Props) {
   const group = (machine: Machine, neighbours: readonly Machine[], offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row, { listed: !hideAgentsList }); }} watching={otherPcServer(machine.id) === null ? props.watching || machine.view_only === true : machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} arrange={offlineFolded ? null : pcArrange(machine.id, neighbours)} />;
   // One keyed row list: a recovering PC moves up without remounting, so Check again can return focus to its header.
   const signInNotice = page.removedSignIn !== undefined
-    // a signed-out desktop signs in on Add a connection's relay tab (AccountSection signInElsewhere), not in an account group
-    ? <DesktopSignInAgain key={page.removedSignIn.sign_in_id} removed={page.removedSignIn} onSignIn={() => {
+    // a signed-out page signs in on Add a connection's relay tab (AccountSection signInElsewhere), not in an account group
+    ? <SignInAgainNotice key={page.removedSignIn.sign_in_id} removed={page.removedSignIn} onSignIn={() => {
         requestSettingsPage({ page: "environments" });
         askAddConnection("relay");
         props.actions.openSettings();
       }} />
-    : page.signInAgain && <DesktopSignInAgain key={page.signInAgain.sign_in_id} session={page.signInAgain} />;
+    : page.signInAgain && <SignInAgainNotice key={page.signInAgain.sign_in_id} session={page.signInAgain} />;
   const pcRows = [
     ...otherMachines.map((machine) => group(machine, otherMachines)),
     <Fragment key="other-pcs">
@@ -444,7 +444,7 @@ export function MachineSidebar(props: Props) {
         : closable && <button type="button" className="sidebar-filter-clear" aria-label={t("Close filter")} title={t("Close filter")} onClick={closeFilter}><X aria-hidden="true" /></button>}
     </div>}
     {/* Agents alone: the PCs list below stays mounted out of sight (its branch labels feed the filter, its edge fades
-        keep their list), so the note when the filter keeps no agent and the desktop app's Sign in again stand here */}
+        keep their list), so the note when the filter keeps no agent and Sign in again stand here */}
     {agentsOnly && <p className={noMatchWords === null ? "visually-hidden" : "tree-state sidebar-filter-empty"} role="status">{noMatchWords}</p>}
     {agentsOnly && signInNotice}
     {/* a PC waiting for its first Connect has no notice but its row's (machineNotice.ts), out of sight here: it stands above the agents */}

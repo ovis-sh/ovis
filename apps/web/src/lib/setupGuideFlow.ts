@@ -268,13 +268,9 @@ export function setupLeft(facts: SetupFacts): SetupLeft {
   return { done: parts.filter(Boolean).length, total: parts.length, at: !facts.workspace ? "agent" : !facts.phone || !facts.alerts ? "phone" : null };
 }
 
-/**
- * Whether Turn on alerts left this device without alerts: anything but a confirmed push, except in the desktop app,
- * where only a refused permission does (its own notifications need no push subscription).
- */
-export function alertsFailed(result: string, desktop: boolean): boolean {
-  if (result === "sent") return false;
-  return desktop ? result === "permission" : true;
+/** Whether Turn on alerts left this device without alerts: anything but a confirmed push. */
+export function alertsFailed(result: string): boolean {
+  return result !== "sent";
 }
 
 export type AlertsHere = "on" | "off" | "checking" | "unavailable";
@@ -282,19 +278,16 @@ export type AlertsHere = "on" | "off" | "checking" | "unavailable";
 export interface AlertsFacts {
   alertsOn: boolean;
   notifications: NotificationState;
-  /** the desktop app: its own notifications need no push */
-  desktop: boolean;
   pushSupported: boolean;
   pushOn: boolean;
   push: { checked: boolean; problem: PushHealth["problem"]; delivered: boolean | null };
   confirmed: boolean | null;
 }
 
-export function alertsHere({ alertsOn, notifications, desktop, pushSupported, pushOn, push, confirmed }: AlertsFacts): AlertsHere {
+export function alertsHere({ alertsOn, notifications, pushSupported, pushOn, push, confirmed }: AlertsFacts): AlertsHere {
   // no Notification API (plain http): nothing to turn on here, whatever the switch says
-  if (!desktop && notifications === "unsupported") return "unavailable";
+  if (notifications === "unsupported") return "unavailable";
   if (!alertsOn) return "off";
-  if (desktop) return notifications === "granted" ? "on" : "off";
   if (notifications !== "granted" || !pushSupported) return "off";
   if (!push.checked) return "checking";
   if (push.problem !== null) return "off";

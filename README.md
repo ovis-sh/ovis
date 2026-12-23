@@ -35,8 +35,6 @@ Ovis runs on the computer where your agents work, and your phone or any browser 
 
 ## Install
 
-**Desktop app:** [Mac](https://ovis.sh/Ovis-mac-arm64.dmg) ([Intel](https://ovis.sh/Ovis-mac-x64.dmg)) · [Windows](https://ovis.sh/Ovis-win-x64.exe) · [Linux](https://ovis.sh/Ovis-linux-x64.deb) ([all builds](docs/guide.md#the-desktop-app)). It needs nothing else, and its terminals are its own: to see the ones you already have in herdr or the Herdr app, install with the command below instead.
-
 **In a terminal,** in three steps:
 
 1. **Install:** `curl -fsSL https://ovis.sh/install.sh | sh` on Linux or macOS, or `irm https://ovis.sh/install.ps1 | iex` in PowerShell on Windows.
@@ -49,7 +47,7 @@ Ovis runs on the computer where your agents work, and your phone or any browser 
 
 ## Your PCs, anywhere
 
-Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in makes it), and the computers in it show up on your other devices: the desktop app on Mac, Windows or Linux, the iPhone and Android apps, and any browser at [app.ovis.sh](https://app.ovis.sh). The apps connect directly when they share a Wi-Fi or Tailscale with the computer; otherwise, and in a browser, they go through the Ovis relay, end-to-end encrypted, with nothing to set up on your network. [How accounts work →](docs/guide.md#through-an-account)
+Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in makes it), and the computers in it show up on your other devices: the iPhone and Android apps, and any browser at [app.ovis.sh](https://app.ovis.sh). The apps connect directly when they share a Wi-Fi or Tailscale with the computer; otherwise, and in a browser, they go through the Ovis relay, end-to-end encrypted, with nothing to set up on your network. [How accounts work →](docs/guide.md#through-an-account)
 
 - **Add a computer.** On it, open **Settings → PCs & devices → Add a connection → Ovis relay**, sign in and choose **Add this PC to my account** (it turns the relay on too).
 - **Add a phone or another device.** Sign in to the same account on it and open the computer. Nothing to approve: the sign-in lets it in. **Settings → PCs & devices → Manage account → Devices → Disconnect** takes a lost device out of every computer.
@@ -63,7 +61,6 @@ Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in ma
 - **The real terminal, one click away.** With a key bar on phones.
 - **New agents from anywhere.** In a folder you pick, from the desktop or the phone.
 - **Every workspace in one list.** Your other PCs too, over the relay or SSH.
-- **Links in your browser.** Have the desktop app open web links in the browser you pick (**Settings → Chat → Files**).
 
 [All features →](docs/guide.md#features)
 

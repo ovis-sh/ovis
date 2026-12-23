@@ -3,7 +3,6 @@ import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { dropKnownPcs, keepKnownPcs } from "../account/knownPcs.ts";
 import { myPcs } from "../account/myPcs.ts";
 import { trySignInKey } from "../account/signInKey.ts";
-import { desktopAccount, desktopSignIn, DesktopSignInNotWanted } from "../account/desktop.ts";
 import { accountNow, AccountService, indexedAccountService } from "../../../../../packages/account/service.ts";
 import { AccountServiceError, accountProvidersOf, offeredProviders, sameSignIn, shellAccountServiceOf, SignedOutError, type DirectoryPc } from "../../../../../packages/account/service-wire.ts";
 import { indexedAccountStore } from "../../../../../packages/account/store.ts";
@@ -75,11 +74,9 @@ export function createAccountController(mount: RelayShellMount, view: {
 }) {
   const store = mount.store ?? indexedDeviceStore;
   const accountStore = mount.accountStore ?? indexedAccountStore;
-  // the desktop app's own window signs in through the app (desktop.ts), on a PC's page of its server as on its own page
-  const bridge = desktopAccount();
-  // a sign-in again in place: the phone app's sheet, or the desktop app's system browser; elsewhere the page leaves for it
-  const signsInInPlace = (): boolean => nativeSignInAvailable() || bridge !== null;
-  const accountService = mount.accountService === undefined ? bridge?.service ?? shellAccountServiceOf(document, window.location.origin, nativeSignInAvailable()) : mount.accountService;
+  // a sign-in again in place: the phone app's sheet; elsewhere the page leaves for it
+  const signsInInPlace = (): boolean => nativeSignInAvailable();
+  const accountService = mount.accountService === undefined ? shellAccountServiceOf(document, window.location.origin, nativeSignInAvailable()) : mount.accountService;
   const providers = mount.accountProviders ?? accountProvidersOf(document);
   const account = mount.accountStore === undefined && mount.accountFetch === undefined ? indexedAccountService
     : new AccountService({ store: accountStore, ...(mount.accountFetch ? { fetch: mount.accountFetch } : {}) });
@@ -286,7 +283,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   };
 
   /**
-   * The phone app's (or the desktop app's) sign-in again in place, for an action that wants a sign-in from the last ten minutes: with the method
+   * The phone app's sign-in again in place, for an action that wants a sign-in from the last ten minutes: with the method
    * `from` used, and stored in its place only while `from` is still the stored sign-in and `current()` holds, and only
    * for the same account. `refused`: the refusal that asked for it, thrown again once the action was called off.
    */
@@ -296,8 +293,7 @@ export function createAccountController(mount: RelayShellMount, view: {
     if (stored === undefined || !sameSignIn(stored, from)) throw new SignedOutError();
     // the sheet's sign-in is not stored by the sheet: only below, once the action is still on and its sign-in still the
     // one stored, so a sign-out or another sign-in while the sheet was open is neither undone nor acted on
-    const again = nativeSignInAvailable() || bridge === null ? await nativeSignIn(from.provider, { store: holdingSessionStore(accountStore), service, purpose })
-      : await desktopSignIn(from.provider, bridge, holdingSessionStore(accountStore), purpose);
+    const again = await nativeSignIn(from.provider, { store: holdingSessionStore(accountStore), service, purpose });
     if (!current()) throw refused;
     if (again.account !== from.account) throw new AnotherAccountError();
     if (!await installSignInAgain(accountStore, from, again, current)) throw new SignedOutError();
@@ -524,7 +520,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   };
   /**
    * Registers this sign-in's device key with a bounded, sign-in-owned retry record assigned BEFORE awaiting so
-   * ordinary sign-ins (native, desktop, OAuth) and freshSignIn recover identically after a pre-storage timeout or error.
+   * ordinary sign-ins (native, OAuth) and freshSignIn recover identically after a pre-storage timeout or error.
    */
   const registerSignIn = (session: AccountSession): Promise<SignInKey | null> => {
     const retry = session.sign_in_id !== undefined ? { session, attempts: 0 } : undefined;
@@ -557,16 +553,10 @@ export function createAccountController(mount: RelayShellMount, view: {
         if (pairing === undefined) await registerSignIn(session);
         await refresh(true, false, pairing === undefined ? session : undefined);
       }, (error: unknown) => error instanceof SignInNotWanted ? unwanted() : Promise.reject(error));
-    // the desktop app's window: the system browser, through the app, as its own page signs in
-    const desktop = (from: NonNullable<typeof bridge>): Promise<void> => desktopSignIn(provider, from, accountStore, context.purpose, wanted).then(async (session) => {
-      if (pairing === undefined) await registerSignIn(session);
-      await refresh(true, false, pairing === undefined ? session : undefined);
-    }, (error: unknown) => error instanceof DesktopSignInNotWanted ? unwanted() : Promise.reject(error));
     const inPlace = (run: () => Promise<void>): Promise<void> => wanted === undefined ? run() : Promise.resolve(wanted()).then((go) => go ? run() : unwanted());
     // a press starts as before; a start that asks `wanted` waits on it before it starts, and again before the page (or
     // the app's sheet) leaves for the provider (the link entry, shell.tsx)
     const start = (): Promise<void> => nativeSignInAvailable() ? inPlace(native)
-      : bridge !== null ? inPlace(() => desktop(bridge))
       : beginSignIn(provider, { store: accountStore, service: accountService, redirectUri: `${window.location.origin}/`, purpose: context.purpose,
         ...(pairing ? { pairing } : {}), ...(pc ? { pc } : {}), ...(everywhere ? { signOutEverywhere: everywhere } : {}) })
         .then(async (url) => wanted === undefined || await wanted() ? openSignIn(url) : unwanted());

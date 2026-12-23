@@ -609,7 +609,7 @@ function cleanEnv(extra: Record<string, string>): Record<string, string> {
   return Object.assign(env, extra);
 }
 
-/** Scripts that open the desktop shell need `bun run build:shell` first; the check runner builds only dist/. */
+/** Scripts that open the phone app's shell need `bun run build:shell` first; the check runner builds only dist/. */
 const needsShellBuild = (scripts: readonly string[], root: string): boolean =>
   scripts.some((script) => readFileSync(join(root, script), "utf8").includes("dist-shell"));
 

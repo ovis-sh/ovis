@@ -1,7 +1,7 @@
 /**
  * Japanese for the keys only the settings files use:
  * components/SettingsDialog.tsx and its Settings*Page.tsx pages (with THEME_NAMES), components/SignOutRow.tsx, components/KeyBarSettings.tsx,
- * components/SettingsControls.tsx, components/TelemetryControls.tsx, components/LinkBrowserRow.tsx, components/TerminalCommandRow.tsx, lib/paletteSettings.ts.
+ * components/SettingsControls.tsx, components/TelemetryControls.tsx, components/LinkBrowserRow.tsx, lib/paletteSettings.ts.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_JA: Record<string, string> = {
@@ -324,9 +324,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Restarting Ovis on herdr TUI…": "herdr TUI で Ovis を再起動しています…",
   "The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.": "ここで Herdr アプリが選ばれていますが、応答する herdr-core がないため herdr TUI を表示しています。",
   "Ovis could not start herdr-core, so herdr TUI is shown for this run. Ovis's log says why.": "Ovis が herdr-core を起動できなかったため、今回の実行では herdr TUI を表示しています。理由は Ovis のログにあります。",
-  "herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).": "herdr TUI のターミナルはこの PC で動き続けています。表示するには、ブラウザで Ovis（herdr プラグイン）を開いてください。",
-  "herdr TUI is installed on this PC but not running. To see its terminals, start herdr and run Ovis as a herdr plugin.": "herdr TUI はこの PC にインストールされていますが、実行されていません。ターミナルを表示するには、herdr を起動して Ovis を herdr プラグインとして実行してください。",
-  "The Ovis desktop app always shows its own Herdr app's terminals. To show herdr TUI's terminals, run Ovis as a herdr plugin instead.": "Ovis デスクトップアプリは常に内蔵の Herdr アプリのターミナルを表示します。herdr TUI のターミナルを表示するには、Ovis を herdr プラグインとして実行してください。",
   "OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.": "この PC で表示するターミナルは Ovis の起動環境の OVIS_RUNTIME が決めます。切り替えるにはそこを変更してください。",
   "Show the Herdr app's terminals?": "Herdr アプリのターミナルを表示しますか？",
   "Show herdr TUI's terminals?": "herdr TUI のターミナルを表示しますか？",
@@ -368,16 +365,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Increase interface font size": "インターフェースの文字サイズを大きく",
   "Forget this PC?": "このPCを削除しますか？",
   "This phone's key for it is deleted here, and the PC keeps listing this phone until it is revoked there. Pairing again takes a new QR code from the PC.": "このスマホ側のキーを削除します。PC側ではそこで取り消すまでこのスマホが一覧に残ります。再度ペアリングするにはPCの新しいQRコードが必要です。",
-  "Terminal command": "ターミナルコマンド",
-  "Use ovis in a terminal": "ターミナルで ovis を使う",
-  "Adds the ovis command for this app: in a new terminal window, ovis login, ovis status and ovis approve work on this app's Ovis.": "このアプリの ovis コマンドを追加します。新しいターミナルウィンドウで ovis login、ovis status、ovis approve がこのアプリの Ovis に対して動きます。",
-  "Add the command": "コマンドを追加",
-  "Adding the command…": "コマンドを追加中…",
-  "Couldn't add the ovis command.": "ovis コマンドを追加できませんでした。",
-  "{path} is the ovis command of another Ovis install: it stays as it is, and this app adds none.": "{path} は別の Ovis インストールの ovis コマンドです。そのまま残し、このアプリは追加しません。",
-  "{path} comes first on your terminal's PATH, so ovis runs that one.": "ターミナルの PATH で {path} が先にあるため、ovis はそちらを実行します。",
-  "{dir} is not on your terminal's PATH: add it there to run ovis.": "{dir} はターミナルの PATH にありません。ovis を実行するには PATH に追加してください。",
-  "Added ~/.local/bin to your PATH in {path}: open a new terminal window to run ovis.": "{path} で ~/.local/bin を PATH に追加しました。新しいターミナルウィンドウを開いて ovis を実行してください。",
   "Ask before shell commands": "シェルコマンドの前に確認",
   "Add text key": "テキストキーを追加",
   "Key name (optional)": "キーの名前（任意）",

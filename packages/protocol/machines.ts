@@ -304,7 +304,7 @@ export interface HerdrIdentity {
 
 /**
  * What a herdr-core PC lets Ovis do with its workspaces, tabs and splits. On a core no Herdr app
- * arranges (its `herdr-app` document was never written, as on the desktop app's own core) Ovis keeps
+ * arranges (its `herdr-app` document was never written) Ovis keeps
  * names and places in terminal labels (`rename`, `move` a one-pane tab to another workspace) and
  * splits, ratios, zoom, swap and order in its own `ovis-layout` document (`split`, `arrange`: only
  * where the core writes documents). `worktrees`: Ovis runs git's worktree commands itself and opens
@@ -325,8 +325,8 @@ export const HC_OTHER_WORKSPACE_ID = "hc-other";
 export type RuntimeName = "herdr" | "herdr-core";
 /** where this server's runtime came from: OVIS_RUNTIME, the choice saved from Settings, or what the PC has */
 export type RuntimeSource = "env" | "saved" | "detected";
-/** why Settings cannot switch the runtime: the desktop app always serves its own herdr-core, OVIS_RUNTIME decides, the server was not started by Ovis's launcher, or herdr-core is not served on this OS */
-export type RuntimeLock = "desktop" | "env" | "unmanaged" | "platform";
+/** why Settings cannot switch the runtime: OVIS_RUNTIME decides, the server was not started by Ovis's launcher, or herdr-core is not served on this OS */
+export type RuntimeLock = "env" | "unmanaged" | "platform";
 /**
  * Which runtime this server serves and what Settings may switch it to (GET /api/health, a driving
  * owner only). `switch_to`: the other runtime when this PC has it and nothing locks the choice.
@@ -354,8 +354,6 @@ export interface HerdrRuntimeFacts {
  * (apps/host/herdr-core/discovery.ts), null when none answers as hc. `running`: the core's socket file
  * is there for `session`; nothing connects to it, since any hc command but `--version` starts a core.
  * `session` is null when HC_SESSION is not a plain name (hc refuses such names), so no path is told.
- * `bundled_unused`: the desktop app's own hc did not answer, and `version` is another hc's found in its place.
- * `newer_waiting`: the desktop app has a newer hc than its own core runs, used the next time that core starts.
  * `login_env_missing`: the core hands the terminals it starts by itself an environment the login does not have
  * (an agent's NO_COLOR); they get the login's the next time the core starts.
  */
@@ -363,8 +361,6 @@ export interface HerdrCoreFacts {
   version: string | null;
   session: string | null;
   running: boolean;
-  bundled_unused?: true;
-  newer_waiting?: true;
   login_env_missing?: true;
 }
 export interface FoundHerdrSession { socket_path: string; session?: string; label: string }

@@ -9,7 +9,6 @@ import { accountNow, AccountService, indexedAccountService } from "../../../../.
 import { accountProvidersOf, AccountServiceError, AccountServiceUnreachableError, accountServiceOf, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "../../../../../packages/account/service-wire.ts";
 import { beginSignIn, finishOwnSignIn, finishSignIn, SignInError, signInReturn } from "../../../../../packages/account/signin.ts";
 import { memoryAccountStore, memoryLock, type AccountStore } from "../../../../../packages/account/store.ts";
-import { desktopProviders } from "./desktop.ts";
 
 const SERVICE = "https://account.example";
 const REDIRECT = WEB_REDIRECT;
@@ -552,12 +551,6 @@ describe("which account service a page signs in with", () => {
     expect(accountProvidersOf(named("apple, github"))).toEqual(["github", "apple"]);
     expect(accountProvidersOf(named("gitlab"))).toEqual(["github"]);
   });
-  it("offers GitHub alone in the desktop app unless its service names Apple too", () => {
-    const bridge = (providers?: string[]) => ({ service: SERVICE, start: async () => "", open: async () => "", ...(providers ? { providers } : {}) });
-    expect(desktopProviders(bridge())).toEqual(["github"]);
-    expect(desktopProviders(bridge(["apple", "github"]))).toEqual(["github", "apple"]);
-  });
-
 });
 
 describe("the account key", () => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reads a pull request's changed paths, one a line, and prints browser=false when none of them can reach the
 # Browser regression jobs, browser=true otherwise. Those jobs build the client and start the server, the relay
-# shell, the demo and the desktop harness, and their scripts read files all over the repository (a docs page's
+# shell and the demo, and their scripts read files all over the repository (a docs page's
 # example, the notices the build bundles, a worker's folder they copy, every file of apps/web/public/ and of
 # scripts/skill-menu-cases/), so only these are left out: unit tests beside the code they test, in the folders
 # no browser job takes in whole (Fast checks and Integration tests run them), the push worker, the site, the phone and
@@ -11,7 +11,7 @@
 # Which of their scripts a change that keeps the jobs then runs is scripts/ci-browser-select.ts's to say.
 set -euo pipefail
 
-apart='^(apps/push-relay|ovis-site|apps/mobile/(android|ios|store)|apps/desktop/assets|scripts/self-hosted-runner|changelog\.d)/.'
+apart='^(apps/push-relay|ovis-site|apps/mobile/(android|ios|store)|scripts/self-hosted-runner|changelog\.d)/.'
 files='^(\.coderabbit\.yaml|install\.sh|install\.ps1)$'
 tests='^((apps/host|apps/cli|server|packages/(protocol|crypto|mux|ghostty-wasm|hc)|apps/relay)/.+\.test\.ts|apps/web/src/.+\.test\.tsx?|scripts/[^/]+\.test\.ts)$'
 ci='^\.github/(workflows/ci\.yml$|actions/)'

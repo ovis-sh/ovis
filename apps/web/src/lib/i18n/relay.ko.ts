@@ -193,4 +193,6 @@ export const RELAY_KO: Record<string, string> = {
   "{name} is ready to open on this device.": "이제 이 기기에서 {name}에 연결할 준비가 됐습니다.",
   "Approve this device on {pc}'s screen": "{pc} 화면에서 이 기기를 승인하세요",
   "The PC shows the same code.": "PC에도 같은 코드가 보여요.",
+  "Your account was deleted.": "계정을 삭제했습니다.",
+  "Cancel your subscription first, then delete the account.": "먼저 구독을 해지한 뒤 계정을 삭제하세요.",
 };

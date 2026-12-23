@@ -7,7 +7,7 @@ import { shellMode } from "./shellMode.ts";
 import { useServerStatus } from "./useServerStatus.ts";
 
 /**
- * The hosted shell names itself in its `index.html` (and the desktop app's window on a PC's page, shellMode.ts): a
+ * The hosted shell names itself in its `index.html` (shellMode.ts): a
  * device that reached this PC through the relay cannot control that relay (the server refuses every mutation over a
  * relayed session), so the relay panel stays off it.
  */

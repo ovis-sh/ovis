@@ -1186,7 +1186,7 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   at once when the global relay is away, the regional relay is the primary one again. No link is
   closed for a change, so a session goes on over the relay it is on, and one that waits to be resumed
   can be resumed over either.
-- **The client discovers Ovis relays in both directions.** A client (phone app, desktop app, or
+- **The client discovers Ovis relays in both directions.** A client (phone app or
   browser) tries Direct first when supported, then opens the PC's advertised relay (`offer.relay`).
   If that relay says the PC is not there, can't be reached, or brings nothing from the PC within 2
   seconds, the client asks the remaining Ovis-owned relays from `relayFallbacks(offer.relay)`

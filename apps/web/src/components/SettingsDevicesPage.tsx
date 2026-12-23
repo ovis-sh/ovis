@@ -43,7 +43,7 @@ import { StatusDot } from "./StatusDot.tsx";
 import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { AccountPcError, pcAccountStatus, type PcAccountStatus } from "../lib/account/join.ts";
-import { accountServiceHere } from "../lib/account/ownWindow.ts";
+import { pcServiceHere } from "../lib/account/ownWindow.ts";
 import { sshAddListed } from "../lib/account/sshAdd.ts";
 import { apiFetch } from "../lib/host.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
@@ -127,7 +127,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const pairingHeld = useRef(false);
   const holdPairing = useCallback((held: boolean) => { pairingHeld.current = held; }, []);
   const closeConnectOnPair = useCallback(() => { if (!pairingHeld.current) setConnecting(false); }, []);
-  const accountService = accountServiceHere();
+  const accountService = pcServiceHere();
   const hosted = useHostedAccount();
   const hostedSignIn = hosted.signIn;
   const { refreshOwnId, accountCheck } = usePagePcs();

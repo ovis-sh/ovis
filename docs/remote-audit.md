@@ -61,7 +61,7 @@ variables, tokens, or any request field outside the target list above.
 
 ## What is not logged
 
-- **You, at this PC's own screen.** That means its desktop window, a browser on this PC, and a program on it that does
+- **You, at this PC's own screen.** That means a browser on this PC, and a program on it that does
   not name itself. Logging the owner's own typing would only bury the remote actions. Every request from anywhere else
   is logged, whether or not it names itself, and a program on this PC that names itself (as `ovis sdk` and `ovis mcp`
   do) is logged too.

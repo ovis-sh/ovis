@@ -128,8 +128,7 @@ export function parseHoldState(value: unknown): HoldState {
 }
 
 /**
- * Device table R11: the acts of `ovis recover`, over the recovery socket only (and, one confirm each, on
- * the desktop app's own screen). `undo` with no rows ends every release; `admit` names one pending redemption and the
+ * Device table R11: the acts of `ovis recover`, over the recovery socket only. `undo` with no rows ends every release; `admit` names one pending redemption and the
  * fingerprint of its key the terminal showed, which must match it.
  */
 export type RecoveryAction =

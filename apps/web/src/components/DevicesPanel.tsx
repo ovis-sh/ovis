@@ -10,7 +10,6 @@ import { localizedError } from "../lib/host.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { useTailnetNodes } from "../lib/useTailnetNodes.ts";
 import { ownWindowHere } from "../lib/account/addThisPc.ts";
-import { desktopAccount } from "../lib/account/desktop.ts";
 import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import { availableFrom } from "../lib/account/methodSettling.ts";
 import type { RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
@@ -142,7 +141,7 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
   // the account's own word on its devices, for this browser's sign-in: where a row is removed from, and when it was used
   const ownList = useAccountDevices(accountList === undefined && auth?.role !== "watch" && auth?.via !== "portal");
   const { devices: account, reread: rereadAccount, settled: accountRead } = accountList ?? ownList;
-  const canManage = !!shellAccountActions() || desktopAccount() !== null;
+  const canManage = !!shellAccountActions();
   // a device added before this one goes after a fresh sign-in of this device's own, as in My devices; `signInLink`: the
   // sign-in page a browser would not open by itself
   const signInToRemove = useSignInAgainToRemove();

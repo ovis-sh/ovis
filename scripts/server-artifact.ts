@@ -42,7 +42,7 @@ async function integrations(dir: string): Promise<void> {
   }
 }
 
-export interface ArtifactOptions {
+interface ArtifactOptions {
   platform: ServerPlatform;
   dir: string;
   ptySidecar?: { binary: string; record?: string; sha256?: string };

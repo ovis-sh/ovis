@@ -19,7 +19,7 @@ export function isDeviceKind(value: unknown): value is DeviceKind {
  */
 export function deviceKindFromUserAgent(userAgent: string | null | undefined, maxTouchPoints = 0): DeviceKind | undefined {
   if (!userAgent) return undefined;
-  if (/\b(?:OvisMac|Electron)\//.test(userAgent)) return "computer";
+  if (/\bOvisMac\//.test(userAgent)) return "computer";
   if (/iPhone|iPad|iPod|Android/.test(userAgent)) return "phone";
   if (/Macintosh/.test(userAgent)) return maxTouchPoints > 1 ? "phone" : "computer";
   if (/Windows Phone|IEMobile/i.test(userAgent)) return "phone";
