@@ -14,7 +14,7 @@ for (const { name, here, start } of LIVE) {
     const { runtime, root, socket } = live;
     const pane = await live.open(root, program("\\033[?1h"));
     const shown = await until(() => runtime.screen(pane), ready);
-    expect(shown).toMatch(/^ready (?:\x1b\[[\d;]*m)*\x1b\[2mgrey/);
+    expect(shown.replaceAll("\x1b[0m", "")).toStartWith("ready \x1b[2mgrey");
 
     await runtime.type(pane, { text: "one\ntwo\x1b[201~\x03" });
     for (const key of ["down", "space", "s", "esc", "enter"]) await runtime.type(pane, { key });
