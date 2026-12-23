@@ -1,11 +1,13 @@
 /**
  * A stand-in for Claude Code in a terminal of the made-up PC (world.ts), started as `claude`: it keeps the files Claude
- * keeps, draws its box, and on SIGUSR2 its question before a command. It writes down every byte that is typed.
+ * keeps, draws its box, and on SIGUSR2 its question before a command, and tells herdr its state as Claude's hooks do. It
+ * writes down every byte that is typed.
  *
  *   claude fake-claude.ts <home> <session id> <file for what is typed>
  */
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { herdrRpc } from "../../apps/host/herdr/client.ts";
 import { claudeProjectDir } from "../../apps/host/agents/claude/claude-store.ts";
 
 const [home, session, typed] = process.argv.slice(2) as [string, string, string];
@@ -17,6 +19,11 @@ writeFileSync(join(store, "sessions", `${process.pid}.json`), JSON.stringify({
   pid: process.pid, sessionId: session, cwd: process.cwd(), kind: "interactive",
   procStart: process.platform === "linux" ? readFileSync("/proc/self/stat", "utf8").split(") ").pop()!.split(" ")[19] : undefined,
 }));
+
+process.env["HERDR_SOCKET"] = process.env["HERDR_SOCKET_PATH"];
+const about = { pane_id: process.env["HERDR_PANE_ID"]!, source: "herdr:claude", agent: "claude" };
+let seq = Date.now() * 1000;
+const report = (state: "idle" | "blocked") => herdrRpc("pane.report_agent", { ...about, state, seq: ++seq });
 
 const COMMAND = "git push origin main";
 const OPTIONS = ["Yes", "Yes, and don't ask again for git push commands in this folder", "No"];
@@ -46,6 +53,7 @@ function press(key: string): void {
     else if (key === "\x1b[B") chosen = Math.min(OPTIONS.length - 1, chosen + 1);
     else if (/^[1-3]$/.test(key)) { chosen = Number(key) - 1; asked = false; }
     else if (key === "\r" || key === "\x1b") asked = false;
+    if (!asked) void report("idle");
     if (!asked) said.push(key === "\x1b" ? "● Cancelled" : `● Answered ${chosen + 1}. ${OPTIONS[chosen]}`);
   } else if (key === "\r") {
     if (draft !== "") { record("user", draft); record("assistant", "Done."); }
@@ -77,7 +85,9 @@ process.stdin.setRawMode(true).on("data", (bytes: Buffer) => {
   }
   draw();
 });
-process.on("SIGUSR2", () => { asked = true; chosen = 0; draw(); });
+process.on("SIGUSR2", () => { asked = true; chosen = 0; draw(); void report("blocked"); });
 process.stdout.on("resize", draw);
 process.stdout.write("\x1b[?2004h");
 draw();
+await report("idle");
+await herdrRpc("pane.report_agent_session", { ...about, seq: ++seq, agent_session_id: session, session_start_source: "startup" });

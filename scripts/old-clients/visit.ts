@@ -16,7 +16,7 @@ export const SHIPPED = ["0.4.20", "0.5.17", "0.5.18", "0.5.19"] as const;
 export type Line =
   /** the part of the visit that begins; `asks`: here Claude Code asks its question */
   | { step: string; asks?: true }
-  /** a request, and its answer: a shape, the names of a stream's events with theirs, or the type of what is neither */
+  /** a request, and its answer: a shape, the names of a stream's events with theirs, or the type and length of what is neither */
   | { request: string; headers?: Record<string, string>; body?: unknown; status: number; answer: Answer }
   /** the WebSocket, by its address, until it is closed: a client that is open gets no alerts */
   | { opened: string }
@@ -25,7 +25,7 @@ export type Line =
   /** a WebSocket message that came during the step */
   | { came: string; shape: Shape }
   | { pushed: Shape };
-export type Answer = { json: Shape } | { events: Record<string, Shape> } | { content: string };
+export type Answer = { json: Shape } | { events: Record<string, Shape> } | { content: string; bytes: number };
 export type Request = Extract<Line, { request: string }>;
 
 /** The made-up PC with today's host on it. */
@@ -41,28 +41,40 @@ export interface Pc {
 }
 
 export async function openPc(distDir?: string): Promise<Pc> {
+  const undo: (() => unknown)[] = [];
+  const stop = async (): Promise<void> => { for (const back of undo.splice(0).reverse()) await back(); };
+  try { return { ...await openedPc(distDir, undo), stop }; } catch (error) { await stop(); throw error; }
+}
+
+async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): Promise<Omit<Pc, "stop">> {
   const root = mkdtempSync(path(tmpdir(), "ovis-old-"));
-  const world = await buildWorld(path(root, "home"));
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const world = await buildWorld(path(root, "home"), undo);
   const bin = path(world.home, "bin");
   // no GitHub account and no tailnet, whatever the machine has that this runs on
   for (const name of ["gh", "tailscale"]) { writeFileSync(path(bin, name), "#!/bin/sh\nexit 1\n"); chmodSync(path(bin, name), 0o755); }
   // nor a browser of its own that an agent could use
   const kept = { HOME: process.env["HOME"], PATH: process.env["PATH"], CLAUDE_CONFIG_DIR: process.env["CLAUDE_CONFIG_DIR"], OVIS_CHROME_PATH: process.env["OVIS_CHROME_PATH"] };
+  undo.push(() => { for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
   Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none") });
   delete process.env["CLAUDE_CONFIG_DIR"];
-  // and no internet: this host asks nobody outside
+  // and no internet: this host asks nobody outside, nor does git
+  writeFileSync(path(world.home, ".gitconfig"), `[url "${root}/nowhere/"]\n\tinsteadOf = https://\n`);
   const outside = globalThis.fetch;
+  undo.push(() => { globalThis.fetch = outside; });
   globalThis.fetch = Object.assign(async (input: string | URL | globalThis.Request, init?: RequestInit) => {
     const { hostname } = new URL(input instanceof globalThis.Request ? input.url : input);
     if (hostname !== "127.0.0.1") throw new TypeError(`This PC has no internet (${hostname})`);
     return await outside(input, init);
   }, { preconnect: outside.preconnect });
   const push = await startFakePushService();
+  undo.push(() => push.stop());
   mkdirSync(path(root, "state"));
   const host = createServer({
     hostname: "127.0.0.1", port: 0, token: "", tailscaleOwner: null, stateDir: path(root, "state"), usage: new UsageService(undefined, []),
     telemetry: new Telemetry({ stateDir: path(root, "state"), version: "0.0.0", env: {}, fetch: globalThis.fetch }), pushLoopbackHttp: true, alertTiming: { short: 1_000 }, ...(distDir === undefined ? {} : { distDir }),
   });
+  undo.push(() => host.stop());
   const origin = `http://127.0.0.1:${host.port}`;
   const made = maker(world, origin);
   // from here on it knows its terminals, as a PC does that somebody opens
@@ -71,14 +83,6 @@ export async function openPc(distDir?: string): Promise<Pc> {
   return {
     origin, world, push, need: made.need,
     names: () => ({ ...world.names, ...made.made(), home: world.home, push: push.subscription.endpoint, push_key: push.subscription.keys.p256dh, push_auth: push.subscription.keys.auth }),
-    async stop() {
-      await host.stop();
-      await push.stop();
-      await world.close();
-      globalThis.fetch = outside;
-      for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
-      rmSync(root, { recursive: true, force: true });
-    },
   };
 }
 
@@ -90,14 +94,14 @@ async function fill(text: string, pc: Pc, stream: string, as: (value: string) =>
   return text.replace(/\{[a-z_]+\}/g, (whole) => words.get(whole)!);
 }
 
-/** What came: JSON, the first event of each type in a stream, or only what kind of thing it was. */
-type Found = { json: unknown } | { events: Record<string, unknown> } | { content: string };
+/** What came: JSON, the first event of each type in a stream, or only what kind of thing it was and how long. */
+type Found = { json: unknown } | { events: Record<string, unknown> } | { content: string; bytes: number };
 
 /** Of a stream it reads two seconds, or until `wanted` came. */
 export async function found(response: Response, wanted: readonly string[] = []): Promise<Found> {
   const content = (response.headers.get("content-type") ?? "").split(";")[0]!;
   if (content === "application/json") return { json: await response.json() };
-  if (content !== "text/event-stream") { await response.body?.cancel(); return { content }; }
+  if (content !== "text/event-stream") return { content, bytes: (await response.arrayBuffer()).byteLength };
   const events: Record<string, unknown> = {};
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   const end = Date.now() + (wanted.length > 0 ? PATIENCE_MS : 2_000);
@@ -122,7 +126,7 @@ export function answerOf(came: Found): Answer {
 
 /** What `came` lacks of what was recorded, or null. */
 function lack(recorded: Answer, came: Found): string | null {
-  if ("content" in recorded) return "content" in came && came.content === recorded.content ? null : `the answer is not ${recorded.content || "empty"}`;
+  if ("content" in recorded) return JSON.stringify(came) === JSON.stringify(recorded) ? null : `the answer is ${JSON.stringify(came).slice(0, 80)}, not ${JSON.stringify(recorded)}`;
   if ("json" in recorded) return "json" in came ? misfit(recorded.json, came.json) : "the answer is no JSON";
   if (!("events" in came)) return "the answer is no stream";
   return Object.entries(recorded.events).map(([type, shape]) => misfit(shape, came.events[type], type)).find((fault) => fault !== null) ?? null;
@@ -156,10 +160,10 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
   let [step, before, since, pushedBefore, stream] = ["", 0, 0, 0, ""];
   const say = (what: string, fault: string | null): void => { if (fault !== null) faults.push(`${step}: ${what}: ${fault}`); };
   const filled = async <T>(value: T): Promise<T> => value === undefined ? value : JSON.parse(await fill(JSON.stringify(value), pc, stream)) as T;
-  /** One of those fits, or the fault of the last. */
+  /** One of those fits, or what each lacks. */
   const oneFits = (shape: Shape, those: () => unknown[]): Promise<string | null> => soon(() => {
     const all = those().map((one) => misfit(shape, one));
-    return all.includes(null) ? null : all.at(-1) ?? "it never came";
+    return all.includes(null) ? null : [...new Set(all)].join("; ") || "it never came";
   });
 
   for (const line of lines) {

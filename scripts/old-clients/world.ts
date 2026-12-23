@@ -16,8 +16,6 @@ export interface World {
   typed(): string[];
   /** Has Claude ask before a command. */
   ask(): Promise<void>;
-  /** Closes every workspace that was not there before. */
-  close(): Promise<void>;
 }
 
 async function until(what: string, check: () => Promise<boolean>): Promise<void> {
@@ -66,8 +64,8 @@ function conversation(folder: string): string {
   ].join("\n")}\n`;
 }
 
-/** Builds it under `root` in the test herdr this run has for itself (scripts/test-herdr.ts). */
-export async function buildWorld(root: string): Promise<World> {
+/** Builds it under `root` in the test herdr this run has for itself (scripts/test-herdr.ts); `undo` closes what it opened there. */
+export async function buildWorld(root: string, undo: (() => unknown)[]): Promise<World> {
   mkdirSync(root, { recursive: true });
   const home = realpathSync(root);
   const [repo, plain, bin, typedFile] = [join(home, "shop"), join(home, "api"), join(home, "bin"), join(home, "typed.jsonl")];
@@ -83,6 +81,10 @@ export async function buildWorld(root: string): Promise<World> {
   // the terminal herdr had before: the client opens it first
   const { panes: [first], workspaces: before } = await sessionSnapshot();
   if (!first) throw new Error("The test herdr has no terminal of its own");
+  undo.push(async () => {
+    // a worktree's before the one it belongs to
+    for (const { workspace_id } of (await sessionSnapshot()).workspaces.reverse()) if (!before.some((kept) => kept.workspace_id === workspace_id)) await workspaceClose(workspace_id);
+  });
   const shop = await workspaceCreate({ cwd: repo, label: "ovis-test-shop" });
   const api = await workspaceCreate({ cwd: plain, label: "ovis-test-api" });
   const claude = shop.root_pane.pane_id;
@@ -91,10 +93,6 @@ export async function buildWorld(root: string): Promise<World> {
   const sessions = join(home, ".claude", "sessions");
   await until("Claude's session file", async () => readdirSync(sessions).length === 1);
   const pid = Number(readdirSync(sessions)[0]!.replace(".json", ""));
-  let seq = Date.now() * 1000;
-  const report = (state: string) => herdrRpc("pane.report_agent", { pane_id: claude, source: "herdr:claude", agent: "claude", state, seq: ++seq });
-  await report("idle");
-  await herdrRpc("pane.report_agent_session", { pane_id: claude, source: "herdr:claude", agent: "claude", seq: ++seq, agent_session_id: SESSION, session_start_source: "startup" });
   await until("Claude in herdr's list", async () => (await sessionSnapshot()).panes.find((pane) => pane.pane_id === claude)?.agent === "claude");
   return {
     home,
@@ -103,10 +101,6 @@ export async function buildWorld(root: string): Promise<World> {
       api: api.workspace.workspace_id, shell: api.root_pane.pane_id, shell_tab: api.root_pane.tab_id,
     },
     typed: () => readFileSync(typedFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string),
-    async ask() { process.kill(pid, "SIGUSR2"); await report("blocked"); },
-    async close() {
-      // a worktree's before the one it belongs to
-      for (const { workspace_id } of (await sessionSnapshot()).workspaces.reverse()) if (!before.some((kept) => kept.workspace_id === workspace_id)) await workspaceClose(workspace_id);
-    },
+    async ask() { process.kill(pid, "SIGUSR2"); },
   };
 }

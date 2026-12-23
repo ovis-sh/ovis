@@ -49,8 +49,11 @@ export function maker(world: World, host: string): { need: (name: Need) => Promi
     output: async () => /"output_ref":"([^"]+)"/.exec(JSON.stringify(await read(`/api/pane/conversation?pane_id=${claude}&prompts=10`)))![1]!,
     code: async () => (await post<{ code: string }>("/api/devices/pair/start", {})).code,
     async device() {
-      await post("/api/devices/pair", { code: await make.code(), label: "Sam's tablet" });
-      return (await read<{ devices: { id: string; label: string }[] }>("/api/devices")).devices.find(({ label }) => label === "Sam's tablet")!.id;
+      const body = JSON.stringify({ code: await make.code(), label: "Sam's tablet" });
+      const paired = await fetch(`${host}/api/devices/pair`, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body });
+      // a first device counts once it comes back with its cookie
+      const cookie = paired.headers.getSetCookie().map((held) => held.split(";")[0]).join("; ");
+      return (await read<{ devices: { id: string }[] }>("/api/devices", { headers: { cookie } })).devices[0]!.id;
     },
   };
   return {
