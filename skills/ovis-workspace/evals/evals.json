@@ -3,7 +3,8 @@
   "guides": ["skills/ovis-workspace/references/sdk.md", "skills/ovis-workspace/references/agents.md", "skills/ovis-workspace/references/machines.md", "skills/ovis-workspace/references/orchestration.md", "skills/ovis-workspace/references/worktrees.md", "skills/ovis-workspace/references/browser.md", "skills/ovis-workspace/references/recovery.md"],
   "commands": [
     { "name": "ovis sdk", "help": ["bun", "scripts/plugin.ts", "sdk", "call", "--help"], "expect": ["Usage: ovis sdk call", "OVIS_URL", "OVIS_TOKEN", "OVIS_DEVICE_TOKEN"] },
-    { "name": "ovis status", "help": ["bun", "scripts/plugin.ts", "status", "--help"], "expect": ["Usage: ovis status"] }
+    { "name": "ovis status", "help": ["bun", "scripts/plugin.ts", "status", "--help"], "expect": ["Usage: ovis status"] },
+    { "name": "ovis mcp", "help": ["bun", "scripts/plugin.ts", "mcp", "--help"], "expect": ["Usage: ovis mcp"] }
   ],
   "system": ["sh", "printf", "git"],
   "files": ["docs/herdr-core-layout.md"],
@@ -135,7 +136,7 @@
     { "file": "packages/sdk/errors.ts", "contains": "\"outcome_unknown\"" },
     { "file": "apps/host/herdr-core/live.test.ts", "contains": "hc names the parent from HC_TERMINAL_ID" },
     { "file": "apps/host/plugins.contract.test.ts", "contains": "--target-pane \\\\\"$HERDR_PANE_ID\\\\\"" },
-    { "file": "apps/cli/plugin.ts", "contains": "? \"running\" : \"down\"} ${origin}" },
+    { "file": "apps/cli/plugin.ts", "contains": "\"running\" : unasked ? \"unknown\" : \"down\"} ${origin}" },
     { "file": "apps/host/herdr-core/terminal-env.ts", "contains": "OVIS_CLI: join(command.folder, command.name)" },
     { "file": "apps/cli/sdk-cmd.ts", "contains": "env[\"OVIS_URL\"]" },
     { "file": "packages/protocol/runtime-api.ts", "contains": "foreground_cwd?: string | null" },
