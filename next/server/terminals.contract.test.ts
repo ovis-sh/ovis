@@ -53,7 +53,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
     const one = look(terminals, pane, { fit: "always" });
     expect(await one.size()).toBe("90x30");
-    expect(one.words.slice(0, 3)).toEqual([{ type: "here", typed: null, goes_on: false }, { type: "screen", columns: 90, rows: 30 }, { type: "shown" }]);
+    expect(one.words.slice(0, 3)).toEqual([{ type: "here", typed: null, goes_on: false }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
     const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
     one.type(start);
     await one.shows("30 90 ");
@@ -84,6 +84,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     expect(await pc.size()).toBe("120x40");
     const phone = look(terminals, pane, { columns: "50", rows: "20", fit: "alone" });
     expect(await phone.size()).toBe("120x40");
+    expect([pc.words[1], phone.words[1]]).toMatchObject([{ yours: true }, { yours: false }]);
     phone.type("stty size\r");
     await Promise.all([pc.shows("40 120"), phone.shows("40 120")]);
 
@@ -133,7 +134,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     two.lose();
     const three = look(terminals, pane, { viewer });
     await three.shows("abcdef");
-    expect(three.words.slice(0, 2)).toEqual([{ type: "here", typed: 41, goes_on: false }, { type: "screen", columns: 90, rows: 30 }]);
+    expect(three.words.slice(0, 2)).toEqual([{ type: "here", typed: 41, goes_on: false }, { type: "screen", columns: 90, rows: 30, yours: true }]);
     three.leave();
   }, 30_000);
 

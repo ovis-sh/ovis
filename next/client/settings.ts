@@ -1,9 +1,17 @@
+/** A small thing this device remembers, by its name. A browser that lets a page store nothing has none, and that breaks nothing. */
+export function recall(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+export function remember(key: string, value: string): void {
+  try { localStorage.setItem(key, value); } catch { /* until the page is closed */ }
+}
+
 /**
  * The settings a person made in the old client, read where it keeps them. Nothing is written: the window for them is
  * still being designed. What is missing or broken there is the old client's default.
  */
-function saved(key: string): unknown {
-  try { return JSON.parse(localStorage.getItem(key) ?? "null"); } catch { return null; }
+export function saved(key: string): unknown {
+  try { return JSON.parse(recall(key) ?? "null"); } catch { return null; }
 }
 
 const record = saved("ovis:settings");
@@ -17,7 +25,8 @@ const enter = saved("ovis:enter-sends");
 const touch = matchMedia("(pointer: coarse)").matches;
 
 export const settings = {
-  theme: oneOf("theme", ["dark", "light"]),
+  // the oldest records name a palette and no theme: Ovis was dark then
+  theme: oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null),
   language: oneOf("language", ["en", "ko", "ja", "zh"]),
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
@@ -25,10 +34,27 @@ export const settings = {
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 
-/** Light or dark, as chosen or as the device is. */
+/** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
+const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latte": "light", "tokyo-night": "dark", "tokyo-night-day": "light" };
+
+/**
+ * The theme somebody chose for light or for dark; one this client has no colours for is Codex. A record from before
+ * there was one for each has its palette, and Amber where it names none.
+ */
+function chosen(mode: "dark" | "light"): string {
+  const own = mode === "dark" ? "Dark" : "Light", themes = saved("ovis:themes") as Record<string, unknown> | null;
+  const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (record === null ? "codex" : "amber");
+  return typeof name === "string" ? name : "codex";
+}
+
+/** Light or dark, as chosen or as the device is, and the colours chosen for it. */
 export function followTheme(): void {
   const dark = matchMedia("(prefers-color-scheme: dark)");
-  const paint = (): void => { document.documentElement.dataset["theme"] = settings.theme ?? (dark.matches ? "dark" : "light"); };
+  const paint = (): void => {
+    const mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
+    // both halves of a pair have one name here
+    Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
+  };
   dark.addEventListener?.("change", paint);
   paint();
   if (settings.chatFontSize) document.documentElement.style.setProperty("--chat-size", `${settings.chatFontSize}px`);

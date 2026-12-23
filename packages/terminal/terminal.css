@@ -78,6 +78,19 @@
   min-height: var(--fold-line);
 }
 
+/* Rows in a shape of their own (foldShape.ts): one that stays one row gives way where something repeats in it, */
+.terminal-fold-one { display: flex; white-space: pre; }
+.terminal-fold-one > span { flex: none; }
+.terminal-fold-one > .gives { flex-basis: 0; flex-shrink: 1; min-width: 0; overflow: hidden; }
+/* the further lines of another stand under the text of its first, */
+.terminal-fold-hangs { padding-left: calc(var(--hang) * var(--fold-cell)); }
+.terminal-fold-hangs > span:first-child { display: inline-block; width: calc(var(--hang) * var(--fold-cell)); margin-left: calc(var(--hang) * -1 * var(--fold-cell)); white-space: pre; }
+/* and a table keeps its width */
+.terminal-fold-table { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x; }
+.terminal-fold-table > .terminal-fold-row { width: max-content; white-space: pre; }
+.terminal-fold-double { display: inline-block; width: calc(2 * var(--fold-cell)); }
+.terminal-fold-probe { height: 0; overflow: hidden; visibility: hidden; white-space: pre; user-select: none; }
+
 /* Chrome's CJK typography (text-spacing-trim, text-autospace) changes how far a glyph advances
    with what stands beside it, and a cell grid needs every glyph to advance alike. xterm's
    WidthCache measures a glyph as 32 copies in one span, which Chrome trims to half width when

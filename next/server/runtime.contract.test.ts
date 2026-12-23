@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Entity, Event } from "../protocol/v1.ts";
+import type { Entity, Event, Pane } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { List } from "./list.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
@@ -19,20 +19,21 @@ const expected = (root: string, status: string) => [
   { name: "api", panes: [{ agent: null, status: "unknown", title: "api", folder: join(root, "api") }] },
 ];
 
-/** Shows two made-up workspaces, `Shop` with an agent that waits, and answers what makes it go on working. */
-async function furnish(live: Live): Promise<() => Promise<unknown>> {
+/** Shows two made-up workspaces, `Shop` with an agent that waits, and answers what makes it go on working, and then end. */
+async function furnish(live: Live): Promise<(state: "working" | "idle") => Promise<unknown>> {
   const { root, socket, runtime } = live;
   for (const folder of ["shop", "api"]) mkdirSync(join(root, folder));
   if (runtime.kind === "herdr") {
     const { root_pane: { pane_id } } = await ask(socket, "workspace.create", { cwd: join(root, "shop"), label: "Shop" }) as { root_pane: { pane_id: string } };
-    await ask(socket, "workspace.create", { cwd: join(root, "api") });
+    // in front, for what herdr has in front is seen
+    await ask(socket, "workspace.create", { cwd: join(root, "api"), focus: true });
     const report = (state: string) => ask(socket, "pane.report_agent", { pane_id, source: "test", agent: "claude", state });
     await ask(socket, "pane.rename", { pane_id, label: "Stop double payments" });
     await report("blocked");
-    return () => report("working");
+    return report;
   }
   // a program that reports itself as agents do (OSC 7501), and works on once Enter is pressed
-  const agent = `say() { printf '\\033]7501;state=%s:app=claude-code\\033\\\\' $1; }; printf '\\033]2;✳ Stop double payments\\033\\\\'; say blocked; read line; say working; sleep 60`;
+  const agent = `say() { printf '\\033]7501;state=%s:app=claude-code\\033\\\\' $1; }; printf '\\033]2;✳ Stop double payments\\033\\\\'; say blocked; read line; say working; read line; say idle; sleep 60`;
   const shop = await live.open(join(root, "shop"), ["sh", "-c", agent]);
   const api = await live.open(join(root, "api"), ["sleep", "60"]);
   await ask(socket, "terminal.label", { terminal: shop, labels: { "herdr.space": "1", "ovis.workspace": "Shop" } });
@@ -52,7 +53,7 @@ describe("the list of a real runtime", () => {
     if (first?.type !== "all") throw new Error("The first event tells everything");
     expect(shown(first.entities)).toEqual(expected(live.root, "blocked"));
 
-    await goOn();
+    await goOn("working");
     const change = await until(() => events[1], (event) => event !== undefined);
     expect(change).toMatchObject({ type: "change", put: [{ kind: "pane", status: "working", title: "Stop double payments" }], gone: [expect.stringMatching(/^question:/)] });
 
@@ -72,5 +73,22 @@ describe("the list of a real runtime", () => {
     const agents = async (): Promise<unknown> => Object.fromEntries((await runtime.read()).panes.map(({ id, agent }) => [id, agent?.name]));
     expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "pi" });
     expect([(await runtime.state(omo))?.agent, (await runtime.state(pi))?.agent]).toEqual(["omo", "pi"]);
+  }, 60_000);
+
+  for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: work that somebody looked at is finished no more, for every reader`, async () => {
+    await using live = await start();
+    const goOn = await furnish(live), list = new List(live.runtime, "test"), other = new List(live.runtime, "test");
+    const shop = async (from: List): Promise<Pane> => { await from.refresh(); return (from.all() as { entities: Entity[] }).entities.find((entity) => entity.kind === "pane" && entity.agent !== null) as Pane; };
+    await shop(list);
+    await goOn("working");
+    await until(() => shop(list), ({ status }) => status === "working");
+    await goOn("idle");
+    const { id, since = null } = await until(() => shop(list), (pane) => pane.status === "done" && (name === "herdr" || pane.since !== undefined));
+    await list.seen(id, 1);
+    expect((await shop(list)).status).toBe("done");
+    await list.seen(id, since);
+    expect((await shop(list)).status).toBe("idle");
+    // hc tells its other programs, herdr has no word for it
+    expect((await shop(other)).status).toBe(name === "herdr" ? "done" : "idle");
   }, 60_000);
 });

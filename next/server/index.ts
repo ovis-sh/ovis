@@ -1,10 +1,11 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, Change, type Changed, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
+import { Rests } from "./rests.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
@@ -24,13 +25,13 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|terminal)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")))): Next {
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
@@ -60,6 +61,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/layout") {
+        const change = Change.safeParse(await request.json().catch(() => null));
+        if (request.method !== "POST" || !change.success) return use("POST") ?? failure(400, "invalid", "This is no change of a layout");
+        try { return Response.json({ pane: await runtime.change(change.data) } satisfies Changed); } catch (error) {
+          return failure(409, "not_done", error instanceof Error ? error.message : String(error));
+        } finally { void list.refresh(); }
+      }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket");
@@ -71,6 +79,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
         const path = await runtime.running(pane).then(({ folder }) => keep(folder, searchParams.get("name") ?? "", request.body)).catch(() => undefined);
         return path ? Response.json({ path } satisfies Uploaded)
           : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
+      }
+      if (what === "seen") {
+        const given = Seen.safeParse(await request.json().catch(() => null));
+        if (!given.success) return failure(400, "invalid", "This is no seen");
+        try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
+        return new Response(null, { status: 204 });
       }
       const access = new AbortController(), done = until?.(() => access.abort());
       try {

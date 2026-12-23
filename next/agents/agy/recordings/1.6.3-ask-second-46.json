@@ -1,0 +1,27 @@
+{
+ "question": {
+  "text": "Which colors?",
+  "about": "Question 2/2",
+  "many": true,
+  "write": true,
+  "options": [
+   {
+    "id": "1",
+    "label": "Red",
+    "detail": null
+   },
+   {
+    "id": "2",
+    "label": "Green",
+    "detail": null
+   },
+   {
+    "id": "3",
+    "label": "Blue",
+    "detail": null
+   }
+  ]
+ },
+ "input": null,
+ "suggestion": null
+}

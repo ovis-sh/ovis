@@ -1,8 +1,11 @@
 import * as z from "zod/mini";
 import { agentNamed, isAgent } from "../agents/index.ts";
+import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Status } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
+import { changeCore, isOurs, type Seen } from "./core-change.ts";
+import { appLayout, type Kept, OTHER, ownLayout, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
@@ -19,25 +22,8 @@ const Terminal = z.object({
 });
 type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
-
-/** The Herdr app's document `herdr-app` and Ovis's `ovis-layout` (docs/herdr-core-layout.md), as far as they are alike. */
-const Layout = z.catch(z.object({
-  spaces: z.optional(z.array(z.looseObject({ id: z.string(), name: text, folder: text }))),
-  workspaces: z.optional(z.array(z.looseObject({ id: z.string() }))),
-}), {});
-const layoutOf = (answer: unknown) => Layout.parse((answer as { value?: unknown }).value ?? {});
-
-/** The id the old Ovis has for it too. */
-const OTHER = "hc-other";
-
-/** Every terminal a layout names, in its order: `leaf` in Ovis's document, `terminal` in the app's. */
-function* terminalsIn(node: unknown): Generator<string> {
-  if (node === null || typeof node !== "object") return;
-  for (const [key, value] of Object.entries(node)) {
-    if ((key === "leaf" || key === "terminal") && typeof value === "string") yield value;
-    else yield* terminalsIn(value);
-  }
-}
+/** `version` is what it is written back with: herdr-core refuses that where somebody else has written it since. */
+const Document = z.object({ value: z.optional(z.unknown()), version: z.number() });
 
 /** By address, the turn each terminal had when it was first read. */
 type FirstTurns = Map<string, number>;
@@ -66,36 +52,61 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
 }
 
 /**
- * hc has terminals and no workspaces: which one a terminal is in says the Herdr app's document, then the terminal's
- * label, then the terminal that started it. The documents give the order, and what neither names comes after.
+ * hc has terminals and no workspaces or tabs: where a terminal stands says the Herdr app's document, then the terminal's
+ * labels, then the terminal that started it. The documents give the order and the shapes, and what neither names comes
+ * after, a terminal without a tab in one of its own.
  */
-export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layout>, own: z.infer<typeof Layout>, first: FirstTurns = new Map()): Omit<Reading, "version"> {
+export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[], first: FirstTurns = new Map()): Omit<Reading, "version"> {
   // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
   const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
-  const spaces = app.spaces ?? own.workspaces ?? [];
-  const placed = new Map((app.spaces ?? []).flatMap((space) => [...terminalsIn(space)].map((address) => [address, space.id] as const)));
+  const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
-    return placed.get(terminal.address) ?? (terminal.labels["herdr.space"] || (parent ? workspaceOf(parent, [...from, terminal.address]) : OTHER));
+    return placed.get(terminal.address)?.workspace ?? (terminal.labels["herdr.space"] || (parent ? workspaceOf(parent, [...from, terminal.address]) : OTHER));
   };
-  const inOrder = new Set([...[...terminalsIn(spaces)].filter((address) => live.has(address)), ...live.keys()]);
-  const groups = new Map<string, Terminal[]>(spaces.map(({ id }) => [id, []]));
-  for (const address of inOrder) {
-    const terminal = live.get(address)!;
-    const id = workspaceOf(terminal);
-    groups.set(id, [...groups.get(id) ?? [], terminal]);
+  const kept = app ?? own;
+  type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; starter?: string | null | undefined };
+  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
+  for (const terminal of live.values()) {
+    const { address, labels, parent } = terminal, workspace = workspaceOf(terminal);
+    const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
+    // an id another workspace has already is one more tab here, of all that name it
+    const id = named && (homes.get(named)?.workspace ?? workspace) === workspace ? named : `${workspace}:${named ?? address}`;
+    const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], starter: labels["herdr.space"] ? null : parent };
+    homes.set(id, home);
+    homeOf.set(address, home);
+    home.members.push(terminal);
   }
-  const others = groups.get(OTHER);
-  if (others && groups.delete(OTHER)) groups.set(OTHER, others);
+  // what a terminal started stands right after it, unless it was given a place
+  const all = [...homes.values()].filter(({ members }) => members.length > 0), inOrder = new Set<Home>();
+  const starterOf = ({ starter }: Home): Home | undefined => starter ? homeOf.get(starter) : undefined;
+  const put = (home: Home): void => {
+    if (inOrder.has(home)) return;
+    inOrder.add(home);
+    for (const other of all) if (starterOf(other) === home) put(other);
+  };
+  for (const home of all) if (!starterOf(home)) put(home);
+  for (const home of all) put(home);
+  const tabs = [...inOrder].map(({ workspace, tab: { id, name, shape, alone }, members }) => {
+    const addresses = members.map(({ address }) => address), agent = members.map((terminal) => paneOf(terminal, first).agent).find(Boolean);
+    // the app calls a tab by its agent until somebody names it; what was given here is a name, whatever it says
+    const byApp = name && name.toLowerCase() !== agent?.name.toLowerCase() ? name : null, given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
+    return { workspace, members, tab: { kind: "tab" as const, id, name: byApp ?? given ?? null, shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null } };
+  });
   const nameOf = (id: string, members: readonly Terminal[]): string => {
     if (id === OTHER) return "Other terminals";
-    const space = app.spaces?.find((candidate) => candidate.id === id);
+    const space = app?.find((candidate) => candidate.id === id);
     const given = members.map(({ labels }) => labels["ovis.workspace"] || labels["where"]?.split(" / ")[0]).find(Boolean);
     return space?.name || given || folderName(space?.folder || paneOf(members[0]!, first).folder);
   };
+  const ids = new Set([...kept.map(({ id }) => id), ...tabs.map(({ workspace }) => workspace)]);
+  const others = ids.delete(OTHER) ? [OTHER] : [];
   return {
-    workspaces: [...groups].filter(([, members]) => members.length > 0)
-      .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address) })),
+    workspaces: [...ids, ...others].flatMap((id) => {
+      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesIn(tab.shape));
+      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, panes.map((pane) => live.get(pane)!)), panes, tabs: own.map(({ tab }) => tab.id) }] : [];
+    }),
+    tabs: tabs.map(({ tab }) => tab),
     panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
   };
 }
@@ -108,20 +119,26 @@ const Single = z.extend(Terminal, {
 /** The size of a terminal nobody looks at, where herdr-core's own configuration names no other. */
 const UNWATCHED = { cols: 200, rows: 120 };
 
-/** herdr-core, over its socket. */
-export function core(socket: string): Runtime {
+/** herdr-core, over its socket. `env`: what a shell started here gets over the core's own environment, which is that of whoever started it. */
+export function core(socket: string, env: () => Promise<Record<string, string>> = async () => ({})): Runtime {
   let first: FirstTurns = new Map();
+  const look = async (): Promise<Seen> => {
+    // the documents before the terminals: so none is missing that whoever wrote them had
+    const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask(socket, "doc.get", { name }))));
+    const { terminals } = Terminals.parse(await ask(socket, "terminal.list"));
+    first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
+    const layout = appLayout(app!.value);
+    const read = arrange(terminals, layout, ownLayout(own!.value), first), by = { terminals, byApp: layout !== null, document: own! };
+    return { ...read, ...by, tabs: read.tabs.map((tab) => isOurs(by, tab) ? tab : { ...tab, fixed: true }) };
+  };
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {
     kind: "herdr-core",
     async read() {
-      const [list, app, own, status] = await Promise.all([
-        ask(socket, "terminal.list"), ask(socket, "doc.get", { name: "herdr-app" }), ask(socket, "doc.get", { name: "ovis-layout" }), ask(socket, "server.status"),
-      ]);
-      const { terminals } = Terminals.parse(list);
-      first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
-      return { version: (status as { version: string }).version, ...arrange(terminals, layoutOf(app), layoutOf(own), first) };
+      const [{ workspaces, tabs, panes }, status] = await Promise.all([look(), ask(socket, "server.status")]);
+      return { version: (status as { version: string }).version, workspaces, tabs, panes };
     },
+    change: (change) => changeCore((method, params) => ask(socket, method, params), look, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status } = paneOf(terminal, first);
@@ -153,6 +170,11 @@ export function core(socket: string): Runtime {
     async watched(pane) {
       const { cols, rows } = await single(pane);
       return cols !== UNWATCHED.cols || rows !== UNWATCHED.rows;
+    },
+    async seen(terminal, since) {
+      const { turn, labels, status_ms } = await single(terminal);
+      if ((status_ms ?? null) === since && !((turn ?? 0) <= Number(labels["herdr.seen"] || -1))) await ask(socket, "terminal.label", { terminal, labels: { "herdr.seen": String(turn ?? 0) } });
+      return true;
     },
   };
 }

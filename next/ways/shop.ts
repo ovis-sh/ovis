@@ -1,10 +1,16 @@
-import type { Entry, Pane, Question } from "../protocol/v1.ts";
+import type { Entity, Entry, Pane, Question } from "../protocol/v1.ts";
 import { ScriptedPc } from "./server.ts";
 
 const MINUTE = 60_000;
 const claude = { id: "claude", name: "Claude Code" }, codex = { id: "codex", name: "Codex" }, pi = { id: "pi", name: "Pi" }, agy = { id: "agy", name: "Antigravity" };
 
 const pane = (id: string, agent: Pane["agent"], status: Pane["status"], title: string, more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, agent, status, title, folder: "/home/me/shop", ...more });
+
+/** A workspace with a tab for each of its panes. */
+const workspace = (id: string, name: string, panes: string[]): Entity[] => [
+  { kind: "workspace", id, name, panes, tabs: panes.map((pane) => `${pane}-tab`) },
+  ...panes.map((pane): Entity => ({ kind: "tab", id: `${pane}-tab`, name: null, shape: { pane }, alone: null })),
+];
 
 export const push = (id = "q1"): Question => ({
   kind: "question", id, pane: "pay", asked: Date.now() - 20_000, text: "이 명령을 실행할까요?", about: "git push origin feat/idempotency",
@@ -23,7 +29,7 @@ export function shop(): Map<string, ScriptedPc> {
   const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
   desk.put(
     { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
-    { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"] },
+    ...workspace("checkout", "checkout-api", ["pay", "export", "retry"]),
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
     pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
     pane("retry", claude, "working", "재시도 테스트", { since: now - 4 * MINUTE }),
@@ -33,13 +39,13 @@ export function shop(): Map<string, ScriptedPc> {
   );
   mini.put(
     { kind: "pc", name: "맥미니", runtime: "herdr-core", version: "0.9", problem: null, workspaces: ["cli"] },
-    { kind: "workspace", id: "cli", name: "cli-tools", panes: ["flag"] },
+    ...workspace("cli", "cli-tools", ["flag"]),
     pane("flag", pi, "working", "--retry 옵션", { since: now - MINUTE }),
     { kind: "limit", id: "l3", agent: "agy", account: "me", read: now, windows: [{ name: "day", used: .1, resets: null }] },
   );
   hatch.put(
     { kind: "pc", name: "호스트해치", runtime: "herdr", version: "1.0", problem: null, workspaces: ["landing"] },
-    { kind: "workspace", id: "landing", name: "landing", panes: ["copy"] },
+    ...workspace("landing", "landing", ["copy"]),
     pane("copy", agy, "idle", "첫 화면 문구", { since: now - 25 * 60 * MINUTE }),
   );
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
