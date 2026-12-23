@@ -11,7 +11,7 @@ import type { ClientConnectionLog } from "./client-connection-log.ts";
 import type { RequestLog } from "./request-log.ts";
 import type { AuditLog } from "../services/access/audit-log.ts";
 import type { OrderSequence } from "../platform/order-sequence.ts";
-import { DEFAULT_PORT, type SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { type DeviceMatch, type DeviceStore, newStreamKey, streamCookie, streamKeys } from "../services/access/devices.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import type { SeenStore } from "../services/notify/seen.ts";
@@ -55,13 +55,10 @@ import { askRoutes } from "./ask-routes.ts";
 import { delegationRoutes } from "./delegation-routes.ts";
 import { machineExecRoute } from "./machine-exec.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
-import { handlePortalRequest } from "../services/access/portal.ts";
 import { handleAccountRequest } from "../account/routes.ts";
 import { handleRelayRequest } from "../relay/routes.ts";
 import { handleAlertWebhookRequest } from "../services/notify/alert-webhook.ts";
 import { handlePushRequest } from "../services/notify/push-requests.ts";
-
-type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
 export interface RequestServices {
   readonly runtimeMove: MoveService | null;
@@ -101,7 +98,6 @@ export interface RequestServices {
   /** the tailnet nodes this PC keeps out (apps/host/services/access/tailnet-nodes.ts), and the WhoIs read that names a request's node */
   readonly tailnetNodes: TailnetNodes;
   readonly whoisNode: (address: string) => Promise<TailnetNode | null>;
-  readonly portalGuards: () => { tokenSet: boolean; serveOnly: boolean };
   readonly shellAgents: ShellAgentLocator;
   readonly agentDetector: AgentDetector;
   readonly agentOffered: (kind: string, checkProfile?: boolean) => Promise<boolean>;
@@ -132,8 +128,6 @@ export interface RequestServices {
   readonly auditLog: AuditLog;
   /** the tailscale CLI /api/access reads and POST /api/access/tailscale/serve runs; unset, the one this PC has */
   readonly tailscaleBinary?: string | null | undefined;
-  readonly portalStartupResult: PortalStartup | undefined;
-  readonly portalStartup: Promise<PortalStartup>;
 }
 
 export interface ServerContext {
@@ -169,14 +163,9 @@ const ROUTE_GROUPS: readonly ((route: RouteRequest) => RouteAnswer | Promise<Rou
 ];
 
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {
-  const { options, requestLog, portalStartupResult, portalStartup } = ctx.services;
+  const { options, requestLog } = ctx.services;
   return requestLog.handle(request, async (headers) => {
     if (options.profile === "machine") wordHerdrFailures(machineFailure, machineLayoutReason);
-    const startup = portalStartupResult ?? await portalStartup;
-    if (!startup.ok) {
-      setRequestRoute("startup");
-      return compressResponse(request, errorResponse(startup.error));
-    }
     const admitted = await admitRequest(request, headers, ctx);
     if (admitted instanceof Response) return compressResponse(request, admitted);
     // every admitted request another party makes passes here once: the remote action log's one HTTP hook, which writes
@@ -231,13 +220,9 @@ async function dispatch(route: RouteRequest): Promise<Response | undefined> {
   return (options.distDir === undefined ? serveStatic : staticSite(options.distDir))(route.pathname, request.headers.get("accept-encoding"), requestOrigin(request));
 }
 
-/** Portal, the account and the relay. */
+/** The account and the relay. */
 function accountRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, access, ownWindow } = route;
-  const { options, portalGuards } = ctx.services;
-  if (pathname === "/api/portal" || pathname.startsWith("/api/portal/")) {
-    return handlePortalRequest(request, pathname, options.portal, { port: ctx.port ?? DEFAULT_PORT, ...portalGuards() });
-  }
   if (pathname.startsWith("/api/account/")) return handleAccountRequest(request, pathname, ctx, access);
   if (pathname === "/api/relay" || pathname.startsWith("/api/relay/")) {
     // the paired device that asks, when one does: a pairing code it starts or is handed goes with it (DeviceStore.revoke)

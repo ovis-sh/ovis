@@ -7,7 +7,7 @@ import { defaultAgentPathProbe } from "../agents/common/shell-agent.ts";
 import { loginShell, type LoginPathProbe } from "../platform/login-shell.ts";
 import { shellCommandLine } from "../platform/shell-quote.ts";
 
-export const VERSION_TIMEOUT_MS = 5_000;
+const VERSION_TIMEOUT_MS = 5_000;
 const VERSION_OUTPUT_BYTES = 4096;
 const ANTIGRAVITY_SETTINGS_BYTES = 1024 * 1024;
 const PARALLEL_RUNS = 4;

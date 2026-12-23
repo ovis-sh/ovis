@@ -29,7 +29,6 @@ anywhere.
 - `who`: how the party came in, with what names it.
   - `relay` or `device`: the paired device's id and label.
   - `tailscale`: the login and its tailnet node.
-  - `portal`: the Portal user.
   - `token` and `open`: the address.
   - `bridge`: the connection server of another PC that manages this one. That PC logs which of its devices asked.
   - `local`: a program on this PC that named itself.

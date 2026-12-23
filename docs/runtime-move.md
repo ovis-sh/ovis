@@ -125,7 +125,7 @@ A PC connected over SSH or through the relay is moved from the PC in front of yo
 plan, wait and stops; this server forwards that PC's own `/api/runtime/move` routes under
 `/api/machines/:id/`. Only the owner may move another PC, from this PC, with the app's token, through
 the owner's Tailscale login, or from a device paired to drive: the plan names every pane's folder and
-conversation. An open LAN visitor, a Portal visitor and a device that only watches are refused.
+conversation. An open LAN visitor and a device that only watches are refused.
 
 **Move all PCs** starts each listed PC's move at once from the plans the person previewed. A PC whose
 answer never came may still have started: look at its move status before trying again.

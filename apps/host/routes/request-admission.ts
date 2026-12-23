@@ -97,17 +97,10 @@ export async function admitRequest(request: Request, headers: Headers, ctx: Serv
       // only the shape decideAccess could let in by login: from loopback, one tailnet address, not Funnel
       token === "" && pairedDevice === null && loopback && tailscaleLogin !== null && !funnel && inTailnet(forwardedFor) && apiPath)
     : { owner: null, tagged: false, soleLogin: null, dnsName: null, tailnetIp: null };
-  // Portal reaches this server over loopback, never the LAN listener: its proof is not a way in there
-  const portalProven = relayPeer === undefined && ctx.lanHttps !== true && (options.portal?.vouches(request.headers.get("x-portal-proof") ?? null) ?? false);
   // How this request came, for /api/health and the daily active message: the relay session it arrived on (any of
-  // its carriers), Portal, else what the request itself proves (observedIngress). Portal's proof says so even when
-  // the token or a paired device signed the request in. A Portal with no sign-in has no proof to send: for
-  // /api/health (`portalShape`) a request from this PC in the shape it forwards (X-Forwarded-Proto https) to an
-  // address it serves is taken as Portal's, since another program here could send the same and would only
-  // mislabel its own answer. That shape is headers, so the counts never take it
-  const requestIngress = (portalShape: boolean): ObservedIngress => {
+  // its carriers), else what the request itself proves (observedIngress)
+  const requestIngress = (): ObservedIngress => {
     if (relayPeer !== undefined) return "relay";
-    if (portalProven || (portalShape && loopback && request.headers.get("x-forwarded-proto") === "https" && (options.portal?.serves(requestHost) ?? false))) return "portal";
     return observedIngress({ ...requestShape, ...identity, peerKnown: ip !== null, forwardingHeaders: forwardingHeaders(request.headers) });
   };
   let access = options.profile === "machine" ? decideMachineAccess({ relayPeer, ownerSocket: ctx.ownerSocket === true, host: requestHost, forwarded: machineForwardingHeaders(request.headers) }) : decideAccess({
@@ -119,12 +112,6 @@ export async function admitRequest(request: Request, headers: Headers, ctx: Serv
     ...identity,
     tokenConfigured: token !== "",
     gated: devices.gated || ctx.lanHttps === true,
-    portal: {
-      proven: portalProven,
-      user: portalProven ? request.headers.get("x-portal-user") : null,
-      auth: portalProven ? request.headers.get("x-portal-auth") : null,
-      role: portalProven ? options.portal?.roleFor(request.headers.get("x-portal-user"), request.headers.get("x-portal-auth")) ?? "watch" : "watch",
-    },
   });
   // a node the owner removed gets no Tailscale grant, and a device's own credential over the tailnet names its node on
   // its row (apps/host/services/access/tailnet-nodes.ts). Through Serve (loopback) only the address the local tailscaled wrote counts:
@@ -140,7 +127,7 @@ export async function admitRequest(request: Request, headers: Headers, ctx: Serv
   }
   const node = tailnetNode;
   const permissions = new PermissionManager(access, {
-    loopback, forwarded, portalRecheckMs: options.portal?.recheckMs,
+    loopback, forwarded,
     untilRefused: node === null ? undefined : (close) => ctx.services.tailnetNodes.onBlocked(node, close),
   });
   const { ownWindow, readOnly, loginOwner } = permissions;

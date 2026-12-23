@@ -341,7 +341,7 @@ test("the PC's own window, as the server judges it: its owner socket, or the acc
   expect(ownWindowHere({ via: "token" }, "localhost")).toBe(true);
   expect(ownWindowHere({ via: "token" }, "127.0.0.2")).toBe(true);
   expect(ownWindowHere({ via: "token" }, "192.168.1.10")).toBe(false);
-  for (const via of ["device", "relay", "open", "portal"]) expect(ownWindowHere({ via }, "127.0.0.1")).toBe(false);
+  for (const via of ["device", "relay", "open"]) expect(ownWindowHere({ via }, "127.0.0.1")).toBe(false);
   expect(ownWindowHere(null, "127.0.0.1")).toBe(false);
 });
 

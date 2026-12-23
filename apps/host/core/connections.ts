@@ -61,7 +61,6 @@ interface ConnectionState {
   unwatchDevice?: () => void;
   unwatchGate?: () => void;
   unwatchLock?: () => void;
-  recheck?: ReturnType<typeof setTimeout>;
   excused?: { frames: ExcusedFrame[]; last: number } | undefined;
 }
 
@@ -77,7 +76,7 @@ function stateOf(client: Client): ConnectionState {
 }
 
 /** The data for a connection's upgrade: it starts to interact unless its access is read-only. */
-export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; recheckMs?: number; untilLock?: (close: () => void) => () => void }): SocketData {
+export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; untilLock?: (close: () => void) => () => void }): SocketData {
   const data: SocketData = { connectionId: crypto.randomUUID(), attached: new Map<string, { keepSize: boolean }>(), conversationInterests: new Set<string>(), conversationWatches: new Set<string>(), promptWatches: new Set<string>(), output: new Map(), ...fields };
   states.set(data, { closing: false, revoked: false, mode: fields.readOnly ? "observe" : "interact", roles: 0, watches: new Map<string, PaneView>(), waiting: new Map() });
   return data;
@@ -367,7 +366,6 @@ export function createConnections({ clients, present, pending, devices, detachCl
       state.unwatchLock = client.data.untilLock(() => end(client, "revoked"));
       if (state.revoked) return false;
     }
-    if (client.data.recheckMs !== undefined) state.recheck = setTimeout(() => client.close(1000, "Portal sign-in check"), client.data.recheckMs);
     return true;
   }
 
@@ -501,7 +499,6 @@ export function createConnections({ clients, present, pending, devices, detachCl
         state.unwatchDevice?.();
         state.unwatchGate?.();
         state.unwatchLock?.();
-        clearTimeout(state.recheck);
         state.closing = true;
         present.delete(client);
         if (client.data.relay) { client.data.relay.close(); return; }

@@ -83,7 +83,7 @@ export async function handleDeviceRequest(request: Request, pathname: string, st
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const drive = access.level === "full" && access.role === "drive";
     // how the other devices are connected, and pinging them all, is for a caller that may manage them:
-    // not a watching device, nor a Portal visitor, who see the list as before
+    // not a watching device, which sees the list as before
     if (managesDevices(access) && connections && new URL(request.url).searchParams.get("check") === "1") await connections.check(CHECK_MS);
     // Callers without PC-level Revoke authority get their verdict for each row (T19, T20).
     const callerId = access.level === "full" ? access.device?.id ?? null : null;

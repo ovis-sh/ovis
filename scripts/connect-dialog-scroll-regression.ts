@@ -21,7 +21,6 @@ const WINDOW_H = 380;
 const TAILNET_PCS = ["old-desktop", "home-server", "winvm", "nuc", "macbookair", "home-window"];
 const LONG_ALIAS = "old-desktop-through-the-office-network";
 const LONG_USER = "someone-with-a-rather-long-login";
-const PORTAL = { supported: true, version: "1.0.0", min_version: "1.0.0", usable: true, phase: "idle", relay: null, url: null, blocked: null, error: null };
 const SERVED: RemoteAccess = { port: 0, platform: "darwin", tailscale: { state: "running", dns_name: "mac.tail0000.ts.net", serving_url: "https://mac.tail0000.ts.net", serve_command: null, serve_url: null } };
 
 function tailscaleStatus(): string {
@@ -47,7 +46,6 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
     await context.route("**/api/access", (route) => route.fulfill({ json: SERVED }));
     // the relay tab's sign-in asks the account service which providers it offers: a fixture, not account.ovis.sh
     await context.route("https://account.ovis.sh/v1/providers", (route) => route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { providers: ["github", "google", "apple"], device: ["github"] } }));
-    await context.route("**/api/portal", (route) => route.request().method() === "GET" ? route.fulfill({ json: PORTAL }) : route.fulfill({ status: 403, json: { error: { code: "fixture" } } }));
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     await openPhoneSettings(page, `http://127.0.0.1:${server.port}`);
@@ -59,10 +57,7 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
       const panel = sheet.locator(`[data-tab-panel="${name}"]`);
       await panel.waitFor();
       if (name === "tailscale") await tailscaleTab.locator(".connect-found-row").nth(TAILNET_PCS.length - 1).waitFor();
-      if (name === "ssh") {
-        await panel.locator(".connect-picks").getByRole("button", { name: "box13", exact: true }).waitFor();
-        await panel.getByTestId("portal-row").waitFor();
-      }
+      if (name === "ssh") await panel.locator(".connect-picks").getByRole("button", { name: "box13", exact: true }).waitFor();
       // the sign-in is a disabled placeholder until the providers come, then their buttons: a taller dialog, centred
       // again, whose tab bar moves up (#4026)
       if (name === "relay") await panel.locator(".account-providers").getByRole("button", { name: "Continue with GitHub", exact: true }).waitFor();

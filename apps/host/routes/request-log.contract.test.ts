@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { createServer } from "../index.ts";
 import { DeviceStore } from "../services/access/devices.ts";
 import { MachineManager } from "../services/machines/machines.ts";
-import { PortalService } from "../services/access/portal.ts";
 import { fileInfo, fileResponse } from "../services/files/file-view.ts";
 import { staticSite } from "./static.ts";
 import { compressResponse } from "./compress.ts";
@@ -223,31 +222,5 @@ it("records exactly one completion for HTTP responses, early refusals, streams a
     rmSync(root, { recursive: true, force: true });
     expect(existsSync(root)).toBe(false);
     console.log(`CLEANUP pid=${process.pid} ports=${app.port},${upstreamPort} removed=${root} sockets=closed readers=closed`);
-  }
-});
-
-for (const writable of [true, false]) it(`correlates portal startup failure with writable log ${writable}`, async () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-request-startup-"));
-  if (!writable) mkdirSync(join(root, "http-requests.jsonl"));
-  const portal = new PortalService({ stateDir: root });
-  const resume = spyOn(portal, "resume").mockRejectedValue(new Error("fictional-private-startup"));
-  const log = spyOn(console, "error").mockImplementation(() => {});
-  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: root, token: "", tailscaleOwner: null, machines: false, sidecar: false, portal });
-  try {
-    const response = await fetch(`http://127.0.0.1:${app.port}/api/preferences`);
-    expect(response.status).toBe(500);
-    const id = response.headers.get("x-request-id");
-    expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(await response.json()).toMatchObject({ error: { message: `internal error (${id})` } });
-    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-    if (writable) {
-      expect(records(root)).toHaveLength(1);
-      expect(records(root)[0]).toMatchObject({ request_id: id, status: 500, route: "startup" });
-    }
-  } finally {
-    await app.stop(); resume.mockRestore(); log.mockRestore();
-    rmSync(root, { recursive: true, force: true });
-    console.log(`CLEANUP pid=${process.pid} ports=${app.port} removed=${root} sockets=closed readers=closed`);
   }
 });

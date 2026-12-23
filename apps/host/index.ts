@@ -71,7 +71,6 @@ import { readToldSessions } from "./panes/transcript-paths.ts";
 import { publishConversationDelta } from "./agents/common/conversation-delta.ts";
 import { connectUpdater } from "./services/updates/update-api.ts";
 import { HerdrUpdater } from "./services/updates/herdr-update.ts";
-import { PortalService } from "./services/access/portal.ts";
 import { RelayService } from "./relay/service.ts";
 import { AccountMailbox, accountServiceUrl, passAccountService } from "./account/mailbox.ts";
 import { PcAccountState } from "./account/pc-binding.ts";
@@ -274,7 +273,7 @@ export function createServer(
   const options = provided.profile === "machine" ? { ...provided,
     machineEngine: machineEngine(stateDir, provided.port ?? Number(process.env["PORT"] ?? 0)),
     // OVIS_TOKEN lets nobody in: the local owner is the caller on the owner's socket
-    token: "", hostname: "127.0.0.1", ipv6Loopback: false, lanHttps: undefined, portal: undefined,
+    token: "", hostname: "127.0.0.1", ipv6Loopback: false, lanHttps: undefined,
     // nothing updates this server from inside it: its updates answer `updates_unmanaged`, whatever updater it is given
     updates: undefined, herdrUpdate: undefined, herdrCoreInstaller: undefined, herdrCoreFacts: undefined, runtimeService: undefined,
     machines: false, bridgeOnly: false, localFiles: true, registerBridge: false, tailscaleServeOnly: false,
@@ -533,8 +532,6 @@ export function createServer(
     return grantPath ? tailnet.freshIdentity(host) : loginPath ? tailnet.loginIdentity() : tailnet.identity();
   };
   const serveOnly = options.tailscaleServeOnly ?? process.env["OVIS_TAILSCALE_SERVE_ONLY"] === "1";
-  /** what lets Portal open an address: this server's own values, never a request's */
-  const portalGuards = () => ({ tokenSet: token !== "", serveOnly });
 
   const shellAgents = options.shellAgents ?? new ShellAgentLocator({ probe: null });
   const agentDetector = options.agentDetector ?? new AgentDetector({ locate: catalogLocator({ probe: null }) });
@@ -615,18 +612,6 @@ export function createServer(
   const bridgeToken = options.bridgeToken ?? randomBytes(32).toString("hex");
   const piReader = new PiSessionReader({ deadlineMs: options.piSessionDeadlineMs });
 
-  type PortalStartup = { ok: true } | { ok: false; error: unknown };
-  let settlePortalStartup!: (result: PortalStartup) => void;
-  let portalStartupResult: PortalStartup | undefined;
-  const portalStartup = new Promise<PortalStartup>((resolve) => {
-    settlePortalStartup = (result) => {
-      if (portalStartupResult !== undefined) return;
-      portalStartupResult = result;
-      resolve(result);
-    };
-  });
-
-
   // the key of the protected channel this server answers its connection server on (bridge-channel.ts): a bridge this
   // app starts names one of its own (remote-entry.ts), and this PC's own Ovis makes one for this process alone, as its
   // registration names it at each start. Never the relay identity: a start makes none, and a reset of it leaves no
@@ -649,7 +634,6 @@ export function createServer(
     accountRows?.stop();
     devices.stop();
     void ovisRelay.shutdown();
-    settlePortalStartup({ ok: false, error: new Error("Server stopped before Portal startup cleanup completed") });
     const stoppingMachines = core.stop(() => {
       clearInterval(draftTimer);
       openCodeState.clear();
@@ -764,13 +748,12 @@ export function createServer(
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
-    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog, portalStartup,
+    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
     accountMove,
     browserPanels,
     browserControls,
     bridgeChannel: channelKey !== undefined,
     tailscaleBinary: options.tailscaleBinary,
-    get portalStartupResult() { return portalStartupResult; },
   };
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
@@ -790,7 +773,7 @@ export function createServer(
         const listener = Bun.serve<SocketData>({
           hostname: address, port, maxRequestBodySize: BUN_BODY_CEILING, tls: { cert: certificate.cert, key: certificate.key },
           fetch: (request, bunServer) => privateLanPeer(bunServer.requestIP(request)?.address)
-            // the port is the main listener's: Portal and /api/access route plain http to it, never to this TLS one
+            // the port is the main listener's: /api/access routes plain http to it, never to this TLS one
             ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, lanHttps: true })
             : new Response("forbidden", { status: 403 }),
           websocket: core.websocket,
@@ -803,23 +786,6 @@ export function createServer(
       for (const listener of lanListeners.splice(0)) void listener.stop(true);
       console.error(`LAN HTTPS is off: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }
-
-  if (options.portal) {
-    // a Portal that ends on its own is started again only while this server's own token and serve-only allow it
-    options.portal.authorize(portalGuards);
-    let resume: Promise<void>;
-    try {
-      resume = options.portal.resume({ port: server.port ?? DEFAULT_PORT, ...portalGuards() });
-    } catch (error) {
-      resume = Promise.reject(error);
-    }
-    void resume.then(
-      () => settlePortalStartup({ ok: true }),
-      (error: unknown) => settlePortalStartup({ ok: false, error }),
-    );
-  } else {
-    settlePortalStartup({ ok: true });
   }
 
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
@@ -886,7 +852,6 @@ export function createServer(
       browserPanels?.stop();
       browserControls?.stop();
       const stopped = stopHost(() => {
-        void options.portal?.shutdown();
         registration?.close();
         bridgeChannel?.stop();
         void channelListener?.stop(true);
@@ -1035,7 +1000,6 @@ async function startServing(): Promise<void> {
   }
   const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
   const telemetry = new Telemetry({ stateDir, stateFolderHold, version: appBuild.version(), env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
-  const portal = profile ? undefined : new PortalService({ stateDir });
   // the direct carrier on this PC's private and Tailscale addresses, which the phone apps' OvisDirect plugin opens (docs/relay.md)
   const tailnet = new TailnetIdentitySource();
   let relay: RelayService | undefined;
@@ -1048,7 +1012,7 @@ async function startServing(): Promise<void> {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
+      relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       ...(startEnv["OVIS_CODEX_THREAD_ID"] === "0" ? {} : {
         codexStatuslineHome: () => defaultCodexHome(capabilities().spawner === "core" ? answeredTerminalEnv(startEnv) : null),
       }),
@@ -1098,10 +1062,9 @@ async function startServing(): Promise<void> {
       console.warn(`Read receipts and machine bridges did not finish saving within ${SHUTDOWN_DRAIN_MS / 1000} s; stopping anyway`);
       resolve();
     }, SHUTDOWN_DRAIN_MS); })]).finally(() => clearTimeout(drainTimer));
-    // Attach sidecars need ~1.2s to release herdr's exclusive client slot; Portal unregisters from
-    // its relay, and the pipes it logs to must outlive it
+    // Attach sidecars need ~1.2s to release herdr's exclusive client slot
     // herdr-core's adapter answers what the stopping server still asks meanwhile
-    void Promise.all([seenDrained, Bun.sleep(2000), portal?.shutdown(), relay?.shutdown()]).then(async () => {
+    void Promise.all([seenDrained, Bun.sleep(2000), relay?.shutdown()]).then(async () => {
       await herdrCore?.stop({ drain: true });
       process.exit(0);
     });

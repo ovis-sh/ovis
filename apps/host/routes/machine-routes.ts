@@ -148,7 +148,7 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
   // what the daily active message counts of this visit: the page's kind of screen and the way it came in;
   // nothing for another server's bridge, or for a surface no page names (visitSurface)
   const surface = bridgeAuthorized ? false : visitSurface(url.searchParams.get("surface"));
-  const observed = surface === false ? undefined : requestIngress(false);
+  const observed = surface === false ? undefined : requestIngress();
   const ingress: TelemetryIngress | undefined = observed === "direct" ? (loopback ? "local" : "lan") : observed;
   // Reuse the terminal socket for the same authorized event document as /api/machines/events.
   const useMachineEvents = machines && !bridgeAuthorized && process.env["OVIS_MACHINE_EVENTS_WS"] !== "0";

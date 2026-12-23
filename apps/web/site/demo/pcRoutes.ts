@@ -4,7 +4,7 @@
  */
 import { pcLinks } from "../../../../packages/protocol/pc-links.ts";
 import { resolveHerdrKeys } from "../../../../packages/protocol/herdr-keys.ts";
-import type { DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, OmoActivity, PairedDevice, PairingCode, PluginActionsResponse, PortalStatus, RelayStatus, RelayUsage, UsageReport, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../../../packages/protocol/protocol.ts";
+import type { DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, OmoActivity, PairedDevice, PairingCode, PluginActionsResponse, RelayStatus, RelayUsage, UsageReport, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../../../packages/protocol/protocol.ts";
 import type { PushSubscriptionStatus, SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse } from "../../../../packages/protocol/protocol.ts";
 import type { GitHubCliStatus, GitResolveResponse, PullRequestsOverviewResponse, WorkspaceCloneResponse } from "../../../../packages/protocol/pull-request.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
@@ -233,8 +233,6 @@ function demoDevicePairs(): void {
 }
 
 
-const NO_PORTAL: PortalStatus = { supported: false, version: null, min_version: "v2.6.1", usable: false, phase: "idle", relay: null, url: null, blocked: null, error: null, output: null, auth: { method: "none", allow: [], issuer: null, client_id: null }, auth_methods: [], oidc_secret: false };
-
 
 /** Nothing here opens a socket or holds a credential. */
 const DEMO_RELAY = "wss://relay.ovis.sh";
@@ -285,19 +283,6 @@ function demoRelayOffer(): Response {
   const url = encodeOffer({ v: 1, server_id: demoRelayServerId(), server_public_key: demoRelayPublicKey(), relay: DEMO_RELAY, code: pairing.code }, DEMO_RELAY_APP);
   return json({ url, expires_at: pairing.expires_at }, 200, { "cache-control": "no-store" });
 }
-/**
- * The demo opens no public address, so its Portal section stays hidden. A QA script may stage a
- * fictional status (a recovering Portal, say) as JSON in sessionStorage["ovis:demo-portal"]
- * before the app loads; starting and stopping stay refused either way.
- */
-function demoPortal(): PortalStatus {
-  try {
-    const staged = window.sessionStorage.getItem("ovis:demo-portal");
-    if (staged !== null) return { ...NO_PORTAL, supported: true, ...(JSON.parse(staged) as Partial<PortalStatus>) };
-  } catch { }
-  return NO_PORTAL;
-}
-
 const sameRoutes = (paths: string[], reply: (paneId: string) => Response): Record<string, (paneId: string) => Response> =>
   Object.fromEntries(paths.map((path) => [path, reply]));
 
@@ -332,13 +317,11 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   // the demo's PCs never restart: nothing was stopped, and a restore has nothing to start
   "/api/sessions/stopped": () => noStore({ restart: null, sessions: [] }),
   "/api/herdr/update": () => noStore({ supported: false, phase: "idle", server_version: null, binary_version: null, stale: false, output: null, finished_at: null }),
-  "/api/portal": () => noStore(demoPortal()),
   "/api/relay": () => noStore({ ...demoRelayStatus(), ...(demoAuth.via === "device" ? {} : {
     server_id: demoRelayServerId(), public_key: demoRelayPublicKey(), name: local.name, relay_account: null,
   }) } satisfies RelayStatus),
   "/api/relay/usage": () => noStore(demoRelayUsage()),
   "/api/devices/tailnet-nodes": () => noStore({ pending: null, nodes: [] }),
-  ...sameRoutes(["/api/portal/start", "/api/portal/stop", "/api/portal/invite"], () => error("portal_unsupported", "The demo opens no public address.", 409)),
   "/api/herdr-ui": () => noStore({ copy_on_select: true, keys: resolveHerdrKeys(undefined) }),
   "/api/ghostty-config": () => demoAuth.role === "watch" ? readOnly() : noStore({ error: { code: "ghostty_config_unreadable", message: "Not a readable Ghostty config", paths: ["~/.config/ghostty/config.ghostty"] } }, 404),
   // the own window's Tailscale controls: the demo serves at once, and has the app "opened" (its /api/access then says what it says)

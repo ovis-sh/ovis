@@ -3,7 +3,7 @@ import { hostTarget } from "../machines/machine-routing.ts";
 import { PermissionManager } from "./permission-manager.ts";
 import type { Access } from "./access.ts";
 
-const source = { loopback: true, forwarded: false, portalRecheckMs: 300, untilRefused: undefined };
+const source = { loopback: true, forwarded: false, untilRefused: undefined };
 const device = { id: "d1", label: "Phone", role: "watch" as const };
 const watch: Access = { level: "full", role: "watch", via: "device", device };
 
@@ -72,13 +72,8 @@ it("uses the same device, gate and tailnet lifetimes for terminal and stream adm
   expect(closed).toBe(3);
 });
 
-it("separates a driving visitor, a remote owner and this PC's own window", () => {
-  const portal: Access = { level: "full", via: "portal", role: "drive" };
+it("separates a remote owner from this PC's own window", () => {
   const token: Access = { level: "full", via: "token", role: "drive" };
-  expect(new PermissionManager(portal, source).terminalGrant(false).recheckMs).toBe(300);
-  expect(refusal(portal, "/api/devices/pair", "POST")).toBe("owner_only");
-  expect(refusal(portal, "/api/machines/desk/fs/text")).toBe("drive_only");
-  expect(refusal(portal, "/api/pane/input", "POST")).toBeUndefined();
   const remote = new PermissionManager(token, { ...source, forwarded: true });
   expect([remote.owner, remote.ownWindow]).toEqual([true, false]);
   expect(new PermissionManager(token, source).ownWindow).toBe(true);

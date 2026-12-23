@@ -147,7 +147,6 @@
   "scripts/ui-contexts-sizes-regression.ts": 19,
   "scripts/push-health-part3-demo-regression.ts": 19,
   "scripts/ui-contexts-split-part2-regression.ts": 18,
-  "scripts/portal-regression.ts": 18,
   "scripts/install-state-demo-regression.ts": 18,
   "scripts/terminal-ghostty-demo-regression.ts": 17,
   "scripts/droplet-demo-regression.ts": 17,

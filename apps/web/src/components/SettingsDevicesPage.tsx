@@ -100,7 +100,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const tailscale = plan.kind === "here" && tailnetHost(window.location.hostname) ? plan : tailscalePlan(access ?? null);
   const wakeLockProblem = !window.isSecureContext ? t("Needs HTTPS or localhost.") : !("wakeLock" in navigator) ? t("This browser can't keep the screen on.") : null;
   const relay = useRelay();
-  const relayReadOnly = auth?.role === "watch" || auth?.via === "portal";
+  const relayReadOnly = auth?.role === "watch";
   const closesGate = security.state === "known" && security.summary.pairing_gate === "open" && !security.summary.token_configured;
   const [connecting, setConnecting] = useState(false);
   const [connectAsked, setConnectAsked] = useState<AddConnectionTab | null>(null);
@@ -172,7 +172,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const ownRow = useSyncExternalStore(pairedDevices.subscribe, pairedDevices.get)?.find((device) => device.current);
   const connectProps = {
     asked: connectAsked, plan, tailscale, platform: access?.platform, pairUrl,
-    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "portal" && (auth?.via !== "relay" || startsCodes(ownRow, pcAccount)),
+    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "relay" || startsCodes(ownRow, pcAccount),
     signedIn: account.signedIn, accountId: account.account, provider: account.provider, joinBySignIn,
     pcAddFromAccount, onAccountSetup: openAccount,
     account: accountService !== null && account.reachable ? { service: accountService, onOpen: openAccount, onSignedIn: (home: boolean) => {
@@ -221,7 +221,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
       )}
 
       {/* above the list, in a place it keeps from the page's first frame whatever is read: reading the devices moves nothing under it */}
-      <RelayOrbitMap machines={machines} devices={pairedDevices} accountDevices={accountList.devices?.rows} relayStatus={relay.status} watching={watching} guest={auth?.via === "portal"} openGate={auth?.via === "open"} viaTailscale={auth?.via === "tailscale"}
+      <RelayOrbitMap machines={machines} devices={pairedDevices} accountDevices={accountList.devices?.rows} relayStatus={relay.status} watching={watching} guest={false} openGate={auth?.via === "open"} viaTailscale={auth?.via === "tailscale"}
         selectedTarget={selectedOrbit} onSelectTarget={selectOrbit} onShowList={searching ? onShowDevicesFromSearch : showDevices} />
 
       <SettingsGroup section={DEVICES_SECTION} ref={devicesGroup}>
@@ -236,7 +236,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
         </div>
         {/* how anything else gets connected: one button, its sheet picks the way; a search finds it as a row by every way it holds */}
         {searching ? (
-          <SettingsRow label={t("Add a connection")} keywords={t("phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH Portal add PC remote PCs")}>
+          <SettingsRow label={t("Add a connection")} keywords={t("phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH add PC remote PCs")}>
             <button type="button" className="btn btn-primary" onClick={addConnection}><Plus aria-hidden="true" />{t("Add a connection")}</button>
           </SettingsRow>
         ) : (
@@ -278,7 +278,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
           {(relayOffered(relay) || inRelayShell()) && <RelayDirectRow relay={relay} readOnly={relayReadOnly || inRelayShell()} />}
           {/* strict mode: one row with its switch; what it ends is said when it is turned on */}
           <div className="settings-item" ref={setDevicesMore} />
-          {onSignOut && <SignOutRow viaPortal={auth?.via === "portal"} oidc={auth?.portal?.method === "oidc"} onSignOut={onSignOut} label={t("Sign out of this PC")} />}
+          {onSignOut && <SignOutRow onSignOut={onSignOut} label={t("Sign out of this PC")} />}
           <RemoteActionLogRow />
         </SettingsGroup>
         <SettingsGroup title={t("This device")} section="phone-more">

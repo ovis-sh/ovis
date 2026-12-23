@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 
 import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay-e2ee.ts";
 import { decodeOffer, encodeOffer } from "../../../../packages/mux/relay-offer.ts";
-import type { PairedDevice, PortalStatus, RelayStatus, RemoteAccess, TailscaleAccess } from "../../../../packages/protocol/protocol.ts";
+import type { PairedDevice, RelayStatus, RemoteAccess, TailscaleAccess } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { PhonePlan } from "../lib/phone.ts";
 import { SettingsProvider } from "../lib/settings.ts";
@@ -86,8 +86,6 @@ describe("Connect a phone on a phone", () => {
   let extraCandidates: object[];
   let candidatesRefused: string | null;
   /** the bodies of POST /api/machines/address, and whether the next one is refused as a wrong code */
-  /** what GET /api/portal answers; null: a PC with no Portal (404) */
-  let portalNow: PortalStatus | null;
   let addressAsked: unknown[];
   let addressRefusal: string | null;
   /** holds the next answer of POST /api/machines/address until it resolves */
@@ -128,7 +126,6 @@ describe("Connect a phone on a phone", () => {
     extraCandidates = [];
     candidatesRefused = null;
     addressAsked = [];
-    portalNow = null;
     addressRefusal = null;
     addressGate = null;
     addressAnswer = undefined;
@@ -182,7 +179,6 @@ describe("Connect a phone on a phone", () => {
         if (addressAnswer !== undefined) return Response.json(addressAnswer, { status: 201 });
         return Response.json({ machine: { id: "desk", name: "desk.tail.ts.net", kind: "address", address: "https://desk.tail.ts.net:7317", enabled: true, state: "connecting", error: null, snapshot: null } }, { status: 201 });
       }
-      if (path === "/api/portal") return portalNow === null ? Response.json({ error: { code: "not_found" } }, { status: 404 }) : Response.json(portalNow);
       if (path === "/api/access") return Response.json(accessNow);
       if (path === "/api/access/tailscale/serve") return serveReply();
       if (path === "/api/access/tailscale/open") return openReply();
@@ -688,43 +684,6 @@ describe("Connect a phone on a phone", () => {
       await act(async () => { matchingButton("Get a pairing code", code()).click(); });
       await until(() => text(code()).includes("482 913"), "the code under SSH");
     });
-
-    it("Portal: always a row at the foot of the SSH tab; not installed, one line and How to install, and nothing to press", async () => {
-      const help = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#behind-a-reverse-proxy";
-      const base = { supported: true, min_version: "v2.6.1", phase: "idle", relay: null, url: null, short_url: null, blocked: null, error: null, output: null, auth: { method: "none", issuer: null, allow: [] }, auth_methods: [] };
-      for (const [status, line, link] of [
-        [{ ...base, version: null, usable: false }, "Portal is not installed on this PC.", "How to install"],
-        [{ ...base, version: "v2.5.0", usable: false }, "Update Portal on this PC to v2.6.1 or later.", "How to install"],
-        [{ ...base, version: "v2.7.3", usable: true, blocked: "token_required" }, "Portal needs an access token on this PC.", "How to set up"],
-      ] as const) {
-        portalNow = status as unknown as PortalStatus;
-        const panel = await mountDialog();
-        await until(() => all('[data-testid="portal-row"]', panel()).length === 1, `Portal's row: ${line}`);
-        const row = () => one('[data-testid="portal-row"]', panel());
-        expect(text(row())).toBe(`Portal${line}${link}`);
-        expect(all("a", row()).map((each) => each.getAttribute("href"))).toEqual([help]);
-        expect(all<HTMLButtonElement>("button", row()).length).toBe(0);
-        await page.render(null);
-      }
-    });
-
-    it("Portal: one row at the foot of the SSH tab where this PC has it, its controls behind a press", async () => {
-      portalNow = { supported: true, usable: true, blocked: null, phase: "running", url: "https://desk.portal.example", short_url: null, relay: "https://relay.example", auth: { method: "none", issuer: null, allow: [] }, auth_methods: ["none"], error: null, output: null } as unknown as PortalStatus;
-      const panel = await mountDialog();
-      await until(() => all('[data-testid="portal-row"]', panel()).length === 1, "Portal's row");
-      const row = () => one('[data-testid="portal-row"]', panel());
-      expect(text(row())).toContain("https://desk.portal.example");
-      const toggle = () => matchingButton("Settings", row());
-      expect(toggle().getAttribute("aria-expanded")).toBe("false");
-      await act(async () => { toggle().click(); });
-      // the same one press closes it again: no second Close in a dialog that has its own
-      expect(toggle().getAttribute("aria-expanded")).toBe("true");
-      expect(text(row())).toContain("Stop");
-      await page.render(null);
-      portalNow = null;
-      const without = await mountDialog();
-      expect(all('[data-testid="portal-row"]', without()).length).toBe(0);
-    });
   });
 
   it("offers only the ways this window can use: the relay to its owner on a direct page, Tailscale and SSH where PCs are added from", () => {
@@ -732,7 +691,7 @@ describe("Connect a phone on a phone", () => {
     expect(connectTabs({ sshOffered: true, relay: off, readOnly: false })).toEqual(["relay", "tailscale", "ssh"]);
     expect(connectTabs({ sshOffered: false, relay: relayState(), readOnly: false })).toEqual(["relay"]);
     expect(connectTabs({ sshOffered: true, relay: { ...off, unsupported: true }, readOnly: false })).toEqual(["tailscale", "ssh"]);
-    // a watching device or a Portal visitor cannot use the relay, and the hosted shell already is on it: no tab at all
+    // a watching device cannot use the relay, and the hosted shell already is on it: no tab at all
     expect(connectTabs({ sshOffered: false, relay: relayState(), readOnly: true })).toEqual([]);
     inRelayShell(page);
     expect(connectTabs({ sshOffered: false, relay: relayState(), readOnly: false })).toEqual([]);
@@ -781,22 +740,19 @@ describe("Connect a phone on a phone", () => {
   });
 
   it("pairs a device without signing in with the code wherever the window may pair, and with no address offers the one Tailscale step that makes one", () => {
-    const owner = { readOnly: false, canPair: true, portal: null };
-    // a page on loopback with no Tailscale: the code stays (Portal, a proxy, another PC type it), beside the install step
-    expect(localWays({ ...owner, plan: { kind: "missing" } })).toEqual({ address: null, tailscaleStep: { kind: "missing" }, code: true, portal: false, any: true });
+    const owner = { readOnly: false, canPair: true };
+    // a page on loopback with no Tailscale: the code stays (a proxy, another PC type it), beside the install step
+    expect(localWays({ ...owner, plan: { kind: "missing" } })).toEqual({ address: null, tailscaleStep: { kind: "missing" }, code: true, any: true });
     const command = { kind: "command", command: "tailscale serve --bg --https=443 http://127.0.0.1:7317", url: "https://desk.example.ts.net" } as const;
     expect(localWays({ ...owner, plan: command }).tailscaleStep).toEqual(command);
     const served = localWays({ ...owner, plan: { kind: "served", url: "https://desk.example.ts.net" } });
     expect([served.address, served.tailscaleStep, served.code]).toEqual(["https://desk.example.ts.net", null, true]);
-    // Portal on a loopback page: its address and the code it asks for
-    const portal = { supported: true, phase: "running", usable: true, blocked: null } as unknown as PortalStatus;
-    expect(localWays({ ...owner, portal, plan: { kind: "unknown" } })).toEqual({ address: null, tailscaleStep: null, code: true, portal: true, any: true });
-    // a watching device or a Portal visitor starts nothing on the PC
-    expect(localWays({ readOnly: true, canPair: true, portal: null, plan: { kind: "stopped" } }).any).toBe(false);
-    expect(localWays({ readOnly: false, canPair: false, portal: null, plan: { kind: "unknown" } }).any).toBe(false);
+    // a watching device, or one the PC lets make no code, starts nothing on the PC
+    expect(localWays({ readOnly: true, canPair: true, plan: { kind: "stopped" } }).any).toBe(false);
+    expect(localWays({ readOnly: false, canPair: false, plan: { kind: "unknown" } }).any).toBe(false);
     // the hosted shell keeps its typed code, and offers no Tailscale step for a PC it does not run on
     inRelayShell(page);
-    expect(localWays({ ...owner, plan: { kind: "missing" } })).toEqual({ address: null, tailscaleStep: null, code: true, portal: false, any: true });
+    expect(localWays({ ...owner, plan: { kind: "missing" } })).toEqual({ address: null, tailscaleStep: null, code: true, any: true });
   });
 
 

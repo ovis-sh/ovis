@@ -142,7 +142,6 @@ run_script scripts/account-device-list-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
 run_script scripts/usage-account-management-regression.ts
 run_script scripts/terminal-keyboard-demo-regression.ts
-run_script scripts/portal-regression.ts
 run_script scripts/deep-link-part1-demo-regression.ts
 run_script scripts/deep-link-part2-demo-regression.ts
 run_script scripts/deep-link-part3-demo-regression.ts

@@ -4,7 +4,7 @@
  * so a key lives in only one of them; its header lists the settings files and the register.
  */
 export const SETTINGS_ACCESS_JA: Record<string, string> = {
-"phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH Portal add PC remote PCs": "スマートフォン ブラウザー PC ペアリング コード QR リレー Tailscale Wi-Fi SSH Portal PC を追加 リモート PC",
+"phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH add PC remote PCs": "スマートフォン ブラウザー PC ペアリング コード QR リレー Tailscale Wi-Fi SSH PC を追加 リモート PC",
   "Devices and access": "デバイスとアクセス",
   "Named agent groups": "名前付きエージェントグループ",
   "Agents under workspaces": "ワークスペースの下にエージェント",

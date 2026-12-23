@@ -23,7 +23,7 @@ function makeSessionRoute(
 ): RouteRequest {
   const url = new URL(path, "http://127.0.0.1:17421");
   const request = new Request(url.toString(), { method: "GET" });
-  const permissions = new PermissionManager(access, { loopback: true, forwarded: false, untilRefused: undefined, portalRecheckMs: undefined });
+  const permissions = new PermissionManager(access, { loopback: true, forwarded: false, untilRefused: undefined });
   return {
     request,
     url,

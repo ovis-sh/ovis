@@ -99,7 +99,7 @@ export type OrbitNode = {
   readonly hostRoutes?: readonly HostRoute[];
   readonly viewerSession?: true;
   readonly rttMs: number | null;
-  /** Null when live presence cannot be verified (cookie browser, Watch/Portal caller, or recently seen without an active session). */
+  /** Null when live presence cannot be verified (cookie browser, Watch caller, or recently seen without an active session). */
   readonly status: StatusDotState | null;
   /** The state word from the list, separate from any route shown beside the dot. */
   readonly state: string;
@@ -107,7 +107,7 @@ export type OrbitNode = {
   readonly routeLabel: string;
   /** True only when live connectivity is confirmed (active device connection or connected remote PC). */
   readonly connected: boolean;
-  /** True only when confirmed offline/disconnected/errored (never true for unverified watch/portal/cookie devices). */
+  /** True only when confirmed offline/disconnected/errored (never true for unverified watch/cookie devices). */
   readonly offline: boolean;
   /** the device this map is looked at on: it always has a place on the map */
   readonly viewer?: true;

@@ -31,7 +31,6 @@ const owner: Access = { level: "full", via: "token", role: "drive" };
 const relayDriver: Access = { level: "full", via: "relay", role: "drive" };
 const watching: Access = { level: "full", via: "relay", role: "watch" };
 const openInstall: Access = { level: "full", via: "open", role: "drive" };
-const portalVisitor: Access = { level: "full", via: "portal", role: "drive" };
 const nobody: Access = { level: "none", reason: "token_required" };
 
 test.each([["the owner directly", owner], ["a relay device that drives", relayDriver]] as const)("%s reads the facts and marks the answer", async (_who, access) => {
@@ -48,7 +47,6 @@ test.each([
   ["a watching device", watching, false],
   ["the connection server's bridge token alone", nobody, true],
   ["a visitor of an open install", openInstall, false],
-  ["a Portal visitor", portalVisitor, false],
 ] as const)("%s is refused, and marks nothing", async (_who, access, bridge) => {
   const read = ask("GET", access, bridge);
   expect((await read.answer).status).toBe(403);

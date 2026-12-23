@@ -34,7 +34,7 @@ export interface RouteRequest extends Pick<PermissionManager, "access" | "ownWin
   readonly requestHost: string | null;
   readonly client: string | null;
   readonly pairedDevice: DeviceMatch | null;
-  readonly requestIngress: (portalShape: boolean) => ObservedIngress;
+  readonly requestIngress: () => ObservedIngress;
   readonly joinViewer: JoinViewer;
   readonly tailscaleControl: boolean;
   readonly authenticated: boolean;

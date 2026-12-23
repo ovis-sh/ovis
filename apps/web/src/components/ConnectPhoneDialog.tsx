@@ -20,14 +20,12 @@ import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { inRelayShell, type RelayState } from "../lib/useRelay.ts";
 import type { PairedDevice } from "../../../../packages/protocol/access.ts";
-import type { PortalStatus, RemoteAccess } from "../../../../packages/protocol/protocol.ts";
+import type { RemoteAccess } from "../../../../packages/protocol/protocol.ts";
 import { CommandToCopy } from "./CommandToCopy.tsx";
 import { RelayTab, type RelayAccount } from "./ConnectPhoneRelayTab.tsx";
 import { PhonePanel } from "./PhonePanel.tsx";
 import { atDots } from "./RelayAddPc.tsx";
 import { SettingsQuery } from "./SettingsControls.tsx";
-import { PortalPanel } from "./PortalPanel.tsx";
-import { usePortal } from "../lib/portal.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { TOUCH_QUERY, type SharedCode, CodeRoute } from "./ConnectPhoneParts.tsx";
 import { UiDialog, UiDialogBody, UiDialogHeader } from "./ui/Dialog.tsx";
@@ -102,11 +100,11 @@ export interface ConnectPhoneDialogProps {
   platform?: string | undefined;
   pairUrl: string | null;
   relay: RelayState;
-  /** a watching device or a Portal visitor: it reads, and starts nothing */
+  /** a watching device: it reads, and starts nothing */
   readOnly: boolean;
   /** turning the relay on closes the open device gate */
   closesGate: boolean;
-  /** a Portal visitor may not start pairing codes (the server refuses it) */
+  /** a device in through the relay may be one the PC lets start no pairing code (startsCodes) */
   canPair: boolean;
   signedIn: boolean;
   accountId?: string | null;
@@ -165,10 +163,9 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
   const opened = useRef(new Set<ConnectTab>());
   if (tab !== null && !waiting) opened.current.add(tab);
   const label: Record<ConnectTab, string> = { relay: t("Ovis relay"), tailscale: "Tailscale", ssh: "SSH" };
-  const { status: portal } = usePortal();
-  const local = localWays({ plan, readOnly, canPair, portal });
+  const local = localWays({ plan, readOnly, canPair });
   // the one step this PC's own Tailscale still needs, at the top of the Tailscale tab
-  const tailnetStep = localWays({ plan: tailscale, readOnly, canPair, portal: null }).tailscaleStep;
+  const tailnetStep = localWays({ plan: tailscale, readOnly, canPair }).tailscaleStep;
   // the dialog's one six-digit code, kept while the view that shows it changes (Pair with a code, the relay tab's top)
   const sharedCode = useRef<SharedCode>({ code: null, wanted: false });
   // the six-digit code a device types where it opens this PC's Ovis: under the relay tab, else under SSH. Where the
@@ -204,7 +201,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
         )}
         <UiDialogBody className="connect-phone-body flex flex-col gap-4 overflow-y-auto [&>*]:shrink-0">
           {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
-          {tab === null && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
+          {tab === null && !waiting && <LocalWay pairUrl={pairUrl} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
           {opened.current.has("tailscale") && tabs.includes("tailscale") && (
             <div className="connect-tab flex flex-col gap-3 min-w-0 [&_p]:m-0 [&[hidden]]:hidden" data-tab-panel="tailscale" hidden={tab !== "tailscale"}>
               {tailnetStep !== null && <div className="connect-tailscale-step flex flex-col gap-2 pb-3 border-b border-border" data-tailscale={tailnetStep.kind}><TailscaleStep step={tailnetStep} platform={platform} onAccess={setFresh} /></div>}
@@ -215,7 +212,6 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
             <div className="connect-tab flex flex-col gap-3 min-w-0 [&_p]:m-0 [&[hidden]]:hidden" data-tab-panel="ssh" hidden={tab !== "ssh"}>
               <SshTab found={found} machines={machines} onAddPc={onAddPc!} onConnectMachine={onConnectMachine} />
               {codeTab === "ssh" && pairByCode}
-              {portal?.supported === true && <PortalRow readOnly={readOnly} status={portal} />}
             </div>
           )}
           {opened.current.has("relay") && tabs.includes("relay") && (
@@ -538,28 +534,26 @@ export interface LocalWays {
   tailscaleStep: Extract<PhonePlan, { kind: "missing" | "stopped" | "command" }> | null;
   /**
    * a six-digit code: with a QR code where the page knows an address a phone opens, else typed where this PC's Ovis is
-   * open another way (Portal, a proxy, another PC adding it by its address)
+   * open another way (a proxy, another PC adding it by its address)
    */
   code: boolean;
-  portal: boolean;
   any: boolean;
 }
 
 /**
- * The ways to pair a device without signing in: an address a phone opens, the pairing code, Portal, and with no
+ * The ways to pair a device without signing in: an address a phone opens, the pairing code, and with no
  * address the one Tailscale step that would make one.
  */
-export function localWays({ plan, readOnly, canPair, portal }: { plan: PhonePlan; readOnly: boolean; canPair: boolean; portal: PortalStatus | null }): LocalWays {
+export function localWays({ plan, readOnly, canPair }: { plan: PhonePlan; readOnly: boolean; canPair: boolean }): LocalWays {
   const shell = inRelayShell();
   const address = plan.kind === "here" || plan.kind === "served" ? plan.url : null;
   const tailscaleStep = address === null && !readOnly && !shell && (plan.kind === "missing" || plan.kind === "stopped" || plan.kind === "command") ? plan : null;
   const code = canPair && !readOnly;
-  const portalShown = portal?.supported === true && (portal.phase !== "idle" || (portal.usable && portal.blocked === null));
-  return { address, tailscaleStep, code, portal: portalShown, any: address !== null || tailscaleStep !== null || code || portalShown };
+  return { address, tailscaleStep, code, any: address !== null || tailscaleStep !== null || code };
 }
 
 /**
- * Pair with a code: the six-digit code a device types where it opens this PC's Ovis (its Tailscale address, Portal, a
+ * Pair with a code: the six-digit code a device types where it opens this PC's Ovis (its Tailscale address, a
  * proxy, another PC adding this one by its https address). Made on a press, as the relay tab opens by itself.
  */
 function PairByCode({ shared, phone }: { shared: MutableRefObject<SharedCode>; phone: boolean }) {
@@ -572,46 +566,8 @@ function PairByCode({ shared, phone }: { shared: MutableRefObject<SharedCode>; p
   );
 }
 
-/** where the guide says how to install Portal and run it with a token (docs/guide.md) */
-const PORTAL_HELP = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#behind-a-reverse-proxy";
-
-/**
- * Portal at the foot of the SSH tab, always: one row. Where it can run, its controls (PortalPanel) behind Settings; where it
- * cannot (not installed, too old, or no token here), one line why and the guide's way to it, and nothing to press.
- */
-function PortalRow({ readOnly, status }: { readOnly: boolean; status: PortalStatus }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const ready = status.phase !== "idle" || (status.usable && status.blocked === null);
-  if (!ready) {
-    const [line, link] = !status.usable
-      ? [status.version === null ? t("Portal is not installed on this PC.") : t("Update Portal on this PC to {version} or later.", { version: status.min_version }), t("How to install")]
-      : [status.blocked === "serve_only" ? t("Portal is off while only tailscale serve may reach this PC.") : t("Portal needs an access token on this PC."), t("How to set up")];
-    return (
-      <section className="connect-section connect-portal flex flex-col gap-2 pt-3 border-t border-border" aria-label="Portal" data-testid="portal-row">
-        <div className="connect-portal-row flex items-center gap-2 min-w-0">
-          <span className="settings-label">Portal</span>
-          <span className="settings-hint connect-portal-state flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{line}</span>
-          <ExternalLink kind="link" className="settings-link connect-portal-help" href={PORTAL_HELP}>{link}</ExternalLink>
-        </div>
-      </section>
-    );
-  }
-  return (
-    <section className="connect-section connect-portal flex flex-col gap-2 pt-3 border-t border-border" aria-label="Portal" data-testid="portal-row">
-      <div className="connect-portal-row flex items-center gap-2 min-w-0">
-        <span className="settings-label">Portal</span>
-        <span className="settings-hint connect-portal-state flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{status.url ?? (status.phase === "idle" ? t("Not running") : t("Starting…"))}</span>
-        <button type="button" className="btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen((shown) => !shown)}>{t("Settings")}</button>
-      </div>
-      {open && <div id={id}><PortalPanel readOnly={readOnly} /></div>}
-    </section>
-  );
-}
-
 /** With no way to add a PC on this page (a phone's page, the hosted shell, a device that only watches), what pairs a device without signing in. */
-function LocalWay({ pairUrl, readOnly, local, phone, platform, onAccess }: { pairUrl: string | null; readOnly: boolean; local: LocalWays; phone: boolean; platform: string | undefined; onAccess: (access: RemoteAccess) => void }) {
+function LocalWay({ pairUrl, local, phone, platform, onAccess }: { pairUrl: string | null; local: LocalWays; phone: boolean; platform: string | undefined; onAccess: (access: RemoteAccess) => void }) {
   const t = useT();
   if (!local.any) return <p className="settings-description">{t("Open Ovis on the PC itself to add a connection.")}</p>;
   // the hosted shell's page is no address of this PC: its code is typed, as before
@@ -634,15 +590,9 @@ function LocalWay({ pairUrl, readOnly, local, phone, platform, onAccess }: { pai
       {local.code && (
         <section className={sectionClass} aria-label={t("Pairing code")}>
           <p className="settings-label">{t("Pairing code")}</p>
-          {codeUrl === null && <p className="settings-description">{t("Type it on the other device where it opens this PC's Ovis: at its Portal address, through a proxy, or from another PC adding this one by its address.")}</p>}
+          {codeUrl === null && <p className="settings-description">{t("Type it on the other device where it opens this PC's Ovis: through a proxy, or from another PC adding this one by its address.")}</p>}
           {/* the hosted shell makes its code on a press: opening the sheet there asks the PC for nothing */}
           <CodeRoute pairUrl={codeUrl} startAtOnce={!inRelayShell()} phone={phone} compact />
-        </section>
-      )}
-      {local.portal && (
-        <section className={sectionClass} aria-label="Portal">
-          {/* the hosted shell is no local window of this PC: its Portal controls stay read-only there */}
-          <PortalPanel readOnly={readOnly || inRelayShell()} />
         </section>
       )}
     </>

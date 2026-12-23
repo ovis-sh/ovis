@@ -75,7 +75,7 @@ const STRAY = [
 
 const device = { id: "d1", label: "Phone", role: "watch" as const };
 const watching: Access = { level: "full", role: "watch", via: "device", device };
-const watcher = new PermissionManager(watching, { loopback: false, forwarded: false, portalRecheckMs: undefined, untilRefused: undefined });
+const watcher = new PermissionManager(watching, { loopback: false, forwarded: false, untilRefused: undefined });
 const watched = (pathname: string, target: HostTarget): string =>
   watcher.refusal(pathname, "GET", target, { bridgeAuthorized: false, funnel: false, provisional: false })?.code ?? "read";
 

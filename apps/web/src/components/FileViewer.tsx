@@ -109,7 +109,7 @@ export interface FileViewerProps {
   onKind?: (kind: ViewedKind, path: string) => void;
   /** moves a popup's file beside its pane, where it can stand there */
   onShowBeside?: (() => void) | undefined;
-  /** this browser drives the PC (not a watching device, a Portal visitor or an open LAN window): with Settings → Edit text files on, a text file can be edited */
+  /** this browser drives the PC (not a watching device or an open LAN window): with Settings → Edit text files on, a text file can be edited */
   editable?: boolean;
 }
 

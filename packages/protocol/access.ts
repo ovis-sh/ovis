@@ -1,6 +1,4 @@
-import type { PortalSignIn } from "./portal.ts";
-
-export type AccessVia = "local" | "tailscale" | "device" | "token" | "open" | "portal" | "relay";
+export type AccessVia = "local" | "tailscale" | "device" | "token" | "open" | "relay";
 export type AccessRefusal = "other_user" | "pairing_required" | "token_required" | "locked" | "strict" | "tailnet_blocked";
 /** What a paired device may do: drive (type, answer, manage) or only watch. */
 export type DeviceRole = "drive" | "watch";
@@ -56,13 +54,6 @@ export function inferDeviceKind(label: string): DeviceKind | undefined {
   return undefined;
 }
 
-/** Who Portal's own sign-in let in, as it states it to the app (server/access.ts `portalLogin`). */
-export interface PortalLogin {
-  /** the wallet address, link name, or verified email or sub:<id> that signed in */
-  readonly user: string;
-  readonly method: PortalSignIn;
-}
-
 /** GET /api/health `auth`: `authenticated` is whether this request got in; `required` is the opposite, kept for older clients. */
 export interface HealthAuth {
   readonly required: boolean;
@@ -71,8 +62,6 @@ export interface HealthAuth {
   /** with `via: "token"`: the token came in an `Authorization` header (a proxy sends it), so signing out of this browser would change nothing */
   readonly bearer?: true;
   readonly role?: DeviceRole;
-  /** with `via: "portal"`: who signed in through Portal */
-  readonly portal?: PortalLogin;
   readonly reason?: AccessRefusal;
   /**
    * account-opens-all/1: this request is this PC's own window (loopback with no proxy, or the access token from there),
@@ -114,8 +103,8 @@ export interface DirectExposure {
 
 /** The configured bind address, read from its literal (`bindScope` in server/access.ts): never a DNS lookup or the request's Host. */
 export type BindScope = "loopback" | "tailnet" | "other";
-/** How this one request arrived, as far as it proves (`observedIngress` in server/access.ts); not how every device reaches the server. `direct`: no proxy said it forwarded the request, which a proxy that adds nothing (an SSH tunnel, nginx's bare `proxy_pass`) also looks like. `portal`: Portal vouched for the request with its proof, whatever signed it in (the token or a paired device too), or, running with no sign-in and so with no proof, it came from this PC in the shape Portal forwards to an address that Portal serves. */
-export type ObservedIngress = "direct" | "proxy" | "tailscale" | "funnel" | "unknown" | "relay" | "portal";
+/** How this one request arrived, as far as it proves (`observedIngress` in server/access.ts); not how every device reaches the server. `direct`: no proxy said it forwarded the request, which a proxy that adds nothing (an SSH tunnel, nginx's bare `proxy_pass`) also looks like. */
+export type ObservedIngress = "direct" | "proxy" | "tailscale" | "funnel" | "unknown" | "relay";
 
 /**
  * GET /api/health (both scopes), authenticated requests only, a watching device's included:
