@@ -14,7 +14,7 @@ import { focusWorkspaceListToggle } from "../lib/focus.ts";
 import { useT } from "../lib/i18n.ts";
 import type { RenameRequest } from "../lib/useRenameRequest.ts";
 import { autoTabLabel, customTabLabel, tabLabel } from "../lib/tabName.ts";
-import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
+import { shownTabLabels, subscribeTabLabels, tabLabelLine } from "../lib/tabLabels.ts";
 import { STRIP_AT_REST, stripPlaced, stripScrolled, stripSelected, type StripScroll } from "../lib/tabStripScroll.ts";
 import { TAB_MIN_WIDTH, tabsInRow } from "../lib/tabOverflow.ts";
 import { offeredTabs, stillOffered, tabsToBulkClose, type TabCloseScope, type TabOffer } from "../lib/tabBulkClose.ts";
@@ -329,10 +329,12 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const placeOf = (tab: HerdrTab): number => ordered.findIndex((candidate) => candidate.tab_id === tab.tab_id) + 1;
   const givenName = (tab: HerdrTab): string => sent?.tabId === tab.tab_id ? sent.label : tabLabel(tab, t, placeOf(tab));
   // a tab herdr still names by its number shows a few words of its first message (#2019); never herdr's own label
-  const nameOf = (tab: HerdrTab, own: readonly HerdrPane[] = panesOf(tab)): string => {
+  const nameOf = (tab: HerdrTab, own: readonly HerdrPane[] = panesOf(tab), lineOf?: typeof tabLabelLine): string => {
     if (!settings.autoTabNames || sent?.tabId === tab.tab_id) return givenName(tab);
-    return autoTabLabel(tab, own, machineId, firstLines, placeOf(tab)) ?? givenName(tab);
+    return autoTabLabel(tab, own, machineId, firstLines, placeOf(tab), lineOf) ?? givenName(tab);
   };
+  // the tab and its menu's heading clip the name at their own width, so an agent's title goes there whole
+  const wholeNameOf = (tab: HerdrTab, own?: readonly HerdrPane[]): string => nameOf(tab, own, tabLabelLine);
 
   useEffect(() => {
     rememberViewedPane("tab", machineId, selectedPane.tab_id, selectedPane.pane_id);
@@ -525,7 +527,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const chipName = (tab: HerdrTab, name: string, open: PaneInfo | undefined): string => {
     if (!open || sent?.tabId === tab.tab_id || customTabLabel(tab, placeOf(tab)) !== null) return name;
     // the pane's own name first: a line learned from its terminal's first message never covers it
-    return open.label?.trim() || (settings.autoTabNames ? autoTabLabel(tab, [open], machineId, firstLines, placeOf(tab)) : null) || displayPaneTitle(open);
+    return open.label?.trim() || (settings.autoTabNames ? autoTabLabel(tab, [open], machineId, firstLines, placeOf(tab), tabLabelLine) : null) || displayPaneTitle(open);
   };
   const agentPaneOf = (tab: HerdrTab, own: readonly HerdrPane[]): HerdrPane | undefined => {
     const opens = paneFor(tab, own);
@@ -861,7 +863,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
           const agent = marked?.agent;
           const agentName = agent ? marked?.display_agent?.trim() || agent : null;
           const pickerOpen = picker?.tab.tab_id === tab.tab_id;
-          const name = nameOf(tab, own);
+          const name = wholeNameOf(tab, own);
           const shownName = chipName(tab, name, open);
           const tabStatusId = `${stripId}-desc-${tab.tab_id}`;
           const pinned = pinnedIds.has(tab.tab_id);
@@ -1180,8 +1182,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
         </p>
       )}
       {picker && pickedTab && <RowMenu key={picker.workspaces ? "workspaces" : "tab"} anchor={picker.anchor} point={picker.point} restoreFocusTo={picker.previousFocus}
-        title={picker.workspaces ? t("Move {tab} to", { tab: nameOf(pickedTab) }) : nameOf(pickedTab)}
-        header={<span className={TAB_MENU_TARGET_CLS}>{picker.workspaces ? t("Move {tab} to", { tab: nameOf(pickedTab) }) : nameOf(pickedTab)}</span>}
+        title={picker.workspaces ? t("Move {tab} to", { tab: nameOf(pickedTab) }) : wholeNameOf(pickedTab)}
+        header={<span className={TAB_MENU_TARGET_CLS}>{picker.workspaces ? t("Move {tab} to", { tab: nameOf(pickedTab) }) : wholeNameOf(pickedTab)}</span>}
         items={picker.workspaces ? workspaceItems(pickedTab) : pickerItems(pickedTab, picker.touch, picker.typing === true, picker.offers)} align="start" onClose={() => setPicker(null)} />}
       {moreAnchor && leftOut.length > 0 && <RowMenu anchor={moreAnchor} restoreFocusTo={moreAnchor} title={t("More tabs")} items={leftOut.map(tabItem)} align="start" onClose={() => setMoreAnchor(null)} />}
       {sheet && onSheetClose && <RowMenu anchor={sheet} title={t("Tabs of {workspace}", { workspace: workspace.label })} items={sheetItems()} onClose={onSheetClose} />}

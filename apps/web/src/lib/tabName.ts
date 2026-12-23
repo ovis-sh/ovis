@@ -51,7 +51,8 @@ function isGenericAgentTitle(
  */
 const CONVERSATION_TITLES: ReadonlySet<string> = new Set(["codex", "claude"]);
 
-export function agentPaneName(pane: Partial<TabPane>, uploadFolder?: string): string | null {
+/** `lineOf` words the agent's title: short, or whole (`tabLabelLine`) for a place that clips it at its own width. */
+export function agentPaneName(pane: Partial<TabPane>, uploadFolder?: string, lineOf = shortTabLabel): string | null {
   if (!pane.agent) return null;
   const label = pane.label?.trim();
   if (label) return label;
@@ -60,8 +61,8 @@ export function agentPaneName(pane: Partial<TabPane>, uploadFolder?: string): st
   for (const title of [reported, CONVERSATION_TITLES.has(pane.agent) ? paneTitle({ ...pane, pane_id: "" }) : null]) {
     if (!title || isGenericAgentTitle(title, pane.agent, pane)) continue;
     const text = stripPaneChrome(title, pane.agent).trim().replace(/^[^\p{L}\p{N}@]+/u, "");
-    const short = shortTabLabel(text, uploadFolder);
-    if (short !== null) return short;
+    const line = lineOf(text, uploadFolder);
+    if (line !== null) return line;
   }
   return null;
 }
@@ -110,13 +111,13 @@ export function learnedAgentTitle(
  * its first message (lib/tabLabels.ts): only while herdr names it by its number, never over a name
  * someone gave it (Rename tab, the New tab dialog's Name, a script, an agent's name typed as one).
  * `panes` are the tab's, in the order whose label wins; null when none has one. The tab's hover
- * stays its pane's title.
+ * stays its pane's title. `lineOf` is `agentPaneName`'s.
  */
-export function autoTabLabel(tab: Pick<HerdrTab, "label" | "number">, panes: readonly TabPane[], machineId: string, labels: Readonly<Record<string, string>>, place: number = tab.number): string | null {
+export function autoTabLabel(tab: Pick<HerdrTab, "label" | "number">, panes: readonly TabPane[], machineId: string, labels: Readonly<Record<string, string>>, place: number = tab.number, lineOf = shortTabLabel): string | null {
   if (customTabLabel(tab, place) !== null) return null;
   for (const pane of panes) {
     const learned = labels[tabLabelKey(machineId, pane)];
-    const label = agentPaneName(pane, pasteFolder(machineId)) ?? (learned && !attachmentTabLabel(learned) ? learned : null);
+    const label = agentPaneName(pane, pasteFolder(machineId), lineOf) ?? (learned && !attachmentTabLabel(learned) ? learned : null);
     if (label) return label;
   }
   return null;

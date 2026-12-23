@@ -7,7 +7,7 @@ import type { PaneInfo, SessionSnapshot, WorkspaceInfo } from "../../../../packa
 import { AppLayoutContext, appLayoutOf, type LayoutOffer } from "../lib/machineContext.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
-import { TabStrip } from "./TabStrip.tsx";
+import { TabStrip, type TabStripProps } from "./TabStrip.tsx";
 import { paneDrag } from "../lib/paneDrag.ts";
 
 const TUI = appLayoutOf({ version: "0.9.5", protocol: 22 });
@@ -308,6 +308,35 @@ describe("the tab strip on a PC the Herdr app lays out", () => {
     await drawSplit(split(""));
     expect(chip()).toBe("Tab 1");
     expect(marks()).toBe(1);
+  });
+
+  it("draws an agent's title whole on its tab and over the tab's menu, and short in a sentence and the list of tabs", async () => {
+    const title = "Investigate why the retry budget is spent before the first request leaves the queue";
+    const lead: PaneInfo = { ...pane("w1", "w1:t1"), agent: "claude", title };
+    const shown: SessionSnapshot = { ...snapshot, panes: [lead, ...snapshot.panes.slice(1)] };
+    const drawTitled = (list: Partial<TabStripProps> = {}) => page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+      createElement(TabStrip, { snapshot: shown, workspace: shown.workspaces[0]!, selectedPane: lead, onSelectPane: () => {}, onNewTab: () => {}, onNewTerminal: async () => {}, ...list }))));
+    await drawTitled({ onMoveToWorkspace: async () => {} });
+    expect(tab().querySelector('[class="tab-strip-label"]')?.textContent).toBe(title);
+    await contextMenu(tab());
+    expect(page.window.document.querySelector(".tab-strip-menu-target")?.textContent).toBe(title);
+    await pressMenu("move-workspace");
+    expect(page.window.document.querySelector(".tab-strip-menu-target")?.textContent).toBe("Move Investigate why the\u2026 to");
+    expect(menu()?.getAttribute("aria-label")).toBe("Move Investigate why the\u2026 to");
+    await page.render(null);
+    await drawTitled({ sheet: page.window.document.body as unknown as HTMLElement, onSheetClose: () => {} });
+    expect(menuButtons().find((item) => item.dataset["item"] === "tab:w1:t1")?.textContent).toBe("Investigate why the\u2026");
+  });
+
+  it("draws the open pane's agent title whole on a phone's split tab", async () => {
+    const title = "Investigate why the retry budget is spent before the first request leaves the queue";
+    const lead: PaneInfo = { ...pane("w1", "w1:t1"), agent: "claude", title: "Review the parser" };
+    const open: PaneInfo = { ...pane("w1", "w1:t1"), pane_id: "w1:t1:q", terminal_id: "w1:t1:q:term", agent: "claude", title };
+    const shown: SessionSnapshot = { ...snapshot, tabs: snapshot.tabs.map((entry) => entry.tab_id === "w1:t1" ? { ...entry, pane_count: 2 } : entry), panes: [lead, open, ...snapshot.panes.slice(1)] };
+    window.matchMedia = (query: string) => ({ ...media, matches: query.includes("(max-width: 768px)") && !query.includes("max-height") }) as unknown as MediaQueryList;
+    await page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+      createElement(TabStrip, { snapshot: shown, workspace: shown.workspaces[0]!, selectedPane: open, onSelectPane: () => {}, onNewTab: () => {}, onNewTerminal: async () => {} }))));
+    expect(tab().querySelector('[class="tab-strip-label"]')?.textContent).toBe(title);
   });
 
   it("leaves a tab's unfinished name behind when the strip moves to another workspace", async () => {
