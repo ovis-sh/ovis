@@ -15,8 +15,7 @@ const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
 /** The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts). */
-export function createNext(runtime: Runtime): Next {
-  const list = new List(runtime, hostname());
+export function createNext(runtime: Runtime, list = new List(runtime, hostname())): Next {
   return {
     async fetch(request, until) {
       const { pathname } = new URL(request.url);
@@ -28,32 +27,36 @@ export function createNext(runtime: Runtime): Next {
   };
 }
 
-/** How many bytes a reader may fall behind. It is cut off then, connects again and is told everything afresh. */
-const BEHIND = 1_000_000;
 /** A line that says nothing, so that no proxy takes a quiet stream for a dead one. */
 const PULSE_MS = 15_000;
 
+/** The list, as it changes. One event waits for the reader at a time: whoever is slower than the changes gets everything afresh after it. */
 function events(list: List, until: Until | undefined): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
   const end = (): void => { for (const stop of ends.splice(0)) stop(); };
+  let behind = false;
   const body = new ReadableStream<Uint8Array>({
     async start(stream) {
       let open = true;
-      const close = (): void => { if (open) stream.close(); end(); };
-      const write = (text: string): void => {
-        if (!open) return;
-        if ((stream.desiredSize ?? 0) <= 0) return close();
-        stream.enqueue(encoder.encode(text));
-      };
+      const free = (): boolean => (stream.desiredSize ?? 0) > 0;
       ends.push(() => { open = false; });
-      if (until) ends.push(until(close));
-      const pulse = setInterval(() => write(":\n\n"), PULSE_MS);
+      if (until) ends.push(until(() => { if (open) stream.close(); end(); }));
+      const pulse = setInterval(() => { if (free()) stream.enqueue(encoder.encode(":\n\n")); }, PULSE_MS);
       ends.push(() => clearInterval(pulse));
-      const stop = await list.listen((event: Event) => write(`data: ${JSON.stringify(event)}\n\n`));
+      const stop = await list.listen((event) => {
+        behind ||= !free();
+        if (!behind) stream.enqueue(encoder.encode(line(event)));
+      });
       if (open) ends.push(stop); else stop();
     },
+    pull(stream) {
+      if (behind) stream.enqueue(encoder.encode(line(list.all())));
+      behind = false;
+    },
     cancel: end,
-  }, new ByteLengthQueuingStrategy({ highWaterMark: BEHIND }));
+  }, { highWaterMark: 1 });
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }
+
+const line = (event: Event): string => `data: ${JSON.stringify(event)}\n\n`;

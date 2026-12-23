@@ -19,10 +19,14 @@ export class List {
   /** Tells `listener` everything, then each change, until the function it answers is called. */
   async listen(listener: (event: Event) => void): Promise<() => void> {
     await this.refresh();
-    listener({ type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity) });
+    listener(this.all());
     this.#listeners.add(listener);
     void this.#watch();
     return () => { this.#listeners.delete(listener); };
+  }
+
+  all(): Event {
+    return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity) };
   }
 
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */

@@ -90,8 +90,9 @@ export type Entity = z.infer<typeof Entity>;
 export const keyOf = (entity: Entity): string => entity.kind === "pc" ? "pc" : `${entity.kind}:${entity.id}`;
 
 /**
- * One event. `all` comes first on every connection and replaces everything known, so there is nothing to catch up on
- * after a lost one. A `change` carries whole entities, never parts, and the keys of those that are gone.
+ * One event. `all` comes first on every connection, and again to a reader too slow for the changes; it replaces
+ * everything known, so there is nothing to catch up on. A `change` carries whole entities, never parts, and the keys
+ * of those that are gone.
  */
 export const Event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all"), entities: z.array(z.unknown()) }),

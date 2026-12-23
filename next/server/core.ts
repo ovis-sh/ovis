@@ -47,9 +47,9 @@ type FirstTurns = Map<string, number>;
 function statusOf({ address, turn, labels }: Terminal, state: string | null | undefined, first: FirstTurns): Status {
   if (state === "working" || state === "blocked") return state;
   if (state !== "done" && state !== "idle") return "unknown";
-  const seen = labels["herdr.seen"];
+  const seen = Number.parseInt(labels["herdr.seen"] ?? "", 10);
   const now = turn ?? 0;
-  if (seen !== undefined) return now > Number(seen) ? "done" : "idle";
+  if (!Number.isNaN(seen)) return now > seen ? "done" : "idle";
   return now > (first.get(address) ?? now) ? "done" : state;
 }
 
