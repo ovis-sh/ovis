@@ -12,7 +12,7 @@ const { read, detail } = jsonlRecords({
 });
 let written = 0;
 /** A line that follows the one written before it, or `parent`. */
-function line(value: Json, parent = `${written}`): string {
+function line(value: Json, parent: string | null = `${written}`): string {
   return `${JSON.stringify({ ...value, id: `${++written}`, parent })}\n`;
 }
 const said = (text: string, type = "user"): Json => ({ type, at: null, text, files: [] });
@@ -66,4 +66,21 @@ it("leaves out what somebody went back behind, and says so to who has read it", 
   appendFileSync(file, line(said("right"), start));
   expect(words((await read(file))!.entries)).toEqual(["start", "right"]);
   expect(await read(file, { after })).toBeNull();
+});
+
+it("goes back to the beginning, to a message far above, and to one on a way that was left", async () => {
+  const far = record(line(said("start"))), first = `${written}`;
+  for (let at = 0; at < 40; at++) appendFileSync(far, line({ ...said(`wrong ${at}`, "text"), more: "x".repeat(9_000) }));
+  const { after } = (await read(far))!;
+  appendFileSync(far, line(said("right"), first));
+  expect(await read(far, { after })).toBeNull();
+  expect(words((await read(far))!.entries)).toEqual(["start", "right"]);
+
+  const file = record(line(said("one")), line(call("build")));
+  const waiting = (await read(file))!, left = `${written}`;
+  appendFileSync(file, line(said("anew"), null));
+  expect(await read(file, { after: waiting.after })).toBeNull();
+  expect(words((await read(file))!.entries)).toEqual(["anew"]);
+  appendFileSync(file, line(said("back again"), left));
+  expect(words((await read(file))!.entries)).toEqual(["one", "build null", "back again"]);
 });

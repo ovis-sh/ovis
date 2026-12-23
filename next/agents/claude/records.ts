@@ -1,10 +1,10 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
 
-const HOME = process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude");
+const HOME = process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
 const of: Records["of"] = async ({ folder, processes, session }) => {
@@ -14,7 +14,7 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
     if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
     names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
-  const ids = [...names, session ?? ""].filter((name) => /^[\da-f-]{36}$/.test(name));
+  const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
   const projects = await readdir(join(HOME, "projects")).catch(() => []);
   const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
   const found = await Promise.all(files.map(async ({ project, name }) => {
@@ -46,7 +46,7 @@ function tell(line: Json): Told[] {
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text));
-    if (/^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1));
+    if (!origin && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1));
     // a long paste stands in tags for the model, and without them on the screen
     return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
   };
