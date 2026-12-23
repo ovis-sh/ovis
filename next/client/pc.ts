@@ -15,8 +15,10 @@ export interface PcView {
 /** What is kept of a PC between two visits. */
 export interface PcKept { entities: readonly unknown[]; seen: number }
 
-/** The PC says something every 15 seconds; one this quiet is gone, though the browser may not have noticed. */
-const SILENT_MS = 40_000;
+/** The PC says something every 3 seconds; one this quiet is gone, though the browser may not have noticed. */
+const SILENT_MS = 8_000;
+/** How much longer a bad network may take until the first word. */
+const REACH_MS = 12_000;
 
 /** So long a connection may be gone before a person is told. */
 const BRIEF_MS = 4_000;
@@ -80,8 +82,8 @@ export class PcConnection {
   /** Reads the stream to its end, and says what that end means. */
   async #listen(): Promise<"lost" | "signed_out"> {
     const stream = this.#stream = new AbortController();
-    const silence = setInterval(() => { if (Date.now() - this.#heard > SILENT_MS) stream.abort(); }, 5_000);
-    this.#heard = Date.now();
+    const silence = setInterval(() => { if (Date.now() - this.#heard > SILENT_MS) stream.abort(); }, 1_000);
+    this.#heard = Date.now() + REACH_MS;
     try {
       const answer = await fetch(`${this.address}/v1/events`, { signal: stream.signal });
       if (answer.status === 401 || answer.status === 403) return "signed_out";

@@ -43,6 +43,13 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".connections").getByText(/No connection/));
     equal(await top(), before);
   } },
+
+  "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
+    await open("/next/");
+    await see(page.getByText("첫 화면 문구"));
+    pcs.get("")!.hung = true;
+    await page.locator(".connections").getByText(/No connection/).waitFor({ timeout: 15_000 });
+  } },
 };
 
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
