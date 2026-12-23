@@ -45,6 +45,13 @@ case $name in cell*) cell ;; esac
 case $name in bad*) slow wifi "delay 150ms 40ms loss 5%" ;; esac
 case $name in awful*) slow wifi "delay 300ms 80ms loss 15%" ;; esac
 
+# Another program in the same network, for comparison: RUN="..." net.sh bad
+if [ -n "$RUN" ]; then
+  mkdir -p /etc/netns/phone; echo "nameserver 127.0.0.1" > /etc/netns/phone/resolv.conf # a phone keeps names it has looked up
+  P dnsmasq --no-resolv --server=1.1.1.1 --min-cache-ttl=3600
+  P sh -c "$RUN" 2>&1 | tee "$dir/out.txt"
+  exit
+fi
 mkfifo "$dir/in"
 P /trial/phone -dir "$dir" < "$dir/in" > "$dir/out.txt" 2>&1 &
 exec 3> "$dir/in"

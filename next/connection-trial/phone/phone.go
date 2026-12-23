@@ -34,8 +34,9 @@ const (
 	replyWithin = 4 * time.Second // a PC that takes longer over a standing tunnel is taken for gone
 )
 
-// attemptTimes: a first attempt that gets stuck is given up early, later ones get longer in case the network is slow.
-var attemptTimes = []time.Duration{4 * time.Second, 8 * time.Second, 12 * time.Second}
+// attemptTimes is how long a first and a later attempt may take. A connection takes about eight round trips, so giving
+// up after 4 s threw away every fourth good attempt on a slow network (300 ms more, 5 % loss each way).
+var attemptTimes = []time.Duration{8 * time.Second, 12 * time.Second}
 
 // Screen is the app's page. Show gets the whole state as JSON whenever it changes.
 type Screen interface{ Show(state string) }

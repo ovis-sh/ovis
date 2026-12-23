@@ -57,11 +57,12 @@ type Options struct {
 }
 
 type PC struct {
-	opt    Options
-	server *tailcat.Server
-	proxy  *httputil.ReverseProxy
+	opt   Options
+	proxy *httputil.ReverseProxy
+	stop  context.CancelFunc
 
 	mu          sync.Mutex
+	server      *tailcat.Server
 	saved       saved
 	secret      string // of the code on the screen, "" when there is none
 	secretUntil time.Time
@@ -90,32 +91,78 @@ func Start(ctx context.Context, opt Options) (*PC, error) {
 	if opt.Target != "" {
 		p.proxy = httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: opt.Target})
 	}
-	logf := logger.Discard
-	if opt.Verbose {
-		logf = logger.Logf(func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
+	if err := p.open(ctx); err != nil {
+		return nil, err
 	}
-	p.server = &tailcat.Server{
+	ctx, p.stop = context.WithCancel(context.Background())
+	go p.reopenAfterSleep(ctx)
+	return p, nil
+}
+
+// open puts the PC on its relay. The address stays the same, because key and relay do.
+func (p *PC) open(ctx context.Context) error {
+	logf := logger.Discard
+	if p.opt.Verbose {
+		logf = func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
+	}
+	server := &tailcat.Server{
 		Key: p.saved.Key, PresharedKey: p.saved.PSK, Region: p.saved.Region,
 		AllowClient: p.allow, Logf: logf,
 	}
-	ln, err := p.server.Listen(ctx, "tcp", ":80")
+	ln, err := server.Listen(ctx, "tcp", ":80")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	web := &http.Server{
 		Handler: http.HandlerFunc(p.serve),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			k, _ := p.server.PeerKey(c.RemoteAddr()) // WireGuard proved this key; nothing a phone sends can change it
+			k, _ := server.PeerKey(c.RemoteAddr()) // WireGuard proved this key; nothing a phone sends can change it
 			return context.WithValue(ctx, deviceKey{}, k)
 		},
 	}
 	go web.Serve(ln)
-	return p, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.server = server
+	return nil
+}
+
+// reopenAfterSleep makes a new tunnel when the PC was asleep. Its connection to the relay is dead by then, and Tailcat
+// finds out only when the relay has been silent for two minutes: it looks for sleep itself, but acts on it only after
+// ten minutes of it.
+func (p *PC) reopenAfterSleep(ctx context.Context) {
+	for last := time.Now().Round(0); ; { // Round(0): the clock on the wall, which goes on while the PC sleeps
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		now := time.Now().Round(0)
+		slept := now.Sub(last) > 5*time.Second
+		last = now
+		if !slept {
+			continue
+		}
+		p.tunnel().Close()
+		if err := p.open(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "opening the tunnel again:", err)
+			last = time.Time{} // once more in a second
+		}
+	}
+}
+
+func (p *PC) tunnel() *tailcat.Server {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.server
 }
 
 type deviceKey struct{}
 
-func (p *PC) Close() { p.server.Close() }
+func (p *PC) Close() {
+	p.stop()
+	p.tunnel().Close()
+}
 
 func (p *PC) load(ctx context.Context) error {
 	b, err := os.ReadFile(filepath.Join(p.opt.Dir, "pc.json"))
@@ -221,7 +268,7 @@ func (p *PC) Remove(keyOrName string) bool {
 	p.saved.Devices = slices.Delete(p.saved.Devices, i, i+1)
 	p.save()
 	p.mu.Unlock()
-	p.server.DisconnectClient(k)
+	p.tunnel().DisconnectClient(k)
 	return true
 }
 
@@ -254,10 +301,15 @@ func (p *PC) serve(w http.ResponseWriter, r *http.Request) {
 	case "/_trial/answer":
 		p.answer(w, r, name)
 	case "/_trial/log":
-		f, err := os.OpenFile(filepath.Join(p.opt.Dir, "phone-"+k.ShortString()[1:6]+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		// Read whole and written at once: a phone that sends a piece again must not mix it with the first one.
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if err == nil {
-			_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, 1<<20))
-			f.Close()
+			var f *os.File
+			name := strings.NewReplacer("/", "_", "+", "-").Replace(k.ShortString()[1:6])
+			if f, err = os.OpenFile(filepath.Join(p.opt.Dir, "phone-"+name+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, err = f.Write(b)
+				f.Close()
+			}
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
