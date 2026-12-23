@@ -46,6 +46,11 @@ const CARDS: Record<string, { kind: string; title?: string; question?: string; b
   "goal-active": { kind: "menu", title: "Goal active", labels: ["Close"] },
 };
 
+/** Claude's input box with its footer, as it stands under all it wrote while no dialog is open */
+const BOX = `${"─".repeat(119)}\n❯ \n${"─".repeat(119)}\n  ⏸ manual mode on · ? for shortcuts\n`;
+const APPROVALS = ["approve-bash", "approve-edit", "approve-fetch", "approve-huge", "auto-ask", "approve-bash-46", "approve-bash-30"];
+const HINTS = /(?:tab to amend|enter to confirm) · esc to cancel/;
+
 const drawn = VERSIONS.flatMap((version) => Object.keys(recorded[version]!).map((name) => [version, name] as const));
 
 describe("every dialog Claude Code 2.1.353 and later draws", () => {
@@ -93,6 +98,32 @@ describe("every dialog Claude Code 2.1.353 and later draws", () => {
   });
 });
 
+// what an answered dialog leaves its keys above: plain words, right under them, with no mark of Claude's
+describe("a dialog with output right under its keys is answered", () => {
+  const OUTPUT = ["Running tests", "ok", "AuthenticationFailed", "3 files changed", "Kept · esc to cancel", "Searched 2 patterns · ctrl+o to expand"];
+  const cut = (shown: string, columns: number) => shown.split("\n").map((line) => line.slice(0, columns)).join("\n");
+  const open = (shown: string) => read(shown) !== null || registry.waits("claude", shown);
+
+  test.each(drawn.filter(([version, name]) => open(screen(name, version))))("%s's %s", (version, name) => {
+    for (const output of OUTPUT) expect(open(`${screen(name, version)}${output}\n`), output).toBe(false);
+  });
+
+  // the keys fill the pane's line almost to its end, so that the output's first word had no room beside them
+  test.each([
+    ["approve-bash-30", 30, "Running tests"], ["approve-bash-46", 46, "AuthenticationFailed"], ["model", 80, "Model set to sonnet"],
+    ["auto-check", 100, "Auto mode kept"], ["plan", 80, "Starting implementation"],
+  ])("%s at %i columns, under it %j", (name, columns, output) => {
+    expect(open(cut(screen(name), columns))).toBe(true);
+    expect(open(`${cut(screen(name), columns)}${output}\n`)).toBe(false);
+  });
+
+  test.each(["Esc to cancel · Tab to amend", "Esc to cancel · ctrl+x ctrl+k twice to stop background agents", "tab to amend · esc to skip"])("under %j", (hints) => {
+    const asked = screen("approve-bash-46").replace(HINTS, hints);
+    expect(open(asked)).toBe(true);
+    for (const output of OUTPUT) expect(open(`${asked}${output}\n`), output).toBe(false);
+  });
+});
+
 describe("the auto mode screen that has keys for answers", () => {
   const keys = (shown: string) => {
     const prompt = read(shown);
@@ -114,11 +145,6 @@ describe("the auto mode screen that has keys for answers", () => {
     expect(read(`● It says:\n${screen("auto-check").split("\n").slice(-20).map((line) => `  ${line}`).join("\n")}\n${BOX}`)).toBeNull();
   });
 });
-
-/** Claude's input box with its footer, as it stands under all it wrote while no dialog is open */
-const BOX = `${"─".repeat(119)}\n❯ \n${"─".repeat(119)}\n  ⏸ manual mode on · ? for shortcuts\n`;
-const APPROVALS = ["approve-bash", "approve-edit", "approve-fetch", "approve-huge", "auto-ask", "approve-bash-46", "approve-bash-30"];
-const HINTS = /(?:tab to amend|enter to confirm) · esc to cancel/;
 
 describe("an approval, whatever its line of keys says", () => {
   test.each([
@@ -164,9 +190,16 @@ describe("Claude's line of keys", () => {
     expect(keys(" tab to amend · esc to cancel")).toEqual({ start: 0, end: 0, does: { tab: "amend", esc: "cancel" } });
     expect(keys("text", "", " ↑/↓ to navigate · s to use th", " is session only · enter to save ·", " esc to cancel"))
       .toEqual({ start: 2, end: 4, does: { "↑/↓": "navigate", s: "usethissessiononly", enter: "save", esc: "cancel" } });
-    // one that did not fill its line has no rest under it
-    expect(keys("─".repeat(80), " tab to amend · esc to cancel", " Done")).toBeNull();
-    expect(keys("─".repeat(24), " enter to confirm · esc to", " decline")).toMatchObject({ start: 1, does: { esc: "decline" } });
+    expect(keys(" enter to confirm · esc to", " decline")).toMatchObject({ start: 0, does: { esc: "decline" } });
+    // from Esc's hint on, one that runs over a line's end says only what Claude is known to say: the rest may be output
+    expect(keys(" tab to amend · esc to cancel", " Done")).toBeNull();
+    expect(keys(" enter to confirm · esc to skip")).toMatchObject({ does: { esc: "skip" } });
+    expect(keys(" enter to confirm · esc to", " skip")).toBeNull();
+    // a word that starts a line is no key of one letter: `stop` is not `s to p`
+    expect(keys(" shift+tab to leave for accept edits mode and", " stop · esc to cancel")).toMatchObject({ start: 0, does: { "shift+tab": "leaveforaccepteditsmodeandstop" } });
+    for (const lines of [[" Esc to cancel · ctrl+x ctrl+k twice to", " stop background agents"], [" Esc to cancel · ctrl+x", " ctrl+k twice to stop", " background agents"]]) {
+      expect(keys(...lines), lines[0]).toEqual({ start: 0, end: lines.length - 1, does: { esc: "cancel", "ctrl+xctrl+k": "stopbackgroundagents" } });
+    }
     // another line of keys over it is not its first line
     expect(keys("  ←/→ to adjust", "  enter to save · esc to cancel")).toMatchObject({ start: 1 });
   });

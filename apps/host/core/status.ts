@@ -254,10 +254,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     (pane, panes) => waitingCard(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: cardOpenCode, ompLookups: cardOmp }),
     (paneId, waiting) => { if (current()) cardChanged(paneId, waiting); },
   ), next => { cards = next; });
-  /** when each Claude at rest came to it */
-  const claudeRestedAt = lifetime.map<string, number>();
+  /** when each agent at rest came to it */
+  const restedAt = lifetime.map<string, number>();
   const statusNow = options.statusNow ?? Date.now;
-  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, statusNow() - (claudeRestedAt.get(pane.pane_id) ?? -Infinity) < CARD_RESTED_MS);
+  const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, statusNow() - (restedAt.get(pane.pane_id) ?? -Infinity) < CARD_RESTED_MS);
   const alert = (paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
     push.onStatus(paneId, cards.alerted(paneId, reported), "local", reported).catch(logPushError);
@@ -297,7 +297,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     agy.forget(id);
     codex.working(id, false);
     claudeEnds.forget(id);
-    claudeRestedAt.delete(id);
+    restedAt.delete(id);
     if (change === "absent") {
       failures.forget(id);
       codexChoices.delete(id);
@@ -901,8 +901,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const generation = roster.lifetime(paneId);
     const current = () => !stopped && valid() && roster.lifetime(paneId) === generation;
     cards.reported(paneId, raw);
-    if (agent !== "claude" || !isAgentAtRest(raw)) claudeRestedAt.delete(paneId);
-    else if (!claudeRestedAt.has(paneId)) claudeRestedAt.set(paneId, statusNow());
+    if (!isAgentAtRest(raw)) restedAt.delete(paneId);
+    else if (!restedAt.has(paneId)) restedAt.set(paneId, statusNow());
     turns.get(paneId)?.report(agent, raw);
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.

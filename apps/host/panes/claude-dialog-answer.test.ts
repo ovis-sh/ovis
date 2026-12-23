@@ -58,6 +58,18 @@ test.each([
   });
 });
 
+// 30 columns: the keys fill their line, so that plain output under them could pass for their next line
+test("sends nothing for an approval that was answered in the terminal, with the command's output under its keys", async () => {
+  const screen = claudeScreen("approve-bash-30");
+  await withPane("claude", "blocked", screen, async (pane) => {
+    const prompt = (await card())!;
+    expect(prompt).toMatchObject({ kind: "approval", title: "Bash command" });
+    pane.screen = `${screen}Running tests\n`;
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Yes") })).toMatchObject({ status: 409, code: "prompt_changed" });
+    expect(pane.sent).toEqual([]);
+  });
+});
+
 // a dot inside the dialog is no call's: it marks the row Enter takes
 test.each([["● Delete", "  Keep"], ["  ● Delete", "    Keep"]])("still refuses the answer once a dot in Claude's dialog moved from %j", async (first, second) => {
   const menu = (rows: string[]) => `● Running it\n\n${"─".repeat(80)}\n  Remove the staging database?\n\n${rows.join("\n")}\n\n  enter to choose · esc to cancel\n`;

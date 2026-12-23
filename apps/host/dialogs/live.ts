@@ -95,7 +95,7 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
     : prompt.responder === "omp-question" || prompt.responder === "omp-submit" ? withoutOmpStatusRow(visible, cleanLines) : visible;
   const last = shown.at(-1) ?? "";
   // the keys Claude's dialog ends in, a line that is nothing else (claude-keys.ts)
-  const keys = prompt.responder.startsWith("claude-") ? claudeKeys(shown, shown.length - 1, { screen: cleanLines }) : null;
+  const keys = prompt.responder.startsWith("claude-") ? claudeKeys(shown) : null;
   // The menu is still at the bottom. A narrow pane wraps its hint, so the last line alone can
   // be the hint's tail (`cancel`): the lines before it count only when the match runs into
   // the last one, never for a hint that ended above later output (an answered, stale menu).
@@ -184,7 +184,7 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   // its footer ends the screen, wrapped or not (dialogs/opencode.ts)
   if (prompt.responder === "opencode-v1-question") return openCodeV1QuestionActive(screen);
   // Claude's plan: its footer, wrapped or not, ends the screen
-  return ends(/ctrl\+g to edit|shift\+tab to approve with this feedback/i) || claudePlanFooterEnds(shown) || plans(shown, cleanLines);
+  return ends(/ctrl\+g to edit|shift\+tab to approve with this feedback/i) || claudePlanFooterEnds(shown) || plans(shown);
 }
 
 const CLAUDE_PLAN_FOOTER_RE = /^ctrl\+g to edit in [^·]+?[ \n]·[ \n]([^]+)$/i;
