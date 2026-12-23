@@ -68,7 +68,7 @@ export class Questions {
       if (!look?.agent?.question || looks === 5) return look;
       const { question, state: { status } } = look;
       // no question is believed at the second look: a program that draws itself anew shows none for a moment
-      if (question ? status === "blocked" && question.options.length > 0 : looks > 1) return look;
+      if (question ? (status === "blocked" || status === "unknown") && question.options.length > 0 : looks > 1) return look;
       await Bun.sleep(100);
     }
   }

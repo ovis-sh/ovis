@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { join } from "node:path";
 import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { createNext } from "./index.ts";
@@ -27,6 +28,15 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
   await list.refresh();
   expect(events[2]).toMatchObject({ put: [{ kind: "pc", problem: null }, { kind: "workspace", panes: [] }], gone: ["pane:p"] });
   end();
+});
+
+it("shows the question of an agent that has just started, while the runtime does not know yet that it waits", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.356-trust.txt")).text();
+  const panes = [{ ...reading.panes[0]!, status: "unknown" as const }];
+  const runtime: Runtime = { ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "claude", status: "unknown", mark: "1", since: null }), screen: async () => screen };
+  const list = new List(runtime, "desk");
+  await list.refresh();
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
 });
 
 it("ends the stream with the right to read it", async () => {
