@@ -339,13 +339,13 @@ try {
       });
       if (own) console.log("PASS live interface typography changes refit status labels at a fixed card width");
 
-      // the mic, which never gives way, keeps the row short: as it narrows at a 15px interface font the name is never cut,
+      // as the row narrows at a 15px interface font the name is never cut,
       // the rest gives way to it step by step and never comes back while the row only narrows
       own = part.next();
-      if (own) await withCard(browser, 330, { agent: "claude", model: "claude-opus-5-5", status: "idle", pending: false, uiFontSize: 15, mic: true }, async (page) => {
+      if (own) await withCard(browser, 330, { agent: "claude", model: "claude-opus-5-5", status: "idle", pending: false, uiFontSize: 15 }, async (page) => {
         const order: Draw[] = ["full", "no-effort", "tight", "wrap"];
         const draws: Draw[] = [];
-        for (let width = 330; width >= 304; width -= 2) {
+        for (let width = 330; width >= 260; width -= 2) {
           await page.setViewportSize({ width, height: 844 });
           await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
           const row = await measure(page);
@@ -429,7 +429,7 @@ try {
       });
       if (own) console.log("PASS prompt updates preserve a focused, internally scrolled draft and its mid-text caret at 390 and 1440px");
 
-      for (const agent of ["claude", "codex"] as const) for (const width of [350, 390, 800, 1440]) for (const mic of [false, true]) if (part.next()) await withCard(browser, width, { agent, model: "gpt-5.6", mic }, async (page) => {
+      for (const agent of ["claude", "codex"] as const) for (const width of [350, 390, 800, 1440]) if (part.next()) await withCard(browser, width, { agent, model: "gpt-5.6" }, async (page) => {
         const rest = await measure(page);
         assert.ok(rest.stop && !rest.send && !rest.sendOptions && !rest.queue, JSON.stringify(rest));
         assert.equal(await page.locator(".composer-context").evaluate((node, desktop) => node.getAttribute("title")?.includes("%") === true && (desktop
@@ -469,10 +469,10 @@ try {
         await page.getByRole("textbox", { name: "Message", exact: true }).fill("");
         assert.equal((await measure(page)).stop, true);
       });
-      // the narrowest phone, beside the mic (which never gives way): the model's name stands whole and the ring beside Send
-      if (part.next()) await withCard(browser, 320, { model: LONG_MODEL, mic: true }, async (page) => {
+      // the narrowest phone: the model's name stands whole and the ring beside Send
+      if (part.next()) await withCard(browser, 320, { model: LONG_MODEL }, async (page) => {
         await draft(page);
-        await drawn(page, (await measure(page)).draw as Draw, "320px with the mic");
+        await drawn(page, (await measure(page)).draw as Draw, "320px");
         await ringTap(page, "320px");
       });
       console.log("PASS a tap opens a phone's context ring over its row and inside the card at 320, 350 and 390px, and a tap outside it only closes it");
@@ -548,7 +548,7 @@ try {
         });
       }
       own = part.next();
-      if (own) for (const agent of ["pi", "omo"] as const) await withCard(browser, 390, { agent, model: LONG_MODEL, mic: true }, async (page) => {
+      if (own) for (const agent of ["pi", "omo"] as const) await withCard(browser, 390, { agent, model: LONG_MODEL }, async (page) => {
         await draft(page);
         const row = await measure(page);
         await drawn(page, row.draw as Draw, `${agent}, a long model identifier`);
@@ -556,7 +556,7 @@ try {
       });
       if (own) console.log("PASS agents at 350, 390, 800 and 1440px use one Stop/Send control with no Queue or dropdown");
 
-      if (part.next()) for (const width of [320, 330, 350, 390]) await withCard(browser, width, { agent: "codex", model: LONG_MODEL, mic: true }, async (page) => {
+      if (part.next()) for (const width of [320, 330, 350, 390]) await withCard(browser, width, { agent: "codex", model: LONG_MODEL }, async (page) => {
         await draft(page);
         await upload(page);
         const row = await measure(page);

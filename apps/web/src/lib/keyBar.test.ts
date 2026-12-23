@@ -106,7 +106,7 @@ describe("panel keys and key sequences", () => {
   });
 
   it("keeps the Input line switch, Paste, Attach files and Send, each once, and drops a button it does not know", () => {
-    const raw = [{ type: "control", control: "paste" }, { type: "control", control: "direct" }, { type: "control", control: "paste" }, { type: "control", control: "mic" }, { type: "control" }, { type: "control", control: "attach" }, { type: "control", control: "send" }, { type: "control", control: "send" }];
+    const raw = [{ type: "control", control: "paste" }, { type: "control", control: "direct" }, { type: "control", control: "paste" }, { type: "control", control: "other" }, { type: "control" }, { type: "control", control: "attach" }, { type: "control", control: "send" }, { type: "control", control: "send" }];
     expect(sanitizeKeyBarItems(raw)).toEqual([{ type: "control", control: "paste" }, { type: "control", control: "direct" }, { type: "control", control: "attach" }, { type: "control", control: "send" }]);
   });
 

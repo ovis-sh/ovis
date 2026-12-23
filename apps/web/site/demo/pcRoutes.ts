@@ -9,7 +9,6 @@ import type { PushSubscriptionStatus, SessionHistoryAgent, SessionHistoryRespons
 import type { GitHubCliStatus, GitResolveResponse, PullRequestsOverviewResponse, WorkspaceCloneResponse } from "../../../../packages/protocol/pull-request.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
-import { VOICE_DEFAULTS, type VoiceStatus } from "../../../../packages/protocol/voice.ts";
 import { ALERT_WEBHOOK_PRESETS, type AlertWebhookSave, type AlertWebhookView } from "../../../../packages/protocol/alert-webhook.ts";
 import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
 import { encodeOffer } from "../../../../packages/mux/relay-offer.ts";
@@ -336,15 +335,12 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   "/api/pane/omo-tasks": (paneId) => json({ tasks: keyOfPane.get(paneId) === "flaky" ? BACKGROUND_TASKS : [], runs: [], server_time: new Date().toISOString() } satisfies OmoActivity),
   ...sameRoutes(["/api/pane/input", "/api/pane/keys"], demoOk),
   "/api/plugins/actions": () => json({ plugins: PLUGINS } satisfies PluginActionsResponse),
-  "/api/voice": () => noStore({ configured: false, source: null, ...VOICE_DEFAULTS } satisfies VoiceStatus),
-  "/api/voice/config": () => error("demo", "the demo saves no OpenAI key", 409),
   "/api/commands/artifact": () => error("artifact_missing", "No worker files in the demo.", 404),
   "/api/commands/worker": () => error("task_unavailable", "The demo does not start workers.", 409),
   "/api/commands/jobs": () => error("exec_unsupported", "The demo does not run jobs.", 409),
   "/api/commands/exec": () => error("exec_unsupported", "The demo does not run commands.", 409),
   ...sameRoutes(["/api/native-tasks", "/api/native-tasks/start", "/api/native-tasks/cancel", "/api/native-tasks/report"],
     () => error("task_unavailable", "The demo does not run native workers.", 409)),
-  "/api/voice/transcribe": () => error("voice_not_configured", "transcription is unavailable in the demo", 409),
 };
 
 export async function route(url: URL, method: string, init: RequestInit | undefined, input: RequestInfo | URL): Promise<Response> {

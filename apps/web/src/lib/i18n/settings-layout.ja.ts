@@ -34,7 +34,6 @@ export const SETTINGS_LAYOUT_JA: Record<string, string> = {
   "Hidden": "非表示",
   "Folded": "折りたたみ",
   "Expanded": "展開",
-  "Both": "両方",
   "Lock pinned agents": "固定したエージェントをロック",
   "On this device, adds Call the Collie to a project's menu: one agent of the project that hands the work to other agents and asks you only what you must decide. Its tab stands first and opens in Chat.": "この端末で、プロジェクトのメニューに「コリーを呼ぶ」を追加します。コリーはプロジェクトに 1 つのエージェントで、作業をほかのエージェントに任せ、あなたが決めるべきことだけを尋ねます。そのタブは先頭に置かれ、チャットで開きます。",
   "OMP: side conversations chip": "OMP のサイド会話チップ",

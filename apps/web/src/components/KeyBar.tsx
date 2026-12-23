@@ -51,8 +51,6 @@ export interface KeyBarProps {
   haptics?: boolean;
   /** the Lean layout's bar, or a Custom bar drawn in its style: a rounded row floating over the keyboard */
   floating?: boolean;
-  /** the mic, pinned beside the Send key at the right end; absent where dictation is off */
-  mic?: ReactNode;
   /** sends Enter while typing goes straight to the terminal; absent while the input line has its own Send */
   onSend?: () => void;
   /** when true (default), a Send key placed at the end of `items` pins to the right end outside the scroller; the editor sets this false so Send can be picked and dragged inside the row */
@@ -450,7 +448,7 @@ function PanelMenuItem({ dataKey, label, disabled, className, onPress, children 
  * them. Hence role="group", not toolbar: a toolbar promises arrow-key navigation between items,
  * which these skip.
  */
-export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, onRead, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, onSend, pinTrailingSend = true, active = true, onPanelTop }: KeyBarProps) {
+export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, onRead, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, onSend, pinTrailingSend = true, active = true, onPanelTop }: KeyBarProps) {
   const t = useT();
   const [panel, setPanel] = useState<KeyBarPanel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -511,7 +509,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
       return () => io.disconnect();
     }
     let frame = 0;
-    // the row scrolls under a finger; the pinned keyboard control, mic and Send key beside it never do
+    // the row scrolls under a finger; the pinned keyboard control and Send key beside it never do
     const measure = (): void => {
       frame = 0;
       const hidden = row.scrollWidth - row.clientWidth;
@@ -622,16 +620,15 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
     : item.type === "steps" ? renderSteps(item)
     : item.type === "text" ? renderText(item)
     : renderKey(item);
-  // keyboard control pinned at the left end; mic (and Send while it is the bar's last key) pinned at
-  // the right end, outside the row that scrolls: always one thumb away, and the mic's recording pill is never clipped
+  // keyboard control pinned at the left end; Send, while it is the bar's last key, pinned at
+  // the right end, outside the row that scrolls: always one thumb away
   const pinnedStart = onToggleKeyboard && <div className={cn("key-bar-pinned key-bar-pinned-start flex flex-none items-center", floating ? "gap-[var(--space-half)]" : "gap-[var(--space-1)]")}>
     <Key disabled={keyboardDisabled} refused={keyboardRefused} command floating={floating} className={pinnedKeyClass} dataKey="keyboard" label={t(keyboard.direction === "hide" ? "Hide keyboard" : "Show keyboard")} pressed={keyboard.direction === "hide"} onPress={onToggleKeyboard}>
       {keyboard.direction === "hide" ? <KeyboardOff aria-hidden="true" /> : <Keyboard aria-hidden="true" />}
     </Key>
   </div>;
-  const pinnedEnd = (mic || trailingSendPinned) && <div className={cn("key-bar-pinned key-bar-pinned-end flex flex-none items-center", floating ? "gap-[var(--space-half)] [&_.key-bar-mic]:flex-none [&_.key-bar-mic]:w-[var(--touch-target)]" : "gap-[var(--space-1)]")}>
-    {mic}
-    {trailingSendPinned && renderSend(pinnedKeyClass)}
+  const pinnedEnd = trailingSendPinned && <div className={cn("key-bar-pinned key-bar-pinned-end flex flex-none items-center", floating ? "gap-[var(--space-half)]" : "gap-[var(--space-1)]")}>
+    {renderSend(pinnedKeyClass)}
   </div>;
   const bar = barRef.current;
   return (

@@ -14,7 +14,6 @@ import type { PeerUsageSync } from "../services/usage/usage-peer.ts";
 import type { SystemSampler } from "../services/system-stats.ts";
 import type { CLIProxyService } from "../services/usage/cliproxy.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
-import type { VoiceService } from "../services/voice.ts";
 import type { MachineHc } from "../services/files/machine-files.ts";
 import type { AlertTiming } from "../services/notify/push-payload.ts";
 import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
@@ -81,7 +80,6 @@ export type ServerOptions = {
   cliProxy?: CLIProxyService;
   /** Tests use a disposable credential home and stand-in CLI binaries. */
   usageLogin?: UsageLoginService;
-  voice?: VoiceService;
   machines?: boolean;
   pcUpdateTimings?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number };
   /** how long this PC, added to an account over SSH, waits for its relay to come online before it answers (30 s) */

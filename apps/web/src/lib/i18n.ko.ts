@@ -405,9 +405,7 @@ const BASE: Record<string, string> = {
   "Undo": "되돌리기",
   "Held message — review and send": "보관된 메시지. 확인하고 보내세요",
 
-  "Dictate (hold)": "받아쓰기 (길게 누르기)",
   "Hold message in chat": "채팅에서 메시지 보류",
-  "Voice input needs HTTPS": "음성 입력에는 HTTPS가 필요합니다",
   "This browser is not signed in to this PC any more. Pair it again in Settings → PCs & devices.": "이 브라우저는 더 이상 이 PC에 로그인되어 있지 않습니다. 설정 → PC와 기기에서 다시 페어링하세요.",
   "That item no longer exists on the PC. Refresh and try again.": "그 항목은 PC에 더 이상 없습니다. 새로 고친 뒤 다시 시도하세요.",
   "It changed on the PC while you were acting. Check it and try again.": "작업하는 동안 PC에서 내용이 바뀌었습니다. 확인한 뒤 다시 시도하세요.",

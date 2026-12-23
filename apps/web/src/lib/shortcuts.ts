@@ -40,7 +40,6 @@ export const SHORTCUTS = [
   { id: "previous-agent", label: "Previous agent", keys: [] },
   { id: "next-agent", label: "Next agent", keys: [] },
   { id: "settings", label: "Settings", keys: ["Mod", "Shift", ","] },
-  { id: "voice", label: "Dictate (hold)", keys: ["Mod", "Shift", "Space"] },
   { id: "hold-message", label: "Hold message in chat", keys: ["Alt", "Enter"] },
 ] as const;
 
@@ -182,11 +181,6 @@ export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, 
   }
   const id = KEY_TO_ID[key];
   return id && !Object.hasOwn(overrides, id) ? id : null;
-}
-
-export function isVoiceShortcut(event: ShortcutEventLike, platformIsMac: boolean): boolean {
-  const hasMod = platformIsMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  return hasMod && event.shiftKey && !event.altKey && (event.code === "Space" || event.key === " ");
 }
 
 const STEP_SHORTCUTS: ReadonlySet<ShortcutId> = new Set(["previous-pane", "next-pane", "previous-tab", "next-tab", "previous-workspace", "next-workspace", "previous-agent", "next-agent"]);
@@ -380,7 +374,7 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
         case "settings":
           actions.openSettings();
           break;
-        case "hold-message": case "voice": break;
+        case "hold-message": break;
       }
     };
     // The retired Ovis for Mac wrapper's Settings… menu item: Settings opens whatever key it has, or none

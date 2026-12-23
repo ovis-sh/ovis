@@ -337,7 +337,7 @@ export function useComposerPaste({
   /**
    * The box's native beforeinput. Only an insertText outside a composition counts: a paste, a drop, autocorrect,
    * undo and redo come with their own inputType, Korean and dictation compose, and the composer's own fills (a restored
-   * draft, a dictation it writes, Paste as text) send no input event at all.
+   * draft, Paste as text) send no input event at all.
    */
   const onBeforeInput = useCallback((event: InputEvent) => {
     keyboardInsert.current = null;
