@@ -122,7 +122,7 @@ export interface AppPaneSlotsProps {
   beside: ReturnType<typeof useCollieBeside>["beside"];
   besideAt: ReturnType<typeof useCollieBeside>["besideAt"];
   namedChat: (machineId: string, paneId: string | null) => boolean;
-  openWorktree: (machineId: string, colliePane: string, workspaceId: string) => void;
+  openWorktree: (machineId: string, colliePane: string, workspaceId: string) => boolean;
   view: ReturnType<typeof usePaneLens>["view"];
   pickView: ReturnType<typeof usePaneViewPicks>["pickView"];
   setView: ReturnType<typeof usePaneViewPicks>["setView"];
@@ -272,7 +272,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                       machines={machines} machineId={machineId} pane={owner} close={close} inView={inView} />;
                   }} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <CollieNaming machineId={machineId} snapshot={slotSnapshot} paneId={item && collieAt(machineId, item.pane_id) ? item.pane_id : null} beside={wideScreen}
-                  shown={beside && beside.machineId === machineId && beside.collie === item?.pane_id ? beside.workspace : null} open={(...name) => { if (!active) activateSlot(slot, true); openWorktree(...name); looks.lookAgain(...name); }}
+                  shown={beside && beside.machineId === machineId && beside.collie === item?.pane_id ? beside.workspace : null} open={(...name) => { if (!active) activateSlot(slot, true); if (openWorktree(...name)) looks.lookAgain(...name); }}
                   look={item ? looks.namedBy(machineId, item.pane_id, slotSnapshot) : null} onMark={looks.mark}><PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                   <PaneTerminal
                     presentationKey={paneContentKey(machine, item, item ? lensOf(item) : slotView)}

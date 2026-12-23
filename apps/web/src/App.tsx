@@ -439,8 +439,8 @@ export function App() {
     collieBeside.onPaneMoved(machineId, from, to, view.selection !== null && beside?.inside === true);
   };
   const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLanding: closeSettingsForLanding });
-  const onWaitingAsk = useCallback((machine: Machine, paneId: string, news: boolean) => { onAsk(machine, paneId, news, takeNotificationTargetRef); }, [onAsk, takeNotificationTargetRef]);
-  useWaitingAsks({ on: settings.collie, locked, sessions: machineSessions, store, machinesRef, onAsk: onWaitingAsk });
+  const onWaitingAsk = useCallback((machineId: string, paneId: string, news: boolean) => { onAsk(machineId, paneId, news, takeNotificationTargetRef); }, [onAsk, takeNotificationTargetRef]);
+  useWaitingAsks({ on: settings.collie, locked, sessions: machineSessions, store, onAsk: onWaitingAsk });
 
   const { selectedPane } = useSelectedPane({ store, selectedMachineId, snapshot, selectedPaneId });
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null);
@@ -757,16 +757,14 @@ export function App() {
     setNewSessionOpen(true);
     setDrawerOpen(false);
   }, [selectedMachineId]);
-  // a worktree's name pressed in its Collie's words, in the half in use
-  const openWorktree = (machineId: string, colliePane: string, workspaceId: string): void => {
+  // a worktree's name pressed in its Collie's words, in the half in use: whether there is a pane of it to open
+  const openWorktree = (machineId: string, colliePane: string, workspaceId: string): boolean => {
     const roster = machines.find((machine) => machine.id === machineId)?.snapshot;
-    if (!roster) return;
-    if (!wideScreen) {
-      const pane = worktreePane(roster, workspaceId, lastViewedPane("workspace", machineId, workspaceId));
-      if (pane) selectTarget(machineId, pane.pane_id, pane.agent == null ? undefined : "chat");
-      return;
-    }
-    collieBeside.open(machineId, colliePane, roster, workspaceId);
+    const pane = roster && worktreePane(roster, workspaceId, lastViewedPane("workspace", machineId, workspaceId));
+    if (!roster || !pane) return false;
+    if (wideScreen) collieBeside.open(machineId, colliePane, roster, workspaceId);
+    else selectTarget(machineId, pane.pane_id, pane.agent == null ? undefined : "chat");
+    return true;
   };
   const closePaneSlot = (slot: SplitSlot): void => {
     const collie = beside?.collie;

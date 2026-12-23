@@ -1,6 +1,6 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect } from "react";
 import { askWaits, type Ask } from "../../../../packages/protocol/ask.ts";
-import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
 import type { RosterStore } from "./rosterStore.ts";
 
@@ -13,14 +13,13 @@ const NONE_TOLD_MS = 250;
  * With the switch off nothing here runs: that device draws no card either. Of the page's own PC: only that one tells
  * the page its questions without a pane of it open.
  */
-export function useWaitingAsks({ on, locked, sessions, store, machinesRef, onAsk }: {
+export function useWaitingAsks({ on, locked, sessions, store, onAsk }: {
   on: boolean;
   locked: boolean | null;
   sessions: MachineSessionRegistry;
   store: RosterStore;
-  machinesRef: RefObject<Machine[]>;
   /** `news`: a question of the pane began to wait. Without: the pane waits since before this page heard of it, or its last question ended. */
-  onAsk: (machine: Machine, paneId: string, news: boolean) => void;
+  onAsk: (machineId: string, paneId: string, news: boolean) => void;
 }): void {
   useEffect(() => {
     if (!on || locked !== false) return;
@@ -37,12 +36,10 @@ export function useWaitingAsks({ on, locked, sessions, store, machinesRef, onAsk
       const before = store.askingOf(LOCAL_MACHINE);
       known = new Set(waiting.map(({ id }) => id));
       store.setAsking(LOCAL_MACHINE, panes);
-      const machine = machinesRef.current.find(({ id }) => id === LOCAL_MACHINE);
-      if (!machine) return;
       for (const paneId of new Set([...before, ...panes])) {
-        if (before.has(paneId) !== panes.has(paneId) && !news.includes(paneId)) onAsk(machine, paneId, false);
+        if (before.has(paneId) !== panes.has(paneId) && !news.includes(paneId)) onAsk(LOCAL_MACHINE, paneId, false);
       }
-      for (const paneId of news) onAsk(machine, paneId, true);
+      for (const paneId of news) onAsk(LOCAL_MACHINE, paneId, true);
     };
     show(session.asks);
     const off = session.on((message) => {
@@ -51,5 +48,5 @@ export function useWaitingAsks({ on, locked, sessions, store, machinesRef, onAsk
       if (message.type === "snapshot") { clearTimeout(empty); empty = setTimeout(() => { show(session.asks); }, NONE_TOLD_MS); }
     });
     return () => { off(); show([]); };
-  }, [on, locked, sessions, store, machinesRef, onAsk]);
+  }, [on, locked, sessions, store, onAsk]);
 }

@@ -63,7 +63,7 @@ interface Shown {
   says: (...messages: ServerMessage[]) => Promise<void>;
 }
 
-async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal", pcs = [], follow = false }: { collie?: boolean; start?: string; view?: "chat" | "terminal"; pcs?: (typeof OTHER_PC)[]; follow?: boolean } = {}): Promise<void> {
+async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal", pcs = [], follow = false, listed }: { collie?: boolean; start?: string; view?: "chat" | "terminal"; pcs?: (typeof OTHER_PC)[]; follow?: boolean; /** the page's own read of the PCs waits for this */ listed?: Promise<void> } = {}): Promise<void> {
   const { window } = page;
   const matchesQuery = (query: string): boolean => wide ? query === "(min-width: 769px)" || query === "(hover: hover) and (pointer: fine)" : query.includes("max-width");
   const matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: matchesQuery(query), media: query });
@@ -87,6 +87,7 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if ((init?.method ?? "GET") !== "GET") writes.push(url.pathname);
     if (url.pathname === "/api/health") return Response.json({ auth: { required: false, authenticated: true, role: "drive" }, herdr: { version: "0.9.5", protocol: 22 } });
+    if (url.pathname === "/api/machines") await listed;
     if (url.pathname === "/api/machines") return Response.json({ machines: machines() });
     if (url.pathname === "/api/session") return Response.json({ snapshot: now });
     if (url.pathname.endsWith("pane/conversation")) return Response.json({ source: "claude-transcript", activity: "idle", turns: [
@@ -458,6 +459,23 @@ describe("the worktree the person looks at, in the box of its Collie's Chat", ()
     });
   });
 
+  for (const room of ["wide", "phone"]) it(`is not one whose name was pressed with no pane there to go to (${room})`, async () => {
+    wide = room === "wide";
+    page.window.sessionStorage.setItem("ovis:looked", JSON.stringify([{ machineId: "local", collie: "c1", workspace: "w2", folder: "/w2", told: true, out: false }]));
+    await app(async ({ push }) => {
+      await chatDrawn();
+      await push(roster({ ...PLACES, w2: [] }));
+      await press("fix-cart");
+      await shows("c1*");
+      expect(chip()).toBeNull();
+      // one with a pane is named again
+      await push(roster());
+      await press("fix-cart");
+      await shows(wide ? "c1* o1" : "o1*");
+      if (wide) expect(chipSays()).toBe("Beside this chat: fix-cart");
+    });
+  });
+
   it("does not exist for another agent of the project, nor with the switch off", async () => {
     page.window.sessionStorage.setItem("ovis:looked", JSON.stringify([{ machineId: "local", collie: "c1", workspace: "w2", folder: "/w2", told: false, out: false }]));
     await app(async () => {
@@ -523,6 +541,10 @@ describe("a question card of the Collie, for the person who is elsewhere", () =>
         expect([tabSays("c1"), ...drops]).toEqual(["blocked"]);
         await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
         expect(drops).toEqual(["c1 blocked"]);
+        // every change of any question tells them all again
+        later();
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        expect(drops).toEqual(["c1 blocked"]);
         await status("c1", "working");
         await status("c1", "done");
         await says(asks(card("withdrawn", "q1", 2), card("withdrawn", "q2", 2)));
@@ -539,6 +561,48 @@ describe("a question card of the Collie, for the person who is elsewhere", () =>
         await says(connects(40), back);
         await actUntil(() => tabSays("c1") !== "blocked");
       }, { start: "m1" });
+    } finally { stop(); }
+  });
+
+  for (const order of ["before the page has its panes", "between the page's own read and its PC's first roster"]) it(`alerts once for a question that comes ${order}`, async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => { list = resolve; });
+    if (order.startsWith("between")) list();
+    try {
+      await app(async ({ says, push, status }) => {
+        if (order.startsWith("between")) await actUntil(() => rowSays("w1") !== null || tabSays("c1") !== null || all('[role="tab"]').length > 1, "the panes");
+        await says(connects(), asks(card("open")));
+        list();
+        await actUntil(() => tabSays("c1") === "blocked", "the mark");
+        await push(roster());
+        expect(drops).toEqual(["c1 blocked"]);
+        later();
+        await push(roster());
+        await status("c1", "working");
+        await status("c1", "done");
+        expect(drops).toEqual(["c1 blocked"]);
+      }, { start: "m1", listed });
+    } finally { stop(); }
+  });
+
+  it("alerts for no question that waited, nor for one that ended, before the page had its panes", async () => {
+    const drops: string[] = [];
+    const stop = onDroplet((drop) => { drops.push(`${drop.paneId} ${drop.kind}`); });
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => { list = resolve; });
+    try {
+      await app(async ({ says, push }) => {
+        await says(connects(5), asks(card("open")));
+        await says(asks(card("open"), card("open", "q2", 1, NOW + 9)));
+        await says(asks(card("withdrawn", "q1", 2), card("withdrawn", "q2", 2, NOW + 10)));
+        await says(asks(card("open", "q3", 1, NOW + 1)));
+        list();
+        await actUntil(() => tabSays("c1") === "blocked", "the mark");
+        await push(roster());
+        expect(drops).toEqual([]);
+      }, { start: "m1", listed });
     } finally { stop(); }
   });
 

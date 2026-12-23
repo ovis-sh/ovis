@@ -143,6 +143,8 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     asked.current.delete(key);
     if (told) waiting.tell(told.agentKind);
   }, []);
+  /** The question cards that came before the roster that seeds their pane's status (`onRoster`), which tells them. */
+  const early = useRef(new Map<string, { machineId: string; paneId: string; takeNotificationTargetRef: TakeNotificationTargetRef }>());
   /** The finishes that wait for the agent that gave the task to tell its own (notify-policy.ts `FinishAlert`), by pane. */
   const held = useRef(new Map<string, { machineId: string; tell: (machine: Machine, pane: HerdrPane, word?: string) => void }>());
   /** What the pane says of its finish now: told by the other agent, or alerted after all, unless somebody read it meanwhile. */
@@ -239,6 +241,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const read = machines.filter((machine) => machineOnline(machine) && !kept?.has(machine.id));
     for (const id of [...latest.current.keys()]) if (!read.some((machine) => machine.id === id)) latest.current.delete(id);
     tidyAlerts(read);
+    for (const { machineId, paneId, takeNotificationTargetRef } of [...early.current.values()]) onAsk(machineId, paneId, true, takeNotificationTargetRef, machines);
   }, []);
   // another PC's own roster: its statuses are not seeded, which would forget the panes of every PC not in the list
   const onPcRoster = useCallback((machine: Machine) => {
@@ -304,12 +307,16 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
    * Without news nothing is told: the card was there before this page, or it ended, and the person was there or the agent
    * works on.
    */
-  const onAsk = useCallback((machine: Machine, paneId: string, news: boolean, takeNotificationTargetRef: TakeNotificationTargetRef) => {
-    const key = paneStorageId(machine.id, paneId);
-    const pane = machine.snapshot?.panes.find((listed) => listed.pane_id === paneId);
+  const onAsk = useCallback((machineId: string, paneId: string, news: boolean, takeNotificationTargetRef: TakeNotificationTargetRef, machines: readonly Machine[] = machinesRef.current) => {
+    const key = paneStorageId(machineId, paneId);
+    const machine = machines.find(({ id }) => id === machineId);
+    const pane = machine?.snapshot?.panes.find((listed) => listed.pane_id === paneId);
     const previous = statusRef.current.get(key);
-    // the roster that lists the pane seeds it
-    if (!pane || previous === undefined) return;
+    early.current.delete(key);
+    if (!machine || !pane || previous === undefined) {
+      if (news) early.current.set(key, { machineId, paneId, takeNotificationTargetRef });
+      return;
+    }
     const own = statusToTell({ ...pane, ...toldStatus(pane) });
     statusRef.current.set(key, own);
     if (news) {
