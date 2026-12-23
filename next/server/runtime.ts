@@ -39,7 +39,7 @@ export interface Runtime {
   state(pane: string): Promise<State | null>;
   /** What a pane shows, a line per row with its colours (SGR). The last row is the last one now, wherever somebody scrolled to. */
   screen(pane: string): Promise<string>;
-  /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. */
+  /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. Of a program on the alternate screen, its screen. */
   history(pane: string, lines: number): Promise<string>;
   /** Types at once. When it fails, nobody knows whether the input arrived. */
   type(pane: string, input: Input): Promise<void>;
