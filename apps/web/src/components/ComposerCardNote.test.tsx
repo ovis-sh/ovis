@@ -146,6 +146,18 @@ it("keeps it while the agent waits, and while the status is not known", async ()
   expect(shownNote()).toBeNull();
 });
 
+it("keeps it while the pane's status reads unknown, which says nothing about the prompt in the terminal", async () => {
+  await page.render(<Composer {...status("blocked")} />);
+  await send("also run the tests");
+  await page.render(<Composer {...status("unknown")} />);
+  expect(shownNote()).toBe(BLOCKED);
+  await page.render(<Composer {...status("blocked")} />);
+  expect(shownNote()).toBe(BLOCKED);
+  await page.render(<Composer {...status("unknown")} />);
+  await page.render(<Composer {...status("done")} />);
+  expect(shownNote()).toBeNull();
+});
+
 it("keeps any other refusal when the agent waits no more", async () => {
   const other = submitNote("submit_timeout", "");
   await page.render(<Composer {...status("blocked", other)} />);

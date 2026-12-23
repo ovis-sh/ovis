@@ -6,12 +6,12 @@ import type { ComposerNote } from "./ComposerAttachments.tsx";
 
 /**
  * The PC's refusal of a message while the agent waits for an answer goes once the agent waits no more, wherever it was
- * answered: Send works again, and the message stays in the box. Any other note stays, and a status that is not known yet
- * says nothing about the wait. The function returned is told each send's answer.
+ * answered: Send works again, and the message stays in the box. Any other note stays, and a status that is not known (yet,
+ * or `unknown`) says nothing about the wait. The function returned is told each send's answer.
  */
 export function useBlockedNote(agentStatus: AgentStatus | undefined, cardOpen: boolean, setNote: Dispatch<SetStateAction<ComposerNote | null>>): (result: boolean | string | DraftRefusal) => void {
   const note = useRef<string | null>(null);
-  const waits = agentStatus === undefined ? null : agentStatus === "blocked" || cardOpen;
+  const waits = agentStatus === "blocked" || cardOpen ? true : agentStatus === undefined || agentStatus === "unknown" ? null : false;
   const waited = useRef(waits);
   useEffect(() => {
     if (waits === null) return;
