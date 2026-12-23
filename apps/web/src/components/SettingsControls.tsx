@@ -432,7 +432,7 @@ export function Toggle({ checked, label, onChange, disabled, id, describedBy }: 
   return (
     <UiSwitch
       id={id}
-      className="settings-toggle my-[calc((var(--control-h)-var(--touch-target))/2)] -me-1 contrast-more:before:border-border-contrast motion-reduce:before:transition-none [&+input[aria-hidden=true]]:hidden"
+      className="settings-toggle my-[calc((var(--control-h)-var(--touch-target))/2)] contrast-more:before:border-border-contrast motion-reduce:before:transition-none [&+input[aria-hidden=true]]:hidden"
       thumbClassName="settings-toggle-thumb motion-reduce:transition-none"
       checked={checked}
       onCheckedChange={onChange}

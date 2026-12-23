@@ -886,7 +886,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
         </div>}
         <LaunchModelFields key={agentKind} agent={agentKind} name={agentLabel} prefix="new-session" selection={agentLaunch.selection}
           disabled={fieldsDisabled} catalog={agentLaunch.catalog} onChange={agentLaunch.change} />
-        {can.ultracode && <div className="new-session-ultracode relative mb-4 flex min-w-0 items-center gap-2 [&_.settings-toggle]:-ms-1 [&_.settings-toggle]:flex-none" title={t("Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.")}>
+        {can.ultracode && <div className="new-session-ultracode relative mb-4 flex min-w-0 items-center gap-2 [&_.settings-toggle]:-mx-1 [&_.settings-toggle]:flex-none" title={t("Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.")}>
           <Toggle id="new-session-ultracode" checked={ultracode} label={t("Ultracode")} disabled={fieldsDisabled} describedBy="new-session-ultracode-hint" onChange={setUltracode} />
           <label className={cn("new-session-ultracode-label flex-none text-sm", fieldsDisabled ? "cursor-default text-text-dim" : "cursor-pointer text-text")} htmlFor="new-session-ultracode">{t("Ultracode")}</label>
           <span className="new-session-ultracode-note min-w-0 truncate text-xs text-text-dim" aria-hidden="true">{t("Claude Code 2.1.284 or later")}</span>
