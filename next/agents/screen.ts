@@ -35,12 +35,12 @@ export function joined(lines: readonly string[], columns = Infinity): string {
 /** Lines a terminal wrapped at `columns`, as they were before: a line goes on where the next one's first word had no room. */
 export function unwrapped(lines: readonly string[], columns: number): string[] {
   const whole: string[] = [];
-  let width = 0;
+  let last = "";
   for (const line of lines.map((line) => line.trim())) {
-    const word = Bun.stringWidth(line.split(" ")[0]!);
-    if (whole.length > 0 && width + 1 + word > columns) whole.push(`${whole.pop()}${width + word > columns && word >= columns ? "" : " "}${line}`);
+    const width = Bun.stringWidth(last), word = line.split(" ")[0]!;
+    if (whole.length > 0 && width + 1 + Bun.stringWidth(word) > columns) whole.push(whole.pop()! + joined([last, line], columns).slice(last.length));
     else whole.push(line);
-    width = Bun.stringWidth(line);
+    last = line;
   }
   return whole;
 }
@@ -87,23 +87,31 @@ export function dedented(lines: readonly string[]): string {
   return lines.map((line) => line.slice(indent)).join("\n");
 }
 
-export interface Cell { char: string; dim: boolean; inverse: boolean }
+/** `color` as the terminal was told it; empty for its own. */
+export interface Cell { char: string; dim: boolean; inverse: boolean; color: string }
 
-/** A line's characters with the two styles that tell a program's own words from typed ones. */
+/** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {
-  let dim = false, inverse = false;
+  let dim = false, inverse = false, color = "";
   return line.split("\x1b[").flatMap((part, index) => {
     const end = index === 0 ? 0 : part.indexOf("m") + 1;
     const codes = end === 0 ? [] : part.slice(0, end - 1).split(/[;:]/).map(Number);
     for (let at = 0; at < codes.length; at++) {
       const code = codes[at]!;
-      if (code === 0) dim = inverse = false;
+      if (code === 0) {
+        dim = inverse = false;
+        color = "";
+      }
       else if (code === 2) dim = true;
       else if (code === 22) dim = false;
       else if (code === 7 || code === 27) inverse = code === 7;
-      // the numbers of a colour are no styles
-      else if (code === 38 || code === 48 || code === 58) at += codes[at + 1] === 5 ? 2 : 4;
+      else if (code === 38 || code === 48 || code === 58) {
+        const end = at + (codes[at + 1] === 5 ? 2 : 4);
+        if (code === 38) color = codes.slice(at, end + 1).join(";");
+        at = end;
+      }
+      else if ((code >= 30 && code <= 39) || (code >= 90 && code <= 97)) color = code === 39 ? "" : String(code);
     }
-    return characters(part.slice(end)).map((char) => ({ char, dim, inverse }));
+    return characters(part.slice(end)).map((char) => ({ char, dim, inverse, color }));
   });
 }
