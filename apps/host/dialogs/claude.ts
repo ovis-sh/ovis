@@ -4,7 +4,7 @@ import { parseClaudeModelSwitch } from "./claude-model-switch.ts";
 import { type InteractivePromptAnswer, type InteractivePromptStep } from "../../../packages/protocol/protocol.ts";
 import { displayWidth } from "../../../packages/protocol/secret-prompt.ts";
 import { piActiveTab } from "./pi-ask-tabs.ts";
-import { ANSI_RE, onePerPass, type CardWords, KEY, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, type TypedEditorAnswer, SELECTED_RE, SOLID_RULE_RE, cleanLine, editorRowsMatch, englishOf, findLastIndex, finishPrompt, own, isDivider, joinWrapped, keySteps, listNames, listRows, menuRows, navigationKeys, nearestQuestion, normalizeText, parseNumberedRows, screenWidth, sequentialRows, sliderKeys, wrapped } from "./shared.ts";
+import { ANSI_RE, onePerPass, type CardWords, KEY, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, type TypedEditorAnswer, SELECTED_RE, SOLID_RULE_RE, cleanLine, editorRowsMatch, englishOf, findLastIndex, finishPrompt, own, reviewOptions, isDivider, joinWrapped, keySteps, listNames, listRows, menuRows, navigationKeys, nearestQuestion, normalizeText, parseNumberedRows, screenWidth, sequentialRows, sliderKeys, wrapped } from "./shared.ts";
 
 // several questions navigate between tabs: "Tab/Arrow keys to navigate"
 export const CLAUDE_ASK_HINT_RE = /enter to select.*(?:↑\/↓|tab\/arrow keys) to navigate.*esc to cancel/i;
@@ -683,7 +683,7 @@ function parseClaudeSubmit(screen: string): ParsedPrompt | null {
     // a menu, not a question: a typed pick submits every answer at once, so it waits for Confirm
     kind: "menu", title: own("Review your answers"), question: asked ? cleanLine(lines[questionIndex]!) : own("Submit your answers?"), body: body || null,
     ...(answers ? { answers } : {}),
-    options: rows.map((row) => ({ label: row.label, description: null })), multi_select: false, custom_option_index: null,
+    options: reviewOptions(rows), multi_select: false, custom_option_index: null,
     ...(nav ? { steps: nav.steps, can_step_back: true } : {}),
   }, {
     responder: "claude-submit", menuLabels: rows.map((row) => row.label), selectedIndex: rows.findIndex((row) => row.selected),
@@ -729,7 +729,7 @@ function parseClaudeAskSubmit(screen: string, lines: string[]): ParsedPrompt | n
   return finishPrompt("claude", {
     // a menu, not a question: a typed pick submits every answer at once, so it waits for Confirm
     kind: "menu", title: own("Review your answers"), question: own("Submit your answers?"), body: null, answers,
-    options: rows.map((row) => ({ label: row.label, description: null })), multi_select: false, custom_option_index: null,
+    options: reviewOptions(rows), multi_select: false, custom_option_index: null,
     ...(nav ? { steps: nav.steps, can_step_back: true } : {}),
   }, {
     claudeAsk: { editor: null, submit: null, tabbed: true },

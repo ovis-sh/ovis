@@ -239,6 +239,16 @@ function agyPastedDraft(rows: string[], pasted: string): boolean {
 }
 
 /**
+ * Whether Agy has cleared its start screen and not drawn it again yet, as it does for a new width: nothing at all, or only
+ * the footer of its input at rest without the box that stands right above it (1.6.2: 7 ms and 166 ms). Its own lists
+ * (/model, /help, /config, ?) take that footer away.
+ */
+export function agyStartScreenCleared(screen: string): boolean {
+  const rows = screen.split("\n").filter((line) => line.trim() !== "");
+  return rows.length === 0 || (/^\s*\? for shortcuts(?:\s|$)/u.test(rows.at(-1)!) && !AGY_RULE.test(rows.at(-2) ?? ""));
+}
+
+/**
  * Whether an Agy screen is its start screen with nothing said in it yet: under the last session
  * header, its banner and optional startup warning, then the composer (`>` between two full-width
  * rules) and its `? for shortcuts` footer, with no prompt, command, answer, or panel above or

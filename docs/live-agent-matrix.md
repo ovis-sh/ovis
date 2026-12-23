@@ -50,8 +50,8 @@ own status command whether it is signed in. It contacts no host and starts no ag
 - For Codex on herdr-core, run the matrix with `OVIS_CODEX_SHELL=1` and Codex 0.169.0 or later, below
   0.179.1. The disposable host passes that setting on. Without it, or with another version, Ovis cannot
   confirm a Codex conversation, so no Codex cell can pass. A `thread-id` in the status line does not help.
-- On Herdr 1 no Codex cell can pass: Codex reports its conversation there only with its first prompt, and a
-  task needs the conversation before it sends one.
+- On Herdr 1 no Codex cell can pass: a task needs the app server Ovis starts for a Codex on herdr-core, so there
+  it ends at once with `codex_herdr_unsupported`, and no tab opens.
 - For Pi, run `bun scripts/install-pi-integration.ts`. Without the extension the host cannot
   confirm a Pi conversation, so its cells are `unsupported`. Pi asks before each shell command, its
   report included, so its `start`, `assign` and `report` cells need `--attended`.

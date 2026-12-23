@@ -697,6 +697,23 @@ describe("Ovis on the pane's Codex server", () => {
     expect(servers.connection("w1:p1")).not.toBeNull();
   });
 
+  // what codexHostRefusal (session-targets.ts) refuses a task by before a tab opens
+  it.each([undefined, "1"])("runs the viewer that names a conversation only with the shell setting, here %p, not for its own server alone", async (setting) => {
+    const enabled = process.env["OVIS_CODEX_SHELL"];
+    try {
+      if (setting === undefined) delete process.env["OVIS_CODEX_SHELL"];
+      else process.env["OVIS_CODEX_SHELL"] = setting;
+      const { servers, program, codex } = launched("0.179.0", ["t1"]);
+      await running(codex);
+      expect(readFileSync(program, "utf8").includes("view.sock")).toBe(setting === "1");
+      expect(servers.connection("w1:p1")).not.toBeNull();
+      expect(servers.foreground("w1:p1", 11, ["codex", "--remote", `unix://${dirname(program)}/codex.sock`])).toBeNull();
+    } finally {
+      if (enabled === undefined) delete process.env["OVIS_CODEX_SHELL"];
+      else process.env["OVIS_CODEX_SHELL"] = enabled;
+    }
+  });
+
   it("only reports the selection to the exact pane, foreground PID and private Codex TUI", async () => {
     const { servers, program, codex } = launched();
     await running(codex);

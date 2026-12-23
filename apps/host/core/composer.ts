@@ -1,6 +1,6 @@
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { agentSessionKey, OVIS_CLAUDE_SOURCE, OVIS_CODEX_SOURCE, sessionBinding } from "../../../packages/protocol/live-session.ts";
-import { agySelection } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS, codexTerminalRefusal } from "../../../packages/protocol/submit.ts";
@@ -565,7 +565,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         if (identity && !identity.codexSelection) identity.codexChat = verified ? verified.codexChat : codexChatOn(chatAtStart, identity.terminalId);
         const agyTarget = submission.agySelection
           ?? (submission.agyBound ? (identity?.agent === "agy" ? null : undefined)
-            : identity?.agent === "agy" ? await agySelection(paneId) : undefined);
+            : identity?.agent === "agy" ? await agySelectionToSend(paneId) : undefined);
         if (agyTarget === null || (agyTarget !== undefined && identity?.agent !== "agy")) {
           throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed");
         }
@@ -1006,13 +1006,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             // agent.prompt only takes a pane. It cannot reject a new occupant at the point of acceptance.
             throw unsupported(agent === "codex" ? codexTerminalRefusal(text) ?? CODEX_TARGET_REFUSALS.server : undefined);
           }
-          if (agyTarget !== undefined && agyTarget !== await agySelection(paneId)) {
+          if (agyTarget !== undefined && agyTarget !== await agySelectionToSend(paneId)) {
             throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed-prompt");
           }
           inTime();
           const sentAt = Date.now();
           const confirm = codexTarget ? confirmTarget : agyTarget === undefined ? undefined : async () => {
-            if (agyTarget === await agySelection(paneId).catch(() => null)) return true;
+            if (agyTarget === await agySelectionToSend(paneId).catch(() => null)) return true;
             refused = withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed-confirm");
             return false;
           };

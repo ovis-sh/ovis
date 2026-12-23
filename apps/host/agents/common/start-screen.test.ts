@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { agyInterruptedAtRest, agyStatusRowAtRest, agyStartScreenUnused, codexStartScreenUnused, codexUsageNotice, opencodeStartScreenUnused, promptBoxEmpty, promptBoxHintOnly, readsStartScreen, startScreenMetadata } from "./start-screen.ts";
+import { agyInterruptedAtRest, agyStatusRowAtRest, agyStartScreenCleared, agyStartScreenUnused, codexStartScreenUnused, codexUsageNotice, opencodeStartScreenUnused, promptBoxEmpty, promptBoxHintOnly, readsStartScreen, startScreenMetadata } from "./start-screen.ts";
 import { isCustomAgyStatusRow } from "../../dialogs/agy.ts";
 
 const AGY = [
@@ -567,5 +567,22 @@ describe("Codex's start screen under its usage notices", () => {
     expect(codexUsageNotice(["⚠ weekly limit: 14% left · resets soon · /status"])).toBeNull();
     expect(codexUsageNotice(["⚠ weekly limit: 14% left · /status · /status"])).toBeNull();
     expect(codexUsageNotice(["• weekly limit: 14% left · /status"])).toBeNull();
+  });
+});
+
+describe("agyStartScreenCleared", () => {
+  const footer = "? for shortcuts          Gemini Neon · high", rule = "─".repeat(44);
+  it.each(["", "\n \n", footer, `$ agy\n\n${footer}\n`, `> agy\n${footer}`])("is a start screen not drawn again yet (%#)", (screen) => {
+    expect(agyStartScreenCleared(screen)).toBeTrue();
+  });
+  it.each([`Antigravity CLI 1.6.2\n${rule}\n>\n${rule}\n${footer}`, "$ agy", "esc to cancel", `${footer}\nSwitch Model`,
+    "Keyboard: ↑/↓ Navigate  esc Close\n          Gemini Neon · high"])("is no other screen (%#)", (screen) => {
+    expect(agyStartScreenCleared(screen)).toBeFalse();
+  });
+  it("is none of Agy's recorded questions", () => {
+    const folder = join(import.meta.dir, "../../fixtures");
+    const names = readdirSync(folder).filter((name) => /^agy-1\..*\.txt$/u.test(name));
+    expect(names.length).toBeGreaterThan(10);
+    expect(names.filter((name) => agyStartScreenCleared(readFileSync(join(folder, name), "utf8")))).toEqual([]);
   });
 });

@@ -207,6 +207,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "Waiting for input": "입력을 기다리는 중",
   "Submit these answers?": "이 답을 제출할까요?",
   "Submit your answers?": "답을 제출할까요?",
+  "Submit answers": "답 제출",
   "The message waits in its input. Send it as it is now?": "메시지가 입력란에서 기다리고 있습니다. 지금 모습 그대로 보낼까요?",
   "No goal set": "설정된 목표 없음",
   "The question is out of view in the terminal.": "질문이 터미널에서 보이지 않는 곳에 있습니다.",

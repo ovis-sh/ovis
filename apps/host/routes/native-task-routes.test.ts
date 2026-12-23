@@ -13,6 +13,7 @@ import * as claude from "../agents/claude/claude-selection.ts";
 import * as codex from "../agents/codex/codex-processes.ts";
 import * as agy from "../panes/agy-selection.ts";
 import * as pi from "../core/pi-target.ts";
+import * as targets from "../core/session-targets.ts";
 import { agentInFront, pinTarget, type AgentLaunch } from "../core/index.ts";
 import * as starts from "../platform/process-start.ts";
 import { NativeTasks } from "../core/native-tasks.ts";
@@ -20,7 +21,7 @@ import { DelegationBook, WORKER_GONE_MS, type SendResult } from "../core/delegat
 import { successorOf, workerRuns } from "../core/delegation-target.ts";
 import { WorkerFinishes } from "../core/worker-finish.ts";
 import * as served from "../runtime/capabilities.ts";
-import { HERDR_CORE } from "../runtime/capabilities.ts";
+import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
 
 afterEach(() => mock.restore());
@@ -86,6 +87,8 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     now: () => Date.now(), newId: () => orders.length ? "delegation-" + (orders.length + 1) : "delegation", schedule: () => () => {},
     running: workerRuns, successor: async pin => successorOf(await passiveSnapshot() as never, pin),
   });
+  // its Codex is one on a server of its own, on whatever this test runs
+  const sendable = spyOn(targets, "codexHostRefusal").mockReturnValue(null);
   spyOn(claude, "selectedClaudePane").mockImplementation(async pane => ({ ...pane, agent_session: {
     agent: "claude", kind: "id", value: state.session, selection: state.selection || state.session, source: "ovis:claude",
   } }));
@@ -133,7 +136,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       return response;
     },
   } });
-  return { client, state, orders, launched, created, delegations, nativeTasks, finishes, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
+  return { client, state, orders, launched, created, sendable, delegations, nativeTasks, finishes, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
 }
 
 describe("the saved launch mode", () => {
@@ -514,11 +517,11 @@ describe("native task lifecycle", () => {
   });
 
   // on Windows every Codex is refused for its platform before its runtime or setting is looked at
-  it.skipIf(process.platform === "win32")("ends a task at once where this host can never confirm its Codex, and says why", async () => {
+  it.skipIf(process.platform === "win32")("ends a task once the start screen shows a Codex version this host cannot confirm", async () => {
     const shell = process.env["OVIS_CODEX_SHELL"];
     try {
-      for (const [optedIn, version, reason] of [["0", "0.179.0", "codex_target_off"], ["1", "0.168.0", "codex_version_unsupported"], ["1", "0.180.0", "codex_version_unsupported"]] as const) {
-        process.env["OVIS_CODEX_SHELL"] = optedIn;
+      for (const version of ["0.168.0", "0.180.0"]) {
+        process.env["OVIS_CODEX_SHELL"] = "1";
         spyOn(served, "capabilities").mockReturnValue(HERDR_CORE);
         spyOn(herdr, "paneRead").mockResolvedValue({ text: `  >_ OpenAI Codex (v${version})\n\n› Ask Codex to do anything\n` } as never);
         const { client, state, orders, created, handedOff, nativeTasks } = host();
@@ -532,7 +535,7 @@ describe("native task lifecycle", () => {
         const clock = spyOn(Date, "now").mockReturnValue(now + 11_000);
         await look();
         await handedOff(task.id);
-        expect(await client.tasks.read(task.id)).toMatchObject({ state: "needs_terminal", waiting: false, reason });
+        expect(await client.tasks.read(task.id)).toMatchObject({ state: "needs_terminal", waiting: false, reason: "codex_version_unsupported" });
         expect(orders).toEqual([]);
         clock.mockRestore();
         nativeTasks.stop();
@@ -544,34 +547,28 @@ describe("native task lifecycle", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("tells that a new Codex on herdr needs its first prompt from the person, then sends the task itself", async () => {
-    const { client, state, orders, created, accepted, snapshot } = host();
-    state.named = false;
-    spyOn(herdr, "paneRead").mockResolvedValue({ text: "  >_ OpenAI Codex (v0.179.0)\n\n› Ask Codex to do anything\n" } as never);
-    const { look, paused } = stepLooks();
-    created.resolve();
-    const task = await client.tasks.start(input);
-    await paused();
-    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
-    await look();
-    await paused();
-    clock.mockRestore();
-    expect(await client.tasks.read(task.id)).toMatchObject({ state: "opening", waiting: true, reason: "codex_first_prompt" });
-    // that prompt's own turn runs: the task waits for no person, and still keeps every other task out of its tab
-    Object.assign(state, { named: true, status: "working" });
-    await look();
-    await paused();
-    const working = await client.tasks.read(task.id);
-    expect([working.state, working.waiting, working.reason]).toEqual(["opening", false, undefined]);
-    state.status = "idle";
-    const binding = (await pinTarget(await snapshot(), "B"))!.pin.binding;
-    const other = await client.tasks.assign({ ...assignment, agent: "codex", key: "other", target: { ...assignment.target, binding } });
-    expect(await client.tasks.wait(other.id, { waitMs: 1000 })).toMatchObject({ state: "needs_terminal", reason: "task_worker_busy" });
-    expect(orders).toEqual([]);
-    await look();
-    await accepted;
-    expect(await client.tasks.read(task.id)).toMatchObject({ state: "accepted", waiting: false });
-    expect(orders).toHaveLength(1);
+  it("refuses a task for a Codex that could never take it in the answer itself, and opens no tab", async () => {
+    const shell = process.env["OVIS_CODEX_SHELL"];
+    try {
+      delete process.env["OVIS_CODEX_SHELL"];
+      for (const [runtime, code] of [[HERDR, "codex_herdr_unsupported"], [HERDR_CORE, "codex_target_off"]] as const) {
+        const reason = process.platform === "win32" ? "platform_unsupported" : code;
+        spyOn(served, "capabilities").mockReturnValue(runtime);
+        const { client, state, orders, created, sendable } = host();
+        sendable.mockRestore();
+        created.resolve();
+        const task = await client.tasks.start(input);
+        expect(task).toMatchObject({ state: "needs_terminal", reason });
+        expect(task).not.toHaveProperty("to");
+        expect(await client.tasks.start(input)).toMatchObject({ id: task.id, state: "needs_terminal", reason });
+        // Herdr's integration named this one's conversation: its row has a target, and still nothing can be sent to it
+        expect(await client.tasks.assign({ ...assignment, agent: "codex", key: "named" })).toMatchObject({ state: "needs_terminal", reason });
+        expect([state.creates, state.launches, orders.length]).toEqual([0, 0, 0]);
+        mock.restore();
+      }
+    } finally {
+      if (shell !== undefined) process.env["OVIS_CODEX_SHELL"] = shell;
+    }
   });
 
   const screens = {
