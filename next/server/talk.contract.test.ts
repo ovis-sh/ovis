@@ -30,11 +30,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
       return await (await next.fetch(request))!.json() as Receipt;
     };
     return {
-      agent, post,
+      agent,
       /** The question the list shows, once it can be read. */
       asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.options.length > 0)) as Promise<Question>,
       answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
       message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
+      stop: () => post("stop", {}),
       restart() { next = createNext(live.runtime, live.root); },
       [Symbol.asyncDispose]: () => live[Symbol.asyncDispose](),
     };
@@ -63,8 +64,8 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect((await Promise.all([ovis.message("Fix it"), ovis.message("and\nthis")])).map(({ result }) => result)).toEqual(["delivered", "delivered"]);
     expect((await ovis.agent()).messages).toEqual(["Fix it", "Fix it", "and\nthis"]);
     // and it stops when it is told to, once
-    expect(await ovis.post("stop", {})).toMatchObject({ result: "delivered" });
-    expect(await ovis.post("stop", {})).toMatchObject({ result: "delivered" });
+    expect(await ovis.stop()).toMatchObject({ result: "delivered" });
+    expect(await ovis.stop()).toMatchObject({ result: "delivered" });
     expect((await ovis.agent()).typed).toEndWith(`${ENTER}\x1b`);
   }, 60_000);
 
