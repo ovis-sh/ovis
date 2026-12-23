@@ -54,12 +54,11 @@ async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): P
   // no GitHub account and no tailnet, whatever the machine has that this runs on
   for (const name of ["gh", "tailscale"]) { writeFileSync(path(bin, name), "#!/bin/sh\nexit 1\n"); chmodSync(path(bin, name), 0o755); }
   // nor a browser of its own that an agent could use
-  const kept = { HOME: process.env["HOME"], PATH: process.env["PATH"], CLAUDE_CONFIG_DIR: process.env["CLAUDE_CONFIG_DIR"], OVIS_CHROME_PATH: process.env["OVIS_CHROME_PATH"] };
+  const kept = Object.fromEntries(["HOME", "PATH", "CLAUDE_CONFIG_DIR", "OVIS_CHROME_PATH", "GIT_ALLOW_PROTOCOL"].map((name) => [name, process.env[name]]));
   undo.push(() => { for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
-  Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none") });
+  // and no internet: git clones from its own disk alone, and this host asks nobody outside
+  Object.assign(process.env, { HOME: world.home, PATH: `${bin}:/usr/bin:/bin`, OVIS_CHROME_PATH: path(bin, "none"), GIT_ALLOW_PROTOCOL: "file" });
   delete process.env["CLAUDE_CONFIG_DIR"];
-  // and no internet: this host asks nobody outside, nor does git
-  writeFileSync(path(world.home, ".gitconfig"), `[url "${root}/nowhere/"]\n\tinsteadOf = https://\n`);
   const outside = globalThis.fetch;
   undo.push(() => { globalThis.fetch = outside; });
   globalThis.fetch = Object.assign(async (input: string | URL | globalThis.Request, init?: RequestInit) => {
