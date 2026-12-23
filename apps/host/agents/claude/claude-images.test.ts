@@ -6,13 +6,22 @@ import { basename, dirname, join } from "node:path";
 import { clearScans, forgetTranscriptState } from "../../panes/transcript-state.ts";
 import { pictureIndexForTests, transcriptImageAsync } from "../../panes/transcript-images.ts";
 import { transcriptPage } from "../../panes/transcript-pages.ts";
-import { longTranscriptForTests } from "../../panes/transcript-stream.ts";
+import { longTranscriptForTests, scanWindowForTests, shapeLimitForTests } from "../../panes/transcript-stream.ts";
 import { TranscriptReader, transcriptReader } from "../../platform/transcript-reader.ts";
 
 let leases: { mockRestore(): void } | undefined;
-let ordinary = () => {};
-/** Every transcript of this test counts as a long one, its index's digest marked at each 64 KiB. */
-const asLong = () => { ordinary = longTranscriptForTests(0); };
+/**
+ * A test that tries every place of a lookup looks hundreds of files up, so its transcripts are small and the sizes the
+ * lookup goes by smaller still. With files of 17 MiB one test copied 7 GB, for which a PC whose memory many jobs share
+ * took over a minute.
+ */
+const sizes: (() => void)[] = [];
+/** Every transcript of this test counts as a long one, its index's digest marked at each 4 KiB. */
+const asLong = () => { sizes.push(longTranscriptForTests(0, 4 * 1024)); };
+/** A record past this is one the lookup cannot judge: an eighth of the real limit. */
+const smallShapes = () => { sizes.push(shapeLimitForTests(512 * 1024)); };
+/** Such a record, naming `named`. */
+const unreadable = (named: string) => line({ type: "file-history-snapshot", messageId: named, snapshot: { files: Array.from({ length: 150_000 }, () => "a") } });
 beforeEach(() => {
   const reader = new TranscriptReader({
     open: async (path) => {
@@ -31,8 +40,7 @@ beforeEach(() => {
 const roots: string[] = [];
 afterEach(() => {
   leases?.mockRestore();
-  ordinary();
-  ordinary = () => {};
+  for (const restore of sizes.splice(0).reverse()) restore();
   setSystemTime();
   forgetTranscriptState();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -509,6 +517,7 @@ describe.skipIf(process.platform === "win32")("a transcript reached through a li
 });
 
 describe("finding a picture's record", () => {
+  beforeEach(smallShapes);
   const other = Buffer.from(png);
   other[40] = other[40]! ^ 1;
   const otherPicture = { ...picture, source: { ...picture.source, data: other.toString("base64") } };
@@ -745,8 +754,6 @@ describe("finding a picture's record", () => {
     expect(Buffer.from(kept!.bytes).equals(other)).toBe(true);
   });
 
-  const unreadable = (named: string) => line({ type: "file-history-snapshot", messageId: named, snapshot: { files: Array.from({ length: 1_200_000 }, () => "a") } });
-
   it("refuses as the search does when a record it cannot judge names the picture's uuid before it", async () => {
     const drawn = line({ type: "user", uuid: id(1), message: { content: [picture] } });
     expect(await both(transcript(unreadable(id(1)) + drawn), `${id(1)}:0`)).toBeNull();
@@ -770,7 +777,8 @@ describe("finding a picture's record", () => {
   it("keeps the index for a picture no record it cannot judge before it names, and refuses as the search does for one that does", async () => {
     const call = line({ type: "assistant", uuid: id(2), message: { content: [{ type: "tool_use", id: toolId(1), name: "Read" }] } });
     const result = line({ type: "user", uuid: id(3), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [picture] }] } });
-    const others = unreadable(id(7)) + unreadable(toolId(7)) + unreadable("other");
+    // long enough that the windows of up to a MiB every lookup reads are little next to it
+    const others = line({ type: "progress", data: "x".repeat(1024 * 1024) }).repeat(8) + unreadable(id(7)) + unreadable(toolId(7)) + unreadable("other");
     const path = transcript(others + call + result);
     quiet();
     exact(await transcriptImageAsync(path, `${id(3)}:0:0`));
@@ -782,7 +790,7 @@ describe("finding a picture's record", () => {
       // written with \u escapes, as JSON may spell any character
       unreadable(id(3)).replace(id(3), id(3).replace("-", "\\u002d")), unreadable(toolId(1)).replace(toolId(1), toolId(1).replace("u_", "u\\u005f")),
     ]) {
-      expect(await both(transcript(others + named + call + result), `${id(3)}:0:0`)).toBeNull();
+      expect(await both(transcript(unreadable("other") + named + call + result), `${id(3)}:0:0`)).toBeNull();
     }
   }, 30_000);
 
@@ -835,7 +843,8 @@ describe("finding a picture's record", () => {
 
   it("keeps the picture index when a page read goes on over the appended bytes at any place in a lookup", async () => {
     let text = line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
-    for (let at = 0; at < 3; at += 1) text += line({ type: "progress", uuid: id(100 + at), data: "x".repeat(1024 * 1024) });
+    // more than one window of a MiB
+    for (let at = 0; at < 3; at += 1) text += line({ type: "progress", uuid: id(100 + at), data: "x".repeat(400 * 1024) });
     /** a lookup with an append and a page read put at its `place`-th read or look at the file; how many places it had */
     const paged = async (place: number, warm: boolean): Promise<number> => {
       const path = transcript(text);
@@ -881,7 +890,7 @@ describe("finding a picture's record", () => {
   });
 
   it("keeps no more than a bounded number of the ids in records it cannot judge, and refuses past them as the search does", async () => {
-    const many = (from: number) => line({ type: "file-history-snapshot", snapshot: Array.from({ length: 60_000 }, (_, at) => id(from + at)), more: Array.from({ length: 1_000_000 }, () => "a") });
+    const many = (from: number) => line({ type: "file-history-snapshot", snapshot: Array.from({ length: 60_000 }, (_, at) => id(from + at)) });
     const drawn = line({ type: "user", uuid: id(1), message: { content: [picture] } });
     const last = line({ type: "user", uuid: id(2), message: { content: [picture] } });
     const path = transcript(many(1_000_000) + many(2_000_000) + drawn + many(3_000_000) + last);
@@ -921,10 +930,11 @@ describe("finding a picture's record", () => {
    * Every place a lookup lets the file change, tried one by one: after each read and each look at the file. A rewrite is
    * put there alone, and with its undoing at every later place, both with an append, so that no size and no time tells.
    */
-  it.each(["an ordinary", "a long"])("serves no picture %s file does not hold, wherever it is rewritten, cut, replaced or cleared during a lookup, and always one of a file that only grows", async (length) => {
+  const lookups = ["an ordinary", "a long"].flatMap((length) => ["", " with a /clear"].flatMap((cleared) => ["a first", "a later"].map((lookup) => [length, cleared, lookup] as const)));
+  it.each(lookups)("serves no picture %s file%s does not hold, wherever it is rewritten, cut, replaced or cleared during %s lookup, and always one of a file that only grows", async (length, cleared, lookup) => {
     if (length === "a long") asLong();
     // past the first marks of the index's digest in a long one
-    const start = line({ type: "progress", data: length === "a long" ? "before".repeat(12_000) : "before" });
+    const start = line({ type: "progress", data: length === "a long" ? "before".repeat(1_000) : "before" });
     const call = line({ type: "assistant", uuid: id(2), parentUuid: id(1), message: { content: [{ type: "tool_use", id: toolId(1), name: "Read" }] } });
     const result = (image: unknown) => line({ type: "user", uuid: id(3), parentUuid: id(2), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [image] }] } });
     const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
@@ -966,48 +976,47 @@ describe("finding a picture's record", () => {
     const wrong: string[] = [];
     let tried = 0;
     // a /clear before it all: what lies before one is checked apart
-    const plain = start + root + call + result(picture);
-    for (const held of [plain, start + clear + root + call + result(picture)]) for (const warm of [false, true]) {
-      const text = warm ? held + grown : held;
-      // a lookup of a file that grows at every place goes through every part there is
-      const always = await run(held, warm, (_, path) => changes["grow"]!(path, text));
-      const { places } = always;
-      if (always.served !== "first") wrong.push(`growing at every place: ${always.served}`);
-      for (const [name, change] of Object.entries(changes)) for (let first = 0; first < places; first += 1) {
-        const { served, next, looked } = await run(held, warm, (place, path) => { if (place === first) change(path, text); });
-        tried += 1;
-        if ((name === "clear" || name === "rewind") && first < looked && served !== "none") wrong.push(`${name} at ${first} before the look at ${looked}: ${served}`);
-        if (name === "grow" || name === "page" ? served !== "first" : served === "other" && next[1] !== "other") wrong.push(`${name} at ${first}: ${served}`);
-        if (next[0] !== next[1]) wrong.push(`after ${name} at ${first}: ${next.join(" for ")}`);
+    const held = start + (cleared ? clear : "") + root + call + result(picture);
+    const warm = lookup === "a later";
+    const text = warm ? held + grown : held;
+    // a lookup of a file that grows at every place goes through every part there is
+    const always = await run(held, warm, (_, path) => changes["grow"]!(path, text));
+    const { places } = always;
+    if (always.served !== "first") wrong.push(`growing at every place: ${always.served}`);
+    for (const [name, change] of Object.entries(changes)) for (let first = 0; first < places; first += 1) {
+      const { served, next, looked } = await run(held, warm, (place, path) => { if (place === first) change(path, text); });
+      tried += 1;
+      if ((name === "clear" || name === "rewind") && first < looked && served !== "none") wrong.push(`${name} at ${first} before the look at ${looked}: ${served}`);
+      if (name === "grow" || name === "page" ? served !== "first" : served === "other" && next[1] !== "other") wrong.push(`${name} at ${first}: ${served}`);
+      if (next[0] !== next[1]) wrong.push(`after ${name} at ${first}: ${next.join(" for ")}`);
+    }
+    for (let first = 0; first < places; first += 1) for (let undone = first + 1; undone <= places + 1; undone += 1) {
+      const { served, next } = await run(held, warm, (place, path) => {
+        if (place === first) changes["rewrite"]!(path, text);
+        else if (place === undone) writeFileSync(path, text + grown + grown);
+      });
+      tried += 1;
+      if (served === "other" && next[1] !== "other") wrong.push(`rewritten at ${first}, undone at ${undone}: ${served}`);
+      if (next[0] !== next[1]) wrong.push(`after a rewrite at ${first} undone at ${undone}: ${next.join(" for ")}`);
+      if (cleared) continue;
+      // what hides the picture counts up to the lookup's last look at the file's size
+      for (const name of ["clear", "rewind"]) {
+        const hidden = await run(held, warm, (place, path) => { if (place === first) changes["grow"]!(path, text); else if (place === undone) changes[name]!(path, text); });
+        if (undone < hidden.looked && hidden.served !== "none") wrong.push(`grown at ${first}, ${name} at ${undone} before the look at ${hidden.looked}: ${hidden.served}`);
+        if (hidden.next[0] !== hidden.next[1]) wrong.push(`after ${name} at ${undone}, grown at ${first}: ${hidden.next.join(" for ")}`);
       }
-      for (let first = 0; first < places; first += 1) for (let undone = first + 1; undone <= places + 1; undone += 1) {
-        const { served, next } = await run(held, warm, (place, path) => {
-          if (place === first) changes["rewrite"]!(path, text);
-          else if (place === undone) writeFileSync(path, text + grown + grown);
-        });
-        tried += 1;
-        if (served === "other" && next[1] !== "other") wrong.push(`rewritten at ${first}, undone at ${undone}: ${served}`);
-        if (next[0] !== next[1]) wrong.push(`after a rewrite at ${first} undone at ${undone}: ${next.join(" for ")}`);
-        if (held !== plain) continue;
-        // what hides the picture counts up to the lookup's last look at the file's size
-        for (const name of ["clear", "rewind"]) {
-          const hidden = await run(held, warm, (place, path) => { if (place === first) changes["grow"]!(path, text); else if (place === undone) changes[name]!(path, text); });
-          if (undone < hidden.looked && hidden.served !== "none") wrong.push(`grown at ${first}, ${name} at ${undone} before the look at ${hidden.looked}: ${hidden.served}`);
-          if (hidden.next[0] !== hidden.next[1]) wrong.push(`after ${name} at ${undone}, grown at ${first}: ${hidden.next.join(" for ")}`);
-        }
-        const paged = await run(held, warm, (place, path) => { if (place === first || place === undone) changes["page"]!(path, text); });
-        if (paged.served !== "first" || paged.next[0] !== paged.next[1]) wrong.push(`pages at ${first} and ${undone}: ${paged.served}, then ${paged.next.join(" for ")}`);
-      }
+      const paged = await run(held, warm, (place, path) => { if (place === first || place === undone) changes["page"]!(path, text); });
+      if (paged.served !== "first" || paged.next[0] !== paged.next[1]) wrong.push(`pages at ${first} and ${undone}: ${paged.served}, then ${paged.next.join(" for ")}`);
     }
     expect(wrong).toEqual([]);
-    expect(tried).toBeGreaterThan(300);
+    expect(tried).toBeGreaterThan(150);
   }, 60_000);
 
-  /** Past 16 MiB only the first 64 KiB and the last bytes tell the file's revision, so a record rewritten in place between them goes unseen. */
-  const clearedInPlace = () => {
+  /** Past the scan's window (16 MiB) only the first 64 KiB and the last bytes tell the file's revision, so a record rewritten in place between them goes unseen. */
+  const clearedInPlace = (mib = 17) => {
     const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
     const head = line({ type: "progress", data: "p".repeat(64 * 1024) }) + line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
-    const text = head + "p".repeat(clear.length - 1) + "\n" + line({ type: "progress", data: "x".repeat(1024 * 1024) }).repeat(17) + line({ type: "progress", data: "the last bytes, longer than sixty-four of them, as they stay" });
+    const text = head + "p".repeat(clear.length - 1) + "\n" + line({ type: "progress", data: "x".repeat(1024 * 1024) }).repeat(mib) + line({ type: "progress", data: "the last bytes, longer than sixty-four of them, as they stay" });
     const append = (path: string) => appendFileSync(path, line({ type: "progress", data: "appended" }));
     const rewrite = (path: string) => {
       const fd = fs.openSync(path, "r+");
@@ -1033,7 +1042,9 @@ describe("finding a picture's record", () => {
 
   it.each(["an ordinary", "a long"])("keeps no scan of %s transcript that missed a /clear rewritten in place at any place of a lookup", async (length) => {
     if (length === "a long") asLong();
-    const { text, append, rewrite, ref } = clearedInPlace();
+    // two windows, the first read in two parts
+    sizes.push(scanWindowForTests(2 * 1024 * 1024));
+    const { text, append, rewrite, ref } = clearedInPlace(3);
     const wrong: string[] = [];
     for (let at = 0, places = 1; at < places; at += 1) {
       const path = transcript(text);
@@ -1141,8 +1152,8 @@ describe("finding a picture's record", () => {
       expect(kept).toEqual(before);
     });
 
-    /** A page read keeps `kept`, then the file is `held`, `changed` from one place of a lookup on and back, longer, from a later one: where that lookup, and where the next one, served another picture than the search does then. */
-    async function throughEveryChange(kept: string, held: string, changed: string): Promise<{ wrong: string[]; after: string[] }> {
+    /** A page read keeps `kept`, then the file is `held`, `changed` from one place of a lookup on and back, longer, from a later one: where that lookup, and where the next one, served another picture than the search does then. `half`: changed at the even places alone (0), or the odd ones (1). */
+    async function throughEveryChange(kept: string, held: string, changed: string, half: number): Promise<{ wrong: string[]; after: string[] }> {
       const wrong: string[] = [], after: string[] = [];
       const run = async (at: (place: number, path: string) => void) => {
         const path = transcript(kept);
@@ -1162,7 +1173,7 @@ describe("finding a picture's record", () => {
         return { served, next, searched, places: place };
       };
       const { places } = await run((_, path) => appendFileSync(path, working));
-      for (let first = 0; first < places; first += 1) for (let back = first + 1; back <= places; back += 1) {
+      for (let first = half; first < places; first += 2) for (let back = first + 1; back <= places; back += 1) {
         const { served, next, searched } = await run((place, path) => {
           if (place === first) writeFileSync(path, changed + working);
           else if (place === back) writeFileSync(path, held + working + working);
@@ -1173,20 +1184,21 @@ describe("finding a picture's record", () => {
       return { wrong, after };
     }
 
-    it("serves no picture by a call the file held only during the lookup, however far before the picture it lies", async () => {
+    it.each([0, 1])("serves no picture by a call the file held only during the lookup, however far before the picture it lies (half %i)", async (half) => {
       asLong();
       const uncalled = call.replace(toolId(1), toolId(2));
-      const text = (made: string) => root + filler(100_000) + made + filler(200_000) + result;
-      expect(await throughEveryChange(text(uncalled), text(uncalled) + working, text(call) + working)).toEqual({ wrong: [], after: [] });
+      // further than the 64 KiB a search back for the call starts with
+      const text = (made: string) => root + filler(6_000) + made + filler(70_000) + result;
+      expect(await throughEveryChange(text(uncalled), text(uncalled) + working, text(call) + working, half)).toEqual({ wrong: [], after: [] });
     }, 30_000);
 
-    it("keeps no index that missed the first record of the uuid among the records appended before the picture", async () => {
+    it.each([0, 1])("keeps no index that missed the first record of the uuid among the records appended before the picture (half %i)", async (half) => {
       asLong();
       const earlier = line({ type: "user", uuid: id(3), parentUuid: id(2), message: { content: [{ type: "tool_result", tool_use_id: toolId(1), content: [otherPicture] }] } });
       const blank = "p".repeat(earlier.length - 1) + "\n";
-      const kept = root + filler(100_000) + call;
+      const kept = root + filler(6_000) + call;
       // the lookup itself may answer from the file as it was when it checked it, changed back only then
-      expect((await throughEveryChange(kept, kept + earlier + filler(200_000) + call + result, kept + blank + filler(200_000) + call + result)).after).toEqual([]);
+      expect((await throughEveryChange(kept, kept + earlier + filler(12_000) + call + result, kept + blank + filler(12_000) + call + result, half)).after).toEqual([]);
     }, 30_000);
   });
 
@@ -1355,6 +1367,7 @@ describe("finding a picture's record", () => {
 });
 
 describe("the index against the search, on random transcripts", () => {
+  beforeEach(smallShapes);
   // a seeded generator (mulberry32): the same transcripts on every run
   function random(seed: number) {
     let state = seed >>> 0;
@@ -1374,8 +1387,7 @@ describe("the index against the search, on random transcripts", () => {
   });
   const uuids = [1, 2, 3, 4, 5].map(id);
   const calls: (string | number)[] = ["c1", "c2", 7];
-  const unreadableLine = line({ type: "file-history-snapshot", messageId: "NAMED", snapshot: { files: Array.from({ length: 1_200_000 }, () => "a") } });
-  const unreadable = { replace: (_: string, named: string) => unreadableLine.replace("NAMED", named.padEnd(36, "_")) };
+  const unreadableNaming = (named: string) => unreadable(named.padEnd(36, "_"));
   const isUnreadable = (text: string) => text.startsWith('{"type":"file-history-snapshot"');
   const tail = () => line({ type: "progress", data: "a tail longer than the sixty-four bytes a kept scan is checked by" });
 
@@ -1410,7 +1422,7 @@ describe("the index against the search, on random transcripts", () => {
       } else if (!state.unread && state.budget.unread > 0 && rng.next() < 0.1) {
         state.unread = true;
         state.budget.unread -= 1;
-        out.push(unreadable.replace("NAMED", String(rng.next() < 0.5 ? rng.pick(uuids) : rng.pick(calls))));
+        out.push(unreadableNaming(String(rng.next() < 0.5 ? rng.pick(uuids) : rng.pick(calls))));
       }
     }
     return out;
@@ -1440,7 +1452,7 @@ describe("the index against the search, on random transcripts", () => {
         const earlier = next.flatMap((text, at) => at < record ? [at] : []);
         const unread = earlier.filter((at) => isUnreadable(next[at]!));
         const at = unread.length > 0 && rng.next() < 0.5 ? rng.pick(unread) : earlier.length > 0 ? rng.pick(earlier) : -1;
-        if (at !== -1 && isUnreadable(next[at]!)) next[at] = unreadable.replace("NAMED", call !== undefined && rng.next() < 0.5 ? call : uuid);
+        if (at !== -1 && isUnreadable(next[at]!)) next[at] = unreadableNaming(call !== undefined && rng.next() < 0.5 ? call : uuid);
         else if (at !== -1) {
           const drawn = line({ type: "user", uuid, message: { role: "user", content: [rng.pick(pictures), { type: "text", text: "" }] } });
           const room = Buffer.byteLength(next[at]!) - Buffer.byteLength(drawn);
@@ -1468,17 +1480,18 @@ describe("the index against the search, on random transcripts", () => {
     return next;
   }
 
-  it.each(["through appends and rewrites in place", "through appends to a long transcript"])("serves what the search serves for every lookup, %s", async (through) => {
+  const walks = ["through appends and rewrites in place", "through appends to a long transcript"].flatMap((through) => [2627, 2628].map((seed) => [through, seed] as const));
+  it.each(walks)("serves what the search serves for every lookup, %s (seed %i)", async (through, seed) => {
     const long = through.endsWith("a long transcript");
     if (long) asLong();
-    const rng = random(2627);
+    const rng = random(seed);
     const refs = uuids.flatMap((uuid) => [`${uuid}:0`, `${uuid}:1`, `${uuid}:0:0`, `${uuid}:1:0`, `${uuid}:0:1`]);
     const digest = (image: Awaited<ReturnType<typeof transcriptImageAsync>>) => image === null ? "none" : Bun.hash.xxHash3(image.bytes).toString(16);
     let compared = 0, served = 0;
-    const budget = { unread: 8 };
+    const budget = { unread: 4 };
     const differences: string[] = [];
     let restoreTimes = () => {};
-    try { for (let round = 0; round < 200; round += 1) {
+    try { for (let round = 0; round < 100; round += 1) {
       const dir = mkdtempSync(join(tmpdir(), "ovis-claude-fuzz-"));
       roots.push(dir);
       const path = join(dir, "session.jsonl");
@@ -1499,7 +1512,7 @@ describe("the index against the search, on random transcripts", () => {
         budget.unread -= 1;
         state.unread = true;
         const named = rng.next() < 0.5 ? rng.pick(uuids) : rng.pick(calls);
-        first.push(unreadable.replace("NAMED", String(named)));
+        first.push(unreadableNaming(String(named)));
         if (typeof named === "string" && uuids.includes(named)) first.push(line({ type: "user", uuid: named, parentUuid: null, message: { role: "user", content: [pictures[0]] } }));
         else {
           first.push(line({ type: "assistant", uuid: id(90), parentUuid: null, message: { role: "assistant", content: [{ type: "tool_use", id: named, name: "Read" }] } }));
@@ -1508,7 +1521,7 @@ describe("the index against the search, on random transcripts", () => {
         state.last = null;
       }
       // past the first marks of the index's digest
-      if (long) first.unshift(line({ type: "progress", data: "x".repeat(150_000) }));
+      if (long) first.unshift(line({ type: "progress", data: "x".repeat(10_000) }));
       let lines = [...first, ...records(rng, 4 + rng.int(20), state), tail()];
       write(lines.join(""));
       for (let step = 0; step < 3; step += 1) {
