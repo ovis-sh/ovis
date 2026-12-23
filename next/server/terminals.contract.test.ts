@@ -9,10 +9,10 @@ const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", 
 
 type Say = Extract<TerminalWord, { type: "screen" }>;
 
-/** Somebody who looks at a terminal: what it is told, and what was printed since its last whole screen began. */
-function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true) {
+/** Somebody who looks at a terminal, and says so long after each part to have seen it: what it is told, and what was printed since its last whole screen began. */
+function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true, seesAfterMs = 0) {
   const words: TerminalWord[] = [], decoder = new TextDecoder();
-  const seen = { words, text: "", frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
+  const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
   const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types)!;
   const say = (word: ViewerWord): void => wired.message(JSON.stringify(word));
   wired.bind({
@@ -20,14 +20,20 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
       const word = typeof message === "string" ? JSON.parse(message) as TerminalWord : null;
       if (word) words.push(word);
       if (word?.type === "screen") seen.text = "";
-      if (typeof message !== "string") seen.text += decoder.decode(message, { stream: true });
-      if (!word || word.type === "screen" || word.type === "shown") say({ type: "seen", frames: ++seen.frames });
+      if (typeof message !== "string") {
+        seen.text += decoder.decode(message, { stream: true });
+        seen.bytes += message.length;
+      }
+      if (word && word.type !== "screen" && word.type !== "shown") return;
+      const frames = ++seen.frames;
+      if (seesAfterMs) setTimeout(() => say({ type: "seen", frames }), seesAfterMs);
+      else say({ type: "seen", frames });
     },
     close: (code) => { seen.closed = code; },
   });
   const typed = (): number | null | undefined => words.map((word) => word.type === "here" ? word.typed : word.type === "typed" ? word.bytes : undefined).findLast((bytes) => bytes !== undefined);
   return {
-    words, say, typed, get text() { return seen.text; }, get closed() { return seen.closed; }, get frames() { return seen.frames; },
+    words, say, typed, get text() { return seen.text; }, get bytes() { return seen.bytes; }, get closed() { return seen.closed; }, get frames() { return seen.frames; },
     /** The size of its last screen, once that is whole. */
     size: () => until(() => words.at(-1)?.type === "screen" ? undefined : words.findLast((word): word is Say => word.type === "screen"), Boolean).then((size) => size && `${size.columns}x${size.rows}`),
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
@@ -122,6 +128,17 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(three.words.slice(0, 2)).toEqual([{ type: "here", typed: 41, goes_on: false }, { type: "screen", columns: 90, rows: 30 }]);
     three.leave();
   }, 30_000);
+
+  it("shows one who is far behind the screen as it is, and not all that came before", async () => {
+    const pane = await shell();
+    await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
+    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 100);
+    await one.size();
+    // 7 MB, and at most 256 KiB of it in each 100 ms
+    one.type("seq 1 1000000; echo end$((1 + 1))\r");
+    await one.shows("end2");
+    expect(one.bytes).toBeLessThan(5_000_000);
+  }, 20_000);
 
   it("lets one who may only look do nothing else", async () => {
     const pane = await shell();

@@ -120,7 +120,16 @@ export class Terminals {
       place.told.push(frame);
       if (viewer.place === place && viewer.greeted) viewer.wire?.send(frame);
     };
+    /** Many small parts come at once, and go out as one. */
+    let parts: Uint8Array[] = [];
+    const flush = (): void => {
+      const all = parts;
+      parts = [];
+      if (all.length) tell(all.length === 1 ? all[0]! : Buffer.concat(all));
+    };
+    const tellWord = (word: TerminalWord): void => { flush(); tell(JSON.stringify(word)); };
     const over = async (why?: "exited" | "taken"): Promise<void> => {
+      flush();
       // for all: who comes from now on opens it anew
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
       const there = await this.runtime.read().then(({ panes }) => panes.some(({ id }) => id === room.pane), () => true);
@@ -135,9 +144,9 @@ export class Terminals {
       const terminal = await room.terminal;
       if (viewer.place !== place) return;
       place.look = terminal.look({
-        screen: ({ columns, rows }) => tell(JSON.stringify({ type: "screen", columns, rows } satisfies TerminalWord)),
-        print: tell,
-        shown: () => tell(JSON.stringify({ type: "shown" } satisfies TerminalWord)),
+        screen: ({ columns, rows }) => tellWord({ type: "screen", columns, rows }),
+        print: (bytes) => { if (parts.push(bytes) === 1) queueMicrotask(flush); },
+        shown: () => tellWord({ type: "shown" }),
         end: (why) => void over(why),
       }, history);
     } catch { await over(); }
