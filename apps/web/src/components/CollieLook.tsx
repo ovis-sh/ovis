@@ -1,32 +1,39 @@
 import { useContext, useId, useMemo, type RefObject } from "react";
 import { GitBranch, X } from "lucide-react";
-import { CollieLookContext, lookLine, type Named } from "../lib/collieLook.ts";
+import { CollieLookContext, lookLine, withLook, type Named } from "../lib/collieLook.ts";
 import { useT } from "../lib/i18n.ts";
 import { commentsWait } from "../lib/replyComments.ts";
 import { badgeClasses } from "./ui/Badge.tsx";
 import { cn } from "./ui/cn.ts";
+import type { ComposerProps } from "./Composer.tsx";
 
 export interface MessageLook {
   /** what goes with the message in the box, or "": there is nothing to name, or this one does not take it */
   readonly line: string;
-  readonly told: () => void;
+  /** The box's own send: the line after the person's words, and to an agent only, as a shell would run a line of it. */
+  readonly send: ComposerProps["onSend"];
   readonly chip: { readonly named: Named; readonly detail: string | null; readonly says: string; readonly id: string; readonly leaveOut: () => void } | null;
 }
-const NOTHING: MessageLook = { line: "", told: () => {}, chip: null };
 
 /** `answering`: the box answers the agent's open question. That, a command and a shell line go as they are, as with comments. */
-export function useCollieLook(text: string, answering: boolean): MessageLook {
+export function useCollieLook(text: string, answering: boolean, onSend: ComposerProps["onSend"]): MessageLook {
   const t = useT();
   const offered = useContext(CollieLookContext);
   const waits = commentsWait(text, answering), id = useId();
   return useMemo(() => {
-    if (offered === null) return NOTHING;
+    if (offered === null) return { line: "", send: onSend, chip: null };
     const { named, branch, mark } = offered, line = lookLine(named, branch, t);
+    type Result = Awaited<ReturnType<typeof onSend>>;
+    const told = (result: Result): Result => { if (result === true) mark(named.at, "told"); return result; };
     return {
-      line: waits ? "" : line, told: () => mark(named.at, "told"),
+      line: waits ? "" : line,
+      send: waits ? onSend : (message, ...[clearDraft, sendAnyway, , ...how]) => {
+        const result = onSend(withLook(message, line), clearDraft, sendAnyway, true, ...how);
+        return result instanceof Promise ? result.then(told) : told(result);
+      },
       chip: { named, detail: named.shared ? branch ?? named.at.folder : null, says: line, id, leaveOut: () => mark(named.at, "out") },
     };
-  }, [offered, waits, id, t]);
+  }, [offered, waits, id, t, onSend]);
 }
 
 /** The worktree the message will name, over the box as the comments that go with it are, with its way out. */

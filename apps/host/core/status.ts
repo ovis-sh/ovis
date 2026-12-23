@@ -269,7 +269,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   const alerted = (paneId: string, reported: AgentStatus): AgentStatus => asking(paneId) ? "blocked" : cards.alerted(paneId, reported);
   /** panes whose agent stopped at a prompt of its own beside its waiting question card: one more question, told as such */
   const prompted = lifetime.set<string>();
-  const alert = (paneId: string, status: AgentStatus): void => {
+  const alert = Object.assign((paneId: string, status: AgentStatus): void => {
     const reported = failures.display(paneId, status);
     if (!asking(paneId) || cards.alerted(paneId, reported) !== "blocked") prompted.delete(paneId);
     else if (!prompted.has(paneId)) {
@@ -277,7 +277,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       push.onStatus(paneId, "working", "local", reported).catch(logPushError);
     }
     push.onStatus(paneId, alerted(paneId, reported), "local", reported).catch(logPushError);
-  };
+  }, { hears: alerted, asking });
   /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
   const uncarry = (paneId: string): void => {
     const status = cards.uncarry(paneId);
@@ -1171,7 +1171,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     drain: (paneId: string): void => { drainPending(paneId); },
   };
   const collector = startStatusCollector(...statusCollectorArgs({
-    onStatus, sessions, broadcastAll, completions, paneStatus, alert, alerted, asking, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
+    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get stopped() { return stopped; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
   }));

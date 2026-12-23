@@ -4,6 +4,7 @@ import type { Page } from "../lib/page.fixture.ts";
 import { openComposerPage } from "./Composer.fixture.ts";
 import { Composer, type ComposerProps } from "./Composer.tsx";
 import { CollieLookContext, type OfferedLook } from "../lib/collieLook.ts";
+import { MAX_COMPOSER_CHARS } from "../lib/compose.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
 import { DEFAULT_SETTINGS } from "../lib/settings-model.ts";
 
@@ -38,10 +39,10 @@ const chip = () => page.container.querySelector<HTMLElement>(".collie-look");
 const chipText = () => chip()?.querySelector(".collie-look-name")?.textContent ?? null;
 const goes = () => page.one(".collie-look-chip").getAttribute("title");
 
-async function send(value: string): Promise<void> {
+async function send(value: string, keys: { ctrlKey?: boolean; altKey?: boolean } = {}): Promise<void> {
   await page.type(box(), value);
   await act(async () => {
-    const event = new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, keyCode: 13 });
+    const event = new page.window.KeyboardEvent("keydown", { ...keys, key: "Enter", bubbles: true, cancelable: true, keyCode: 13 });
     box().dispatchEvent(event as unknown as Event);
   });
 }
@@ -76,6 +77,24 @@ describe("the worktree a message to the Collie names", () => {
     expect(marks).toEqual([]);
     await act(async () => { gone(true); });
     expect(marks).toEqual(["told w2"]);
+  });
+
+  it("goes with a message sent now or held for the end of the turn, which stays that", async () => {
+    await show(offered(), { agentStatus: "working" });
+    await send("One", { ctrlKey: true });
+    await send("Two", { altKey: true });
+    expect(sent).toEqual([[`One\n\n${LINE}`, undefined, false, true, true], [`Two\n\n${LINE}`, undefined, false, true, false, true]]);
+    expect(marks).toEqual(["told w2", "told w2"]);
+  });
+
+  it("counts for the length a message may have", async () => {
+    await show(offered());
+    const most = MAX_COMPOSER_CHARS - LINE.length - 2;
+    await send("y".repeat(most + 1));
+    expect(sent).toEqual([]);
+    expect(page.container.textContent).toContain("character limit · 1 over");
+    await send("y".repeat(most));
+    expect(sent).toHaveLength(1);
   });
 
   it("can be left out, with the keys in the box after it", async () => {

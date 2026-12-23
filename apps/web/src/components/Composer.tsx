@@ -181,7 +181,7 @@ export function Composer({
   role = "interact",
   inert = false,
   onOpenHistory,
-  onSend,
+  onSend: sendAsIs,
   onClaim,
   onAbort,
   onUploadImage,
@@ -281,7 +281,8 @@ export function Composer({
   }, "box", thread ?? null), [boxed, draftKey, drafted, thread]);
   const commentsKey = replyCommentsKey(paneStorageId(machineId, paneId));
   const { comments, commentsHeld, carried } = useCarriedComments(commentsKey, thread, text, answerHint !== null);
-  const look = useCollieLook(text, answerHint !== null);
+  const look = useCollieLook(text, answerHint !== null, sendAsIs);
+  const onSend = look.send;
   const mounted = useRef(true);
   const openClaims = useRef(new Set<() => void>());
   const [caret, setCaret] = useState(text.length);
@@ -731,10 +732,12 @@ export function Composer({
     const picked = carried.length === 0 && text === barePick.current && /^\/\S+ $/u.test(text);
     // the draft as saved, each image's label as its path: what the agent and the transcript read
     const draft = drafted(text);
-    const message = withLook(carried.length > 0 ? messageWithComments(carried, draft) : picked ? draft.trimEnd() : draft, look.line);
-    if (message.length > MAX_COMPOSER_CHARS) {
+    const message = carried.length > 0 ? messageWithComments(carried, draft) : picked ? draft.trimEnd() : draft;
+    /** as it goes (`look.send`) */
+    const whole = withLook(message, look.line);
+    if (whole.length > MAX_COMPOSER_CHARS) {
       setNote(carried.length > 0 ? t("Too long with the comments: remove a comment or shorten the message.")
-        : t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(message.length - MAX_COMPOSER_CHARS) }));
+        : t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(whole.length - MAX_COMPOSER_CHARS) }));
       return false;
     }
     const sentComments = carried;
@@ -756,11 +759,10 @@ export function Composer({
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
       if (result === false) turnedAway?.();
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
-      if (result === true && look.line) look.told();
       if (!mounted.current) return;
       if (typeof result === "string" && (!showsAnswer(result, askedOf) || waitEnded(result))) return;
       if (typeof result === "object" && "withheld" in result) {
-        if (sentComments.length || sentAttachments.length || message !== sent) {
+        if (sentComments.length || sentAttachments.length || whole !== sent) {
           setNote(submitNote("submit_partial", result.note));
           return;
         }
@@ -808,7 +810,7 @@ export function Composer({
       dictation.forget();
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
-        const agentOnly = sentComments.length > 0 || look.line !== "" || composerDrafts.isAgentOnly(draftKey);
+        const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
         const result = now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
           : hold ? onSend(message, clearDraft, sendAnyway, agentOnly, false, true)
           : agentOnly ? onSend(message, clearDraft, sendAnyway, true) : onSend(message, clearDraft, sendAnyway);
@@ -884,24 +886,24 @@ export function Composer({
       }
     });
   }, [connected, draftKey, sending]);
-  const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
-  const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
+  const sendQuick = useCallback((reply: string) => sendBeside(() => sendAsIs(reply)), [sendAsIs, sendBeside]);
+  const sendDraft = useCallback((draft: string) => sendBeside(() => sendAsIs(draft, draft), draft), [sendAsIs, sendBeside]);
   // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
   // now: it may have been edited, or a quick reply never put the message here
-  const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
+  const sendWithheld = useCallback((message: string) => sendBeside(() => sendAsIs(message, undefined, false, false, false, false, "send"), undefined, () => {
     const source = withheldDraft.current;
     if (source?.key !== draftKey || source.replacements !== composerDrafts.replacements(draftKey) || textRef.current !== message) return;
     replaceText("");
     setCaret(0);
     caretRef.current = 0;
-  }), [draftKey, onSend, sendBeside, replaceText]);
-  const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back"), undefined, () => {
+  }), [draftKey, sendAsIs, sendBeside, replaceText]);
+  const takeBack = useCallback((message: string) => sendBeside(() => sendAsIs(message, undefined, false, false, false, false, "take_back"), undefined, () => {
     if (textRef.current === message) return;
     if (textRef.current.trim() !== "") { setNote(t("Taken back from Claude Code's input box: “{message}”", { message })); return; }
     replaceText(message);
     setCaret(message.length);
     caretRef.current = message.length;
-  }), [onSend, sendBeside, replaceText]);
+  }), [sendAsIs, sendBeside, replaceText]);
   const { pasteReading, pasteAndSend } = usePasteAndSend({
     connected, sending, text, saved, draftKey, draftKeyRef, send, secretUp, textRef, caretRef, setCaret, attachmentsRef, composingRef,
     mounted, drops, connectedRef, setNote,
