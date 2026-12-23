@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { agentNamed, isAgent } from "../agents/index.ts";
-import type { Pane, Status } from "../protocol/v1.ts";
+import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { coreTerminal } from "./core-terminal.ts";
@@ -26,6 +26,12 @@ const Layout = z.catch(z.object({
   workspaces: z.optional(z.array(z.looseObject({ id: z.string() }))),
 }), {});
 const layoutOf = (answer: unknown) => Layout.parse((answer as { value?: unknown }).value ?? {});
+
+/** The checkout Ovis opened a workspace on, which it writes on the workspace's terminals. */
+const Checkout = z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() });
+function checkoutOf({ labels }: Terminal): z.infer<typeof Checkout> | undefined {
+  try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
+}
 
 /** The id the old Ovis has for it too. */
 const OTHER = "hc-other";
@@ -93,9 +99,16 @@ export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layo
     const given = members.map(({ labels }) => labels["ovis.workspace"] || labels["where"]?.split(" / ")[0]).find(Boolean);
     return space?.name || given || folderName(space?.folder || paneOf(members[0]!, first).folder);
   };
+  /** Where a workspace works. The other terminals have nothing in common. */
+  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
+    if (id === OTHER) return {};
+    const checkout = members.map(checkoutOf).find(Boolean);
+    if (checkout) return { folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
+    return { folder: app.spaces?.find((space) => space.id === id)?.folder || members[0]!.cwd };
+  };
   return {
     workspaces: [...groups].filter(([, members]) => members.length > 0)
-      .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address) })),
+      .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address), ...placeOf(id, members) })),
     panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
   };
 }

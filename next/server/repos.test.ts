@@ -1,0 +1,42 @@
+import { expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Workspace } from "../protocol/v1.ts";
+import { Repos } from "./repos.ts";
+
+function made(): { root: string; git: (folder: string, ...args: string[]) => void; [Symbol.dispose](): void } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "repos-")));
+  const git = (folder: string, ...args: string[]): void => {
+    const { exitCode, stderr } = Bun.spawnSync(["git", "-C", join(root, folder), "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+    if (exitCode !== 0) throw new Error(String(stderr));
+  };
+  return { root, git, [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }) };
+}
+const workspace = (id: string, folder: string, more: Partial<Workspace> = {}): Workspace => ({ kind: "workspace", id, name: id, panes: [], folder, ...more });
+const told = (workspaces: Workspace[]) => workspaces.map(({ id, repo, branch }) => [id, repo, branch]);
+
+it("knows a repository's worktrees, their branches as they change, and what is in none", async () => {
+  using here = made();
+  const { root, git } = here;
+  for (const folder of ["shop/src", "plain"]) mkdirSync(join(root, folder), { recursive: true });
+  git("shop", "init", "-q", "-b", "main");
+  git("shop", "commit", "-q", "--allow-empty", "-m", "one");
+  git("shop", "worktree", "add", "-q", "-b", "feat/retry", "../retry");
+  const repos = new Repos(), id = join(root, "shop/.git");
+  const all = [workspace("main", join(root, "shop/src")), workspace("retry", join(root, "retry")), workspace("plain", join(root, "plain"))];
+  expect(told(await repos.place(all))).toEqual([["main", { id, linked: false }, "main"], ["retry", { id, linked: true }, "feat/retry"], ["plain", undefined, undefined]]);
+
+  git("retry", "checkout", "-q", "-b", "fix/other");
+  git("shop", "checkout", "-q", "--detach");
+  // a shell that went into a worktree is still a shell of the main checkout's workspace
+  expect(told(await repos.place([workspace("main", join(root, "retry")), all[1]!]))).toEqual([["main", { id, linked: false }, undefined], ["retry", { id, linked: true }, "fix/other"]]);
+});
+
+it("takes the runtime's word where git's files say nothing", async () => {
+  using here = made();
+  const { root } = here, repo = { id: "/gone/.git", linked: true };
+  mkdirSync(join(root, "odd"));
+  writeFileSync(join(root, "odd/.git"), "gitdir: //elsewhere/share\n");
+  expect(told(await new Repos().place([workspace("gone", join(root, "gone"), { repo }), workspace("odd", join(root, "odd"))]))).toEqual([["gone", repo, undefined], ["odd", undefined, undefined]]);
+});
