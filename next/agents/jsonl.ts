@@ -13,8 +13,11 @@ export type Told =
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
   | { type: "answer"; call: string; ok: boolean | null; text: string };
 
-/** Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same file. */
-export interface Place { id: string; parent: string | null; prompt: boolean }
+/**
+ * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
+ * file; or that the message `without` is out from here on, with all that came after it.
+ */
+export type Place = { id: string; parent: string | null; prompt: boolean } | { without: string };
 
 export interface Line { at: number; end: number; value: Json }
 
@@ -47,13 +50,21 @@ function standing(lines: readonly Line[], place: (line: Json) => Place | null, s
   let step: Step | null = null, last: string | undefined;
   for (const line of lines) {
     const here = place(line.value);
+    if (here && "without" in here) {
+      const first = steps.get(here.without);
+      if (line.at >= since && !(first?.before && first.line.at >= since)) return null;
+      if (first) step = first.before;
+      last = undefined;
+      continue;
+    }
     if (here?.prompt && last !== undefined && here.parent !== last) {
       const back: Step | null | undefined = here.parent === null ? null : steps.get(here.parent);
       if (line.at >= since && !(back && back.line.at >= since)) return null;
       if (back !== undefined) step = back;
     }
     step = { line, before: step };
-    if (!here) continue;
+    // a message of several lines begins with its first
+    if (!here || here.id === last) continue;
     last = here.id;
     steps.set(last, step);
   }
@@ -80,7 +91,7 @@ const summaryOf = ({ name, input }: { name: string; input: Json }): string =>
 
 /** What the agent's screen shows of a call. */
 const shownOf = (input: Json): string | null =>
-  [input["command"], input["file_path"], input["notebook_path"], input["path"], input["pattern"], input["query"], input["url"], input["questions"]?.[0]?.question ?? input["questions"]?.[0]?.title].map(firstLine).find(Boolean) ?? null;
+  [input["command"], input["file_path"], input["notebook_path"], input["target_file"], input["path"], input["pattern"], input["query"], input["url"], input["target_directory"], input["questions"]?.[0]?.question ?? input["questions"]?.[0]?.title].map(firstLine).find(Boolean) ?? null;
 const firstLine = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim().split("\n")[0]! : null;
 
 /** Everything a tool was given, its texts as they are and not as JSON has them. */
