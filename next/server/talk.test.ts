@@ -2,32 +2,53 @@ import { expect, it } from "bun:test";
 import { join } from "node:path";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
-import type { Input, Runtime } from "./runtime.ts";
+import type { Input, Runtime, State } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 
-it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
+/** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({})) {
   const typed: Input[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: none, running: none, screen: async () => "",
-    state: async () => ({ agent: "claude", status: "unknown", mark: "1", since: null }), type: async (_, input) => { typed.push(input); },
+    kind: "herdr", read: none, history: none, running: none, screen: async () => screen(typed.length),
+    state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
-  expect(await new Talk(runtime, new Questions(runtime), new Receipts(null)).stop("p", { request: "a" })).toEqual({ request: "a", result: "unclear" });
+  const talk = new Talk(runtime, new Questions(runtime), new Receipts(null));
+  return {
+    typed, stop: () => talk.stop("p", { request: "a" }),
+    message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
+  };
+}
+const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
+
+it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
+  const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
+  expect(await stop()).toEqual({ request: "a", result: "unclear" });
   expect(typed).toEqual([{ key: "esc" }]);
 }, 10_000);
 
 it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
-  const screens = await Promise.all(["start", "draft"].map((name) => Bun.file(join(import.meta.dir, `../agents/opencode/recordings/2.2.2-${name}.ansi`)).text()));
-  const typed: Input[] = [];
-  const none = (): never => { throw new Error("Nobody asks for this"); };
-  const runtime: Runtime = {
-    kind: "herdr", read: none, history: none, running: none, screen: async () => screens[typed.length === 0 || typed.length > 2 ? 0 : 1]!,
-    state: async () => ({ agent: "opencode", status: "working", mark: typed.length > 2 ? "2" : "1", since: null }), type: async (_, input) => { typed.push(input); },
-  };
-  const given = { request: "a", text: "and the tests", files: [], conversation: null };
-  expect(await new Talk(runtime, new Questions(runtime), new Receipts(null)).message("p", given)).toEqual({ request: "a", result: "delivered" });
-  expect(typed).toEqual([{ text: "and the tests" }, { key: "ctrl+x" }, { key: "enter" }]);
-  typed.length = 0;
-  await new Talk(runtime, new Questions(runtime), new Receipts(null)).stop("p", { request: "b" });
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const words = "and the tests", line = draft!.replace("a draft", words);
+  const { message, stop, typed } = pane("opencode", (after) => after === 1 || after === 2 ? line : start!, (after) => ({ status: "working", mark: after > 2 ? "2" : "1" }));
+  expect(await message(words)).toBe("delivered");
+  expect(typed.splice(0)).toEqual([{ text: words }, { key: "ctrl+x" }, { key: "enter" }]);
+  await stop();
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
+}, 10_000);
+
+it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
+  const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
+  const dialog = "\x1b[1m  Hooks need review\x1b[0m\n  1 hook is new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n\n  enter confirm · esc skip";
+  const { message, typed } = pane("codex", (after) => after === 0 ? idle : dialog);
+  expect(await message("Fix the login")).toBe("unclear");
+  expect(typed).toEqual([{ text: "Fix the login" }]);
+}, 10_000);
+
+it("sends a message of so many lines that nothing but them is on the screen, and calls it delivered though its turn is over at once", async () => {
+  const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
+  const lines = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of 60`);
+  const { message, typed } = pane("codex", (after) => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, (after) => ({ mark: after > 1 ? "3" : "1" }));
+  expect(await message(lines.join("\n"))).toBe("delivered");
+  expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 10_000);

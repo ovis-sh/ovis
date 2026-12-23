@@ -90,8 +90,7 @@ if (import.meta.main) {
       else if (deaf === "paste") deaf = undefined;
       else if (!open) {
         draft += input.slice(6, -6).replaceAll("\r", "\n");
-        draw();
-        if (deaf !== "enter") surprise();
+        if (deaf !== "enter" && interrupt.length) surprise(); else draw();
       }
     }
   });
