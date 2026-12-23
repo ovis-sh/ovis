@@ -133,6 +133,19 @@ describe("where a setting stands", () => {
     expect(ledger.devices).toHaveLength(32);
   });
 
+  test("a device that only tells its settings, as a tab that reloads by itself does, was not opened", () => {
+    const ledger = emptyLedger();
+    live(ledger, { wrapCode: null }, 0, 7);
+    live(ledger, { wrapCode: null }, 8, 40, { opened: false });
+    expect(stands(ledger, 37).computer?.states).toEqual({ wrapCode: "kept" });
+    expect(stands(ledger, 40)).toMatchObject({ phone: null, computer: null });
+    // and one that was never opened is not there, though what it had already is remembered for when it is
+    live(ledger, { diffStyle: null }, 40, 40, { opened: false, device: B, kind: "phone" });
+    expect(stands(ledger, 40).phone).toBeNull();
+    live(ledger, { diffStyle: null }, 41, 41, { device: B, kind: "phone" });
+    expect(stands(ledger, 41).phone).toMatchObject({ opened: "under_3", states: { diffStyle: "new" }, before: ["diffStyle"] });
+  });
+
   test("the file gives back what was kept, without what is not one of its fields", () => {
     const ledger = emptyLedger();
     live(ledger, { theme: "light", wrapCode: null }, 0, 3);
@@ -208,6 +221,21 @@ describe("the settings message", () => {
     clock.now += DAY_MS;
     await visit();
     expect(settings().map(({ day, computer }) => [day, computer?.states])).toEqual([[dayOf(1), { wrapCode: "new" }]]);
+  });
+
+  test("a day on which the app was opened nowhere sends nothing, and leaves what is owed", async () => {
+    let known = false;
+    const { clock, tell, visit, settings } = pc({ status: (path) => path === "/v1/settings" && !known ? 404 : 204 });
+    tell({ wrapCode: null }, { opened: false });
+    clock.now += DAY_MS;
+    await visit();
+    expect(settings()).toEqual([]);
+    tell({ wrapCode: null });
+    clock.now += DAY_MS;
+    await visit();
+    known = true;
+    await visit();
+    expect(settings().map(({ day }) => day)).toEqual([dayOf(1), dayOf(1)]);
   });
 
   test("a receiver that does not know it keeps the counts coming, and it is tried again until it is too old", async () => {

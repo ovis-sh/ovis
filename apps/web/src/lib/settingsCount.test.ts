@@ -14,7 +14,7 @@ const allowed: TelemetryStatus = {
 type Changed = TelemetrySettingsReading["changed"];
 
 /** one tab, its clock and its timers, and what it told its server */
-function tab(options: { reloaded?: boolean; openedDay?: string; status?: TelemetryStatus | null; fail?: () => unknown } = {}) {
+function tab(options: { reloaded?: boolean; openedDay?: string; status?: TelemetryStatus | null; fail?: () => unknown; answer?: () => Promise<void> } = {}) {
   let now = Date.parse("2026-10-07T12:00:00Z");
   let timers: { at: number; fn: () => void }[] = [];
   let changed: Changed = {};
@@ -28,7 +28,7 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
     send: (reading) => {
       sent.push(reading);
       const error = options.fail?.();
-      const answer = error === undefined ? Promise.resolve(null) : Promise.reject(error as Error);
+      const answer = options.answer?.() ?? (error === undefined ? Promise.resolve() : Promise.reject(error as Error));
       answers.push(answer);
       return answer;
     },
@@ -40,24 +40,34 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
     now: () => now,
     setTimer: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((other) => other !== timer); }; },
   });
-  const pass = (ms: number): void => {
+  /** the server's answers so far, heard by the page, and what the page tells upon them */
+  const answered = async (): Promise<void> => { for (let heard = -1; heard !== answers.length;) { heard = answers.length; await Promise.allSettled(answers); } };
+  const next = (until: number) => timers.filter(({ at }) => at <= until).sort((a, b) => a.at - b.at)[0];
+  const fire = (timer: { at: number; fn: () => void }): void => {
+    timers = timers.filter((other) => other !== timer);
+    now = timer.at;
+    timer.fn();
+  };
+  /** time goes by while no answer comes */
+  const advance = (ms: number): void => {
     const until = now + ms;
-    for (;;) {
-      const next = timers.filter(({ at }) => at <= until).sort((a, b) => a.at - b.at)[0];
-      if (!next) break;
-      timers = timers.filter((other) => other !== next);
-      now = next.at;
-      next.fn();
-    }
+    for (let timer = next(until); timer; timer = next(until)) fire(timer);
+    now = until;
+  };
+  /** time goes by, each reading answered at once */
+  const pass = async (ms: number): Promise<void> => {
+    const until = now + ms;
+    for (let timer = next(until); timer; timer = next(until)) { fire(timer); await answered(); }
     now = until;
   };
   if (options.status !== null) count.heard(options.status ?? allowed);
   count.start(() => changed, options.reloaded === true);
   return {
-    count, sent, pass,
-    /** the server's answers so far, heard by the page */
-    answered: () => Promise.allSettled(answers),
-    set(next: Changed) { changed = next; count.changed(); },
+    count, sent, pass, advance, answers: () => answers,
+    /** a person changes settings here */
+    set(next: Changed) { count.touched(); changed = next; count.changed(); },
+    /** a change made on another device or in another tab arrives */
+    arrive(next: Changed) { changed = next; count.changed(); },
     show(on: boolean) { visible = on; if (on) count.opened(); else count.left(); },
     device: () => device,
     told: () => sent.map(({ opened, changed: values }) => [opened, values]),
@@ -65,128 +75,185 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
 }
 
 describe("when a page tells its server which settings are changed", () => {
-  test("tells the values it was opened with, once, after it was looked at for a moment", () => {
+  test("tells the values it was opened with, once, after it was looked at for a moment", async () => {
     const page = tab();
-    page.pass(OPENED_MS - 1);
+    await page.pass(OPENED_MS - 1);
     expect(page.sent).toEqual([]);
-    page.pass(1);
+    await page.pass(1);
     expect(page.sent).toEqual([{ list: SETTINGS_LIST, device: "a".repeat(32), kind: "phone", opened: true, changed: {}, generation: 3 }]);
     page.show(false);
     page.show(true);
-    page.pass(SETTLED_MS);
+    await page.pass(SETTLED_MS);
     expect(page.sent).toHaveLength(1);
   });
 
-  test("a page looked at for less than that was not opened", () => {
+  test("a page looked at for less than that was not opened", async () => {
     const page = tab();
-    page.pass(1_000);
+    await page.pass(1_000);
     page.show(false);
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.told()).toEqual([[false, {}]]);
   });
 
-  test("a change that is taken back within a minute is never told", () => {
+  test("a change that is taken back within a minute is never told", async () => {
     const page = tab();
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     page.set({ wrapCode: null });
-    page.pass(30_000);
+    await page.pass(30_000);
     page.set({});
-    page.pass(10 * SETTLED_MS);
+    await page.pass(10 * SETTLED_MS);
     expect(page.told()).toEqual([[true, {}]]);
   });
 
-  test("a change that stands is told as a change, and counts as opened with it only at the next opening", () => {
+  test("a change that stands is told as a change, and counts as opened with it only at the next opening", async () => {
     const page = tab();
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     page.set({ chatWidth: "wide" });
-    page.pass(SETTLED_MS);
+    await page.pass(SETTLED_MS);
     expect(page.told()).toEqual([[true, {}], [false, { chatWidth: "wide" }]]);
     page.show(false);
-    page.pass(60 * 60_000);
+    await page.pass(60 * 60_000);
     page.show(true);
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.told().at(-1)).toEqual([true, { chatWidth: "wide" }]);
   });
 
-  test("opened again within the minute, it is told with the values from before the change", () => {
+  test("opened again within the minute, it is told with the values from before the change", async () => {
     const page = tab();
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     page.set({ chatWidth: "wide" });
-    page.pass(1_000);
+    await page.pass(1_000);
     page.show(false);
-    page.pass(1_000);
+    await page.pass(1_000);
     page.show(true);
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.told()).toEqual([[true, {}]]);
   });
 
-  test("a page left open over night is opened again by its first press of the day, not by the night", () => {
+  test("what another device chose while this one was away is what the app was opened with, soon or late", async () => {
+    const soon = tab();
+    soon.arrive({ theme: "light" });
+    await soon.pass(OPENED_MS);
+    expect(soon.told()).toEqual([[true, { theme: "light" }]]);
+    const late = tab();
+    await late.pass(OPENED_MS + 5_000);
+    late.arrive({ theme: "light" });
+    expect(late.told()).toEqual([[true, {}], [true, { theme: "light" }]]);
+  });
+
+  test("a change of another device's while this one is in use waits its minute too, as does one heard in a hidden tab", async () => {
+    const used = tab();
+    await used.pass(OPENED_MS);
+    used.count.touched();
+    used.arrive({ theme: "light" });
+    await used.pass(SETTLED_MS / 2);
+    used.arrive({});
+    await used.pass(2 * SETTLED_MS);
+    expect(used.told()).toEqual([[true, {}]]);
+    const hidden = tab();
+    await hidden.pass(OPENED_MS);
+    hidden.show(false);
+    hidden.arrive({ theme: "light" });
+    hidden.arrive({});
+    await hidden.pass(2 * SETTLED_MS);
+    expect(hidden.told()).toEqual([[true, {}]]);
+  });
+
+  test("a value that is back as it was is told again, where the server last heard another", async () => {
+    const page = tab();
+    await page.pass(OPENED_MS);
+    page.set({ theme: "light" });
+    await page.pass(SETTLED_MS);
+    page.show(false);
+    page.show(true);
+    page.arrive({});
+    await page.pass(OPENED_MS);
+    expect(page.told()).toEqual([[true, {}], [false, { theme: "light" }], [true, {}]]);
+  });
+
+  test("one reading waits for the answer to the last, so an old one never lands on a new one", async () => {
+    const answers: (() => void)[] = [];
+    const page = tab({ answer: () => new Promise<void>((resolve) => { answers.push(resolve); }) });
+    page.advance(OPENED_MS);
+    page.set({ wrapCode: null });
+    page.advance(SETTLED_MS);
+    page.set({});
+    page.advance(SETTLED_MS);
+    expect(page.told()).toEqual([[true, {}]]);
+    page.set({ diffStyle: null });
+    page.advance(SETTLED_MS);
+    answers[0]!();
+    await page.answers()[0];
+    expect(page.told()).toEqual([[true, {}], [false, { diffStyle: null }]]);
+  });
+
+  test("a page left open over night is opened again by its first press of the day, not by the night", async () => {
     const page = tab();
     page.set({ wrapCode: null });
-    page.pass(24 * 60 * 60_000);
+    await page.pass(24 * 60 * 60_000);
     const before = page.sent.length;
     page.count.touched();
     page.count.touched();
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.told().slice(before)).toEqual([[true, { wrapCode: null }]]);
   });
 
-  test("a reload is not an opening of a day it already had", () => {
+  test("a reload is not an opening of a day it already had", async () => {
     const page = tab({ reloaded: true, openedDay: "2026-10-07" });
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     page.count.touched();
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.told()).toEqual([[false, {}]]);
   });
 
-  test("tells nothing before the server's word, while off, blocked or before the notice, and nothing to a server of another list", () => {
+  test("tells nothing before the server's word, while off, blocked or before the notice, and nothing to a server of another list", async () => {
     const { settings_list: _none, ...older } = allowed;
     const no: (TelemetryStatus | null)[] = [null, { ...allowed, enabled: false }, { ...allowed, blocked_by_env: true }, { ...allowed, notice_seen: false }, { ...allowed, settings_list: SETTINGS_LIST + 1 }, older];
     for (const status of no) {
       const page = tab({ status });
       page.set({ wrapCode: null });
-      page.pass(10 * SETTLED_MS);
+      await page.pass(10 * SETTLED_MS);
       expect(page.sent).toEqual([]);
       expect(page.device()).toBeNull();
     }
   });
 
-  test("tells what it holds once the notice was seen, as an app opened with it", () => {
+  test("tells what it holds once the notice was seen, as an app opened with it", async () => {
     const page = tab({ status: { ...allowed, notice_seen: false } });
-    page.pass(SETTLED_MS);
+    await page.pass(SETTLED_MS);
     page.count.heard(allowed);
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.told()).toEqual([[true, {}]]);
   });
 
-  test("turned off, the device's key goes, and nothing is told until the counts are on again", () => {
+  test("turned off, the device's key goes, and nothing is told until the counts are on again", async () => {
     const page = tab();
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.device()).not.toBeNull();
     page.count.heard({ ...allowed, enabled: false, counts_generation: 4 });
     expect(page.device()).toBeNull();
     page.set({ wrapCode: null });
-    page.pass(10 * SETTLED_MS);
+    await page.pass(10 * SETTLED_MS);
     // a late answer from before the off turns nothing on
     page.count.heard(allowed);
-    page.pass(10 * SETTLED_MS);
+    await page.pass(10 * SETTLED_MS);
     expect(page.sent).toHaveLength(1);
     page.count.heard({ ...allowed, counts_generation: 5 });
-    page.pass(OPENED_MS);
+    await page.pass(OPENED_MS);
     expect(page.sent.slice(1)).toEqual([expect.objectContaining({ generation: 5, opened: true, changed: { wrapCode: null } })]);
   });
 
   test("a reading that was lost is told again a few times, and one refused is not", async () => {
     const lost = tab({ fail: () => new Error("offline") });
-    lost.pass(OPENED_MS);
-    for (let turn = 0; turn < 10; turn++) { await lost.answered(); lost.pass(SETTLED_MS); }
+    await lost.pass(OPENED_MS);
+    for (let turn = 0; turn < 10; turn++) await lost.pass(SETTLED_MS);
     expect(lost.sent).toHaveLength(4);
     expect(lost.sent.every(({ opened }) => opened)).toBe(true);
     const refused = tab({ fail: () => Object.assign(new Error("watch only"), { status: 403 }) });
-    refused.pass(OPENED_MS);
-    for (let turn = 0; turn < 10; turn++) { await refused.answered(); refused.pass(SETTLED_MS); }
+    await refused.pass(OPENED_MS);
+    for (let turn = 0; turn < 10; turn++) await refused.pass(SETTLED_MS);
     refused.set({ wrapCode: null });
-    refused.pass(SETTLED_MS);
+    await refused.pass(SETTLED_MS);
     expect(refused.sent).toHaveLength(1);
   });
 });

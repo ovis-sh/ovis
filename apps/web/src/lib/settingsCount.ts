@@ -6,7 +6,8 @@
  * A day counts for a value only when the app was opened with it: loaded, looked at again, or first touched on a new day in
  * a page left open, and still in view OPENED_MS later. A page that reloads was not opened by that. A change is told once
  * it has stood for SETTLED_MS, so one taken back within a minute never was; an app opened again meanwhile is told with the
- * values from before it.
+ * values from before it. A change heard before anything was pressed since the app was opened was made on another device or
+ * in another tab: this one was opened with it. One telling waits for the answer to the last, so none overtakes a newer one.
  */
 import { useEffect } from "react";
 import { COUNTS_ON, SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts";
@@ -57,6 +58,11 @@ export function createSettingsCount(options: SettingsCountOptions) {
   let told = "";
   let toldOpened = "";
   let retries = 0;
+  /** something was pressed here since the app was opened */
+  let pressed = false;
+  /** a reading is on its way, and whether there is more to tell once it is answered */
+  let sending = false;
+  let waiting = false;
   /** the UTC day this tab was last opened on */
   let openDay: string | null = null;
   let cancelTell: (() => void) | null = null;
@@ -73,28 +79,38 @@ export function createSettingsCount(options: SettingsCountOptions) {
 
   function tell(): void {
     if (read === null || !allowed()) return;
+    if (sending) { waiting = true; return; }
     if (changedAt === null || options.now() - changedAt >= SETTLED_MS) takeValues();
     const generation = status?.counts_generation ?? 0;
     const key = `${today()} ${generation} ${JSON.stringify(settled)}`;
     const opened = opening;
     opening = false;
-    if ((opened ? toldOpened : told) === key) return;
+    if (told === key && (!opened || toldOpened === key)) return;
     const device = options.device();
     if (device === null) return;
     told = key;
     if (opened) toldOpened = key;
-    options.send({ list: SETTINGS_LIST, device, kind: options.kind(), opened, changed: settled, generation }).then(() => { retries = 0; }, (error: unknown) => {
+    sending = true;
+    const answered = (): void => {
+      sending = false;
+      if (!waiting) return;
+      waiting = false;
+      tell();
+    };
+    options.send({ list: SETTINGS_LIST, device, kind: options.kind(), opened, changed: settled, generation }).then(() => { retries = 0; answered(); }, (error: unknown) => {
       if ((error as { status?: unknown } | null)?.status === 403) { refused = true; return; }
       if (told === key) told = "";
       if (toldOpened === key) toldOpened = "";
       opening ||= opened && options.visible();
       if (retries < MAX_RETRIES) { retries += 1; tellIn(RETRY_MS); }
+      answered();
     });
   }
 
   const opened = (): void => {
     if (!options.visible()) return;
     opening = true;
+    pressed = false;
     openDay = today();
     options.openedDay.write(openDay);
     tellIn(OPENED_MS);
@@ -103,7 +119,10 @@ export function createSettingsCount(options: SettingsCountOptions) {
   return {
     opened,
     /** a press or a key in the page: the day's first is an opening, where the page stood open since an earlier day */
-    touched(): void { if (read !== null && openDay !== today()) opened(); },
+    touched(): void {
+      if (read !== null && openDay !== today()) opened();
+      pressed = true;
+    },
     /** out of view: what was open for less than OPENED_MS was not opened */
     left(): void { opening = false; },
     /** a setting of this tab may have changed */
@@ -111,6 +130,12 @@ export function createSettingsCount(options: SettingsCountOptions) {
       if (read === null) return;
       const now = JSON.stringify(values());
       if (now === seen) return;
+      if (!pressed && changedAt === null && options.visible()) {
+        takeValues();
+        opening ||= openDay === today();
+        if (cancelTell === null) tell();
+        return;
+      }
       seen = now;
       changedAt = options.now();
       cancelSettle?.();

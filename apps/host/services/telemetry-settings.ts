@@ -14,7 +14,7 @@ import {
 } from "../../../packages/protocol/telemetry-settings.ts";
 import { isJsonObject } from "../platform/http.ts";
 
-/** a device not seen for this long no longer speaks for its kind: what it had is forgotten */
+/** a device not opened for this long no longer speaks for its kind, and one not heard from either is forgotten */
 const DEVICE_DAYS = 30;
 /** a private window makes a new device each time: past this many, the one unseen the longest goes */
 const MAX_DEVICES = 32;
@@ -78,12 +78,13 @@ function stateOf(entry: Entry): TelemetrySettingState {
   return entry.days >= TRIED_DAYS || entry.before ? "gave_up" : "tried";
 }
 
-/** one kind of device as `day` ends, or null when none was seen in DEVICE_DAYS */
+/** one kind of device as `day` ends, or null when the app was opened on none in DEVICE_DAYS: a tab nobody looks at tells its settings too, as it reloads for a new version */
 function sideOf(ledger: SettingsLedger, kind: TelemetryDeviceKind, day: string): TelemetrySettingsSide | null {
   const oldest = daysBefore(day, DEVICE_DAYS);
+  const openedLately = (slot: Slot): boolean => slot.last !== null && slot.last >= oldest;
   const shared = ledger.shared[kind];
-  if (shared === null || shared.seen < oldest) return null;
-  const devices = ledger.devices.filter((slot) => slot.kind === kind && slot.seen >= oldest);
+  if (shared === null || !openedLately(shared)) return null;
+  const devices = ledger.devices.filter((slot) => slot.kind === kind && openedLately(slot));
   const side: TelemetrySettingsSide = { list: shared.list, opened: openedDays(shared.opened), states: {}, values: {}, before: [] };
   for (const name of settingsOfList(shared.list)) {
     const { since } = countedSetting(name);
@@ -111,7 +112,9 @@ function finishedDay(ledger: SettingsLedger, day: string, version: string): Sett
 /** Sets the last read day aside to be sent once it is over at `today`; whether anything changed. */
 export function closeSettingsDay(ledger: SettingsLedger, today: string): boolean {
   if (ledger.day === null || ledger.day >= today) return false;
-  ledger.due = finishedDay(ledger, ledger.day, ledger.version);
+  const finished = finishedDay(ledger, ledger.day, ledger.version);
+  // a day on which the app was opened nowhere says nothing, and the one before it may still be owed
+  if (finished.phone !== null || finished.computer !== null) ledger.due = finished;
   ledger.day = null;
   return true;
 }
