@@ -66,7 +66,7 @@ describe("icons fitted to their cells", () => {
   });
 });
 
-// PaneTerminal.css's faces, as FontFace gives them back (Chrome quotes the family, WebKit does not)
+// terminal.css's faces, as FontFace gives them back (Chrome quotes the family, WebKit does not)
 const ICON_RANGE = "U+e000-f8ff, U+f0000-ffffd";
 const HANGUL_RANGE = "U+3131-318e, U+ac00-d7a3";
 const STACK = '"Symbols Nerd Font Mono", Pretendard Variable, Menlo, "Noto Sans Mono CJK KR", "Ovis Hangul Mono", monospace';

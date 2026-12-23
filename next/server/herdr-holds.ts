@@ -25,7 +25,10 @@ function typing(): (bytes: Uint8Array) => Buffer {
     const typed = text.replace(KEYS, (key: string, edge: string | undefined, letter: string | undefined, place: string | undefined, at: number) => {
       if (at + key.length <= before.length) return key;
       if (edge) pasting = edge === "0";
-      return edge || pasting || (letter && !isB(Number(letter), Number(place))) ? key : key + key;
+      if (edge || pasting || (letter && !isB(Number(letter), Number(place)))) return key;
+      // by its Latin name every herdr knows it: 0.9.3 does not go by the place
+      const own = letter ? key.replace(/\d+(?:::\d+)?/, "98") : key;
+      return (at < before.length ? key : own) + own;
     }).slice(before.length);
     // more than any of them is long
     before = text.slice(-24);

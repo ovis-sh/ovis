@@ -3,11 +3,11 @@ import { ChevronLeft, ChevronRight, RotateCcw, Trash2, Undo2, type LucideIcon } 
 
 import "./KeyBarEditor.css";
 
-import { DEFAULT_KEY_BAR_LAYOUT, KEY_BAR_CUSTOM_STYLES, KEY_BAR_ITEMS_MAX, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarCustomStyle, type KeyBarItem } from "../lib/keyBar.ts";
+import { DEFAULT_KEY_BAR_LAYOUT, KEY_BAR_CUSTOM_STYLES, KEY_BAR_ITEMS_MAX, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarCustomStyle, type KeyBarItem } from "../../../../packages/terminal/keyBar.ts";
 import { watchKeyDrag } from "../lib/keyBarDrag.ts";
 import { carryKey, putCarriedKeyDown, trackCarriedKey, type CarriedKey } from "../lib/keyBarDrop.ts";
 import { editKeyBar, KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, keyBarEditRefusal, ownKeys, pushUndo, sameKeyBarState, type KeyBarEdit, type KeyBarEditState, type KeyBarSnapshot, type KeyBarUndoStep } from "../lib/keyBarEdit.ts";
-import { NO_STICKY_MODIFIERS } from "../lib/keys.ts";
+import { NO_STICKY_MODIFIERS } from "../../../../packages/terminal/keys.ts";
 import { storedSettings, useSettings } from "../lib/settings.ts";
 import type { Settings } from "../lib/settings-model.ts";
 import { useT } from "../lib/i18n.ts";

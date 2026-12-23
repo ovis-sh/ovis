@@ -10,10 +10,10 @@ import { act, createElement, type ReactNode, type RefObject } from "react";
 import { EMPTY_DRAFT } from "./draft.ts";
 import type { GhosttyFit, GhosttyTerminal } from "../../../../packages/terminal/ghostty/terminal.ts";
 import { FrameGate } from "./inputRow.ts";
-import { NO_STICKY_MODIFIERS } from "./keys.ts";
+import { NO_STICKY_MODIFIERS } from "../../../../packages/terminal/keys.ts";
 import { MachineSessionRegistry } from "./machineSession.ts";
 import { openPage, type Page } from "./page.fixture.ts";
-import { hyperlinkFilter } from "./terminalFileLinks.ts";
+import { hyperlinkFilter } from "../../../../packages/terminal/terminalSelection/fileLinks.ts";
 import { useTerminalMount, type TerminalMountDeps } from "./useTerminalMount.ts";
 
 export class FakeSocket extends SocketListeners {

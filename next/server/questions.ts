@@ -1,6 +1,7 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { Question } from "../protocol/v1.ts";
+import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */
@@ -37,21 +38,30 @@ export class Questions {
   /** When each was seen here first. */
   #seen = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime) {}
+  constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
   /** null for a pane without an agent. Fails where the status never rests long enough to read a screen. */
   async look(pane: string): Promise<Look | null> {
     for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
       if (!state) return null;
-      const screen = await this.runtime.screen(pane);
+      let screen = await this.runtime.screen(pane);
+      const agent = agentOf(state.agent), shown = agent?.question?.(screen);
+      let whole: string | null = null;
+      if (shown?.cut) {
+        whole = await this.chats.whole(pane, shown.about ?? "").catch(() => null);
+        // that takes long enough for another question to come up, or for somebody to move in this one
+        screen = await this.runtime.screen(pane);
+        if (JSON.stringify(agent?.question?.(screen)) !== JSON.stringify(shown)) continue;
+      }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const agent = agentOf(state.agent);
-      const read = agent?.question?.(screen) ?? null;
-      // of a dialog that shows only a part of its command nobody may answer the whole
-      const asked = read && !read.cut ? read : read || state.status === "blocked" ? UNREADABLE : null;
-      return { state, agent, screen, question: asked && this.#question(pane, state, asked) };
+      const read = shown ?? (state.status === "blocked" ? UNREADABLE : null);
+      if (!read) return { state, agent, screen, question: null };
+      const { cut, ...asked } = read, question = this.#question(pane, state, asked);
+      // nobody may answer the whole who saw only a part of it
+      if (cut) Object.assign(question, whole === null ? UNREADABLE : { about: whole });
+      return { state, agent, screen, question };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }

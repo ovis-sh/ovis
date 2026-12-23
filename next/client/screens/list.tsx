@@ -41,13 +41,13 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
     <main className="list">
       <header>
         <img className="for-dark" src={logoDark} alt="Ovis" height="32" /><img className="for-light" src={logoLight} alt="Ovis" height="32" />
+        <Connections pcs={pcs} />
         <a href="/" aria-label={t.settings}><Icon name="settings" size={24} /></a>
       </header>
       {many && <nav className="chips" aria-label={t.allPcs}>{[null, ...pcs].map((pc) => (
         <button key={pc?.address ?? "all"} type="button" aria-pressed={only === (pc?.address ?? null)} onClick={() => setOnly(pc?.address ?? null)}>{pc ? pcOf(pc)?.name ?? "…" : t.allPcs}</button>
       ))}</nav>}
       <div className="scroll">
-        {pcs.map((pc) => <Notice key={pc.address} pc={pc} named={many} />)}
         {waiting.length > 0 && <section>
           <h2>{t.waitingForYou}</h2>
           <ul className="waiting">{waiting.map((place) => <Waiting key={keyOf(place)} place={place} now={now} status={statusOf(place)} sent={sent} />)}</ul>
@@ -55,8 +55,8 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
         <section>
           <h2>{t.workspaces}</h2>
           {groups.length === 0 && pcs.some(({ seen }) => seen !== null) && <p className="quiet">{word ? t.nothingFound : t.nothingOpen}</p>}
-          {groups.map(({ pc, workspace, places }) => <section key={`${pc.address}|${workspace.id}`} className={`workspace ${pc.connection === "live" ? "" : "stale"}`}>
-            <h3><Icon name="folder" size={19} /><span>{workspace.name}</span>{many && <small>{pcOf(pc)?.name}</small>}</h3>
+          {groups.map(({ pc, workspace, places }) => <section key={`${pc.address}|${workspace.id}`} className={`workspace ${isOn(pc) ? "" : "stale"}`}>
+            <h3><Icon name="folder" size={19} /><span>{workspace.name}</span>{many && <small>{pcOf(pc)?.name}{!isOn(pc) && pc.seen !== null && ` · ${t.lastSeen(clock(pc.seen))}`}</small>}</h3>
             <ul>{places.map((place) => <li key={place.pane.id}>
               <a href={linkTo(pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined}>
                 <Mark agent={place.pane.agent} size={20} /><span className="title">{place.pane.title}</span><State place={place} now={now} status={statusOf(place)} sent={sent} />
@@ -77,13 +77,23 @@ const keyOf = ({ pc, pane }: Place): string => `${pc.address}|${pane.id}`;
 const troubleIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && isTrouble(item));
 const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && item.state === "waiting");
 
-/** Why a PC's rows may not be what it shows now. */
-function Notice({ pc, named }: { pc: PcView; named: boolean }) {
-  const entity = pcOf(pc);
-  const said = pc.connection === "live" ? entity?.problem && t.runtimeSilent(entity.runtime)
-    : pc.connection === "connecting" && pc.seen === null ? t.connecting
-    : `${pc.connection === "connecting" ? t.connecting : t.noConnection}${pc.seen === null ? "" : ` · ${t.lastSeen(clock(pc.seen))}`}`;
-  return said ? <p className="notice" role="status">{named && <b>{entity?.name ?? pc.address} </b>}{said}</p> : null;
+const isOn = ({ connection, brief }: PcView): boolean => connection === "live" || brief;
+
+/** Why the rows of a PC may not be what it shows now. It stands in the header, where it comes and goes without moving a row. */
+function Connections({ pcs }: { pcs: readonly PcView[] }) {
+  const said = new Map<string, PcView[]>();
+  // two reasons fit: what is gone stands before what may be here in a moment
+  const rank = (pc: PcView): number => isOn(pc) ? 1 : pc.connection === "connecting" ? 2 : 0;
+  for (const pc of [...pcs].sort((a, b) => rank(a) - rank(b))) {
+    const entity = pcOf(pc);
+    const why = isOn(pc) ? entity?.problem && t.runtimeSilent(entity.runtime) : pc.connection === "connecting" ? t.connecting : t.noConnection;
+    if (why) said.set(why, [...said.get(why) ?? [], pc]);
+  }
+  // of several PCs each says it at its workspaces
+  const last = ([pc, other]: PcView[]): string => !other && !isOn(pc!) && pc!.seen !== null ? ` · ${t.lastSeen(clock(pc!.seen))}` : "";
+  return <p className="connections" role="status">{[...said].map(([why, those]) => (
+    <span key={why}>{why}{pcs.length > 1 && <>: <b>{those.map((pc) => pcOf(pc)?.name ?? pc.address).join(", ")}</b></>}{last(those)}</span>
+  ))}</p>;
 }
 
 function State({ place, now, status, sent }: { place: Place; now: number; status: Status; sent: readonly Sent[] }): ReactNode {

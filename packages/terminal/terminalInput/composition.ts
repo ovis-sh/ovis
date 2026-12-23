@@ -942,7 +942,7 @@ export class CompositionHelper {
 
   /**
    * Where the rows' renderer is hidden (rows folded to the view's width, drawn as DOM text from the screen), held text is
-   * drawn in its own view at its cell, in the colours of the text its echo draws (PaneTerminal.css).
+   * drawn in its own view at its cell, in the colours of the text its echo draws (terminal.css).
    */
   private _drawEchoView(): void {
     const echo = this._echo;
@@ -972,7 +972,7 @@ export class CompositionHelper {
    * from where it was typed, and the cursor after them. They are the renderer's own glyphs and colours, so a syllable
    * looks the same while it is composed, once it is committed and once its echo takes its place. The composition view
    * drawn over the cursor was DOM text, the GPU renderer's glyphs never match it, and each syllable changed look as it
-   * committed. The view now only places the input method's window (`data-drawn`, PaneTerminal.css), and shows the
+   * committed. The view now only places the input method's window (`data-drawn`, terminal.css), and shows the
    * preedit itself where the rows cannot (_drawnPreedit). `live`: the frame shows the cursor's row; on no other is
    * anything drawn.
    */

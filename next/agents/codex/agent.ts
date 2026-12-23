@@ -7,6 +7,6 @@ export const codex: Agent = {
   start: ({ model, resume }) => ["codex", ...model ? ["--model", model] : [], ...resume ? ["resume", resume] : []],
   signIn: ["codex", "login"],
   question, press, input,
-  records,
+  records, staysAtWork: true,
   queueKey: "tab",
 };
