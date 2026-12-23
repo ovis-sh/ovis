@@ -140,7 +140,8 @@ import { PaneOpenContext, PanePressContext } from "./lib/paneSubmitContext.ts";
 import { CrashProbe, RegionCrash } from "./components/AppCrash.tsx";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
 import { usePaneLens, usePaneLensState, usePaneViewPicks } from "./lib/usePaneLens.ts";
-import { useShownCount } from "./lib/usageCounters.ts";
+import { useSettingsCount } from "./lib/settingsCount.ts";
+import { tally, usageCounters, useShownCount } from "./lib/usageCounters.ts";
 import { moreFilesRun } from "./lib/appCounting.ts";
 import { useSplitLayout, useSplitRecheck, useSplitState } from "./lib/useSplitView.ts";
 import { linkSelects, useLinkLanding, useMachineGone, useNotificationTargets, useSelectedLayout, useSelectedMachine, useSelectedPane, useSelectionMark, useSelectionState, useSelectPane, useSelectTarget } from "./lib/useSelection.ts";
@@ -275,7 +276,8 @@ export function App() {
   const { newSessionOpen, setNewSessionOpen, newPrefill, setNewPrefill, newFields, setNewFields, pendingCreate, newSessionPending, newTab, setNewTab, sessionHistory, setSessionHistory, worktreeFor, setWorktreeFor } = useNewSessionState({ initialLink, watching: auth?.role === "watch" });
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
   const { notifications, setNotifications, pushOn, setPushOn, pushOnRef } = useNotificationState();
-  const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown } = usePreferencesSync(locked === false);
+  const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown, cut: preferencesCut } = usePreferencesSync(locked === false);
+  useSettingsCount(sharedSettingsKnown, preferencesCut);
   const tabLabelWatching = auth?.role === "watch";
   // a file is edited only from a browser that drives this PC, as the server checks too (apps/host/services/files/file-edit.ts)
   const fileEditable = auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open";
@@ -600,7 +602,7 @@ export function App() {
     { id: "palette", label: t("Search panes and actions"), icon: Search, ...(paletteKeys ? { hint: paletteKeys } : {}), run: () => openPalette() },
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && !wideScreen ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
-    ...(!wideScreen && settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
+    ...(!wideScreen && settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => { tally(() => usageCounters.paneUse("pull_requests_open", selectedMachineId)); setPrOverviewOpen(true); } }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
@@ -723,6 +725,7 @@ export function App() {
     setDrawerOpen(false);
   }, [selectedMachineId]);
   const openWorkspacePr = useCallback((selection: WorkspacePrSelection): void => {
+    tally(() => usageCounters.paneUse("pull_requests_open", selection.machineId));
     selectTarget(selection.machineId, selection.paneId, undefined, false, false);
     setWorkspacePrDialog(selection);
     setDrawerOpen(false);
@@ -822,7 +825,7 @@ export function App() {
           {listError && <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} onScreen={wideScreen ? !sidebarCollapsed || sidebarPeeking : drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
               onOpenWorkspacePr={settings.showPullRequests ? openWorkspacePr : undefined}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>

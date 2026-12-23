@@ -207,9 +207,9 @@ the settings of the last browser or phone that opened it into its anonymous usag
 sends to the developer's telemetry Worker (`apps/host/services/telemetry.ts`, stored by `apps/telemetry/worker.ts`).
 They are on by default (opt-out), start only after the client has shown its notice, and stop when
 turned off under Settings > About > Anonymous usage counts (in the app or on the PC), or with
-`OVIS_TELEMETRY=0` on the PC. They hold a random ID made on the PC, the settings snapshot and how
-often the app's buttons were used (never what was typed or which pane), and the country the
-receiver reads from the PC's address (the address is not stored); the full list is in
+`OVIS_TELEMETRY=0` on the PC. They hold a random ID made on the PC, the settings snapshot, which settings were changed and
+whether they were kept, how often the app's buttons were used (never what was typed or which pane),
+and the country the receiver reads from the PC's address (the address is not stored); the full list is in
 [the guide](../../../docs/guide.md#anonymous-usage-counts).
 A second route reaches the developer only once the user signs in (signing in is optional): the
 app signs in with the developer's account service, `account.ovis.sh` (`docs/account.md`), which
@@ -229,7 +229,7 @@ data from this app.** Then declare:
 
 | Data type | Use | Linked to the user | Tracking |
 |---|---|---|---|
-| Usage Data > Product Interaction (the settings chosen in the app, daily use, how often its buttons are used, whether by button, menu, shortcut or palette, and which of them were shown) | Analytics | Yes | No |
+| Usage Data > Product Interaction (the settings chosen in the app, which of them were changed and kept, daily use, how often its buttons are used, whether by button, menu, shortcut or palette, and which of them were shown) | Analytics | Yes | No |
 | Identifiers > Device ID (the random install ID the PC makes; once signed in, the account service's device push subscriptions and PC relay IDs and keys) | Analytics, App Functionality | Yes | No |
 | Location > Coarse Location (the country, two letters, of the usage counts; once signed in, the country and city of a join or link-page request) | Analytics, App Functionality | Yes | No |
 | Identifiers > User ID (the random account ID, only when signed in) | App Functionality | Yes | No |

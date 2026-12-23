@@ -124,7 +124,7 @@ export async function publishedProblems(version: number, get: Get = fetch): Prom
   return unreachable.length > 0 ? [`remote-v${version} is not published: ${unreachable.join("; ")}. ${wait}`] : [];
 }
 
-export const WORKER_SOURCES = ["apps/telemetry/worker.ts", "packages/protocol/telemetry.ts"];
+export const WORKER_SOURCES = ["apps/telemetry/worker.ts", "packages/protocol/telemetry.ts", "packages/protocol/telemetry-settings.ts"];
 export const DEPLOYED_FILE = "apps/telemetry/deployed.json";
 /**
  * A relative import's folders say where a file sits, not what the Worker runs, so it counts as `./<file name>`:

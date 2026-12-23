@@ -162,6 +162,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   }, [filtering]);
   const backgroundFolded = filtering ? backgroundFilterFold ?? false : backgroundCollapsed;
   const toggleBackground = (): void => {
+    tally(() => usageCounters.paneUse("background_workspaces", machineId));
     if (filtering) { setBackgroundFilterFold(!backgroundFolded); return; }
     setBackgroundCollapsed(!backgroundCollapsed);
     try { localStorage.setItem(backgroundFoldKey(machineId), backgroundCollapsed ? "0" : "1"); } catch { /* storage denied: this page keeps it */ }

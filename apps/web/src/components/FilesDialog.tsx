@@ -17,6 +17,7 @@ import type { RepoComparison } from "../lib/repoDiff.ts";
 import type { FilesTab } from "../lib/useFilePanels.ts";
 import { focusInOtherModal, nativeModalOver } from "../lib/useFocusTrap.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 
 export interface FilesDialogProps {
@@ -78,7 +79,7 @@ export function FilesDialog({ start, paneId, first = "browse", asked = 0, viewin
   const show = (next: Tab): void => {
     setTab(next);
     if (next === "changes") setChangesVisited(true);
-    if (next === "pr") setPrVisited(true);
+    if (next === "pr") { tally(() => usageCounters.paneUse("pull_requests_open", machineId)); setPrVisited(true); }
     if (next === "docs") setDocsVisited(true);
   };
   const [answered, setAnswered] = useState(asked);

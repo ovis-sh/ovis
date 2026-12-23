@@ -3,7 +3,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIVE_LATE_DAYS, COUNTS_LATE_DAYS, TELEMETRY_COUNTERS, TELEMETRY_SHOWN, TELEMETRY_THEME_IDS, telemetrySettings, type TelemetryHarness, type TelemetrySettings, type TelemetryUsage, type TelemetryWidthCounts } from "../../packages/protocol/telemetry.ts";
-import { handle, readActive, readCounts, readEvent, requestCountry, type Env } from "./worker.ts";
+import { countedSetting, MAX_SETTINGS_BYTES, TELEMETRY_SETTING_NAMES, type TelemetrySettingsSide } from "../../packages/protocol/telemetry-settings.ts";
+import { handle, readActive, readCounts, readEvent, readSettingsUse, requestCountry, type Env } from "./worker.ts";
 
 const event = {
   event: "update", install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", version: "0.4.2", previous_version: "0.4.1",
@@ -598,5 +599,83 @@ describe("telemetry receiver: counts", () => {
     expect((await handle(postCounts(JSON.stringify(counts)), env, now)).status).toBe(204);
     expect(db.query("SELECT COUNT(*) AS n FROM active").get()).toEqual({ n: 1 });
     expect(db.query("SELECT COUNT(*) AS n FROM counts").get()).toEqual({ n: 1 });
+  });
+});
+
+describe("telemetry receiver: settings", () => {
+  const phone: TelemetrySettingsSide = { list: 1, opened: "7_or_more", states: { chatWidth: "new", quickReplies: "tried", theme: "kept" }, values: { chatWidth: "wide", theme: "light" }, before: ["theme"] };
+  const message = { event: "settings", day: "2026-10-07", install_id: event.install_id, version: "0.6.0", phone, computer: null };
+  const postSettings = (body: unknown) => new Request("https://receiver.test/v1/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const sqliteEnv = (db: Database): Env => ({ DB: { prepare: (query) => ({ bind: (...values) => ({ run: async () => db.prepare(query).run(...(values as (string | null)[])) }) }) } });
+  const table = () => { const db = new Database(":memory:"); db.exec(readFileSync(join(import.meta.dir, "schema.sql"), "utf8")); return db; };
+
+  test("stores a finished day's settings per kind of device, and no country", async () => {
+    expect(readSettingsUse(message, now)).toEqual({ day: "2026-10-07", install_id: event.install_id, version: "0.6.0", phone, computer: null });
+    const { env, rows } = fakeDb();
+    expect((await handle(from(postSettings(message), { country: "KR" }), env, now)).status).toBe(204);
+    expect(rows.map((row) => row.values)).toEqual([[event.install_id, "2026-10-07", "0.6.0", JSON.stringify(phone), null]]);
+    expect(JSON.stringify(rows)).not.toContain("KR");
+  });
+
+  test("drops a setting, a state and a word it does not know, and keeps the rest", () => {
+    const newer = { ...phone, list: 7, states: { ...phone.states, futureSetting: "kept", wrapCode: "loved" }, values: { ...phone.values, chatWidth: "my own words", quickReplies: "yes please", futureSetting: "x" }, before: ["theme", "futureSetting", "wrapCode"] };
+    expect(readSettingsUse({ ...message, phone: newer }, now)?.phone).toEqual({ ...phone, list: 7, values: { theme: "light" } });
+  });
+
+  test("refuses what is not a settings message, and a day not yet ended or too old", async () => {
+    for (const body of [
+      { ...message, event: "counts" }, { ...message, day: "2026-10-08" }, { ...message, day: "2026-09-23" }, { ...message, install_id: "me@example.com" }, { ...message, version: "latest" },
+      { ...message, phone: null }, { ...message, phone: { ...phone, device: "a" } }, { ...message, phone: { ...phone, list: 0 } }, { ...message, phone: { ...phone, opened: 12 } },
+      { ...message, phone: { ...phone, states: ["theme"] } }, { ...message, computer: "none" }, { ...message, changed_at: "2026-10-07T10:00:00Z" },
+    ]) expect(readSettingsUse(body, now)).toBeNull();
+    const { env, rows } = fakeDb();
+    expect((await handle(postSettings({ ...message, phone: null }), env, now)).status).toBe(400);
+    expect((await handle(new Request("https://receiver.test/v1/settings"), env, now)).status).toBe(405);
+    expect(rows).toEqual([]);
+  });
+
+  test("every setting changed on both kinds of device fits its own body limit, which the other messages do not get", async () => {
+    const word = (name: typeof TELEMETRY_SETTING_NAMES[number]) => [...countedSetting(name).words ?? []].sort((a, b) => b.length - a.length)[0];
+    const full: TelemetrySettingsSide = {
+      list: 9999, opened: "7_or_more", states: Object.fromEntries(TELEMETRY_SETTING_NAMES.map((name) => [name, "gave_up"])),
+      values: Object.fromEntries(TELEMETRY_SETTING_NAMES.flatMap((name) => word(name) === undefined ? [] : [[name, word(name)]])), before: [...TELEMETRY_SETTING_NAMES],
+    };
+    const body = { ...message, version: "1000.1000.1000-rc.123456789012345678", phone: full, computer: full };
+    // past this the limit has to grow, and the Worker with it, before a setting is added
+    expect(JSON.stringify(body).length).toBeLessThan(MAX_SETTINGS_BYTES * 0.9);
+    const { env, rows } = fakeDb();
+    expect((await handle(postSettings(body), env, now)).status).toBe(204);
+    expect(JSON.parse(rows[0]!.values[3] as string)).toEqual(full);
+    expect((await handle(postSettings({ ...body, pad: "x".repeat(MAX_SETTINGS_BYTES) }), env, now)).status).toBe(413);
+    const counts = new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(9000) }) });
+    expect((await handle(counts, env, now)).status).toBe(413);
+  });
+
+  test("keeps one row per install, the latest day's", async () => {
+    using db = table();
+    const env = sqliteEnv(db);
+    const send = async (day: string, side: TelemetrySettingsSide) => (await handle(postSettings({ ...message, day, phone: side }), env, now)).status;
+    const row = () => db.query<{ day: string; phone: string }, []>("SELECT day, phone FROM setting_states").all().map(({ day, phone: side }) => ({ day, phone: JSON.parse(side) }));
+    expect(await send("2026-10-06", phone)).toBe(204);
+    const later: TelemetrySettingsSide = { ...phone, states: { theme: "gave_up" }, values: { theme: "light" } };
+    expect(await send("2026-10-07", later)).toBe(204);
+    // one that was held up on its way changes nothing
+    expect(await send("2026-10-05", phone)).toBe(204);
+    expect(row()).toEqual([{ day: "2026-10-07", phone: later }]);
+  });
+
+  test("an existing database takes the settings only after the README's CREATE, and its other messages before it", async () => {
+    using db = new Database(":memory:");
+    const schema = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
+    db.exec(schema.slice(0, schema.indexOf("-- One row per install (POST /v1/settings)")));
+    const env = sqliteEnv(db);
+    await expect(handle(postSettings(message), env, now)).rejects.toThrow(/setting_states/);
+    const counts = { event: "counts", day: "2026-10-07", install_id: event.install_id, version: "0.5.19", narrow: { counts: { chat_send: 1 }, shown: [] }, wide: null };
+    expect((await handle(new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(counts) }), env, now)).status).toBe(204);
+    const create = readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(CREATE TABLE IF NOT EXISTS setting_states [^"]+)"/)?.[1];
+    expect(create).toBeDefined();
+    db.exec(create!);
+    expect((await handle(postSettings(message), env, now)).status).toBe(204);
+    expect(db.query("SELECT install_id, day FROM setting_states").all()).toEqual([{ install_id: event.install_id, day: "2026-10-07" }]);
   });
 });

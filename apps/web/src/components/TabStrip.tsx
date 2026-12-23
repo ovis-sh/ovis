@@ -46,6 +46,7 @@ import { optimisticRoster, useOptimisticSnapshot } from "../lib/optimisticRoster
 import { prefetchAgentKinds } from "../lib/dialogCache.ts";
 import { cancelHoverPrefetch, immediatePanePrefetch, scheduleHoverPrefetch, warmPaneSwitch } from "../lib/hoverPrefetch.ts";
 import { wheelSideways } from "../lib/wheelSideways.ts";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { cn } from "./ui/cn.ts";
 
 const DOT_STATUS_COLOR: Partial<Record<KnownStatus, string>> = {
@@ -703,6 +704,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   };
   const togglePin = (tab: HerdrTab): void => {
     setError(null);
+    tally(() => usageCounters.paneUse("tab_pin", machineId));
     updateSettings(({ pinnedTabs }) => ({ pinnedTabs: toggleTabPin(pinnedTabs, machineId, tab.tab_id, snapshot.panes, seenPanes.current) }));
   };
 

@@ -132,7 +132,7 @@ export function TelemetryNotice({ enabled, onOpen, inline = false }: { enabled: 
       setClosed(false);
     });
   };
-  const text = offFailed ? t("Couldn't turn the counts off. Open Settings to use the switch.") : t("Button use and other anonymous usage counts are sent to improve Ovis.");
+  const text = offFailed ? t("Couldn't turn the counts off. Open Settings to use the switch.") : t("Which settings you changed, button use and other anonymous usage counts are sent to improve Ovis.");
   if (inline) return <p ref={setLine} className="setup-note setup-note-usage" role={offFailed ? "alert" : "status"}>
     <ChartColumn aria-hidden="true" />
     <button type="button" className="setup-link" aria-haspopup="dialog" onClick={onOpen}>{text}</button>
@@ -222,7 +222,7 @@ export function TelemetryControls() {
         ? <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Turned off on this PC by OVIS_TELEMETRY=0, DO_NOT_TRACK or a CI environment.")}>
           <span className="settings-fact" role="status">{t("Off")}</span>
         </SettingsRow>
-        : <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Button use and other anonymous usage counts are sent to improve Ovis.")}>
+        : <SettingsRow label={t("Send anonymous usage counts")} icon={ChartColumn} description={t("Which settings you changed, button use and other anonymous usage counts are sent to improve Ovis.")}>
           <Toggle label={t("Send anonymous usage counts")} checked={status.enabled} onChange={toggle} disabled={saving} />
         </SettingsRow>}
       {error && <p className="settings-item settings-hint" role="alert">{error}</p>}
@@ -237,6 +237,10 @@ export function TelemetryControls() {
         {status.counts && <>
           <p className="settings-hint">{t("After a day has ended:")}</p>
           <pre className="update-output">{JSON.stringify(status.counts, null, 2)}</pre>
+        </>}
+        {status.settings_use && <>
+          <p className="settings-hint">{t("And which settings were changed, on phones and on computers, and whether they stayed so: tried, given up, new or kept. The value goes along only where it is one of a few fixed words, such as a theme's name; never a text you typed, nor when a setting was changed.")}</p>
+          <pre className="update-output">{JSON.stringify(status.settings_use, null, 2)}</pre>
         </>}
         <p className="settings-hint">{t("The receiver adds the country this message comes from (two letters, such as KR). It does not store the address.")}</p>
         <ExternalLink kind="link" className="settings-link" href={FIELDS_HELP}>{t("What each field means")}</ExternalLink>

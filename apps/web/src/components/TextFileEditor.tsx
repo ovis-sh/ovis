@@ -5,6 +5,7 @@ import { ApiError } from "@ovis/sdk/host";
 import { draftKey, draftOf, keepDraft } from "../lib/fileDrafts.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 
 type EditorState =
   | { kind: "opening" }
@@ -26,7 +27,8 @@ export interface TextFileEditorProps {
 export function TextFileEditor({ path, paneId, name, docked = false, onDone, onChanged }: TextFileEditorProps) {
   const t = useT();
   const { fetchEditableText, saveEditableText } = useMachineApi();
-  const key = draftKey(useMachineId(), path);
+  const machineId = useMachineId();
+  const key = draftKey(machineId, path);
   const [file, setFile] = useState<EditableText | null>(null);
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<EditorState>({ kind: "opening" });
@@ -77,6 +79,7 @@ export function TextFileEditor({ path, paneId, name, docked = false, onDone, onC
     try {
       const submitted = draftOf(key);
       await saveEditableText({ pane_id: paneId, path: file.path, revision: file.revision, text: draft });
+      tally(() => usageCounters.paneUse("file_save", machineId));
       if (mounted.current) finish(true);
       else if (submitted !== undefined && draftOf(key) === submitted) keepDraft(key, null);
     } catch (reason) {

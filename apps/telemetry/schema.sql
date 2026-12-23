@@ -54,3 +54,17 @@ CREATE TABLE IF NOT EXISTS counts (
   PRIMARY KEY (day, install_id)
 );
 CREATE INDEX IF NOT EXISTS counts_day ON counts (day);
+
+-- One row per install (POST /v1/settings), replaced by each later day's: where every changed setting stood as day ended.
+-- phone and computer are each that kind of device as JSON ({"list": n, "opened": "under_3" | "3_to_6" | "7_or_more",
+-- "states": {setting: "kept" | "new" | "gave_up" | "tried"}, "values": {setting: word}, "before": [setting]}, names and words
+-- from packages/protocol/telemetry-settings.ts), or NULL when the app was not opened on one in the last 30 days. A setting
+-- not in states was never changed, if list knows it. No row: nothing is known of the install's settings.
+CREATE TABLE IF NOT EXISTS setting_states (
+  install_id TEXT NOT NULL PRIMARY KEY,
+  day TEXT NOT NULL,
+  version TEXT NOT NULL,
+  phone TEXT CHECK (phone IS NULL OR json_valid(phone)),
+  computer TEXT CHECK (computer IS NULL OR json_valid(computer))
+);
+CREATE INDEX IF NOT EXISTS setting_states_day ON setting_states (day);

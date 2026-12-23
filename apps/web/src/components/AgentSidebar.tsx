@@ -50,6 +50,7 @@ import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, StatusBadge } from "./SidebarParts.tsx";
 import { optimisticRoster, useOptimisticMachines } from "../lib/optimisticRoster.ts";
 import { cancelHoverPrefetch, immediatePanePrefetch, scheduleHoverPrefetch, warmPaneSwitch } from "../lib/hoverPrefetch.ts";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { badgeClasses } from "./ui/Badge.tsx";
 import { cn } from "./ui/cn.ts";
 import "./AgentSidebar.css";
@@ -959,6 +960,7 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
     }
   }, [foldedHelpers, shownGroups, stateFolds, restingLine]);
   const toggleHelpers = (key: string): void => {
+    tally(() => usageCounters.count("agent_helpers_fold"));
     const stored = loadOpenHelpers();
     const live = new Set(machines.flatMap((machine) => machine.snapshot?.panes.map((pane) => sidebarPinKey(machine.id, pane.pane_id)) ?? []));
     const kept = pruneSidebarPins(stored.filter((held) => held !== key), live, machines, hidden);

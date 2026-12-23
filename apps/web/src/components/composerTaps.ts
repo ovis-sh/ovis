@@ -6,6 +6,7 @@ import { formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { countPasteLines, createPastedTextFile, keptOfInsertion, shouldAttachLongPaste } from "../lib/composerLongPaste.ts";
 import { useT } from "../lib/i18n.ts";
 import { trackAcceptSwipe, type SwipeMove, type SwipeVerdict } from "../lib/swipeAccept.ts";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import type { Attachment, ComposerNote, PastedAttachmentNote } from "./ComposerAttachments.tsx";
 
 const COMMIT_WAIT_MS = 300;
@@ -226,6 +227,7 @@ export interface ComposerPasteInput {
   setTextAndCaret: (text: string, caret: number) => void;
   setNote: Dispatch<SetStateAction<ComposerNote | null>>;
   attachLongPaste: boolean;
+  machineId: string;
   viewOnly: boolean;
   secretUp: (() => boolean) | undefined;
 }
@@ -240,7 +242,7 @@ interface KeyboardInsert { data: string; start: number; end: number; before: str
 /** A paste into the box: files are attached, a long text as a file when Settings asks, and what the box cuts is said. */
 export function useComposerPaste({
   textRef, textareaRef, composingRef, composingPrefix, compositionStart, places, placed, pastedTexts, pasteCutNote, syncPlaces, removeAttachment,
-  uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste, viewOnly, secretUp,
+  uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste, machineId, viewOnly, secretUp,
 }: ComposerPasteInput) {
   const t = useT();
 
@@ -281,10 +283,11 @@ export function useComposerPaste({
     const file = createPastedTextFile(text, ++pastedTextCount.current);
     const [attached] = uploadImages([file], start);
     if (!attached) return;
+    tally(() => usageCounters.paneUse("composer_long_paste", machineId));
     const entry: PastedAttachmentNote = { pastedAttachment: attached, text, place: start, lines: countPasteLines(text), chars: text.length };
     pastedTexts.current.set(attached.id, entry);
     setNote(entry);
-  }, [setNote, setTextAndCaret, uploadImages]);
+  }, [machineId, setNote, setTextAndCaret, uploadImages]);
 
   /**
    * The box's native beforeinput. Only an insertText outside a composition counts: a paste, a drop, autocorrect,

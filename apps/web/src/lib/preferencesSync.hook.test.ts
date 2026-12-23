@@ -43,6 +43,7 @@ describe("preferences sync real send path", () => {
   });
   interface Client {
     known: boolean;
+    cut: boolean;
     settings: Settings;
     rendered: { id: string; mode: string };
     update: (patch: Partial<Settings>) => void;
@@ -157,7 +158,7 @@ describe("preferences sync real send path", () => {
     if (!again) page.window.localStorage.clear();
     page.window.localStorage.setItem("ovis:settings", JSON.stringify(raw));
     const unmounted = () => { throw new Error("not mounted"); };
-    const client: Client = { known: false, settings: sanitizeSettings(raw), rendered: { id: "amber", mode: "dark" }, update: unmounted, receive: unmounted, saveError: null, paused: false, retrying: false, retry: unmounted, resubscribed: unmounted, disconnected: unmounted, closed: unmounted, rerender: unmounted };
+    const client: Client = { known: false, cut: false, settings: sanitizeSettings(raw), rendered: { id: "amber", mode: "dark" }, update: unmounted, receive: unmounted, saveError: null, paused: false, retrying: false, retry: unmounted, resubscribed: unmounted, disconnected: unmounted, closed: unmounted, rerender: unmounted };
     function Probe() {
       const context = useSettings();
       client.settings = context.settings;
@@ -165,6 +166,7 @@ describe("preferences sync real send path", () => {
       client.update = context.update;
       const sync = usePreferencesSync(syncEnabled);
       client.known = sync.known;
+      client.cut = sync.cut;
       client.receive = sync.receive;
       client.saveError = sync.saveError;
       client.paused = sync.paused;
@@ -371,6 +373,20 @@ describe("preferences sync real send path", () => {
     await gate.absorb();
     expect(client.known).toBe(true);
     expect(client.settings.showUsage).toBe(false);
+  });
+
+  it("says that others' changes do not arrive from the stream's loss or close until a new one brought its document", async () => {
+    const client = await open();
+    expect(client.cut).toBe(false);
+    for (const loss of ["disconnected", "closed"] as const) {
+      await act(async () => { client[loss](); });
+      expect(client.cut).toBe(true);
+      // the roster read in the stream's place says so too, and brings no document
+      await act(async () => { client.resubscribed(); });
+      expect(client.cut).toBe(true);
+      await act(async () => { client.receive(store.get()); });
+      expect(client.cut).toBe(false);
+    }
   });
 
   it("keeps a migrated device-local System pair on upgrade without a correcting PUT (h3)", async () => {
