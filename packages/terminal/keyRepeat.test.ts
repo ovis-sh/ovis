@@ -1,4 +1,4 @@
-import { TestClock } from "../../../../packages/protocol/time.test-helpers.ts";
+import { TestClock } from "../protocol/time.test-helpers.ts";
 import { describe, expect, it } from "bun:test";
 import {
   createKeyRepeat, isRepeatableKeyBarItem, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS,

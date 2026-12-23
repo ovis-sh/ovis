@@ -10,7 +10,7 @@ const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
 const of: Records["of"] = async ({ folder, processes, session }) => {
   const open: Json[] = await readFile(join(HOME, "active_sessions.json"), "utf8").then(JSON.parse).catch(() => []);
   const names = [
-    ...processes.flatMap(({ pid }) => open.filter((own) => own["pid"] === pid).sort((a, b) => String(b["opened_at"]).localeCompare(String(a["opened_at"]))).map((own) => String(own["session_id"]))), session,
+    ...processes.flatMap(({ pid }) => open.filter((own) => own["pid"] === pid).sort((a, b) => Date.parse(b["opened_at"]) - Date.parse(a["opened_at"])).map((own) => String(own["session_id"]))), session,
     ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume|-s|--session-id)$/.test(argv[at - 1] ?? ""))),
   ];
   const sessions = join(HOME, "sessions");

@@ -75,7 +75,7 @@ export function cursorStyleName(style: number): "bar" | "block" | "underline" | 
 
 export type { RowSelection } from "./textLayer.ts";
 
-/** a run as drawn: `predicted` marks typing drawn ahead of its echo (terminalInput/predict.ts), underlined by PaneTerminal.css */
+/** a run as drawn: `predicted` marks typing drawn ahead of its echo (terminalInput/predict.ts), underlined by terminal.css */
 export type DrawnRun = GhosttyRun & { readonly predicted?: true };
 const PLAIN = { fg: null, bg: null, flags: 0 } as const;
 // At the input position, pi-tui uses inverse video for its cursor and Codex dims its placeholder.

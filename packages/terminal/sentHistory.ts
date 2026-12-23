@@ -1,5 +1,5 @@
-import { looksLikeKey } from "../../../../packages/protocol/secret-prompt.ts";
-import type { ScreenRows } from "../../../../packages/terminal/terminalScreen.ts";
+import { looksLikeKey } from "../protocol/secret-prompt.ts";
+import type { ScreenRows } from "./terminalScreen.ts";
 
 /**
  * What the person sent to a PC's terminals from this device, newest first, for the key bar's History

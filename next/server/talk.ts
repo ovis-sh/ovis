@@ -1,5 +1,6 @@
 import type { Press } from "../agents/agent.ts";
 import type { Answer, Message, Receipt, Stop } from "../protocol/v1.ts";
+import type { Chats } from "./chats.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
@@ -28,6 +29,15 @@ function shown(screen: string, words: string): number[] {
   const all = squeezed(screen);
   return [all.split(head(words)).length, all.split(tail(words)).length, all.split(/\[(?:paste|image)/i).length];
 }
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
+function rows(screen: string, words: string): [hold: number, begin: number] {
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10);
+  const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
+    const at = [row.indexOf(first), row.search(/\[(?:paste|image)/i)].filter((found) => found >= 0);
+    return at.length ? [row.slice(0, Math.min(...at))] : [];
+  });
+  return [before.length, before.filter((row) => !/[\p{L}\p{N}]/u.test(row)).length];
+}
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
 
@@ -36,7 +46,7 @@ export class Talk {
   #last = new Map<string, Promise<unknown>>();
   #stopped = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly receipts: Receipts) {}
+  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts) {}
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal): Promise<Receipt> {
@@ -99,13 +109,16 @@ export class Talk {
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
     // "@src/a" last leaves the agent's list of files open, and Enter would take one of those
     const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
-    // which one a pane is in, nobody here can tell yet
-    if (conversation) return { result: "refused", why: "conversation" };
     let typed = false;
     try {
       let before = await this.#look(pane);
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
+      if (before && !before.question && conversation) {
+        if (!await this.#isIn(pane, conversation)) return { result: "refused", why: "conversation" };
+        // reading the records takes long enough for somebody to type something
+        before = await this.#look(pane);
+      }
       if (!before) return { result: "refused", why: "no_agent" };
       if (before.question) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
@@ -116,15 +129,21 @@ export class Talk {
       typed = true;
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
-      const old = shown(before.screen, words);
+      const old = shown(before.screen, words), [held0, began0] = rows(before.screen, words);
       const stands = (now: Look): boolean => {
         const holds = line(now);
         // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
-        if (holds === "draft") return !tail(words) || more(shown(now.screen, words), old);
+        if (holds === "draft") {
+          // what somebody typed since the last look would go with them: then they stand in a row, but do not begin one
+          const [hold, begin] = rows(now.screen, words);
+          return !tail(words) || (more(shown(now.screen, words), old) && (hold <= held0 || begin > began0));
+        }
         return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && stands(now), 1)).seen) return { result: "unclear" };
+      // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
+      if (conversation && !await this.#isIn(pane, conversation, words)) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
       const command = words.startsWith("/");
@@ -170,6 +189,12 @@ export class Talk {
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
+  }
+
+  /** Whether the terminal shows for certain that the pane is in this conversation, whatever `words` stand in its line. */
+  async #isIn(pane: string, conversation: string, words?: string): Promise<boolean> {
+    const { chat } = await this.chats.find(pane, words);
+    return chat !== null && chat.sure && chat.conversation === conversation;
   }
 
   /** One key, or two parted by a space. */

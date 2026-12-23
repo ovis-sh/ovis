@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useSettingsSelector } from "./settingsSelectors.ts";
 import { isMacPlatform } from "../../../../packages/terminal/platform.ts";
 import { bindingChord, FIXED_SHORTCUT_IDS, formatExactChord, parseExactChord, type ExactChord, type ShortcutOverrides } from "./shortcutBindings.ts";
-import { physicalKey } from "./keys.ts";
+import { physicalKey } from "../../../../packages/terminal/keys.ts";
 import { inMacApp } from "./nativeApp.ts";
 
 import type { AppActions } from "./actions.ts";
