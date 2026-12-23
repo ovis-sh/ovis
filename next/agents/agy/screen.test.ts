@@ -1,0 +1,48 @@
+import { expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import type { Choice } from "../agent.ts";
+import { input, press, question } from "./screen.ts";
+
+const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}.txt`, import.meta.url), "utf8");
+const option = (...ids: string[]): Choice => ({ options: ids, text: null });
+const own = (text: string): Choice => ({ options: [], text });
+
+it("goes to the chosen answer and takes it there", () => {
+  const screen = recorded("1.5.19-command-review");
+  expect(press(screen, option("1"))).toMatchObject({ key: "enter", last: true });
+  expect(press(screen, option("4"))).toMatchObject({ key: "down" });
+  expect(press(screen, own("only once"))).toBeNull();
+  expect(press(screen, option("5"))).toBeNull();
+});
+
+it("ticks what was chosen and nothing else before it hands several in", () => {
+  const screen = recorded("1.5.6-ask-multi");
+  expect(press(screen, option("1"))).toMatchObject({ key: "space" });
+  expect(press(screen, option("2"))).toMatchObject({ key: "down" });
+  const ticked = screen.replace("1. [ ]", "1. [x]");
+  expect(press(ticked, option("1"))).toMatchObject({ key: "enter", last: true });
+  expect(press(ticked, option("2"))).toMatchObject({ key: "space" });
+  // Enter on the row for own words would open it
+  expect(press(ticked.replace("> 1.", "  1.").replace("  4. Write-in", "> 4. Write-in"), option("1"))).toMatchObject({ key: "up" });
+});
+
+it("hands in one's own words, and none that somebody else typed", () => {
+  const empty = recorded("1.5.19-writein-empty"), long = recorded("1.5.19-writein-long");
+  const words = "a long answer that should wrap across more than one row of the pane so we can see how agy 1.5.19 draws the continuation rows of its write-in field ok";
+  expect(question(empty)).toEqual(question(recorded("1.5.19-ask"))!);
+  expect(press(recorded("1.5.19-ask"), own("a\nb"))).toMatchObject({ key: "down" });
+  expect(press(empty, own("a\nb"))).toMatchObject({ text: "a b" });
+  expect(press(long, own(words))).toMatchObject({ key: "enter", last: true });
+  expect(press(long, own("others"))).toBeNull();
+  expect(press(long, option("1"))).toBeNull();
+});
+
+it("reads no dialog where another program has the terminal by now", () => {
+  expect(question(`${recorded("1.5.19-command-review").trimEnd()}\nme@pc:~$ \n`)).toBeNull();
+});
+
+it("tells an empty line from a draft", () => {
+  const screen = recorded("1.5.32-input-idle-60");
+  expect(input(screen)).toBe("empty");
+  expect(input(screen.replace(/^>$/m, "> 한글"))).toBe("draft");
+});
