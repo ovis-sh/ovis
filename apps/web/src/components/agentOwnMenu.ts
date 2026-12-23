@@ -74,6 +74,8 @@ export function useAgentOwnMenu(machines: readonly Machine[], watching: boolean)
   const groupNames = settings.agentNamedGroups ? settings.agentGroupNames : [];
 
   const togglePin = (key: string): void => {
+    const row = allRows.find(({ machine, entry }) => sidebarPinKey(machine.id, entry.pane.pane_id) === key);
+    if (row) tally(() => usageCounters.paneUse("agent_pin", row.machine.id));
     // pins of panes gone from this server leave with a change of the user's, never by themselves: the
     // list is shared, and a pane this page has not seen yet (a PC still loading) is not gone
     const live = new Set(allRows.map(({ machine, entry }) => sidebarPinKey(machine.id, entry.pane.pane_id)));

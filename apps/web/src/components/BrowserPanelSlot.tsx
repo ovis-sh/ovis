@@ -9,10 +9,11 @@
 import { useState, type ReactNode } from "react";
 
 import { isLocalhostPage } from "../../../../packages/protocol/browser-panel.ts";
-import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
 import { pageLabel, siteOf } from "../lib/webPanel.ts";
 import { useT } from "../lib/i18n.ts";
+import { useShownCount } from "../lib/usageCounters.ts";
 import { tabLabel } from "../lib/tabName.ts";
 import { useBrowserControl } from "../lib/useBrowserControl.ts";
 import { useBrowserPanel, type BrowserPanelOptions } from "../lib/useBrowserPanel.ts";
@@ -46,6 +47,7 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
   const reachable = keeper === null || (inView && pcAsks !== null && panel?.keeperLive === true);
   const read = page !== null && panel !== null && panel.remote === null && reachable;
   const driven = useBrowserControl(read ? panel.held?.panelId ?? null : null, pcAsks ?? undefined, keeper !== null);
+  useShownCount("browser_control", inView && driven.state?.control != null, keeper ?? LOCAL_MACHINE);
   if (page === null || panel === null) return null;
   const { servedBy, held, remote, reload } = panel;
   // a paired PC's page is drawn by the agent's browser there alone, a site as a localhost page of that PC

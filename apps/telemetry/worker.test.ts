@@ -490,11 +490,12 @@ describe("telemetry receiver: active", () => {
 describe("telemetry receiver: counts", () => {
   const narrow: TelemetryWidthCounts = { counts: { chat_send: 3, view_terminal_by_header: 1, view_terminal_claude: 1 }, shown: ["composer", "view_switch_header"] };
   const counts = { event: "counts", day: "2026-10-07", install_id: event.install_id, version: "0.5.5", narrow, wide: null };
+  const host: TelemetryWidthCounts = { counts: { sdk_call: 4 }, shown: ["mcp"] };
   const postCounts = (body: string) => new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body });
   const sqliteEnv = (db: Database): Env => ({ DB: { prepare: (query) => ({ bind: (...values) => ({ run: async () => db.prepare(query).run(...(values as (string | null)[])) }) }) } });
 
   test("takes a finished day's counts per width, up to COUNTS_LATE_DAYS back, and stores no country", async () => {
-    expect(readCounts(counts, now)).toEqual({ day: "2026-10-07", install_id: event.install_id, version: "0.5.5", narrow, wide: null });
+    expect(readCounts(counts, now)).toEqual({ day: "2026-10-07", install_id: event.install_id, version: "0.5.5", narrow, wide: null, host: null });
     const earliest = new Date(now.getTime() - COUNTS_LATE_DAYS * 86_400_000).toISOString().slice(0, 10);
     expect(readCounts({ ...counts, day: earliest }, now)?.day).toBe(earliest);
     expect(readCounts({ ...counts, wide: narrow, narrow: null }, now)?.wide).toEqual(narrow);
@@ -503,8 +504,14 @@ describe("telemetry receiver: counts", () => {
     expect((await handle(from(postCounts(JSON.stringify(counts)), { country: "KR" }), env, now)).status).toBe(204);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.query).toContain("INSERT OR IGNORE INTO counts");
-    expect(rows[0]!.values).toEqual(["2026-10-07", event.install_id, "0.5.5", JSON.stringify(narrow), null]);
+    expect(rows[0]!.values).toEqual(["2026-10-07", event.install_id, "0.5.5", JSON.stringify(narrow), null, null]);
     expect(JSON.stringify(rows)).not.toContain("KR");
+  });
+
+  test("keeps what ran without a page beside the widths, also on a day no page was open; an older sender's row has none", async () => {
+    const { env, rows } = fakeDb();
+    for (const body of [{ ...counts, host }, { ...counts, narrow: null, host }, counts]) expect((await handle(postCounts(JSON.stringify(body)), env, now)).status).toBe(204);
+    expect(rows.map(({ values }) => values.slice(3))).toEqual([[JSON.stringify(narrow), null, JSON.stringify(host)], [null, null, JSON.stringify(host)], [JSON.stringify(narrow), null, null]]);
   });
 
   test("drops a counter, a shown control or a bucket it does not know and keeps the rest of the row", () => {
@@ -543,7 +550,10 @@ describe("telemetry receiver: counts", () => {
       { ...counts, narrow: { counts: {}, shown: [1] } },
       { ...counts, narrow: { counts: {}, shown: [], pane: "w1:p1" } },
       { ...counts, narrow: undefined },
+      { ...counts, host: null },
+      { ...counts, host: { counts: {} } },
       { ...counts, harnesses: ["claude"] },
+      { ...counts, host, harnesses: ["claude"] },
       { ...counts, prompt: "fix the bug" },
       noId,
     ]) expect(readCounts(body, now)).toBeNull();
@@ -554,10 +564,10 @@ describe("telemetry receiver: counts", () => {
     expect(rows).toEqual([]);
   });
 
-  test("a day with every counter used and every control shown, at both widths, fits the body limit", async () => {
+  test("a day with every counter used and every control shown, on every side, fits the body limit", async () => {
     const full: TelemetryWidthCounts = { counts: Object.fromEntries(TELEMETRY_COUNTERS.map((name) => [name, 4])), shown: [...TELEMETRY_SHOWN] };
-    const body = JSON.stringify({ ...counts, install_id: event.install_id, version: "1000.1000.1000-rc.123456789012345678", narrow: full, wide: full });
-    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(8192);
+    const body = JSON.stringify({ ...counts, install_id: event.install_id, version: "1000.1000.1000-rc.123456789012345678", narrow: full, wide: full, host: full });
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(16 * 1024);
     const { env, rows } = fakeDb();
     expect((await handle(postCounts(body), env, now)).status).toBe(204);
     expect(JSON.parse(rows[0]!.values[3] as string)).toEqual(full);
@@ -596,9 +606,24 @@ describe("telemetry receiver: counts", () => {
     const create = readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(CREATE TABLE IF NOT EXISTS counts [^"]+)"/)?.[1];
     expect(create).toBeDefined();
     db.exec(create!);
+    db.exec(readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(ALTER TABLE counts ADD COLUMN host [^"]+)"/)![1]!);
     expect((await handle(postCounts(JSON.stringify(counts)), env, now)).status).toBe(204);
     expect(db.query("SELECT COUNT(*) AS n FROM active").get()).toEqual({ n: 1 });
     expect(db.query("SELECT COUNT(*) AS n FROM counts").get()).toEqual({ n: 1 });
+  });
+
+  test("an existing counts table takes what ran without a page only after the README's ALTER, keeping its rows", async () => {
+    const column = "  host TEXT CHECK (host IS NULL OR json_valid(host)),\n";
+    const schema = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
+    expect(schema.split(column)).toHaveLength(2);
+    const db = new Database(":memory:");
+    db.exec(schema.replace(column, ""));
+    db.exec("INSERT INTO counts (day, install_id, version, narrow) VALUES ('2026-10-06', '11111111-2222-4333-8444-555555555555', '0.5.19', '{}')");
+    const send = () => handle(postCounts(JSON.stringify({ ...counts, host })), sqliteEnv(db), now);
+    await expect(send()).rejects.toThrow(/host/);
+    db.exec(readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(ALTER TABLE counts ADD COLUMN host [^"]+)"/)![1]!);
+    expect((await send()).status).toBe(204);
+    expect(db.query("SELECT host FROM counts ORDER BY day").all()).toEqual([{ host: null }, { host: JSON.stringify(host) }]);
   });
 });
 
@@ -647,7 +672,7 @@ describe("telemetry receiver: settings", () => {
     expect((await handle(postSettings(body), env, now)).status).toBe(204);
     expect(JSON.parse(rows[0]!.values[3] as string)).toEqual(full);
     expect((await handle(postSettings({ ...body, pad: "x".repeat(MAX_SETTINGS_BYTES) }), env, now)).status).toBe(413);
-    const counts = new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(9000) }) });
+    const counts = new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(17_000) }) });
     expect((await handle(counts, env, now)).status).toBe(413);
   });
 

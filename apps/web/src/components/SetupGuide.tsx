@@ -42,6 +42,7 @@ import { confirmation } from "../lib/pushConfirm.ts";
 import { AlertsChecking, ALERTS_CHECK_GIVE_UP_MS, useLongerThan } from "./AlertsChecking.tsx";
 import { chosenTheme } from "../lib/customThemes.ts";
 import { TelemetryNotice } from "./TelemetryControls.tsx";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { UsageSignInDialog } from "./UsageSignInDialog.tsx";
 import { cn } from "./ui/cn.ts";
 import "./SetupGuide.css";
@@ -485,7 +486,7 @@ function Steps({ page, setPage, onEnableAlerts, notifications, settingsOpen = fa
         {madeWithout !== null
           ? <button type="button" className="btn btn-primary" onClick={() => void start()}><Play aria-hidden="true" />{t("Open the workspace")}</button>
           : chosen === null
-            ? <button type="button" className="btn btn-primary" onClick={onClose}>{t("Done")}</button>
+            ? <button type="button" className="btn btn-primary" onClick={() => { tally(() => usageCounters.count("setup_guide_done")); onClose(); }}>{t("Done")}</button>
             : <button type="button" className="btn btn-primary" disabled={locked} onClick={() => setPage("done")}>{t("Continue")}<ArrowRight aria-hidden="true" /></button>}
       </footer>
     </>

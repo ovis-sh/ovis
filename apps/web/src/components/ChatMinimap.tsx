@@ -1,7 +1,10 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 
 import { minimapCurrent, minimapFits, minimapPreview, minimapSlots, minimapSlotTarget, minimapStep, minimapTop, minimapTurnRows, minimapTurnSlot, MINIMAP_MIN_TURNS, type MinimapRow } from "../lib/chatMinimap.ts";
 import { useT } from "../lib/i18n.ts";
+import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
+import { useMachineId } from "../lib/machineContext.tsx";
+import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { requestShownFrame } from "../lib/shownFrame.ts";
 import { cn } from "./ui/cn.ts";
 
@@ -73,6 +76,8 @@ type RailProps = Omit<ChatMinimapProps, "positions"> & {
 
 const MinimapRail = memo(function MinimapRail({ rows, turnRows, slots, currentSlot, scroller, onJump, onWheel }: RailProps) {
   const t = useT();
+  const machineId = useMachineId();
+  useShownCount("minimap", useContext(PaneShownContext) && window.matchMedia?.("(min-width: 769px)").matches === true, machineId);
   const count = turnRows.length;
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
@@ -119,7 +124,7 @@ const MinimapRail = memo(function MinimapRail({ rows, turnRows, slots, currentSl
         aria-current={isCurrent ? "true" : undefined}
         onPointerEnter={(event) => { if (event.pointerType !== "touch") setHoverIndex(index); }}
         onFocus={() => setFocusIndex(index)}
-        onClick={() => onJump(row)}
+        onClick={() => { tally(() => usageCounters.paneUse("minimap_jump", machineId)); onJump(row); }}
       />;
     })}
     {previewSlot !== null && previewTurnIndex !== null && preview && (

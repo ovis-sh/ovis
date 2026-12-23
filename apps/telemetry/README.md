@@ -21,6 +21,12 @@ both widths in `counts` must show zero use for versions that record it; missing 
 `open_by_saved_fallback` happens mostly on old PCs that send no such counts, so it also needs every
 install below 0.5.7 (the first that takes the account key) gone from `active`.
 
+`host`, beside `narrow` and `wide`, is what ran without a page: the SDK and MCP, tasks between agents, the browser an
+agent drives, and the messages that waited in Ovis's queue. An app that counts the features always sends it, empty when nothing
+ran, so a row where it is `NULL` is from an older app and says nothing of any of them. A row with `host` alone is a day
+nobody opened the app: leave it out when you count days of use of the app itself. Which counter belongs to which feature
+is in `scripts/telemetry-features-report.ts`.
+
 `setting_states` holds one row per install: which settings were changed on a phone and on a computer,
 and whether each stayed so. Every setting has a name in
 `packages/protocol/telemetry-settings.ts` or a reason in `apps/web/src/lib/settingsCounting.ts`, and a
@@ -68,6 +74,7 @@ bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE 
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE active ADD COLUMN runtime TEXT CHECK (runtime IS NULL OR runtime IN ('herdr', 'herdr-core'))"
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "CREATE TABLE IF NOT EXISTS counts (day TEXT NOT NULL, install_id TEXT NOT NULL, version TEXT NOT NULL, narrow TEXT CHECK (narrow IS NULL OR json_valid(narrow)), wide TEXT CHECK (wide IS NULL OR json_valid(wide)), PRIMARY KEY (day, install_id)); CREATE INDEX IF NOT EXISTS counts_day ON counts (day);"
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "CREATE TABLE IF NOT EXISTS setting_states (install_id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, version TEXT NOT NULL, phone TEXT CHECK (phone IS NULL OR json_valid(phone)), computer TEXT CHECK (computer IS NULL OR json_valid(computer))); CREATE INDEX IF NOT EXISTS setting_states_day ON setting_states (day);"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE counts ADD COLUMN host TEXT CHECK (host IS NULL OR json_valid(host))"
 ```
 
 The ALTERs keep existing rows; a new column reads `NULL` on them.
@@ -112,7 +119,7 @@ After `bunx wrangler login` from `apps/telemetry/`, run
 `bun scripts/telemetry-report.ts --out ~/telemetry-report.md` from the repository root (write it outside the tree:
 it holds counts no one has published; `telemetry-report*.md` and `*.html` at the root are ignored by git for a
 slip). It runs the installs, active installs, agent kinds, screens, ways in, prompt answers, countries,
-the last 7 finished days' button counts and what became of every setting (`scripts/telemetry-settings-report.ts`), and writes them as one report; `--html <file.html>` also
+the last 7 finished days' button counts, how each feature was used in the last 28 (`scripts/telemetry-features-report.ts`) and what became of every setting (`scripts/telemetry-settings-report.ts`), and writes them as one report; `--html <file.html>` also
 writes them as one page with the shares drawn as bars. Under about ten installs a share is noise.
 
 The queries below are for reading by hand; `worker.test.ts` runs the share, country, settings and

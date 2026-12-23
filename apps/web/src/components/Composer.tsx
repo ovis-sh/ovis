@@ -720,6 +720,7 @@ export function Composer({
       if (result === true) {
         try {
           usageCounters.paneUse("chat_send", machineId);
+          if (kind === "letta" || kind === "dsh-tui") usageCounters.paneUse(kind === "letta" ? "letta_send" : "deepseek_send", machineId);
           if (hold) tally(() => usageCounters.paneUse("composer_hold", machineId));
         } catch (error) { console.error("usage counts", error); }
       }

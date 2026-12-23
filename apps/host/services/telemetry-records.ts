@@ -207,6 +207,8 @@ interface CountDay {
   version: string;
   narrow: WidthTally | null;
   wide: WidthTally | null;
+  /** what ran without a page; null when nothing did, and on a day an older build kept */
+  host: WidthTally | null;
   claim?: SendClaim | undefined;
 }
 
@@ -228,8 +230,9 @@ function readCountDays(value: unknown): CountDay[] {
     if (days.some((known) => known.day === item["day"])) continue;
     const narrow = item["narrow"] === null ? null : readTally(item["narrow"]);
     const wide = item["wide"] === null ? null : readTally(item["wide"]);
-    if (narrow === null && wide === null) continue;
-    days.push({ day: item["day"], version: item["version"], narrow, wide, claim: readClaim(item["claim"]) });
+    const host = readTally(item["host"]);
+    if (narrow === null && wide === null && host === null) continue;
+    days.push({ day: item["day"], version: item["version"], narrow, wide, host, claim: readClaim(item["claim"]) });
   }
   return days.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }
@@ -240,7 +243,7 @@ function readSettingsUse(value: unknown): Saved["settings_use"] {
   return ledger && { ...ledger, ...(claim ? { claim } : {}) };
 }
 
-/** A width's day as it leaves this PC: each counter used as its bucket, in name order, and the shown controls. */
+/** A side's day as it leaves this PC: each counter used as its bucket, in name order, and the shown controls. */
 export function widthCounts(tally: WidthTally | null): TelemetryWidthCounts | null {
   if (tally === null) return null;
   const counts: Partial<Record<TelemetryCounter, TelemetryBucket>> = {};

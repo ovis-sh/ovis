@@ -42,6 +42,7 @@ import type { useSelectionMark, useSelectionState, useSelectPane, useSelectTarge
 import type { useSidebarLayout } from "./useSidebarLayout.ts";
 import type { useNotificationSwitch } from "./useNotifications.ts";
 import type { alertsBell } from "./alertsBell.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 
 /** What App's actions read: App owns every one of them, and the hook only builds the actions over them. */
 export interface AppActionInputs {
@@ -289,6 +290,7 @@ export function useAppActions({
         const askingPaneId = target?.paneId ?? null;
         const paneId = sessionHistorySourcePane(agent, [...found.panes].sort((one, other) => tabNumber(one.tab_id) - tabNumber(other.tab_id)), { workspaceId: found.workspace.workspace_id, askingPaneId, selectedPaneId: selected });
         setDrawerOpen(false);
+        tally(() => usageCounters.paneUse("session_history_open", found.machineId));
         setSessionHistory({ machineId: found.machineId, workspaceId: found.workspace.workspace_id, agent, paneId, askingPaneId, selectedPaneId: selected });
       },
       openWorktree: (mode) => {

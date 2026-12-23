@@ -962,6 +962,8 @@ export function PaneTerminal({
   const terminalKeyBarShown = presented && paneId !== null && !reading && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
   const chatKeyBarShown = presented && paneId !== null && !readOnly && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
   const hasKeyBar = terminalKeyBarShown || chatKeyBarShown;
+  useShownCount("recap", shown && chatView && recap !== null, machineId);
+  useShownCount("letta_pane", shown && agent === "letta", machineId);
   useShownCount("chat_key_row", shown && chatKeyBarShown, machineId);
   useShownCount("terminal_password_field", shown && secretInput !== null, machineId);
   const countAttach = (): void => tally(() => usageCounters.paneUse("terminal_attach", machineId));
@@ -1191,7 +1193,7 @@ export function PaneTerminal({
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping ? { onSend: () => pressKey({ type: "key", key: "Enter" }, false) } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: () => { const target = attachTarget(); if (target !== null) countAttach(); return target; } } : {})}
-        replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText} onUse={(own) => { if (own) tally(() => usageCounters.paneUse("key_bar_own_key", machineId)); }}
+        replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={(line) => { tally(() => usageCounters.paneUse("sent_message_pick", machineId)); putInLine(line); }} onClearHistory={() => clearSentHistory(machineId)} onText={typeText} onUse={(own) => { if (own) tally(() => usageCounters.paneUse("key_bar_own_key", machineId)); }}
         haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop} />}
       {chatKeyBarShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} onUse={() => tally(() => usageCounters.paneUse("chat_key_row", machineId))} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
