@@ -737,6 +737,23 @@ describe("a card's first sighting, and which panes are read", () => {
     expect((await h.snapshot()).panes[0]).toMatchObject({ pane_id: "t2", agent_status: "blocked" });
   });
 
+  // an approval answered long ago can still stand on the screen, and must not be asked again
+  it.each([[3_000, ["t2"]], [6_000, []]])("reads a moved Claude that waited for nothing only while its rest is new: moved after %d ms", async (later, read) => {
+    serving(false);
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    spies.push(now);
+    const h = await started(pane("claude", "working"));
+    handlers.onStatus("t1", "idle", "claude");
+    now.mockReturnValue(1_000_000 + later);
+    h.herdrSays(pane("claude", "idle", { pane_id: "t2" }));
+    handlers.onPaneMoved("t1", "t2", "idle");
+    await h.snapshot();
+    const shown = screen({ kind: "permission", id: "answered" });
+    await h.status.cardTick();
+    expect(shown.read).toEqual(read);
+    expect(h.status.cards.waiting("t2")).toBe(read.length > 0);
+  });
+
   it.each([
     ["closed", () => handlers.onPaneClosed("t1")],
     ["moved away", () => handlers.onPaneMoved("t1", "t2", "idle")],

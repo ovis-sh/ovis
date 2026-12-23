@@ -1105,8 +1105,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       codex.moved(from, to);
       claudeEnds.moved(from, to);
       waits.moved(from, to);
-      // read again from now on: the wait for a question found at the old address ends there (cards.forget)
-      if (restedAt.has(from)) restedAt.set(to, statusNow());
+      // The wait for an open question ends with the old address (cards.forget): read from now on, it is found again.
+      // With none open the old time goes along: a rest that is over stays over.
+      const rested = restedAt.get(from);
+      if (rested !== undefined) restedAt.set(to, cards.waiting(from) ? statusNow() : rested);
     } else {
       // A report from the new address beat the move. Its new turn must not
       // inherit a delayed stop, failure or wait from the old address.
