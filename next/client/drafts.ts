@@ -15,7 +15,14 @@ export class Drafts {
     this.#all = all;
     onKept((key) => {
       if (!key.startsWith("draft:")) return;
-      void kept<Draft>(key).then((draft) => { this.#set(key.slice("draft:".length), draft ?? NONE); this.#given += 1; this.#tell(); });
+      const pane = key.slice("draft:".length), before = this.#all.get(pane);
+      void kept<Draft>(key).then((draft) => {
+        // what was written here meanwhile is newer
+        if (this.#all.get(pane) !== before) return;
+        this.#set(pane, draft ?? NONE);
+        this.#given += 1;
+        this.#tell();
+      });
     });
   }
 
