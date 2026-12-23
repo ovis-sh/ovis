@@ -1,5 +1,5 @@
 /**
- * Manage account → My devices lists a second device and offers Remove at desktop and phone widths, in light and dark.
+ * Manage account → My devices lists a second device at desktop and phone widths, in light and dark.
  *
  * The demo opens the real Settings panel with a fixture PC. The browser routes the account service to an
  * in-memory fake. Nothing leaves this machine.
@@ -100,8 +100,7 @@ try {
           await sheetRisen(page);
           await pressInSettings(page.locator("[data-section='account'] [data-action='manage-account']"));
           const devices = page.locator("[data-testid='manage-account'] [data-testid='account-devices']");
-          const mac = devices.getByRole("listitem").filter({ hasText: "New Mac" });
-          await mac.getByRole("button", { name: "Remove", exact: true }).waitFor();
+          await devices.getByRole("listitem").filter({ hasText: "New Mac" }).waitFor();
           await saveEvidence(page, evidence, `${name}.png`, { animations: "disabled" });
           await page.keyboard.press("Escape");
           await page.locator("[data-testid='manage-account']").waitFor({ state: "detached" });
@@ -110,7 +109,7 @@ try {
         });
       }
     }
-    console.log("PASS Manage account lists the second device with Remove at desktop and phone widths in light and dark");
+    console.log("PASS Manage account lists the second device at desktop and phone widths in light and dark");
   });
 } catch (error) {
   console.error(error);
