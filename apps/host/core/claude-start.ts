@@ -128,8 +128,9 @@ export function createClaudeStart<Processes>({ input, own, asks, named, conversa
           // a question waits for a person: it is looked at less often, and as long as it is up
           await Bun.sleep(start.asks ? pollMs * 4 : pollMs);
           if (!starting(item)) return;
-          if (await look(item, start).catch(() => start.asks)) until = Date.now() + startMs;
-          else if (await named(paneId).catch(() => false)) {
+          // only a question that is seen gives it more time; a screen that cannot be read after one tells no answer yet
+          if (await look(item, start).catch(() => false)) until = Date.now() + startMs;
+          else if (!start.asks && await named(paneId).catch(() => false)) {
             // seen in time: the queue gets as long to take it
             if (!there) until = Date.now() + startMs;
             there = true;

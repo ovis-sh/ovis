@@ -944,6 +944,23 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(await queue.steer(1)).toMatchObject({ ok: true });
       expect(queue.writes).toEqual(sent);
     });
+
+    it("is held also where the screen cannot be read any more after Claude asked something, and goes on Send now", async () => {
+      unnamed();
+      const queue = starting({ ms: 40 });
+      queue.show(trust);
+      await queue.first();
+      queue.rest();
+      await queue.looked(1);
+      queue.reads(false);
+      await queue.settled;
+      expect(queue.firsts()).toMatchObject([{ state: "held", error: { code: "agent_not_ready" } }]);
+      queue.reads(true);
+      queue.show(box(""));
+      select(original);
+      expect(await queue.steer()).toMatchObject({ ok: true });
+      expect(queue.writes).toEqual(sent);
+    });
   });
 
   it("cannot recover a cold queue on a session first seen after a busy lane", async () => {

@@ -21,7 +21,7 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
   let refusal: string | undefined;
   const visible = new Map<string, PendingMessage>();
   let reply: Extract<ServerMessage, { type: "pending-result" }> | undefined;
-  let screen = "";
+  let screen = "", readable = true;
   spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
   /** how often the screen was read, and who waits for one more read */
   let looks = 0;
@@ -29,6 +29,7 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
   spyOn(herdr, "paneRead").mockImplementation(async () => {
     looks++;
     next.resolve();
+    if (!readable) throw new herdr.HerdrError("read_failed", "The screen cannot be read");
     return { text: screen, pane_id: paneId, tab_id: "t", workspace_id: "w", revision: 0, truncated: false, source: "visible", format: "text" };
   });
   spyOn(herdr, "paneSendText").mockImplementation(async (_id, text, _socket, guard, confirm, _automatic, hand) => {
@@ -107,6 +108,8 @@ export function claudeQueue(paneId: string, lane: Promise<void>, beforeWrite?: (
     list: () => delivery.pending.list(owner, paneId),
     firsts: () => delivery.pending.list(FIRST_MESSAGE_OWNER, paneId),
     show: (text: string) => { screen = text; },
+    /** from now on the screen can be read, or cannot */
+    reads: (can: boolean) => { readable = can; },
     /** the screen has been read `times` more */
     looked: async (times: number) => {
       for (const until = looks + times; looks < until; await next.promise) next = Promise.withResolvers();

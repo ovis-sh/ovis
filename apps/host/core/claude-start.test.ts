@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { ANOTHER_CLAUDE, createClaudeStart, TYPED_WHILE_CLAUDE_STARTED } from "./claude-start.ts";
+import { ANOTHER_CLAUDE, CLAUDE_NOT_STARTED, createClaudeStart, TYPED_WHILE_CLAUDE_STARTED } from "./claude-start.ts";
 import type { PendingItem } from "./pending.ts";
 
 /** A launch's first message in a queue of its own, the conversation `now` in front, and why it was held. */
@@ -34,6 +34,30 @@ describe("the watch of a Claude that starts", () => {
     start.watch(item);
     await sent.promise;
     expect(held).toEqual([]);
+  });
+
+  it("counts its minute from the last question it saw, not from a screen it could not read, and lets nothing go meanwhile", async () => {
+    const item = { paneId: "p", message: { state: "queued" }, identity: { processPid: 7 } } as unknown as PendingItem;
+    const held: unknown[] = [], ended = Promise.withResolvers<void>();
+    let now = 0, looks = 0, drained = 0;
+    using _clock = spyOn(Date, "now").mockImplementation(() => now);
+    const start = createClaudeStart<null>({
+      input: () => ({ typed: 0, sent: 0 }), own: async () => true, named: async () => true, conversation: () => "A", launched: () => true,
+      // a look each 20 s: five see the question, no later one can be read, and the test ends with the twelfth
+      asks: async () => {
+        now += 20_000;
+        if (++looks <= 5) return true;
+        if (looks === 12) ended.resolve();
+        throw new Error("unreadable");
+      },
+      open: () => looks < 12, drain: () => { drained++; }, hold: (_item, fault) => { held.push([fault.code, now]); ended.resolve(); },
+      pollMs: 1,
+    });
+    start.begin(item, { typed: 0, sent: 0 });
+    start.watch(item);
+    await ended.promise;
+    expect(held).toEqual([[CLAUDE_NOT_STARTED.code, 160_000]]);
+    expect(drained).toBe(0);
   });
 });
 
