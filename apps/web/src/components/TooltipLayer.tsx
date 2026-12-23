@@ -183,14 +183,32 @@ export function TooltipLayer() {
       hide(true);
     };
 
+    const onPointerMove = (event: PointerEvent): void => {
+      if (event.pointerType === "touch") return;
+      if (stashed !== null && stashed.via === "hover" && stashed.element.isConnected) return;
+      onPointerOver(event);
+    };
+
+    const dismissHoverKeepStashed = (): void => {
+      clearTimer();
+      shownAnchor = null;
+      if (stashed !== null) stashed.suppressed = true;
+      setTooltip(null);
+    };
+
     const onPointerDown = (): void => {
       recentPointer = true;
-      if (shownAnchor !== null || (stashed !== null && !stashed.suppressed)) hide(false);
+      if (stashed === null && shownAnchor === null) return;
+      if (stashed?.via === "hover") { dismissHoverKeepStashed(); return; }
+      hide(false);
     };
 
     const onKeyDown = (event: KeyboardEvent): void => {
       recentPointer = false;
-      if (event.key === "Escape" && (shownAnchor !== null || (stashed !== null && !stashed.suppressed))) hide(false);
+      if (event.key !== "Escape") return;
+      if (stashed === null && shownAnchor === null) return;
+      if (stashed?.via === "hover") { dismissHoverKeepStashed(); return; }
+      hide(false);
     };
 
     const onFocusIn = (event: FocusEvent): void => {
@@ -214,25 +232,37 @@ export function TooltipLayer() {
       hide(false);
     };
 
+    const onScroll = (event: Event): void => {
+      if (stashed === null && shownAnchor === null) return;
+      const anchor = shownAnchor ?? stashed?.element ?? null;
+      const scroller = event.target === document || event.target === window
+        ? document.documentElement
+        : asElement(event.target);
+      if (anchor !== null && anchor.isConnected && scroller !== null && !scroller.contains(anchor)) return;
+      hide(false);
+    };
+
     const onDismiss = (): void => { if (stashed !== null || shownAnchor !== null) hide(false); };
 
-    document.addEventListener("pointerover", onPointerOver);
-    document.addEventListener("pointerout", onPointerOut);
+    document.addEventListener("pointerover", onPointerOver, true);
+    document.addEventListener("pointerout", onPointerOut, true);
+    document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);
     document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("scroll", onDismiss, true);
+    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("blur", onDismiss);
 
     return () => {
-      document.removeEventListener("pointerover", onPointerOver);
-      document.removeEventListener("pointerout", onPointerOut);
+      document.removeEventListener("pointerover", onPointerOver, true);
+      document.removeEventListener("pointerout", onPointerOut, true);
+      document.removeEventListener("pointermove", onPointerMove, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("focusout", onFocusOut);
       document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("scroll", onDismiss, true);
+      document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("blur", onDismiss);
       clearTimer();
       shownAnchor = null;

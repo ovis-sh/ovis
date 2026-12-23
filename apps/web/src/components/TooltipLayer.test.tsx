@@ -381,4 +381,87 @@ describe("TooltipLayer", () => {
     expect(sortBtn.getAttribute("title")).toBe("Sort agents");
     expect(agentRow.getAttribute("title")).toBe("p1\nRefactor tooltips\n/work/ovis");
   });
+
+  it("keeps native titles suppressed across unrelated scrolls, hover clicks, Escape, and stationary-cursor moves", async () => {
+    await page.render(createElement("div", null,
+      createElement("div", { id: "sidebar-scroll" },
+        createElement("button", { type: "button", id: "icon-btn", title: "Sort agents" }, "S"),
+        createElement("button", { type: "button", id: "agent-row", className: "agent-select agent-row", title: "p1\nStreaming\n/work/ovis" },
+          createElement("span", { id: "agent-label" }, "Streaming"),
+        ),
+      ),
+      createElement("div", { id: "chat-scroll" }, "Chat output"),
+      createElement(TooltipLayer),
+    ));
+
+    const sidebarScroll = page.one<HTMLDivElement>("#sidebar-scroll");
+    const chatScroll = page.one<HTMLDivElement>("#chat-scroll");
+    const iconBtn = page.one<HTMLButtonElement>("#icon-btn");
+    const agentRow = page.one<HTMLButtonElement>("#agent-row");
+    const agentLabel = page.one<HTMLSpanElement>("#agent-label");
+    for (const el of [iconBtn, agentRow]) setRect(el, 100, 40, 120, 28);
+
+    // Scrolling an unrelated container (such as chat/terminal output) leaves hovered sidebar rows stashed
+    // and leaves visible tooltips open, while scrolling an ancestor dismisses them.
+    pointer("pointerover", agentLabel);
+    expect(agentRow.getAttribute("title")).toBe("");
+    act(() => { chatScroll.dispatchEvent(new page.window.Event("scroll") as unknown as Event); });
+    expect(agentRow.getAttribute("title")).toBe("");
+
+    act(() => { sidebarScroll.dispatchEvent(new page.window.Event("scroll") as unknown as Event); });
+    expect(agentRow.getAttribute("title")).toBe("p1\nStreaming\n/work/ovis");
+
+    // Moving the pointer inside a row without crossing an element boundary (e.g. after scroll or window blur)
+    // immediately re-stashes its native title without showing a card on suppressed rows.
+    pointer("pointermove", agentLabel);
+    expect(agentRow.getAttribute("title")).toBe("");
+    advance(500);
+    expect(tip()).toBeNull();
+    pointer("pointerout", agentLabel, { relatedTarget: document.body });
+    expect(agentRow.getAttribute("title")).toBe("p1\nStreaming\n/work/ovis");
+
+    // Unrelated scroll also leaves an active tooltip open on a sidebar icon button.
+    pointer("pointerover", iconBtn);
+    advance(450);
+    expect(tip()?.textContent).toBe("Sort agents");
+    act(() => { chatScroll.dispatchEvent(new page.window.Event("scroll") as unknown as Event); });
+    expect(tip()?.textContent).toBe("Sort agents");
+    expect(iconBtn.getAttribute("title")).toBe("");
+
+    // Clicking or pressing Escape while hovering hides the card but keeps native title suppressed until pointerout.
+    pointer("pointerdown", iconBtn);
+    expect(tip()).toBeNull();
+    expect(iconBtn.getAttribute("title")).toBe("");
+    pointer("pointermove", iconBtn);
+    advance(500);
+    expect(tip()).toBeNull();
+    expect(iconBtn.getAttribute("title")).toBe("");
+
+    pointer("pointerout", iconBtn, { relatedTarget: document.body });
+    expect(iconBtn.getAttribute("title")).toBe("Sort agents");
+
+    // Same for Escape while hovering.
+    pointer("pointerover", iconBtn);
+    advance(450);
+    expect(tip()?.textContent).toBe("Sort agents");
+    act(() => { document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event); });
+    expect(tip()).toBeNull();
+    expect(iconBtn.getAttribute("title")).toBe("");
+    pointer("pointerout", iconBtn, { relatedTarget: document.body });
+    expect(iconBtn.getAttribute("title")).toBe("Sort agents");
+
+    // After window blur restores title, the first pointermove re-stashes and shows the styled tooltip.
+    pointer("pointerover", iconBtn);
+    advance(450);
+    expect(tip()?.textContent).toBe("Sort agents");
+    act(() => { window.dispatchEvent(new page.window.Event("blur") as unknown as Event); });
+    expect(tip()).toBeNull();
+    expect(iconBtn.getAttribute("title")).toBe("Sort agents");
+    pointer("pointermove", iconBtn);
+    expect(iconBtn.getAttribute("title")).toBe("");
+    advance(450);
+    expect(tip()?.textContent).toBe("Sort agents");
+    pointer("pointerout", iconBtn, { relatedTarget: document.body });
+    expect(iconBtn.getAttribute("title")).toBe("Sort agents");
+  });
 });
