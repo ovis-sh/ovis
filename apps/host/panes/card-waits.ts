@@ -57,7 +57,7 @@ export type CardRead = { kind: WaitingKind; id: string; asking?: string; rests?:
 /** reads in a row that find no card before a wait ends, unless an answer went to the pane */
 const EMPTY_READS_END = 2;
 /** reads in a row that say nothing before a wait ends */
-const FAILED_READS_END = 10;
+export const FAILED_READS_END = 10;
 const READS_AT_ONCE = 4;
 /** how long an agent called at rest over its card may take to be told at work again once the card has gone (herdr: 0.2 s measured) */
 export const RESUME_MS = 3_000;

@@ -7,8 +7,7 @@
  * of `apps/host/core/status.ts` join them. One agent works, asks up to twice, is answered from a card or in its terminal,
  * and ends its turn. The runtime tells its status late: `done` while it asks and once it is over, `working` while it works,
  * and the `done` of a question even once that was answered.
- * A read of the screen is in flight between `startsRead` and `endsRead`, and shows the screen as it began (with `--full` also
- * as it ends, or nothing).
+ * A read of the screen is in flight between `startsRead` and `endsRead`, and shows the screen as it began.
  *
  * Verifies:
  * - `endsOnlyWithTheTurn`: the task ends only once the turn is over: never over an open question, nor by the rest that was
@@ -18,11 +17,12 @@
  * - `anOpenQuestionIsTold`: once a read that began over the question returned, the task waits for its person.
  *
  * Bounds: 1 pane, 2 questions in the same words, 3 reads while the turn goes on and up to 3 once it is over, and RESUME_MS
- * passes once (twice with `--full`). No read before the first question, and no turn without one.
+ * passes once. With `--full` the last of the first 3 reads may fail while a question stands (any of them failing takes more than
+ * 3 GB). No read before the first question, and no turn without one.
  * Assumed of the runtime, not checked: it tells an agent at work within RESUME_MS of the answer, and a read of the screen
  * succeeds within LOOK_MS (else that rest is told unread).
  * Known weakness, left out: a question answered in its terminal before any read saw it, so that the rest told over it ends
- * the task. It takes an answer typed within about half a second. Left out too: ten failed reads in a row, a pane that moves or
+ * the task. It takes an answer typed within about half a second. Left out too: other failed reads, a pane that moves or
  * closes, a change of agent or conversation, and web push.
  *
  * Traceability: `apps/host/panes/card-waits.ts`, `apps/host/panes/rest-looks.ts`, `apps/host/core/status.ts`
@@ -37,8 +37,6 @@ import { FULL } from "./bounds.ts";
 const PANE = "p1";
 /** reads begun while the turn goes on, or is not told as over */
 const READS = 3;
-/** how often RESUME_MS passes */
-const PASSES = FULL ? 2 : 1;
 
 let agent: "works" | "asks" | "over" = "works";
 let asked = 0;
@@ -46,6 +44,7 @@ let asked = 0;
 let told: "working" | "done" = "working";
 let clock = 0;
 let reads = 0;
+let failed = false;
 let read: { readonly saw: number; readonly settle: (found: CardRead) => void } | null = null;
 let ticking = false;
 /** reads begun over a turn that is over and told so (3: one after `calmPassed`), and whether RESUME_MS passed once those due were made */
@@ -146,22 +145,24 @@ export const startsRead = (): void => {
   void cards.tick(roster, readable).then(() => { ticking = false; read = null; rests.settle(); });
 };
 
-export const endsRead = (saw: "start" | "now" | "nothing"): void => {
-  if (read === null || (saw !== "start" && !FULL) || (saw === "now" && read.saw === shown())) return;
+/** It shows the screen as it began, or (with `--full`, once) it fails. */
+export const endsRead = (fails: boolean): void => {
+  if (read === null || (fails && (!FULL || failed || agent !== "asks" || reads < READS))) return;
   const { saw: began, settle } = read;
   read = null;
-  if (saw === "nothing") {
+  if (fails) {
+    failed = true;
     sawOpen = 0;
     return settle(undefined);
   }
   sawOpen = began === shown() ? began : 0;
   if (agent === "over" && told === "done" && began === 0) calm = calmPassed ? 3 : Math.min(calm + 1, 2);
-  settle(card(saw === "start" ? began : shown()));
+  settle(card(began));
 };
 
-/** RESUME_MS pass: the runtime has told what the agent does by then. */
+/** RESUME_MS pass, once: the runtime has told what the agent does by then. */
 export const timePasses = (): void => {
-  if (!open() || clock >= PASSES * RESUME_MS || (told === "done") === (agent === "works")) return;
+  if (!open() || clock >= RESUME_MS || (told === "done") === (agent === "works")) return;
   clock += RESUME_MS;
   restToCome = false;
   if (!ticking && (calm === 2 || (calm === 1 && !readNow()))) calmPassed = true;

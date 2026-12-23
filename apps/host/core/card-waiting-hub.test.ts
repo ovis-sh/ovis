@@ -10,7 +10,7 @@ import * as served from "../runtime/capabilities.ts";
 import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { attachedQueue } from "./pending.fake.ts";
 import { useStatusFixtures, handlers } from "./status.fake.ts";
-import { RESUME_MS, type CardRead } from "../panes/card-waits.ts";
+import { FAILED_READS_END, RESUME_MS, type CardRead } from "../panes/card-waits.ts";
 import { shouldNotifyStatus } from "../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, InteractivePrompt, ServerMessage } from "../../../packages/protocol/protocol.ts";
 
@@ -365,6 +365,19 @@ describe("a Pi on classic herdr, called at rest while it asks", () => {
     handlers.onStatus("p3", "done", "pi");
     for (let tick = 0; tick < 60; tick++) await h.tickCards();
     expect(shown.read.slice(30)).toEqual(["p3"]);
+  });
+
+  it("is not read for ever where no read of its rest says anything, and is read again at its next rest", async () => {
+    serving(false);
+    const h = await started(pane("pi", "idle"), null);
+    const shown = screen(undefined);
+    for (let tick = 0; tick < 90; tick++) await h.tickCards();
+    expect(shown.read).toHaveLength(FAILED_READS_END);
+    handlers.onStatus("t1", "working", "pi");
+    shown.show(permission());
+    handlers.onStatus("t1", "done", "pi");
+    await h.status.cardTick();
+    expect(h.last().status).toBe("blocked");
   });
 });
 

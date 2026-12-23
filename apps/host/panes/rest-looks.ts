@@ -8,13 +8,13 @@
  * after an answer (`answered`) waits RESUME_MS from it, as a wait does (card-waits.ts), for the agent to be told at work, and
  * only a look begun after that counts: the next question may have opened since an earlier one, with no work told between.
  */
-import { RESUME_MS } from "./card-waits.ts";
+import { FAILED_READS_END, RESUME_MS } from "./card-waits.ts";
 
 /** how long a rest waits for its look: past the next sweep of every pane, for a read that failed */
 export const LOOK_MS = 5_000;
 
-/** `looked`: when the last read that said something of it began */
-interface Rest { looked?: number; tell?: (() => void) | undefined; cancel?: () => void }
+/** `looked`: when the last read that said something of it began. `failed`: how many said nothing */
+interface Rest { looked?: number; failed: number; tell?: (() => void) | undefined; cancel?: () => void }
 
 export class RestLooks {
   private readonly rests = new Map<string, Rest>();
@@ -31,7 +31,7 @@ export class RestLooks {
   /** The runtime called the pane at rest: `tell` is run once, after its look. */
   told(paneId: string, tell: () => void): void {
     this.rests.get(paneId)?.cancel?.();
-    const rest: Rest = { tell };
+    const rest: Rest = { failed: 0, tell };
     rest.cancel = this.schedule(LOOK_MS, () => { this.tell(rest); });
     this.rests.set(paneId, rest);
   }
@@ -43,17 +43,18 @@ export class RestLooks {
     if (this.waits(from)) this.told(to, tell);
   }
 
-  /** Whether the pane, at rest now, has still to be looked at. */
+  /** Whether the pane, at rest now, has still to be looked at: until a read says something, or so many said nothing that none will. */
   owes(paneId: string): boolean {
-    return this.rests.get(paneId)?.looked === undefined;
+    const rest = this.rests.get(paneId);
+    return !rest || (rest.looked === undefined && rest.failed < FAILED_READS_END);
   }
 
   /** A read of the resting pane begins. What is returned takes whether it said anything, and counts for this rest only. */
   begin(paneId: string): (said: boolean) => void {
-    const rest: Rest = this.rests.get(paneId) ?? {};
+    const rest: Rest = this.rests.get(paneId) ?? { failed: 0 };
     const began = this.now();
     this.rests.set(paneId, rest);
-    return (said) => { if (said) rest.looked = began; };
+    return (said) => { if (said) rest.looked = began; else rest.failed += 1; };
   }
 
   /** Whether a rest told of the pane waits for its look. */
