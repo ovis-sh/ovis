@@ -40,9 +40,9 @@ export class Questions {
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
-  /** null for a pane without an agent. */
+  /** null for a pane without an agent. Fails where the status never rests long enough to read a screen. */
   async look(pane: string): Promise<Look | null> {
-    for (;;) {
+    for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
       if (!state) return null;
       const screen = await this.runtime.screen(pane);
@@ -59,6 +59,7 @@ export class Questions {
       }
       return { state, agent, screen, question };
     }
+    throw new Error(`The status of ${pane} does not rest`);
   }
 
   /** The same, but given a moment while the screen and the status do not agree: programs tell and draw one a little after the other. */

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Chat, Entity, Pane, Question, Receipt } from "../protocol/v1.ts";
-import { createNext } from "./index.ts";
+import { createNext, type Until } from "./index.ts";
 import { LIVE, until } from "./live.fixture.ts";
 import { scripted } from "./scripted.fixture.ts";
 
@@ -18,7 +18,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const live = await start();
     process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
     let next = createNext(live.runtime, live.root);
-    const ask = async (path: string, init?: RequestInit): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init)))!.json();
+    const ask = async (path: string, init?: RequestInit, access?: Until): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init), access))!.json();
     /** What a client is told first. */
     const entities = async (): Promise<Entity[]> => {
       const reader = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
@@ -31,10 +31,10 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
       const pane = await live.open(live.root, [process.execPath, join(import.meta.dir, "scripted.fixture.ts"), socket]);
       const agent = scripted(socket);
       await agent();
-      const post = (what: string, body: object) =>
-        ask(`panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) }) as Promise<Receipt>;
+      const post = (what: string, body: object, access?: Until) =>
+        ask(`panes/${encodeURIComponent(pane)}/${what}`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) }, access) as Promise<Receipt>;
       return {
-        pane, agent,
+        pane, agent, post,
         /** The question the list shows, once it can be read. */
         asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
@@ -132,6 +132,16 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const { id } = await ovis.asked();
     expect((await Promise.all([ovis.answer(id, 1), ovis.answer(id, 1)])).map(({ result }) => result)).toEqual(["delivered", "gone"]);
     expect((await ovis.agent()).answers).toEqual(["ls: Yes", "ls: Yes"]);
+  }, 60_000);
+
+  it("types nothing for a device whose access ended while its request waited", async () => {
+    await using ovis = await open();
+    const ended: Until = (end) => { queueMicrotask(end); return () => {}; };
+    expect(await ovis.post("message", { text: "hello", files: [] }, ended)).toMatchObject({ result: "refused", why: "failed" });
+    await ovis.agent({ ask: ["ls"] });
+    const { id } = await ovis.asked();
+    expect(await ovis.post("answer", { question: id, options: ["1"], text: null }, ended)).toMatchObject({ result: "refused" });
+    expect(await ovis.agent()).toMatchObject({ typed: "", answers: [] });
   }, 60_000);
 
   it("never says delivered for an answer that was not taken", async () => {
