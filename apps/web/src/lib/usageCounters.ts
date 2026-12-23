@@ -212,6 +212,9 @@ if (typeof document !== "undefined") {
   window.addEventListener("pagehide", () => usageCounters.flush(true));
 }
 
+/** The agents whose messages have a counter of their own, by the agent's name. */
+export const AGENT_SEND_COUNTERS: Readonly<Partial<Record<string, TelemetryCounter>>> = { letta: "letta_send", "dsh-tui": "deepseek_send" };
+
 /** False around what is mounted out of sight (a sidebar that is folded away, MachineSidebar.tsx): nothing in it is shown. */
 export const OnScreenContext = createContext(true);
 

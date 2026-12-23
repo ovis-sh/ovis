@@ -20,10 +20,10 @@ function server({ notice = true } = {}) {
   const telemetry = new Telemetry({
     stateDir: newDir(), version: "0.5.20", env: {}, platform: "linux", arch: "x64", previousVersion: () => null, countsOn: true,
     activeUrl: "https://telemetry.test/v1/active", countsUrl: COUNTS_URL, now: () => clock.now, noticeGraceMs: 0,
-    fetch: (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url) === COUNTS_URL) sent.push(JSON.parse(String(init?.body)) as TelemetryCounts);
+    fetch: (async (url: string, init: { body: string }) => {
+      if (url === COUNTS_URL) sent.push(JSON.parse(init.body) as TelemetryCounts);
       return new Response(null, { status: 204 });
-    }) as typeof fetch,
+    }) as unknown as typeof fetch,
     setTimer: () => ({ clear: () => {} }),
   });
   const see = () => telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
