@@ -23,7 +23,7 @@ import { nativeTransport, setTransport } from "./lib/transport.ts";
 import { CALLBACK_PATH, takeReturn } from "./lib/account/ownWindow.ts";
 import { readerFromSearch, reloadWhenReaderChanges } from "./lib/fileReader.ts";
 import { monoFaceArrived } from "./lib/fontFamily.ts";
-import { preloadGhostty } from "./lib/ghostty/vt.ts";
+import { preloadGhostty } from "../../../packages/terminal/ghostty/vt.ts";
 import { lazyComponent } from "./lib/lazyChunk.ts";
 import { pageSearch } from "./lib/pageQuery.ts";
 import { reloadRestoredAppPage } from "./lib/pageRestore.ts";

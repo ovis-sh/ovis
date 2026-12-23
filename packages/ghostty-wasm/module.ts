@@ -1,7 +1,7 @@
 /**
  * The libghostty-vt module as the core sees it (ghostty-vt.wasm beside this file, MIT; built by
  * scripts/ghostty-vt/build.sh with the Kitty graphics protocol turned on). A loader instantiates the module and hands
- * it over as a GhosttyModule: the browser's is apps/web/src/lib/ghostty/vt.ts. Every enum value and struct field the
+ * it over as a GhosttyModule: the browser's is packages/terminal/ghostty/vt.ts. Every enum value and struct field the
  * core uses is read from ghostty_type_json() by name (ENGINE_ENUMS, ENGINE_FIELDS), and so is the bit layout of a raw
  * cell. The module calls back into an engine made with `events` through a small helper module, as Bun has no
  * WebAssembly.Function.

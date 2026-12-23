@@ -1,5 +1,5 @@
 /**
- * The terminal (apps/web/src/lib/ghostty/) reads no CSS, so `terminalTheme()` mirrors the
+ * The terminal (packages/terminal/ghostty/) reads no CSS, so `terminalTheme()` mirrors the
  * `--term-*` tokens of each theme for PaneTerminal's theme object.
  */
 
@@ -21,7 +21,7 @@ import { applyThemeEntry, CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY, DA
 import { DEFAULT_SETTINGS, TERMINAL_FONT_DEFAULT_DESKTOP, TERMINAL_FONT_DEFAULT_MOBILE, TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP, TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE, type Density, type Palette, type SidebarLists, type Settings } from "./settings-model.ts";
 import { sanitizeFileFontBase, sanitizeKeyBarRevision, sanitizeSettings } from "./settings-sanitize.ts";
 import { sanitizeTabPins } from "./tabPins.ts";
-import { followSettings, RENDERER_KEY, storedChoice } from "./ghostty/rendererPick.ts";
+import { followSettings, RENDERER_KEY, storedChoice } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 
 export { DEFAULT_MARKDOWN_STYLE, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, resolveTheme };
 export type { MarkdownStyle, ResolvedTheme, ThemeSetting };
@@ -477,7 +477,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalScrollbackMb", TERMINAL_SCROLLBACK_STORAGE_KEY],
   ["predictiveEcho", PREDICTIVE_ECHO_STORAGE_KEY],
   ["predictiveEchoUnderline", PREDICTIVE_ECHO_UNDERLINE_STORAGE_KEY],
-  // the key the renderer reads as a terminal opens (lib/ghostty/webgl/host.ts)
+  // the key the renderer reads as a terminal opens (packages/terminal/ghostty/webgl/host.ts)
   ["terminalRenderer", RENDERER_KEY],
   ["terminalAttachButton", TERMINAL_ATTACH_BUTTON_STORAGE_KEY],
   ["terminalKeyboardOnRequest", TERMINAL_KEYBOARD_ON_REQUEST_STORAGE_KEY],

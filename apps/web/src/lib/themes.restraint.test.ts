@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { contrast, lab, rgb } from "./colorMath.ts";
+import { contrast, lab, rgb } from "../../../../packages/terminal/colorMath.ts";
 import { parseThemeBlocks, resolveEntry } from "./themeCss.ts";
 import { TEXT_FLOOR } from "./themeContrast.ts";
 import { BASE16_KEYS, deriveTheme, type Base16 } from "./themeDerive.ts";
