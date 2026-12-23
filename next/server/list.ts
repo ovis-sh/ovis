@@ -16,6 +16,8 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
+  /** By pane, the agent that was at rest there and asked nothing at the last reading. */
+  #resting: Map<string, string> | undefined;
   /** By pane, the questions of the last reading. */
   #asking = new Map<string, Question>();
   /** By pane, until when it is looked at because something was typed into it. */
@@ -60,6 +62,8 @@ export class List {
   async #watch(): Promise<void> {
     if (this.#watching) return;
     this.#watching = true;
+    // each may wait in a dialog from before. The next reading looks once, as the first is not to wait for them all; where that failed all are new to it
+    for (const id of (this.#resting ??= new Map()).keys()) if (!this.#expected.has(id)) this.#expected.set(id, 0);
     while (this.#listeners.size > 0) {
       await Bun.sleep(this.everyMs);
       if (this.#listeners.size > 0) await this.refresh();
@@ -80,18 +84,27 @@ export class List {
     }
   }
 
-  /** Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first seconds. */
+  /**
+   * Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first
+   * seconds. It also calls an agent at rest that waits in a dialog it does not know: so one that has just come to rest is
+   * looked at for a while.
+   */
   async #ask(panes: readonly Pane[]): Promise<void> {
-    for (const { id, status } of panes) if (status === "working" && this.#expected.has(id)) this.expect(id);
+    const resting = new Map(panes.flatMap(({ id, agent, status }) => agent && (status === "idle" || status === "done") ? [[id, agent.id] as const] : [])), were = this.#resting;
+    for (const { id, status } of panes) if ((status === "working" && this.#expected.has(id)) || (were && resting.has(id) && were.get(id) !== resting.get(id))) this.expect(id);
+    const failed = new Set<string>();
     const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
-      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
+      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => void failed.add(id));
       return [id, look === undefined ? before : look?.question] as const;
     });
-    // only now: while nobody listened nobody looked either
-    for (const [id, end] of this.#expected) if (end < Date.now()) this.#expected.delete(id);
-    this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
+    const asking = await Promise.all(looks);
+    // only now: while nobody listened nobody looked either. What could not be read is looked at again
+    for (const [id, end] of this.#expected) if (end < Date.now() && !failed.has(id)) this.#expected.delete(id);
+    this.#asking = new Map(asking.flatMap(([id, question]) => question ? [[id, question] as const] : []));
+    for (const id of this.#asking.keys()) resting.delete(id);
+    this.#resting = resting;
   }
 
   #take(entities: readonly Entity[]): void {

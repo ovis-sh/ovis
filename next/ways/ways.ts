@@ -32,6 +32,19 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "Search" }).tap();
   } },
 
+  "an agent that an error stopped comes before what is finished, and keeps its sign": { async walk({ page, pcs, open }) {
+    const landing = pcs.get("hatch")!, sign = page.getByRole("img", { name: "Stopped on an error" });
+    landing.change("copy", { status: "done", failed: true, since: Date.now(), said: "API Error: 529 Overloaded" });
+    await open("/next/");
+    await see(page.locator(".waiting").getByText("API Error: 529 Overloaded"));
+    deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기", "첫 화면 문구", "내보내기 버튼"]);
+    equal(await page.locator(".waiting li", { has: sign }).count(), 1);
+    // looked at, it is back at its place and still not finished
+    landing.change("copy", { status: "idle" });
+    await until(async () => await page.locator(".waiting b").count() === 2);
+    equal(await page.locator(".workspace li", { has: sign }).count(), 1);
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("--retry 옵션"));
