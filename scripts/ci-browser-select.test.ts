@@ -2,14 +2,15 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
-import { BROWSER_SURFACES } from "./browser-checks.ts";
+import { BROWSER_SURFACES, importedFiles } from "./browser-checks.ts";
 import { buildNeed, demoOnlyScripts, type FileImports, partScripts, selectBrowserScripts, serialBrowserScripts } from "./ci-browser-parallel.ts";
-import { otherScripts, partsFor, relatedScripts } from "./ci-browser-select.ts";
+import { otherScripts, partsFor, scriptChooser } from "./ci-browser-select.ts";
 import { CI_BROWSER_SHARDS } from "./release-ci-reuse.ts";
 import { root, runScript } from "./shell-workflow-rules.ts";
 import { evaluateValue } from "./workflow-expression.ts";
 
 const all = otherScripts();
+const relatedScripts = scriptChooser();
 const timings = JSON.parse(readFileSync(join(root, "scripts/ci-browser-timings.json"), "utf8")) as Record<string, number>;
 /** The scripts chosen for files of this repository: a test whose file has moved says so instead of testing its name. */
 const chosen = (...paths: string[]): string[] => {
@@ -39,7 +40,7 @@ describe("the browser scripts a pull request's change relates to", () => {
   it("are none for what no browser script runs: tests and what they alone load, the docs, the phone app, what the SDK has for programs alone, another workflow, recordings, a client file that is gone", () => {
     expect(chosen(
       "apps/web/src/lib/api.test.ts", "apps/web/src/lib/appWindow.fixture.ts", "docs/development.md", "README.md", "apps/mobile/web/shell.js", "packages/sdk/local.ts",
-      ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json",
+      ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json", "apps/host/server-test-helpers.ts",
     )).toEqual([]);
     expect(relatedScripts(["changelog.d/fix.md", "apps/web/src/components/NoLongerThere.tsx"])).toEqual({ scripts: [] });
   });
@@ -70,14 +71,32 @@ describe("the browser scripts a pull request's change relates to", () => {
     expect(serialBrowserScripts().filter((entry) => !all.includes(entry))).toEqual(["scripts/ui-regression.ts", "scripts/ui-queue-regression.ts", "scripts/ui-uploads-regression.ts"]);
   });
 
-  it("hold no script that checks the static demo alone for a server file, beside a client file either", () => {
+  it("are every script that starts a server for what the server runs and no feature claims, and never one that checks the static demo alone", () => {
     const demoOnly = demoOnlyScripts(all);
-    const server = chosen("apps/host/index.ts");
-    expect(server.length).toBeGreaterThan(0);
-    expect(server.filter((script) => demoOnly.includes(script))).toEqual([]);
+    const live = all.filter((script) => !demoOnly.includes(script));
+    // its entry, its core, a thread it starts by a path it works out, an alert no such script sees, and a file of scripts/ that it loads
+    for (const path of ["apps/host/index.ts", "apps/host/core/server-core.ts", "apps/host/file-worker.ts", "apps/host/services/notify/push-phone.ts", "scripts/server-install.ts"]) expect(chosen(path), path).toEqual(live);
+    const account = chosen("apps/host/account/routes.ts");
+    expect(account).toEqual(expect.arrayContaining(ofSurface("account").filter((script) => live.includes(script))));
+    expect(account.length).toBeLessThan(live.length / 2);
+    expect(account.filter((script) => demoOnly.includes(script))).toEqual([]);
+    // beside a client file, which has demo scripts of its own
     const client = chosen("apps/web/src/components/Sidebar.tsx");
-    expect(chosen("apps/host/index.ts", "apps/web/src/components/Sidebar.tsx").sort()).toEqual([...new Set([...server, ...client])].sort());
+    expect(chosen("apps/host/account/routes.ts", "apps/web/src/components/Sidebar.tsx").sort()).toEqual([...new Set([...account, ...client])].sort());
   });
+
+  it("are at least one for every file that the client, the demo, the server or a browser script loads, notes apart", () => {
+    const loaded = new Set(["apps/web/src/main.tsx", "apps/web/src/pwa.ts", "apps/web/site/demo/transport.ts", "apps/host/index.ts", "apps/host/file-worker.ts", ...all]);
+    // a set takes in what is added while it is walked
+    for (const file of loaded) for (const next of importedFiles(root, file, readFileSync(join(root, file), "utf8"))) loaded.add(next);
+    const none = [...loaded].filter((file) => {
+      const choice = relatedScripts([file]);
+      return "scripts" in choice && choice.scripts.length === 0;
+    });
+    // a unit test would be among them
+    expect(none.filter((file) => !file.endsWith(".md")), "a change to it would run no browser script on its pull request").toEqual([]);
+    expect(loaded.size).toBeGreaterThan(1000);
+  }, 60_000);
 });
 
 describe("the parts they run in", () => {

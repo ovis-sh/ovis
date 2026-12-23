@@ -417,7 +417,7 @@ function normalizeTarget(root: string, raw: string): { kind: "surface"; id: stri
 
 /**
  * The client and the code it shares with the server. What uses such a file leads to the features it can break; a server
- * file's importers mostly lead to apps/host/index.ts, which says nothing, and the integration tests check it whole.
+ * file's importers mostly lead to apps/host/index.ts, which says nothing: one that names no surface has none.
  */
 export const CLIENT_CODE = /^(?:apps\/web\/src|packages\/(?!hc\/)[\w-]+)\//;
 

@@ -11,7 +11,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLIENT_CODE, findBrowserChecks } from "./browser-checks.ts";
-import { importClosure, serialBrowserScripts, timingEstimate } from "./ci-browser-parallel.ts";
+import { demoOnlyScripts, importClosure, serialBrowserScripts, timingEstimate } from "./ci-browser-parallel.ts";
 import { CI_BROWSER_SHARDS } from "./release-ci-reuse.ts";
 import { uiSuites } from "./soak-part.ts";
 
@@ -29,8 +29,8 @@ const PLACED = /^(?:apps\/(?:cli|host|mobile|push-relay|relay|web\/src)|packages
 /** What every script runs on all the same: the workflow and its setup, the scripts' list and their times, and the tools the lane starts from the shell. */
 const EVERY = /^\.github\/(?:workflows\/ci\.yml$|actions\/)|^scripts\/ci-(?:(?:browser|browser-reach|chromium|ffmpeg|preinstalled-tools)\.sh|browser-timings\.json)$/;
 
-/** Beside the client's code and its shared packages: what the tests alone load (fakes, helpers, recordings), notes, and the type checker's settings. */
-const NOT_BUILT = /[./-](?:fake|fixture|test-helpers)\.tsx?$|\/fixtures[\w-]*\/|\.md$|\/tsconfig[\w.]*\.json$/;
+/** Beside the code of the client, the server and their shared packages: what the tests alone load (fakes, helpers, recordings), notes, and the type checker's settings. */
+const NOT_RUN = /[./-](?:fake|fixture|test-helpers)\.tsx?$|\/fixtures[\w-]*\/|\.md$|\/tsconfig[\w.]*\.json$/;
 
 /** What chooses the scripts, runs them and builds the client: a file of scripts/ that one of these loads is every browser script's too. */
 const LANE = ["scripts/ci-browser-select.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page-preload.ts", "scripts/check.ts", "apps/web/vite.config.ts"];
@@ -41,21 +41,38 @@ export function otherScripts(root = REPO): string[] {
   return serialBrowserScripts(readFileSync(join(root, "scripts/ci-browser.sh"), "utf8")).filter((script) => !ui.includes(script));
 }
 
-/** The scripts the changed paths relate to, in the lane's order, or the path that takes them all. */
-export function relatedScripts(changed: readonly string[], root = REPO): { scripts: string[] } | { every: string } {
-  // the unit tests run whole in their own jobs, and no browser script loads one
-  const paths = changed.filter((path) => !TEST.test(path));
+/** Chooses the scripts that changed paths relate to, in the lane's order, or names the path that takes them all. */
+export function scriptChooser(root = REPO): (changed: readonly string[]) => { scripts: string[] } | { every: string } {
+  const others = otherScripts(root);
+  const demoOnly = demoOnlyScripts(others, root);
   const lane = new Set(LANE.flatMap((entry) => [...importClosure(root, entry).files]).filter((file) => file.startsWith("scripts/")));
-  const picked = (files: readonly string[]): string[] => findBrowserChecks(files, { root, limit: 0 }).matches.map((match) => match.script);
-  // what the client is built from and nothing places: a font, a WebAssembly module, a file only a URL names. Shared code
-  // that nothing places is the server's alone
-  const unplaced = (path: string): boolean => CLIENT_CODE.test(path) && !NOT_BUILT.test(path) && existsSync(join(root, path))
+  const server = importClosure(root, "apps/host/index.ts").files;
+  const plan = (files: readonly string[]) => findBrowserChecks(files, { root, limit: 0 });
+  const picked = (files: readonly string[]): string[] => plan(files).matches.map((match) => match.script);
+  const runs = (path: string): boolean => !NOT_RUN.test(path) && existsSync(join(root, path));
+  // what the client is built from and nothing places: a font, a WebAssembly module, a file only a URL names
+  const unplaced = (path: string): boolean => CLIENT_CODE.test(path) && runs(path)
     && (!/\.(?:tsx?|css)$/.test(path) || (path.startsWith("apps/web/src/") && picked([path]).length === 0));
-  const every = paths.find((path) => !PLACED.test(path) || EVERY.test(path) || lane.has(path) || unplaced(path));
-  if (every !== undefined) return { every };
-  // the server's files apart: beside a client file they would bring in scripts that check the static demo alone
-  const related = new Set([...picked(paths.filter((path) => SERVER.test(path))), ...picked(paths.filter((path) => !SERVER.test(path)))]);
-  return { scripts: otherScripts(root).filter((script) => related.has(script)) };
+  // what the server runs and no feature claims, such as its core or a file of scripts/ that it loads
+  const unclaimed = (path: string): boolean => {
+    if (!(SERVER.test(path) || server.has(path)) || !runs(path)) return false;
+    const { surfaces, matches } = plan([path]);
+    return surfaces.length === 0 || matches.length === 0;
+  };
+  return (changed) => {
+    // the unit tests run whole in their own jobs, and no browser script loads one
+    const paths = changed.filter((path) => !TEST.test(path));
+    const every = paths.find((path) => !PLACED.test(path) || EVERY.test(path) || lane.has(path) || unplaced(path));
+    if (every !== undefined) return { every };
+    const related = new Set([
+      // every script that starts a server
+      ...(paths.some(unclaimed) ? others.filter((script) => !demoOnly.includes(script)) : []),
+      // the server's files apart: beside a client file they would bring in scripts that check the static demo alone
+      ...picked(paths.filter((path) => SERVER.test(path))),
+      ...picked(paths.filter((path) => !SERVER.test(path))),
+    ]);
+    return { scripts: others.filter((script) => related.has(script)) };
+  };
 }
 
 /** Parts for `scripts`, each with about the time that one of the CI_BROWSER_SHARDS parts of `all` has. */
@@ -68,7 +85,7 @@ export function partsFor(scripts: readonly string[], all: readonly string[], tim
 
 if (import.meta.main) {
   const changed = (await Bun.stdin.text()).split("\n").filter(Boolean);
-  const chosen = changed.length > 0 ? relatedScripts(changed) : { every: "no changed path was read, and that" };
+  const chosen = changed.length > 0 ? scriptChooser()(changed) : { every: "no changed path was read, and that" };
   const all = otherScripts();
   let said = `Every browser script runs: ${"every" in chosen ? chosen.every : ""} can reach any of them.`;
   if ("scripts" in chosen) {
