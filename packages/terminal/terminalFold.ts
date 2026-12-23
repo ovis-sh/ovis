@@ -523,8 +523,9 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     view.replaceChildren(...parts);
     for (const [i, children] of inside.entries()) {
       tables[i]!.replaceChildren(...children);
-      // known by its words: its lines are like those of others
-      tables[i]!.scrollLeft = moved[before.findIndex((texts) => texts.some((text) => /[\p{L}\p{N}]/u.test(text) && held[i]!.includes(text)))] ?? 0;
+      // the one it has most rows in common with: another may have the same lines, and the same head
+      const common = before.map((texts) => texts.filter((text) => /[\p{L}\p{N}]/u.test(text) && held[i]!.includes(text)).length), most = Math.max(0, ...common);
+      tables[i]!.scrollLeft = most ? moved[common.indexOf(most)]! : 0;
     }
   };
   const draw = (start: number, end: number): void => {
