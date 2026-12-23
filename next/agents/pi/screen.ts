@@ -1,0 +1,93 @@
+import type { Asked, Choice, Press, Screen } from "../agent.ts";
+import { joined, linesOf, paragraphs, unwrapped } from "../screen.ts";
+import { type Dialog, dialogOn as asksOn } from "./ask.ts";
+
+/** Its rule may say what goes on: ` ── ⠸ Working ────`. */
+const RULE = /^ ?─{2}.*─{2}$/;
+const PICK = /^↑↓ navigate enter (?:select|save) esc(?:ape)?\/ctrl\+c cancel$/;
+const WRITE = /^enter submit esc(?:ape)?\/ctrl\+c cancel$/;
+const LIST = /^Enter to select · \S+ to set as default · \S+ to cancel$/i;
+
+/** What stands between the two last rules, where pi has its input line or, instead of it, a dialog. */
+function slot(lines: readonly string[]): { inner: string[]; end: number; columns: number } | null {
+  const end = lines.findLastIndex((line) => RULE.test(line));
+  const start = lines.findLastIndex((line, at) => at < end && RULE.test(line));
+  // under it are the folder, the counts and what extensions say
+  return start < 0 ? null : { inner: lines.slice(start + 1, end), end, columns: Bun.stringWidth(lines[end]!) };
+}
+
+/**
+ * pi has one form for what extensions ask, for its own trust question and for Ovis's permission: the words, the answers with
+ * `→` at one of them or a line to write on, and the keys. `/model` and `/thinking` add a line to search by.
+ */
+function dialogOn(screen: Screen): Dialog | null {
+  const found = slot(linesOf(screen));
+  if (!found) return null;
+  const { inner, columns } = found, parts = paragraphs(inner);
+  const keys = joined(parts.pop() ?? []).replace(/ +/g, " ");
+  if (LIST.test(keys)) {
+    const at = parts.findIndex((part) => part.length === 1 && part[0] === ">");
+    // a long list shows a part of itself, and where it is: `(3/17)`
+    const rows = (parts[at + 1] ?? []).map((line) => /^([→ ]) ([✓ ]) (\S.*)$/.exec(line));
+    if (at < 0 || !rows.every((row) => row !== null)) return null;
+    const now = rows.find(([, , tick]) => tick === "✓")?.[3]!.split(/ {2,}/)[0];
+    return dialog({ text: parts[0]?.[0] === "Thinking Level" ? "Thinking level" : "Model", about: now ? `Now: ${now}` : null }, rows.map(([, pointer, , label]) => ({ pointer: pointer!, label: label! })));
+  }
+  if (!PICK.test(keys) && !WRITE.test(keys)) return null;
+  const answers = parts.pop() ?? [];
+  // the seconds that are left count down at the end of the words
+  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n").replace(/\s*\(\d+s\)$/, ""));
+  const [text, ...more] = words.join("\n\n").split("\n");
+  if (!text) return null;
+  const about = more.join("\n").trim() || null;
+  if (WRITE.test(keys)) {
+    const own = answers.length === 1 ? /^>(?: (.*))?$/.exec(answers[0]!) : null;
+    return own && { asked: { text, about, many: false, write: true, options: [] }, cursor: 0, own: own[1] ?? "" };
+  }
+  const rows: { pointer: string; label: string }[] = [];
+  for (const line of answers) {
+    const [, pointer, label] = /^ ([→ ]) (?:[✓ ] )?(\S.*)$/.exec(line) ?? [];
+    // the rest of a long answer stands one column in
+    if (label) rows.push({ pointer: pointer!, label });
+    else if (rows.length > 0 && /^ \S/.test(line)) rows.at(-1)!.label += ` ${line.trim()}`;
+    else return null;
+  }
+  return dialog({ text, about }, rows);
+}
+
+function dialog(words: Pick<Asked, "text" | "about">, rows: readonly { pointer: string; label: string }[]): Dialog | null {
+  if (rows.filter(({ pointer }) => pointer === "→").length !== 1) return null;
+  const options = rows.map(({ label }, at) => {
+    const [name, detail] = label.split(/ {2,}/);
+    return { id: String(at + 1), label: name!, detail: detail ?? null };
+  });
+  return { asked: { ...words, many: false, write: false, options }, cursor: rows.findIndex(({ pointer }) => pointer === "→"), own: null };
+}
+
+const on = (screen: Screen): Dialog | null => dialogOn(screen) ?? asksOn(screen);
+
+export const question = (screen: Screen): Asked | null => on(screen)?.asked ?? null;
+
+export function press(screen: Screen, answer: Choice): Press | null {
+  const dialog = on(screen);
+  if (!dialog) return null;
+  if (dialog.press) return dialog.press(answer);
+  const { asked, cursor, own } = dialog, text = answer.text?.replace(/\s*\n\s*/g, " ").trim();
+  if (own !== null) {
+    if (!text || answer.options.length > 0) return null;
+    // a line too long for the pane shows its end
+    return own === "" ? { at: own, text } : text.replace(/\s+/g, " ").endsWith(own.replace(/\s+/g, " ")) ? { at: own, key: "enter", last: true } : null;
+  }
+  const row = asked.options.findIndex(({ id }) => id === answer.options[0]);
+  if (row < 0 || answer.options.length !== 1 || text) return null;
+  return row === cursor ? { at: String(cursor), key: "enter", last: true } : { at: String(cursor), key: row > cursor ? "down" : "up" };
+}
+
+/** Nothing of pi's own stands in the line. An extension draws it a column in, with `>` before it. */
+export function input(screen: Screen): "empty" | "draft" | null {
+  const lines = linesOf(screen), found = slot(lines);
+  // a dialog begins with an empty line, and has its keys at its end or under it
+  if (!found || on(screen) || lines.some((line, at) => at > found.end && /^ ?Enter to |\besc to /i.test(line)) || (!found.inner[0] && found.inner.some(Boolean)) || /\bcancel\b|^\s*\(\d+\/\d+\)/i.test(found.inner.findLast(Boolean) ?? "")) return null;
+  const typed = found.inner.join("\n").trim();
+  return typed === "" || (typed === ">" && lines.some((line) => /^ ─{8,}$/.test(line))) ? "empty" : "draft";
+}
