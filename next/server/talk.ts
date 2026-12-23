@@ -117,7 +117,7 @@ export class Talk {
       const chat = conversation ? (await this.chats.find(pane)).chat : null;
       if (chat && chat.conversation !== conversation) return { result: "unclear" };
       access?.throwIfAborted();
-      await this.runtime.type(pane, { key: state.status === "working" && agent?.queueKey || "enter" });
+      for (const key of (state.status === "working" && agent?.queueKey || "enter").split(" ")) await this.runtime.type(pane, { key });
 
       const command = words.startsWith("/"), shown = times(before.screen, words);
       let empty = 0;
