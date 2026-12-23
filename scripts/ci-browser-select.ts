@@ -26,14 +26,14 @@ const SERVER = /^(?:apps\/host|server|packages\/hc)\//;
  */
 const PLACED = /^(?:apps\/(?:cli|host|mobile|push-relay|relay|web\/src)|packages|server|scripts|docs|skills|formal|changelog\.d|ovis-site|\.claude|\.github)\/|^[^/]+\.md$|^(?:LICENSE|install\.(?:sh|ps1)|\.coderabbit\.yaml)$/;
 
-/** What every script runs on all the same: the workflow and its setup, and the tools the lane starts from the shell. */
-const EVERY = /^\.github\/(?:workflows\/ci\.yml$|actions\/)|^scripts\/ci-(?:chromium|ffmpeg|preinstalled-tools)\.sh$/;
+/** What every script runs on all the same: the workflow and its setup, the list of the scripts, and the tools the lane starts from the shell. */
+const EVERY = /^\.github\/(?:workflows\/ci\.yml$|actions\/)|^scripts\/ci-(?:browser|browser-reach|chromium|ffmpeg|preinstalled-tools)\.sh$/;
 
 /** Beside the client's code and its shared packages: what the tests alone load (fakes, helpers, recordings), notes, and the type checker's settings. */
 const NOT_BUILT = /[./-](?:fake|fixture|test-helpers)\.tsx?$|\/fixtures[\w-]*\/|\.md$|\/tsconfig[\w.]*\.json$/;
 
-/** What runs the lane and builds the client: a script one of these loads is every browser script's too. */
-const LANE = ["scripts/ci-browser-parallel.ts", "scripts/still-page-preload.ts", "scripts/check.ts", "apps/web/vite.config.ts"];
+/** What chooses the scripts, runs them and builds the client: a file of scripts/ that one of these loads is every browser script's too. */
+const LANE = ["scripts/ci-browser-select.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page-preload.ts", "scripts/check.ts", "apps/web/vite.config.ts"];
 
 /** Every script but the UI suites, which ci.yml's browser-main job runs. */
 export function otherScripts(root = REPO): string[] {

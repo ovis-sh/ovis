@@ -21,8 +21,11 @@ const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const HOST_ROOTS = ["apps/host", "server", "packages/hc"];
 const INDEXED_SOURCE = /\.(?:[cm]?[jt]sx?|css)$/;
 const TEST_SOURCE = /\.(?:test|contract\.test)\.[cm]?[jt]sx?$/;
-/** A string that is a path and nothing else, by its folder and name: a file the script reads, not one in a message it shows. */
-const NAMED_FILE = /["'`](?:[^"'`\s]*\/)?([^"'`\s/]+\/[^"'`\s/]+\.\w+)["'`]/g;
+/**
+ * A file's folder and name in a string that is a path and nothing else, or in two that are joined: a file the script
+ * reads or starts, not one in a message it shows or one it writes itself. An import is followed as one.
+ */
+const NAMED_FILE = /(?<!\b(?:from|import) |\bimport\(|\bwrite\w*\(join\(\w+, )["'`](?:[^"'`\s]*\/)?([^"'`\s/]+)(?:\/|["'`],\s*["'`])([^"'`\s/]+\.\w+)["'`]/g;
 /** CI's own script filters, which would narrow or empty the set this tool picked, and a reused check directory, whose herdr sessions the runner stops. */
 const CI_SELECTION = ["BROWSER_SHARD", "BROWSER_EXCLUDE", "CHECK_DIR"];
 /** A live herdr or herdr-core session's variables, which a check must never inherit. */
@@ -227,7 +230,8 @@ export function extractCouplingTokens(text: string): Set<string> {
   return tokens;
 }
 
-function directRelativeImports(root: string, file: string, text: string): string[] {
+/** The files of this repository that `file` loads: by a relative path, by a package's name ("@ovis/sdk/host" is packages/sdk/host.ts), or by the URL of a worker. */
+export function importedFiles(root: string, file: string, text: string): string[] {
   if (!CODE_FILE.test(file)) return [];
   let scanned: { path: string }[] = [];
   try {
@@ -235,11 +239,12 @@ function directRelativeImports(root: string, file: string, text: string): string
   } catch {
     return [];
   }
+  const urls = [...text.matchAll(/new URL\(\s*["'`]([^"'`$]+)["'`]\s*,\s*import\.meta\.url/g)].map((match) => ({ path: match[1]! }));
   const resolved: string[] = [];
-  for (const { path: raw } of scanned) {
+  for (const { path: raw } of [...scanned, ...urls]) {
     const clean = raw.replace(/[?#].*$/, "");
-    if (!clean.startsWith(".")) continue;
-    const base = resolve(root, posix.dirname(file), clean);
+    if (!/^(?:\.|@ovis\/)/.test(clean)) continue;
+    const base = clean.startsWith("@ovis/") ? resolve(root, "packages", clean.slice("@ovis/".length)) : resolve(root, posix.dirname(file), clean);
     const hit = [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx"), base.replace(/\.js$/, ".ts")]
       .find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
     if (hit !== undefined) resolved.push(toPosix(relative(root, hit)));
@@ -293,13 +298,12 @@ function buildIndex(root: string): RepoIndex {
   const importsIn = (rel: string): string[] => {
     const cached = importCache.get(rel);
     if (cached !== undefined) return cached;
-    const list = directRelativeImports(root, rel, readText(rel));
+    const list = importedFiles(root, rel, readText(rel));
     importCache.set(rel, list);
     return list;
   };
 
-  const sources = ["apps/web/src", ...HOST_ROOTS, "packages/protocol", "packages/crypto", "packages/mux", "packages/ghostty-wasm", "packages/account", "apps/web/site/demo"]
-    .flatMap((dir) => walkFiles(root, dir))
+  const sources = [...new Set(["apps/web/src", ...HOST_ROOTS, "packages", "apps/web/site/demo"].flatMap((dir) => walkFiles(root, dir)))]
     .filter((file) => INDEXED_SOURCE.test(file) && !TEST_SOURCE.test(file));
 
   const sourceTokens = new Map<string, Set<string>>();
@@ -352,12 +356,16 @@ function buildIndex(root: string): RepoIndex {
         const child = `scripts/${match[1]!}`;
         if (existsSync(join(root, child))) follow(child);
       }
+      // a folder it reads whole, whose files it names as it runs
+      for (const match of text.matchAll(/join\(import\.meta\.dir,\s*["']([\w-]+)["']\)/g)) {
+        for (const file of walkFiles(root, `scripts/${match[1]!}`)) if (CODE_FILE.test(file)) follow(file);
+      }
     }
     const tokens = new Set<string>();
     const reads = new Set<string>();
     for (const own of ownScripts) {
       for (const token of extractCouplingTokens(readText(own))) tokens.add(token);
-      for (const match of readText(own).matchAll(NAMED_FILE)) reads.add(match[1]!);
+      for (const match of readText(own).matchAll(NAMED_FILE)) reads.add(`${match[1]!}/${match[2]!}`);
     }
     scriptFiles.set(script, ownScripts);
     scriptDirectTargets.set(script, direct);
@@ -411,7 +419,7 @@ function normalizeTarget(root: string, raw: string): { kind: "surface"; id: stri
  * The client and the code it shares with the server. What uses such a file leads to the features it can break; a server
  * file's importers mostly lead to apps/host/index.ts, which says nothing, and the integration tests check it whole.
  */
-export const CLIENT_CODE = /^(?:apps\/web\/src|packages\/(?!hc\/|sdk\/)[\w-]+)\//;
+export const CLIENT_CODE = /^(?:apps\/web\/src|packages\/(?!hc\/)[\w-]+)\//;
 
 /** The surfaces a file's own name belongs to. */
 function surfacesOf(path: string): string[] {
@@ -546,7 +554,7 @@ export function findBrowserChecks(targets: readonly string[], options: { root?: 
       } else if (direct.has(path)) {
         score += 45;
         reasons.push(`imports ${path}`);
-      } else if (!INDEXED_SOURCE.test(path) && index.scriptReads.get(script)!.has(path.split("/").slice(-2).join("/"))) {
+      } else if (index.scriptReads.get(script)!.has(path.split("/").slice(-2).join("/"))) {
         score += 45;
         reasons.push(`reads ${path}`);
       }

@@ -24,6 +24,7 @@ describe("the browser scripts a pull request's change relates to", () => {
   it.each([
     "bun.lock", "package.json", "tsconfig.json", "apps/web/package.json", "apps/web/vite.config.ts", "apps/web/index.html", "apps/web/site/demo/transport.ts",
     "crates/pty-sidecar/src/main.rs", ".github/workflows/ci.yml", ".github/actions/setup-ci/action.yml",
+    "scripts/ci-browser.sh", "scripts/ci-browser-reach.sh", "scripts/ci-browser-select.ts", "scripts/browser-checks.ts",
     "scripts/check.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page.ts", "scripts/compressed-assets.ts", "scripts/ci-chromium.sh",
     "packages/ghostty-wasm/ghostty-vt.wasm", "apps/web/src/fonts/JetBrainsMono-Regular.woff2",
   ])("are all of them for %s", (path) => {
@@ -35,9 +36,9 @@ describe("the browser scripts a pull request's change relates to", () => {
     for (const path of ["plugins/new/index.ts", "\"docs/\\303\\251.md\""]) expect(relatedScripts([path])).toEqual({ every: path });
   });
 
-  it("are none for what no browser script runs: tests and what they alone load, the docs, the phone app, the SDK, another workflow, recordings, a client file that is gone", () => {
+  it("are none for what no browser script runs: tests and what they alone load, the docs, the phone app, what the SDK has for programs alone, another workflow, recordings, a client file that is gone", () => {
     expect(chosen(
-      "apps/web/src/lib/api.test.ts", "apps/web/src/lib/appWindow.fixture.ts", "docs/guide.md", "README.md", "apps/mobile/web/shell.js", "packages/sdk/core.ts",
+      "apps/web/src/lib/api.test.ts", "apps/web/src/lib/appWindow.fixture.ts", "docs/development.md", "README.md", "apps/mobile/web/shell.js", "packages/sdk/local.ts",
       ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json",
     )).toEqual([]);
     expect(relatedScripts(["changelog.d/fix.md", "apps/web/src/components/NoLongerThere.tsx"])).toEqual({ scripts: [] });
@@ -50,15 +51,21 @@ describe("the browser scripts a pull request's change relates to", () => {
   });
 
   it("are those of every feature that uses a file whose own name says none", () => {
-    // the HTTP client, which nearly every part of the app loads
-    const api = chosen("apps/web/src/lib/api.ts");
-    for (const id of ["chat", "files", "settings", "sidebar", "terminal"]) expect(api, id).toEqual(expect.arrayContaining(ofSurface(id)));
+    // the HTTP client, which nearly every part of the app loads: the app's own, and the SDK's by its package's name
+    for (const path of ["apps/web/src/lib/api.ts", "packages/sdk/host-http.ts"]) {
+      const api = chosen(path);
+      for (const id of ["chat", "files", "settings", "sidebar", "terminal"]) expect(api, `${path}: ${id}`).toEqual(expect.arrayContaining(ofSurface(id)));
+    }
   });
 
   it("are the changed script itself and what reads a changed file by its name, never a UI suite", () => {
     const script = all.at(-1)!;
     expect(chosen(script)).toContain(script);
     expect(chosen("docs/themes.md")).toEqual(["scripts/theme-file-demo-regression.ts"]);
+    expect(chosen("apps/host/fixtures/claude-question-words-2.1.311-40.txt")).toEqual(["scripts/chat-fallback-browser-qa.ts"]);
+    // a program it starts, which it does not import, and a case of a folder it reads whole
+    expect(chosen("scripts/fixtures/queue-pi.ts")).toContain("scripts/ui-access-regression.ts");
+    expect(chosen("scripts/skill-menu-cases/claude-rows.ts")).toEqual(expect.arrayContaining(all.filter((script) => script.startsWith("scripts/agent-skill-menu-part"))));
     expect(chosen("scripts/ui-regression.ts", "apps/web/src/App.tsx")).not.toContain("scripts/ui-regression.ts");
     expect(serialBrowserScripts().filter((entry) => !all.includes(entry))).toEqual(["scripts/ui-regression.ts", "scripts/ui-queue-regression.ts", "scripts/ui-uploads-regression.ts"]);
   });
