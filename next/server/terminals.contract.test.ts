@@ -4,6 +4,9 @@ import { type Live, LIVE, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
+/** ctrl+b, which is herdr's own key, in kitty's way: pressed, let go of, with Caps Lock on. And in xterm's. */
+const KEYS = ["\x1b[98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[27;5;98~"];
+
 type Say = Extract<TerminalWord, { type: "screen" }>;
 
 /** Somebody who looks at a terminal: what it is told, and what was printed since its last whole screen began. */
@@ -56,9 +59,9 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await one.shows("30 90 ");
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
-    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", "!"]) one.type(part);
-    await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B!");
-    expect(one.typed()).toBe(new TextEncoder().encode(start + "\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02!").length);
+    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
+    await one.shows("^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B^[[98;5u^[[98;5:3u^[[98;69u^[[27;5;98~!");
+    expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
   }, 30_000);
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {
