@@ -11,7 +11,9 @@ import { evaluateValue } from "./workflow-expression.ts";
 
 const all = otherScripts();
 const timings = JSON.parse(readFileSync(join(root, "scripts/ci-browser-timings.json"), "utf8")) as Record<string, number>;
+/** The scripts chosen for files of this repository: a test whose file has moved says so instead of testing its name. */
 const chosen = (...paths: string[]): string[] => {
+  for (const path of paths) expect(existsSync(join(root, path)), `${path} has moved: name it where it is now`).toBe(true);
   const result = relatedScripts(paths);
   if ("every" in result) throw new Error(`${result.every} takes every script`);
   return result.scripts;
@@ -25,7 +27,7 @@ describe("the browser scripts a pull request's change relates to", () => {
     "scripts/check.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page.ts", "scripts/compressed-assets.ts", "scripts/ci-chromium.sh",
     "packages/ghostty-wasm/ghostty-vt.wasm", "apps/web/src/fonts/JetBrainsMono-Regular.woff2",
   ])("are all of them for %s", (path) => {
-    expect(existsSync(join(root, path)), "the file has moved: name it where it is now").toBe(true);
+    expect(existsSync(join(root, path)), "it has moved: name it where it is now").toBe(true);
     expect(relatedScripts(["docs/guide.md", path])).toEqual({ every: path });
   });
 
@@ -35,13 +37,14 @@ describe("the browser scripts a pull request's change relates to", () => {
 
   it("are none for what no browser script runs: tests and what they alone load, the docs, the desktop and phone apps, the SDK, another workflow, recordings, a client file that is gone", () => {
     expect(chosen(
-      "apps/web/src/App.test.tsx", "apps/web/src/lib/appWindow.fixture.ts", "docs/guide.md", "README.md", "changelog.d/fix.md", "apps/desktop/src/main.ts", "apps/mobile/src/shell.ts", "packages/sdk/core.ts",
-      ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json", "apps/web/src/components/NoLongerThere.tsx",
+      "apps/web/src/lib/api.test.ts", "apps/web/src/lib/appWindow.fixture.ts", "docs/guide.md", "README.md", "apps/desktop/src/main.ts", "apps/mobile/web/shell.js", "packages/sdk/core.ts",
+      ".github/workflows/beta.yml", "packages/crypto/fixtures/acvp-ml-kem-768.json", "packages/crypto/tsconfig.web.json",
     )).toEqual([]);
+    expect(relatedScripts(["changelog.d/fix.md", "apps/web/src/components/NoLongerThere.tsx"])).toEqual({ scripts: [] });
   });
 
   it("are a feature's own for one of its files, and most of the others are left to the merge queue", () => {
-    const sidebar = chosen("apps/web/src/components/WorkspaceSidebar.tsx");
+    const sidebar = chosen("apps/web/src/components/Sidebar.tsx");
     expect(sidebar).toEqual(expect.arrayContaining(ofSurface("sidebar")));
     expect(sidebar.length).toBeLessThan(all.length / 2);
   });
@@ -65,8 +68,8 @@ describe("the browser scripts a pull request's change relates to", () => {
     const server = chosen("apps/host/index.ts");
     expect(server.length).toBeGreaterThan(0);
     expect(server.filter((script) => demoOnly.includes(script))).toEqual([]);
-    const relay = chosen("apps/web/src/components/WorkspaceSidebar.tsx");
-    expect(chosen("apps/host/index.ts", "apps/web/src/components/WorkspaceSidebar.tsx").sort()).toEqual([...new Set([...server, ...relay])].sort());
+    const client = chosen("apps/web/src/components/Sidebar.tsx");
+    expect(chosen("apps/host/index.ts", "apps/web/src/components/Sidebar.tsx").sort()).toEqual([...new Set([...server, ...client])].sort());
   });
 });
 
@@ -105,7 +108,7 @@ describe("ci.yml's use of them", () => {
   const lane = job.steps!.find(({ name }) => name === "Browser regression (parallel)")!;
   const run = (outputs: Record<string, string>) => {
     const contexts = { needs: { changes: { outputs: { code: "true", browser: "true", ...outputs } } } };
-    return { runs: evaluateValue(job.if, contexts, true), parts: evaluateValue(job.strategy!.matrix!.shard, contexts), scripts: String(evaluateValue(lane.env!["BROWSER_SCRIPTS"], contexts) ?? "") };
+    return { runs: evaluateValue(job.if, contexts, true), parts: evaluateValue(job.strategy!.matrix!.shard, contexts), scripts: (evaluateValue(lane.env!["BROWSER_SCRIPTS"], contexts) as string | null) ?? "" };
   };
 
   it("runs every script in every part where Detect changes named none, and a pull request's own in its parts", () => {

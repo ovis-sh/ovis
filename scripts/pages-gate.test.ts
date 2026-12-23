@@ -232,7 +232,7 @@ describe("Browser lane script lists", () => {
     const shards = ["browser-main", "browser-other"].map((name) => {
       const job = ciJob(name);
       expect(job).toContain("run: bun run check run -- bun scripts/ci-browser-parallel.ts");
-      return selectBrowserScripts(serial, String(whole(job, "BROWSER_SCRIPTS") ?? ""), env(job, "BROWSER_EXCLUDE"));
+      return selectBrowserScripts(serial, (whole(job, "BROWSER_SCRIPTS") as string | null) ?? "", env(job, "BROWSER_EXCLUDE"));
     });
     const all = shards.flat();
     expect(all.length).toBe(serial.length);
@@ -241,7 +241,7 @@ describe("Browser lane script lists", () => {
 
   it("runs each of browser-other's scripts in exactly one of its parts, and none of its parts is empty", () => {
     const job = ciJob("browser-other");
-    const selected = selectBrowserScripts(serial, String(whole(job, "BROWSER_SCRIPTS") ?? ""), env(job, "BROWSER_EXCLUDE"));
+    const selected = selectBrowserScripts(serial, (whole(job, "BROWSER_SCRIPTS") as string | null) ?? "", env(job, "BROWSER_EXCLUDE"));
     const timings = JSON.parse(readFileSync(new URL("./ci-browser-timings.json", import.meta.url), "utf8")) as Record<string, number>;
     const imports = new Map<string, FileImports>();
     const needs = new Map(selected.map((script) => [script, buildNeed(script, undefined, imports)]));

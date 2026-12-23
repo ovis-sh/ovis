@@ -97,6 +97,7 @@ const otherUses = [
   "ci-flakes.yml/report/Update the CI flakes issue",
   "ci-flakes.yml/report/Write the flake ledger's daily report",
   "ci.yml/changes/Choose the Linux runners",
+  "ci.yml/changes/Choose the browser scripts the change relates to",
   "ci.yml/changes/Find the last main commit CI passed",
   "ci.yml/changes/Find the merge queue run that passed this commit",
   "ci.yml/verdict/Check the pull request's current title and description",
