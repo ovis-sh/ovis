@@ -51,6 +51,8 @@ export interface Runtime {
   change(change: Change): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
+  /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */
+  seen(pane: string, since: number | null): Promise<boolean>;
 }
 
 /** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */

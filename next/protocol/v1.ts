@@ -76,8 +76,10 @@ export const Pane = z.object({
   chat: z.optional(z.string()),
   /** When its status became what it is, where that is known. */
   since: z.optional(time),
-  /** The last words of an agent that is `done`, one line. */
+  /** The last words of an agent at rest, one line. */
   said: z.optional(z.string()),
+  /** Its last turn ended with an error, which `said` tells: it is not finished, and goes on only when somebody writes. */
+  failed: z.optional(z.boolean()),
   /** The next message the program proposes by itself. */
   suggestion: z.optional(z.string()),
 });
@@ -165,6 +167,10 @@ export type Uploaded = z.infer<typeof Uploaded>;
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
+/** POST /v1/panes/:pane/seen, of a pane that is `done`: somebody looked at the work that ended at its `since`. It is `idle` then, on every device. */
+export const Seen = z.object({ since: z.nullable(time) });
+export type Seen = z.infer<typeof Seen>;
+
 /**
  * What became of an answer or a message, only as far as the PC could see it on the screen:
  *   delivered  the program took it
@@ -191,7 +197,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string() }),
+  /** What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. */
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 
@@ -274,7 +281,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           or the server is. What had been sent may be typed or not, which only the person can tell from the screen, and
  *           bytes are counted from 0
  *   typed   so many are typed by now
- *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed
+ *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
+ *           it because this viewer wants it, and not because another one does or it had it before
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -282,7 +290,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), typed: z.nullable(z.number()), goes_on: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);

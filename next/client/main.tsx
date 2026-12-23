@@ -1,20 +1,21 @@
-import { type ComponentType, StrictMode, useSyncExternalStore } from "react";
+import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
 import { Drafts } from "./drafts.ts";
 import { keptUnder } from "./kept.ts";
+import { later } from "./later.ts";
 import { Outbox } from "./outbox.ts";
-import { useNarrow } from "./parts.tsx";
+import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { Pcs } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { List } from "./screens/list.tsx";
-import { followTheme } from "./settings.ts";
+import { followTheme, recall, remember } from "./settings.ts";
 import { language, t } from "./words.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`), and what this device keeps. */
-export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks }
+export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [];
@@ -26,40 +27,71 @@ function match(pattern: string, path: string): Record<string, string> | null {
   try { return Object.fromEntries(wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])); } catch { return null; }
 }
 
-/** Whether the page before this one is the list, so that the arrow back goes there and leaves no second list behind. */
-let fromList = false;
+/** The screen this one was opened from: to go there is to go back, so that a phone's own back leads out and not through the list again. */
+let before: string | null = null;
+/** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
+let leaving = false;
+let changed = (): void => {};
 
-/** A link to a screen is a plain `<a href="/next/…">`: it changes the address and not the page. With `data-replace` it is another face of the same place. */
-function onNavigate(changed: () => void): () => void {
+/** Goes to a screen; with `replace` it is another face of the same place. */
+function go(href: string, replace = false): void {
+  const { pathname } = new URL(href, location.href);
+  if (leaving || pathname === location.pathname) return;
+  if (pathname === before) { leaving = true; return history.back(); }
+  if (!replace) before = location.pathname;
+  history[replace ? "replaceState" : "pushState"](null, "", href);
+  changed();
+}
+
+/** A link to a screen is a plain `<a href="/next/…">`: it changes the address and not the page. `data-replace` replaces it. */
+function onNavigate(tell: () => void): () => void {
+  changed = tell;
   const follow = (event: MouseEvent): void => {
     const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href^='/next/']");
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (link.pathname === location.pathname) return;
-    if (link.pathname === "/next/" && fromList) return history.back();
-    if (link.dataset["replace"] === undefined) { fromList = /^\/next\/?$/.test(location.pathname); history.pushState(null, "", link.href); }
-    else history.replaceState(null, "", link.href);
-    changed();
+    go(link.href, link.dataset["replace"] !== undefined);
   };
-  const moved = (): void => { fromList = false; changed(); };
+  const moved = (): void => { before = null; leaving = false; tell(); };
   document.addEventListener("click", follow);
   window.addEventListener("popstate", moved);
   return () => { document.removeEventListener("click", follow); window.removeEventListener("popstate", moved); };
 }
 
+const useSheet = later(() => import("./sheet.tsx"));
+
+/** The last screen beside the list, on this device: what a phone shows behind its list. */
+const LAST = "ovis:next-last";
+
 function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const pcs = useSyncExternalStore(all.subscribe, all.views);
   const path = useSyncExternalStore(onNavigate, () => location.pathname.slice("/next".length));
   const narrow = useNarrow();
-  const [Screen, at]: readonly [ComponentType<ScreenProps> | null, Record<string, string>] = SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [[Screen, at] as const] : []; })[0] ?? [null, {}];
-  const given = { pcs, at, outbox, drafts, read };
-  if (narrow) return Screen ? <Screen {...given} /> : <List {...given} />;
-  return (
-    <div className="beside">
-      <List {...given} chosen={at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`} />
-      {Screen ? <Screen {...given} /> : <main className="pane"><p className="empty">{t.pick}</p></main>}
-    </div>
-  );
+  const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
+  const here = find(path);
+  useEffect(() => { if (here) remember(LAST, path); });
+  const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
+  const at = shown?.at ?? {}, given = { pcs, at, outbox, drafts, read, covered: !here };
+  // a pane opened by its address comes first; the list behind it is made ready once it stands
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
+  const list = <List {...given} chosen={at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`} />;
+  const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
+  if (narrow) return <>{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
+    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}</>;
+  return <div className="grid h-full grid-cols-[20rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">{list}{screen}</div>;
+}
+
+const focus = (box: HTMLElement | null): void => box?.focus();
+
+/** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
+function Over({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+  const come = useSheet(), [sheet, setSheet] = useState(come);
+  // never while somebody looks at the list: what is under the finger would be made anew
+  if (!open && sheet !== come) setSheet(come);
+  if (sheet) return <sheet.Side label={t.workspaces} open={open} onClose={onClose}>{children}</sheet.Side>;
+  return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
+    onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className="h-full w-75 max-w-[85vw]">{children}</div></div>;
 }
 
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
@@ -99,4 +131,7 @@ async function start(): Promise<void> {
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
 void start();
+// the page is read in the device's own letters until these are here, or without a connection. At the first visit they
+// are many files on their way, and wait until what is read has come
+setTimeout(() => { import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {}); }, navigator.serviceWorker?.controller ? 0 : 3_000);
 if (import.meta.env.PROD) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });
