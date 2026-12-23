@@ -21,7 +21,7 @@ function newest({ folder, processes, session }: Running): string[] {
 }
 
 /** What Codex tells the model in the person's place. */
-const CONTEXT = /^\s*(?:# AGENTS\.md instructions|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
+const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
@@ -53,7 +53,10 @@ function said(content: unknown, at: number | null): Told[] {
   const [, command, result] = /^<user_shell_command>\s*<command>\n([\s\S]*?)\n<\/command>\s*<result>\n([\s\S]*?)\s*<\/result>/.exec(words) ?? [];
   if (command) return [{ type: "user", at, text: `! ${command}`, files: [] }, { type: "note", at, text: result! }];
   const [, reply] = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(words) ?? [];
-  const answers = reply ? (JSON.parse(reply) as { answer?: string }[]).map(({ answer }) => answer ?? "").join("\n") : words;
+  let answers = words;
+  try {
+    if (reply) answers = (JSON.parse(reply) as { answer?: string }[]).map(({ answer }) => answer ?? "").join("\n");
+  } catch { /* somebody's own words after all */ }
   return answers ? [{ type: "user", at, text: answers, files: [] }] : [];
 }
 
