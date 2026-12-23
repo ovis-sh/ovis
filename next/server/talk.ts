@@ -125,8 +125,7 @@ export class Talk {
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && stands(now), 1)).seen) return { result: "unclear" };
-      access?.throwIfAborted();
-      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter");
+      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
       const command = words.startsWith("/");
       let empty = 0;
@@ -165,7 +164,7 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       this.#stopped.set(pane, Date.now());
-      await this.#press(pane, key);
+      await this.#press(pane, key, access);
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
       return { result: (await this.#see(pane, (now) => !works(now))).seen ? "delivered" : "unclear" };
     } catch {
@@ -174,8 +173,11 @@ export class Talk {
   }
 
   /** One key, or two parted by a space. */
-  async #press(pane: string, keys: string): Promise<void> {
-    for (const key of keys.split(" ")) await this.runtime.type(pane, { key });
+  async #press(pane: string, keys: string, access?: AbortSignal): Promise<void> {
+    for (const key of keys.split(" ")) {
+      access?.throwIfAborted();
+      await this.runtime.type(pane, { key });
+    }
   }
 
   /** What is there now. A dialog that was answered just now is gone a moment before the status says so. */
