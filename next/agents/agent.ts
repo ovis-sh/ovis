@@ -33,7 +33,7 @@ export interface Agent {
   input?(screen: Screen): "empty" | "draft" | null;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
-  /** The key that keeps a message for after this turn, where Enter does something else with it while it works. */
+  /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
   queueKey?: string;
 
   /** Its own record of what was said. */
