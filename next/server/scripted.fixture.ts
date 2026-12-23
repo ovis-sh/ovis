@@ -78,11 +78,14 @@ if (import.meta.main) {
   process.stdin.setRawMode(true).on("data", (bytes: Buffer) => {
     const text = bytes.toString();
     told.typed += text;
-    for (const [, paste, key] of text.matchAll(/\x1b\[200~([\s\S]*?)\x1b\[201~|(\x1b\[[A-Z]|[\s\S])/g)) {
-      if (key) press(key);
+    for (let rest = text; rest;) {
+      const pasted = rest.startsWith("\x1b[200~"), end = pasted ? rest.indexOf("\x1b[201~") + 6 : rest.startsWith("\x1b[") ? 3 : 1;
+      const input = rest.slice(0, end);
+      rest = rest.slice(end);
+      if (!pasted) press(input);
       else if (deaf === "paste") deaf = undefined;
       else if (!open) {
-        draft += paste!.replaceAll("\r", "\n");
+        draft += input.slice(6, -6).replaceAll("\r", "\n");
         if (interrupt.length) { asks = interrupt; interrupt = []; void show(); } else draw();
       }
     }
