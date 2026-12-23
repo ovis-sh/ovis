@@ -1,15 +1,12 @@
 /**
- * The connection map of Settings → PCs & devices is always there (owner, 2026-12-08): with nothing around this PC it
- * draws this PC alone and says, in the words the list says of no paired device, that nothing is; it keeps its place
- * while the PCs the list will draw are still being read; and a PC that is off, removed or reachable is a node worded as
- * its row. The page as Settings wires it, over the page's own PC facts (PagePcs).
+ * Settings → PCs & devices as Settings wires it, over the page's own PC facts (PagePcs): the account row's place while the
+ * stored sign-in is read, and the list of PCs as it is read, signed out of and removed from.
  */
-import { afterEach, beforeAll, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { act, useLayoutEffect } from "react";
 
 import type { HealthAuth, PairedDevice, SecuritySummary } from "../../../../packages/protocol/access.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import { base64url } from "../../../../packages/mux/relay-device.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
 import { noteAccountRow } from "../lib/account/accountRowHint.ts";
@@ -18,7 +15,6 @@ import { AccountService } from "../../../../packages/account/service.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
 import type { AccountListing, AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 import { indexedAccountStore, memoryAccountStore, newKey, type AccountSession } from "../../../../packages/account/store.ts";
-import { translate } from "../lib/i18n.ts";
 import { fakeIndexedDB } from "../lib/indexedDB.fake.ts";
 import { actUntil, openPage, type Page } from "../lib/page.fixture.ts";
 import { indexedDeviceStore, type SavedDevice } from "../lib/relay/device.ts";
@@ -32,7 +28,6 @@ import { SettingsProvider } from "../lib/settings.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import { useRosterState } from "../lib/useMachineRoster.ts";
 import { PagePcs } from "./PagePcs.tsx";
-import { createDeviceListStore, RelayOrbitMap, RelayOrbitStage } from "./RelayOrbitMap.tsx";
 import { DevicesPage, MyPcRows } from "./SettingsDevicesPage.tsx";
 
 const noop = () => {};
@@ -51,9 +46,6 @@ let fetch: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let deviceReads: ((devices: PairedDevice[]) => void)[];
 /** what a test put in place of the app's own (a spy, the hosted app's list of other PCs), put back when it ends, however it ends */
 let undo: (() => void)[];
-
-// the drawing's chunk is in before any test draws the map, as on a page drawn a second time
-beforeAll(async () => { await RelayOrbitStage.preload(); });
 
 beforeEach(() => {
   page = openPage();
@@ -82,29 +74,20 @@ afterEach(async () => {
   }
 });
 
-const card = () => page.container.querySelector<HTMLElement>('[data-testid="relay-orbit-map"]');
-const summary = () => card()?.querySelector(".relay-orbit-summary")?.textContent ?? null;
-/** What the drawing says at its foot while nothing is around this PC. */
-const nothing = () => card()?.querySelector(".relay-orbit-empty")?.textContent ?? null;
-const nodes = () => [...(card()?.querySelectorAll<SVGGElement>("[data-orbit-node]") ?? [])];
-/** This PC in the middle of the drawing, by the name drawn under it. */
-const centre = () => card()?.querySelector(".relay-orbit-center-core")?.parentElement?.querySelector(".relay-orbit-label")?.textContent ?? null;
 /** What the list says of no paired device in a line of its own. */
 const noDevices = () => page.container.querySelector(".devices-panel > .settings-hint:not([role])")?.textContent ?? null;
 /** What the list says of this browser in a row of its own, where it came in through the open gate. */
 const ownRow = () => page.container.querySelector(".devices-panel > .devices-self .settings-label")?.textContent ?? null;
 const listedPcs = () => Object.fromEntries([...page.container.querySelectorAll(".my-pcs li.devices-row")]
   .map((row) => [row.querySelector(".settings-label")?.firstChild?.textContent, row.querySelector(".settings-description")?.textContent]));
-const drawnPcs = () => Object.fromEntries(nodes().map((node) => node.getAttribute("aria-label")!.split(", ", 2)));
 const pcStates = () => [...page.container.querySelectorAll(".my-pcs li.devices-row")].map((row) => row.getAttribute("data-pc-state"));
-const counted = (connected: number, total: number) => translate("en", "{connected} of {total} connected", { connected, total });
 
 /** Settings → PCs & devices as the dialog draws it, on the page of the PC `machines` lists first, for a browser let in as `auth` says. */
 const settingsPage = (machines: readonly Machine[], security: SecurityFacts, { browserDrive = false, accountSource, auth = null }: { readonly browserDrive?: boolean; readonly accountSource?: AccountPcsSource; readonly auth?: HealthAuth | null } = {}) => (
   <SettingsProvider><PagePcs machines={machines} browserDrive={browserDrive} accountSource={accountSource} shown>
     <div className="settings-dialog">
       <DevicesPage auth={auth} security={security} onSignOut={null} onRevokedAll={noop} machines={machines} pcSettings={null} pcSettingsError={null}
-        onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} onShowDevicesFromSearch={noop} />
+        onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} />
     </div>
   </PagePcs></SettingsProvider>
 );
@@ -112,12 +95,6 @@ async function noDevicesRead(): Promise<void> {
   await actUntil(() => deviceReads.length > 0, "the list to read its devices");
   await act(async () => { for (const answer of deviceReads.splice(0)) answer([]); });
   await actUntil(() => page.container.querySelector('.devices-panel > .settings-hint[role="status"]') === null, "the list to have read its devices");
-}
-
-function pickNode(node: SVGGElement): Promise<void> {
-  return act(async () => {
-    node.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true }) as unknown as Event);
-  });
 }
 
 const heldRow = () => page.container.querySelector<HTMLElement>(".settings-account-held");
@@ -184,7 +161,7 @@ it("holds the account row's place on the PC's own page only while its first read
   await actUntil(() => heldRow() === null, "the held row to go once the first read finds nobody signed in");
 });
 
-it("lists and scrolls to a live roster PC before the Settings account read knows it", async () => {
+it("lists a live roster PC before the Settings account read knows it", async () => {
   const here = "d".repeat(32);
   const id = "b".repeat(32);
   page.window.history.replaceState({}, "", `/s/${here}/`);
@@ -196,49 +173,15 @@ it("lists and scrolls to a live roster PC before the Settings account read knows
   installOtherPcs(others);
   undo.push(() => { installOtherPcs(null); others.dispose(); });
   const local = { ...host, server_id: here };
-  const scrolled: { id: string | null; picked: boolean; options: unknown }[] = [];
-  page.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: unknown) {
-    scrolled.push({ id: this.getAttribute("data-machine"), picked: this.classList.contains("is-orbit-selected"), options });
-  };
 
   await page.render(settingsPage([local], gate("closed")));
   await noDevicesRead();
-  expect(nodes()).toHaveLength(0);
   // The hosted roster publishes the PC while Settings' account endpoint still has no answer for it.
   await act(async () => { others.setCandidates([{ server_id: id, name: "Den", relay: "wss://relay.example" }]); });
   await page.render(settingsPage([local, ...others.rows()], gate("closed")));
-  const node = nodes().find((element) => element.getAttribute("data-orbit-node") === `machine:${otherPcId(id)}`)!;
-  expect(node.getAttribute("aria-label")).toBe("Den, Unknown");
   expect(listedPcs()).toEqual({ Den: "Unknown" });
   const row = page.container.querySelector(`[data-machine="${otherPcId(id)}"]`)!;
   expect(row.querySelector('button[aria-haspopup="menu"]')).toBeNull();
-  expect(scrolled).toEqual([]);
-
-  await pickNode(node);
-  expect(row.classList.contains("is-orbit-selected")).toBe(true);
-  expect(scrolled).toEqual([{ id: otherPcId(id), picked: true, options: { block: "nearest" } }]);
-  const inspector = card()?.querySelector('[data-testid="orbit-inspector"]')?.textContent;
-  expect(inspector).toContain("Clear selection");
-  expect(inspector).not.toMatch(/\d+ ms/);
-});
-
-it("shows the measured check latency when a roster PC is picked in Settings", async () => {
-  const pair = generateKeyPair();
-  const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-  const savedDen: SavedDevice = {
-    server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey),
-    device_id: "device-1", name: "Den", relay: "wss://relay.example", label: "Browser",
-    private_key: key.privateKey, public_spki: base64url(new Uint8Array(await crypto.subtle.exportKey("spki", key.publicKey))),
-  };
-  const roster = await hostedRoster({ pairings: Promise.resolve([savedDen]), found: answered });
-  const den: Machine = { ...host, id: otherPcId(savedDen.server_id), server_id: savedDen.server_id, name: "Den", kind: "relay", route: "relay",
-    relay: { server_id: savedDen.server_id, relay: "wss://relay.example" } };
-  await page.render(settingsPage([...roster, den], gate("closed")));
-  await noDevicesRead();
-  const node = nodes().find((element) => element.getAttribute("data-orbit-node") === `machine:${den.id}`)!;
-  await pickNode(node);
-  await actUntil(() => card()?.querySelector('[data-testid="orbit-inspector"]')?.textContent?.includes("3 ms") === true, "measured latency to appear");
-  expect(card()?.querySelector('[data-testid="orbit-inspector"]')?.textContent).toContain("3 ms");
 });
 
 /**
@@ -261,80 +204,35 @@ async function hostedRoster({ pairings, found, account }: { readonly pairings: P
   return [{ ...host, server_id: here }];
 }
 
-/** The map over that list (`hostedRoster`), with the PC's devices not read yet: the list it draws from, by name. */
+/** The rows of that list (`hostedRoster`). */
 async function hostedPage(options: Parameters<typeof hostedRoster>[0]) {
   const roster = await hostedRoster(options);
-  const devices = createDeviceListStore();
   await page.render(<SettingsProvider><PagePcs machines={roster} shown>
-    <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
     <MyPcRows machines={roster} accountPcs={null} accountReachable onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
   </PagePcs></SettingsProvider>);
-  return devices;
 }
 
-it("marks and scrolls to the Settings row when an Off link PC is picked on the map", async () => {
-  const pair = generateKeyPair();
-  const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-  const den: SavedDevice = {
-    server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey),
-    device_id: "device-1", name: "Den", relay: "wss://relay.example", label: "Browser",
-    private_key: key.privateKey, public_spki: base64url(new Uint8Array(await crypto.subtle.exportKey("spki", key.publicKey))),
-  };
-  const roster = await hostedRoster({ pairings: Promise.resolve([den]), found: off });
-  await page.render(settingsPage(roster, gate("closed")));
-  await noDevicesRead();
-  await actUntil(() => pcStates().includes("off"), "the saved PC's row to read Off");
-  const row = page.container.querySelector<HTMLElement>('.my-pcs [data-pc-state="off"]');
-  const node = nodes().find((element) => element.getAttribute("data-orbit-node") === `link:${den.server_id}`);
-  if (!row || !node) throw new Error("expected the Off link PC in the list and on the map");
-  const scrolled: (boolean | ScrollIntoViewOptions | undefined)[] = [];
-  row.scrollIntoView = (options) => { scrolled.push(options); };
-  expect(row.classList.contains("is-orbit-selected")).toBe(false);
-
-  await pickNode(node);
-
-  expect(node.getAttribute("aria-pressed")).toBe("true");
-  expect({ marked: row.classList.contains("is-orbit-selected"), scrolled }).toEqual({ marked: true, scrolled: [{ block: "nearest" }] });
-});
-
-it("draws this PC alone on the page of a PC with nothing around it, and says what the list says of no devices", async () => {
-  await page.render(settingsPage([host], gate("closed")));
-  // before the devices are read the place is taken, with this PC in it
-  expect([card() !== null, nodes().length, centre()]).toEqual([true, 0, host.name]);
-
-  await noDevicesRead();
-  expect(noDevices()).not.toBeNull();
-  expect({ says: nothing(), counts: summary(), nodes: nodes().length, centre: centre() }).toEqual({ says: noDevices(), counts: "", nodes: 0, centre: host.name });
-});
-
-it("draws this PC alone for a browser that came in through the open gate, and says of it what the list's own row for it says", async () => {
+it("says of a browser that came in through the open gate, in its own row, what the list says of nothing paired", async () => {
   await page.render(settingsPage([host], gate("open"), { auth: throughOpenGate }));
-  expect([card() !== null, nodes().length, centre()]).toEqual([true, 0, host.name]);
-
   await noDevicesRead();
-  // through the open gate the list has no line of its own for nothing paired: it says it of this browser, in its row
   expect([noDevices(), ownRow() !== null]).toEqual([null, true]);
-  expect({ says: nothing(), counts: summary(), nodes: nodes().length, centre: centre() }).toEqual({ says: ownRow(), counts: "", nodes: 0, centre: host.name });
 });
 
-it("keeps the map while the account's PCs are still being read, then draws them all Off as their rows in the list say", async () => {
+it("lists the account's PCs once they are read, after this PC answered for its devices", async () => {
   const pcs = [accountPc("Lab", "b".repeat(32)), accountPc("Den", "c".repeat(32))];
   const listing = Promise.withResolvers<AccountListing | null>();
   const accountSource: AccountPcsSource = { store: memoryAccountStore(), account: async () => "acct", list: () => listing.promise };
   // this PC answers for its devices at once; the account's PCs come over the network after them
   await page.render(settingsPage([host], gate("closed"), { accountSource }));
   await noDevicesRead();
-  expect({ says: nothing(), nodes: nodes().length, centre: centre() }).toEqual({ says: noDevices(), nodes: 0, centre: host.name });
+  expect(listedPcs()).toEqual({});
 
   await act(async () => { listing.resolve({ account: "acct", pcs }); });
   await actUntil(() => Object.keys(listedPcs()).length === 2, "the account PCs to list");
   expect(Object.keys(listedPcs()).sort()).toEqual(["Den", "Lab"]);
-  expect(drawnPcs()).toEqual(listedPcs());
-  expect(nodes().map((node) => node.querySelector(".relay-orbit-status")?.getAttribute("data-state"))).toEqual(["offline", "offline"]);
-  expect([summary(), nothing()]).toEqual(["0 of 2 PCs on · 0 devices", null]);
 });
 
-it("Sign out drops account PCs from the desktop list and map before revocation finishes", async () => {
+it("Sign out drops account PCs from the list before revocation finishes", async () => {
   for (const [key, value] of Object.entries({
     indexedDB: fakeIndexedDB().factory, Event: page.window.Event,
     dispatchEvent: page.window.dispatchEvent.bind(page.window),
@@ -382,46 +280,42 @@ it("Sign out drops account PCs from the desktop list and map before revocation f
     return <PagePcs machines={machines} browserDrive shown>
       <DevicesPage auth={{ required: false, authenticated: true, via: "local", role: "drive" }} security={gate("closed")}
         onSignOut={null} onRevokedAll={noop} machines={machines} pcSettings={null} pcSettingsError={null}
-        onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} onShowDevicesFromSearch={noop} />
+        onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} />
     </PagePcs>;
   }
   await page.render(<SettingsProvider><OwnPage /></SettingsProvider>);
-  await actUntil(() => Object.keys(drawnPcs()).length === 3 && page.container.querySelector(".account-head-btn[aria-label]") !== null,
+  await actUntil(() => Object.keys(listedPcs()).length === 3 && page.container.querySelector(".account-head-btn[aria-label]") !== null,
     "the signed-in page to draw its tree, account link and code pairing");
-  const names = () => ({ list: Object.keys(listedPcs()).sort(), map: Object.keys(drawnPcs()).sort() });
-  expect(names()).toEqual({ list: ["Account link", "Account tree", "Code PC"], map: ["Account link", "Account tree", "Code PC"] });
+  const names = () => Object.keys(listedPcs()).sort();
+  expect(names()).toEqual(["Account link", "Account tree", "Code PC"]);
   await act(async () => page.one<HTMLButtonElement>(".account-head-btn[aria-label]").click());
   await actUntil(() => revoking, "the local sign-out to commit and start service revocation");
 
   try {
     // Neither the account service's response nor a replacement roster has arrived.
-    expect(names()).toEqual({ list: ["Code PC"], map: ["Code PC"] });
+    expect(names()).toEqual(["Code PC"]);
     await page.render(null);
     await page.render(<SettingsProvider><OwnPage /></SettingsProvider>);
-    await actUntil(() => JSON.stringify(names()) === JSON.stringify({ list: ["Code PC"], map: ["Code PC"] }),
+    await actUntil(() => JSON.stringify(names()) === JSON.stringify(["Code PC"]),
       "the reloaded page to read the ended sign-in and keep only the code pairing");
   } finally {
     await act(async () => { reply.resolve(new Response(null, { status: 204 })); });
   }
 });
 
-it("keeps the map on the hosted page of a signed-out browser while its saved pairings are read, then draws the saved PC that is off as its row says", async () => {
+it("lists a saved PC that is off on the hosted page of a signed-out browser once its saved pairings are read", async () => {
   const pair = generateKeyPair();
   const den = { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), device_id: "device-1", name: "Den", relay: "wss://relay.example" } as SavedDevice;
   const pairings = Promise.withResolvers<SavedDevice[]>();
-  const devices = await hostedPage({ pairings: pairings.promise, found: off });
-  // the PC's devices are read as none before this browser has read its own pairings
-  await act(async () => { devices.set([]); });
-  expect([card() !== null, nothing() !== null, nodes().length, centre()]).toEqual([true, true, 0, host.name]);
+  await hostedPage({ pairings: pairings.promise, found: off });
+  expect(listedPcs()).toEqual({});
 
   await act(async () => { pairings.resolve([den]); });
   await actUntil(() => pcStates().includes("off"), "the saved PC's row to read Off");
   expect(Object.keys(listedPcs())).toEqual(["Den"]);
-  expect(drawnPcs()).toEqual(listedPcs());
-  expect([summary(), nothing()]).toEqual([counted(0, 1), null]);
 });
 
-it("draws a PC removed here as its row in the list words it, and says nothing of no devices beside it", async () => {
+it("lists a PC removed here as removed", async () => {
   const lab = accountPc("Lab", "b".repeat(32));
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: (key) => key,
     open: async () => { throw Error("removed PC must not open"); }, events: () => noop });
@@ -439,18 +333,13 @@ it("draws a PC removed here as its row in the list words it, and says nothing of
   await noDevicesRead();
   await actUntil(() => pcStates().includes("removed"), "the removed PC to appear");
   expect(pcStates()).toEqual(["removed"]);
-  expect(drawnPcs()).toEqual(listedPcs());
-  expect([summary(), nothing()]).toEqual(["0 of 1 PC on · 0 devices", null]);
 });
 
-it("draws a reachable account PC as On even without a sign-in key and keeps the map out of its empty state", async () => {
+it("lists a reachable account PC as On even without a sign-in key", async () => {
   const pair = generateKeyPair();
   const den: AccountOtherPc = { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), name: "Den", relay: "wss://relay.example", open: false, off: false, reason: "no_key" };
-  const devices = await hostedPage({ pairings: Promise.resolve([]), found: answered, account: [den] });
-  await act(async () => { devices.set([]); });
+  await hostedPage({ pairings: Promise.resolve([]), found: answered, account: [den] });
   await actUntil(() => pcStates().includes("on"), "the answering PC's row to read On");
   expect(pcStates()).toEqual(["on"]);
   expect(listedPcs()).toEqual({ Den: "On" });
-  expect(drawnPcs()).toEqual(listedPcs());
-  expect([summary(), nothing()]).toEqual([counted(1, 1), null]);
 });

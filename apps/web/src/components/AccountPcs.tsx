@@ -165,7 +165,7 @@ export function NameTail({ tail }: { readonly tail: string | undefined }) {
 }
 
 /** The account's PCs in a PC's own Settings list, one row each; an offline one is removed in Manage account. `tails`: by relay ID. */
-export function AccountPcRows({ rows, onChanged, tails, selected }: { readonly rows: readonly PageAccountRow[]; readonly selected?: string | null; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
+export function AccountPcRows({ rows, onChanged, tails }: { readonly rows: readonly PageAccountRow[]; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
   const t = useT();
   const refresh = useEffectEvent(onChanged);
   useEffect(() => {
@@ -176,7 +176,7 @@ export function AccountPcRows({ rows, onChanged, tails, selected }: { readonly r
   return rows.map(({ pc, row }) => {
     const word = pcWordText(row.word, t);
     const description = "paired" in pc ? listedPcStateText(pc, t, row) : word;
-    return <li key={pc.server_id} className={`devices-row${row.word === "off" || row.word === "update" || row.word === "failed" ? " is-away" : ""}${selected === pc.server_id ? " is-orbit-selected" : ""}`} data-pc-state={row.word} data-account-pc={pc.server_id}>
+    return <li key={pc.server_id} className={`devices-row${row.word === "off" || row.word === "update" || row.word === "failed" ? " is-away" : ""}`} data-pc-state={row.word} data-account-pc={pc.server_id}>
       <div className="devices-name">
         <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className={badgeClasses("devices-kind ml-[var(--space-2)] align-middle", { tone: "neutral" })}>PC</span></span>
         <span className="settings-description">{row.word === "unknown" && "paired" in pc ? `${word} · ${description}` : description}</span>

@@ -256,4 +256,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Remove them on that PC, or from a device that was added to that PC before them.": "请在那台电脑上移除，或在比它们更早加入那台电脑的设备上移除。",
   "Choose…": "选择…",
   "Pair with a code": "用代码配对",
+  "Last seen {when}": "上次在线 {when}",
+  "Offline · last seen {when}": "离线 · 上次在线 {when}",
 };

@@ -721,7 +721,7 @@ describe("the account service's clock", () => {
 describe("the shared account client", () => {
   it("takes no spy of its own: a test spies on AccountService.prototype, which reaches it, and leaves nothing behind on it", async () => {
     // a spy on the instance would be restored to an own copy of the method, hiding every later spy on the prototype
-    // in the same test process (#5733, and AccountManage.ui after SettingsDevicesPage.map). Bun 1.4 rejects spying on
+    // in the same test process (#5733, and AccountManage.ui after SettingsDevicesPage.list). Bun 1.4 rejects spying on
     // the non-configurable getter; Bun 1.5 allows it and restores the getter cleanly on mockRestore().
     try {
       const instanceSpy = spyOn(indexedAccountService, "session");

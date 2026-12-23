@@ -68,7 +68,7 @@ it("forgets this device's saved pairing with the PC whose page it is, and goes t
     <SettingsProvider><PagePcs machines={[host]} shown>
       <div className="settings-dialog">
         <DevicesPage auth={null} security={closed} onSignOut={null} onRevokedAll={noop} machines={[host]} pcSettings={null} pcSettingsError={null}
-          onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} onShowDevicesFromSearch={noop} />
+          onPcSettings={noop} openAddPc={noop} connectPc={noop} onHome={noop} />
       </div>
     </PagePcs></SettingsProvider>,
   );

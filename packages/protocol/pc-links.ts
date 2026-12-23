@@ -4,7 +4,7 @@ import type { DeviceRoute, PairedDevice } from "./access.ts";
 import type { Machine, MachineAction, MachineState } from "./machines.ts";
 import { sshAway, sshFailure, type SshAway, type SshFailure } from "./ssh-failure.ts";
 
-/** Display identity across PCs. No signing key or PC-specific admission id travels in the map. */
+/** Display identity across PCs. No signing key or PC-specific admission id travels in the answer. */
 export const pcLinksDeviceKey = (publicKey: string): string => bytesToHex(sha256(utf8ToBytes(publicKey)));
 
 export interface PcLink {
@@ -29,8 +29,8 @@ export interface PcLinks {
   readonly links: readonly PcLink[];
   /**
    * Its code-paired browsers. One that is also a device of the account names it by `account_device_key`, and the one the
-   * reader itself is (the answer is read over its own session) says `current`: the map draws such a browser as that
-   * device, never twice. `route`: how this PC reaches it now.
+   * reader itself is (the answer is read over its own session) says `current`: such a browser is that device,
+   * never a second one. `route`: how this PC reaches it now.
    */
   readonly browsers: readonly { readonly id: string; readonly label: string; readonly connected: boolean; readonly last_seen_at: string | null;
     readonly account_device_key?: string; readonly current?: true; readonly route?: DeviceRoute }[];

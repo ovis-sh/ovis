@@ -1,7 +1,6 @@
-import type { Machine, MachineState } from "../../../../../packages/protocol/machines.ts";
-import { NO_ROSTER_MS, sshAway } from "../../../../../packages/protocol/ssh-failure.ts";
+import type { Machine } from "../../../../../packages/protocol/machines.ts";
+import { sshAway } from "../../../../../packages/protocol/ssh-failure.ts";
 import { otherPcServer } from "./otherPcs.ts";
-import type { KeptPcLink } from "./pcLinksCache.ts";
 
 type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms" | "pairing_refused">>;
 
@@ -59,22 +58,6 @@ export function pcSession(machine: SessionMachine & Pick<Machine, "id">): PcSess
   return { resting, errorState, state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge",
     approval: machine.enabled !== false && machine.action_required === "tailscale_check",
     ...(errorState && machine.pairing_refused === true ? { pairingRefused: true as const } : {}) };
-}
-
-/**
- * The session of a link another PC reported (its pc-links answer, a state this viewer knows): what that PC's own sidebar
- * says of it, from the facts it sent: its own reading of an SSH failure (`away`, sshAway). A PC older than that sends
- * only `error_kind`, for any failure ssh worded; a refusal, an unreachable host or an unknown name is ssh not getting in
- * however the PC words it, a timeout or a refused sign-in may come after, so those wait as one after it does.
- */
-export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "error_kind" | "action_required" | "away"> & { readonly state: MachineState }): PcSession {
-  const legacy = link.kind === "ssh" && link.state === "reconnecting" && link.action_required === undefined
-    ? link.error_kind !== undefined && link.error_kind !== "timeout" && link.error_kind !== "auth" ? "unreachable"
-      : (link.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null
-    : null;
-  // a PC the server was told to leave (Disconnect) is disconnected, which no approval its login waits on changes
-  return { resting: false, errorState: link.state === "error", state: link.state, away: link.away === undefined ? legacy : link.away,
-    update: link.action_required === "update_bridge", approval: link.action_required === "tailscale_check" && link.state !== "disconnected" };
 }
 
 /** Each PC's session that is up now, by server ID, of the live roster only (rosterLive). */

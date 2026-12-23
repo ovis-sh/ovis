@@ -257,7 +257,7 @@ function AccountPcs({ account, watching, settling }: { readonly account: string;
 
 /**
  * Only Manage counts from addition until the first check-in when deciding whether removal is offered. The PC's word and dot
- * are the page's row of it (PagePcs directoryRows), the one the list, the sidebar and the map say; the directory alone
+ * are the page's row of it (PagePcs directoryRows), the one the list and the sidebar say; the directory alone
  * words it only where the page has no row of it.
  */
 export function DirectoryPcRow({ pc, now, tail, prompt, onRemove }: { pc: DirectoryPc; now: number; tail?: string | undefined; prompt: ReactNode; onRemove?: (() => void) | undefined }) {

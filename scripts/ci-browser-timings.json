@@ -192,7 +192,6 @@
   "scripts/omo-question-wheel-regression.ts": 7,
   "scripts/grok-chat-browser-qa.ts": 7,
   "scripts/terminal-ime-echo-gap-regression.ts": 6,
-  "scripts/relay-orbit-map-demo-regression.ts": 6,
   "scripts/relay-usage-demo-regression.ts": 6,
   "scripts/side-question-scroll-regression.ts": 6,
   "scripts/terminal-resize-redraw-regression.ts": 5,

@@ -75,4 +75,5 @@ export const UPDATES_JA: Record<string, string> = {
   "This app on this phone. A check downloads a newer build, and Restart to Update installs it.": "このスマートフォンにあるこのアプリです。確認すると新しいビルドをダウンロードし、「再起動してアップデート」でインストールします。",
   "Get beta updates": "ベータ版のアップデートを受け取る",
   "When the app opens, it checks for the next beta and offers to install it.": "アプリを開くと次のベータ版を確認し、インストールを提案します。",
+  "Last checked {when}": "最終確認: {when}",
 };

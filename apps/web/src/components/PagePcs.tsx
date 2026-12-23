@@ -221,7 +221,7 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 
 export const usePagePcs = () => useContext(PageContext);
 
-/** Register a surface only while its PC state is visible (several menus or a map may coexist). */
+/** Register a surface only while its PC state is visible (several menus may coexist). */
 export function usePagePcDemand(shown: boolean): void {
   const { addDemand } = usePagePcs();
   useEffect(() => { if (shown) return addDemand(); }, [shown, addDemand]);
@@ -294,8 +294,8 @@ function pagePcRow(page: PageFacts, id: string | undefined, given: PcRowFacts): 
 }
 
 /**
- * The row of a PC of the roster, as every place that shows one says it (Settings' list, the tree, the header's switch, the
- * map): its session, and this page's check and failed open of it (usePagePcRow). `facts`: what one place adds, such as
+ * The row of a PC of the roster, as every place that shows one says it (Settings' list, the tree, the header's switch):
+ * its session, and this page's check and failed open of it (usePagePcRow). `facts`: what one place adds, such as
  * whether its Check again may ask. A registration of a PC of the account (SSH, address, a relay tree, one an older PC
  * forwards) is that PC: its word and dot are the account row's, its own session a detail of its route (sameMachine).
  */
@@ -330,8 +330,8 @@ function pageLinks(page: Pick<PageFacts, "hosted">, listed: readonly Pick<Machin
 
 /**
  * The other PCs this page opens itself that no PC of `listed` stands for: the sidebar's link rows (otherPcRows), each
- * with the row every list says of it (rowReach: this page's check, why it could not open it). The sidebar and the map
- * draw these.
+ * with the row every list says of it (rowReach: this page's check, why it could not open it). The sidebar draws
+ * these.
  */
 export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[]) {
   const page = usePagePcs();
@@ -357,20 +357,17 @@ export function AddBack({ run }: { run: (() => void) | undefined }) {
 
 /**
  * The one reader of a page (PagePcs mounts it, reading while any surface shows other PCs' state): every On PC's answer
- * over the sessions this page already has, one request per PC a minute, which the list, the sidebar and the map all read (reached, usePageLinksRead).
+ * over the sessions this page already has, one request per PC a minute, which the list and the sidebar read (reached, usePageLinksRead).
  */
 export function PageLinksReader({ shown, machines }: { readonly shown: boolean; readonly machines: readonly Machine[] }) {
-  const read = useMapPcLinks(shown, machines, null);
+  const read = useAccountPcLinks(shown, machines);
   useEffect(() => { reportRead(read); }, [read]);
   useEffect(() => () => reportRead(null), []);
   return null;
 }
 
-/**
- * The map supplies its roster and this device's pcLinksDeviceKey. Only the viewing device's own sessions are read. The
- * map's own PC is not read: its roster is its answer (orbitInventory projects it with pcLinks, as its server would).
- */
-export function useMapPcLinks(shown: boolean, machines: readonly Machine[], selfDeviceKey: string | null) {
+/** Only the viewing device's own sessions are read, and never the page's own PC: its roster is its answer. */
+function useAccountPcLinks(shown: boolean, machines: readonly Machine[]) {
   const page = usePagePcs(), rowOf = useMachineRow(), links = useLinkPcs(machines);
   const own = page.ownPc ?? page.ownId;
   const ids = new Set([...page.account, ...(page.accountCheck?.pcs.directory ?? [])].map(pc => pc.server_id));
@@ -383,5 +380,5 @@ export function useMapPcLinks(shown: boolean, machines: readonly Machine[], self
     const row = listed ? rowOf(listed) : page.accountPcs.find(item => item.pc.server_id === id)?.row ?? links.rowOf(id);
     targets.push({ server_id: id, word: row.word, machineId: machine ? machineId : null });
   }
-  return usePcLinks(shown, targets, selfDeviceKey);
+  return usePcLinks(shown, targets);
 }

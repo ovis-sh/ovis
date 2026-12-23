@@ -136,7 +136,6 @@ run_script scripts/device-security-part2-demo-regression.ts
 run_script scripts/device-security-part3-demo-regression.ts
 run_script scripts/device-security-part4-demo-regression.ts
 run_script scripts/device-security-part5-demo-regression.ts
-run_script scripts/relay-orbit-map-demo-regression.ts
 run_script scripts/relay-usage-demo-regression.ts
 run_script scripts/account-device-list-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
