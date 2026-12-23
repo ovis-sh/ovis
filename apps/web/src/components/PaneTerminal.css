@@ -1,3 +1,5 @@
+@import "../../../../packages/terminal/terminal.css";
+
 .terminal-stack {
   position: relative;
   display: flex;

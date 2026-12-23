@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { evaluateKeyboardEvent } from "../../../../packages/terminal/terminalInput/keyboard.ts";
+import { evaluateKeyboardEvent } from "./terminalInput/keyboard.ts";
 import { altOtherKeySequence, clipboardKey, physicalKey, controlCode, ctrlEnterSequence, mirroredCtrlEnterKey, keySequence, modifyOtherKeysLevel, sanitizeKeyBarExtras, navigationSequence, terminalChord, twoSetKey, twoSetChord, keyFromData, NO_MODIFIER_LATCH, NO_STICKY_MODIFIERS, releaseLatched, stepModifier } from "./keys.ts";
 
 describe("clipboardKey", () => {

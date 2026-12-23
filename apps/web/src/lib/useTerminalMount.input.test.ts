@@ -5,7 +5,7 @@ import * as clipboard from "./clipboard.ts";
 import { applyToDraft, EMPTY_DRAFT, type InputDraft } from "./draft.ts";
 import { TERMINAL_FAILED_EVENT } from "../../../../packages/terminal/ghostty/terminal.ts";
 import * as herdrUi from "./herdrUi.ts";
-import { NO_STICKY_MODIFIERS, terminalChord } from "./keys.ts";
+import { NO_STICKY_MODIFIERS, terminalChord } from "../../../../packages/terminal/keys.ts";
 import { MachineSessionRegistry } from "./machineSession.ts";
 import { IDLE_RELEASE_MS } from "./paneTerminalShared.ts";
 import { RESUME_HOLD_HINT_MS } from "./paneWaitList.ts";

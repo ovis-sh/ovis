@@ -5,7 +5,7 @@
  */
 import { SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts";
 import { countedSetting, settingsOfList, type TelemetrySettingName, type TelemetrySettingsReading } from "../../../../packages/protocol/telemetry-settings.ts";
-import { DEFAULT_KEY_BAR_LAYOUT, keyBarLayoutOf } from "./keyBar.ts";
+import { DEFAULT_KEY_BAR_LAYOUT, keyBarLayoutOf } from "../../../../packages/terminal/keyBar.ts";
 import { chatFontSize, defaultTerminalFontSize, defaultTerminalLineHeight, enterSendsOn, secretFieldOn, uiFontSize } from "./settings.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { defaultThemeSetting } from "./themeBoot.ts";
