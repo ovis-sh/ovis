@@ -30,6 +30,8 @@ export class PcConnection {
   #stream: AbortController | undefined;
   /** when the open stream last said something; 0 between two streams */
   #heard = 0;
+  /** when it was connected last */
+  #live = 0;
   #closed = false;
   #tell: ReturnType<typeof setTimeout> | undefined;
   #goOn = (): void => {};
@@ -67,13 +69,13 @@ export class PcConnection {
   async #run(): Promise<void> {
     while (!this.#closed) {
       // also a wake that ends the stream spares the wait after it
-      const woken = new Promise<void>((resolve) => { this.#goOn = resolve; }), began = Date.now();
+      const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
       const connection = await this.#listen().catch((error: unknown) => { console.warn(error); return "lost" as const; });
       if (this.#closed) return;
       const cut = this.#view.connection === "live";
       if (connection !== this.#view.connection) this.#show({ connection, brief: cut && connection === "lost" });
       if (this.#view.brief) this.#tell ??= setTimeout(() => this.#show({ brief: false }), BRIEF_MS);
-      const retry = setTimeout(this.#goOn, cut && Date.now() - began > this.retryMs ? 0 : this.retryMs);
+      const retry = setTimeout(this.#goOn, cut && Date.now() - this.#live > this.retryMs ? 0 : this.retryMs);
       await woken;
       clearTimeout(retry);
     }
@@ -112,6 +114,7 @@ export class PcConnection {
     const { data } = event;
     const entities = data.type === "all" ? byKey(data.entities) : new Map([...this.#view.entities, ...byKey(data.put)]);
     if (data.type === "change") for (const key of data.gone) entities.delete(key);
+    if (this.#view.connection !== "live") this.#live = Date.now();
     clearTimeout(this.#tell);
     this.#tell = undefined;
     this.#show({ connection: "live", brief: false, entities });

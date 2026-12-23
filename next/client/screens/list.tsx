@@ -82,7 +82,9 @@ const isOn = ({ connection, brief }: PcView): boolean => connection === "live" |
 /** Why the rows of a PC may not be what it shows now. It stands in the header, where it comes and goes without moving a row. */
 function Connections({ pcs }: { pcs: readonly PcView[] }) {
   const said = new Map<string, PcView[]>();
-  for (const pc of pcs) {
+  // two reasons fit: what is gone stands before what may be here in a moment
+  const rank = (pc: PcView): number => isOn(pc) ? 1 : pc.connection === "connecting" ? 2 : 0;
+  for (const pc of [...pcs].sort((a, b) => rank(a) - rank(b))) {
     const entity = pcOf(pc);
     const why = isOn(pc) ? entity?.problem && t.runtimeSilent(entity.runtime) : pc.connection === "connecting" ? t.connecting : t.noConnection;
     if (why) said.set(why, [...said.get(why) ?? [], pc]);
