@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { RESUME_MS } from "./card-waits.ts";
+import { FAILED_READS_END, RESUME_MS } from "./card-waits.ts";
 import { LOOK_MS, RestLooks } from "./rest-looks.ts";
 
 function looks() {
@@ -34,6 +34,20 @@ it("tells a rest no read said anything of once its time is over, and goes on owi
   rests.begin("p")(false);
   timesOut();
   expect([told, rests.owes("p"), rests.waits("p")]).toEqual([["done"], true, false]);
+});
+
+it("counts the reads that say nothing for as long as the pane rests, and tells its rest at once after the last of them", () => {
+  const { rests, told, tell } = looks();
+  for (let read = 0; read < FAILED_READS_END; read++) {
+    rests.told("p", tell(`${read}`));
+    expect([told, rests.owes("p")]).toEqual([[], true]);
+    rests.begin("p")(false);
+  }
+  rests.told("p", tell("done"));
+  expect([told, rests.owes("p"), rests.waits("p")]).toEqual([["done"], false, false]);
+  rests.forget("p");
+  rests.told("p", tell("next"));
+  expect([told, rests.owes("p")]).toEqual([["done"], true]);
 });
 
 it("tells nobody of a rest that is over, nor counts its read for the next", () => {

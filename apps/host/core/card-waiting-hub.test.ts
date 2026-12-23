@@ -367,11 +367,15 @@ describe("a Pi on classic herdr, called at rest while it asks", () => {
     expect(shown.read.slice(30)).toEqual(["p3"]);
   });
 
-  it("is not read for ever where no read of its rest says anything, and is read again at its next rest", async () => {
+  // herdr tells the same status again, as with a new line of an agent's plugin
+  it.each([["once", false], ["again and again", true]])("is not read for ever where no read of a rest told %s says anything, and is read again at its next rest", async (_often, again) => {
     serving(false);
     const h = await started(pane("pi", "idle"), null);
     const shown = screen(undefined);
-    for (let tick = 0; tick < 90; tick++) await h.tickCards();
+    for (let tick = 0; tick < 90; tick++) {
+      if (again) handlers.onStatus("t1", "idle", "pi");
+      await h.tickCards();
+    }
     expect(shown.read).toHaveLength(FAILED_READS_END);
     handlers.onStatus("t1", "working", "pi");
     shown.show(permission());

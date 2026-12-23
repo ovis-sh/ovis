@@ -801,9 +801,10 @@ describe("native task lifecycle", () => {
   });
 
   describe("a worker whose process ended in its open pane", () => {
-    async function killed(worker: Harness) {
+    async function killed(worker: Harness, unused = false) {
       const made = host(undefined, "codex", worker);
       const { client, state, created, accepted, delegations } = made;
+      state.unused = unused;
       created.resolve();
       const task = await client.tasks.start({ ...input, agent: worker });
       await accepted;
@@ -820,8 +821,7 @@ describe("native task lifecycle", () => {
         for (let turn = 0; turn < 50; turn++) await Promise.resolve();
         return client.tasks.read(task.id);
       };
-      state.processes = "shell";
-      state.shown = false;
+      Object.assign(state, { processes: "shell", shown: false, unused: false });
       return { ...made, task, later, back: (pid: number) => Object.assign(state, { processes: "listed", shown: true, pid, start: pid }) };
     }
 
@@ -845,6 +845,19 @@ describe("native task lifecycle", () => {
       back(state.pid + 1);
       for (const ms of [6_000, WORKER_GONE_MS, 5 * 60_000]) expect(await later(ms, "idle")).toMatchObject({ state: "working" });
       expect((await later(6 * 60_000, "working")).reason).toBeUndefined();
+    });
+
+    // Pi names its branch anew in each process, so its session file is what tells; a report needs the branch as well
+    it.each([["a Pi in use", false], ["a new Pi", true]])("keeps the task of %s started again on its session file, takes no report of another branch, and ends it on another file", async (_which, unused) => {
+      for (const session of ["first", "second"]) {
+        const { client, state, task, later, back } = await killed("pi", unused);
+        await later(0, "unknown");
+        back(state.pid + 1);
+        Object.assign(state, { session, selection: "sibling" });
+        expect([session, await later(WORKER_GONE_MS, "idle")]).toMatchObject([session, session === "first" ? { state: "working" } : { state: "unknown", reason: "task_worker_gone" }]);
+        await expect(client.tasks.report(task.id, { by: "B", outcome: "completed", summary: "of another branch" })).rejects.toMatchObject({ code: "task_target_changed" });
+        mock.restore();
+      }
     });
 
     it("ends it when another conversation, or another agent, has the pane now", async () => {

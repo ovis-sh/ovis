@@ -13,8 +13,8 @@ import { FAILED_READS_END, RESUME_MS } from "./card-waits.ts";
 /** how long a rest waits for its look: past the next sweep of every pane, for a read that failed */
 export const LOOK_MS = 5_000;
 
-/** `looked`: when the last read that said something of it began. `failed`: how many said nothing */
-interface Rest { looked?: number; failed: number; tell?: (() => void) | undefined; cancel?: () => void }
+/** `looked`: when the last read that said something of it began */
+interface Rest { looked?: number; tell?: (() => void) | undefined; cancel?: () => void }
 
 const later = (ms: number, run: () => void): () => void => {
   const timer = setTimeout(run, ms);
@@ -26,6 +26,8 @@ export class RestLooks {
   private readonly rests = new Map<string, Rest>();
   /** when a card of the pane was last answered, until its agent is told at work */
   private readonly answers = new Map<string, number>();
+  /** how many reads of the pane in a row said nothing, however often the runtime told of its rest since */
+  private readonly failures = new Map<string, number>();
 
   constructor(private readonly schedule: (ms: number, run: () => void) => () => void = later, private readonly now: () => number = () => performance.now()) {}
 
@@ -34,12 +36,13 @@ export class RestLooks {
     this.answers.set(paneId, this.now());
   }
 
-  /** The runtime called the pane at rest: `tell` is run once, after its look. */
+  /** The runtime called the pane at rest: `tell` is run once, after its look, or now where none is to come. */
   told(paneId: string, tell: () => void): void {
     this.rests.get(paneId)?.cancel?.();
-    const rest: Rest = { failed: 0, tell };
-    rest.cancel = this.schedule(LOOK_MS, () => { this.tell(rest); });
+    const rest: Rest = { tell };
     this.rests.set(paneId, rest);
+    if (this.owes(paneId)) rest.cancel = this.schedule(LOOK_MS, () => { this.tell(rest); });
+    else this.tell(rest);
   }
 
   /** The pane has another address. What nobody was told of its rest is told there by `tell`, after a look by the next sweep that lists it, and as late after an answer. */
@@ -51,16 +54,19 @@ export class RestLooks {
 
   /** Whether the pane, at rest now, has still to be looked at: until a read says something, or so many said nothing that none will. */
   owes(paneId: string): boolean {
-    const rest = this.rests.get(paneId);
-    return !rest || (rest.looked === undefined && rest.failed < FAILED_READS_END);
+    return this.rests.get(paneId)?.looked === undefined && (this.failures.get(paneId) ?? 0) < FAILED_READS_END;
   }
 
   /** A read of the resting pane begins. What is returned takes whether it said anything, and counts for this rest only. */
   begin(paneId: string): (said: boolean) => void {
-    const rest: Rest = this.rests.get(paneId) ?? { failed: 0 };
+    const rest: Rest = this.rests.get(paneId) ?? {};
     const began = this.now();
     this.rests.set(paneId, rest);
-    return (said) => { if (said) rest.looked = began; else rest.failed += 1; };
+    return (said) => {
+      if (!said) { this.failures.set(paneId, (this.failures.get(paneId) ?? 0) + 1); return; }
+      rest.looked = began;
+      this.failures.delete(paneId);
+    };
   }
 
   /** Reads the screen of the resting pane. */
@@ -108,9 +114,10 @@ export class RestLooks {
     this.rests.get(paneId)?.cancel?.();
     this.rests.delete(paneId);
     this.answers.delete(paneId);
+    this.failures.delete(paneId);
   }
 
   clear(): void {
-    for (const paneId of [...this.rests.keys(), ...this.answers.keys()]) this.forget(paneId);
+    for (const paneId of [...this.rests.keys(), ...this.answers.keys(), ...this.failures.keys()]) this.forget(paneId);
   }
 }
