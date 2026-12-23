@@ -1,12 +1,13 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Stop } from "../protocol/v1.ts";
+import { Answer, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Stop, type Uploaded } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { keep } from "./upload.ts";
 
 /** Ends a stream when the right to read it ends: takes the stream's own end, answers how to stop waiting for it. */
 export type Until = (end: () => void) => () => void;
@@ -19,7 +20,7 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -56,6 +57,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       const refused = use("POST");
       if (refused) return refused;
+      if (what === "files") {
+        const path = await runtime.running(pane).then(({ folder }) => keep(folder, searchParams.get("name") ?? "", request.body)).catch(() => undefined);
+        return path ? Response.json({ path } satisfies Uploaded)
+          : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
+      }
       const receipt = await acts[what]!(pane, await request.json().catch(() => null));
       if (!receipt) return failure(400, "invalid", `This is no ${what}`);
       if (what === "message") list.expect(pane);

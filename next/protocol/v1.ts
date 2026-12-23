@@ -125,6 +125,10 @@ export type Answer = z.infer<typeof Answer>;
 export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()) });
 export type Message = z.infer<typeof Message>;
 
+/** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
+export const Uploaded = z.object({ path: z.string() });
+export type Uploaded = z.infer<typeof Uploaded>;
+
 /** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: it is at rest. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;

@@ -1,0 +1,26 @@
+import { expect, it } from "bun:test";
+import { belongs, holds } from "./belongs.ts";
+
+const login = ["Fix the login", "npm test -- login", "**The login** works again, see [the test](login.test.ts)."];
+const invoice = ["Write the invoice", "npm test -- login", "The invoice is in out/invoice.pdf."];
+const shown = (...lines: string[]): string => lines.join("\n");
+const loginShown = ["❯ Fix the login", "● Bash(npm test -- login)", "  ⎿  2 pass", "● The login works", "  again, see the test."];
+
+it.each([
+  ["wrapped, marked and without its Markdown", loginShown, [invoice, login], 1],
+  ["the one left before it stands further up", [...loginShown, "❯ Write the invoice", "● The invoice is in out/invoice.pdf."], [login, invoice], 1],
+  ["a line that others said too is no evidence", ["● Bash(npm test -- login)"], [login, invoice], -1],
+  ["a conversation of one line", ["❯ Write the invoice"], [login, invoice.slice(0, 1)], 1],
+  ["short words only as a line of their own", ["❯ yes", "● ok", "yes, the token is okay"], [["on", "token"], ["yes", "ok"]], 1],
+  ["nothing to compare", ["Welcome back!"], [[], login], -1],
+] as const)("knows a terminal's record: %s", (_, lines, records, expected) => {
+  expect(belongs(shown(...lines), records)).toBe(expected);
+});
+
+it("knows the call that a dialog shows a part of", () => {
+  const whole = "command: cd shop &&\ntouch part-40 && \\\ntouch part-41\ndescription: Create the parts";
+  expect(holds(whole, "touch part-40 && \\\ntouch part-41\n\nCreate the parts")).toBe(true);
+  expect(holds("file_path: a.ts\ncontent:\nexport const a = 1;\nexport const b = 2;", "60 export const a = 1;\n61 export const b = 2;")).toBe(true);
+  expect(holds(whole, "rm -r build\nrm -r dist")).toBe(false);
+  expect(holds(whole, "")).toBe(false);
+});

@@ -77,8 +77,9 @@ export class Talk {
   }
 
   async #message(pane: string, { conversation, text, files }: Message): Promise<Result> {
-    const said = [text.trimEnd(), ...files.map((path) => `@${path}`)].filter(Boolean).join(" ");
-    // a file named last leaves the agent's list of files open, and Enter would take one of those
+    // each file as its path on a line of its own: that every agent reads
+    const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
+    // "@src/a" last leaves the agent's list of files open, and Enter would take one of those
     const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
