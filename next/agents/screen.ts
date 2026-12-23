@@ -68,6 +68,12 @@ export function numbered(block: readonly string[]): Row[] | null {
   return rows;
 }
 
+/** Lines without the indent they share. */
+export function dedented(lines: readonly string[]): string {
+  const indent = Math.min(...lines.map((line) => line.search(/\S/)));
+  return lines.map((line) => line.slice(indent)).join("\n");
+}
+
 export interface Cell { char: string; dim: boolean; inverse: boolean }
 
 /** A line's characters with the two styles that tell a program's own words from typed ones. */
