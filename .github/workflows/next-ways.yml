@@ -1,0 +1,41 @@
+name: New client
+# The ways people use the new client (next/ways/ways.ts), at the size of a phone, on Chromium and on WebKit, the engine
+# of every browser on an iPhone. Not a required check while /next is being built; the merge queue does not run it.
+on:
+  pull_request:
+    paths:
+      - 'next/client/**'
+      - 'next/protocol/**'
+      - 'next/ways/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/next-ways.yml'
+permissions:
+  contents: read
+concurrency:
+  group: next-ways-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ways:
+    name: Ways through the new client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - name: Install the packages
+        run: bun install --frozen-lockfile
+      - name: Build the client
+        run: bun --bun vite build next/client
+      - name: Install the browsers
+        run: |
+          bash scripts/ci-drop-microsoft-apt.sh
+          sudo bash scripts/ci-bounded-retry.sh 300 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps webkit
+          bun node_modules/playwright-core/cli.js install --only-shell chromium webkit
+      - name: Walk them
+        run: bun next/ways/run.ts

@@ -1,0 +1,61 @@
+import { join } from "node:path";
+import { type Browser, chromium, type Page, webkit } from "playwright-core";
+import { type ScriptedPc, serve } from "./server.ts";
+import { shop } from "./shop.ts";
+import { WAYS } from "./ways.ts";
+
+/**
+ * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
+ * phone, against the built client (`bun run build`) and scripted PCs. OVIS_WAYS_BROWSER names one of the two.
+ */
+export interface Way {
+  page: Page;
+  /** The PC the page comes from; `pcs` has the others. */
+  pc: ScriptedPc;
+  pcs: Map<string, ScriptedPc>;
+  open: (path?: string) => Promise<void>;
+}
+
+const DIST = join(import.meta.dirname, "../../dist");
+const AT_ONCE = 6;
+const LIMIT_MS = 20_000;
+/** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
+const NOISE = /access control checks|ResizeObserver loop/;
+const words = process.argv.slice(2);
+const ways = Object.entries(WAYS).filter(([name]) => words.every((word) => name.includes(word)));
+const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
+
+async function walk(browser: Browser, way: (typeof WAYS)[string]): Promise<void> {
+  const pcs = shop(), server = serve(() => pcs, DIST);
+  const context = await browser.newContext({ viewport: way.size ?? { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: "en-US" });
+  const faults: string[] = [];
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(5_000);
+    page.on("pageerror", (error) => { if (!NOISE.test(error.message)) faults.push(String(error)); });
+    const walked = way.walk({ page, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
+    await Promise.race([walked, Bun.sleep(LIMIT_MS).then(() => { throw new Error(`Took more than ${LIMIT_MS / 1000} s`); })]);
+    if (faults.length > 0) throw new Error(faults.join("\n"));
+  } finally {
+    await context.close();
+    await server.stop(true);
+  }
+}
+
+let failed = 0;
+const began = performance.now();
+await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] ?? name) === name).map(async ([engine, type]) => {
+  const browser = await type.launch(engine === "chromium" && process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
+  const queue = [...ways];
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, way] = next, start = performance.now();
+      const fault = await walk(browser, way).then(() => null, (error: unknown) => error instanceof Error ? error : new Error(JSON.stringify(error)));
+      if (fault) failed += 1;
+      console.log(`${fault ? "FAIL" : "ok  "} ${engine.padEnd(8)} ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)${fault ? `\n${fault.stack}` : ""}`);
+    }
+  }));
+  await browser.close();
+}));
+console.log(`${ways.length} ways, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(1)} s`);
+process.exit(failed > 0 || ways.length === 0 ? 1 : 0);
