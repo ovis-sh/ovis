@@ -41,6 +41,13 @@ it("reads no dialog where another program has the terminal by now", () => {
   expect(question(`${recorded("1.5.19-command-review").trimEnd()}\nme@pc:~$ \n`)).toBeNull();
 });
 
+it("marks a command that the pane cuts, and none that ends with dots of its own", () => {
+  const command = recorded("1.5.19-command-review");
+  expect(question(command.replace("touch r1.flag", "go test ./..."))).toMatchObject({ about: "go test ./..." });
+  expect(question(command.replace("touch r1.flag", "go test ./..."))).not.toHaveProperty("cut");
+  expect(question(command.replace("   touch r1.flag", "   touch a\nb\nc..."))).toMatchObject({ about: "touch a\nb\nc", cut: true });
+});
+
 it("tells an empty line from a draft", () => {
   const screen = recorded("1.5.32-input-idle-60");
   expect(input(screen)).toBe("empty");

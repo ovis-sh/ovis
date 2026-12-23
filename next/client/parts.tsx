@@ -1,40 +1,48 @@
-import { useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
+import { Check, SquareTerminal } from "lucide-react";
+import type { Status } from "../protocol/v1.ts";
+import logoDark from "./logo-dark.png";
+import logoLight from "./logo-light.png";
+import { t } from "./words.ts";
 
-const DRAWN = {
-  back: <path d="M15 5l-7 7 7 7" />, open: <path d="M9 6l6 6-6 6" />, down: <path d="M12 5v14M5.5 12.500L12 19l6.5-6.5" />, up: <path d="M12 19V5M5.5 11.500L12 5l6.5 6.5" />,
-  plus: <path d="M12 5v14M5 12h14" />, close: <path d="M6 6l12 12M18 6L6 18" />, next: <path d="M5 12h12M12.5 6.500L18 12l-5.5 5.5" />, check: <path d="M5 12.500l4.5 4.500L19 7.5" />,
-  stop: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />, search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
-  folder: <path d="M3 7.500A1.5 1.5 0 014.5 6H9l2 2.200h8.500A1.5 1.5 0 0121 9.700v7.800a1.5 1.5 0 01-1.5 1.500h-15A1.5 1.5 0 013 17.500z" />,
-  chat: <path d="M4 6.500A1.5 1.5 0 015.5 5h13A1.5 1.5 0 0120 6.500v8a1.5 1.5 0 01-1.5 1.500H10l-4 3.500V16H5.500A1.5 1.5 0 014 14.500z" />,
-  terminal: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M7.5 9.500l2.7 2.5-2.7 2.500M12.5 15h4" /></>,
-  file: <><path d="M7 3.500h7l4 4v13H7z" /><path d="M14 3.500v4h4" /></>,
-  settings: <><circle cx="12" cy="12" r="3" /><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z" /></>,
-};
+/** A button that is only its icon: 44px under a finger, less with a mouse. */
+export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
 
-export const Icon = ({ name, size = 22 }: { name: keyof typeof DRAWN; size?: number }) => (
-  <svg className="icon" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{DRAWN[name]}</svg>
-);
+/** Where a phone's header ends. */
+export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
+
+/** The name of the app, for dark and for light; `head` is only the sheep before it. */
+export const Logo = ({ height, head = false }: { height: number; head?: boolean }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none ${head ? "object-cover object-left" : ""}`} style={{ height, width: head ? height * 1.12 : undefined }} src={src} alt="Ovis" />)}</>;
 
 /** The marks of the agents: a new one is its file, named by the agent's id. */
 const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
   .map(([path, svg]) => [path.slice("./marks/".length, -".svg".length), svg]));
 
 /** The agent's mark; an unknown one has its first letter, a plain terminal its icon. */
-export function Mark({ agent, size = 22 }: { agent: { id: string; name: string } | null; size?: number }) {
+export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
   const svg = agent && MARKS.get(agent.id);
-  const style = { width: size, height: size };
-  if (svg) return <i className="mark" style={style} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
-  return <i className="mark" style={style} aria-hidden="true">{agent ? <b>{agent.name.slice(0, 1).toUpperCase()}</b> : <Icon name="terminal" size={size} />}</i>;
+  const given = { className: `mark grid flex-none place-items-center overflow-hidden not-italic ${tint}`, style: { width: size, height: size }, "aria-hidden": true };
+  if (svg) return <i {...given} dangerouslySetInnerHTML={{ __html: svg }} />;
+  return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-xs bg-key text-2xs">{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
+}
+
+/** How a pane stands, as the one small sign the tabs and the list have for it. At rest it has none. */
+export function StatusSign({ status }: { status: Status }): ReactNode {
+  switch (status) {
+    case "working": return <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
+    case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
+    case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
+    case "idle": case "unknown": return null;
+  }
 }
 
 /** Whether the window has the one narrow layout, a phone's: one box at a time. */
-const narrow = matchMedia("(max-width: 899px)");
+const narrow = matchMedia("(max-width: 768px)");
 const onNarrow = (changed: () => void): (() => void) => { narrow.addEventListener("change", changed); return () => narrow.removeEventListener("change", changed); };
 export const useNarrow = (): boolean => useSyncExternalStore(onNarrow, () => narrow.matches);
 
-/** The time, anew every ten seconds, for "8m" and the like. */
-let now = Date.now();
-export const useNow = (): number => useSyncExternalStore((changed) => {
-  const timer = setInterval(() => { now = Date.now(); changed(); }, 10_000);
+/** The time, anew every `every` milliseconds, for "8m" and the like. */
+export const useNow = (every = 10_000): number => useSyncExternalStore((changed) => {
+  const timer = setInterval(changed, every);
   return () => clearInterval(timer);
-}, () => now);
+}, () => Math.floor(Date.now() / every) * every);

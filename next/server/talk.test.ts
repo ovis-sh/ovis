@@ -11,13 +11,14 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   const typed: Input[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: none, running: none, open: none, watched: none, screen: async () => screen(typed.length),
+    kind: "herdr", read: none, history: none, running: none, open: none, watched: none, seen: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
-  const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null));
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null));
   return {
     typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
+    answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -48,6 +49,23 @@ it("gives an agent at work the keys that queue a message, and those that stop it
   await stop();
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
 }, 10_000);
+
+it("answers a question whose program cuts an answer short once its pointer has left it", async () => {
+  const words = "by sea and then on foot over the hill and through the long tunnel to the shop where the parcels are weighed";
+  const [asked, written, first] = await Promise.all(["question", "own-written", "first"].map((name) => recorded(`grok/recordings/1.0.92-${name}.ansi`)));
+  const { answer, typed } = pane("grok", (after) => [asked!, written!][after] ?? first!, (after) => after < 2 ? { status: "blocked" } : { status: "working", mark: "2" });
+  expect(await answer(words)).toBe("delivered");
+  expect(typed).toEqual([{ key: "z" }, { key: "enter" }]);
+}, 10_000);
+
+it("knows a message that went into a queue which shows only how many there are", async () => {
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const queue = (many: number, screen: string): string => `  ┃  1 queued · said long ago\n  ┃  ${many} queued · The first one\n${screen}`;
+  for (const [after, result] of [[2, "delivered"], [1, "unclear"]] as const) {
+    const { message } = pane("opencode", (typed) => typed === 0 ? queue(1, start!) : typed < 3 ? queue(1, draft!.replace("a draft", "The next one")) : queue(after, start!), () => ({ status: "working" }));
+    expect([after, await message("The next one")]).toEqual([after, result]);
+  }
+}, 15_000);
 
 it("presses no Enter where somebody typed into the line just before the words went in", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
