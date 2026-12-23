@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 import { withTestServer } from "../server-test-helpers.ts";
 
 it("lets nobody into /v1 without signing in, nor from another page, and answers a path it does not have in JSON", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
@@ -27,3 +28,13 @@ it("connects to a terminal only who is signed in, from its own page and with an 
   expect(await first("?viewer=v", signedIn)).toBe("refused");
   expect(await first(whole, signedIn)).toEqual({ type: "here", typed: null, goes_on: false });
 }));
+
+it("connects a phone that comes through the relay to a terminal", async () => {
+  const fixture = relayFixture();
+  try {
+    const phone = await relayConnection(fixture, { websocket: fixture.app.context.services.core.socketHandlers });
+    await phone.auth(await relayDevice(fixture));
+    const said: unknown = await phone.openSocket("/v1/panes/p/terminal?viewer=v&columns=80&rows=24").until(() => true);
+    expect(said).toEqual({ type: "here", typed: null, goes_on: false });
+  } finally { await fixture.close(); }
+});
