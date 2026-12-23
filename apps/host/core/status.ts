@@ -262,10 +262,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   const restedAt = lifetime.map<string, number>();
   const statusNow = options.statusNow ?? Date.now;
   const cardsReadOn = (pane: HerdrPane): boolean => readsPromptCards(capabilities(), pane, statusNow() - (restedAt.get(pane.pane_id) ?? -Infinity) < CARD_RESTED_MS);
-  const alert = createPaneAlert({
-    push, logPushError: (error) => { logPushError(error); }, display: (paneId, status) => failures.display(paneId, status), cards: () => cards, prompted: lifetime.set<string>(),
+  const alert = lifetime.register(createPaneAlert({
+    push, logPushError: (error) => { logPushError(error); }, display: (paneId, status) => failures.display(paneId, status), cards: () => cards,
     asking: (paneId) => { const occupant = roster.finishOwner(paneId); return !!occupant?.agent && asking?.(occupant.terminal_id) === true; },
-  });
+  }), told => told.reset());
   /** Before a pane's address goes: push must not take a question carried there to the new one, where no read would end it. */
   const uncarry = (paneId: string): void => {
     const status = cards.uncarry(paneId);

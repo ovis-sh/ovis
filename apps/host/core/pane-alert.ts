@@ -10,7 +10,7 @@ import type { PushService } from "../services/notify/push-payload.ts";
 
 export type PaneAlert = ReturnType<typeof createPaneAlert>;
 
-export function createPaneAlert({ push, logPushError, display, cards, asking, prompted }: {
+export function createPaneAlert({ push, logPushError, display, cards, asking }: {
   push: Pick<PushService, "onStatus" | "closed" | "assume">;
   logPushError: (error: unknown) => void;
   /** the status as it is shown: a turn that failed is none that finished */
@@ -19,9 +19,9 @@ export function createPaneAlert({ push, logPushError, display, cards, asking, pr
   cards: () => Pick<CardWaits, "alerted">;
   /** whether a question card waits in the pane */
   asking: (paneId: string) => boolean;
-  /** panes whose agent stopped at a prompt of its own beside its waiting question card: one more question, told as such */
-  prompted: Set<string>;
 }) {
+  /** panes whose agent stopped at a prompt of its own beside its waiting question card: one more question, told as such */
+  const prompted = new Set<string>();
   /** What web push hears of a pane whose agent told `reported`. */
   const hears = (paneId: string, reported: AgentStatus): AgentStatus => asking(paneId) ? "blocked" : cards().alerted(paneId, reported);
   const alert = (paneId: string, status: AgentStatus): void => {
@@ -45,5 +45,7 @@ export function createPaneAlert({ push, logPushError, display, cards, asking, pr
     push.assume(paneId, told);
   };
   const moved = (from: string, to: string): void => { if (prompted.delete(from)) prompted.add(to); };
-  return Object.assign(alert, { hears, asking, askChanged, moved });
+  /** The runtime was replaced, and its pane IDs name others now. */
+  const reset = (): void => { prompted.clear(); };
+  return Object.assign(alert, { hears, asking, askChanged, moved, reset });
 }
