@@ -16,7 +16,7 @@ it("stops an agent also where the runtime does not know what it does, and does n
   expect(typed).toEqual([{ key: "esc" }]);
 }, 10_000);
 
-it("gives an agent at work the keys that queue a message, one after the other", async () => {
+it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
   const screens = await Promise.all(["start", "draft"].map((name) => Bun.file(join(import.meta.dir, `../agents/opencode/recordings/2.2.2-${name}.ansi`)).text()));
   const typed: Input[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
@@ -27,4 +27,7 @@ it("gives an agent at work the keys that queue a message, one after the other", 
   const given = { request: "a", text: "and the tests", files: [], conversation: null };
   expect(await new Talk(runtime, new Questions(runtime), new Receipts(null)).message("p", given)).toEqual({ request: "a", result: "delivered" });
   expect(typed).toEqual([{ text: "and the tests" }, { key: "ctrl+x" }, { key: "enter" }]);
+  typed.length = 0;
+  await new Talk(runtime, new Questions(runtime), new Receipts(null)).stop("p", { request: "b" });
+  expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
 }, 10_000);

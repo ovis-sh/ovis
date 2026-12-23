@@ -54,7 +54,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, quest
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
-        if (what === "message") list.expect(pane);
+        if (what === "message" && receipt.result !== "refused") list.expect(pane);
         void list.refresh();
         return Response.json(receipt);
       } finally { done?.(); }

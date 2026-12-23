@@ -84,11 +84,13 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  async #message(pane: string, { text, files }: Message, access?: AbortSignal): Promise<Result> {
+  async #message(pane: string, { conversation, text, files }: Message, access?: AbortSignal): Promise<Result> {
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
     // "@src/a" last leaves the agent's list of files open, and Enter would take one of those
     const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
+    // which one a pane is in, nobody here can tell yet
+    if (conversation) return { result: "refused", why: "conversation" };
     let typed = false;
     try {
       let before = await this.#look(pane);
@@ -107,7 +109,7 @@ export class Talk {
       if (held === undefined) await Bun.sleep(PASTE_MS);
       if (!(await this.#see(pane, (now) => now !== null && !now.question && line(now) === (held && "draft"), 1)).seen) return { result: "unclear" };
       access?.throwIfAborted();
-      for (const key of (state.status === "working" && agent?.queueKey || "enter").split(" ")) await this.runtime.type(pane, { key });
+      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter");
 
       const command = words.startsWith("/"), shown = times(before.screen, words);
       let empty = 0;
@@ -138,12 +140,17 @@ export class Talk {
       if (!works(look)) return { result: "delivered" };
       access?.throwIfAborted();
       typed = true;
-      await this.runtime.type(pane, { key: "esc" });
+      await this.#press(pane, look.agent?.stopKey ?? "esc");
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
       return { result: (await this.#see(pane, (now) => !works(now))).seen ? "delivered" : "unclear" };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
+  }
+
+  /** One key, or two parted by a space. */
+  async #press(pane: string, keys: string): Promise<void> {
+    for (const key of keys.split(" ")) await this.runtime.type(pane, { key });
   }
 
   /** What is there now. A dialog that was answered just now is gone a moment before the status says so. */
