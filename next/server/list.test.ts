@@ -11,7 +11,8 @@ const reading: Reading = {
 };
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {
-  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; } };
+  const none = (): never => { throw new Error("The list only reads"); };
+  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, screen: none, history: none, type: none, running: none };
 }
 
 it("keeps the list while the runtime does not answer, and says so", async () => {

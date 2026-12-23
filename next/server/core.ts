@@ -2,7 +2,8 @@ import * as z from "zod/mini";
 import { agentNamed, isAgent } from "../agents/index.ts";
 import type { Pane, Status } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
-import { folderName, type Reading, type Runtime, titleOf } from "./runtime.ts";
+import { attach } from "./core-attach.ts";
+import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
@@ -98,9 +99,15 @@ export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layo
   };
 }
 
+const Single = z.object({
+  address: z.string(), cols: z.number(), rows: z.number(), cwd: z.string(),
+  foreground: z.nullish(z.object({ pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
+});
+
 /** herdr-core, over its socket. */
 export function core(socket: string): Runtime {
   let first: FirstTurns = new Map();
+  const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {
     kind: "herdr-core",
     async read() {
@@ -110,6 +117,22 @@ export function core(socket: string): Runtime {
       const { terminals } = Terminals.parse(list);
       first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
       return { version: (status as { version: string }).version, ...arrange(terminals, layoutOf(app), layoutOf(own), first) };
+    },
+    screen: async (pane) => (await attach(socket, await single(pane))).screen,
+    async history(terminal, lines) {
+      // a program on the alternate screen keeps its own: herdr-core would turn its wheel to read it, in front of whoever looks
+      const { screen, alternate } = await attach(socket, await single(terminal));
+      if (alternate) return Bun.stripANSI(screen);
+      // it answers the whole screen, and so many lines from above that
+      const { text } = z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines }));
+      return text.trimEnd().split("\n").slice(-lines).join("\n");
+    },
+    async type(pane, input) {
+      await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : keys(input.key));
+    },
+    async running(pane) {
+      const { cwd, foreground } = await single(pane);
+      return { folder: foreground?.cwd || cwd, session: null, processes: foreground?.pid ? [{ pid: foreground.pid, argv: foreground.argv ?? [] }] : [] };
     },
   };
 }

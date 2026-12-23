@@ -7,11 +7,34 @@ export interface Reading {
   panes: Pane[];
 }
 
+/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`). */
+export type Input = { text: string } | { key: string };
+
+/** What a runtime knows of the program in front of a pane. */
+export interface Running {
+  folder: string;
+  /** The processes in front, the program's own first. herdr-core tells one, and none where a shell script stands before the program. */
+  processes: { pid: number; argv: string[] }[];
+  /** The conversation its agent reported: an id, or a file. */
+  session: string | null;
+}
+
 /** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
 export interface Runtime {
   readonly kind: Pc["runtime"];
   read(): Promise<Reading>;
+  /** What a pane shows, a line per row with its colours (SGR). The last row is the last one now, wherever somebody scrolled to. */
+  screen(pane: string): Promise<string>;
+  /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. */
+  history(pane: string, lines: number): Promise<string>;
+  /** Types at once. When it fails, nobody knows whether the input arrived. */
+  type(pane: string, input: Input): Promise<void>;
+  running(pane: string): Promise<Running>;
 }
+
+/** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */
+export const pasted = (text: string): string =>
+  `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
 
 /** A path's last part, a Windows path's too. */
 export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
