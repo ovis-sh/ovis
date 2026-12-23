@@ -14,6 +14,8 @@ function boxOn(screen: Screen): Cell[][] {
   const rows = screen.split(/\r?\n/).map(cells);
   while (rows.length > 0 && !words(rows.at(-1)!)) rows.pop();
   const at = rows.findLastIndex((row) => !/^ *┃/.test(words(row)));
+  // where it reaches the top of the pane, some of it may be out of sight
+  if (at < 0) return [];
   return rows.slice(at + 1).map((row) => {
     const line = row.findIndex(({ char }) => char === "┃"), outside = row[line - 1]?.back, inside = row.slice(line + 1);
     // beside a wide conversation stands another column

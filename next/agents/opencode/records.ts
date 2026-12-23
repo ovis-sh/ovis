@@ -64,8 +64,9 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
   const line = ({ id: message, seq, type, data }: Row): Line => {
     const value = JSON.parse(data) as Json;
     // since 2.4 what the model said may stand in rows of its own
-    if (apart && type === "assistant" && !value["content"]?.length) {
-      value["content"] = store.query<{ data: string }, [string]>("SELECT data FROM session_part WHERE message_id = ? ORDER BY ordinal").all(message).map((part) => JSON.parse(part.data));
+    if (apart && type === "assistant") {
+      const parts = store.query<{ data: string }, [string]>("SELECT data FROM session_part WHERE message_id = ? ORDER BY ordinal").all(message);
+      value["content"] = [...parts.map((part) => JSON.parse(part.data) as Json), ...value["content"] ?? []];
     }
     return { at: seq, end: seq + 1, value: { ...value, type } };
   };
