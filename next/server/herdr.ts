@@ -39,7 +39,7 @@ export function herdr(socket: string): Runtime {
     return answer;
   };
   const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
-  const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text;
+  const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text.replaceAll("\r\n", "\n");
   return {
     kind: "herdr",
     async read() {
