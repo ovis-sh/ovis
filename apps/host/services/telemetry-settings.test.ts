@@ -165,7 +165,7 @@ function pc(options: { status?: (path: string) => number; env?: Record<string, s
   if (options.seen !== false) telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
   const tell = (changed: Changed, more: Partial<TelemetrySettingsReading> = {}) => telemetry.change({ settings_reading: reading(changed, { generation: telemetry.status().counts_generation!, ...more }) });
   /** a visit, which is what a finished day waits for */
-  const visit = async () => { await telemetry.active([]); for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve)); };
+  const visit = async () => { await telemetry.active([]); await telemetry["countsSending"]; await telemetry["settingsSending"]; };
   const settings = () => sent.filter(({ path }) => path === "/v1/settings").map(({ body }) => body as TelemetrySettingsUse);
   const saved = () => JSON.parse(readFileSync(join(stateDir, "telemetry.json"), "utf8")) as Record<string, unknown>;
   return { telemetry, sent, clock, tell, visit, settings, saved, stateDir };
@@ -177,7 +177,8 @@ describe("the settings message", () => {
     await visit();
     const before = sent.length;
     tell({ theme: "light" });
-    await new Promise((resolve) => setImmediate(resolve));
+    // a send reaches the receiver's fetch before the change returns
+    expect(telemetry["settingsSending"]).toBeNull();
     expect(sent).toHaveLength(before);
     await visit();
     expect(settings()).toEqual([]);

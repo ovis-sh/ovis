@@ -12,7 +12,6 @@ const allowed: TelemetryStatus = {
   },
 };
 type Changed = TelemetrySettingsReading["changed"];
-const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** one tab, its clock and its timers, and what it told its server */
 function tab(options: { reloaded?: boolean; openedDay?: string; status?: TelemetryStatus | null; fail?: () => unknown } = {}) {
@@ -23,9 +22,16 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
   let openedDay = options.openedDay ?? null;
   let device: string | null = null;
   const sent: TelemetrySettingsReading[] = [];
+  const answers: Promise<unknown>[] = [];
   const count = createSettingsCount({
     on: true,
-    send: (reading) => { sent.push(reading); const error = options.fail?.(); return error === undefined ? Promise.resolve(null) : Promise.reject(error as Error); },
+    send: (reading) => {
+      sent.push(reading);
+      const error = options.fail?.();
+      const answer = error === undefined ? Promise.resolve(null) : Promise.reject(error as Error);
+      answers.push(answer);
+      return answer;
+    },
     device: () => device ??= "a".repeat(32),
     forgetDevice: () => { device = null; },
     kind: () => "phone",
@@ -49,6 +55,8 @@ function tab(options: { reloaded?: boolean; openedDay?: string; status?: Telemet
   count.start(() => changed, options.reloaded === true);
   return {
     count, sent, pass,
+    /** the server's answers so far, heard by the page */
+    answered: () => Promise.allSettled(answers),
     set(next: Changed) { changed = next; count.changed(); },
     show(on: boolean) { visible = on; if (on) count.opened(); else count.left(); },
     device: () => device,
@@ -171,12 +179,12 @@ describe("when a page tells its server which settings are changed", () => {
   test("a reading that was lost is told again a few times, and one refused is not", async () => {
     const lost = tab({ fail: () => new Error("offline") });
     lost.pass(OPENED_MS);
-    for (let turn = 0; turn < 10; turn++) { await settled(); lost.pass(SETTLED_MS); }
+    for (let turn = 0; turn < 10; turn++) { await lost.answered(); lost.pass(SETTLED_MS); }
     expect(lost.sent).toHaveLength(4);
     expect(lost.sent.every(({ opened }) => opened)).toBe(true);
     const refused = tab({ fail: () => Object.assign(new Error("watch only"), { status: 403 }) });
     refused.pass(OPENED_MS);
-    for (let turn = 0; turn < 10; turn++) { await settled(); refused.pass(SETTLED_MS); }
+    for (let turn = 0; turn < 10; turn++) { await refused.answered(); refused.pass(SETTLED_MS); }
     refused.set({ wrapCode: null });
     refused.pass(SETTLED_MS);
     expect(refused.sent).toHaveLength(1);

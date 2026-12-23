@@ -59,8 +59,9 @@ const BY_DEVICE: Partial<Record<TelemetrySettingName, unknown>> = {
   terminalLineHeight: [defaultTerminalLineHeight(true), defaultTerminalLineHeight(false)],
 };
 
+const DEFAULTS: Readonly<Record<string, unknown>> = { ...DEFAULT_SETTINGS };
 function defaultNow(name: TelemetrySettingName): string {
-  const value = JSON.stringify(BY_DEVICE[name] ?? DEFAULT_SETTINGS[name]);
+  const value = JSON.stringify(BY_DEVICE[name] ?? DEFAULTS[name]);
   return value.length > 60 ? createHash("sha256").update(value).digest("hex").slice(0, 12) : value;
 }
 
@@ -89,7 +90,7 @@ describe("which settings are told as changed", () => {
     for (const touch of [true, false]) for (const narrow of [true, false]) for (const smallTerminal of [true, false]) for (const core of [true, false]) {
       const device = { touch, narrow, smallTerminal, core };
       expect(changedSettings(DEFAULT_SETTINGS, device)).toEqual({});
-      expect(changedSettings(sanitizeSettings({}), device)).toEqual({});
+      expect(changedSettings(sanitizeSettings({ ...DEFAULT_SETTINGS }), device)).toEqual({});
       // the picker writes the value a device would have by itself: no change either
       expect(changedSettings({
         ...DEFAULT_SETTINGS, enterSends: !touch, terminalSecretField: touch, terminalMirrorWrap: narrow, terminalImages: core, terminalScrollbackMb: 10,

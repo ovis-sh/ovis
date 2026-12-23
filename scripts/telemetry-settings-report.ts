@@ -54,11 +54,13 @@ const sum = (rows: readonly Row[], column = "installs"): number => rows.reduce((
 const telling = (rows: readonly Row[], since: number): Row[] => rows.filter((row) => Number(row["list"]) >= since);
 
 /** what a setting is when nobody changes it: a change of one that is on is turning it off */
-function defaultOf(setting: keyof typeof DEFAULT_SETTINGS): string {
-  const value = DEFAULT_SETTINGS[setting];
-  if (value === null) return "(by device)";
-  if (typeof value === "object") return "(a list)";
-  return value === "" ? "(none)" : value === true ? "on" : value === false ? "off" : String(value);
+const DEFAULTS: Readonly<Record<string, unknown>> = { ...DEFAULT_SETTINGS };
+function defaultOf(setting: string): string {
+  const value = DEFAULTS[setting];
+  if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "string") return value === "" ? "(none)" : value;
+  if (typeof value === "number") return String(value);
+  return value === undefined ? "(not in this version)" : value === null ? "(by device)" : "(a list)";
 }
 
 /** One line per counted setting, whether anybody changed it or not. */
