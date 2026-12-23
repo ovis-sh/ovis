@@ -101,6 +101,29 @@ describe("the first look at a long transcript", () => {
     for (const path of paths) expect(shown(await look(path))).toEqual(shown(afresh(path)));
   });
 
+  it("keeps no window in memory for the ones that wait their turn", async () => {
+    const paths = [sessionPath(), sessionPath(), sessionPath(), sessionPath()];
+    for (const path of paths) writeFileSync(path, talk(1700, 20_000));
+    expect(statSync(paths[0]!).size).toBeGreaterThan(16 * MB);
+    Bun.gc(true);
+    const before = process.memoryUsage().arrayBuffers;
+    const buffers: { concat: (pieces: readonly Uint8Array[], length?: number) => Buffer<ArrayBuffer> } = Buffer, concat = buffers.concat;
+    let windows = 0, most = 0;
+    // not a spy: one keeps all it returned
+    buffers.concat = (...pieces) => {
+      const made = concat(...pieces);
+      if (made.length < 15 * MB) return made;
+      Bun.gc(true);
+      windows += 1;
+      most = Math.max(most, process.memoryUsage().arrayBuffers - before);
+      return made;
+    };
+    try { await Promise.all(paths.map((path) => look(path))); } finally { buffers.concat = concat; }
+    expect(windows).toBeGreaterThanOrEqual(paths.length);
+    // the window as it is read and as it is judged; each of the three that wait would add one more
+    expect(most).toBeLessThan(3 * 16 * MB);
+  });
+
   it("goes on from what it read when the page that asked is gone", async () => {
     const path = sessionPath();
     writeFileSync(path, talk(4000, 20_000) + talk(20, 10, 4001, 4000));

@@ -939,6 +939,8 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
       carry = Buffer.alloc(0);
       skipping = true;
     }
+    // a copy: a piece of the window would keep all of it in memory while the scan waits for its next turn
+    carry = Buffer.from(carry);
     position = end;
     if (position < stream.length) yield;
   }
