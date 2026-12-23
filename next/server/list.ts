@@ -60,12 +60,12 @@ export class List {
     }
   }
 
-  /** Looks for questions where one is told, and where one was. */
+  /** Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first seconds. */
   async #ask(panes: readonly Pane[]): Promise<void> {
-    const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || this.#asking.has(id))).map(async ({ id }) => {
+    const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
-      const look = await (before && !before.options.length ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
+      const look = await ((before ? !before.options.length : status === "unknown") ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
       return [id, look === undefined ? before : look?.question] as const;
     });
     this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
