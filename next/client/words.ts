@@ -30,6 +30,7 @@ const en = {
     no_agent: "Not sent: no agent runs here.", conversation: "Not sent: the terminal went on to another conversation.", failed: "Not sent.",
   },
   edit: "Edit", cancel: "Cancel", oldOvis: "This box is still being built.", openTerminal: "Open the terminal in the old Ovis",
+  alerts: "Alerts on this device", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   quickReplies: ["continue", "commit and push", "retry"],
 };
 export type Words = typeof en;
@@ -59,6 +60,7 @@ const ko: Words = {
     no_agent: "못 보냈어요. 여기에 에이전트가 없어요.", conversation: "못 보냈어요. 터미널이 다른 대화로 넘어갔어요.", failed: "못 보냈어요.",
   },
   edit: "고치기", cancel: "취소", oldOvis: "이 상자는 아직 만드는 중이에요.", openTerminal: "이전 Ovis에서 터미널 열기",
+  alerts: "이 기기의 알림", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
   quickReplies: ["계속", "커밋하고 푸시", "다시"],
 };
 

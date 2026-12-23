@@ -31,6 +31,7 @@ export const settings = {
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
+  alerts: { questions: all["alertInput"] !== false, finished: oneOf("alertDone", ["off", "long", "always"]) ?? "long", failed: true } as const,
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 

@@ -58,3 +58,73 @@ async function keepPage(answer) {
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
 }
+
+// ── Alerts (next/server/alerts.ts sends them, `Alert` in next/protocol/v1.ts says what is in one) ─────────────────────
+
+const ALERT_WORDS = {
+  en: { elsewhere: "Answered elsewhere.", gone: "The question changed or was answered already. Tap to see it.", unsure: "The answer may not have arrived. Tap to see the question." },
+  ko: { elsewhere: "다른 곳에서 답했어요.", gone: "질문이 바뀌었거나 이미 답했어요. 눌러서 확인하세요.", unsure: "답이 전달되지 않았을 수 있어요. 눌러서 질문을 확인하세요." },
+};
+/** So long the words that stand in for a call that is over stay. */
+const OVER_MS = 8_000;
+const LOOKS = { icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2" };
+const quiet = (alert, body) => self.registration.showNotification(alert.title ?? "Ovis", { ...LOOKS, body, tag: alert.tag, silent: true, renotify: false, data: { ...alert, buttons: [] } });
+
+self.addEventListener("push", (event) => { event.waitUntil(event.data.json().kind === "over" ? takeBack(event.data.json()) : call(event.data.json())); });
+self.addEventListener("notificationclick", (event) => {
+  const { data } = event.notification, option = event.action;
+  event.notification.close();
+  event.waitUntil(option ? answer(data, option) : open(data));
+});
+
+const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => new URL(url).pathname.startsWith(PAGE));
+const watched = async () => (await windows()).some(({ visibilityState }) => visibilityState === "visible");
+
+async function call(alert) {
+  const before = await self.registration.getNotifications({ tag: alert.tag }), silent = await watched();
+  await self.registration.showNotification(alert.title, {
+    ...LOOKS, body: alert.text, tag: alert.tag, data: alert, silent, renotify: !silent,
+    actions: (alert.buttons ?? []).map(({ option, label }) => ({ action: option, title: label })),
+  });
+  // an iPhone keeps the one before beside the new one, whatever its tag
+  for (const old of before) if (old.data?.mark !== alert.mark) old.close();
+}
+
+/** Takes back the call that is over, and no other: a newer one of the same pane stays. */
+async function takeBack(alert) {
+  const shown = await self.registration.getNotifications(), mine = shown.filter(({ data }) => data?.tag === alert.tag && data.mark === alert.mark);
+  // a browser shows words of its own when a push leaves nothing to see
+  if (await watched() || shown.length > mine.length) return mine.forEach((old) => old.close());
+  await quiet({ ...alert, ...mine[0]?.data }, ALERT_WORDS[alert.language].elsewhere);
+  await new Promise((resolve) => { setTimeout(resolve, OVER_MS); });
+  for (const old of await self.registration.getNotifications({ tag: alert.tag })) if (old.data?.mark === alert.mark) old.close();
+}
+
+/** Answers from the alert. Whoever does not hear that it arrived is told so. */
+async function answer(alert, option) {
+  const words = ALERT_WORDS[alert.language], body = JSON.stringify({ request: crypto.randomUUID(), question: alert.question, options: [option], text: null });
+  // a phone that was asleep has no network yet; the PC knows a request that it had before
+  for (const wait of [0, 2_000, 5_000]) {
+    await new Promise((resolve) => { setTimeout(resolve, wait); });
+    try {
+      const said = await fetch(`/v1/panes/${encodeURIComponent(alert.pane)}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      if (said.status >= 500) continue;
+      const result = said.ok ? (await said.json()).result : "unclear";
+      return result === "delivered" ? undefined : unanswered(alert, result === "gone" ? words.gone : words.unsure);
+    } catch { /* once more */ }
+  }
+  await unanswered(alert, words.unsure);
+}
+async function unanswered(alert, body) {
+  // what the pane calls for now says more
+  if ((await self.registration.getNotifications({ tag: alert.tag })).length === 0) await quiet(alert, body);
+}
+
+async function open({ pane }) {
+  const there = pane ? `/next/pane/${encodeURIComponent(pane)}` : PAGE, all = await windows();
+  const window = all.find(({ focused }) => focused) ?? all[0];
+  if (!window) return self.clients.openWindow(there);
+  // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it
+  window.postMessage({ open: there });
+  await window.focus().then(() => window.postMessage({ open: there }), () => self.clients.openWindow(there));
+}

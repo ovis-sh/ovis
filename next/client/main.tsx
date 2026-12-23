@@ -1,6 +1,7 @@
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
+import { alertsOn, tellHere, turnOn } from "./alerts.ts";
 import { Drafts } from "./drafts.ts";
 import { keptUnder } from "./kept.ts";
 import { later } from "./later.ts";
@@ -127,6 +128,11 @@ async function start(): Promise<void> {
   document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
+
+  tellHere();
+  if (alertsOn()) void turnOn().catch((error: unknown) => { console.warn(error); });
+  // somebody tapped an alert
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith("/next/")) go(data.open); });
 
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
