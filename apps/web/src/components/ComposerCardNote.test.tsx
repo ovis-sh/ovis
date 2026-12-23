@@ -171,6 +171,22 @@ it("keeps it while the pane's status reads unknown, which says nothing about the
   expect(shownNote()).toBeNull();
 });
 
+it("shows no refusal that comes back after the wait it is about ended, and shows the next send's", async () => {
+  let answer: (result: string) => void = () => {};
+  const later = new Promise<string>((done) => { answer = done; });
+  const at = (agentStatus: ComposerProps["agentStatus"], result: ReturnType<ComposerProps["onSend"]>): ComposerProps => ({ ...props(null, result), agentStatus });
+  await page.render(<Composer {...at("blocked", later)} />);
+  await send("also run the tests");
+  await page.render(<Composer {...at("working", later)} />);
+  await page.render(<Composer {...at("done", later)} />);
+  await act(async () => { answer(BLOCKED); await later; });
+  expect(shownNote()).toBeNull();
+  expect(page.one<HTMLTextAreaElement>("textarea.composer-text").value).toBe("also run the tests");
+  await page.render(<Composer {...at("done", BLOCKED)} />);
+  await send("also run the tests");
+  expect(shownNote()).toBe(BLOCKED);
+});
+
 it("keeps any other refusal when the agent waits no more", async () => {
   const other = submitNote("submit_timeout", "");
   await page.render(<Composer {...status("blocked", other)} />);

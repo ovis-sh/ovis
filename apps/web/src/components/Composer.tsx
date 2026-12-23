@@ -361,7 +361,7 @@ export function Composer({
     cardNote.current = null;
     setNote((current) => current === kept.note ? null : current);
   }, [card?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a card is its id
-  const keepBlockedNote = useBlockedNote(agentStatus, card !== null, setNote);
+  const waitOf = useBlockedNote(agentStatus, card !== null, setNote);
   const quickOpen = settings.showQuickReplies;
   const quickReplies = quickReplyButtons(settings);
   textRef.current = text;
@@ -744,7 +744,7 @@ export function Composer({
     const sent = text;
     const sentAttachments = attachments;
     let sendId: number | undefined;
-    const askedOf = openCard.current;
+    const askedOf = openCard.current, waitEnded = waitOf();
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (result === true) {
         try {
@@ -767,8 +767,7 @@ export function Composer({
         }
         withheldDraft.current = { key: draftKey, replacements };
       }
-      if (typeof result !== "boolean") setNote(result);
-      keepBlockedNote(result);
+      if (typeof result !== "boolean" && !waitEnded(result)) setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
       // a sent image's label typed again is text
