@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { CLIENT_CODE, findBrowserChecks } from "./browser-checks.ts";
 import { demoOnlyScripts, importClosure, serialBrowserScripts, timingEstimate } from "./ci-browser-parallel.ts";
 import { CI_BROWSER_SHARDS } from "./release-ci-reuse.ts";
-import { uiSuites } from "./soak-part.ts";
 
 const REPO = join(import.meta.dir, "..");
 const TEST = /\.test\.[cm]?[jt]sx?$/;
@@ -34,6 +33,14 @@ const NOT_RUN = /[./-](?:fake|fixture|test-helpers)\.tsx?$|\/fixtures[\w-]*\/|\.
 
 /** What chooses the scripts, runs them and builds the client: a file of scripts/ that one of these loads is every browser script's too. */
 const LANE = ["scripts/ci-browser-select.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page-preload.ts", "scripts/check.ts", "apps/web/vite.config.ts"];
+
+/** ci.yml's browser-main job's list of UI suites, which the other browser parts leave out. */
+function uiSuites(ciYaml: string): string {
+  const ci = Bun.YAML.parse(ciYaml) as { jobs: Record<string, { steps: { name?: string; env?: Record<string, string> }[] }> };
+  const list = ci.jobs["browser-main"]?.steps.find((step) => step.env?.["BROWSER_SCRIPTS"])?.env?.["BROWSER_SCRIPTS"];
+  if (!list) throw new Error("ci.yml's browser-main job names no BROWSER_SCRIPTS");
+  return list;
+}
 
 /** Every script but the UI suites, which ci.yml's browser-main job runs. */
 export function otherScripts(root = REPO): string[] {
