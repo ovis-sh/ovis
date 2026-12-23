@@ -30,6 +30,8 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
   connecting.catch((error: Error) => fail(error.message));
   return promise.finally(() => {
     clearTimeout(timer);
+    // one that opens only now must not ask any more: who asked was told that it failed
+    left = left.subarray(left.length);
     void connecting.then((connection) => connection.end(), () => {});
   });
 }
