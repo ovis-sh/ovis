@@ -94,15 +94,16 @@ function hide(text: string, names: Record<string, string>): string {
 /** An alert of a question calls it `permission` where the question was read by then, else `input`: both are right. */
 const alertOf = (shape: Shape): Shape => typeof shape === "object" && "kind" in shape ? { ...shape, kind: { either: ["=input", "=permission"] } } : shape;
 /** A part of the visit: what it does, and all that comes of it until nothing new came for a while. */
-async function step(name: string, run: () => Promise<unknown>): Promise<void> {
+async function step(name: string, run: () => Promise<unknown>, anew = false): Promise<void> {
   const pushed = pc.push.received.length;
+  if (anew) pc.anew();
   await run();
   news = Date.now();
   for (const end = Date.now() + 8_000; Date.now() - news < 2_000 && Date.now() < end;) await Bun.sleep(50);
   await Promise.all(waiting);
   const asks = name.startsWith("Claude Code asks");
   const over = <T extends { on: number }>({ on, ...line }: T) => ({ ...line, ...(on === sockets - 1 ? {} : { on }) });
-  const now: Line[] = [{ step: name, ...(asks ? { asks } : {}) }, ...sent.map(over), ...asked, ...[...came.values()].map(over),
+  const now: Line[] = [{ step: name, ...(asks ? { asks } : {}), ...(anew ? { anew } : {}) }, ...sent.map(over), ...asked, ...[...came.values()].map(over),
     ...pc.push.received.slice(pushed).map(({ payload }) => ({ pushed: alertOf(shapeOf(payload)) }))];
   // what is read again and answered as before is no news
   const before = new Set(lines.map((line) => JSON.stringify(line)));
@@ -207,14 +208,17 @@ if (version === "0.4.20") {
 }
 const unknown = Object.keys(functions).filter((name) => !(name in CALLS));
 if (unknown.length > 0) throw new Error(`calls.ts says nothing of ${unknown.join(", ")}`);
-/** The functions that are told which PC they ask. */
+/** The functions that may be told which PC they ask: calls.ts says "local", or they have a place for it and take this PC where nothing is said. */
 const ofPc: string[] = [];
 const call = async (name: string, run = functions[name]!, machine = "local"): Promise<void> => {
   const before = answers;
   const calling = async (): Promise<void> => {
-    const args = await (CALLS[name] as Args)(making);
-    if (args.includes("local") && machine === "local") ofPc.push(name);
-    await run(...args.map((arg) => arg === "local" ? machine : arg));
+    const args = [...await (CALLS[name] as Args)(making)];
+    const said = args.indexOf("local");
+    const place = said >= 0 ? said : /\((.*?)\)/s.exec(String(run))![1]!.split(", ").indexOf('machineId = "local"');
+    if (place >= 0) args[place] = machine;
+    if (place >= 0 && machine === "local") ofPc.push(name);
+    await run(...args);
   };
   // a refusal is an answer too: it is written down like any other
   await Promise.race([calling().catch(() => undefined), Bun.sleep(8_000)]);
@@ -238,12 +242,14 @@ await step("The messages it did not send in the browser", async () => {
   }
 });
 await step("Its requests", async () => { for (const name of Object.keys(CALLS)) if (name in functions && typeof CALLS[name] !== "string") await call(name); });
+const others = Object.entries(await OTHERS(making)).flatMap(([route, other]) => code.includes(`api/${route}`) ? [other] : []);
 await step("Its requests to another PC", async () => {
   const machine = await pc.need("machine");
   for (const name of ofPc) await call(name, functions[name], machine);
   for (const [name, run] of Object.entries(panelsOf(machine))) await call(`browser.${name}`, run, machine);
-});
-await step("Its other addresses", async () => { for (const [route, [address, init]] of Object.entries(await OTHERS(making))) if (code.includes(`api/${route}`)) await ask(address, init); });
+  for (const [address] of others) if (address.includes("pane_id=")) await ask(address.replace("/api/", `/api/machines/${machine}/`));
+}, true);
+await step("Its other addresses", async () => { for (const other of others) await ask(...other); });
 socket.close();
 tree.remove();
 await pc.stop();

@@ -15,8 +15,8 @@ export const SHIPPED = ["0.4.20", "0.5.17", "0.5.18", "0.5.19"] as const;
 
 /** One line of a recording: what the client did, or what came to it. Names in braces stand for what differs from run to run. */
 export type Line =
-  /** the part of the visit that begins; `asks`: here Claude Code asks its question */
-  | { step: string; asks?: true }
+  /** the part of the visit that begins; `asks`: here Claude Code asks its question; `anew`: what was made to be moved and closed is made again */
+  | { step: string; asks?: true; anew?: true }
   /**
    * a request, and its answer: a shape, the names of a stream's events with theirs, or the type and length of what is
    * neither. `there`: it is the other PC that answered, whose answers look like this one's own.
@@ -38,6 +38,8 @@ export interface Pc {
   origin: string;
   world: World;
   need: (name: Need) => Promise<string>;
+  /** forgets the terminals, tabs and workspaces it made, which requests moved and closed */
+  anew: () => void;
   /** what this PC asked of the other one (`{machine}`), by path, in order */
   reached: string[];
   /** the endpoint of a browser's subscription, and what was pushed to it */
@@ -109,7 +111,7 @@ async function openedPc(distDir: string | undefined, undo: (() => unknown)[]): P
   const blind = await soon(async () => await made.need("lifetime").then(() => null, String));
   if (blind) throw new Error(`The host does not see its terminals: ${blind}`);
   return {
-    origin, world, push, need: made.need, reached,
+    origin, world, push, need: made.need, anew: made.anew, reached,
     names: () => ({ ...world.names, ...made.made(), home: world.home, push: push.subscription.endpoint, push_key: push.subscription.keys.p256dh, push_auth: push.subscription.keys.auth }),
   };
 }
@@ -224,6 +226,7 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
       step = line.step;
       [before, since] = [since, frames.length];
       pushedBefore = pc.push.received.length;
+      if (line.anew) pc.anew();
       if (line.asks) await pc.world.ask();
     } else if ("sent" in line) {
       const on = line.on ?? sockets.length - 1;
@@ -251,8 +254,10 @@ export async function play(lines: readonly Line[], pc: Pc): Promise<string[]> {
       const [first, on] = [before, line.on ?? sockets.length - 1];
       say(line.came, await oneFits(shape, () => frames.slice(first).flatMap(({ from, frame }) => from === on && frame["type"] === line.came ? [frame] : [])));
     } else {
-      const from = pushedBefore;
-      say("the alert", await oneFits(line.pushed, () => pc.push.received.slice(from).map(({ payload }) => payload)));
+      // an alert of the other PC names it, and has all that one of this PC has: neither may stand for the other
+      const [from, { pushed }] = [pushedBefore, line];
+      const ofAnother = (alert: unknown): boolean => "machine_id" in (alert as object);
+      say("the alert", await oneFits(pushed, () => pc.push.received.slice(from).flatMap(({ payload }) => ofAnother(payload) === ofAnother(pushed) ? [payload] : [])));
     }
   }
   for (const socket of sockets) socket.close();

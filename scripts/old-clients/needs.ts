@@ -9,7 +9,7 @@ export type Need = "pane" | "tab" | "workspace" | "left" | "right" | "split_tab"
  * Makes what one request needs, each thing once: `left` and `right` are the two halves of one new tab. `prompt` is the
  * question on the screen, or a new one, and `machine` a second PC that this one reaches by its address.
  */
-export function maker(world: World, host: string, another: () => { address: string; code: string }): { need: (name: Need) => Promise<string>; made: () => Record<string, string> } {
+export function maker(world: World, host: string, another: () => { address: string; code: string }): { need: (name: Need) => Promise<string>; anew: () => void; made: () => Record<string, string> } {
   const made = new Map<string, string>();
   const read = async <T>(path: string, init?: RequestInit): Promise<T> => await (await fetch(`${host}${path}`, init)).json() as T;
   const post = async <T>(path: string, body: object): Promise<T> => await read<T>(path, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify(body) });
@@ -65,6 +65,7 @@ export function maker(world: World, host: string, another: () => { address: stri
   };
   return {
     made: () => Object.fromEntries(made),
+    anew: () => { for (const name of ["pane", "tab", "workspace", "left", "right", "split_tab", "revision"]) made.delete(name); },
     async need(name) {
       if (!made.has(name) || name === "prompt") {
         const value = await make[name]();
