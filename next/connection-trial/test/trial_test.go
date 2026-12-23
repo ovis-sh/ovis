@@ -170,3 +170,24 @@ func TestThePCNamesTheDeviceAndNotThePhone(t *testing.T) {
 		t.Fatalf("Ovis saw %v", got)
 	}
 }
+
+// The button "a hundred times" runs for minutes. Leaving the app in the middle has to end it, not go on in the pocket.
+func TestTheTrialEndsWhenTheAppLeavesTheScreen(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := start(t, dir, relay(t), "")
+	ph := newPhone(t, p.Code())
+	ended := make(chan struct{})
+	go func() { ph.Trial(50); close(ended) }()
+	time.Sleep(1500 * time.Millisecond)
+	ph.Pause()
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the trial goes on")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if s := ph.State(); !strings.Contains(s, `"Phase":"off"`) {
+		t.Fatalf("still connected: %s", s)
+	}
+}

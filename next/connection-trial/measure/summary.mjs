@@ -14,11 +14,11 @@ for (const run of runs) {
     if (m.Mark === 'back' && outages.length && outages.at(-1)[1] === Infinity) outages.at(-1)[1] = Date.parse(m.At);
   }
   const got = log.filter((e) => e.Kind === 'answered');
-  // An answer tapped while there is no network at all counts from the moment the network is back.
+  // The time without any network does not count.
   const ms = got.map((e) => {
     const end = Date.parse(e.At), start = end - e.Ms;
     const o = outages.find(([a, b]) => end > b && start < b);
-    return Math.round(end - Math.max(start, o ? o[1] : 0));
+    return Math.round(end - start - (o ? o[1] - Math.max(start, o[0]) : 0));
   });
   const connects = log.filter((e) => e.Kind === 'connected' && !e.Steps.some((s) => s.Name === 'pair'));
   const first = log.find((e) => e.Kind === 'connected');

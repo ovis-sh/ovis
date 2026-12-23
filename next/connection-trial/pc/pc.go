@@ -278,13 +278,9 @@ func (p *PC) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// Asked on every request, so a removed phone is out at once even if its tunnel still stands.
 	p.mu.Lock()
-	d := p.pairedLocked(k)
-	var name string
-	if d != nil {
-		name = d.Name
-	}
+	paired := p.pairedLocked(k) != nil
 	p.mu.Unlock()
-	if d == nil {
+	if !paired {
 		http.Error(w, "not paired", http.StatusForbidden)
 		return
 	}
@@ -293,7 +289,7 @@ func (p *PC) serve(w http.ResponseWriter, r *http.Request) {
 		host, _ := os.Hostname()
 		reply(w, map[string]any{"PC": host, "Now": time.Now()})
 	case "/_trial/answer":
-		p.answer(w, r, name)
+		p.answer(w, r, k)
 	case "/_trial/log":
 		// Read whole and written at once: a phone that sends a piece again must not mix it with the first one.
 		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -350,7 +346,7 @@ func (p *PC) pair(w http.ResponseWriter, r *http.Request, k key.NodePublic) {
 	reply(w, "paired")
 }
 
-func (p *PC) answer(w http.ResponseWriter, r *http.Request, name string) {
+func (p *PC) answer(w http.ResponseWriter, r *http.Request, k key.NodePublic) {
 	var in struct{ ID, Choice string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || in.ID == "" {
 		http.Error(w, "bad answer", http.StatusBadRequest)
@@ -358,12 +354,17 @@ func (p *PC) answer(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	from := p.pairedLocked(k)
+	if from == nil { // removed since the question above
+		http.Error(w, "not paired", http.StatusForbidden)
+		return
+	}
 	if old, ok := p.receipts[in.ID]; ok {
 		old.Again = true
 		reply(w, old)
 		return
 	}
-	rec := Receipt{ID: in.ID, Choice: in.Choice, Device: name, At: time.Now()}
+	rec := Receipt{ID: in.ID, Choice: in.Choice, Device: from.Name, At: time.Now()}
 	b, _ := json.Marshal(rec)
 	_, err := p.answers.Write(append(b, '\n'))
 	if err == nil {

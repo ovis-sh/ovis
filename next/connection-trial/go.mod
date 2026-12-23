@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/tailscale/tailcat v0.8.1-0.20261212033556-4b79d11c8ee9
+	go4.org/mem v0.0.0-20240501181205-ae6ca9944745
 	rsc.io/qr v0.2.0
 	tailscale.com v1.107.0-pre.0.20261201224323-cd4f62139953
 )
@@ -86,7 +87,6 @@ require (
 	github.com/u-root/uio v0.0.0-20240224005618-d2acac8f3701 // indirect
 	github.com/vishvananda/netns v0.0.5 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
-	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect

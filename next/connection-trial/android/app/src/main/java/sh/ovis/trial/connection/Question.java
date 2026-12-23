@@ -11,7 +11,7 @@ import android.net.Uri;
 
 /** A question as a notification with two buttons. An answer goes out without the app being opened. */
 public final class Question extends BroadcastReceiver {
-    private static final int SECONDS = 25; // the system lets a tapped button work for about 30
+    private static final int SECONDS = 20; // the system lets a tapped button work for about 30
 
     static void ask(Context context) {
         show(context, new Notification.Builder(context, "question").setContentTitle("테스트를 돌려도 될까요?")

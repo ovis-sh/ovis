@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -75,7 +76,13 @@ public final class MainActivity extends Activity {
     @JavascriptInterface public void postMessage(String what) {
         main.post(() -> {
             if (what.startsWith("send ")) phone.send(what.substring(5));
-            else if (what.equals("trial")) new Thread(() -> phone.trial(100)).start();
+            else if (what.equals("trial")) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // the trial ends when the screen goes off
+                new Thread(() -> {
+                    phone.trial(100);
+                    main.post(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+                }).start();
+            }
             else if (what.equals("alert")) {
                 if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 0);
                 main.postDelayed(() -> Question.ask(getApplicationContext()), 10_000);

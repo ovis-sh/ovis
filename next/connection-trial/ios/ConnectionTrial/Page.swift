@@ -35,7 +35,12 @@ final class PageController: UIViewController, WKScriptMessageHandler, WKNavigati
         switch what {
         case "scan": scan()
         case "alert": Delegate.askSoon()
-        case "trial": DispatchQueue.global().async { Core.shared.phone.trial(100) }
+        case "trial":
+            UIApplication.shared.isIdleTimerDisabled = true // the trial ends when the screen goes off
+            DispatchQueue.global().async {
+                Core.shared.phone.trial(100)
+                DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+            }
         default: if what.hasPrefix("send ") { _ = Core.shared.phone.send(String(what.dropFirst(5))) }
         }
     }

@@ -85,6 +85,7 @@ type Phone struct {
 	saved    saved
 	state    state
 	open     bool // the app is on the screen
+	trial    bool // Trial is running
 	pushing  int  // answers being sent from the lock screen
 	reason   string
 	needed   time.Time // since when a connection is wanted and missing
@@ -139,24 +140,27 @@ func (p *Phone) Forget() {
 }
 
 // Resume says that the app came to the screen, Pause that it left it. Nothing stays connected in between.
-func (p *Phone) Resume() { p.resume("resume") }
-
-func (p *Phone) resume(reason string) {
+func (p *Phone) Resume() {
 	p.mu.Lock()
 	p.open = true
-	p.needLocked(reason)
+	p.needLocked("resume")
 	p.mu.Unlock()
 	p.show()
 }
 
 func (p *Phone) Pause() {
 	p.mu.Lock()
+	p.trial = false // it must not go on connecting behind the person's back
+	p.pauseLocked()
+	p.mu.Unlock()
+	p.Note("pause", "")
+}
+
+func (p *Phone) pauseLocked() {
 	p.open = false
 	if p.drop != nil && p.pushing == 0 {
 		p.drop()
 	}
-	p.mu.Unlock()
-	p.Note("pause", "")
 }
 
 // NetworkChanged says that the system moved to another network, named for the log ("wifi", "cellular").
@@ -243,22 +247,46 @@ func (p *Phone) wait(limit time.Duration, done func() bool) bool {
 	}
 }
 
-// Trial closes and opens the connection so many times, with an answer each time, and measures.
+// Trial closes and opens the connection so many times, with an answer each time, and measures. It ends early when the
+// app leaves the screen.
 func (p *Phone) Trial(times int) {
+	p.mu.Lock()
+	running := p.trial
+	p.trial = true
+	p.mu.Unlock()
+	if running {
+		return
+	}
 	for i := 1; i <= times; i++ {
-		p.Pause()
+		if !p.ifTrial(p.pauseLocked) {
+			break
+		}
 		time.Sleep(time.Second)
-		p.mu.Lock()
-		p.state.Trial = fmt.Sprintf("%d / %d", i, times)
-		p.mu.Unlock()
-		p.resume("trial")
+		if !p.ifTrial(func() {
+			p.state.Trial = fmt.Sprintf("%d / %d", i, times)
+			p.open = true
+			p.needLocked("trial")
+		}) {
+			break
+		}
+		p.show()
 		id := p.Send("trial")
-		p.wait(30*time.Second, func() bool { return !p.unsentLocked(id) })
+		p.wait(30*time.Second, func() bool { return !p.trial || !p.unsentLocked(id) })
 	}
 	p.mu.Lock()
-	p.state.Trial = ""
+	p.trial, p.state.Trial = false, ""
 	p.mu.Unlock()
 	p.show()
+}
+
+// ifTrial does something unless the app has left the screen since the trial began.
+func (p *Phone) ifTrial(do func()) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.trial {
+		do()
+	}
+	return p.trial
 }
 
 func (p *Phone) wantedLocked() bool {

@@ -61,7 +61,7 @@ final class Core: NSObject, PhoneScreenProtocol {
 
 /// A question as a notification with two buttons. An answer goes out without the app being opened.
 final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    private static let seconds = 25 // the system gives a woken app about 30
+    private static let seconds = 20 // the system gives a woken app about 30
 
     func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let center = UNUserNotificationCenter.current()
