@@ -39,6 +39,19 @@ it("shows the question of an agent that has just started, while the runtime does
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
 });
 
+it("shows a dialog that a message opened, however long the agent worked before", async () => {
+  let screen = "", looks = 0;
+  const runtime: Runtime = { ...fake({ reading }), state: async () => ({ agent: "claude", status: "working", mark: "1", since: null }), screen: async () => { looks++; return screen; } };
+  const list = new List(runtime, "desk");
+  await list.refresh();
+  expect(looks).toBe(0);
+  list.expect("p");
+  await list.refresh();
+  screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.356-trust.txt")).text();
+  await list.refresh();
+  expect(list.all()).toMatchObject({ entities: [{}, {}, {}, { kind: "question", pane: "p" }] });
+});
+
 it("ends the stream with the right to read it", async () => {
   let endRight = (): void => {};
   let released = false;
