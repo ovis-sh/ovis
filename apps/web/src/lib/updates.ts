@@ -14,7 +14,10 @@ declare const __APP_REVISION__: string | null;
 
 export function useUpdates(enabled: boolean) {
   const delay = useMemo(() => (status: UpdateStatus | null) => status === null ? 2_000 : status.phase === "idle" && !status.available ? 30_000 : 2_000, []);
-  const { status, setStatus, mounted, refresh } = useServerStatus({ read: fetchUpdateStatus, delay, enabled });
+  const [answers, setAnswers] = useState(true);
+  const onError = useCallback(() => { setAnswers(false); }, []);
+  const onSuccess = useCallback(() => { setAnswers(true); }, []);
+  const { status, setStatus, mounted, refresh } = useServerStatus({ read: fetchUpdateStatus, delay, enabled, onError, onSuccess });
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -113,8 +116,9 @@ export function useUpdates(enabled: boolean) {
   const appRevision = typeof __APP_REVISION__ === "string" ? __APP_REVISION__ : null;
   const shellCopy = appShell() !== null || shellMode() === "relay";
   const reason = reloadReason(appRevision, status, busy, chunkFailed, shellCopy);
-  // asked without `busy`: a check for the next release does not bring this page's files back
-  const behind = reloadReason(appRevision, status, false, chunkFailed, shellCopy) === "updated";
+  // asked without `busy`: a check for the next release does not bring this page's files back. Not while the PC does not
+  // answer: a reload would bring no page at all then, and the connection is what to look at
+  const behind = answers && reloadReason(appRevision, status, false, chunkFailed, shellCopy) === "updated";
   useEffect(() => { setPageBehind(behind); return () => setPageBehind(false); }, [behind]);
   const pair = reloadPair(appRevision, status);
   // read once: this page is what the last reload brought up

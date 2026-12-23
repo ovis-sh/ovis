@@ -31,11 +31,13 @@ function fixture({ auto = true, download = () => new Response("Not Found", { sta
   const before = process.env["OVIS_BUNDLE_MANIFEST"];
   process.env["OVIS_BUNDLE_MANIFEST"] = "https://releases.invalid/manifest.json";
   const asked: string[] = [];
-  const world = { download, sshUp: true, bridge: true, password: false };
+  const world = { download, sshUp: true, bridge: true, password: false, starts: 0, hold: null as Promise<void> | null };
   const spies = [
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (url: unknown) => { asked.push(String(url)); return world.download(); }, { preconnect: fetch.preconnect })),
     spyOn(console, "warn").mockImplementation(() => {}),
     spyOn(SshConnection.prototype, "start").mockImplementation(async function (this: SshConnection, challenge) {
+      world.starts += 1;
+      await world.hold;
       if (!world.sshUp) throw new Error("ssh: connect to host lab.invalid port 22: Connection timed out");
       if (!world.password) return;
       if (!challenge) throw new Error("u@lab.invalid: Permission denied (publickey,password).");
@@ -127,6 +129,28 @@ describe("a helper that cannot be downloaded", () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("leaves the PC with its Update button and tries no more, once automatic updates are turned off: also one that is away", async () => {
+    for (const when of ["in the wait", "in a try to connect", "in the wait of a PC that is away"] as const) {
+      const { manager, inside, runtime, asked, view, world } = fixture();
+      void inside.reconnect(runtime);
+      await until(() => asked.length === 1 && waiting(runtime)(), "the automatic update");
+      world.sshUp = false;
+      const connects = Promise.withResolvers<void>();
+      let trying: Promise<void> | undefined;
+      if (when === "in a try to connect") { world.hold = connects.promise; trying = inside.reconnect(runtime); }
+      if (when === "in the wait of a PC that is away") await until(() => view().error?.includes("Connection timed out") === true, "the PC away");
+      manager.updateSettings({ auto_update_bridges: false });
+      const starts = world.starts;
+      connects.resolve();
+      await trying;
+      await inside.autoChain;
+      expect({ when, ...view() }).toMatchObject({ when, state: "error", action_required: "update_bridge", error: NOT_NOW });
+      expect(runtime.retry).toBeUndefined();
+      expect(world.starts).toBe(starts);
+      for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    }
+  });
+
   it("asks when the setting was turned off while the automatic update ran", async () => {
     const { manager, inside, runtime, asked, view, world } = fixture();
     world.download = () => { manager.updateSettings({ auto_update_bridges: false }); return new Response("", { status: 404 }); };
@@ -186,7 +210,7 @@ describe("a helper that cannot be downloaded", () => {
       left[name] = { error: view().error, told: told.at(-1) };
       for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     }
-    expect(left).toEqual({ disconnect: { error: null, told: null }, cancel: { error: null, told: null }, setting: { error: null, told: null } });
+    expect(left).toEqual({ disconnect: { error: null, told: null }, cancel: { error: null, told: null }, setting: { error: NOT_NOW, told: NOT_NOW } });
   });
 
   it("keeps its promise for an update the person pressed for when automatic updates are turned off, and other words at a cancel", async () => {

@@ -140,6 +140,24 @@ describe("the reload line for a PC that runs another release than this page", ()
       expect((await openDialog()).words()).toBe(UPDATED);
     });
 
+    it("says to check the connection while the PC that runs another release cannot be reached, and that the app was updated once it answers", async () => {
+      let chunkFails: () => void = () => {};
+      const heard = spyOn(lazyChunk, "onLazyChunkFailure").mockImplementation((listener) => { chunkFails = listener; return () => {}; });
+      const clock = spyOn(Date, "now");
+      try {
+        const dialog = await openDialog();
+        expect(dialog.words()).toBe(UPDATED);
+        status.mockRejectedValue(new TypeError("Failed to fetch"));
+        await act(async () => { chunkFails(); });
+        expect(dialog.words()).toBe(NO_CONNECTION);
+
+        status.mockImplementation(async () => managedAt(pcRelease));
+        clock.mockReturnValue(performance.timeOrigin + performance.now() + 6000);
+        await act(async () => { chunkFails(); });
+        expect(dialog.words()).toBe(UPDATED);
+      } finally { clock.mockRestore(); heard.mockRestore(); }
+    });
+
     it("says to check the connection where the PC runs this page's release, or does not answer", async () => {
       pcRelease = PAGE_BUILD;
       expect((await openDialog()).words()).toBe(NO_CONNECTION);

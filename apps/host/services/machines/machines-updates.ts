@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { MachineSettings, PcUpdateAll, PcUpdateOffer, SetupJob } from "../../../../packages/protocol/machines.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
-import { helperSettled, updateCancelled, updatesUnasked } from "./helper-retry.ts";
+import { HELPER_UNAVAILABLE, helperSettled, updateCancelled, updatesUnasked } from "./helper-retry.ts";
 import { CHANGED_OFFER, MachineActionRequired } from "./machine-setup.ts";
 import { ADDRESS_PC_UPDATES, DEFAULT_SESSION_ONLY, HC_MACHINE_MANAGED, INSTALL_FROM_CARD, type JobState, NOT_BRIDGE_APPROVED, NOT_CONNECT_APPROVED, OWN_UPDATES_AT_ONCE, pastThisApp, PcUpdateRefused, type Runtime, TERMINAL } from "./machines-parts.ts";
 import type { MachineManager } from "./machines.ts";
@@ -18,7 +18,7 @@ export type UpdateManager = Readonly<Pick<MachineManager,
   | "stopped" | "stateDir" | "settingsPath" | "preferences" | "installer" | "ownOfferMs" | "ownUpdatePollMs" | "ownUpdateStartMs" | "ownUpdateCheckMs"
   | "updateQueued" | "autoQueued" | "ownViaSetup" | "ownWaiting"
   | "mayConnect" | "mayManageBridge" | "updateRunning" | "mayStartOwn" | "ownRunning" | "queueOwn" | "nextOwn"
-  | "setup" | "install" | "cancelJob" | "updateOffer" | "updateOwn" | "updateBridge" | "settings" | "emit">> & {
+  | "setup" | "install" | "cancelJob" | "updateOffer" | "updateOwn" | "updateBridge" | "settings" | "disconnect" | "emit">> & {
   readonly machines: ReadonlyMap<string, Runtime>;
   readonly jobs: ReadonlyMap<string, JobState>;
   autoChain: MachineManager["autoChain"];
@@ -103,7 +103,14 @@ export class MachineUpdates {
     writeFileSync(tmp, JSON.stringify(this.manager.preferences), { mode: 0o600 });
     renameSync(tmp, this.manager.settingsPath);
     for (const runtime of this.manager.machines.values()) {
-      if (runtime.awaitsHelper && !updatesUnasked(runtime, this.manager.preferences.auto_update_bridges)) { helperSettled(runtime); this.manager.emit(); }
+      if (!runtime.awaitsHelper || updatesUnasked(runtime, this.manager.preferences.auto_update_bridges)) continue;
+      helperSettled(runtime);
+      // an update that runs, or is next, ends by itself; one between two tries ends here, as one that no try follows
+      if (runtime.machine.state === "reconnecting" && ![...this.manager.jobs.values()].some((j) => j.runtime === runtime && !TERMINAL.has(j.public.phase))) {
+        this.manager.disconnect(runtime);
+        runtime.machine.state = "error"; runtime.machine.error = HELPER_UNAVAILABLE; runtime.machine.action_required = "update_bridge";
+      }
+      this.manager.emit();
     }
     return this.manager.settings();
   }

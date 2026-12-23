@@ -157,7 +157,9 @@ export const settingChanges = (): void => {
   if (changes > 1) return;
   changes += 1;
   automatic = !automatic;
-  if (pc.awaitsHelper && !updatesUnasked(pc, automatic)) helperSettled(pc);
+  if (!pc.awaitsHelper || updatesUnasked(pc, automatic)) return;
+  helperSettled(pc);
+  if (row === "waits" || row === "connects") asks();
 };
 
 export const nobodyIsUpdatedUnasked = (): boolean => !unasked;
