@@ -15,10 +15,18 @@ interface Dialog {
   own: string[] | null;
 }
 
-const KEYS = /^(?:↑\/↓ Navigate(?: · (?:← Back|→ Next|space Toggle|enter (?:Select|Submit|Submit All|Write-in|Confirm)|esc Skip|tab Amend|ctrl\+g edit\/expand(?: command)?|f full diff|ctrl\+r Review))+|enter Submit(?: All)? · esc Back)$/;
+const HINTS = ["← Back", "→ Next", "space Toggle", "enter Select", "enter Submit", "enter Submit All", "enter Write-in", "enter Confirm", "esc Skip", "esc Back", "tab Amend", "ctrl+g edit/expand", "ctrl+g edit/expand command", "f full diff", "ctrl+r Review"];
+/** Whether these are a dialog's keys, all of them known. The line does not wrap: what a narrow pane has no room for is not there. */
+function areKeys(line: string, pane: number): boolean {
+  const cut = Bun.stringWidth(line) >= pane - 2, [first, ...hints] = line.trim().replace(/ ·$/, "").split(" · ");
+  return (first === "↑/↓ Navigate" || /^enter Submit(?: All)?$/.test(first!)) && hints.length > 0
+    && hints.every((hint, at) => HINTS.some((known) => known === hint || cut && at === hints.length - 1 && known.startsWith(hint)));
+}
 /** Under the keys: `esc to cancel` and the model at the right, or a status line of the person's own. */
 const STATUS = /^esc to cancel\b|^\S.* · | {8,}\S/;
 const POINTER = /^( *)[>▸] /;
+/** Before a number: `> notes.txt` may be the end of a command that an answer names. */
+const NUMBERED = /^( *)[>▸] (?=\d+\. )/;
 const WRITE = "Write-in...";
 const TIP = "shift+tab to auto-approve file edits";
 const HIDDEN = /^\s*⋯ \(\d+ lines? hidden\)$/;
@@ -27,28 +35,28 @@ function dialogOn(screen: Screen): Dialog | null {
   const lines = linesOf(screen);
   const pane = Math.max(...lines.map((line) => Bun.stringWidth(line)));
   const keysAt = lines.findLastIndex((line) => /^ *(?:↑\/↓ Navigate|enter Submit)\b/.test(line));
-  const after = lines.slice(keysAt), gap = after.findIndex((line, at) => !line || STATUS.test(line) && at > 0);
-  const keys = joined(gap < 0 ? after : after.slice(0, gap)), under = gap < 0 ? [] : after.slice(gap).filter(Boolean);
-  if (keysAt < 0 || !KEYS.test(keys) || under.length > 2 || !under.every((line) => STATUS.test(line))) return null;
+  const keys = lines[keysAt] ?? "", under = lines.slice(keysAt + 1).filter(Boolean);
+  if (keysAt < 0 || !areKeys(keys, pane) || under.length > 2 || !under.every((line) => STATUS.test(line))) return null;
 
   const rule = lines.findLastIndex((line, at) => at > 0 && at < keysAt && /^─{8,}$/.test(line) && /^[A-Z][^.:]{0,62}$/.test(lines[at - 1]!));
   const folder = lines.findLastIndex((line) => line === "Accessing workspace:");
   // of a file higher than the pane the title is gone, and what is left is a part
-  const low = rule < 0 && folder < 0 && /f full diff/.test(keys);
+  const file = /· f/.test(keys), low = rule < 0 && folder < 0 && file;
   if (rule < 0 && folder < 0 && !low) return null;
   const body = lines.slice(Math.max(rule, folder) + 1, keysAt);
-  const editor = body.findLastIndex((line) => line === "  Your answer:"), open = keys.startsWith("enter");
+  const editor = body.findLastIndex((line) => line === "  Your answer:"), open = keys.trimStart().startsWith("enter");
   if (open !== editor >= 0) return null;
 
   const list = open ? body.slice(0, editor) : body;
   while (list.at(-1) === "") list.pop();
-  const marked = list.findLastIndex((line) => POINTER.test(line));
-  const plain = list.map((line) => line.replace(POINTER, "$1  "));
+  const pointer = folder > rule ? POINTER : NUMBERED;
+  const marked = list.findLastIndex((line) => pointer.test(line));
+  const plain = list.map((line) => line.replace(pointer, "$1  "));
   const first = folder > rule ? list.findLastIndex((line) => !line) + 1 : plain.findLastIndex((line) => /^ +1\. /.test(line));
   // a long answer goes on at the left edge, parted at a space or behind a hyphen
   const block = plain.slice(first).join("\n").replace(/(\w-)?\n(?=\S)/g, (_, hyphen?: string) => hyphen ?? " ").split("\n");
   const rows = folder > rule ? block.map((line) => ({ label: line.trim(), more: [], indent: 2 })) : numbered(block);
-  if (first < 0 || !rows || rows.length < 2 || marked < first || list.slice(first).filter((line) => POINTER.test(line)).length !== 1) return null;
+  if (first < 0 || !rows || rows.length < 2 || marked < first || list.slice(first).filter((line) => pointer.test(line)).length !== 1) return null;
   const cursor = plain.slice(first, marked + 1).filter((line) => folder > rule || /^ +\d+\. /.test(line)).length - 1;
   const labels = rows.map(({ label, more, indent }) => joined([label, ...more], pane - indent));
   const head = list.slice(0, first);
@@ -74,7 +82,13 @@ function dialogOn(screen: Screen): Dialog | null {
   const text = joined(head.slice(asks));
   if (!text.endsWith("?")) return null;
   const about = head.slice(0, asks).filter((line) => line.trim() !== TIP && line !== "Requesting permission for:");
-  const cut = low || about.some((line) => HIDDEN.test(line));
+  while (about.at(-1) === "") about.pop();
+  // Dots stand for the rest of a command that fills its part of the pane: those of `go test ./...` are its own. A path is cut
+  // where the pane ends, which leaves out the counts behind it
+  const path = about.find(Boolean) ?? "", dots = !file && about.filter(Boolean).length > 2 && about.at(-1)!.endsWith("...");
+  if (dots) about.push(about.pop()!.slice(0, -3));
+  const short = dots || file && Bun.stringWidth(path) >= pane && !/\S {2}[+-]/.test(path);
+  const cut = low || short || about.some((line) => HIDDEN.test(line));
   return {
     ...on,
     asked: { text, about: paragraphs(about.filter((line) => !HIDDEN.test(line))).map(dedented).join("\n\n").trimStart() || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) },
@@ -112,6 +126,6 @@ export function input(screen: Screen): "empty" | "draft" | null {
   const end = lines.findLastIndex((line) => /^─{8,}$/.test(line));
   const top = lines.findLastIndex((line, at) => at < end && /^─{8,}$/.test(line));
   const under = lines.slice(end + 1).filter(Boolean);
-  if (top < 0 || !/^[>!](?: |$)/.test(lines[top + 1]!) || under.length === 0 || under.length > 3 || KEYS.test(joined(under.slice(0, 1)))) return null;
+  if (top < 0 || !/^[>!](?: |$)/.test(lines[top + 1]!) || under.length === 0 || under.length > 3 || areKeys(under[0]!, Bun.stringWidth(lines[end]!))) return null;
   return lines.slice(top + 1, end).join("") === ">" ? "empty" : "draft";
 }

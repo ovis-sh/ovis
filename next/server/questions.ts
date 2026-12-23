@@ -1,5 +1,5 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
-import { agentOf } from "../agents/index.ts";
+import { agentOf, sameQuestion } from "../agents/index.ts";
 import type { Question } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
@@ -22,7 +22,7 @@ export const alike = (one: Question, other: Question): boolean =>
 
 /** For so many questions it is remembered what became of them. */
 const KEPT = 1_000;
-function keep(map: Map<string, number>, id: string, value: number): void {
+function keep<T>(map: Map<string, T>, id: string, value: T): void {
   map.set(id, value);
   if (map.size > KEPT) map.delete(map.keys().next().value!);
 }
@@ -37,6 +37,8 @@ export class Questions {
   #answered = new Map<string, number>();
   /** When each was seen here first. */
   #seen = new Map<string, number>();
+  /** By pane, the dialog of the last look. */
+  #last = new Map<string, { mark: string; asked: Asked }>();
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
@@ -46,17 +48,20 @@ export class Questions {
       const state = await this.runtime.state(pane);
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
-      const agent = agentOf(state.agent), shown = agent?.question?.(screen);
+      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
+      // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
+      const same = shown && last?.mark === state.mark && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
-      if (shown?.cut) {
-        whole = await this.chats.whole(pane, shown.about ?? "").catch(() => null);
+      if (told?.cut) {
+        whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);
         if (JSON.stringify(agent?.question?.(screen)) !== JSON.stringify(shown)) continue;
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const read = shown ?? (state.status === "blocked" ? UNREADABLE : null);
+      if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
+      const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
       if (!read) return { state, agent, screen, question: null };
       const { cut, ...asked } = read, question = this.#question(pane, state, asked);
       // nobody may answer the whole who saw only a part of it

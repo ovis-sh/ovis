@@ -111,5 +111,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       const { width, height } = (await layout(pane)).area;
       return width !== NO_WINDOW.width || height !== NO_WINDOW.height;
     },
+    // only a look in its own window counts for herdr
+    seen: async () => false,
   };
 }

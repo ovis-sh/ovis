@@ -144,6 +144,10 @@ export type Uploaded = z.infer<typeof Uploaded>;
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
+/** POST /v1/panes/:pane/seen, of a pane that is `done`: somebody looked at the work that ended at its `since`. It is `idle` then, on every device. */
+export const Seen = z.object({ since: z.nullable(time) });
+export type Seen = z.infer<typeof Seen>;
+
 /**
  * What became of an answer or a message, only as far as the PC could see it on the screen:
  *   delivered  the program took it

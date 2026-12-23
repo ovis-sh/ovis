@@ -22,10 +22,8 @@ export class List {
   #asking = new Map<string, Question>();
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
-  readonly #rests: Rests;
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats)) {
-    this.#rests = new Rests(runtime, chats);
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats)) {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
 
@@ -50,6 +48,12 @@ export class List {
     this.#expected.set(pane, Date.now() + EXPECTED_MS);
   }
 
+  /** Somebody looked at the work of `pane` that ended at `since`. */
+  async seen(pane: string, since: number | null): Promise<void> {
+    await this.rests.seen(pane, since);
+    void this.refresh();
+  }
+
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */
   refresh(): Promise<void> {
     return this.#reading ??= this.#read().finally(() => { this.#reading = undefined; });
@@ -72,7 +76,7 @@ export class List {
       const { version, workspaces, panes } = await this.runtime.read();
       const [chats] = await Promise.all([this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...workspaces, ...this.#rests.of(panes).map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...this.#asking.values()]);
+      this.#take([this.#pc, ...workspaces, ...this.rests.of(panes).map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...this.#asking.values()]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };
