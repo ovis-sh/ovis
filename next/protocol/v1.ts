@@ -27,6 +27,8 @@ export const Pc = z.object({
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
   workspaces: z.array(id),
+  /** The other PCs this one passes requests on to: each answers all of /v1 under /pc/:id. */
+  others: z.optional(z.array(z.object({ id, name: z.string() }))),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -49,6 +51,12 @@ export const Pane = z.object({
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
   chat: z.optional(z.string()),
+  /** When its status became what it is, where that is known. */
+  since: z.optional(time),
+  /** The last words of an agent that is `done`, one line. */
+  said: z.optional(z.string()),
+  /** The next message the program proposes by itself. */
+  suggestion: z.optional(z.string()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -182,6 +190,10 @@ export const Chat = z.object({
   after: z.nullable(z.string()),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
+
+/** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */
+export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string() })) });
+export type Commands = z.infer<typeof Commands>;
 
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
 export const Detail = z.object({ text: z.string() });
