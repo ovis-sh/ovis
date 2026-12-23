@@ -1,7 +1,7 @@
 import * as z from "zod/mini";
 import { agentNamed } from "../agents/index.ts";
 import { Status } from "../protocol/v1.ts";
-import { ask } from "./ask.ts";
+import { ask as askOne } from "./ask.ts";
 import { pasted, type Runtime, titleOf } from "./runtime.ts";
 
 const text = z.nullish(z.string());
@@ -31,12 +31,19 @@ const Read = z.object({ read: z.object({ text: z.string() }) });
 
 /** herdr 1, over its socket. */
 export function herdr(socket: string): Runtime {
-  const info = async (pane_id: string) => Info.parse(await ask(socket, "pane.get", { pane_id })).pane;
-  const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask(socket, "pane.read", { pane_id, ...how })).read.text;
+  let last: Promise<unknown> = Promise.resolve();
+  /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
+  const ask = (method: string, params?: object): Promise<unknown> => {
+    const answer = last.then(() => askOne(socket, method, params));
+    last = answer.catch(() => {});
+    return answer;
+  };
+  const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
+  const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text;
   return {
     kind: "herdr",
     async read() {
-      const { version, workspaces, panes } = Snapshot.parse(await ask(socket, "session.snapshot")).snapshot;
+      const { version, workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
       return {
         version,
         workspaces: workspaces.map(({ workspace_id: id, label }) => ({
@@ -59,11 +66,11 @@ export function herdr(socket: string): Runtime {
     },
     history: (pane, lines) => text(pane, { source: "recent_unwrapped", lines }),
     async type(pane_id, input) {
-      if ("key" in input) await ask(socket, "pane.send_keys", { pane_id, keys: [input.key] });
-      else await ask(socket, "pane.send_text", { pane_id, text: pasted(input.text) });
+      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
+      else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
     },
     async running(pane) {
-      const [{ foreground_cwd, cwd, agent_session }, answer] = await Promise.all([info(pane), ask(socket, "pane.process_info", { pane_id: pane })]);
+      const [{ foreground_cwd, cwd, agent_session }, answer] = await Promise.all([info(pane), ask("pane.process_info", { pane_id: pane })]);
       const { foreground_process_group_id: own, foreground_processes: processes } = Processes.parse(answer).process_info;
       return {
         folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null,
