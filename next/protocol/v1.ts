@@ -228,6 +228,7 @@ export type Folder = z.infer<typeof Folder>;
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
+const language = z.enum(["en", "ko"]);
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. */
 export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean() });
 export type AlertWishes = z.infer<typeof AlertWishes>;
@@ -242,21 +243,22 @@ export const AlertKey = z.object({ key: z.string() });
 export type AlertKey = z.infer<typeof AlertKey>;
 
 /**
- * PUT /v1/alerts, what the browser's PushSubscription has, and again whenever something of it changes and at each start:
- * the PC forgets a device that its push service has given up. DELETE /v1/alerts?endpoint= ends it. `over`: the device takes an alert back
+ * PUT /v1/alerts, what the browser's PushSubscription has, and again whenever something of it changes. 410: its push
+ * service has given this address up, subscribe anew. DELETE /v1/alerts?endpoint= ends it. `over`: the device takes an alert back
  * when it is told that it is over; one that must show whatever it is sent leaves this out.
  */
-export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p256dh: z.string(), auth: z.string() }), language: z.enum(["en", "ko"]), wishes: AlertWishes, over: z.optional(z.boolean()) });
+export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p256dh: z.string(), auth: z.string() }), language, wishes: AlertWishes, over: z.optional(z.boolean()) });
 export type AlertDevice = z.infer<typeof AlertDevice>;
 
 /**
  * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. Its `buttons` answer
  * the `question` with one option each, as by POST /v1/panes/:pane/answer; there are some only where the text says all that
- * it is about. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere.
+ * it is about. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere. `language` is for the
+ * device's own words.
  */
 export const Alert = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("call"), tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))) }),
-  z.object({ kind: z.literal("over"), tag: z.string(), mark: z.string() }),
+  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))) }),
+  z.object({ kind: z.literal("over"), language, tag: z.string(), mark: z.string() }),
 ]);
 export type Alert = z.infer<typeof Alert>;
 

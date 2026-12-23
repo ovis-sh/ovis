@@ -12,11 +12,13 @@ const LASTING_S = 12 * 3600, PASSING_S = 3600;
 const AGAIN_MS = [2_000, 10_000, 30_000, 120_000, 600_000];
 /** So many panes of one device have a topic at Google at once, which drops the alerts of any other. */
 const MOST_TOPICS = 4;
+/** So many addresses that are gone are remembered. */
+const MOST_GONE = 50;
 const SUBJECT = "https://github.com/ovis-sh/ovis";
 
 const Keys = z.object({ publicKey: z.string(), privateKey: z.string() });
-/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. */
-const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()) });
+/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. */
+const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()) });
 type Device = z.infer<typeof Device>;
 
 /** What a device may do now; null: it is not let in any more. */
@@ -53,20 +55,21 @@ export class Push {
 
   /** The devices that may be told now. `answers`: it may also answer. */
   devices(): (Device & { answers: boolean })[] {
-    return this.#all().flatMap((device) => { const access = this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
+    return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
   }
 
-  subscribe(device: AlertDevice, owner: string | null): boolean {
+  subscribe(device: AlertDevice, owner: string | null): "taken" | "invalid" | "gone" {
     // a browser has only addresses with https here; anything else would have this PC knock on doors in its own network
-    if (!URL.canParse(device.endpoint) || new URL(device.endpoint).protocol !== "https:") return false;
-    if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return false;
+    if (!URL.canParse(device.endpoint) || new URL(device.endpoint).protocol !== "https:") return "invalid";
+    if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
+    if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
     this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner }]);
-    return true;
+    return "taken";
   }
 
   /** `owner` ends its own; the person at this PC ends any. */
   unsubscribe(endpoint: string, owner: string | null): void {
-    this.#put(this.#all().filter((device) => device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
+    this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
   }
 
   /** Sends `alert`, again and again while the push service is busy and it is `still` true. */
@@ -76,7 +79,10 @@ export class Push {
       const device = this.devices().find((one) => one.endpoint === endpoint);
       if (!device || !still()) return;
       const status = await this.#post(device, alert, lasting ? LASTING_S : PASSING_S).catch(() => null);
-      if (status === 404 || status === 410) return this.#put(this.#all().filter((one) => one.endpoint !== endpoint));
+      if (status === 404 || status === 410) {
+        const others = this.#all().filter((one) => one.endpoint !== endpoint), gone = others.filter((one) => one.gone);
+        return this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
+      }
       if (status !== null && status !== 429 && status < 500) return;
     }
   }

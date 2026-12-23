@@ -76,7 +76,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
     if (request.method === "DELETE") push.unsubscribe(endpoint ?? "", owner);
     else if (request.method === "PUT") {
       const given = AlertDevice.safeParse(await request.json().catch(() => null));
-      if (!given.success || !push.subscribe(given.data, owner)) return failure(400, "invalid", "This is no device for alerts");
+      const result = given.success ? push.subscribe(given.data, owner) : "invalid";
+      if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
     void alerts.follow();
     return new Response(null, { status: 204 });

@@ -52,7 +52,7 @@ async function start(...entities: Entity[]) {
 async function subscribe({ push, alerts }: Awaited<ReturnType<typeof start>>, name: string, more?: Partial<AlertDevice>, owner: string | null = null) {
   const one = browser(name, more);
   browsers.push(one);
-  expect(push.subscribe(one.device, owner)).toBe(true);
+  expect(push.subscribe(one.device, owner)).toBe("taken");
   await alerts.follow();
   return one.heard;
 }
@@ -75,7 +75,7 @@ it("calls for a question after ten seconds with a yes and a no, once, and takes 
   await pass(8);
   expect(phone).toEqual([]);
   await pass(4);
-  const call = { kind: "call" as const, tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "Do you want to proceed?\nbun test", question: "q1", buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] };
+  const call = { kind: "call" as const, language: "en" as const, tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "Do you want to proceed?\nbun test", question: "q1", buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] };
   expect(phone).toEqual([call]);
   expect(safari).toMatchObject([{ buttons: [{ label: "예" }, { label: "아니요" }] }]);
   // the same question has another id after a new start of Ovis, and is not told again
@@ -84,7 +84,7 @@ it("calls for a question after ten seconds with a yes and a no, once, and takes 
   expect(phone).toHaveLength(1);
   tell({ type: "change", put: [pane("working")], gone: ["question:q2"] });
   await pass(1);
-  expect(phone.slice(1)).toEqual([{ kind: "over", tag: "p", mark: (phone[0] as { mark: string }).mark }]);
+  expect(phone.slice(1)).toEqual([{ kind: "over", language: "en", tag: "p", mark: (phone[0] as { mark: string }).mark }]);
   expect([safari.length, none.length]).toEqual([1, 0]);
   // answered within the ten seconds: nobody hears anything
   put(pane("blocked"), question({ about: "ls" }));
@@ -134,7 +134,7 @@ it("calls for the end of a long turn and for an error, not for what was there be
   await pass(55);
   expect(phone).toEqual([]);
   await pass(10);
-  expect(phone).toEqual([{ kind: "call", tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "All tests pass." }]);
+  expect(phone).toEqual([{ kind: "call", language: "en", tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "All tests pass." }]);
   busy = true;
   put(pane("done", { failed: true }));
   await pass(120);
@@ -169,6 +169,7 @@ it("tries again while the push service is busy, and lets go of a device that is 
   expect(ovis.push.devices()).toEqual([]);
   await ovis.alerts.follow();
   expect(listening).toBe(false);
+  expect(ovis.push.subscribe(browsers[0]!.device, null)).toBe("gone");
   // the way into the PC's own network
-  expect(ovis.push.subscribe({ ...browser("x").device, endpoint: "http://192.168.0.1/admin" }, null)).toBe(false);
+  expect(ovis.push.subscribe({ ...browser("x").device, endpoint: "http://192.168.0.1/admin" }, null)).toBe("invalid");
 });

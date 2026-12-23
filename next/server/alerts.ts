@@ -112,8 +112,11 @@ export class Alerts {
     this.#calls.delete(call.pane.id);
     if (call.kind !== "question" || call.to.length === 0) return;
     this.#keep();
-    const back: Alert = { kind: "over", tag: call.pane.id, mark: call.mark };
-    for (const device of this.push.devices()) if (device.over && call.to.includes(device.endpoint)) void this.push.send(device.endpoint, back, { lasting: true });
+    this.#takeBack(call.pane.id, call.mark, call.to);
+  }
+
+  #takeBack(tag: string, mark: string, to: readonly string[]): void {
+    for (const { endpoint, over, language } of this.push.devices()) if (over && to.includes(endpoint)) void this.push.send(endpoint, { kind: "over", language, tag, mark }, { lasting: true });
   }
 
   /** The questions that were told before Ovis was started anew: what still waits is not told again, what does not is taken back. */
@@ -123,7 +126,7 @@ export class Alerts {
     for (const { pane, mark, to } of kept) {
       const call = this.#calls.get(pane);
       if (call?.mark === mark) call.to.push(...to);
-      else for (const device of this.push.devices()) if (device.over && to.includes(device.endpoint)) void this.push.send(device.endpoint, { kind: "over", tag: pane, mark }, { lasting: true });
+      else this.#takeBack(pane, mark, to);
     }
   }
 
@@ -141,7 +144,7 @@ const WORDS = {
 };
 
 function alertOf({ kind, mark, pane, question }: Call, { language, answers }: { language: "en" | "ko"; answers: boolean }): Alert {
-  const words = WORDS[language], base = { tag: pane.id, mark, pane: pane.id, title: short(pane.title || pane.agent?.name || "Ovis", 200) };
+  const words = WORDS[language], base = { language, tag: pane.id, mark, pane: pane.id, title: short(pane.title || pane.agent?.name || "Ovis", 200) };
   if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
   const whole = [question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
   const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
