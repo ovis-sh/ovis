@@ -74,8 +74,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
   };
 }
 
-/** A line that says nothing, so that no proxy takes a quiet stream for a dead one. */
-const PULSE_MS = 15_000;
+/** A line that says nothing: no proxy takes a quiet stream for a dead one, and a phone soon knows that a PC fell silent. */
+const PULSE_MS = 3_000;
 
 /**
  * The list, as it changes. Nothing is kept for a reader: what is told is written when it reads, and who was slower than

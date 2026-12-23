@@ -17,6 +17,8 @@ export class ScriptedPc {
   readonly asked = new Map<string, number>();
   /** Off: every request ends without an answer. */
   off = false;
+  /** Hung: nothing is answered or said, and nothing closes either. */
+  hung = false;
   /** Loses the answer to the next so many requests that type, after they were carried out. */
   loseNext = 0;
   /** Before every answer. */
@@ -66,6 +68,7 @@ export class ScriptedPc {
 
   async fetch(request: Request, path: string, query: URLSearchParams): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
+    if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
@@ -132,16 +135,17 @@ export class ScriptedPc {
 
   #events(): Response {
     const encoder = new TextEncoder();
-    let reader: { tell(event: Event): void; end(): void };
+    let reader: { tell(event: Event): void; end(): void }, pulse: ReturnType<typeof setInterval>;
     const readers = this.#readers;
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
         const tell = (event: Event): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        reader = { tell, end: () => { readers.delete(reader); stream.close(); } };
+        reader = { tell, end: () => { clearInterval(pulse); readers.delete(reader); stream.close(); } };
+        pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
         readers.add(reader);
         tell({ type: "all", entities: [...this.entities.values()] });
       },
-      cancel: () => { readers.delete(reader); },
+      cancel: () => { clearInterval(pulse); readers.delete(reader); },
     }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
   }
 

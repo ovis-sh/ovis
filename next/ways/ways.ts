@@ -1,4 +1,4 @@
-import { deepEqual, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Way } from "./run.ts";
 
@@ -26,14 +26,33 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.reload();
     await see(page.getByText("--retry 옵션"));
     ok(await page.locator("header img:visible").evaluate((logo) => (logo as unknown as { decode(): Promise<void> }).decode().then(() => true, () => false)));
-    await see(page.locator(".notice").filter({ hasText: "맥미니" }).getByText(/No connection · Last seen/));
+    await see(page.locator(".connections").getByText(/^No connection: 쓰래드리퍼, 맥미니, 호스트해치/));
+    await see(page.locator(".workspace").getByText(/맥미니 · Last seen/));
     pcs.get("")!.off = false;
-    await gone(page.locator(".notice").filter({ hasText: "쓰래드리퍼" }));
+    await see(page.locator(".connections").getByText(/^No connection: 맥미니, 호스트해치/));
+  } },
+
+  "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {
+    await open("/next/");
+    await see(page.getByText("첫 화면 문구"));
+    const top = async (): Promise<number> => (await page.locator(".waiting a").first().boundingBox())!.y, before = await top();
+    for (const pc of pcs.values()) pc.cut();
+    await Bun.sleep(1_500);
+    equal(await page.locator(".connections").textContent(), "");
+    for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
+    await see(page.locator(".connections").getByText(/No connection/));
+    equal(await top(), before);
+  } },
+
+  "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
+    await open("/next/");
+    await see(page.getByText("첫 화면 문구"));
+    pcs.get("")!.hung = true;
+    await page.locator(".connections").getByText(/No connection/).waitFor({ timeout: 15_000 });
   } },
 };
 
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
-const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
 
 /** Until the device has kept the page itself, and what it shows. */
 async function written(page: Page): Promise<void> {

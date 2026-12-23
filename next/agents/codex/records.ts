@@ -32,7 +32,7 @@ function tell(line: Json): Told[] {
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
   switch (payload["type"]) {
     case "turn_aborted": return note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null);
-    case "task_complete": return note(payload["error"]?.message);
+    case "task_complete": return note(payload["error"]?.message).map((told) => ({ ...told, failed: true }));
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"])) : [];

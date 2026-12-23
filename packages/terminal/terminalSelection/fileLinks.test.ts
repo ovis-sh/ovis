@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { testTerminal, type TestTerminal } from "../../../../packages/terminal/ghostty/testTerminal.test-support.ts";
-import type { ILink } from "../../../../packages/terminal/terminalSelection/types.ts";
-import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
-import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./terminalFileLinks.ts";
+import { testTerminal, type TestTerminal } from "../ghostty/testTerminal.test-support.ts";
+import type { ILink } from "./types.ts";
+import { fileUriPath } from "../../protocol/fileUri.ts";
+import { bareNameLinks, hyperlinkFilter, terminalFileLinkProvider, terminalFileLinks } from "./fileLinks.ts";
 
 const click = { button: 0 } as MouseEvent;
 const written = (term: TestTerminal, text: string) => new Promise<void>((resolve) => term.write(text, resolve));

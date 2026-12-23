@@ -49,7 +49,7 @@ function tell(line: Json): Told[] {
       }];
     }
     // what the model's service answered in the place of a reply
-    case "retry_state": return update["type"] === "failed" ? text("note", update["message"]) : [];
+    case "retry_state": return update["type"] === "failed" && typeof update["message"] === "string" && update["message"] ? [{ type: "note", at, text: update["message"].trim(), failed: true }] : [];
     case "turn_completed": return update["stop_reason"] === "cancelled" ? text("note", "Turn cancelled") : [];
     case "auto_compact_completed": return text("note", ["Conversation summarized", update["summary_preview"]].filter(Boolean).join("\n\n"));
     default: return [];

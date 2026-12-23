@@ -65,7 +65,7 @@ export function tell(line: Json): Told[] {
         const text = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
         return text?.trim() ? [{ type: block["type"], at, text }] : [];
       }),
-      ...note(line, message["errorMessage"]),
+      ...note(line, message["errorMessage"]).map((told) => ({ ...told, failed: true as const })),
     ];
     case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]) }];
     // a command somebody ran with `!`

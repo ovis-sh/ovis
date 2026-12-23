@@ -5,6 +5,8 @@ export interface PcView {
   /** Where the PC answers; the empty one is where the page came from. */
   address: string;
   connection: "connecting" | "live" | "lost" | "signed_out";
+  /** Lost only just now, which mostly is over before anybody could read of it: nothing is said yet. */
+  brief: boolean;
   entities: ReadonlyMap<string, Entity>;
   /** When it last said something; null for a PC never seen. */
   seen: number | null;
@@ -13,8 +15,13 @@ export interface PcView {
 /** What is kept of a PC between two visits. */
 export interface PcKept { entities: readonly unknown[]; seen: number }
 
-/** The PC says something every 15 seconds; one this quiet is gone, though the browser may not have noticed. */
-const SILENT_MS = 40_000;
+/** The PC says something every 3 seconds; one this quiet is gone, though the browser may not have noticed. */
+const SILENT_MS = 8_000;
+/** How much longer a bad network may take until the first word. */
+const REACH_MS = 12_000;
+
+/** So long a connection may be gone before a person is told. */
+const BRIEF_MS = 4_000;
 
 /** One PC, kept current over its event stream until it is closed. */
 export class PcConnection {
@@ -23,11 +30,14 @@ export class PcConnection {
   #stream: AbortController | undefined;
   /** when the open stream last said something; 0 between two streams */
   #heard = 0;
+  /** when it was connected last */
+  #live = 0;
   #closed = false;
+  #tell: ReturnType<typeof setTimeout> | undefined;
   #goOn = (): void => {};
 
   constructor(private readonly address = "", private readonly retryMs = 2_000, before?: PcKept) {
-    this.#view = { address, connection: "connecting", entities: byKey(before?.entities ?? []), seen: before?.seen ?? null };
+    this.#view = { address, connection: "connecting", brief: false, entities: byKey(before?.entities ?? []), seen: before?.seen ?? null };
     void this.#run();
   }
 
@@ -46,6 +56,7 @@ export class PcConnection {
 
   close(): void {
     this.#closed = true;
+    clearTimeout(this.#tell);
     this.#goOn();
     this.#stream?.abort();
   }
@@ -61,8 +72,10 @@ export class PcConnection {
       const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
       const connection = await this.#listen().catch((error: unknown) => { console.warn(error); return "lost" as const; });
       if (this.#closed) return;
-      if (connection !== this.#view.connection) this.#show({ connection });
-      const retry = setTimeout(this.#goOn, this.retryMs);
+      const cut = this.#view.connection === "live";
+      if (connection !== this.#view.connection) this.#show({ connection, brief: cut && connection === "lost" });
+      if (this.#view.brief) this.#tell ??= setTimeout(() => this.#show({ brief: false }), BRIEF_MS);
+      const retry = setTimeout(this.#goOn, cut && Date.now() - this.#live > this.retryMs ? 0 : this.retryMs);
       await woken;
       clearTimeout(retry);
     }
@@ -71,8 +84,8 @@ export class PcConnection {
   /** Reads the stream to its end, and says what that end means. */
   async #listen(): Promise<"lost" | "signed_out"> {
     const stream = this.#stream = new AbortController();
-    const silence = setInterval(() => { if (Date.now() - this.#heard > SILENT_MS) stream.abort(); }, 5_000);
-    this.#heard = Date.now();
+    const silence = setInterval(() => { if (Date.now() - this.#heard > SILENT_MS) stream.abort(); }, 1_000);
+    this.#heard = Date.now() + REACH_MS;
     try {
       const answer = await fetch(`${this.address}/v1/events`, { signal: stream.signal });
       if (answer.status === 401 || answer.status === 403) return "signed_out";
@@ -101,7 +114,10 @@ export class PcConnection {
     const { data } = event;
     const entities = data.type === "all" ? byKey(data.entities) : new Map([...this.#view.entities, ...byKey(data.put)]);
     if (data.type === "change") for (const key of data.gone) entities.delete(key);
-    this.#show({ connection: "live", entities });
+    if (this.#view.connection !== "live") this.#live = Date.now();
+    clearTimeout(this.#tell);
+    this.#tell = undefined;
+    this.#show({ connection: "live", brief: false, entities });
   }
 }
 
