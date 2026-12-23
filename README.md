@@ -90,7 +90,7 @@ Sign in to your Ovis account with GitHub, Google or Apple (your first sign-in ma
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks, with [development](docs/development.md), [DESIGN.md](DESIGN.md) and [SECURITY.md](SECURITY.md). Coding agents install Ovis for someone with [INSTALL.md](INSTALL.md), and set up a PC and add it to an account with the [ovis-setup skill](skills/ovis-setup/SKILL.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks, with [development](docs/development.md) and [SECURITY.md](SECURITY.md). Coding agents install Ovis for someone with [INSTALL.md](INSTALL.md), and set up a PC and add it to an account with the [ovis-setup skill](skills/ovis-setup/SKILL.md).
 
 ## Thanks
 

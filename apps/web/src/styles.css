@@ -1,8 +1,7 @@
 /*
  * Shell layout + shared primitives for Ovis.
  *
- * Every color, size and space is a :root token; DESIGN.md is the human-readable
- * mirror of this block and the two must not drift. Dark is the default theme and
+ * Every color, size and space is a :root token. Dark is the default theme and
  * `[data-theme="light"]` overrides the color group only (apps/web/src/lib/settings.ts sets
  * the attribute); `[data-density="compact"]` overrides the type scale and row
  * heights. The base blocks are the amber palette, the default and the look before
@@ -10,8 +9,8 @@
  * charcoal and catppuccin palettes. These theme blocks are the single source of
  * theme colors: `bun run generate:themes` (scripts/generate-themes.ts) reads them
  * and writes apps/web/src/lib/themes.generated.ts (xterm's --term-* colors and the panel
- * color), DESIGN.md's amber table, index.html's theme-color and the web manifest's
- * colors. Edit a color here and regenerate; never edit those copies.
+ * color), index.html's theme-color and the web manifest's colors. Edit a color here
+ * and regenerate; never edit those copies.
  * Component-scoped rules live beside their component (Sidebar.css,
  * PaneTerminal.css, ...); this file owns the app shell, the header and the
  * primitives (.icon-button, .btn, .modal, .field, .input, .select)
@@ -64,7 +63,7 @@
   /* a note that the view is partial (a file cut short, code left plain): warning yellow */
   --notice: #e8c55c;
   /* the quiet surface under a row or banner that needs the user: --notice mixed over --bg-panel, 12% in dark and
-     6% in light, rounded once to an opaque colour so --notice stays 4.5:1 text on it (DESIGN.md, Notice tint) */
+     6% in light, rounded once to an opaque colour so --notice stays 4.5:1 text on it */
   --notice-tint: #312b1c;
 
   /* overlays */
