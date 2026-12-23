@@ -1,10 +1,21 @@
-import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Status, Workspace } from "../protocol/v1.ts";
 
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
   version: string;
   workspaces: Workspace[];
   panes: Pane[];
+}
+
+/** What a runtime says now of the agent in one pane. */
+export interface State {
+  /** The runtime's word for it. */
+  agent: string;
+  status: Status;
+  /** Another one after each change of the status, also where it is blocked again by the time somebody looks. */
+  mark: string;
+  /** Since when it has this status, where the runtime says so. */
+  since: number | null;
 }
 
 /** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`). */
@@ -23,6 +34,8 @@ export interface Running {
 export interface Runtime {
   readonly kind: Pc["runtime"];
   read(): Promise<Reading>;
+  /** null for a pane without an agent. */
+  state(pane: string): Promise<State | null>;
   /** What a pane shows, a line per row with its colours (SGR). The last row is the last one now, wherever somebody scrolled to. */
   screen(pane: string): Promise<string>;
   /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. */

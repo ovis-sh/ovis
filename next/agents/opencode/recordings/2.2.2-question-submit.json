@@ -1,0 +1,17 @@
+{
+ "question": {
+  "text": "Submit these answers?",
+  "about": "Route: Local\nChecks: Lint",
+  "many": false,
+  "write": false,
+  "options": [
+   {
+    "id": "1",
+    "label": "Submit",
+    "detail": null
+   }
+  ]
+ },
+ "input": null,
+ "suggestion": null
+}

@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { join } from "node:path";
 import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { createNext } from "./index.ts";
@@ -12,7 +13,7 @@ const reading: Reading = {
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {
   const none = (): never => { throw new Error("The list only reads"); };
-  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, screen: none, history: none, type: none, running: none };
+  return { kind: "herdr", read: async () => { if (now.reading === null) throw new Error("gone"); return now.reading; }, state: none, screen: none, history: none, type: none, running: none };
 }
 
 it("keeps the list while the runtime does not answer, and says so", async () => {
@@ -27,6 +28,15 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
   await list.refresh();
   expect(events[2]).toMatchObject({ put: [{ kind: "pc", problem: null }, { kind: "workspace", panes: [] }], gone: ["pane:p"] });
   end();
+});
+
+it("shows the question of an agent that has just started, while the runtime does not know yet that it waits", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.356-trust.txt")).text();
+  const panes = [{ ...reading.panes[0]!, status: "unknown" as const }];
+  const runtime: Runtime = { ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "claude", status: "unknown", mark: "1", since: null }), screen: async () => screen };
+  const list = new List(runtime, "desk");
+  await list.refresh();
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
 });
 
 it("ends the stream with the right to read it", async () => {
@@ -47,7 +57,7 @@ it("listens to nothing once the right to read ended, even before the first event
   const stopped = Promise.withResolvers<void>();
   const listen = list.listen.bind(list);
   list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
-  const answer = await createNext(fake({ reading }), list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  const answer = await createNext(fake({ reading }), null, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
   await stopped.promise;
   expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
@@ -56,7 +66,7 @@ it("listens to nothing once the right to read ended, even before the first event
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
-  const reader = (await createNext(fake(now), list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+  const reader = (await createNext(fake(now), null, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });

@@ -16,10 +16,11 @@ export type Told =
 /** Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same file. */
 export interface Place { id: string; parent: string | null; prompt: boolean }
 
-interface Line { at: number; end: number; value: Json }
+export interface Line { at: number; end: number; value: Json }
 
 /** A page is made of whole windows of the file, the first of this size, until it has so many entries. */
-const WINDOW = 256 * 1024, PAGE = 40;
+const WINDOW = 256 * 1024;
+export const PAGE = 40;
 
 /** The whole lines that begin between two bytes. The last line may still be being written: it is no line yet. */
 async function linesIn(file: FileHandle, from: number, to: number): Promise<Line[]> {
@@ -83,10 +84,11 @@ const shownOf = (input: Json): string | null =>
 const firstLine = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim().split("\n")[0]! : null;
 
 /** Everything a tool was given, its texts as they are and not as JSON has them. */
-const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
+export const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
   typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
 
-function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
+/** The entries these lines tell. */
+export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
   const open = new Map<string, { entry: Tool; line: number }>();
   for (const line of lines) {

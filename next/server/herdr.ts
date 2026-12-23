@@ -24,6 +24,9 @@ const Info = z.object({
     scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
+const Agents = z.object({
+  agents: z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) })),
+});
 const Processes = z.object({
   process_info: z.object({ foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
@@ -58,6 +61,10 @@ export function herdr(socket: string): Runtime {
           };
         }),
       };
+    },
+    async state(pane) {
+      const found = Agents.parse(await ask("agent.list")).agents.find(({ pane_id }) => pane_id === pane);
+      return found?.agent ? { agent: found.agent, status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
     },
     async screen(pane) {
       const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);

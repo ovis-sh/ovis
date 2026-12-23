@@ -87,12 +87,12 @@ export function dedented(lines: readonly string[]): string {
   return lines.map((line) => line.slice(indent)).join("\n");
 }
 
-/** `color` as the terminal was told it; empty for its own. */
-export interface Cell { char: string; dim: boolean; inverse: boolean; color: string }
+/** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
+export interface Cell { char: string; dim: boolean; inverse: boolean; color: string; back: string }
 
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {
-  let dim = false, inverse = false, color = "";
+  let dim = false, inverse = false, color = "", back = "";
   return line.split("\x1b[").flatMap((part, index) => {
     const end = index === 0 ? 0 : part.indexOf("m") + 1;
     const codes = end === 0 ? [] : part.slice(0, end - 1).split(/[;:]/).map(Number);
@@ -100,7 +100,7 @@ export function cells(line: string): Cell[] {
       const code = codes[at]!;
       if (code === 0) {
         dim = inverse = false;
-        color = "";
+        color = back = "";
       }
       else if (code === 2) dim = true;
       else if (code === 22) dim = false;
@@ -108,10 +108,12 @@ export function cells(line: string): Cell[] {
       else if (code === 38 || code === 48 || code === 58) {
         const end = at + (codes[at + 1] === 5 ? 2 : 4);
         if (code === 38) color = codes.slice(at, end + 1).join(";");
+        else if (code === 48) back = codes.slice(at, end + 1).join(";");
         at = end;
       }
       else if ((code >= 30 && code <= 39) || (code >= 90 && code <= 97)) color = code === 39 ? "" : String(code);
+      else if ((code >= 40 && code <= 49) || (code >= 100 && code <= 107)) back = code === 49 ? "" : String(code);
     }
-    return characters(part.slice(end)).map((char) => ({ char, dim, inverse, color }));
+    return characters(part.slice(end)).map((char) => ({ char, dim, inverse, color, back }));
   });
 }
