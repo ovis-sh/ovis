@@ -526,6 +526,8 @@ export class Telemetry {
    * is not counted, nor from another generation, nor by another list than this build's. It sends nothing by itself.
    */
   tallySettings(reading: TelemetrySettingsReading): false | undefined { return this.locked(() => {
+      // what another server on this folder recorded since stays: the record is written back whole
+      this.refresh();
       if (!this.countsOn() || !this.countingUsage() || reading.list !== SETTINGS_LIST) return;
       if (reading.generation !== pageGeneration(this.saved.forgotten, offMark(this.offFile))) return;
       this.prune();

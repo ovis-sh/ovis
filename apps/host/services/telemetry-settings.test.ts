@@ -211,6 +211,16 @@ describe("the settings message", () => {
     expect(telemetry.status().settings_use).toMatchObject({ day: dayOf(0), phone: { states: { chatWidth: "new" }, values: { chatWidth: "wide" } }, computer: null });
   });
 
+  test("two servers on one state folder add to one record", () => {
+    const first = pc();
+    const second = pc({ stateDir: first.stateDir });
+    const generation = second.telemetry.status().counts_generation!;
+    // recorded after the second one last read the file
+    first.tell({ wrapCode: null });
+    second.telemetry.tallySettings(reading({ chatWidth: "wide" }, { device: B, kind: "phone", generation }));
+    expect(first.telemetry.status().settings_use).toMatchObject({ phone: { states: { chatWidth: "new" } }, computer: { states: { wrapCode: "new" } } });
+  });
+
   test("a day of nobody's visit sends nothing, and the next used day sends where things stand then", async () => {
     const { clock, tell, visit, settings } = pc();
     tell({});

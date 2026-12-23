@@ -8,7 +8,8 @@
  * it has stood for SETTLED_MS, so one taken back within a minute never was; an app opened again meanwhile is told with the
  * values from before it. A change heard before anything was pressed since the app was opened was made on another device or
  * in another tab: this one was opened with it. One telling waits for the answer to the last, so none overtakes a newer one,
- * and one that was lost is not repeated: the values are read anew.
+ * and one that was lost is not repeated: the values are read anew. While the page has lost its server's events it tells
+ * nothing: a shared setting may have been changed elsewhere meanwhile.
  */
 import { useEffect } from "react";
 import { COUNTS_ON, SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts";
@@ -60,6 +61,8 @@ export function createSettingsCount(options: SettingsCountOptions) {
   let told = "";
   let toldOpened = "";
   let retries = 0;
+  /** whether what other devices change reaches this page now */
+  let inTouch = true;
   /** something was pressed here since the app was opened */
   let pressed = false;
   /** a reading is on its way, and whether there is more to tell once it is answered */
@@ -102,7 +105,7 @@ export function createSettingsCount(options: SettingsCountOptions) {
   };
 
   function tell(): void {
-    if (read === null || !allowed()) return;
+    if (read === null || !allowed() || !inTouch) return;
     if (sending) { waiting = true; return; }
     settle();
     const generation = status?.counts_generation ?? 0;
@@ -155,6 +158,12 @@ export function createSettingsCount(options: SettingsCountOptions) {
     },
     /** out of view: what was open for less than OPENED_MS was not opened */
     left(): void { opening = false; },
+    /** the server's events were lost, or are back: what they missed comes right after, and then there may be more to tell */
+    reached(now: boolean): void {
+      if (now === inTouch) return;
+      inTouch = now;
+      if (now) tellIn(OPENED_MS);
+    },
     /** a setting of this tab may have changed */
     changed(): void {
       if (read === null) return;
@@ -246,9 +255,10 @@ if (typeof document !== "undefined") onTelemetryStatus((status) => tally(() => s
 
 const matches = (query: string): boolean => window.matchMedia?.(query).matches === true;
 
-/** Tells which settings are changed while the app is open, once `known`: the settings all browsers share are in. */
-export function useSettingsCount(known: boolean): void {
+/** Tells which settings are changed while the app is open, once `known`: the settings all browsers share are in; `cut` while what others change does not arrive. */
+export function useSettingsCount(known: boolean, cut: boolean): void {
   const store = useSettingsStore();
+  useEffect(() => tally(() => settingsCount.reached(!cut)), [cut]);
   useEffect(() => {
     if (!known) return undefined;
     const reloaded = (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
