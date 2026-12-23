@@ -71,7 +71,8 @@ export function herdr(socket: string): Runtime {
       // `visible` is what somebody scrolled to; `recent` ends where the screen does, and may begin above a screen with empty rows
       return scroll?.offset_from_bottom ? await text(pane, { source: "recent", format: "ansi", strip_ansi: false, lines: scroll.viewport_rows }) : visible;
     },
-    history: (pane, lines) => text(pane, { source: "recent_unwrapped", lines }),
+    // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
+    history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
     async type(pane_id, input) {
       if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
       else await ask("pane.send_text", { pane_id, text: pasted(input.text) });

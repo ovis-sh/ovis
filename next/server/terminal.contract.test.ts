@@ -33,12 +33,13 @@ for (const { name, here, start } of LIVE) {
 
   it.skipIf(!here)(`${name}: gives a program its keys in kitty's way where it asks for that, and leaves one on the alternate screen alone`, async () => {
     await using live = await start();
-    const { runtime, root } = live;
+    const { runtime, root, socket } = live;
     const keys = ["esc", "enter", "shift+tab", "ctrl+u", "alt+enter", "alt+up"];
     for (const [modes, typed] of [["\\033[=1;1u", "^[[27u^M^[[9;2u^[[117;5u^[[13;3u^[[1;3A"], ["\\033[?1049h\\033[?1000h\\033[?1006h", "^[^M^[[Z^U^[^M^[[1;3A"]] as const) {
       const pane = await live.open(root, program(modes));
       await until(() => runtime.screen(pane), ready);
-      // where it reads a wheel, asking for more than its screen must not turn it
+      // where it reads a wheel, asking for more than its screen must not turn it; herdr would, for an idle agent
+      if (runtime.kind === "herdr") await ask(socket, "pane.report_agent", { pane_id: pane, source: "test", agent: "claude", state: "idle" });
       if (modes.includes("1049")) expect((await runtime.history(pane, 200)).trim()).toBe("ready grey");
       for (const key of keys) await runtime.type(pane, { key });
       await until(() => runtime.screen(pane), (screen) => Bun.stripANSI(screen).trim() === `ready grey\n${typed}`);
