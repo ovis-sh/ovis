@@ -566,8 +566,12 @@ try {
         // there and gives nothing; at 320px the long id wraps in the pill, which grows with it
         assert.equal(await page.locator(".composer-surface").getAttribute("data-step-out"), null, `${width}px, a pending upload: the chip off the status row gives nothing`);
         if (width === 320) assert.equal(row.draw, "wrap", `${width}px, a pending upload: the long id wraps: ${JSON.stringify(row)}`);
-        assert.equal(await page.getByRole("button", { name: "Send message", exact: true }).isDisabled(), true, "an upload cannot enqueue an incomplete mention");
-        assert.equal(await page.locator(".pending-message-bubble").count(), 0);
+        const text = await page.getByRole("textbox", { name: "Message", exact: true }).inputValue();
+        await page.getByRole("button", { name: "Send message", exact: true }).click();
+        await page.getByText("Sends when the upload finishes.", { exact: true }).waitFor();
+        assert.equal(await page.getByRole("button", { name: "Send message", exact: true }).isDisabled(), true, "the first press waits, and is the one that counts");
+        assert.equal(await page.locator(".pending-message-bubble").count(), 0, "an upload cannot enqueue an incomplete mention");
+        assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), text, "the message stays in the box while it waits");
       });
 
       own = part.next();

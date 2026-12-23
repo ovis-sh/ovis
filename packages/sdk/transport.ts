@@ -4,6 +4,7 @@ import { SDK_CLIENT_HEADER } from "../protocol/delegation.ts";
 import type { SessionSnapshot } from "../protocol/protocol.ts";
 import { SDK_CALLS, type SdkCall, type SdkCallName } from "./calls.ts";
 import { OvisError, assertKnownKeys, fromHttpError, toOvisError } from "./errors.ts";
+import { connectionBarred, failedWith, NO_NETWORK, NO_NETWORK_HINT } from "./no-network.ts";
 import { RESTART_WAIT_MS, RestartWait, type GaveUp, type Tried } from "./restart.ts";
 
 /** Bivariant event handler compatible with DOM WebSocket, Bun WebSocket, and custom test fakes. */
@@ -178,7 +179,8 @@ function toWebSocketUrl(url: URL): URL {
  * Creates a portable HTTP/WebSocket transport targeting an Ovis host.
  * Attaches `Authorization: Bearer <token>` or `Authorization: Device <deviceToken>`,
  * `Origin`, and `X-Herdr-Machine: 1` for `/api/machines` paths only when the resolved URL
- * matches the configured base origin.
+ * matches the configured base origin. To a request with `credentials: "omit"`
+ * it adds no `Authorization`; one the caller put there itself stays.
  */
 export function createHttpTransport(options: HttpTransportOptions): OvisTransport {
   assertKnownKeys(options as unknown as Record<string, unknown>, HTTP_TRANSPORT_OPTION_KEYS, "createHttpTransport");
@@ -214,10 +216,10 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     return { "x-ovis-client": caller.name, ...(plain(caller.tool) ? { "x-ovis-tool": caller.tool } : {}) };
   };
 
-  const buildHeaders = (target: URL, sameOrigin: boolean, input?: RequestInit["headers"]): Headers => {
+  const buildHeaders = (target: URL, sameOrigin: boolean, input?: RequestInit["headers"], anonymous = false): Headers => {
     const headers = new Headers(input);
     if (sameOrigin) for (const [name, value] of Object.entries(callerHeaders())) if (!headers.has(name)) headers.set(name, value);
-    if (sameOrigin && authHeader !== undefined && !headers.has("authorization")) {
+    if (sameOrigin && !anonymous && authHeader !== undefined && !headers.has("authorization")) {
       headers.set("authorization", authHeader);
     }
     if (sameOrigin && !headers.has("origin")) {
@@ -290,7 +292,7 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     fetch(path: string, init?: RequestInit): Promise<Response> {
       const target = resolveTarget(path);
       const sameOrigin = target.origin === base.origin;
-      const headers = buildHeaders(target, sameOrigin, init?.headers);
+      const headers = buildHeaders(target, sameOrigin, init?.headers, init?.credentials === "omit");
       // judged on what is actually sent: a configured token, one the caller put in the request, or a cookie, and a
       // browser sends its own cookies on any same-origin request unless told to omit them
       const isCredentialed = headers.has("authorization") || headers.has("cookie") || init?.credentials === "include"
@@ -367,14 +369,14 @@ function fromOvis(body: unknown): boolean {
   return typeof error?.code === "string";
 }
 
-/** The address refused the connection, so nothing took the request. Bun and Node name it on the error or on its cause. */
-function refusedConnection(error: unknown): boolean {
-  for (let at = error, depth = 0; typeof at === "object" && at !== null && depth < 4; at = (at as { cause?: unknown }).cause, depth++) {
-    const { code } = at as { code?: unknown };
-    if (code === "ECONNREFUSED" || code === "ConnectionRefused") return true;
-  }
-  return false;
-}
+const REFUSED: ReadonlySet<unknown> = new Set(["ECONNREFUSED", "ConnectionRefused"]);
+/** The address refused the connection, so nothing took the request. */
+const refusedConnection = (error: unknown): boolean => failedWith(error, REFUSED);
+
+/** The error of a call whose shell may not open connections (no-network.ts). `forbidden`: no wait and no retry changes it. */
+export const networkForbidden = (url: string | undefined, cause?: unknown): OvisError => new OvisError({
+  kind: "forbidden", code: "network_forbidden", message: `Nothing was sent to Ovis at ${url ?? "its address"}: ${NO_NETWORK}.`, hint: NO_NETWORK_HINT, cause,
+});
 
 /** The command's own transport found no Ovis at the address, and sent it nothing (apps/cli/sdk-cmd.ts). Another program there is no Ovis that restarts. */
 const awayAtAddress = (error: unknown): boolean =>
@@ -439,6 +441,7 @@ export async function transportRead<T>(
         throw cause;
       }
       if (signal?.aborted) throw aborted(cause);
+      if (connectionBarred(cause)) throw networkForbidden(transport.baseUrl, cause);
       return {
         lost: {
           error: new OvisError({
@@ -465,7 +468,8 @@ export async function transportRead<T>(
   const back = async (): Promise<boolean> => {
     const limit = AbortSignal.timeout(BACK_MS);
     try {
-      const response = await transport.fetch(BACK_PATH, { method: "GET", cache: "no-store", signal: signal ? AbortSignal.any([signal, limit]) : limit });
+      // without the credential: an Ovis tells anyone that it is one, and another program may have taken the port meanwhile
+      const response = await transport.fetch(BACK_PATH, { method: "GET", cache: "no-store", credentials: "omit", redirect: "error", signal: signal ? AbortSignal.any([signal, limit]) : limit });
       if (!response.ok) {
         await response.body?.cancel();
         return false;

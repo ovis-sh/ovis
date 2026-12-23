@@ -10,13 +10,14 @@ import type { HarnessTask } from "../agents/common/command-driver.ts";
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as herdr from "../herdr/client.ts";
+import { noteCodexChat } from "../panes/codex-chat-shown.ts";
 import * as pi from "../agents/pi/pi.ts";
 import { heldToPiLookup, linearPiFound, piRecord } from "../agents/pi/pi-lookup.fake.ts";
 import type { SightingFacts } from "../terminal/input-guard.ts";
 import * as composer from "./composer.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { PendingInputError } from "../panes/pending-input.ts";
+import { type PendingIdentity, PendingInputError } from "../panes/pending-input.ts";
 import type { TerminalSighting } from "./terminals.ts";
 
 const roots: string[] = [];
@@ -1264,3 +1265,40 @@ it.skipIf(Boolean(process.env["CLAUDE_CONFIG_DIR"]))("holds a message queued for
     expect(delivery.pending.list(owner, "p")).toMatchObject([{ id: item.message.id, state: "held" }]);
   } finally { forgetAbsentClaudePanes([]); session.mockRestore(); child.kill(); await child.exited; }
 });
+
+it.each(["while its frame waits its turn", "held, and sent again by a page that came back", "held, its sender's record gone"] as const)(
+  "keeps the Codex chat a message came from: %s", async (when) => {
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    const token = crypto.randomUUID(), { clients, connect } = browsers(), client = () => connect("device", ["p"], token);
+    let turns: Promise<void> = Promise.resolve();
+    const serialize = <T>(_pane: string, task: () => Promise<T>): Promise<T> => { const run = turns.then(task); turns = run.then(() => {}, () => {}); return run; };
+    const meant: unknown[] = [];
+    const delivery = testDelivery({
+      clients, serialize, sight: noReplayLease,
+      submitText: async (...args: unknown[]) => { meant.push((args[6] as { verified?: PendingIdentity }).verified?.codexChat); return undefined; },
+      clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", agent: "codex", agent_status: "idle" }] }) as SessionSnapshot,
+    } as Parameters<typeof testDelivery>[0]);
+    const send = (to: Client, more: object = {}) => delivery.pendingFrames.submit(to, { type: "submit", id: 2, pane_id: "p", text: "follow-up", payload: "follow-up", delivery: "immediate", ...more });
+    noteCodexChat("p", "p", "main");
+    try {
+      const first = client();
+      if (when === "while its frame waits its turn") {
+        const lane = Promise.withResolvers<void>();
+        void serialize("p", () => lane.promise);
+        const sent = send(first);
+        noteCodexChat("p", "p", "side");
+        lane.resolve();
+        await sent;
+      } else {
+        const item = delivery.pending.enqueue(first, "p", 1, "follow-up", null, { agent: "codex", terminalId: "p", session: null, codexChat: "main" });
+        clients.delete(first); delivery.closeConnection(first);
+        noteCodexChat("p", "p", "side");
+        const back = client();
+        delivery.attached(back, "p");
+        if (when === "held, its sender's record gone") { now += 60_001; delivery.pending.expire(); }
+        await send(back, { resend_id: item.message.id });
+      }
+      expect(meant).toEqual(["main"]);
+    } finally { noteCodexChat("p", "p", null); clock.mockRestore(); }
+  });

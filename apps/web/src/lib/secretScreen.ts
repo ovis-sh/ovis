@@ -8,6 +8,12 @@ import { screenRows } from "./terminalScreen.ts";
  */
 interface Asking { prompt: string; repeats: number; cut: boolean }
 
+/** What the page itself knows of an asking: its clock, and how many inputs it has sent to a pane (HerdrSocket.inputCount). */
+export interface AskingFacts { now(): number; inputs(pane: string): number }
+
+/** Nobody reads a prompt and answers it within this. */
+const ANSWER_TAKES_MS = 500;
+
 function sameAsking(seen: Asking, now: Asking): boolean {
   return seen.prompt === now.prompt && (seen.repeats === now.repeats || (now.cut && now.repeats < seen.repeats));
 }
@@ -36,8 +42,12 @@ function printedPast(lines: readonly string[], prompt: string, columns: number):
  * printed its line break and works on, the prompt still the last text, and an answer sent again would wait in the
  * terminal for whatever reads next. A prompt whose cursor was never seen on it asks while it is the last text: a
  * script that prints its prompt with a line break and reads below it (`echo "Password:"; read -s`), or a screen
- * first seen after the answer. What was seen is one pane's: it is kept while that pane's screen is drawn again (a
- * reconnect, a phone that let the pane go while hidden), and dropped when the terminal shows another pane.
+ * first seen after the answer. A terminal hands that script's words and its line break over apart, so the cursor may be
+ * drawn on the prompt for a moment: one that leaves within ANSWER_TAKES_MS, with nothing sent from this page, was moved
+ * by the program and answers nothing. From there it is answered once this page has sent something and the cursor has
+ * gone a line further down; the same words asked again have it nearer again. What was seen is one pane's: it is kept
+ * while that pane's screen is drawn again (a reconnect, a phone that let the pane go while hidden), and dropped when the
+ * terminal shows another pane.
  * An unsettled redraw may reveal a prompt but may not dismiss one: a missing prompt or displaced cursor then
  * is not proof that typing is safe to keep in a draft. A `"reflow"` (herdr's own redraw for the pane's new size, which a
  * program that does not redraw leaves as its last screen) dismisses one only with the program's text printed below it:
@@ -88,10 +98,12 @@ export function throttledReads(gapMs: number, timers: ReadTimers = pageTimers): 
   };
 }
 
-export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { readonly cols: number }, cursorKnown: () => boolean): { read: (pane: string, settled?: boolean | "reflow") => string | null; peek: () => string | null; idle: () => boolean } {
+export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { readonly cols: number }, cursorKnown: () => boolean, facts?: AskingFacts): { read: (pane: string, settled?: boolean | "reflow") => string | null; peek: () => string | null; idle: () => boolean } {
   let seen: Asking | null = null;
   let seenOn: string | null = null;
   let active: string | null = null;
+  /** When the cursor was first seen on the prompt, what was sent by then, and how many lines below it the program itself then went. */
+  let since: { at: number; inputs: number; below: number | null } = { at: 0, inputs: 0, below: null };
   const screen = (): { lines: string[]; starts: number[]; buffer: ReturnType<typeof screenRows> } => {
     const lines: string[] = [];
     const starts: number[] = [];
@@ -140,11 +152,18 @@ export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { re
       let first = last;
       while (first > 0 && asked[first - 1]!.trimEnd() === words) first--;
       const asking: Asking = { prompt, repeats: last - first, cut: first === 0 };
-      if (promptHasCursor(lines, starts, buffer.baseY + buffer.cursorY, buffer.cursorX, term.cols)) {
+      const cursorRow = buffer.baseY + buffer.cursorY;
+      const same = seen !== null && sameAsking(seen, asking);
+      if (promptHasCursor(lines, starts, cursorRow, buffer.cursorX, term.cols)) {
+        if (facts && (!same || since.below !== null)) since = { at: facts.now(), inputs: facts.inputs(pane), below: null };
         seen = asking;
         active = prompt;
-      } else if (seen === null || !sameAsking(seen, asking)) active = prompt;
-      else if (settled === true) active = null;
+      } else if (!same) active = prompt;
+      else if (settled === true) {
+        const below = starts.filter((row) => row <= cursorRow).length - 1 - last;
+        if (facts && facts.inputs(pane) === since.inputs && (since.below !== null || facts.now() - since.at < ANSWER_TAKES_MS)) since.below = below;
+        active = since.below !== null && below <= since.below ? prompt : null;
+      }
       return active;
     },
   };

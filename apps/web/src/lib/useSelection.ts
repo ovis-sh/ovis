@@ -111,7 +111,7 @@ export function useSelectionMark({ selectedMachineId, selectedPaneId }: { select
   return { selectionRef, movingPanes };
 }
 
-export function useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick, onLinkMiss }: {
+export function useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick, onLinkMiss, onGo, closeTo }: {
   selectedMachineId: string;
   setConnected: Dispatch<SetStateAction<boolean>>;
   setConnectedBefore: Dispatch<SetStateAction<boolean>>;
@@ -136,8 +136,14 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   movingPanes: RefObject<Set<string>>;
   onPick?: (paneId: string | null) => void;
   onLinkMiss?: () => void;
+  /** a pane was asked for by name, wherever it is drawn now */
+  onGo?: (machineId: string, paneId: string | null) => void;
+  /** the pane to show once the selected one is gone from this roster, where the usual one is wrong */
+  closeTo?: (roster: NonNullable<Machine["snapshot"]>) => string | null;
 }) {
   const onPickRef = useRef(onPick); onPickRef.current = onPick;
+  const onGoRef = useRef(onGo); onGoRef.current = onGo;
+  const closeToRef = useRef(closeTo); closeToRef.current = closeTo;
   const onLinkMissRef = useRef(onLinkMiss); onLinkMissRef.current = onLinkMiss;
   const selectedMachineRef = useRef(selectedMachineId);
   selectedMachineRef.current = selectedMachineId;
@@ -155,6 +161,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   const [missedLink, setMissedLink] = useState(false);
   const selectTarget = useCallback((machineId: string, paneId: string | null, view?: PaneView, keepNote = false, focusInput = true) => {
     const samePane = machineId === selectedMachineRef.current && paneId === selectedPaneRef.current;
+    onGoRef.current?.(machineId, paneId);
     if (!samePane) startPaneTiming(keepNote || !focusInput || paneId === null ? null : paneStorageId(machineId, paneId));
     if (focusInput) {
       picks.current += 1;
@@ -218,7 +225,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     if (!snapshot || selectedMachine?.state !== "connected") return;
     if (missedLink && selectedPaneId !== null) setMissedLink(false);
     const seen = lastSeen.current?.machine === selectedMachineId && lastSeen.current.pane === selectedPaneId ? lastSeen.current : null;
-    const fallback = (current: typeof snapshot) => ((seen && paneAfterClose(seen.roster, current, seen.pane, seen.previous, (scope, id) => lastViewedPane(scope, selectedMachineId, id)))
+    const fallback = (current: typeof snapshot) => (closeToRef.current?.(current) ?? (seen && paneAfterClose(seen.roster, current, seen.pane, seen.previous, (scope, id) => lastViewedPane(scope, selectedMachineId, id)))
       ?? current.panes.find((pane) => pane.pane_id === current.focused_pane_id)?.pane_id ?? current.panes[0]?.pane_id ?? null);
     if (selectedPaneId !== null && snapshot.panes.some((pane) => pane.pane_id === selectedPaneId)) {
       const last = lastSeen.current?.machine === selectedMachineId ? lastSeen.current : null;

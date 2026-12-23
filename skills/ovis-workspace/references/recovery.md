@@ -41,6 +41,7 @@ loop of your own around a call.
 | --- | --- |
 | `unreachable` | The call has waited for a restart only if the message says for how long it was asked again. If not, do a read, which waits. If that fails too, `ovis status` says whether this terminal's Ovis runs, and where. When it does not, tell the person: starting or restarting it is theirs. |
 | `unauthorized`, `token_required` | This Ovis wants a token your environment does not hold. Tell the person. |
+| `forbidden` with `network_forbidden` | Your shell is in a sandbox that opens no network connection. Nothing was sent, and Ovis may well run. Run that one command again with approval, outside the sandbox. Do not wait, and change no sandbox setting. |
 | `forbidden` with `read_only` | Your connection may only watch. Report what you read. |
 | `conflict` with `layout_not_saved` | The split's shell started but its place was not saved. Run `terminals.list`, and do not split again. |
 | `not_found` with `unknown_tool` | The installed `ovis` is older than this skill. `ovis sdk list` shows what it has. |

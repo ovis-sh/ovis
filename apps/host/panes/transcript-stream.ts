@@ -20,6 +20,7 @@ import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "../agents/commo
 import type { TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { claudeForks, followClaudeBranch } from "./transcript-turns.ts";
 import { transcriptRevisions, uncheckedGrowths, clearScans } from "./transcript-state.ts";
+import { createKeyedTurns, createTurns } from "./scan-turns.ts";
 
 export const METADATA_HEAD_BYTES = 64 * 1024;
 
@@ -44,7 +45,9 @@ export interface TranscriptStream {
   floor: number;
   promptStarts?: number[] | undefined;
   fd?: number | undefined;
-  file?: TranscriptFile | undefined;
+  file?: Pick<TranscriptFile, "window" | "read"> | undefined;
+  /** Awaited before each window the scan reads: false ends it there, as if the file ended there. */
+  turn?: () => Promise<boolean>;
   hidden?: [number, number][] | undefined;
   current?: () => Steps<boolean>;
   published?: { scan: BoundaryScan; through: number };
@@ -54,6 +57,8 @@ export interface TranscriptStream {
   pictures?: PictureIndex | undefined;
   /** What `pictures` was built from as this read left it: a page read goes on from the kept index in place, also while a lookup is under way. */
   pictureBytes?: PictureBytes | undefined;
+  /** Where the picture's record starts, when `pictures` led to it. Unset: it was searched for. */
+  decidedFrom?: number | undefined;
   /** The file no longer holds the bytes `pictures` was built from. */
   rewritten?: boolean;
   version?: { key: string; mtimeMs: number; ctimeMs: number; began: number; wall: number } | undefined;
@@ -90,7 +95,8 @@ let revisionReads: { mode: "inline" } | { mode: "deferred"; unsettled: boolean }
 
 export class RevisionUnchecked extends ConversationReadPending {}
 
-interface RevisionTarget { path: string; checkWindow: boolean; live?: () => boolean; noLinks?: boolean }
+/** `source`: the read is a page of that agent's transcript, whose boundary scan is brought up to date first (scanAhead), until `signal` aborts. */
+interface RevisionTarget { path: string; checkWindow: boolean; live?: () => boolean; noLinks?: boolean; source?: StreamSource; signal?: AbortSignal | undefined }
 
 /**
  * The file `path` names as its caller authorized it, taken in the same turn of the event loop, before
@@ -163,7 +169,9 @@ export async function readSettled<T>(target: RevisionTarget, read: () => T): Pro
   const refuse = () => authorized === null ? new ConversationUnavailable("transcript_missing") : new ConversationReadPending();
   for (let settles = 1; ; settles++) {
     await settleTranscriptRevision(target, authorized);
-    if (!(target.live?.() ?? true)) return null;
+    // the file may have grown, or changed, while it was scanned
+    for (let scans = 0; scans < REVISION_SETTLES && (await scanAhead(target, authorized)); scans++) await settleTranscriptRevision(target, authorized);
+    if (!(target.live?.() ?? true) || target.signal?.aborted) return null;
     const reads = settles < REVISION_SETTLES && authorized?.link !== true ? { mode: "deferred" as const, unsettled: false } : { mode: "none" as const, verifiable: authorized?.link !== true };
     revisionReads = reads;
     try {
@@ -186,6 +194,105 @@ export async function readSettled<T>(target: RevisionTarget, read: () => T): Pro
       if (reads.mode === "none" || !reads.unsettled) throw error;
     } finally { revisionReads = { mode: "inline" }; }
   }
+}
+
+/** Whether the file still holds what the scan of `stream` read of it, digested in the windows it was read in, each in its turn. */
+export function* seenBytesStandSteps(stream: TranscriptStream): Steps<boolean> {
+  const raw = { ...stream, hidden: undefined };
+  let digest = 0n;
+  for (let position = stream.seen!.from; position < stream.length; position += TRANSCRIPT_WINDOW_BYTES) {
+    if (stream.turn) yield* awaited(stream.turn());
+    digest = Bun.hash.xxHash3(yield* streamBytes(raw, position, Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES)), digest);
+    yield;
+  }
+  return digest === stream.seen!.digest;
+}
+
+/** The agents whose page read scans the whole file for its boundary and lays it out as it is written (transcriptStream). */
+const SCANNED_AHEAD = new Set<StreamSource | undefined>(["claude-transcript", "copilot-transcript", "omp-transcript", "omo-transcript", "gjc-transcript", "kimi-transcript", "gemini-transcript"]);
+/** A page read scans this much itself, in one go. */
+let scanAheadBytes = 1024 * 1024;
+export function scanAheadForTests(bytes: number): () => void {
+  const was = scanAheadBytes;
+  scanAheadBytes = bytes;
+  return () => { scanAheadBytes = was; };
+}
+export const scanTurn = createKeyedTurns();
+const windowTurns = createTurns();
+
+/**
+ * Brings the kept boundary scan of `path` up to the size its revision was settled at, in steps that let everything else
+ * run between them: a page read, which is one step, then scans only what came since. Several gigabytes read in that one
+ * step held every terminal for as long. The rules are the page's own (applyHistoryBoundarySteps), and so is what
+ * says whether the scan may be gone on from: the file's id, its revision and the bytes where the scan ended. A scan no
+ * longer wanted ends with its window and keeps what it read. False when there was nothing to do.
+ */
+async function scanAhead({ path, source, live, signal }: RevisionTarget, authorized: ReturnType<typeof authorizedFile>): Promise<boolean> {
+  if (authorized === null || authorized.link || source === undefined || !SCANNED_AHEAD.has(source)) return false;
+  const wanted = (): boolean => (live?.() ?? true) && signal?.aborted !== true;
+  const unread = (): { stream: TranscriptStream; revision: TranscriptRevision } | null => {
+    const revision = transcriptRevisions.get(path);
+    if (revision === undefined || revision.identity !== `${authorized.dev}:${authorized.ino}`) return null;
+    const id = streamId(authorized, revision.generation && `-${revision.generation}`);
+    const kept = clearScans.get(path);
+    const from = kept !== undefined && kept.id === id && kept.source === source && kept.scanned <= revision.size ? Math.max(kept.scanned, kept.read ?? 0) : 0;
+    if (revision.size - from <= scanAheadBytes) return null;
+    const [mtimeMs = 0, ctimeMs = 0] = revision.changed.split(":").map(Number);
+    return { revision, stream: { id, files: [{ path, start: 0, length: revision.size, offset: 0 }], length: revision.size, floor: 0, version: streamVersion(source, { ...authorized, size: revision.size, mtimeMs, ctimeMs }) } };
+  };
+  if (!wanted() || unread() === null) return false;
+  return await scanTurn(path, async () => {
+    // the one before it may have read it all
+    const found = wanted() ? unread() : null;
+    if (found === null) return true;
+    const { stream, revision } = found;
+    let handle: FileHandle | undefined;
+    let endTurn = (): void => {};
+    try {
+      const opened = handle = await openHandle(path, REVISION_FLAGS);
+      const now = await opened.stat();
+      if (!now.isFile() || now.dev !== authorized.dev || now.ino !== authorized.ino) return false;
+      const read = async (position: number, length: number, into: Buffer): Promise<Buffer> => {
+        for (let got = 0; got < length;) {
+          const { bytesRead } = await opened.read(into, got, length - got, position + got);
+          if (bytesRead === 0) throw new Error("the transcript was cut short under its scan");
+          got += bytesRead;
+        }
+        return into.subarray(0, length);
+      };
+      stream.file = { read: (position, length, into) => read(position, length, into ?? Buffer.allocUnsafe(length)), window: (position, length) => read(position, length, Buffer.allocUnsafe(length)) };
+      stream.turn = async () => {
+        endTurn();
+        endTurn = await windowTurns.take();
+        return wanted();
+      };
+      stream.seen = { from: 0, digest: 0n };
+      const base = clearScans.get(path), baseTail = base?.tail;
+      /** Whether the scan it went on from still fits, by what a page read asks of one: the file's first bytes and those where it ended. */
+      const baseStands = function* (from: number): Steps<boolean> {
+        if (from === 0) return true;
+        const head = revision.prefix && (yield* streamBytes(stream, 0, Math.min(PREFIX_BYTES, revision.prefix.at)));
+        if (head && createHash("sha256").update(head).digest("base64") === revision.prefix!.digest && (yield* bytesBeforeSteps(stream, from)) === baseTail) return true;
+        // a picture lookup waiting for this scan would go on from it, and look only at the file's end
+        if (clearScans.get(path) === base) clearScans.delete(path);
+        return false;
+      };
+      // Kept only as one state of the file: rewritten since its revision was settled, while this waited or between two
+      // windows, it would be part one file and part another, with the end of the new one to vouch for it. What a
+      // forgotten pane read is not kept either.
+      stream.current = function* () {
+        const after = yield* awaited(opened.stat());
+        const still = after.size === revision.size && `${after.mtimeMs}:${after.ctimeMs}` === revision.changed;
+        return (still || ((yield* baseStands(stream.seen!.from)) && (yield* seenBytesStandSteps(stream)))) && (live?.() ?? true);
+      };
+      await finishAsync(applyHistoryBoundarySteps(path, stream, source, true));
+      return true;
+    } catch { return false; }
+    finally {
+      endTurn();
+      await handle?.close().catch(() => {});
+    }
+  });
 }
 
 function* transcriptRevisionSteps(path: string, stat: RevisionStat, checkWindow: boolean, read: boolean, opened: RevisionOpen): Steps<{ previous: TranscriptRevision | undefined; next: TranscriptRevision }> {
@@ -341,10 +448,13 @@ export function transcriptStream(source: StreamSource, path: string, stat: { dev
     });
     chain = earlier.length === 0 ? "" : `-${createHash("sha256").update(earlier.join("\n")).digest("base64url").slice(0, 10)}`;
   }
-  const version = source === "claude-transcript"
-    ? { key: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, began: performance.now(), wall: Date.now() } : undefined;
-  return { id: `${stat.dev.toString(36)}-${stat.ino.toString(36)}${chain}${transcriptGeneration(path, stat, source === "muse-transcript", !leased)}`, files, length: stream, floor: 0, promptStarts: grok?.promptStarts ?? agy?.promptStarts, fd, version };
+  const version = streamVersion(source, stat);
+  return { id: streamId(stat, `${chain}${transcriptGeneration(path, stat, source === "muse-transcript", !leased)}`), files, length: stream, floor: 0, promptStarts: grok?.promptStarts ?? agy?.promptStarts, fd, version };
 }
+
+const streamId = (file: { dev: number; ino: number }, rest: string): string => `${file.dev.toString(36)}-${file.ino.toString(36)}${rest}`;
+const streamVersion = (source: StreamSource, stat: RevisionStat): TranscriptStream["version"] => source === "claude-transcript"
+  ? { key: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, began: performance.now(), wall: Date.now() } : undefined;
 
 export function readStreamInto(stream: TranscriptStream, from: number, to: number, into: Buffer): Buffer {
   let length = 0;
@@ -449,9 +559,24 @@ export interface OmoAskIndex { open: Map<string, OmoAskState>; events: { at: num
  * a record past that is null.
  */
 export interface PictureIndex { at: Map<string, IndexedPicture>; loose: UuidMarks; blind: number | null; unread: [number, number][]; unreadIds: (Uint32Array | null)[]; unreadMarks: number; bytes: PictureBytes; vouched: ({ key: string } & PictureRead) | null }
-export interface PictureRead { began: number; wall: number }
-export interface PictureBytes { from: number; hashed: number; digest: bigint; pending: Uint8Array; through: number }
+/** `from`: where the bytes it read start; it read them to the end. */
+export interface PictureRead { began: number; wall: number; from: number }
+/** `marks`: `digest` as it was at each pictureMarkBytes of the file, for a read of what lies after one alone (pictureBytesStandSteps). */
+export interface PictureBytes { from: number; hashed: number; digest: bigint; marks: [number, bigint][]; pending: Uint8Array; through: number }
 const PICTURE_DIGEST_BYTES = 64 * 1024;
+/** A multiple of PICTURE_DIGEST_BYTES. */
+let pictureMarkBytes = 8 * 1024 * 1024;
+/**
+ * In a transcript at least this long a picture the index knows is answered for by the bytes from its record to the
+ * end, not by all the index was built from: Claude appends to it faster than it can be read whole. What that leaves unseen
+ * is a line before that record rewritten in place, which Claude does not do.
+ */
+export let longTranscript = 64 * 1024 * 1024;
+export function longTranscriptForTests(bytes: number, marks = PICTURE_DIGEST_BYTES): () => void {
+  const was = [longTranscript, pictureMarkBytes] as const;
+  [longTranscript, pictureMarkBytes] = [bytes, marks];
+  return () => { [longTranscript, pictureMarkBytes] = was; };
+}
 export interface IndexedPicture { start: number; end: number }
 
 interface UuidMarks { table: Uint32Array; count: number; log: Uint32Array; logged: number; read: number; full: boolean }
@@ -550,8 +675,8 @@ function putMark(marks: UuidMarks, mark: number): void {
 }
 const noPictures = (from: number, stream: TranscriptStream): PictureIndex => ({
   at: new Map(), loose: { table: new Uint32Array(0), count: 0, log: new Uint32Array(0), logged: 0, read: 0, full: false }, blind: null, unread: [], unreadIds: [], unreadMarks: 0,
-  bytes: { from, hashed: from, digest: 0n, pending: new Uint8Array(0), through: from },
-  vouched: stream.version ? { key: stream.version.key, began: performance.now(), wall: Date.now() } : null,
+  bytes: { from, hashed: from, digest: 0n, marks: [], pending: new Uint8Array(0), through: from },
+  vouched: stream.version ? { key: stream.version.key, began: performance.now(), wall: Date.now(), from } : null,
 });
 export const pieceEnd = (at: number): number => (Math.floor(at / PICTURE_DIGEST_BYTES) + 1) * PICTURE_DIGEST_BYTES;
 function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): void {
@@ -564,6 +689,7 @@ function digestPictureBytes(bytes: PictureBytes, data: Uint8Array, at: number): 
   for (let need = pieceEnd(bytes.hashed) - bytes.hashed - pending.length; rest.length >= need; need = PICTURE_DIGEST_BYTES) {
     bytes.digest = Bun.hash.xxHash3(pending.length > 0 ? Buffer.concat([pending, rest.subarray(0, need)]) : rest.subarray(0, need), bytes.digest);
     bytes.hashed = pieceEnd(bytes.hashed);
+    if (bytes.hashed % pictureMarkBytes === 0) bytes.marks.push([bytes.hashed, bytes.digest]);
     pending = new Uint8Array(0);
     rest = rest.subarray(need);
   }
@@ -647,6 +773,25 @@ export function applyHistoryBoundary(path: string, stream: TranscriptStream, sou
 type BoundaryScan = typeof clearScans extends Map<string, infer T> ? T : never;
 
 /**
+ * A copy of `scan` that going on from it (applyHistoryBoundarySteps) does not change. What grows with the transcript, a
+ * place for every record and more, is only ever added to, so its entries are shared: a structuredClone of a session of
+ * 3 GB held the server for a second at every picture.
+ */
+function copyScan({ branch, claude, pictures, ...rest }: BoundaryScan): BoundaryScan {
+  const copy: BoundaryScan = structuredClone(rest);
+  if (branch) {
+    const { ends, answers, forks, ...state } = branch;
+    copy.branch = { ...structuredClone(state), ends: new Map(ends), answers: [...answers], forks: [...forks] };
+  }
+  if (claude) copy.claude = { model: [...claude.model], effort: [...claude.effort] };
+  if (pictures) {
+    const { at, unread, unreadIds, bytes: { marks, ...bytes }, ...state } = pictures;
+    copy.pictures = { ...structuredClone(state), at: new Map(at), unread: [...unread], unreadIds: [...unreadIds], bytes: { ...structuredClone(bytes), marks: [...marks] } };
+  }
+  return copy;
+}
+
+/**
  * Keeps the scan `stream` left unkept (unkept), when the caller has vouched that the bytes it read are still the file's
  * and no other scan has since been kept in its place: a later read then goes on from it instead of reading the file again.
  */
@@ -660,7 +805,7 @@ export function keepScan(path: string, stream: TranscriptStream): void {
 
 /** The scan of `stream`, an apart read, for a read of the same file grown since to go on from: a copy where others hold it too. */
 export function scanToGoOn(stream: TranscriptStream): BoundaryScan | undefined {
-  return stream.unkept?.scan ?? (stream.published && structuredClone(stream.published.scan));
+  return stream.unkept?.scan ?? (stream.published && copyScan(stream.published.scan));
 }
 
 /**
@@ -675,7 +820,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   if (from !== undefined) from.id = stream.id;
   if (scan && (scan.id !== stream.id || scan.source !== source || scan.scanned > stream.length)) scan = undefined;
   // copied before the first yield: a page read goes on from the kept scan in place
-  if (scan && apart && from === undefined) scan = structuredClone(scan);
+  if (scan && apart && from === undefined) scan = copyScan(scan);
   if (!scan || (yield* bytesBeforeSteps(stream, scan.scanned)) !== scan.tail) {
     if (from !== undefined) throw new Error("the transcript was rewritten under the read");
     scan = { id: stream.id, source, scanned: 0, floor: 0, tail: "", settings: {}, ...(source === "claude-transcript" ? { branch: { last: null, ends: new Map(), answers: [], forks: [] }, claude: { model: [], effort: [] }, pictures: noPictures(0, stream) } : {}), ...(source === "kimi-transcript" ? { undo: { anchors: [], undone: [] } } : {}), ...(source === "omo-transcript" ? { omoAsks: { open: new Map<string, OmoAskState>(), events: [] } } : {}) };
@@ -685,18 +830,21 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
   let carry = Buffer.alloc(0);
   let skipping = false;
   let judged = 0;
+  let stepped = position;
   if (stream.seen) stream.seen = { from: position, digest: 0n };
   const isClear = (line: Buffer): boolean => {
     if (!line.includes(source === "claude-transcript" ? "/clear" : "context_clear")) return false;
     try { return isContextClear(JSON.parse(line.toString("utf8")), source); } catch { return false; }
   };
   while (position < stream.length) {
+    if (stream.turn && !(yield* awaited(stream.turn()))) { stream.length = position; break; }
     const end = Math.min(stream.length, position + TRANSCRIPT_WINDOW_BYTES);
     const read = yield* streamBytes(stream, position, end);
     if (stream.seen) stream.seen.digest = Bun.hash.xxHash3(read, stream.seen.digest);
     const bytes = Buffer.concat([carry, read]);
     const base = position - carry.length;
     let offset = 0;
+    yield;
     for (let newline = bytes.indexOf(0x0a); newline !== -1; newline = bytes.indexOf(0x0a, offset)) {
       const line = bytes.subarray(offset, newline);
       if (!skipping && isClear(line)) {
@@ -772,7 +920,7 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
       skipping = false;
       offset = newline + 1;
       scan.scanned = base + offset;
-      if (++judged % RECORDS_PER_STEP === 0) yield;
+      if (++judged % RECORDS_PER_STEP === 0 || scan.scanned - stepped >= STEP_BYTES) { stepped = scan.scanned; yield; }
     }
     if (scan.pictures) digestPictureBytes(scan.pictures.bytes, bytes, base);
     carry = bytes.subarray(offset);
@@ -791,10 +939,13 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
       carry = Buffer.alloc(0);
       skipping = true;
     }
+    // a copy: a piece of the window would keep all of it in memory while the scan waits for its next turn
+    carry = Buffer.from(carry);
     position = end;
     if (position < stream.length) yield;
   }
   scan.tail = yield* bytesBeforeSteps(stream, scan.scanned);
+  scan.read = position;
   stream.pictures = scan.pictures;
   stream.pictureBytes = scan.pictures && { ...scan.pictures.bytes };
   const kept = () => clearScans.get(path) === previous && previous?.scanned === previousScanned;
@@ -862,3 +1013,4 @@ export function readAuthorized<T>(path: string, read: () => T | null): T | null 
 }
 
 export const RECORDS_PER_STEP = 32;
+const STEP_BYTES = 512 * 1024;

@@ -1,7 +1,7 @@
 /** Which conversation a Codex pane on Windows shows when Codex's shared daemon, not the pane's own process, holds every thread. */
 import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
@@ -11,7 +11,7 @@ import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as windows from "../../platform/windows-processes.ts";
 import { codexTranscriptPath } from "./codex.ts";
 import { codexDisplayRollout } from "./codex-display.ts";
-import { heldThreadIds } from "./codex-held-threads.ts";
+import * as heldThreads from "./codex-held-threads.ts";
 
 const first = "01a29d88-1555-70c2-afc5-970e569b830e";
 const second = "01a29d90-2666-7a11-8c04-1b2c3d4e5f60";
@@ -64,6 +64,9 @@ function drawn(exchanges: Exchange[], { bullet = "• ", footer = "  Worked for 
     ...exchanges.flatMap(({ prompt, reply }) => [...wrapped("› ", prompt), "", "", ...reply === undefined ? [] : [...wrapped(bullet, reply), "", ...footer === "" ? [] : [footer], "", ""]]),
     "› Ask Codex to do anything", "", "  stub default · C:\\work", "  ← for agents · ? for shortcuts"].join("\n");
 }
+
+/** What is left in view of a turn once its question has scrolled away, before Codex draws the row below it. */
+const scrolled = (exchange: Exchange): string => { const text = drawn([exchange], { footer: "" }); return text.slice(text.indexOf("• ")); };
 
 const pane = { pane_id: "t1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:1", agent: "codex", agent_status: "idle", focused: false, revision: 0 } as HerdrPane;
 async function shown(): Promise<string | null> {
@@ -164,8 +167,8 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
 
   it("does not wait for a turn a killed Codex left unfinished", async () => {
     thread(third, [{ prompt: "Rename the folder", running: true }]);
-    screen = drawn([mine]);
-    expect(await shown()).toBeNull();
+    screen = scrolled(mine);
+    expect(await shown(), "the one at work may show an answer it has not written yet").toBeNull();
     open!.set(`${third}.lock`, []);
     expect(await shown()).toBe(rollout(first));
   });
@@ -181,12 +184,30 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
     expect(await shown()).toBeNull();
   });
 
-  it("shows it beside a tab of another folder, and not when that one gave the same reply or runs a turn", async () => {
+  it("shows it beside a tab of another folder, and beside one at work there only by its question", async () => {
     const reply = "Three mails are left: the invoice of the printer, the holiday plan, and the reminder of the library.";
     thread(third, [{ prompt: "Which mails are left?", reply }], { folder: "/elsewhere" });
     screen = drawn([mine]);
     expect(await shown()).toBe(rollout(first));
     thread(third, [{ prompt: "Which mails are left?", reply }, { prompt: "And now?", running: true }], { folder: "/elsewhere" });
+    expect(await shown()).toBe(rollout(first));
+    screen = scrolled(mine);
+    expect(await shown(), "its question is not in view").toBeNull();
+    screen = drawn([mine]);
+    thread(third, [{ prompt: "Which mails are left?", reply }, { prompt: mine.prompt, running: true }], { folder: "/elsewhere" });
+    expect(await shown(), "asked the same").toBeNull();
+  });
+
+  it("says it cannot tell when a tab at work that was asked the same long ago outgrows the 1 MiB read of it meanwhile", async () => {
+    const write = (between: number) => {
+      thread(third, [{ prompt: mine.prompt, reply: "It did not fail." }, { prompt: "Read it all", reply: "x".repeat(between) }, { prompt: "And now?", running: true }], { folder: "/elsewhere" });
+      return statSync(rollout(third)).size;
+    };
+    // the reply is written twice, so this leaves the file 200 bytes or so short of it
+    write(Math.floor((1024 * 1024 - write(0)) / 2) - 100);
+    const scan = heldThreads.scanSaid;
+    using _busy = spyOn(heldThreads, "scanSaid").mockImplementation((path, upTo) => { if (path === rollout(third)) appendFileSync(path, `${JSON.stringify({ type: "response_item", payload: { type: "reasoning", text: "x".repeat(4000) } })}\n`); return scan(path, upTo); });
+    screen = drawn([mine]);
     expect(await shown()).toBeNull();
   });
 
@@ -213,7 +234,7 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
   });
 
   describe("told apart from a codex exec run", () => {
-    const exec = async (id = first) => (await heldThreadIds(home))?.get(id)?.exec;
+    const exec = async (id = first) => (await heldThreads.heldThreadIds(home))?.get(id)?.exec;
     const row = (pid: number) => rows.find((entry) => entry.pid === pid)!;
     const table = (change: () => void) => { change(); windows.forgetWindowsProcessTable(); asked = []; };
 
@@ -260,12 +281,12 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
       open!.set(`${first}.lock`, [EXEC]);
       screen = drawn([mine]);
       users.mockImplementation(async (paths) => paths.length > 1 ? [{ pid: EXEC, started: filetime(EXEC) }] : null);
-      expect(await heldThreadIds(home), "one lock").toBeNull();
+      expect(await heldThreads.heldThreadIds(home), "one lock").toBeNull();
       expect(await shown()).toBeNull();
       users.mockImplementation(async () => null);
-      expect(await heldThreadIds(home), "all of them").toBeNull();
+      expect(await heldThreads.heldThreadIds(home), "all of them").toBeNull();
       table(() => { rows = []; });
-      expect(await heldThreadIds(home), "no process table").toBeNull();
+      expect(await heldThreads.heldThreadIds(home), "no process table").toBeNull();
     });
 
     it.each([[1000, 1], [2500, 2]])("answers within 4 s or not at all, and goes on from there the next time: %i ms a question, %i runs", async (ms, runs) => {
@@ -274,10 +295,10 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
       let clock = 1_000_000;
       using _now = spyOn(Date, "now").mockImplementation(() => clock);
       users.mockImplementation(async (paths) => { asked.push([...paths]); clock += ms; return answers(paths); });
-      let looks = 0, held: Awaited<ReturnType<typeof heldThreadIds>> = null;
+      let looks = 0, held: Awaited<ReturnType<typeof heldThreads.heldThreadIds>> = null;
       for (; held === null && looks < 20; looks++) {
         const began = clock;
-        held = await heldThreadIds(home);
+        held = await heldThreads.heldThreadIds(home);
         expect(clock - began, "of two questions at a time, none is begun after 4 s").toBeLessThan(4000 + 2 * ms);
       }
       expect([...held!].filter(([, { exec }]) => exec)).toHaveLength(runs);
@@ -291,7 +312,7 @@ describe("a pane on the shared daemon, two threads of one folder loaded", () => 
       users.mockImplementation(() => new Promise(() => {}));
       const later = globalThis.setTimeout;
       using _timer = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: []) => later(run, ms === 4000 ? 20 : ms, ...rest)) as typeof setTimeout);
-      expect(await heldThreadIds(home)).toBeNull();
+      expect(await heldThreads.heldThreadIds(home)).toBeNull();
     });
   });
 

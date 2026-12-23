@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { AgentStatus } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { alertKindAllowed, parseAlerts } from "../../../../packages/protocol/notify-policy.ts";
@@ -220,6 +220,57 @@ describe("tab alerts shown through the worker", () => {
       expect(centre.alertIds()).toEqual(["new"]);
     });
   }
+
+  describe("in the phone app, which shows the PC's pushes itself", () => {
+    type AppAlert = { id: string; pane_id: string; machine_id: string | null; kind: string | null };
+    let up: AppAlert[];
+    let calls: string[];
+    function phoneApp(methods: string[], afterList?: () => void): void {
+      calls = [];
+      (globalThis as { Capacitor?: unknown }).Capacitor = {
+        isNativePlatform: () => true,
+        PluginHeaders: [{ name: "OvisPush", methods: methods.map((name) => ({ name })) }],
+        nativePromise: async (_plugin: string, method: string, options: { ids?: string[] }) => {
+          calls.push(method);
+          if (method === "listAlerts") { const alerts = [...up]; afterList?.(); return { alerts }; }
+          if (method === "dismiss") up = up.filter(({ id }) => !options.ids!.includes(id));
+          return undefined;
+        },
+      };
+    }
+    beforeEach(() => {
+      up = [
+        { id: "a", pane_id: "w1:p1", machine_id: null, kind: "input" },
+        { id: "b", pane_id: "w1:p1", machine_id: "pc-2", kind: "input" },
+        { id: "c", pane_id: "w1:p2", machine_id: null, kind: "done" },
+        { id: "d", pane_id: "w1:p3", machine_id: null, kind: null },
+      ];
+    });
+    afterEach(() => { delete (globalThis as { Capacitor?: unknown }).Capacitor; });
+    const ids = () => up.map(({ id }) => id);
+
+    it("takes back the pane's answered question and nothing else", async () => {
+      phoneApp(["listAlerts", "dismiss"]);
+      await dismissPaneNotifications("w1:p1", "local", "done");
+      expect(ids()).toEqual(["a", "b", "c", "d"]);
+      expect(calls).toEqual(["listAlerts"]);
+      await dismissPaneNotifications("w1:p1", "local", "blocked");
+      expect(ids()).toEqual(["b", "c", "d"]);
+    });
+
+    it("takes back what is over among all that are up, and leaves one that came meanwhile", async () => {
+      phoneApp(["listAlerts", "dismiss"], () => { up = [...up.slice(1), { id: "new", pane_id: "w1:p1", machine_id: null, kind: "input" }]; });
+      await closeAlerts(({ machineId, paneId }) => machineId === "local" && paneId === "w1:p1");
+      expect(ids()).toEqual(["b", "c", "d", "new"]);
+    });
+
+    it("asks nothing of an app built before it could", async () => {
+      phoneApp(["subscribe"]);
+      await closeAlerts(() => true);
+      await dismissPaneNotifications("w1:p1", "local", "blocked");
+      expect(calls).toEqual([]);
+    });
+  });
 
   describe("in a browser without the worker, where an old handle closes what its tag shows now", () => {
     let up: Map<string, string>;

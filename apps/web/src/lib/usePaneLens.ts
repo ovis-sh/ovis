@@ -116,7 +116,7 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
   return { lenses, view, pressPane };
 }
 
-export function usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setTerminalPeek, setLens, setAutoSelected, selectedPaneId, selectedMachineId, view, agentOf, counters = usageCounters }: {
+export function usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setTerminalPeek, setLens, setAutoSelected, selectedPaneId, selectedMachineId, view, agentOf, onPicked, counters = usageCounters }: {
   setViewPicks: Dispatch<SetStateAction<ReadonlyMap<string, PaneView>>>;
   setNotificationViewTarget: Dispatch<SetStateAction<NotificationTarget | null>>;
   setTerminalPeek: Dispatch<SetStateAction<TerminalPeek | null>>;
@@ -126,14 +126,18 @@ export function usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setT
   selectedMachineId: string;
   view: PaneView;
   agentOf: (machineId: string, paneId: string) => string | null | undefined;
+  onPicked?: (machineId: string, paneId: string) => void;
   counters?: Pick<UsageCounters, "viewSwitch">;
 }) {
   const agentOfRef = useRef(agentOf);
   agentOfRef.current = agentOf;
+  const onPickedRef = useRef(onPicked);
+  onPickedRef.current = onPicked;
   const remember = useCallback((machineId: string, paneId: string, next: PaneView) => {
     const key = lensOwner(machineId, paneId);
     setViewPicks((current) => current.get(key) === next ? current : new Map(current).set(key, next));
     writeStoredView(machineId, paneId, next);
+    onPickedRef.current?.(machineId, paneId);
   }, []);
 
   const pickView = useCallback((machineId: string, paneId: string, next: PaneView, source: TelemetryViewSource | null) => {

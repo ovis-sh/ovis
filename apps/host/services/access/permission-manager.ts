@@ -133,14 +133,14 @@ export class PermissionManager {
     // Portal visitors use the same watch checks above as paired watch devices. Even a Portal
     // identity explicitly given drive in local state cannot use these controls to leave access
     // behind: device changes (including redeeming a pairing code), relay controls (a relay offer
-    // carries a pairing code), push subscriptions and their status, and Portal controls require
+    // carries a pairing code), push subscriptions (theirs to test or end no more than to make), and Portal controls require
     // the owner's app credential.
     const standingAccess = mutating && (
       pathname.startsWith("/api/portal/")
       || pathname.startsWith("/api/devices/")
       || pathname === "/api/relay" || pathname.startsWith("/api/relay/")
       || pathname.startsWith("/api/account/")
-      || (method === "POST" && (pathname === "/api/push/subscribe" || pathname === "/api/push/status"))
+      || pathname.startsWith("/api/push/")
       // a destination keeps getting alerts after the visitor who set it lost access, as a push subscription would
       || pathname === "/api/alerts/webhook" || pathname === "/api/alerts/webhook/test"
     );

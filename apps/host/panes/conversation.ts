@@ -47,6 +47,7 @@ import { servedConnection, servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
 import { codexFreshSession, codexHistorySegments, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
 import { codexDisplayPage } from "./codex-history-view.ts";
+import { noteCodexChat } from "./codex-chat-shown.ts";
 import { finish } from "../agents/common/codex-images.ts";
 import { opencodeDatabasePath, opencodeFreshSession, opencodeReadKey, opencodeToolOutput } from "../agents/opencode/opencode.ts";
 import { DevinHistoryUnavailable } from "../agents/devin/devin.ts";
@@ -77,6 +78,7 @@ import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
 import { writtenSessions, copilotBindings, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberClaudePreviewTarget, rememberCodexPreviewTarget, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
 import { withKnownClaudePane } from "../agents/claude/transcript-claude.ts";
+import { FileBusyError } from "../platform/file-pool.ts";
 import { copilotHistoryIdentity, RevisionUnchecked, pageFile, readSettled, transcriptStream, readStream, windowStart, readAuthorized } from "./transcript-stream.ts";
 import { copilotTranscriptPath, type ResolvedTranscript, type NativeTranscript, resolveTranscript, paneTranscript } from "./transcript-paths.ts";
 import { IMAGE_SEARCH_WINDOW, linesWithSteps, NOT_A_RECORD, UNREAD, recordShapeSteps, scanStringSteps } from "./transcript-images.ts";
@@ -230,6 +232,7 @@ export async function paneConversation(...args: Parameters<typeof readPaneConver
   const conversation = await readPaneConversation(...args).catch((error: unknown) => {
     // Restart once from a fresh snapshot. A second switch stays pending, never returning the old page.
     if (error instanceof PiBranchMoved) return readPaneConversation(...args);
+    if (error instanceof ConversationUnavailable) noteCodexChat(args[0], "", null);
     throw error;
   });
   return { ...conversation, turns: withHcNotes(conversation.turns) };
@@ -384,6 +387,8 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   const transcript = resolved;
   const forgetsBefore = forgets;
   const live = (): boolean => herdrSocketPath() === socket && !forgottenSince(paneId, forgetsBefore);
+  // before the read: one given up part way keeps what it read of the file until the pane is forgotten
+  rememberPaneRead(paneId, transcript.path);
   let history = null as string | null;
   let prefix = null as string | null;
   // the Agy ledger readSettled authorized (its page handle's file): every read of it below reads only that file
@@ -392,8 +397,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   // what Agy had written before its page is read: a stop its screen shows later is told only if it has written nothing since
   const agyWritten = transcript.source === "agy-transcript" ? await agyWriteStamp(transcript.path) : null;
   try {
-    const settled = await readSettled({ path: transcript.path, checkWindow: transcript.source === "muse-transcript", live, noLinks: transcript.source === "agy-transcript" }, () => {
-      rememberPaneRead(paneId, transcript.path);
+    const settled = await readSettled({ path: transcript.path, checkWindow: transcript.source === "muse-transcript", live, noLinks: transcript.source === "agy-transcript", source: transcript.source, signal }, () => {
       if (transcript.source === "agy-transcript") {
         const opened = fstatSync(pageFile!.fd);
         ledger = { dev: opened.dev, ino: opened.ino };
@@ -403,7 +407,8 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       prefix = history !== null && transcript.source === "copilot-transcript" ? copilotPrefix(paneId, `${transcript.binding}\0${history}`, transcript.path) : null;
       return transcriptPage(transcript.source, transcript.path, prefix === null ? page : copilotPage(page, prefix), transcript.codexHome ?? codexHome, transcript.piAgentDir, transcript.piSelection);
     });
-    if (settled === null) throw new ConversationUnavailable("no_session_id");
+    // a page that is gone is told nothing
+    if (settled === null) throw signal?.aborted && live() ? new FileBusyError("the page that asked is gone") : new ConversationUnavailable("no_session_id");
     const readAgy = () => agyTranscriptPage(resolved.path, page, resolved.codexHome ?? codexHome, ledger);
     answer = settled.value ?? await readAgy().catch((error) => {
       if (error instanceof ConversationUnavailable && error.message === "transcript_missing" && live()) return readAgy();
@@ -571,6 +576,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   }
   if (resolved.source === "codex-transcript") {
     const served = servedStatus(paneId);
+    if (pane) noteCodexChat(paneId, pane.terminal_id, "main");
     if (pane && !served && resolved.codexHome) rememberCodexPreviewTarget(paneId, pane.terminal_id, socket, resolved.codexHome, resolved.path, answer);
     if (served !== null && rolloutThread(resolved.path) === served.threadId.toLowerCase()) {
       answer = withServedCodex(answer, served.settings, served.model);

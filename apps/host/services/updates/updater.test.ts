@@ -167,6 +167,8 @@ const releaseSupervisor = (broken = false) => broken ? "process.exit(3);\n" : `
   await runSupervisor(process.env.OVIS_SOURCE_ROOT);
 `;
 const liveHerdr = existsSync(herdrSocketPath());
+/** An install is two starts, each waited for by itself: the build and the new bridge's, up to this line of the log, then the release's own supervisor and its bridge. */
+const HANDED_OVER = "Update installed; handing over to the new supervisor.";
 
 /** What `herdr plugin install` leaves behind: a depth-1 checkout of upstream's main. */
 async function shallowPlugin() {
@@ -1447,7 +1449,7 @@ describe("managed source updates with real Git repositories and builds", () => {
   }, 30_000);
 
   it.skipIf(!liveHerdr)("hands over to the installed release's own supervisor", async () => {
-    const { launch, readStatus, until, request, health, explain } = await managedFixture(releaseSupervisor());
+    const { launch, readStatus, until, request, health, explain, printed } = await managedFixture(releaseSupervisor());
     const marker = join(directory, "marker");
     const handle = launch();
     try {
@@ -1457,6 +1459,7 @@ describe("managed source updates with real Git repositories and builds", () => {
       await request("check");
       await until(async () => (await readStatus())?.available === true);
       await request("install");
+      await until(async () => printed(HANDED_OVER));
       await until(async () => { const s = await readStatus(); return existsSync(marker) && s?.current_revision === target && s.phase === "idle"; });
       expect(readFileSync(marker, "utf8")).toBe("release\n");
       expect((await health()).web_ui.revision).toBe(target);
@@ -1481,7 +1484,7 @@ describe("managed source updates with real Git repositories and builds", () => {
     const home = join(directory, "home");
     symlinkSync(volume, home);
     copySupervisor(upstream);
-    const { launch, readStatus, until, request, health, explain } = await managedFixture(undefined, false, home);
+    const { launch, readStatus, until, request, health, explain, printed } = await managedFixture(undefined, false, home);
     let handle = launch();
     try {
       await until(async () => (await readStatus())?.managed === true);
@@ -1489,6 +1492,7 @@ describe("managed source updates with real Git repositories and builds", () => {
       await request("check");
       await until(async () => (await readStatus())?.available === true);
       await request("install");
+      await until(async () => printed(HANDED_OVER));
       await until(async () => { const s = await readStatus(); return s?.current_revision === target && s.phase === "idle"; });
       expect((await health()).web_ui.revision).toBe(target);
       const checked = (await readStatus())?.checked_at ?? null;
@@ -1520,8 +1524,7 @@ describe("managed source updates with real Git repositories and builds", () => {
       healthy();
       await until(async () => (await readStatus())?.available === true);
       await request("install");
-      // the build and the new bridge's start, then the start of the release's own supervisor and its bridge
-      await until(async () => printed("Update installed; handing over to the new supervisor."));
+      await until(async () => printed(HANDED_OVER));
       await until(async () => { const s = await readStatus(); return s?.current_revision === target && s.phase === "idle"; });
       expect((await readStatus())?.error).toBeNull();
       expect((await health()).web_ui.revision).toBe(target);
@@ -1534,7 +1537,7 @@ describe("managed source updates with real Git repositories and builds", () => {
   }, 30_000);
 
   it.skipIf(!liveHerdr)("falls back to the previous supervisor when the new one cannot start", async () => {
-    const { launch, readStatus, until, request, health, explain } = await managedFixture();
+    const { launch, readStatus, until, request, health, explain, printed } = await managedFixture();
     const handle = launch();
     try {
       await until(async () => (await readStatus())?.managed === true);
@@ -1543,6 +1546,7 @@ describe("managed source updates with real Git repositories and builds", () => {
       await request("check");
       await until(async () => (await readStatus())?.available === true);
       await request("install");
+      await until(async () => printed(HANDED_OVER));
       await until(async () => (await readStatus())?.error?.includes("previous one") === true);
       expect((await readStatus())?.current_revision).toBe(target);
       expect((await health()).web_ui.revision).toBe(target);

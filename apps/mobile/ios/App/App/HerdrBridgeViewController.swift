@@ -72,7 +72,7 @@ enum PCStore {
             let kept = Home.withoutHosted(saved: saved, names: names, ids: ids, current: current, last: last, hosted: appOrigin)
             guard !kept.dead.isEmpty else { return }
             setAside(kept.dead, as: "herdr.hosted")
-            moveAlerts = kept.dead.contains { defaults.object(forKey: "ovis.push.endpoint." + $0) != nil }
+            moveAlerts = kept.dead.contains(where: OvisPushPlugin.hasEndpoint)
             (saved, names, ids, current, last) = (kept.saved, kept.names, kept.ids, kept.current, kept.last)
             moveNotice = true
         } else {
@@ -1332,15 +1332,15 @@ class HerdrBridgeViewController: CAPBridgeViewController {
     /// Only the most recent tap may fall back to loading an address if its JavaScript did not run.
     private static var alertAttempt: UUID?
 
-    /// A tapped alert (OvisPushPlugin.tapped, `stored` the key its endpoint was kept under): its pane on the saved PC
+    /// A tapped alert (OvisPushPlugin.tapped, `stored` the pages that lead to the PC its endpoint was kept for): its pane on the saved PC
     /// that sent it (Alert.link). The page of that PC on screen and up is handed the pane, nothing loaded; otherwise that
     /// PC opens at the alert's address, as a PC picked does, after a PC's page on screen kept what it holds in memory
     /// alone. Nothing happens for an alert that names no pane or no saved PC, nor while a sheet is over the page (an
     /// SSH setup, the scanner), which stays as the person left it. Before the app's first screen is made (a tap that
     /// launched the app) that PC is only made the one it opens.
-    static func openAlert(_ alert: Alert.Payload, stored: String?) {
-        guard let link = Alert.link(saved: PCStore.saved, stored: stored, alert: alert, shell: PCStore.shellOrigin,
-                                    knownServerId: stored.flatMap { PCStore.ids[$0] }) else { return }
+    static func openAlert(_ alert: Alert.Payload, stored: [String]) {
+        guard let link = Alert.link(saved: PCStore.saved, pages: stored, alert: alert, shell: PCStore.shellOrigin,
+                                    ids: PCStore.ids, current: PCStore.current) else { return }
         guard let root = window?.rootViewController else {
             PCStore.open(link.pc, start: link.address)
             return

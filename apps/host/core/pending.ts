@@ -17,7 +17,7 @@
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { type CodexServers } from "../approvals/codex-servers.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
-import { agySelection } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
 import { CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, ClaudeDialogRefusal } from "./claude-live-box.ts";
 import { AGENT_PICKER_MESSAGE, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
@@ -138,7 +138,10 @@ function runsOtherProgram(entry: { name?: string | null; argv0?: string | null; 
   const name = entry.name?.trim() ?? "";
   return name !== "" && !["node", "bun", "python", "python3"].includes(name);
 }
-const agentRuns = (identity: PendingIdentity, recognized: boolean): boolean => identity.agent !== null && identity.processPid !== null && recognized;
+/** The program in front by its pid: on the pane's own PC where that one was asked (far-program.ts), else on this one. */
+const frontPid = ({ farPid, processPid }: Pick<PendingIdentity, "farPid" | "processPid">): number | null => farPid ?? processPid ?? null;
+/** The one answer to "is this agent in front", for a pane here and one on another PC. `recognized`: currentIdentity's. */
+const agentRuns = (identity: PendingIdentity, recognized: boolean): boolean => identity.agent !== null && frontPid(identity) !== null && recognized;
 export const PI_SESSION_UNKNOWN = { code: "input_not_ready", message: "Pi's session could not be confirmed; review the saved message before sending it" };
 /** PI_SESSION_UNKNOWN where the send's lookup found no pi extension for the pane's one Pi (pi.ts onNoExtension): the page shows these words */
 const PI_EXTENSION_MISSING = { code: "input_not_ready", message: "The web UI's pi extension does not answer for this Pi, so its session could not be confirmed. Install it on the PC that runs Pi and restart Pi (https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#supported-agents), then review the saved message before sending it" };
@@ -312,7 +315,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    * proof a page counts on its own clock, and one set back must not stretch it.
    */
   const completed: Array<{ paneId: string; key: string; id: string; outcome: "sent" | "discarded" | "consumed" | "held" | "uncertain" | "sending"; at: number; /** a resend's text, when one sent it */ hash?: string;
-    agySelection?: string | undefined; pi?: PendingIdentity | undefined;
+    agySelection?: string | undefined; pi?: PendingIdentity | undefined; codexChat?: PendingIdentity["codexChat"];
     /** a `sending` claim whose pane ended while its send was on its way: its held receipt is not put back */ gone?: true }> = [];
   const elapsed = (): number => performance.now();
   /**
@@ -659,7 +662,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    * any check below can refuse the send.
    */
   async function currentIdentity(paneId: string, bound: number | null = null, kind: string | null = null, pinned?: PendingIdentity): Promise<{ pane: HerdrPane; identity: PendingIdentity; shellPid: number | null; processes: ProcessInfo | undefined;
-    /** the process, as the last read shows it, is the agent's own program (runsAgentProgram); a holder record alone is no proof */
+    /** the process, as the last read shows it, here or on the pane's own PC, is the agent's own program (runsAgentProgram); a holder record alone is no proof */
     recognized: boolean;
     held: { pid: number; started: number | null } | null }> {
     const asked = reportClock();
@@ -670,7 +673,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     base.reportRead = snapshotRead(pane.agent_session ?? null, asked);
     if (pinned) piSnapshotHolds(pinned, base);
     if (base.agent === "agy") {
-      const selection = await agySelection(paneId, pinned?.agyPasted);
+      const selection = await agySelectionToSend(paneId, pinned?.agyPasted);
       if (!selection) throw targetChanged("agy-selection-missing");
       base.agySelection = selection;
       base.agyVisit = agyVisit(paneId);
@@ -725,7 +728,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
           : omoLive?.state === "none" && process.platform === "win32" ? omo.sessionOf(paneId)?.sessionId ?? null
           : null;
         const processes = await withFarProgram(paneId, base.agent, pane.foreground_cwd ?? pane.cwd, after), farPid = farPidOf(processes?.far, base.agent);
-        return { pane, shellPid: after?.shell_pid ?? null, processes, held: processHeld, recognized, identity: {
+        return { pane, shellPid: after?.shell_pid ?? null, processes, held: processHeld, recognized: recognized || agentProcessInFront(processes?.far, base.agent) !== null, identity: {
           ...base, claudeSelection: choice?.selection, processPid, ...(farPid === undefined ? {} : { farPid }), processBirth: settled ? processBirth : null,
           omoSession,
           ...(liveOmoHeld ? { omoSessionHeld: true } : {}),
@@ -754,14 +757,14 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const inFront = async (): Promise<NonNullable<ProcessInfo["foreground_processes"]>> => {
       if (agentOnly || needsMatch) {
         // A foreground PID can now run a shell or another program (#511). OpenCode can switch sessions at the same PID.
-        const now = await currentIdentity(paneId, pid ?? null, null, pinned ?? undefined);
+        const now = await currentIdentity(paneId, pid ?? null, null, pinned ?? undefined), front = pinned?.farPid ?? pid;
         livePane = now.pane;
         if (pinned && piSnapshotHolds(pinned, now.identity)) throw targetChanged("pi-snapshot-lost");
-        if (pinned && needsMatch && (pid == null || now.identity.processPid !== pid || !now.recognized
+        if (pinned && needsMatch && (front == null || frontPid(now.identity) !== front || !now.recognized
           || !samePendingIdentity(pinned, now.identity) || (pinned.session !== null && now.identity.session === null))) {
           throw targetChanged("identity-changed");
         }
-        if (pid == null || now.identity.processPid !== pid || !agentRuns(now.identity, now.recognized)) throw noAgent();
+        if (front == null || frontPid(now.identity) !== front || !agentRuns(now.identity, now.recognized)) throw noAgent();
         return now.processes?.foreground_processes ?? [];
       }
       const info = pinned ? await readForeground(paneId, pinned.agent) : await paneProcessInfo(paneId);
@@ -843,7 +846,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       await stillInFront(paneId, pinned.processPid, pinned, false, pane);
       return screen;
     }
-    if (pinned?.agySelection !== undefined && pinned.agySelection !== await agySelection(paneId, pinned.agyPasted)) {
+    if (pinned?.agySelection !== undefined && pinned.agySelection !== await agySelectionToSend(paneId, pinned.agyPasted)) {
       throw targetChanged("agy-selection-changed");
     }
     await sameStart(pinned);
@@ -890,6 +893,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       identity.agyVisit ??= current.agyVisit;
       identity.processPid ??= current.processPid;
       identity.processBirth ??= current.processBirth;
+      if (identity.farPid === undefined) identity.farPid = current.farPid;
       if (!omoRequiresLivePin(identity.agent)) identity.omoSession ??= current.omoSession;
       identity.claudeSession ??= current.claudeSession;
     }
@@ -1372,7 +1376,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (ended !== undefined && Date.parse(message.created_at) <= ended) continue;
       if (existing >= 0) completed.splice(existing, 1);
       const at = elapsed();
-      completed.push({ paneId, key: kept, id: message.id, outcome: "held", at, agySelection: pending.resendAgySelection(message.id), pi: pending.resendPi(message.id) });
+      completed.push({ paneId, key: kept, id: message.id, outcome: "held", at, agySelection: pending.resendAgySelection(message.id), pi: pending.resendPi(message.id), codexChat: pending.resendCodexChat(message.id) });
       pushResumed(owner, paneId, kept, heldPart([{ id: message.id, at }]));
     }
     for (const item of removed ?? []) {

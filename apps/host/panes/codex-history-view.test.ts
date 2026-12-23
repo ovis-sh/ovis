@@ -12,6 +12,7 @@ import { AgentController } from "../core/agent-controller.ts";
 import { type ConversationPage, ConversationReadPending, HistoryChanged } from "../agents/common/conversation-shared.ts";
 import { codexDisplayPage, loadedCodexView, readCodexHistoryView } from "./codex-history-view.ts";
 import { codexSidebarVisible } from "../dialogs/codex-side-chat.ts";
+import { codexChatOn, codexChatShown } from "./codex-chat-shown.ts";
 import { codexDisplayProcess, codexDisplayRollout } from "../agents/codex/codex-display.ts";
 import * as runtime from "../runtime/capabilities.ts";
 import { resumeReport } from "../agents/resume-report.ts";
@@ -824,6 +825,58 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     }
     using named = await displayOf("project");
     expect(await named.of(screen)).toBeNull();
+  });
+
+  /** Each screen of a side chat's layouts in 0.179.0, by its name. */
+  const layouts = () => Object.fromEntries(recorded("codex-side-chat-layouts-0.179.0", { "01a29f92-1246-79d2-81e7-5863164067fe": main, "01a29f92-3b2c-75a0-955c-ad5789301a95": side })
+    .split(/^## /m).slice(1).map((section) => [section.slice(0, section.indexOf("\n")), section.slice(section.indexOf("\n") + 1).trimEnd()]));
+
+  it("follows the chat on the screen in every layout of a side chat: columns, one column, no alternate screen", async () => {
+    using display = await displayOf();
+    const screens = Object.entries(layouts());
+    expect(screens).toHaveLength(23);
+    for (const [name, screen] of screens) {
+      // the question whether to archive has the hints' place: nothing says which chat has the keys
+      const shown = name.endsWith(": asked to archive") ? null : name.includes(": main") ? main : side;
+      expect([name, await display.of(screen)]).toEqual([name, shown && file(shown)]);
+    }
+  });
+
+  it("refuses a side chat alone on the screen that it cannot prove", async () => {
+    using display = await displayOf();
+    const all = layouts(), screen = all["herdr-core, 90 columns: side"]!, inline = all["herdr-core, 110 columns, --no-alt-screen: side"]!;
+    for (const [why, changed] of Object.entries({
+      "a draft in its box": screen.replace("› Ask a follow-up question", "› a draft"),
+      "the main box under the side chat's footer": screen.replace("› Ask a follow-up question", "› Ask Codex to do anything"),
+      "no tabs over ordinary hints": all["herdr-core, 50 columns: side"]!.split("\n").slice(1).join("\n"),
+      "a question in place of the hints": screen.replace(/← for agents.*$/, "Press enter to confirm or esc to cancel"),
+      "the main thread's ID": screen.replace(side, main),
+      "the main thread's ID without the alternate screen": inline.replace(side, main),
+      "a thread this process does not hold": screen.replace(side, unavailable),
+    })) {
+      expect([screen, inline], why).not.toContain(changed);
+      expect(await display.of(changed), why).toBeNull();
+    }
+    const held = (await locks.heldThreadIds(home, child.pid))!;
+    using holders = spyOn(locks, "heldThreadIds").mockResolvedValue(new Map([[side, held.get(side)!]]));
+    expect(await display.of(screen), "its main thread is not this process's").toBeNull();
+    holders.mockResolvedValue(held);
+    expect(await display.of(screen)).toBe(file(side));
+    writeFileSync(file(side), lines(side, ["side first"], { ...sideHead(), thread_source: "user" }));
+    expect(await display.of(screen), "its file does not call it a side chat").toBeNull();
+  });
+
+  it("notes which of the two chats Chat was given, for the message written in it", async () => {
+    using display = await displayOf();
+    const all = layouts(), pane = (await herdr.sessionSnapshot()).panes[0]!;
+    const page = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+    await display.of(all["herdr-core, 90 columns: side"]!);
+    expect(await page()).not.toBeNull();
+    expect(codexChatOn(codexChatShown(pane.pane_id), pane.terminal_id)).toBe("side");
+    expect(codexChatOn(codexChatShown(pane.pane_id), "another terminal")).toBeUndefined();
+    await display.of(all["herdr-core, 90 columns: main"]!);
+    expect(await page()).not.toBeNull();
+    expect(codexChatOn(codexChatShown(pane.pane_id), pane.terminal_id)).toBe("main");
   });
 
   it("sees a side column by its tabs once a draft has replaced its placeholder", () => {

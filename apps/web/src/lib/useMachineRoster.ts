@@ -340,7 +340,7 @@ function shownAfter(previous: Machine[], answer: RosterAnswer): Machine[] {
   return sameData(previous, next) ? previous : next;
 }
 
-export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef }: {
+export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef }: {
   machineSessions: MachineSessionRegistry;
   locked: boolean | null;
   onRosterStream: (update: RosterStreamUpdate, pollingOnly?: boolean) => void;
@@ -367,6 +367,8 @@ export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, 
   splitRef: RefObject<SplitState | null>;
   pendingLink: RefObject<AppLink | null>;
   selectionHint: RefObject<{ machine: string; pane: string; workspace: string } | null>;
+  /** herdr's focus is followed to this pane, wherever it is drawn now */
+  onGo?: (machineId: string, paneId: string) => void;
   setSelectedPaneId: Dispatch<SetStateAction<string | null>>;
   setNotificationViewTarget: Dispatch<SetStateAction<NotificationTarget | null>>;
   setTerminalPeek: Dispatch<SetStateAction<TerminalPeek | null>>;
@@ -503,6 +505,7 @@ export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, 
         busy: deviceInUse(selectionRef.current), ownMove: movingHerdrFocusOn(machine.id),
       })) {
         selectionHint.current = null;
+        onGo?.(machine.id, message.pane_id);
         setSelectedPaneId(message.pane_id);
         setNotificationViewTarget(null); setTerminalPeek(null);
         setAutoSelected(true);

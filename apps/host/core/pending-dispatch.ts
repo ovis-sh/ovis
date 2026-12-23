@@ -5,7 +5,7 @@
  * the same objects its queue, leases and receipts live in, so a message typed here is one the delivery holds.
  */
 import { servedSelection, servedStatus } from "../approvals/codex.ts";
-import { agySelection } from "../panes/agy-selection.ts";
+import { agySelectionToSend } from "./agy-redraw.ts";
 import { claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
@@ -268,11 +268,11 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         .catch((error: unknown) => { throw error instanceof InputDraftError ? new InputDraftError(error.draft, context.identity, error.box, error.message) : error; });
       else if (context.identity.agent === "hermes") context.screen = await freeHermesInput(paneId, context.identity);
       else if (takesKeys(agent, context.processes)) {
-        const box = await keyedBox(paneId, agent, closeMention(sent));
+        const box = await keyedBox(paneId, { agent, codexChat: identity.codexChat }, closeMention(sent));
         if (box === "text") throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
         // as the writer refuses every write while the box is not there (target-guard.ts)
         if (box === "covered") throw withCheck(new HerdrError("agent_blocked", boxOnScreen(agent)!.refusal), "own-box-not-shown");
-      } else await freeAgentInput(paneId, agent, context.identity, identity.requireEmptyCodexEditor ? "queue" : undefined);
+      } else await freeAgentInput(paneId, agent, { ...context.identity, codexChat: identity.codexChat }, identity.requireEmptyCodexEditor ? "queue" : undefined);
       const input = native || (automatic && (agent === "grok" || agent === "agy" || agent === "opencode" || agent === "copilot" || agent === "gemini"))
         ? nativeQueueInput(agent, context, options.openCodeStateDir) : null;
       const firstAgy = identity.agySelection?.startsWith("unwritten:agy:");
@@ -345,7 +345,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const target = identity.agySelection;
       let agyDraft = false;
       const confirmAgy = target === undefined ? undefined : async () => {
-        changed = target !== await agySelection(paneId, identity.agyPasted).catch(() => null);
+        changed = target !== await agySelectionToSend(paneId, identity.agyPasted).catch(() => null);
         if (changed) return false;
         // A false confirmation reaches both transports as cancelled. Retain the
         // specific refusal only for a failed editor check before the first byte.
@@ -420,7 +420,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           }
           throw error;
         });
-        redraw.waited = false;
         wrote = true;
         if (firstAgy) identity.agyPasted = closeMention(sent);
       }
@@ -540,6 +539,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       };
       const pasteConfirm = confirm(beforeEnter.pane);
       const enterConfirm = readsBox ? async () => (pasteConfirm === undefined || await pasteConfirm()) && await boxHolds() : pasteConfirm;
+      redraw.pasted();
       const drawn = claude && claudePasteDrawn(claude, redraw, paneId, lease.cols, closeMention(sent), () => mayAskAgain(typedBefore), claudePaste);
       const enterTarget = drawn ? withFinalConfirm(writer, drawn.confirm, drawn.ask) : { writer, confirm: enterConfirm };
       await (steeringClaude && lease.windows === true

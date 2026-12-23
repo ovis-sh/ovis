@@ -1,0 +1,47 @@
+{
+  "target": "apps/host/services/machines/helper-retry.ts",
+  "mutants": [
+    {
+      "name": "a-cancel-is-forgotten",
+      "before": "pc.updateCancelled !== true && ",
+      "after": "",
+      "breaks": "nobodyIsUpdatedUnasked"
+    },
+    {
+      "name": "a-press-ends-with-the-first-try",
+      "before": "automatic || pc.awaitsHelper === \"press\"",
+      "after": "automatic",
+      "breaks": "anApprovedUpdateGoesOn"
+    },
+    {
+      "name": "an-automatic-update-outlives-its-setting",
+      "before": "pressed ? \"press\" : \"automatic\"",
+      "after": "\"press\"",
+      "breaks": "aToldTryComes"
+    },
+    {
+      "name": "a-press-is-lost-to-the-setting",
+      "before": "if (pc.awaitsHelper !== \"press\") ",
+      "after": "",
+      "breaks": "anApprovedUpdateGoesOn"
+    },
+    {
+      "name": "an-ended-update-stays-approved",
+      "before": "  pc.awaitsHelper = undefined;\n",
+      "after": "",
+      "breaks": "nobodyIsUpdatedUnasked"
+    },
+    {
+      "name": "a-press-inherits-what-was-cancelled",
+      "before": "  pc.updateCancelled = true;\n  helperSettled(pc);",
+      "after": "  pc.updateCancelled = true;",
+      "breaks": "aToldTryComes"
+    },
+    {
+      "name": "the-promise-outlives-the-tries",
+      "before": "  if (pc.machine.error === HELPER_LATER) pc.machine.error = null;\n",
+      "after": "",
+      "breaks": "aToldTryComes"
+    }
+  ]
+}

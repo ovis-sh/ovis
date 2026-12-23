@@ -30,7 +30,7 @@ import { ComposerNoteLine } from "./ComposerNoteLine.tsx";
 import { ComposerStatusRow, useComposerUsage } from "./ComposerStatus.tsx";
 import { useComposerFit } from "./useComposerFit.ts";
 import { fieldOffset, useComposerAttachments } from "./useComposerAttachments.ts";
-import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend } from "./composerTaps.ts";
+import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend, useUploadWait } from "./composerTaps.ts";
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { useWindowPaused } from "../lib/headerConnection.ts";
@@ -39,6 +39,7 @@ import { composerDraftKey, composerDrafts, underSendLock } from "../lib/composer
 import { currentCodexThread } from "../lib/liveSessions.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
+import { UploadWait, type UploadWaitView } from "../lib/uploadWait.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { commentsWait, holdsQuoteLine, messageWithComments, replyComments, replyCommentsKey, type ReplyComment } from "../lib/replyComments.ts";
 import { ReplyCommentsChip, useReplyComments } from "./ReplyComments.tsx";
@@ -96,6 +97,8 @@ export interface ComposerProps {
   agent: string | null;
   agentStatus?: AgentStatus | undefined;
   codexTarget?: string | null;
+  /** the conversation open in the pane (keyedConversation): a Send that waits for its files goes to no other */
+  conversation?: string | null;
   backgroundTasks?: number;
   plan?: PlanSummary | null;
   backgroundWait?: boolean;
@@ -159,6 +162,7 @@ export function Composer({
   agent,
   agentStatus,
   codexTarget = null,
+  conversation = null,
   backgroundTasks = 0,
   plan = null,
   backgroundWait = false,
@@ -263,6 +267,9 @@ export function Composer({
   const lastTarget = useRef(codexTarget);
   if (lastTarget.current !== codexTarget) { drops.current++; lastTarget.current = codexTarget; }
   if (wasConnected.current !== connected) { if (!connected) drops.current++; wasConnected.current = connected; }
+  // A Send that waited for its files is for the agent and conversation it was let go in, though the browser's lock lets it run later.
+  const letGo = useRef<{ agent: string | null; conversation: string | null } | null>(null);
+  if (letGo.current !== null && (letGo.current.agent !== agent || letGo.current.conversation !== conversation)) { drops.current++; letGo.current = null; }
   // the box's own writes: its upload places (below) move with them, so they are no replacement
   const setText = useCallback((value: string | ((previous: string) => string), how?: BoxEdit) => composerDrafts.set(draftKey, (previous) => {
     // a field's text has the field's LF lines, and so has its edit: its labels are followed in them
@@ -284,6 +291,7 @@ export function Composer({
   const [announcement, setAnnouncement] = useState<{ id: number; text: string } | null>(null);
   const announce = useCallback((text: string) => setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text })), []);
   const [note, setNote] = useState<ComposerNote | null>(null);
+  const [uploadWait] = useState(() => new UploadWait());
   const withheldDraft = useRef<{ key: string; replacements: number } | null>(null);
 
   /** the box's selection, or the caret where the box does not hold this text yet */
@@ -305,7 +313,7 @@ export function Composer({
     placeWaitingMentions, placeHere, uploadImages, retryUpload, removeAttachment,
   } = useComposerAttachments({
     machineId, draftKey, images, drafted, setText, textRef, caretRef, setCaret, textareaRef, composingRef, mounted, announce, setNote,
-    readSelection, onUploadImage,
+    readSelection, onUploadImage, uploadWait,
   });
   /** the box's text replaced whole by this composer: a restored send's fill of a blank box, and the clear of that fill untouched */
   /** `saved`: the draft to keep, when `next` shows its images as labels the box has no edit history for */
@@ -550,6 +558,8 @@ export function Composer({
     if (takeKeyboardInsert(element)) return;
     // a textarea reports CRLF and CR as LF: a draft that holds them (a pasted clipboard) is not edited by that
     if (value === draftField) return;
+    // typed on: the message is no longer the one Send was pressed on, and it stays here with the rest
+    uploadWait.end();
     barePick.current = null;
     syncPlaces(textRef.current);
     // The first actual input adopts the field's line endings. Translate the tracked ranges
@@ -668,15 +678,27 @@ export function Composer({
     [clearComposingPrefix, kind, machineId, onOpenHistory, setTextAndCaret, text],
   );
 
+  /** what a Send pressed during an upload goes by */
+  const uploadView = (): UploadWaitView => ({ text, draftKey, replacements, drops: drops.current, agent, conversation, card: card?.id ?? null, comments: carried.map(({ id }) => id).join(" ") });
+  /** takes no upload's path until it is typed on, which ends the wait: nothing to wait for */
+  const loneCommand = /^\/\S*$/u.test(text);
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
-   * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
+   * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter;
+   * `turnedAway`: of the one a finished upload lets go, told when it does not go after all without a reason to show. */
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, turnedAway?: () => void): boolean => {
     if (composingRef.current) return false;
-    if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
+    if (viewOnly || !connected || roomless || sending) return false;
     if (origin !== undefined && origin !== thread) {
       setNote(t("This draft belongs to another Codex conversation. Switch back or edit it to send it here."));
       return false;
     }
+    // a press that waits is the one that counts, also with the files in and the conversation not named yet
+    if (uploading || uploadWait.waiting()) {
+      if (clearDraft !== undefined || sendAnyway || loneCommand) return false;
+      uploadWait.press(uploadView(), attachments, { now, hold });
+      return true;
+    }
+    if (text.trim().length === 0 && carried.length === 0) return false;
     if (/^\/resume$/iu.test(text.trim()) && onOpenHistory && commands.some((row) => commandListed(row) && (row.trigger ?? "/") === "/" && row.source === "builtin" && row.name === "resume")) { setMenuDismissed(true); onOpenHistory(); return true; }
     // `/model` or `/effort` alone, where the pane's model switch has that to choose: the switch opens in place of the
     // agent's own picker in its terminal. Anywhere else the command is sent as typed
@@ -732,6 +754,7 @@ export function Composer({
       // the places as they are now: the acknowledgement below is this box's own edit, and moves them
       if (result === true && mounted.current) syncPlaces(textRef.current);
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
+      if (result === false) turnedAway?.();
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
@@ -800,12 +823,16 @@ export function Composer({
     const release = (): void => {
       if (!openClaims.current.delete(release)) return;
       onClaim?.(-1);
+      if (letGo.current === from) letGo.current = null;
+      if (sendId === undefined) turnedAway?.();
     };
     openClaims.current.add(release);
+    const from = { agent, conversation };
+    if (turnedAway !== undefined) letGo.current = from;
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -821,6 +848,7 @@ export function Composer({
   sendRef.current = send;
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
+  const waitsForUpload = useUploadWait({ wait: uploadWait, view: uploadView(), connected, attachments, note, sendRef, setNote });
   const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
   /** `sent`: what to do here once the PC confirms the delivery */
@@ -882,6 +910,12 @@ export function Composer({
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       // an IME keeps its keys; WebKit can send the committing Enter after compositionend, as key code 229
       if (isImeComposingKey(event)) return;
+      // before the menu, which may be open with nothing to show: Escape first takes back a Send that waits
+      if (event.key === "Escape" && uploadWait.end()) {
+        event.preventDefault();
+        setMenuDismissed(true);
+        return;
+      }
       if (menuOpen && trigger) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
@@ -1016,17 +1050,17 @@ export function Composer({
       <ComposerQuickRows
         suggestion={settings.suggestionChip && offered !== null && text === "" ? offered : null}
         onSuggestion={() => { tally(() => usageCounters.paneUse("composer_suggestion", machineId)); acceptSuggestion(); }}
-        replies={quickOpen ? quickReplies : []} repliesDisabled={viewOnly || !connected || sending}
+        replies={quickOpen ? quickReplies : []} repliesDisabled={viewOnly || !connected || sending || waitsForUpload}
         onReply={(reply) => { tally(() => usageCounters.paneUse("composer_quick_reply", machineId)); sendQuick(reply); }} />
 
       <ReplyCommentsChip comments={comments} storageKey={commentsKey} waiting={commentsHeld} />
 
       {/* why the message in the box did not go: on the box's top edge, read with it, its one way on beside it */}
-      <ComposerNoteLine note={note} attachments={attachments} connected={connected} sending={sending}
+      <ComposerNoteLine note={note} waitsForUpload={waitsForUpload} attachments={attachments} connected={connected} sending={sending}
         cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
         onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
-        onSendWithheld={sendWithheld} onTakeBack={takeBack} />
+        onSendWithheld={sendWithheld} onTakeBack={takeBack} onCancelUploadWait={() => uploadWait.end()} />
 
       {hasSideQuestions && (
         <Suspense fallback={null}>
@@ -1141,7 +1175,7 @@ export function Composer({
           hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
           metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
         <ComposerSendStop sendShown={sendShown} sending={sending} stopDisabled={viewOnly || !connected}
-          sendDisabled={viewOnly || !connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
+          sendDisabled={viewOnly || !connected || roomless !== undefined || sending || waitsForUpload || (uploading ? loneCommand : text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />
       </div>
       {/* above the whole composer: inside the surface it would cover the text being dictated */}

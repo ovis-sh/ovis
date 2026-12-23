@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
+import { HelperUnavailable } from "./helper-retry.ts";
 import { bundleFile, bundleManifestSource } from "./remote-bundle.ts";
 import { RemoteResponseTooLarge } from "../../platform/remote-json.ts";
 
@@ -51,9 +52,19 @@ describe("remote bundle sources", () => {
       await expect(bundleFile("linux-x64", new AbortController().signal, options)).rejects.toBeInstanceOf(RemoteResponseTooLarge);
       expect(next.receipt).toEqual({ sent: 1024 * 1024 + 1, cancelled: true });
       next = served({ error: "missing" }, 4 * 1024 * 1024, 404);
-      await expect(bundleFile("linux-x64", new AbortController().signal, options)).rejects.toThrow("unavailable (HTTP 404)");
+      await expect(bundleFile("linux-x64", new AbortController().signal, options)).rejects.toBeInstanceOf(HelperUnavailable);
       expect(next.receipt).toEqual({ sent: 0, cancelled: true });
     } finally { release.mockRestore(); }
+  });
+
+  it("logs each kind of failed download once, also while PCs of two platforms keep trying in turn", async () => {
+    const options = { manifest: "https://releases.invalid/manifest.json" };
+    const release = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response("", { status: 418 }), { preconnect: fetch.preconnect }));
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const platform of ["linux-x64", "darwin-arm64", "linux-x64", "darwin-arm64"]) await expect(bundleFile(platform, new AbortController().signal, options)).rejects.toBeInstanceOf(HelperUnavailable);
+      expect(warned.mock.calls.map(([line]) => /manifest for (\S+) answered HTTP 418/.exec(String(line))?.[1])).toEqual(["linux-x64", "darwin-arm64"]);
+    } finally { warned.mockRestore(); release.mockRestore(); }
   });
 
   it("installs each Mac architecture from local manifests without a published release", async () => {

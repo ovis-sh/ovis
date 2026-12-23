@@ -127,7 +127,7 @@ export interface SlotView {
   attach: boolean;
 }
 
-export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, selectedPane, selectedMachineId, splitShownRef, health, machineRosterLoaded, endSplit, otherRecheck, otherRosterTick, setSplit, soloSlot, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setOutputStopped, setHeaderNote, splitRef, selectPane, paneAreaRef, gridDrop, gridDropRef, clearDropPreview, tabDrag, showGridDrop, hideDropTarget, setPaneDragging, movingPanes, draggedPaneRef, markSwap, markMove, swapPanes, movePanes, arrangeRefused, followPaneMove }: {
+export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, selectedPane, selectedMachineId, splitShownRef, health, machineRosterLoaded, endSplit, otherRecheck, otherRosterTick, setSplit, placeSplit, soloSlot, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setOutputStopped, setHeaderNote, splitRef, selectPane, paneAreaRef, gridDrop, gridDropRef, clearDropPreview, tabDrag, showGridDrop, hideDropTarget, setPaneDragging, movingPanes, draggedPaneRef, markSwap, markMove, swapPanes, movePanes, arrangeRefused, followPaneMove }: {
   machines: Machine[];
   split: SplitState | null;
   wideScreen: boolean;
@@ -141,6 +141,8 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
   otherRecheck: RefObject<boolean>;
   otherRosterTick: number;
   setSplit: (next: SplitState | null) => void;
+  /** a change the person made, with the pane it selects. `docked`: they put a pane into the view (lib/useCollieBeside.ts) */
+  placeSplit: (change: SplitChange, docked: boolean) => void;
   soloSlot: SplitSlot;
   setConnected: Dispatch<SetStateAction<boolean>>;
   setConnectedBefore: Dispatch<SetStateAction<boolean>>;
@@ -272,12 +274,12 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     return () => { cancelled = true; };
   }, [split, machineRosterLoaded, machines, otherRosterTick, applyLayout, setSplit]);
 
-  const applySplit = (change: SplitChange, keepFocus = false): void => {
+  const applySplit = (change: SplitChange, keepFocus = false, docked = false): void => {
     const was = splitOn ? split : null;
     const after = change.split ? change.split.active : change.solo;
     const before = was ? (was.active === after ? current : was.panes[after] ?? null) : after === soloSlot ? current : null;
     if (before === null || before.machineId !== change.select.machineId) { setConnected(false); setConnectedBefore(false); }
-    applyLayout(change);
+    placeSplit(change, docked);
     setSelectedMachineId(change.select.machineId); setSelectedPaneId(change.select.paneId); setAutoSelected(keepFocus); setOutputStopped(false);
     // a layout change that keeps the pane shown keeps its note
     if (current === null || current.machineId !== change.select.machineId || current.paneId !== change.select.paneId) setHeaderNote(noteAfterSelection);
@@ -318,7 +320,7 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     const room = !splitOn || slotsOf(split.root).length < MAX_SPLIT_SLOTS;
     const zone = room ? { slot: splitOn ? split.active : soloSlot, edge: side } : sideZone(splitOn ? split : null, soloSlot, side);
     const change = zone ? dockPane(splitOn ? split : null, current, dragged, zone, soloSlot) : null;
-    if (change) applySplit(change);
+    if (change) applySplit(change, false, true);
   };
   const zoneAt = (x: number, y: number): DropZone | null => {
     const box = paneAreaRef.current?.getBoundingClientRect();
@@ -331,7 +333,7 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     clearDropPreview();
     if (zone === null || !wideScreen || current === null) return;
     const change = dockPane(splitOn ? split : null, current, dragged, zone, soloSlot);
-    if (change) applySplit(change);
+    if (change) applySplit(change, false, true);
   };
   const dockAtRef = useRef(dockAt); dockAtRef.current = dockAt;
   useEffect(() => {

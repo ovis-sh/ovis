@@ -448,7 +448,8 @@ command was not let in as the owner. `waiting_for_add` is true while a run of `a
 (or the PC's own window) asked for its admission in the last 30 seconds and found none yet (null
 from an older Ovis). `problem` is null unless the PC answered that it cannot read
 its own account state and lets only itself in: then it is what the PC could not read (a file, a
-folder), and the other account fields are unknown. `server_id` comes from this PC's own window or CLI only (`GET /api/relay`
+folder), and the other account fields are unknown. Where the command's shell may not open network connections (an agent's
+sandbox), `running` is null, as it is not known, and `problem` says so. `server_id` comes from this PC's own window or CLI only (`GET /api/relay`
 names `server_id`, `public_key`, `name`, and `relay_account` to no other caller). Nothing in it is a token, a key or an e-mail address.
 
 **Which copy runs.** An in-app update (**Settings → About**) installs a new release beside the
