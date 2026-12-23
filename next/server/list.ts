@@ -3,6 +3,8 @@ import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import type { Runtime } from "./runtime.ts";
 
+const EXPECTED_MS = 10_000;
+
 /**
  * What this PC shows, kept as entities and told as changes. The runtime is asked again and again while somebody listens,
  * and never otherwise: that is one way for both runtimes, and no change can be missed.
@@ -13,8 +15,10 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
-  /** By pane, the questions of the last reading, and null for a pane that may ask something its runtime does not call blocked. */
-  #asking = new Map<string, Question | null>();
+  /** By pane, the questions of the last reading. */
+  #asking = new Map<string, Question>();
+  /** By pane, until when it is looked at because something was typed into it. */
+  #expected = new Map<string, number>();
 
   constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats)) {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
@@ -33,9 +37,12 @@ export class List {
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity) };
   }
 
-  /** Something was typed into `pane` that may open a dialog, which the runtime need not call blocked: `/model` say. */
+  /**
+   * Something was typed into `pane` that may open a dialog, which the runtime need not call blocked: `/model` say. It is
+   * looked for as long as the agent works, which may do it only after its turn, and a little longer.
+   */
   expect(pane: string): void {
-    if (!this.#asking.has(pane)) this.#asking.set(pane, null);
+    this.#expected.set(pane, Date.now() + EXPECTED_MS);
   }
 
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */
@@ -58,7 +65,7 @@ export class List {
       const { version, workspaces, panes } = await this.runtime.read();
       const [chats] = await Promise.all([this.chats.marks(), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...workspaces, ...panes.map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...[...this.#asking.values()].flatMap((question) => question ?? [])]);
+      this.#take([this.#pc, ...workspaces, ...panes.map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...this.#asking.values()]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };
@@ -68,10 +75,12 @@ export class List {
 
   /** Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first seconds. */
   async #ask(panes: readonly Pane[]): Promise<void> {
-    const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id))).map(async ({ id, status }) => {
+    for (const { id, status } of panes) if (status === "working" && this.#expected.has(id)) this.expect(id);
+    for (const [id, end] of this.#expected) if (end < Date.now()) this.#expected.delete(id);
+    const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
-      const look = await ((before ? !before.options.length : status === "unknown") ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
+      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => undefined);
       return [id, look === undefined ? before : look?.question] as const;
     });
     this.#asking = new Map((await Promise.all(looks)).flatMap(([id, question]) => question ? [[id, question] as const] : []));
