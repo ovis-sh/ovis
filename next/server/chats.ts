@@ -1,0 +1,94 @@
+import type { Records } from "../agents/agent.ts";
+import { agentOf } from "../agents/index.ts";
+import type { Chat } from "../protocol/v1.ts";
+import { belongs, holds } from "./belongs.ts";
+import type { Runtime } from "./runtime.ts";
+
+/** A pane's terminal, and the record that agrees with it, where one does. */
+interface Found { terminal: string; chat: { conversation: string; records: Records; record: string } | null }
+
+export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
+
+/** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
+const LINES = 300;
+/** For so many panes, those whose chat was read last, the list tells when it has something new. */
+const WATCHED = 8;
+
+/**
+ * The conversations in the panes. Which one a pane is in, its terminal says, each time anew: so the chat follows
+ * `/clear`, `/resume` and whatever else moves a program on to another record, without knowing any of them.
+ */
+export class Chats {
+  /** What agreed with a pane's terminal last. */
+  #known = new Map<string, { record: string; pid: number | undefined }>();
+  /** The lines a record is known by, as long as it has not grown. */
+  #lines = new Map<string, { size: number; lines: string[] }>();
+  #watched: string[] = [];
+
+  constructor(private readonly runtime: Runtime) {}
+
+  async find(pane: string): Promise<Found> {
+    const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
+    const records = state && agentOf(state.agent)?.records;
+    if (!records) return { terminal, chat: null };
+    const paths = await records.of(running), pid = running.processes[0]?.pid;
+    const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
+    const at = belongs(terminal, await Promise.all(paths.map((path) => this.#linesOf(records, path))), paths.indexOf(known!));
+    // a long answer fills the terminal before it is in the record, and a dialog may cover all of it
+    const record = paths[at] ?? (state.status === "working" || state.status === "blocked" ? known : undefined);
+    if (!record) { this.#known.delete(pane); return { terminal, chat: null }; }
+    this.#known.set(pane, { record, pid });
+    return { terminal, chat: { conversation: Bun.hash(record).toString(36), records, record } };
+  }
+
+  async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
+    this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
+    const { terminal, chat } = await this.find(pane);
+    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null };
+    const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
+    const more = from && await chat.records.read(chat.record, from);
+    const { entries, ...ends } = more ?? (await chat.records.read(chat.record))!;
+    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && before !== undefined ? null : ends.after };
+  }
+
+  /** All of one entry; null where the pane is in another conversation by now. */
+  async detail(pane: string, conversation: string, entry: string): Promise<string | null> {
+    const { chat } = await this.find(pane);
+    return chat?.conversation === conversation ? await chat.records.detail(chat.record, entry) : null;
+  }
+
+  /** By pane, what changes with its chat, for the panes whose chat was read last. */
+  async marks(): Promise<Map<string, string>> {
+    const marks = await Promise.all(this.#watched.map(async (pane) => {
+      // a pane that is gone has none
+      const mark = await this.find(pane).then(({ terminal, chat }) => chat ? `${chat.conversation}.${Bun.file(chat.record).size}` : Bun.hash(terminal).toString(36), () => null);
+      return mark === null ? [] : [[pane, mark] as const];
+    }));
+    return new Map(marks.flat());
+  }
+
+  /** The whole of what a dialog shows only a part of: the record's call that has no answer yet and holds that part. */
+  async whole(pane: string, part: string): Promise<string | null> {
+    const { chat } = await this.find(pane);
+    if (!chat) return null;
+    for (const entry of (await chat.records.read(chat.record))!.entries.reverse()) {
+      if (entry.type !== "tool" || entry.ok !== null) continue;
+      const all = await chat.records.detail(chat.record, entry.id);
+      if (all && holds(all, part)) return all;
+    }
+    return null;
+  }
+
+  async #linesOf(records: Records, path: string): Promise<string[]> {
+    const { size } = Bun.file(path), kept = this.#lines.get(path);
+    if (kept?.size === size) return kept.lines;
+    // one that cannot be read is nobody's
+    const lines = await records.read(path).then((stretch) => stretch?.shown.slice(-50) ?? [], () => []);
+    if (this.#lines.size > 1_000) this.#lines.clear();
+    this.#lines.set(path, { size, lines });
+    return lines;
+  }
+}
+
+/** A terminal's text without the lines that only draw boxes. */
+const words = (terminal: string): string => terminal.split("\n").filter((line) => !/^[\s─-╿]+$/.test(line) || !line.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();

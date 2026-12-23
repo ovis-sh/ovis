@@ -1,5 +1,6 @@
 import type { Press } from "../agents/agent.ts";
 import type { Answer, Message, Receipt, Stop } from "../protocol/v1.ts";
+import type { Chats } from "./chats.ts";
 import type { Look, Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
@@ -24,7 +25,7 @@ const shows = (screen: string, words: string): boolean => squeezed(screen).inclu
 export class Talk {
   #last = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly receipts: Receipts) {}
+  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts) {}
 
   answer(pane: string, given: Answer): Promise<Receipt> {
     return this.#once(pane, given.request, () => this.#answer(pane, given));
@@ -75,12 +76,13 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  async #message(pane: string, { text, files }: Message): Promise<Result> {
+  async #message(pane: string, { conversation, text, files }: Message): Promise<Result> {
     const said = [text.trimEnd(), ...files.map((path) => `@${path}`)].filter(Boolean).join(" ");
     // a file named last leaves the agent's list of files open, and Enter would take one of those
     const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
+      if (conversation && (await this.chats.find(pane)).chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
       let before = await this.questions.look(pane);
       // blocked without a dialog: one that was answered just now
       if (before?.question && !before.question.options.length) before = await this.questions.settled(pane);

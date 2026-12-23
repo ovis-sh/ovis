@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Event, type Failure, Message, type Receipt, Stop } from "../protocol/v1.ts";
+import { Answer, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Stop } from "../protocol/v1.ts";
+import { Chats } from "./chats.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -18,33 +19,46 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(answer|message|stop)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, questions = new Questions(runtime), list = new List(runtime, hostname(), 1_000, questions)): Next {
-  const talk = new Talk(runtime, questions, new Receipts(folder && join(folder, "next-requests.jsonl")));
+export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions)): Next {
+  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown) => Promise<Receipt> | null> = {
     answer: (pane, body) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data) : null; },
     message: (pane, body) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data) : null; },
     stop: (pane, body) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data) : null; },
   };
+
+  async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
+    const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
+    try {
+      if (!entry) return Response.json(await chats.read(pane, { conversation, before, after }) satisfies Chat);
+      const text = await chats.detail(pane, conversation ?? "", entry);
+      if (text !== null) return Response.json({ text } satisfies Detail);
+    } catch { /* no such pane, or a place that is none */ }
+    return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
+  }
+
   return {
     async fetch(request, until) {
-      const { pathname } = new URL(request.url);
+      const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
-      const [, pane, what] = PANE.exec(pathname) ?? [];
-      if (!pane || !what) return failure(404, "not_found", `There is no ${pathname}`);
+      const [found, id, what, entry] = PANE.exec(pathname) ?? [];
+      if (!found) return failure(404, "not_found", `There is no ${pathname}`);
+      const pane = decodeURIComponent(id!);
+      if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       const refused = use("POST");
       if (refused) return refused;
-      const receipt = await acts[what]!(decodeURIComponent(pane), await request.json().catch(() => null));
+      const receipt = await acts[what]!(pane, await request.json().catch(() => null));
       if (!receipt) return failure(400, "invalid", `This is no ${what}`);
-      if (what === "message") list.expect(decodeURIComponent(pane));
+      if (what === "message") list.expect(pane);
       void list.refresh();
       return Response.json(receipt);
     },

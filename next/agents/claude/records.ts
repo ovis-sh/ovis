@@ -4,21 +4,21 @@ import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
 
-const HOME = process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
 const of: Records["of"] = async ({ folder, processes, session }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
-    const own = await readFile(join(HOME, "sessions", `${pid}.json`), "utf8").then(JSON.parse, () => null);
+    const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse, () => null);
     if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
     names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
-  const projects = await readdir(join(HOME, "projects")).catch(() => []);
+  const projects = await readdir(join(home(), "projects")).catch(() => []);
   const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
   const found = await Promise.all(files.map(async ({ project, name }) => {
-    const path = join(HOME, "projects", project, name);
+    const path = join(home(), "projects", project, name);
     return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, named: ids.includes(name.slice(0, -6)) }), () => null);
   }));
   const there = found.flatMap((file) => file ?? []);
@@ -28,7 +28,7 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
 
 async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
   const project = folder.replace(/[^A-Za-z0-9]/g, "-");
-  const names = await readdir(join(HOME, "projects", project)).catch(() => []);
+  const names = await readdir(join(home(), "projects", project)).catch(() => []);
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
 }
 

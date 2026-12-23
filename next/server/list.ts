@@ -1,4 +1,5 @@
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question } from "../protocol/v1.ts";
+import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -15,7 +16,7 @@ export class List {
   /** By pane, the questions of the last reading, and null for a pane that may ask something its runtime does not call blocked. */
   #asking = new Map<string, Question | null>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly questions = new Questions(runtime)) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats)) {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
 
@@ -55,9 +56,9 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, panes } = await this.runtime.read();
-      await this.#ask(panes);
+      const [chats] = await Promise.all([this.chats.marks(), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...workspaces, ...panes, ...[...this.#asking.values()].flatMap((question) => question ?? [])]);
+      this.#take([this.#pc, ...workspaces, ...panes.map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...[...this.#asking.values()].flatMap((question) => question ?? [])]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };

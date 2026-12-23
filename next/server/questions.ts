@@ -1,6 +1,7 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { Question } from "../protocol/v1.ts";
+import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */
@@ -25,7 +26,7 @@ export class Questions {
   #answered = new Map<string, number>();
   #asked = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime) {}
+  constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
   /** null for a pane without an agent. */
   async look(pane: string): Promise<Look | null> {
@@ -36,10 +37,15 @@ export class Questions {
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
       const agent = agentOf(state.agent);
-      const read = agent?.question?.(screen) ?? null;
-      // of a dialog that shows only a part of its command nobody may answer the whole
-      const asked = read && !read.cut ? read : read || state.status === "blocked" ? UNREADABLE : null;
-      return { state, agent, screen, question: asked && this.#question(pane, state, asked) };
+      const read = agent?.question?.(screen) ?? (state.status === "blocked" ? UNREADABLE : null);
+      if (!read) return { state, agent, screen, question: null };
+      const { cut, ...asked } = read, question = this.#question(pane, state, asked);
+      if (cut) {
+        // nobody may answer the whole who saw only a part of it
+        const about = await this.chats.whole(pane, asked.about ?? "").catch(() => null);
+        Object.assign(question, about === null ? UNREADABLE : { about });
+      }
+      return { state, agent, screen, question };
     }
   }
 
@@ -62,7 +68,7 @@ export class Questions {
     return `${like}~${times}`;
   }
 
-  #question(pane: string, { mark, since }: State, { cut: _, ...asked }: Asked): Question {
+  #question(pane: string, { mark, since }: State, asked: Asked): Question {
     const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;

@@ -25,6 +25,8 @@ export interface Orders {
   /** Asks about these commands the moment words are pasted. */
   interrupt?: string[];
   working?: boolean;
+  /** Clears its terminal and shows a conversation, each line as Claude does. */
+  said?: string[];
 }
 
 /** Gives it orders, and tells what it did so far. */
@@ -33,7 +35,7 @@ export const scripted = (socket: string) => async (orders: Orders = {}): Promise
 
 if (import.meta.main) {
   const told: Told = { typed: "", messages: [], answers: [] };
-  const said: string[] = [];
+  let said: string[] = [];
   let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, cursor = 0;
 
   const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
@@ -92,6 +94,7 @@ if (import.meta.main) {
     async fetch(request) {
       const orders = await request.json() as Orders;
       if (orders.after !== undefined) after = orders.after;
+      if (orders.said) { said = orders.said; process.stdout.write("\x1b[3J"); }
       if (orders.draft !== undefined) draft = orders.draft;
       if (orders.deaf) deaf = orders.deaf;
       if (orders.interrupt) interrupt = orders.interrupt;
