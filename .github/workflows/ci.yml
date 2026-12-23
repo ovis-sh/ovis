@@ -38,12 +38,11 @@ jobs:
     name: Detect changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # actions: read is for route, ratchet, covered and related: the live runs' jobs, main's passed runs, the merge queue run
-    # of a commit, and the queue's failed runs
+    # actions: read is for route, ratchet and covered: the live runs' jobs, main's passed runs, and the merge queue run of a commit
     permissions:
       contents: read
       actions: read
-      # the merge queue group's pull requests, for covered (scripts/ci-queue-covered.ts)
+      # the merge queue group's pull requests, for covered (scripts/ci-queue-covered.ts), and why the queue turned one back, for related
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
@@ -220,9 +219,12 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_WORKFLOW" != CI ] || [ "$BROWSER" != true ]; then exit 0; fi
           # What failed in the merge queue was not among the scripts chosen here, or passed: once the queue has turned a
-          # pull request back, its own runs take every script too, so that the fix is seen before it queues again.
-          failed=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&status=failure&per_page=100" --jq '.workflow_runs[].head_branch')
-          if grep -q "/pr-$NUMBER-" <<< "$failed"; then echo "The merge queue has turned #$NUMBER back: every browser script runs"; exit 0; fi
+          # pull request back for that, its own runs take every script too, so that the fix is seen before it queues again.
+          reasons=$(gh api graphql -f owner="${REPOSITORY%/*}" -f name="${REPOSITORY#*/}" -F number="$NUMBER" --jq '.data.repository.pullRequest.timelineItems.nodes[].reason' -f query='
+            query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+              timelineItems(itemTypes: REMOVED_FROM_MERGE_QUEUE_EVENT, last: 100) { nodes { ... on RemovedFromMergeQueueEvent { reason } } }
+            } } }')
+          if grep -qx failed_checks <<< "$reasons"; then echo "The merge queue has turned #$NUMBER back: every browser script runs"; exit 0; fi
           # the change is this run's merge commit against the base it was made on
           git rev-parse -q --verify 'HEAD^2' > /dev/null
           changed=$(git diff --no-renames --name-only 'HEAD^1' HEAD)

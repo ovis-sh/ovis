@@ -26,8 +26,8 @@ const SERVER = /^(?:apps\/host|server|packages\/hc)\//;
  */
 const PLACED = /^(?:apps\/(?:cli|host|mobile|push-relay|relay|web\/src)|packages|server|scripts|docs|skills|formal|changelog\.d|ovis-site|\.claude|\.github)\/|^[^/]+\.md$|^(?:LICENSE|install\.(?:sh|ps1)|\.coderabbit\.yaml)$/;
 
-/** What every script runs on all the same: the workflow and its setup, the list of the scripts, and the tools the lane starts from the shell. */
-const EVERY = /^\.github\/(?:workflows\/ci\.yml$|actions\/)|^scripts\/ci-(?:browser|browser-reach|chromium|ffmpeg|preinstalled-tools)\.sh$/;
+/** What every script runs on all the same: the workflow and its setup, the scripts' list and their times, and the tools the lane starts from the shell. */
+const EVERY = /^\.github\/(?:workflows\/ci\.yml$|actions\/)|^scripts\/ci-(?:(?:browser|browser-reach|chromium|ffmpeg|preinstalled-tools)\.sh|browser-timings\.json)$/;
 
 /** Beside the client's code and its shared packages: what the tests alone load (fakes, helpers, recordings), notes, and the type checker's settings. */
 const NOT_BUILT = /[./-](?:fake|fixture|test-helpers)\.tsx?$|\/fixtures[\w-]*\/|\.md$|\/tsconfig[\w.]*\.json$/;

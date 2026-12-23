@@ -24,7 +24,7 @@ describe("the browser scripts a pull request's change relates to", () => {
   it.each([
     "bun.lock", "package.json", "tsconfig.json", "apps/web/package.json", "apps/web/vite.config.ts", "apps/web/index.html", "apps/web/site/demo/transport.ts",
     "crates/pty-sidecar/src/main.rs", ".github/workflows/ci.yml", ".github/actions/setup-ci/action.yml",
-    "scripts/ci-browser.sh", "scripts/ci-browser-reach.sh", "scripts/ci-browser-select.ts", "scripts/browser-checks.ts",
+    "scripts/ci-browser.sh", "scripts/ci-browser-timings.json", "scripts/ci-browser-reach.sh", "scripts/ci-browser-select.ts", "scripts/browser-checks.ts",
     "scripts/check.ts", "scripts/ci-browser-parallel.ts", "scripts/still-page.ts", "scripts/compressed-assets.ts", "scripts/ci-chromium.sh",
     "packages/ghostty-wasm/ghostty-vt.wasm", "apps/web/src/fonts/JetBrainsMono-Regular.woff2",
   ])("are all of them for %s", (path) => {
@@ -148,9 +148,15 @@ describe("ci.yml's use of them", () => {
     git("switch", "-q", "main");
     commit("another-pull-request.ts");
     git("merge", "-q", "--no-ff", "-m", "the run's merge commit", "topic");
-    // a gh that lists the queue's failed runs, and a bun that prints the paths it was given
+    // a gh that says why the queue let #11 and #12 go, and a bun that prints the paths it was given
     mkdirSync(join(dir, "bin"));
-    writeFileSync(join(dir, "bin/gh"), '#!/bin/sh\n[ -z "$GH_DOWN" ] || exit 1\ncase "$2" in *event=merge_group*status=failure*) echo gh-readonly-queue/main/pr-12-0abc;; esac\n', { mode: 0o755 });
+    writeFileSync(join(dir, "bin/gh"), `#!/bin/sh
+[ -z "$GH_DOWN" ] || exit 1
+case "$*" in
+  *"owner=o "*"name=r "*"number=11 "*REMOVED_FROM_MERGE_QUEUE_EVENT*) printf '%s\\n' manual merge_conflict;;
+  *"owner=o "*"name=r "*"number=12 "*REMOVED_FROM_MERGE_QUEUE_EVENT*) printf '%s\\n' manual failed_checks merge_conflict;;
+esac
+`, { mode: 0o755 });
     writeFileSync(join(dir, "bin/bun"), '#!/bin/sh\necho "$1 $(tr \'\\n\' \' \')"\n', { mode: 0o755 });
     const output = join(dir, "output");
     const own = { PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request", GITHUB_WORKFLOW: "CI", BROWSER: "true", NUMBER: "1", REPOSITORY: "o/r" };
@@ -162,6 +168,8 @@ describe("ci.yml's use of them", () => {
     expect(await said({})).toEqual([0, "scripts/ci-browser-select.ts apps/one.ts apps/two.ts \n"]);
     // the merge queue, main, a run by hand, a Release's call of this workflow, a change that cannot reach the jobs
     for (const other of [{ GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }, { GITHUB_WORKFLOW: "Release" }, { BROWSER: "false" }]) expect(await said(other)).toEqual([0, ""]);
+    // out of the queue by hand or for a conflict, and for a failed check
+    expect((await said({ NUMBER: "11" }))[1]).toBe((await said({}))[1]);
     expect(await said({ NUMBER: "12" })).toEqual([0, ""]);
     // a failure names nothing, and does not fail the job
     expect(step["continue-on-error"]).toBe(true);

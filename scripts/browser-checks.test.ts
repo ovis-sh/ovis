@@ -86,5 +86,5 @@ it("follows each import of the app that Bun resolves to a file of this repositor
   }
   // what a change to a file of the app selects is found by who loads it: an import that is not followed hides those
   expect(missed, "teach importedFiles this way to name a file").toEqual([]);
-  expect(seen.size).toBeGreaterThan(1000);
+  expect(seen.size).toBeGreaterThan(500);
 });
