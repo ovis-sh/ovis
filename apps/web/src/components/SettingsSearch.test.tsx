@@ -1,10 +1,9 @@
 /** What a person types into the search of Settings, in their own words, and the setting that has to come up. */
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { act } from "react";
 
 import { AGENT_CATALOG, catalogRow } from "../../../../packages/protocol/agent-catalog.ts";
 import { translate } from "../lib/i18n.ts";
-import { openPage, type Page } from "../lib/page.fixture.ts";
+import { actUntil, openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { settingsQueryWords } from "../lib/settingsSearch.ts";
@@ -33,18 +32,34 @@ afterAll(async () => {
   try { await page.close(); } finally { fetch.mockRestore(); }
 });
 
-/** the settings a search shows, by the names links know them by */
+/** the settings on the screen, by the names links know them by */
+function shown(): string[] {
+  const rows = [...page.container.querySelectorAll<HTMLElement>(".settings-section > .settings-card > [data-setting], .settings-section > .settings-card > [data-found]")];
+  return [...new Set(rows.map((row) => row.dataset["setting"] || row.closest<HTMLElement>("[data-section]")!.dataset["section"]!))];
+}
+
+/** what the pages ask the PC for, each with a word that finds it once it came */
+const FROM_THE_PC = [["claude", "accounts-claude"], ["codex", "accounts-codex"], ["permissions", "agent-permissions"], ["models", "agent-models"], ["skills", "agent-skills"]] as const;
+
+let opened: "en" | "ko" | null = null;
+/** the settings a search shows; in the window of one language only the words change, as they do while a person types, so what came from the PC stays */
 async function found(language: "en" | "ko", query: string): Promise<string[]> {
-  page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ language }));
-  await page.render(<SettingsProvider key={`${language} ${query}`}>
-    <SettingsFactsContext.Provider value={settingsFacts()}>
-      <SettingsQuery.Provider value={settingsQueryWords(query, (key) => translate(language, key))}><SettingsResults onOpen={() => {}} /></SettingsQuery.Provider>
+  const facts = settingsFacts();
+  const search = (words: string) => page.render(<SettingsProvider key={language}>
+    <SettingsFactsContext.Provider value={facts}>
+      <SettingsQuery.Provider value={settingsQueryWords(words, (key) => translate(language, key))}><SettingsResults onOpen={() => {}} /></SettingsQuery.Provider>
     </SettingsFactsContext.Provider>
   </SettingsProvider>);
-  // the agents' catalog and what the longer pages ask for
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
-  const shown = [...page.container.querySelectorAll<HTMLElement>(".settings-section > .settings-card > [data-setting], .settings-section > .settings-card > [data-found]")];
-  return [...new Set(shown.map((row) => row.dataset["setting"] || row.closest<HTMLElement>("[data-section]")!.dataset["section"]!))];
+  if (opened !== language) {
+    opened = language;
+    page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ language }));
+    for (const [word, setting] of FROM_THE_PC) {
+      await search(word);
+      await actUntil(() => shown().includes(setting), `${setting} came from the PC`);
+    }
+  }
+  await search(query);
+  return shown();
 }
 
 const WORDS: readonly (readonly [language: "en" | "ko", query: string, setting: string])[] = [
@@ -79,7 +94,7 @@ test("what is called just that comes first, then what has the words in its name"
 
 test("with nothing called just that, what comes near it is shown, and said to be", async () => {
   expect(await found("en", "zebra thinking")).toEqual([]);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  await actUntil(() => page.one(".settings-search-near").textContent !== "", "the nearest settings are shown");
   expect(page.one(".settings-search-near").textContent).toBe("No exact match. The closest settings:");
   expect(page.container.querySelector('.settings-card > [data-setting="showThinking"]')).not.toBeNull();
   expect(await found("en", "thinking")).toContain("showThinking");
