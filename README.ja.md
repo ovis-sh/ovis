@@ -94,7 +94,7 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 
 ## コントリビュート
 
-セットアップとチェックの手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。[開発ドキュメント](docs/development.md)、[DESIGN.md](DESIGN.md)、[SECURITY.md](SECURITY.md) も参照してください。コーディングエージェントは、インストールを手伝うときは [INSTALL.md](INSTALL.md) に、PC をセットアップしてアカウントに追加するときは [ovis-setup スキル](skills/ovis-setup/SKILL.md)に従います。
+セットアップとチェックの手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。[開発ドキュメント](docs/development.md)、[SECURITY.md](SECURITY.md) も参照してください。コーディングエージェントは、インストールを手伝うときは [INSTALL.md](INSTALL.md) に、PC をセットアップしてアカウントに追加するときは [ovis-setup スキル](skills/ovis-setup/SKILL.md)に従います。
 
 ## 謝辞
 

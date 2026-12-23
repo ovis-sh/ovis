@@ -171,7 +171,7 @@ describe("a form whose questions the agent's own keys move between", () => {
       expect(html).toContain(translate(language, "Next"));
       const steps = [...html.matchAll(/class="(prompt-card-step-button\b[^"]*)"/g)].map((match) => match[1]!);
       expect(steps).toHaveLength(2);
-      // as every other control under a finger (DESIGN.md)
+      // as every other control under a finger
       for (const step of steps) expect(step).toContain("[@media(pointer:coarse)]:min-h-[var(--touch-target)]");
       expect(html).not.toContain("prompt-card-back");
     }

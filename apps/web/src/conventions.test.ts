@@ -1,12 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import * as ts from "typescript/ast";
-import { HOME, fail, folders, lineOf, read, repo, stripComments, under } from "../../../scripts/source-scan.ts";
-import { parseSourceFile } from "../../../scripts/ts-api.ts";
+import { HOME, fail, lineOf, read, repo, stripComments, under } from "../../../scripts/source-scan.ts";
 
 // The top-level folders by role (scripts/ratchets/roots.json), so a move of one changes roots.json and nothing here.
-const { web, host, shared, scripts, hc, native } = HOME;
+const { web, shared } = HOME;
 
 function declarationValues(css: string): string[] {
   const values: string[] = [];
@@ -107,7 +105,7 @@ describe("component CSS", () => {
         ...(css.replace(/\/\*[\s\S]*?\*\//g, "").match(/!\s*important/g) ?? []).map(() => `${file}: !important`),
       ];
     });
-    fail(offenders, `Component CSS takes colors from the tokens in ${web}/styles.css (var(--…), or color-mix() of tokens) and wins by order at the same specificity, never by !important. Add a token to ${web}/styles.css (both themes) and DESIGN.md if none fits.`);
+    fail(offenders, `Component CSS takes colors from the tokens in ${web}/styles.css (var(--…), or color-mix() of tokens) and wins by order at the same specificity, never by !important. Add a token to ${web}/styles.css (both themes) if none fits.`);
   });
 
   // Blink restyles the whole subtree under a `:has()` anchor (the pane's, with the terminal in it)
@@ -131,261 +129,6 @@ describe("component CSS", () => {
     expect(declarationValues("/* color: #fff; */ .a { content: \"#fff black\"; }")).toEqual(["\"\""]);
     expect(declarationValues(".a { border: 1px solid #2a2621 }").filter((value) => COLOR_LITERAL.test(value))).toEqual(["1px solid #2a2621"]);
     expect(COLOR_LITERAL.test("color-mix(in srgb, var(--accent) 25%, transparent)")).toBe(false);
-  });
-});
-
-function tokens(css: string, selector: string): Map<string, string> {
-  const found = new Map<string, string>();
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  for (let at = 0; at < text.length;) {
-    const open = text.indexOf("{", at);
-    if (open < 0) break;
-    let close = open + 1;
-    for (let depth = 1; depth > 0 && close < text.length; close++) depth += text[close] === "{" ? 1 : text[close] === "}" ? -1 : 0;
-    if (text.slice(at, open).replace(/\s+/g, " ").trim() === selector) {
-      for (const [, name, value] of text.slice(open + 1, close - 1).matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) found.set(name!, value!.replace(/\s+/g, " ").trim());
-    }
-    at = close;
-  }
-  return found;
-}
-
-interface DesignReference { kind: "class" | "token" | "path"; name: string; prefix: boolean; line: number }
-
-/**
- * What DESIGN.md's code spans name in this repository: a class (`.a.is-b`, `:is(.a, .b)`, a prefix
- * `.modal*`), a custom property (`--accent`, `var(--x)`, a prefix `--syntax-*`) and a file (`lib/x.ts`
- * is `apps/web/src/lib/x.ts`). A class is lower-case kebab, so a member access (`window.focus()`), a font
- * (`.ZedMono`) or a file name (`logo-dark.png`) is none; a flag after its command (`claude --resume`)
- * is no custom property.
- */
-/** A file DESIGN.md names: in a folder of the web, the host, the scripts, shared or hc, or in the web's lib/ and components/. */
-const DESIGN_PATH = new RegExp(`(?<![\\w./-])((?:${[...[web, host, scripts, shared, hc].flatMap((role) => folders(role)), "lib", "components"]
-  .map((folder) => folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})/[\\w./-]*\\w\\.[a-z]+)(?![\\w/-])`, "g");
-
-function designReferences(markdown: string): DesignReference[] {
-  const found: DesignReference[] = [];
-  for (const [index, text] of markdown.split("\n").entries()) {
-    for (const [, span] of text.matchAll(/\x60([^\x60\n]+)\x60/g)) {
-      const line = index + 1;
-      for (const [, path] of span!.matchAll(DESIGN_PATH)) {
-        found.push({ kind: "path", name: /^(?:lib|components)[/]/.test(path!) ? `${web}/${path}` : path!, prefix: false, line });
-      }
-      for (const [, name, star] of span!.matchAll(/(?<![\w-]\s*)(?<![\w-])(--[a-zA-Z][\w-]*)(\*?)/g)) found.push({ kind: "token", name: name!, prefix: star === "*", line });
-      for (const [, compound] of span!.replace(/<[^>\s]+>/g, "@").matchAll(/(?:^|[\s(,>+~])((?:\.[a-z][a-z0-9-]*\*?(?:\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?)*)+)(?=$|[\s,;)>+~{])/g)) {
-        for (const [, name, star] of compound!.replace(/\[[^\]]*\]/g, "").matchAll(/\.([a-z][a-z0-9-]*)(\*?)/g)) found.push({ kind: "class", name: name!, prefix: star === "*", line });
-      }
-    }
-  }
-  return found;
-}
-
-const CLASS_TOKEN = /^[a-z][a-z0-9-]*$/;
-const HAS_CLASS_SITE = /\b(?:className|classList|querySelector|querySelectorAll|closest|matches\s*\(|[a-zA-Z0-9_]ClassName)\b|\bclass\s*[:=]/;
-const SELECTOR_CALLS = new Set(["querySelector", "querySelectorAll", "closest", "matches"]);
-const CLASSLIST_CALLS = new Set(["add", "remove", "toggle", "contains", "replace"]);
-
-function addClassWords(into: Set<string>, text: string): void {
-  for (const word of text.trim().split(/\s+/)) if (CLASS_TOKEN.test(word)) into.add(word);
-}
-
-function addSelectorClasses(into: Set<string>, selector: string): void {
-  const cleaned = selector.replace(CSS_STRING, "\"\"").replace(/\[[^\]]*\]/g, "");
-  for (const [, name] of cleaned.matchAll(/\.([a-z][a-z0-9-]*)/g)) into.add(name!);
-}
-
-/** Class selectors defined or referenced in a stylesheet's selector preludes (never declaration properties or values). */
-function cssClasses(css: string): Set<string> {
-  const into = new Set<string>();
-  for (const selector of selectors(css)) addSelectorClasses(into, selector);
-  return into;
-}
-
-/** String values a class-bearing TS/TSX expression can produce, ignoring boolean conditions and comparisons. */
-function classExprStrings(node: ts.Node): string[] {
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)) return classExprStrings(node.expression);
-  if (ts.isConditionalExpression(node)) return [...classExprStrings(node.whenTrue), ...classExprStrings(node.whenFalse)];
-  if (ts.isBinaryExpression(node)) {
-    const op = node.operatorToken.kind;
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken) return ["", ...classExprStrings(node.right)];
-    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) return [...classExprStrings(node.left), ...classExprStrings(node.right)];
-    if (op === ts.SyntaxKind.PlusToken) {
-      const left = classExprStrings(node.left), right = classExprStrings(node.right);
-      if (left.length > 0 && right.length > 0 && left.length * right.length <= 32) return left.flatMap((l) => right.map((r) => l + r));
-      return [...left, ...right];
-    }
-    return [];
-  }
-  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((el) => classExprStrings(el));
-  if (ts.isTemplateExpression(node)) {
-    const out: string[] = [];
-    let frag = "";
-    const pushLiteral = (lit: string): void => {
-      const match = /^(.*?)([^\s]*)$/s.exec(lit)!;
-      if (match[1]) out.push(match[1]);
-      frag = match[2] ?? "";
-    };
-    pushLiteral(node.head.text);
-    for (const span of node.templateSpans) {
-      const vals = classExprStrings(span.expression);
-      const leadMatch = /^([^\s]*)(.*)$/s.exec(span.literal.text)!;
-      const lead = leadMatch[1]!;
-      const rest = leadMatch[2]!;
-      if (frag !== "") {
-        if (vals.length > 0) {
-          for (const val of vals) out.push(frag + val + (/\s$/.test(val) ? "" : lead));
-          if (lead !== "" && vals.some((val) => /\s$/.test(val))) out.push(lead);
-        } else {
-          out.push(frag);
-        }
-        frag = "";
-      } else if (vals.length > 0) {
-        for (const val of vals) out.push(val + (/\s$/.test(val) ? "" : lead));
-        if (lead !== "" && vals.some((val) => /\s$/.test(val))) out.push(lead);
-      }
-      pushLiteral(rest);
-    }
-    if (frag !== "") out.push(frag);
-    return out;
-  }
-  if (ts.isCallExpression(node)) {
-    if (ts.isPropertyAccessExpression(node.expression) && ["join", "filter", "map", "concat"].includes(node.expression.name.text)) {
-      return classExprStrings(node.expression.expression);
-    }
-    return node.arguments.flatMap((arg) => classExprStrings(arg));
-  }
-  return [];
-}
-
-/** Class names written or queried in a TS/TSX file (JSX/prop className, classList.*, and DOM selector calls only). */
-function tsClasses(file: string, text: string): Set<string> {
-  const into = new Set<string>();
-  if (!HAS_CLASS_SITE.test(text)) return into;
-  const source = parseSourceFile(file, text, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const visit = (node: ts.Node): void => {
-    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && (node.name.text === "className" || node.name.text === "class" || node.name.text.endsWith("ClassName"))) {
-      if (node.initializer) {
-        if (ts.isStringLiteral(node.initializer)) addClassWords(into, node.initializer.text);
-        else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
-          for (const piece of classExprStrings(node.initializer.expression)) addClassWords(into, piece);
-        }
-      }
-    } else if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && (node.name.text === "className" || node.name.text === "class")) {
-      for (const piece of classExprStrings(node.initializer)) addClassWords(into, piece);
-    } else if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.EqualsToken || node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
-      && ts.isPropertyAccessExpression(node.left) && node.left.name.text === "className") {
-      for (const piece of classExprStrings(node.right)) addClassWords(into, piece);
-    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const method = node.expression.name.text;
-      if (CLASSLIST_CALLS.has(method) && ts.isPropertyAccessExpression(node.expression.expression) && node.expression.expression.name.text === "classList") {
-        const args = method === "toggle" ? node.arguments.slice(0, 1) : node.arguments;
-        for (const arg of args) for (const piece of classExprStrings(arg)) addClassWords(into, piece);
-      } else if (SELECTOR_CALLS.has(method) && node.arguments[0]) {
-        for (const piece of classExprStrings(node.arguments[0])) addSelectorClasses(into, piece);
-      }
-    }
-    node.forEachChild(visit);
-  };
-  visit(source);
-  return into;
-}
-
-// Named in DESIGN.md on purpose and not a class, custom property or file of apps/web/src/: each says why.
-const DESIGN_NAMES_ELSEWHERE: Readonly<Record<string, string>> = {};
-
-describe("DESIGN.md", () => {
-  it(`lists the same token values as ${web}/styles.css`, () => {
-    const css = read(`${web}/styles.css`);
-    const base = tokens(css, ":root");
-    const second = { light: tokens(css, "[data-theme=\"light\"]"), compact: tokens(css, "[data-density=\"compact\"]") };
-    const literal = (cell: string | undefined): string | null => cell !== undefined && /^`[^`]+`$/.test(cell) ? cell.slice(1, -1).replace(/\s+/g, " ").trim() : null;
-    const offenders: string[] = [];
-    let compared = 0;
-    let header: string[] = [];
-    for (const [index, line] of read("DESIGN.md").split("\n").entries()) {
-      if (!line.startsWith("|")) { header = []; continue; }
-      const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
-      if (!header.length) { header = cells; continue; }
-      const at = cells.findIndex((cell) => /^`--[\w-]+`$/.test(cell));
-      if (at < 0) continue;
-      const token = cells[at]!.slice(1, -1);
-      const where = `DESIGN.md:${index + 1} ${token}`;
-      const value = literal(cells[at + 1]);
-      if (value !== null) {
-        compared += 1;
-        if (base.get(token) !== value) offenders.push(`${where}: DESIGN.md says ${value}, :root has ${base.get(token) ?? "nothing"}`);
-      }
-      const other = literal(cells[at + 2]);
-      if (other === null) continue;
-      const column = header[at + 2] ?? "";
-      const block = /light/i.test(column) ? second.light : /compact/i.test(column) ? second.compact : null;
-      if (block === null) { offenders.push(`${where}: no rule for the column "${column}"; teach this test which ${web}/styles.css block it describes`); continue; }
-      compared += 1;
-      const actual = block.get(token) ?? base.get(token);
-      if (actual !== other) offenders.push(`${where} (${column}): DESIGN.md says ${other}, ${web}/styles.css has ${actual ?? "nothing"}`);
-    }
-    fail(offenders, `DESIGN.md's token tables and ${web}/styles.css disagree. Change both together: the token's value in ${web}/styles.css (\`:root\`, \`[data-theme="light"]\` or \`[data-density="compact"]\`) and its row in DESIGN.md.`);
-    // a reformatted table must not quietly turn this test off
-    expect(compared).toBeGreaterThan(150);
-  });
-
-  // The client changes under DESIGN.md (#5271 removed the inbox mode and left 49 KB describing it):
-  // a name the code no longer has marks a statement that no longer holds.
-  it("names only classes, custom properties and files that exist", () => {
-    const classes = new Set<string>();
-    const properties = new Set<string>();
-    for (const file of under([web], "**/*.{css,ts,tsx}").filter((name) => !/\.test\./.test(name))) {
-      const text = read(file);
-      if (file.endsWith(".css")) {
-        for (const name of cssClasses(text)) classes.add(name);
-        for (const [word] of text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(?<![\w-])--[a-zA-Z][\w-]*/g)) properties.add(word);
-      } else {
-        for (const name of tsClasses(file, text)) classes.add(name);
-        const strings = stripComments(text).match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\x60(?:[^\x60\\]|\\.)*\x60/g) ?? [];
-        for (const piece of strings) {
-          for (const [word] of piece.matchAll(/(?<![\w-])--[a-zA-Z][\w-]*/g)) properties.add(word);
-        }
-      }
-    }
-    const has = (names: ReadonlySet<string>, { name, prefix }: DesignReference): boolean => prefix ? [...names].some((known) => known.startsWith(name)) : names.has(name);
-    const exists = (reference: DesignReference): boolean => reference.kind === "path" ? existsSync(join(repo, reference.name)) : has(reference.kind === "class" ? classes : properties, reference);
-    const references = designReferences(read("DESIGN.md"));
-    const written = (reference: DesignReference): string => reference.kind === "class" ? `.${reference.name}${reference.prefix ? "*" : ""}` : `${reference.name}${reference.prefix ? "*" : ""}`;
-    fail(references.filter((reference) => !exists(reference) && !(reference.name in DESIGN_NAMES_ELSEWHERE)).map((reference) => `DESIGN.md:${reference.line} ${written(reference)}`),
-      `DESIGN.md names a class, a custom property or a file that ${web}/ no longer has. Fix the statement to what the code does now, or delete it when the thing is gone; never add the name back to the code to satisfy this test. A name that is not this repository's (a flag, an example) goes in DESIGN_NAMES_ELSEWHERE with its reason.`);
-    fail(Object.keys(DESIGN_NAMES_ELSEWHERE).filter((name) => !references.some((reference) => reference.name === name && !exists(reference))),
-      `DESIGN_NAMES_ELSEWHERE lists only names DESIGN.md still uses and ${web}/ does not have: take the others out.`);
-    // a changed span pattern must not quietly turn this test off
-    expect(references.length).toBeGreaterThan(300);
-    // CSS keywords and ordinary prose words must not pass as classes
-    for (const nonClass of ["display", "color", "solid", "transparent", "undefined", "function", "margin"]) {
-      expect(classes.has(nonClass)).toBe(false);
-    }
-  });
-
-  it("collects CSS class selectors and class-bearing TS strings without treating CSS keywords or prose as classes", () => {
-    expect([...cssClasses(".drawer-toggle.is-open, :is(.a, .b)[data-x=\"fake.class\"] { display: flex; color: solid transparent; }")].sort())
-      .toEqual(["a", "b", "drawer-toggle", "is-open"]);
-    expect([...tsClasses("sample.tsx", `
-      const note = "display flex color solid transparent";
-      const el = <div title="undefined function" className={\`icon-button drawer-toggle\${open ? " is-mark" : ""}\`} />;
-      const chip = <span className={\`chip-\${mode === "flex" ? "solid" : "outline"}\`} />;
-      node.classList.toggle("is-active", kind === "display");
-      node.querySelector(".foo-bar > span.baz");
-    `)].sort()).toEqual(["baz", "chip-outline", "chip-solid", "drawer-toggle", "foo-bar", "icon-button", "is-active", "is-mark"]);
-  });
-
-  it("tells a class, a custom property and a file from a member access, a flag or a file name", () => {
-    const span = (code: string): string => `\x60${code}\x60`;
-    const named = (markdown: string): string[] => designReferences(markdown).map(({ kind, name, prefix }) => `${kind} ${name}${prefix ? "*" : ""}`);
-    expect(named([".drawer-toggle.is-mark[data-x=\"a.b\"]", ":is(.header-tabs, .browser-tabs)", ".modal*", "window.focus()", ".ZedMono", "logo-dark.png", ".corrupt-<time>", "assets/theme-bootstrap-<hash>.js"].map(span).join(" ")))
-      .toEqual(["class drawer-toggle", "class is-mark", "class header-tabs", "class browser-tabs", "class modal*"]);
-    expect(named(["--accent", "color-mix(in srgb, var(--accent) 9%, var(--bg))", "--syntax-*", "claude --resume"].map(span).join(" ")))
-      .toEqual(["token --accent", "token --accent", "token --bg", "token --syntax-*"]);
-    expect(named(["lib/sheets.ts", `${host}/routes/dispatch.ts:223-243`, `bun ${scripts}/check.ts`, `${native}/electron/src/browsers.ts`, `${scripts}/`].map(span).join(" ")))
-      .toEqual([`path ${web}/lib/sheets.ts`, `path ${host}/routes/dispatch.ts`, `path ${scripts}/check.ts`]);
-    expect(named("lib/sheets.ts outside a span")).toEqual([]);
   });
 });
 
@@ -745,7 +488,7 @@ describe("design system drift ratchets", () => {
         offenders.push(`${file}:${lineOf(code, match.index)}: ${match[0]}`);
       }
     }
-    fail(offenders, "Use DESIGN.md scale tokens (text-meta, text-xs, text-2xs, rounded-pill, rounded-xs..2xl) so interface font scaling and radii stay consistent across every theme.");
+    fail(offenders, "Use the scale tokens (text-meta, text-xs, text-2xs, rounded-pill, rounded-xs..2xl) so interface font scaling and radii stay consistent across every theme.");
   });
 
   it("uses Ovis theme tokens instead of raw Tailwind palette colors in production TSX", () => {
@@ -777,7 +520,7 @@ describe("design system drift ratchets", () => {
         shadowOffenders.push(`${file}:${lineOf(css, match.index)}`);
       }
     }
-    fail(spinOffenders, "Wrap spinning icons in an HTML box using stepped --dur-spin and motion-reduce:animate-none (DESIGN.md §6), never raw animate-spin on an SVG element.");
+    fail(spinOffenders, "Wrap spinning icons in an HTML box using stepped --dur-spin and motion-reduce:animate-none, never raw animate-spin on an SVG element.");
     fail(shadowOffenders, "Use --shadow-menu or --shadow-dialog paired with a single --border-hairline-active border instead of --shadow-pop (which bakes in an extra 1px border ring).");
   });
 });

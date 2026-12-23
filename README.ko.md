@@ -94,7 +94,7 @@ GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로
 
 ## 기여
 
-준비 과정과 검사는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있고, [개발 문서](docs/development.md), [DESIGN.md](DESIGN.md), [SECURITY.md](SECURITY.md)도 참고하세요. 코딩 에이전트는 누군가의 설치를 도울 때 [INSTALL.md](INSTALL.md)를, PC를 설정해 계정에 추가할 때 [ovis-setup 스킬](skills/ovis-setup/SKILL.md)을 따릅니다.
+준비 과정과 검사는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있고, [개발 문서](docs/development.md)와 [SECURITY.md](SECURITY.md)도 참고하세요. 코딩 에이전트는 누군가의 설치를 도울 때 [INSTALL.md](INSTALL.md)를, PC를 설정해 계정에 추가할 때 [ovis-setup 스킬](skills/ovis-setup/SKILL.md)을 따릅니다.
 
 ## 감사
 

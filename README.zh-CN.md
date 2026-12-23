@@ -94,7 +94,7 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 ## 参与贡献
 
-环境准备和检查步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)，另可参考[开发文档](docs/development.md)、[DESIGN.md](DESIGN.md) 和 [SECURITY.md](SECURITY.md)。编程智能体在帮人安装时遵循 [INSTALL.md](INSTALL.md)，设置电脑并加入账户时遵循 [ovis-setup Skill](skills/ovis-setup/SKILL.md)。
+环境准备和检查步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)，另可参考[开发文档](docs/development.md)和 [SECURITY.md](SECURITY.md)。编程智能体在帮人安装时遵循 [INSTALL.md](INSTALL.md)，设置电脑并加入账户时遵循 [ovis-setup Skill](skills/ovis-setup/SKILL.md)。
 
 ## 致谢
 
