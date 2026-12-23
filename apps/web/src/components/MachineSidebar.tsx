@@ -366,8 +366,6 @@ export function MachineSidebar(props: Props) {
   const onScreen = props.onScreen !== false;
   useShownCount("sidebar_filter", onScreen && filterShown, LOCAL_MACHINE);
   useShownCount("sidebar_list_switch", onScreen && lists !== null, LOCAL_MACHINE);
-  useShownCount("agent_pinned", onScreen && ownMenu.pinned.length > 0, LOCAL_MACHINE);
-  useShownCount("agent_locked", onScreen && ownMenu.locked.size > 0, LOCAL_MACHINE);
   const agentsOnly = lists === "agents";
   const workspacesOnly = lists === "workspaces";
   // the + opens the new-tab dialog for the open agent's workspace, the same target as that workspace row's New tab with agent… (explicit,

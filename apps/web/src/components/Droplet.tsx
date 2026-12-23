@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { X } from "lucide-react";
+import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import { flickVelocity, onDismissDroplet, onDroplet, type PressSample, type QueuedDroplet } from "../lib/droplet.ts";
 import { useT } from "../lib/i18n.ts";
 import { useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { STATUS_WORD } from "../lib/status.ts";
+import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { StatusMark } from "./StatusMark.tsx";
 import { AgentMark } from "./AgentMark.tsx";
 import { cn } from "./ui/cn.ts";
@@ -169,6 +171,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
     hold(DROPLET_HOLD_MS);
   };
 
+  useShownCount("in_app_alert", current !== null, current?.machineId ?? LOCAL_MACHINE);
   if (!current) return <div ref={probe} className={DROPLET_PROBE} aria-hidden="true" />;
   const what = t({ blocked: STATUS_WORD.blocked, done: STATUS_WORD.done, failed: STATUS_WORD.failed, ended: "terminal ended", lost: "all terminals stopped, likely out of memory" }[current.kind]);
   const detail = current.machine ? `${current.machine} · ${what}` : what;
@@ -209,7 +212,10 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
             return;
           }
           if (phaseRef.current === "out") return;
-          if (opens) onOpen(current.machineId, current.paneId);
+          if (opens) {
+            tally(() => usageCounters.paneUse("in_app_alert", current.machineId));
+            onOpen(current.machineId, current.paneId);
+          }
           leave();
         }}
         onPointerDown={onPointerDown}

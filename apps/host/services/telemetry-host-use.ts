@@ -40,6 +40,8 @@ export class HostUse {
   private batch: Batch | null = null;
   /** the queued messages told as waiting, and whether each was also told as stuck */
   private readonly waiting = new Map<string, boolean>();
+  /** the counting generation `waiting` is of: a message told before the notice or an off is not told as over after it */
+  private waitingOf: number | null = null;
 
   constructor(private readonly options: {
     /** the counting generation now, or null while nothing is counted */
@@ -71,10 +73,12 @@ export class HostUse {
   /** One request this server answered, by its route: refused ones are no use. `lanHttps`: it came over the home network's HTTPS. */
   request(request: Request, route: string | undefined, status: number, lanHttps: boolean): void {
     if (status >= 400) return;
-    // a page's connection: its files and reads would say how often it loads, not that it was used
-    if (lanHttps && status === 101) this.count("lan_https");
     const client = (request.headers.get(SDK_CLIENT_HEADER) ?? "").trim();
-    if (client === "") return;
+    if (client === "") {
+      // a page's connection: its files and reads would say how often it loads, not that it was used
+      if (lanHttps && status === 101) this.count("lan_https");
+      return;
+    }
     if (client.startsWith("mcp:")) {
       this.open().shown.add("mcp");
       if (request.headers.has("x-ovis-tool")) this.count("mcp_call");
@@ -85,6 +89,10 @@ export class HostUse {
 
   /** What a pane's queue tells its page: a message is told once as waiting, once as stuck if it was, and once as over. */
   queue(messages: readonly PendingMessage[], removed: readonly PendingRemoval[] = []): void {
+    const generation = this.options.generation();
+    if (generation !== this.waitingOf) this.waiting.clear();
+    this.waitingOf = generation;
+    if (generation === null) return;
     for (const { id, state, error } of messages) {
       const known = this.waiting.get(id);
       const stuck = state === "uncertain" || (state === "held" && error !== undefined);

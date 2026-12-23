@@ -457,7 +457,7 @@ export const TELEMETRY_HOST_COUNTERS = [
 /** The use of a feature in the app, once it did what was asked (apps/web/src/lib/featureUse.ts, or its own control). */
 export const TELEMETRY_FEATURE_COUNTERS = [
   "agent_ask_answer", "agent_install", "agent_pin", "agent_skills", "browser_takeover", "commit_compare", "deepseek_send",
-  "device_timing_copy", "github_start", "herdr_focus_followed", "letta_send", "minimap_jump", "model_change", "own_shortcut",
+  "device_timing_copy", "github_start", "herdr_focus_followed", "in_app_alert", "letta_send", "minimap_jump", "model_change", "own_shortcut",
   "palette_open", "palette_run", "plugin_action", "pr_merge", "runtime_move", "sent_message_pick", "session_history_open", "session_resume",
   "setup_guide_done", "status_bar_waiting", "stopped_restore", "subagent_open", "workspace_pin",
   "worktree_create", "worktree_open", "worktree_remove",
@@ -508,11 +508,11 @@ export const TELEMETRY_COUNTERS: readonly TelemetryCounter[] = ([
  * quick replies, suggestion, Artifacts and Side conversations; the header's and a pane's Chat/Terminal switch; the
  * agent inbox; what a setting draws only at times: the keys over the keyboard in Chat, the cards of delegated
  * tasks, the sidebar's filter and list switch, and a terminal's password field; and the features that show by themselves
- * or only where there is something for them. `mcp` is of the `host` side: a program connected over MCP, whether it ran a tool or not.
+ * or only where there is something for them. `mcp` is of the `host` side: an MCP client asked this server for something, whether for a tool or not.
  */
 export const TELEMETRY_SHOWN = [
   "agent_ask", "agent_locked", "agent_pinned", "browser_control", "chat_key_row", "composer", "composer_artifacts", "composer_btw", "composer_paste_send", "composer_quick_reply", "composer_stop", "composer_suggestion", "composer_voice",
-  "delegated_tasks", "device_timing", "inbox", "letta_pane", "mcp", "minimap", "model_picker", "move_suggestion", "plugin_actions", "pr_badge", "recap", "setup_guide",
+  "delegated_tasks", "device_timing", "in_app_alert", "inbox", "letta_pane", "mcp", "minimap", "model_picker", "move_suggestion", "plugin_actions", "pr_badge", "recap", "setup_guide",
   "sidebar_filter", "sidebar_list_switch", "status_bar", "stopped_sessions", "subagents", "terminal_password_field", "view_switch_header", "view_switch_pane", "workspace_icon",
 ] as const;
 export type TelemetryShown = typeof TELEMETRY_SHOWN[number];

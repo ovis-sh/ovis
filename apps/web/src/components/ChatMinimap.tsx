@@ -4,6 +4,7 @@ import { minimapCurrent, minimapFits, minimapPreview, minimapSlots, minimapSlotT
 import { useT } from "../lib/i18n.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { requestShownFrame } from "../lib/shownFrame.ts";
 import { cn } from "./ui/cn.ts";
@@ -77,7 +78,7 @@ type RailProps = Omit<ChatMinimapProps, "positions"> & {
 const MinimapRail = memo(function MinimapRail({ rows, turnRows, slots, currentSlot, scroller, onJump, onWheel }: RailProps) {
   const t = useT();
   const machineId = useMachineId();
-  useShownCount("minimap", useContext(PaneShownContext) && window.matchMedia?.("(min-width: 769px)").matches === true, machineId);
+  useShownCount("minimap", useContext(PaneShownContext) && useMediaQuery("(min-width: 769px)"), machineId);
   const count = turnRows.length;
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);

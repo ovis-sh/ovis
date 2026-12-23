@@ -342,7 +342,6 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     // not select its pane ID on the PC now shown, nor close that PC's palette
     return () => claims.end();
   }, [open, online, api]);
-  useShownCount("plugin_actions", open && offeredPluginActions(plugins, selectedPaneId !== null, "").length > 0, machineId);
 
   const recentMachineIds = JSON.stringify(machines.map((machine) => machine.id));
   const selectedAvailable = selectedPaneId !== null && availableTarget(machines, { machineId, paneId: selectedPaneId }) !== null;
@@ -506,6 +505,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
   }, [actionsOnly, text, filter, statusOf, machines, multiMachine, selectedMachineName, machineId, branches, recentPaneIds, selectedPaneId, paletteActions, moveActions, aliasesByAction, settingsActions, plugins, t, folder?.directory, folder?.filter, query, browse, home, pins, recentFolders, snapshot, actions]);
 
   const rows = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
+  useShownCount("plugin_actions", open && rows.some((row) => row.kind === "plugin"), machineId);
   const rowKeys = useMemo(() => sections.flatMap((section) => section.rows.map((row) => rowKey(section.id, row))), [sections]);
   const sectionStarts = useMemo(() => {
     const starts: number[] = [];

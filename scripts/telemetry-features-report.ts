@@ -17,7 +17,7 @@ interface Feature { feature: string; use?: readonly TelemetryCounter[]; shown?: 
 export const FEATURES: readonly Feature[] = [
   { feature: "SDK: ovis sdk call", use: ["sdk_call"], host: true },
   { feature: "SDK: another program", use: ["sdk_program"], host: true },
-  { feature: "MCP (shown: a client was connected)", use: ["mcp_call"], shown: ["mcp"], host: true },
+  { feature: "MCP (shown: a client asked Ovis anything)", use: ["mcp_call"], shown: ["mcp"], host: true },
   { feature: "Tasks between agents: started or handed over", use: ["task_start", "task_delegate"], host: true },
   { feature: "Tasks between agents: reported", use: ["task_report"], host: true },
   { feature: "Tasks between agents: their cards in Chat", use: ["delegated_tasks"], shown: ["delegated_tasks"] },
@@ -43,6 +43,7 @@ export const FEATURES: readonly Feature[] = [
   { feature: "Pull requests: merged", use: ["pr_merge"], shown: ["pr_badge"] },
   { feature: "Worktrees: created, opened or removed", use: ["worktree_create", "worktree_open", "worktree_remove"] },
   { feature: "Start from a Git address", use: ["github_start"] },
+  { feature: "Alert inside the open app (used: opened its pane)", use: ["in_app_alert"], shown: ["in_app_alert"] },
   { feature: "Agent recap", shown: ["recap"] },
   { feature: "Chat minimap", use: ["minimap_jump"], shown: ["minimap"] },
   { feature: "Status bar (used: its waiting button)", use: ["status_bar_waiting"], shown: ["status_bar"] },

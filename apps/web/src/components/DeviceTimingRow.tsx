@@ -7,6 +7,12 @@ import { useT } from "../lib/i18n.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { SettingsRow } from "./SettingsControls.tsx";
 
+/** Inside the row, which a search in Settings leaves out when it does not match. */
+function DeviceTimingShown() {
+  useShownCount("device_timing", true, LOCAL_MACHINE);
+  return null;
+}
+
 export function DeviceTimingRow() {
   const t = useT();
   const [report, setReport] = useState(readDeviceTimingReport);
@@ -21,7 +27,6 @@ export function DeviceTimingRow() {
     : report.firstScreenMedian === null ? t("Recorded timings: {count}", { count: report.count })
     : t("First screen: {ms} ms median", { ms: report.firstScreenMedian });
   const note = copy === "copied" ? t("Copied") : copy === "failed" ? t("Couldn't copy. Try again.") : timing;
-  useShownCount("device_timing", true, LOCAL_MACHINE);
   const copyReport = () => {
     if (copy === "pending") return;
     const { text } = readDeviceTimingReport();
@@ -32,6 +37,7 @@ export function DeviceTimingRow() {
   };
   return <SettingsRow icon={Gauge} label={t("This device's speed")}
     condition={<span className="settings-condition tabular-nums" role="status">{note}</span>}>
+    <DeviceTimingShown />
     <button type="button" className="btn" disabled={report.count === 0} aria-disabled={copy === "pending" || undefined} onClick={copyReport}>{t("Copy")}</button>
   </SettingsRow>;
 }
