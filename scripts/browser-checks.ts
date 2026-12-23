@@ -359,8 +359,8 @@ function buildIndex(root: string): RepoIndex {
       }
       // a folder it reads whole, whose files it names as it runs: also one that is new there, or gone
       for (const match of text.matchAll(/join\(import\.meta\.dir,\s*["']([\w-]+)["']\)/g)) {
-        reads.add(`${match[1]!}/*`);
-        for (const file of walkFiles(root, `scripts/${match[1]!}`)) if (CODE_FILE.test(file)) follow(file);
+        reads.add(`scripts/${match[1]!}/`);
+        for (const file of walkFiles(root, `scripts/${match[1]!}`)) if (CODE_FILE.test(file) && !TEST_SOURCE.test(file)) follow(file);
       }
     }
     const tokens = new Set<string>();
@@ -422,10 +422,9 @@ function normalizeTarget(root: string, raw: string): { kind: "surface"; id: stri
  */
 export const CLIENT_CODE = /^(?:apps\/web\/src|packages\/(?!hc\/)[\w-]+)\//;
 
-/** Whether what a script reads (folder/file, or folder/* for a folder it reads whole) takes in `path`. */
-function namesFile(reads: ReadonlySet<string>, path: string): boolean {
-  const [folder, file] = path.split("/").slice(-2);
-  return reads.has(`${folder}/${file}`) || reads.has(`${folder}/*`);
+/** Whether what a script reads takes in `path`: a file by its folder and name, or a folder it reads whole ("scripts/cases/"). */
+function readsFile(reads: ReadonlySet<string>, path: string): boolean {
+  return reads.has(path.split("/").slice(-2).join("/")) || reads.has(`${posix.dirname(path)}/`);
 }
 
 /** The surfaces a file's own name belongs to. */
@@ -561,7 +560,7 @@ export function findBrowserChecks(targets: readonly string[], options: { root?: 
       } else if (direct.has(path)) {
         score += 45;
         reasons.push(`imports ${path}`);
-      } else if (namesFile(index.scriptReads.get(script)!, path)) {
+      } else if (readsFile(index.scriptReads.get(script)!, path)) {
         score += 45;
         reasons.push(`reads ${path}`);
       }
