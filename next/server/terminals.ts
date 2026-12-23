@@ -63,7 +63,7 @@ export class Terminals {
       message: (message) => {
         // what still comes on a connection that another one has followed is sent again there
         if (!viewer?.place || viewer.wire !== mine) return;
-        if (typeof message === "string") this.#hear(viewer.place, message, types);
+        if (typeof message === "string") this.#hear(viewer, viewer.place, message, types);
         else if (types) this.#type(viewer, viewer.place, message);
       },
       close: (code) => { if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined); },
@@ -171,11 +171,12 @@ export class Terminals {
     });
   }
 
-  #hear(place: Place, message: string, types: boolean): void {
+  #hear(viewer: Viewer, place: Place, message: string, types: boolean): void {
     let said: unknown;
     try { said = JSON.parse(message); } catch { return; }
     const word = ViewerWord.safeParse(said).data;
     if (word?.type === "seen") this.#saw(place, word.frames);
+    if (word?.type === "there") say(viewer, { type: "typed", bytes: viewer.typed });
     if (!types) return;
     if (word?.type === "size") {
       place.grid = { columns: word.columns, rows: word.rows };

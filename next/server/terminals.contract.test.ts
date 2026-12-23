@@ -134,13 +134,13 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
     const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 100);
     await one.size();
-    // 7 MB, and at most 256 KiB of it in each 100 ms
-    one.type("seq 1 1000000; echo end$((1 + 1))\r");
-    await one.shows("end2");
+    // 7 MB, and at most 256 KiB of it in each 100 ms. herdr draws only the cells that change: no digit is in its last word
+    one.type("seq 1 1000000; echo e''nd\r");
+    await one.shows("end");
     expect(one.bytes).toBeLessThan(5_000_000);
   }, 20_000);
 
-  it("lets one who may only look do nothing else", async () => {
+  it("lets one who may only look do nothing else, and tells them that it is there", async () => {
     const pane = await shell();
     // even by the name of one who may do more
     const viewer = crypto.randomUUID(), pc = look(terminals, pane, { viewer, columns: "100", rows: "30", fit: "always" }), guest = look(terminals, pane, { viewer, columns: "40", rows: "10", fit: "always" }, false);
@@ -151,6 +151,8 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     pc.type("echo own; stty size\r");
     await guest.shows("30 100");
     expect(Bun.stripANSI(guest.text)).not.toContain("guest");
+    guest.say({ type: "there" });
+    expect(guest.words.at(-1)).toEqual({ type: "typed", bytes: 0 });
     pc.leave();
     guest.leave();
   }, 30_000);

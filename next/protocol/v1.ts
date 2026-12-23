@@ -248,11 +248,13 @@ export type TerminalWord = z.infer<typeof TerminalWord>;
  *   size   the terminal is to have this size. It has it until the viewer leaves or says "own", or another one that wants a
  *          size types or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
+ *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  */
 export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells }),
   z.object({ type: z.literal("own") }),
+  z.object({ type: z.literal("there") }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;
 
