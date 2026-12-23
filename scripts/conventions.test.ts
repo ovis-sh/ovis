@@ -702,11 +702,12 @@ describe("long files", () => {
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/kept.ts`]: 1200 } }, base, new Map([[`${host}/kept.ts`, `${host}/strict.ts`]]))).toEqual([]);
   });
 
-  it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
+  it("lets a role the base did not read list its files at their sizes, and no role the base reads go while roots.json names it", () => {
     const base: LongFiles = { limit: 1500, roles: ["host"], files: {} };
     expect(raised({ limit: 1500, roles: ["host", "site"], files: { [`${site}/big.ts`]: 2983, [`${host}/new.ts`]: 1600 } }, base, new Map()))
       .toEqual([`${host}/new.ts: 1600, the base allows 1500`]);
     expect(raised({ limit: 1500, roles: ["site"], files: {} }, base, new Map())).toEqual(["roles: host is no longer read, the base reads it"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: {} }, { ...base, roles: ["host", "nowhere"] }, new Map())).toEqual([]);
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${integrations}/big.ts`]: 1600 } }, base, new Map())).toEqual([`${integrations}/big.ts: 1600, the base allows 1500`]);
   });
 

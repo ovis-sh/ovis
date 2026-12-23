@@ -7,11 +7,13 @@ import { scanWorkspaceBatch } from "../workspace-imports.ts";
 /**
  * Each workspace says in one line why it is a package of its own (`purpose` in its package.json). A shared package
  * under packages/ earns that by being imported from at least two other workspaces (tests included): one with a single
- * importer belongs inside it.
+ * importer belongs inside it, unless ONE_IMPORTER names it.
  */
 const repo = join(import.meta.dir, "../..");
 type Manifest = { name: string; purpose?: unknown };
 const MIN_IMPORTERS = 2;
+/** packages with one importer that stay apart from it: the terminal engine is a wasm build with a wrapper and tests of its own */
+const ONE_IMPORTER: ReadonlySet<string> = new Set(["packages/ghostty-wasm"]);
 const ONE_LINE = /^[^\r\n\u2028\u2029]+$/;
 
 function purposeProblems(workspaces: ReadonlyMap<string, Manifest>, importers: ReadonlyMap<string, ReadonlySet<string>>): string[] {
@@ -23,7 +25,7 @@ function purposeProblems(workspaces: ReadonlyMap<string, Manifest>, importers: R
     }
     if (!dir.startsWith("packages/")) continue;
     const users = [...(importers.get(dir) ?? [])].sort();
-    if (users.length < MIN_IMPORTERS) {
+    if (users.length < (ONE_IMPORTER.has(dir) ? 1 : MIN_IMPORTERS)) {
       problems.push(`${dir} is a shared package that ${users.length ? `only ${users[0]}` : "no other workspace"} imports. Fix: move it into the workspace that uses it, or import it where a second one needs it`);
     }
   }
