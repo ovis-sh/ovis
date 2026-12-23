@@ -137,6 +137,9 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return box && (!box.text || box.foot.includes(":accept suggestion") ? "empty" : "draft");
 }
 
+/** Esc only looks back; Ctrl+C stops the work, and quits a Grok at rest. Its last line names that key while it works. */
+export const stop = (screen: Screen): string | null => footOf(linesOf(screen)).split("│").some((key) => key.trim() === "Ctrl+c:cancel") ? "ctrl+c" : null;
+
 export function suggestion(screen: Screen): string | null {
   const box = boxOn(screen);
   return box?.text && box.foot.includes(":accept suggestion") && !box.text.endsWith("…") ? box.text : null;

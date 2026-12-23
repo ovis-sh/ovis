@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question } from "./screen.ts";
+import { input, press, question, stop } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -36,4 +36,10 @@ it("tells a draft from what Hermes proposes by its slant alone", () => {
   const screen = recorded("0.23.6-idle-49.ansi");
   expect(input(screen)).toBe("empty");
   expect(input(screen.replaceAll("\x1b[3m", ""))).toBe("draft");
+});
+
+it("stops Hermes only while it works, as the key quits it at rest", () => {
+  expect(["0.21.5-working-56.ansi", "0.23.6-working.ansi"].map((name) => stop(recorded(name)))).toEqual(["ctrl+c", "ctrl+c"]);
+  const others = ["0.21.5-idle.ansi", "0.23.6-idle-49.ansi", "0.21.5-draft-56.ansi", "0.23.6-working-draft.ansi", "0.21.5-confirm.ansi", "0.21.5-model.ansi"];
+  expect(others.filter((name) => stop(recorded(name)))).toEqual([]);
 });
