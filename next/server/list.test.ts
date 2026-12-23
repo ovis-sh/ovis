@@ -3,7 +3,7 @@ import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
-import type { Reading, Runtime } from "./runtime.ts";
+import { type Reading, type Runtime, titleOf } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"] }],
@@ -84,4 +84,9 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], {}, {}, new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+});
+
+it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {
+  const titled = (said: string) => titleOf(null, { id: "claude", name: "Claude Code" }, said, "/home/sam/shop");
+  expect(["✳ Fix the login", "sam@desk: ~/shop", "~/shop", ""].map(titled)).toEqual(["Fix the login", "shop", "shop", "shop"]);
 });
