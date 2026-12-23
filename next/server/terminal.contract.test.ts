@@ -26,6 +26,7 @@ for (const { name, here, start } of LIVE) {
       expect(Bun.stripANSI(await runtime.screen(pane))).toContain(typed);
     }
     expect(await runtime.history(pane, 200)).toContain(typed);
+    expect((await runtime.history(pane, 1)).split("\n")).toHaveLength(1);
     const running = await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "cat");
     expect(running).toEqual({ folder: root, session: null, processes: [{ pid: expect.any(Number), argv: ["cat", "-v"] }] });
   }, 60_000);

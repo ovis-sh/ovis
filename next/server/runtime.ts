@@ -13,7 +13,7 @@ export type Input = { text: string } | { key: string };
 /** What a runtime knows of the program in front of a pane. */
 export interface Running {
   folder: string;
-  /** The processes in front, the program's own first. */
+  /** The processes in front, the program's own first. herdr-core tells one, and none where a shell script stands before the program. */
   processes: { pid: number; argv: string[] }[];
   /** The conversation its agent reported: an id, or a file. */
   session: string | null;
