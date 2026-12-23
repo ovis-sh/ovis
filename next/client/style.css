@@ -1,94 +1,61 @@
-:root {
-  color-scheme: dark;
-  --ground: #15171b; --raised: #1f2329; --box: #22262e; --edge: #2d323d; --strong-edge: #404756; --key: #2f3541; --code: #2b303a;
-  --text: #e3e7ee; --strong: #f4f7fb; --quiet: #98a1b2; --main: #eef2f7; --on-main: #15171b;
-  --blocked: #f89299; --done: #6fd195; --working: #7bb4ff; --low: #f0b35e;
-  --blocked-soft: rgba(248, 146, 153, .14); --done-soft: rgba(111, 209, 149, .14); --working-soft: rgba(123, 180, 255, .16);
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --chat-size: 1.0625rem;
-  --left: env(safe-area-inset-left, 0px); --right: env(safe-area-inset-right, 0px); --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
-}
-[data-theme="light"] {
-  color-scheme: light;
-  --ground: #f6f7f9; --raised: #fff; --box: #fff; --edge: #dfe2e8; --strong-edge: #c3c9d4; --key: #eceff4; --code: #e9ecf1;
-  --text: #23272f; --strong: #101318; --quiet: #5d6573; --main: #1b1f27; --on-main: #fff;
-  --blocked: #b3262f; --done: #18703d; --working: #1b5fc4; --low: #8d5400;
-  --blocked-soft: rgba(179, 38, 47, .1); --done-soft: rgba(24, 112, 61, .1); --working-soft: rgba(27, 95, 196, .1);
-}
+/* Unlayered: iOS before 15.4 knows no @layer and would drop all that stands in one. */
+@import "tailwindcss/preflight.css";
+@import "tailwindcss/utilities.css" source("./");
+@import "./themes.css";
 
-* { box-sizing: border-box; }
+/* The names a class can use. The sizes and radii are those of the Ovis before this one, 14px its body; the colours are themes.css's. */
+@theme inline reference {
+  --spacing: .25rem;
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Pretendard Variable", monospace;
+  --text-2xs: .6875rem; --text-xs: .75rem; --text-sm: .8125rem; --text-base: .875rem; --text-chat: var(--chat-size); --text-lg: 1rem;
+  --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
+  --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
+  --animate-spin: spin 1s linear infinite; --animate-pulse: pulse 2s ease-in-out infinite;
+  --radius-xs: 4px; --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px; --radius-2xl: 24px;
+  --shadow-card: var(--shadow-card); --shadow-menu: var(--shadow-menu); --shadow-drawer: var(--shadow-drawer); --shadow-edge: var(--shadow-edge);
+  --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
+  --color-line: var(--line); --color-line-strong: var(--line-strong); --color-hair: var(--hair); --color-hair-strong: var(--hair-strong);
+  --color-text: var(--text); --color-dim: var(--dim); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
+  --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft);
+  --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
+  --color-code: var(--code); --color-code-head: var(--code-head); --color-code-word: var(--code-word);
+}
+/* what Tailwind says in a layer, for the iPhones that know neither @layer nor @property */
+@supports (-webkit-hyphens: none) and (not (margin-trim: block)) {
+  *, ::before, ::after { --tw-border-style: solid; --tw-content: ""; --tw-shadow: 0 0 #0000; --tw-inset-shadow: 0 0 #0000; --tw-ring-shadow: 0 0 #0000; --tw-inset-ring-shadow: 0 0 #0000; --tw-ring-offset-shadow: 0 0 #0000; }
+}
+/* two boxes beside each other from here on, as useNarrow has it */
+@custom-variant wide (@media (min-width: 769px));
+@custom-variant max-wide (@media (max-width: 768px));
+/* what a finger presses is 44px, what a mouse does 34 */
+@custom-variant touch (@media (pointer: coarse));
+/* the edges a phone's own bars and corners take */
+@utility pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@utility px-safe-* { padding-right: calc(--spacing(--value(integer)) + env(safe-area-inset-right, 0px)); padding-left: calc(--spacing(--value(integer)) + env(safe-area-inset-left, 0px)); }
+
+@font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
+
+:root { --chat-size: .9375rem; }
+@media (pointer: coarse) { :root { --chat-size: 1rem; } }
+
 html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
-  margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--ground); color: var(--text);
-  font: 1rem/1.5 "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: .875rem/1.5 --theme(--font-sans);
   word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
 }
 #root { height: 100%; height: var(--height, 100dvh); }
-h1, h2, h3, h4, h5, h6, p, ul, ol, pre, figure, blockquote { margin: 0; padding: 0; }
-ul { list-style: none; }
-button, input, textarea { font: inherit; color: inherit; margin: 0; }
-button { border: 0; padding: 0; background: none; cursor: pointer; touch-action: manipulation; }
-a { color: var(--working); }
-small, .quiet { color: var(--quiet); font-size: .875rem; }
-code, pre { font-family: var(--mono); font-size: .875em; font-variant-ligatures: none; }
-pre { white-space: pre; }
-:focus-visible { outline: 2px solid var(--working); outline-offset: 2px; }
-.icon { display: block; flex: none; }
-.mark { display: grid; place-items: center; flex: none; overflow: hidden; font-style: normal; }
-.mark svg { display: block; width: 100%; height: 100%; }
-.mark b { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 30%; background: var(--key); font-size: .75rem; }
-.bad { color: var(--blocked); }
-.gap { flex: 1; }
-
-/* ── The two boxes of a wide window ── */
-.beside { display: grid; grid-template: minmax(0, 1fr) / 20rem minmax(0, 1fr); height: 100%; }
-.beside > .list { border-right: 1px solid var(--edge); }
-main { height: 100%; min-width: 0; display: flex; flex-direction: column; background: var(--ground); }
-.empty { margin: auto; padding: 2rem; text-align: center; color: var(--quiet); }
-
-/* ── The list ── */
-.list > p { padding: 2rem; }
-.list > header { display: flex; align-items: center; justify-content: space-between; padding: calc(.5rem + var(--top)) calc(.875rem + var(--right)) .25rem calc(1.125rem + var(--left)); }
-.list > header a { display: grid; place-items: center; width: 44px; height: 44px; color: var(--quiet); }
+button { touch-action: manipulation; cursor: pointer; }
+[aria-disabled="true"], :disabled { cursor: default; }
+code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
+/* weighs nothing, so that a class can take it away */
+:where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+::placeholder { color: var(--dim); opacity: 1; }
 [data-theme="light"] .for-dark, [data-theme="dark"] .for-light { display: none; }
-.chips { display: flex; gap: .5rem; flex: none; overflow-x: auto; scrollbar-width: none; padding: .25rem calc(1.125rem + var(--right)) .5rem calc(1.125rem + var(--left)); }
-.chips::-webkit-scrollbar { display: none; }
-.chips button { display: flex; align-items: center; gap: .4rem; flex: none; max-width: 80vw; min-height: 2.375rem; padding: .3rem .875rem; border-radius: 1.2rem; background: var(--box); color: var(--text); font-size: .9375rem; }
-.chips button[aria-pressed="true"] { background: var(--main); color: var(--on-main); font-weight: 600; }
-[data-theme="light"] .chips button:not([aria-pressed="true"], .suggested) { box-shadow: inset 0 0 0 1px var(--edge); }
-.list .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 calc(1.125rem + var(--right)) 1rem calc(1.125rem + var(--left)); }
-.connections { flex: 1; min-width: 0; max-height: 2.5em; overflow: hidden; padding: 0 .25rem 0 1rem; color: var(--quiet); font-size: .8125rem; line-height: 1.25; text-align: right; }
-.connections span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
-.connections span:only-child { -webkit-line-clamp: 2; }
-.list h2 { margin: .75rem 0 .5rem; color: var(--quiet); font-size: .90625rem; font-weight: 600; }
-.waiting { display: grid; gap: .5625rem; }
-.waiting a { display: block; padding: .75rem .875rem; border-radius: 1rem; border-left: 4px solid var(--blocked); background: var(--raised); color: inherit; text-decoration: none; }
-.waiting a.done { border-color: var(--done); }
-.waiting p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .96875rem; }
-.waiting p:first-child { display: flex; align-items: center; gap: .625rem; margin-bottom: .25rem; }
-.waiting b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-size: 1.0625rem; }
-.waiting code { padding: 1px 6px; border-radius: 6px; background: var(--code); }
-.workspace { margin-bottom: .5625rem; }
-.workspace.stale ul { opacity: .6; }
-.workspace h3 { display: flex; align-items: center; gap: .5625rem; min-height: 2rem; color: var(--quiet); font-size: 1.0625rem; font-weight: 600; }
-.workspace h3 span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.workspace h3 small { font-weight: 400; }
-.workspace li a { display: flex; align-items: center; gap: .625rem; min-height: 2.75rem; padding: 0 .5rem 0 1.75rem; margin-right: -.5rem; border-radius: .625rem; color: inherit; text-decoration: none; }
-.workspace li a[aria-current] { background: var(--key); }
-@media (hover: hover) { .workspace li a:hover { background: var(--raised); } }
-.title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.state { flex: none; padding: 2px 9px; border-radius: 10px; font-size: .84375rem; font-style: normal; font-weight: 600; }
-.state.blocked { color: var(--blocked); background: var(--blocked-soft); }
-.state.done { color: var(--done); background: var(--done-soft); }
-.state.working { color: var(--working); background: var(--working-soft); }
-.state.idle { color: var(--quiet); font-weight: 400; }
-.list > footer { border-top: 1px solid var(--edge); background: var(--raised); padding: .5625rem calc(1rem + var(--right)) calc(.75rem + var(--bottom)) calc(1rem + var(--left)); }
-.limits { display: flex; gap: .875rem; margin: 0 .25rem .5625rem; font-size: .84375rem; }
-.limits > span { display: flex; align-items: center; gap: 5px; }
-.limits > span:first-child { margin-right: auto; color: var(--quiet); }
-.limits .low { color: var(--low); }
-.search { display: flex; align-items: center; gap: .5625rem; height: 3rem; padding: 0 1rem; border-radius: 1.5rem; background: var(--code); color: var(--quiet); }
-.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); appearance: none; }
-.search:focus-within { outline: 2px solid var(--working); }
+.mark svg { display: block; width: 100%; height: 100%; }
+
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes pulse { 50% { opacity: .5; } }
 
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition: none !important; } }

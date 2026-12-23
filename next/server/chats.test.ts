@@ -15,7 +15,7 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     let terminal = "";
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
-      kind: "herdr", read: none, type: none, open: none, watched: none, change: none, screen: none,
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
       state: async () => ({ agent: "claude", status: "working", mark: "1", since: 1 }),
       history: async () => terminal,
       running: async () => ({ folder: "/shop", processes: [], session: null }),
