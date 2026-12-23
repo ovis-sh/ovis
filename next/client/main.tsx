@@ -99,3 +99,4 @@ async function start(): Promise<void> {
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
 void start();
+if (import.meta.env.PROD) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });

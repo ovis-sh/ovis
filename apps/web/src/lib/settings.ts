@@ -16,7 +16,7 @@ import { LOCALE_TAGS, setCurrentLanguage } from "./i18n/current.ts";
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import { chatFontStack, sanitizeFontFamily } from "./fontFamily.ts";
 import { fontScale, uiFontStack } from "./typography.ts";
-import { sanitizeKeyBarItems, withControls, withHistoryKey, withInputLineKey, withSendKey, type KeyBarItem } from "./keyBar.ts";
+import { KEY_BAR_INPUT_LINE_STORAGE_KEY, KEY_BAR_SEND_STORAGE_KEY, KEY_BAR_STORAGE_KEY, plainKeyBarItems, sanitizeKeyBarItems, storedKeyBar } from "../../../../packages/terminal/keyBar.ts";
 import { applyThemeEntry, CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY, DARK_QUERY, DEFAULT_MARKDOWN_STYLE, defaultThemeSetting, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, readStoredAppearance, resolveTheme, savedMarkdownStyle, SETTINGS_STORAGE_KEY, THEMES_STORAGE_KEY, type MarkdownStyle, type ResolvedTheme, type ThemeSetting } from "./themeBoot.ts";
 import { DEFAULT_SETTINGS, TERMINAL_FONT_DEFAULT_DESKTOP, TERMINAL_FONT_DEFAULT_MOBILE, TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP, TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE, type Density, type Palette, type SidebarLists, type Settings } from "./settings-model.ts";
 import { sanitizeFileFontBase, sanitizeKeyBarRevision, sanitizeSettings } from "./settings-sanitize.ts";
@@ -275,19 +275,11 @@ const LEGACY_TERMINAL_IMAGES_STORAGE_KEY = "ovis:terminal-images";
 export const TERMINAL_ATTACH_BUTTON_STORAGE_KEY = "ovis:terminal-attach-button";
 export const TERMINAL_KEYBOARD_ON_REQUEST_STORAGE_KEY = "ovis:terminal-keyboard-on-request";
 export const TERMINAL_FOLD_KEY_BAR_STORAGE_KEY = "ovis:terminal-fold-key-bar";
-/**
- * The key bar with its panel keys and key sequences, and the custom bar kept aside, in a key of its
- * own: an older tab's sanitizer would drop those entries from the main record and save it back
- * without them. The main record keeps the plain keys and modifiers as that older code's mirror.
- */
-export const KEY_BAR_STORAGE_KEY = "ovis:key-bar";
+export { KEY_BAR_STORAGE_KEY };
 /** the person's own keys, under a key a build from before them never writes: its save of the key bar record cannot drop them */
 export const KEY_BAR_OWN_STORAGE_KEY = "ovis:key-bar-own";
 /** monotonic revision bumped on each save that changes the key bar or My keys, under its own key so an older tab cannot drop it */
 export const KEY_BAR_REVISION_STORAGE_KEY = "ovis:key-bar-revision";
-/** marks that this device has saved a key bar since the Send control existed, under its own key so an older tab cannot re-add a removed Send */
-export const KEY_BAR_SEND_STORAGE_KEY = "ovis:key-bar-send";
-const KEY_BAR_INPUT_LINE_STORAGE_KEY = "ovis:key-bar-input-line";
 export const CHAT_KEY_ROW_STORAGE_KEY = "ovis:chat-key-row";
 export const TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY = "ovis:terminal-double-tap-paste";
 export const KEY_BAR_HAPTICS_STORAGE_KEY = "ovis:key-bar-haptics";
@@ -319,53 +311,12 @@ export const USAGE_SOURCE_STORAGE_KEY = "ovis:usage-source";
  */
 export const ENTER_SENDS_STORAGE_KEY = "ovis:enter-sends";
 
-/** what a tab older than the panel keys, sequences, text keys and key names reads back as it wrote it */
-function plainKeyBarItems(items: readonly KeyBarItem[]): KeyBarItem[] {
-  return items.filter((item) => (item.type === "key" && item.label === undefined) || item.type === "modifier");
-}
-
 function sameKeyBarContent(
   a: Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">,
   b: Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">,
 ): boolean {
   return JSON.stringify([a.keyBarItems, a.keyBarCustomItems, a.keyBarOwnKeys])
     === JSON.stringify([b.keyBarItems, b.keyBarCustomItems, b.keyBarOwnKeys]);
-}
-
-/**
- * The main record holds a bar (`barInMain`) whose plain keys differ from the mirror this code wrote: an older tab edited
- * the bar, and its edit wins. A main record without one has nothing to say about the bar.
- * A bar not saved since the History key came (no `history` mark) that is one of the fixed layouts gets it (withHistoryKey).
- * A bar no tab of this build wrote (no `controls` mark: an older tab's save drops the mark with the Input line switch,
- * Paste and Attach files, which it draws itself) gets those three where that tab drew them (withControls).
- */
-function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems">, barInMain: boolean): Pick<Settings, "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys" | "keyBarRevision"> {
-  const keyBarOwnKeys = sanitizeKeyBarItems(readStorageJson(KEY_BAR_OWN_STORAGE_KEY), []);
-  const keyBarRevision = sanitizeKeyBarRevision(readStorageJson(KEY_BAR_REVISION_STORAGE_KEY));
-  const stored = readStorageJson(KEY_BAR_STORAGE_KEY);
-  const withAllControls = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withControls(items);
-  const withSend = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withSendKey(items);
-  if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) {
-    return { keyBarItems: withInputLineKey(withSendKey(withControls(withHistoryKey(fallback.keyBarItems)))), keyBarCustomItems: withSend(withAllControls(fallback.keyBarCustomItems)), keyBarOwnKeys, keyBarRevision };
-  }
-  const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
-  const marked = (stored as { history?: unknown }).history === true;
-  const controlled = (stored as { controls?: unknown }).controls === true;
-  const hasSend = (stored as { send?: unknown }).send === true || readStorageJson(KEY_BAR_SEND_STORAGE_KEY) === true;
-  const hasInputLine = (stored as { inputLine?: unknown }).inputLine === true || readStorageJson(KEY_BAR_INPUT_LINE_STORAGE_KEY) === true;
-  const mirror = plainKeyBarItems(keyBarItems);
-  const olderEdit = barInMain && JSON.stringify(mirror) !== JSON.stringify(plainKeyBarItems(fallback.keyBarItems));
-  const items = olderEdit ? fallback.keyBarItems : keyBarItems;
-  const withHistory = marked ? items : withHistoryKey(items);
-  const withControlsApplied = controlled && !olderEdit ? withHistory : withControls(withHistory);
-  const customWithControls = controlled ? keyBarCustomItems : withAllControls(keyBarCustomItems);
-  const withSendApplied = hasSend && !olderEdit ? withControlsApplied : withSendKey(withControlsApplied);
-  return {
-    keyBarItems: hasInputLine && !olderEdit ? withSendApplied : withInputLineKey(withSendApplied),
-    keyBarCustomItems: hasSend ? customWithControls : withSend(customWithControls),
-    keyBarOwnKeys,
-    keyBarRevision,
-  };
 }
 
 function readStorageRaw(key: string): string | null {
@@ -562,7 +513,9 @@ export function loadSettings(): Settings {
   });
   return {
     ...merged,
-    ...readKeyBar(merged, barInMain),
+    ...storedKeyBar(readStorageJson, merged, barInMain),
+    keyBarOwnKeys: sanitizeKeyBarItems(readStorageJson(KEY_BAR_OWN_STORAGE_KEY), []),
+    keyBarRevision: sanitizeKeyBarRevision(readStorageJson(KEY_BAR_REVISION_STORAGE_KEY)),
     enterSends: readEnterSends(merged.enterSends),
     terminalFontSize: readTerminalFontSize(merged.terminalFontSize),
     uiFontFamily: sanitizeFontFamily(readStorageJson(UI_FONT_STORAGE_KEY)),

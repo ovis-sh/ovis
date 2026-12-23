@@ -1,0 +1,167 @@
+import { join, normalize } from "node:path";
+import { Answer, type Commands, type Entity, type Entry, type Event, keyOf, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+
+/** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
+export class ScriptedPc {
+  readonly entities = new Map<string, Entity>();
+  /** By pane, the conversation, oldest first. */
+  readonly chats = new Map<string, Entry[]>();
+  readonly details = new Map<string, string>();
+  commands: Commands["commands"] = [];
+  /** So many entries a page of a chat has. */
+  page = 50;
+  /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
+  readonly typed: string[] = [];
+  readonly uploads: { name: string; size: number }[] = [];
+  /** How often each request came. */
+  readonly asked = new Map<string, number>();
+  /** Off: every request ends without an answer. */
+  off = false;
+  /** Loses the answer to the next so many requests that type, after they were carried out. */
+  loseNext = 0;
+  /** Before every answer. */
+  delayMs = 0;
+  /** What the next answer or message comes to instead of being taken. */
+  next: ((request: string) => Receipt) | null = null;
+  /** What happens in the terminal when an answer or a message was typed. */
+  onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
+  onMessage: (pane: string, message: Message) => void = () => {};
+
+  #receipts = new Map<string, Receipt>();
+  #readers = new Set<{ tell(event: Event): void; end(): void }>();
+  #conversation = new Map<string, number>();
+
+  put(...entities: Entity[]): void {
+    for (const entity of entities) this.entities.set(keyOf(entity), entity);
+    this.#tell({ type: "change", put: entities, gone: [] });
+  }
+
+  gone(...keys: string[]): void {
+    for (const key of keys) this.entities.delete(key);
+    this.#tell({ type: "change", put: [], gone: keys });
+  }
+
+  change(pane: string, change: Partial<Pane>): void { this.put({ ...this.entities.get(`pane:${pane}`) as Pane, ...change }); }
+
+  /** The agent's record grows. An entry with a known id takes that one's place. */
+  say(pane: string, ...entries: Entry[]): void {
+    const chat = this.chats.get(pane) ?? [];
+    for (const entry of entries) {
+      const at = chat.findIndex(({ id }) => id === entry.id);
+      if (at < 0) chat.push(entry); else chat[at] = entry;
+    }
+    this.chats.set(pane, chat);
+    this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.${chat.length}.${Math.random()}` });
+  }
+
+  /** The pane goes on with another conversation, as after `/clear`. */
+  another(pane: string, entries: Entry[]): void {
+    this.#conversation.set(pane, (this.#conversation.get(pane) ?? 0) + 1);
+    this.chats.set(pane, []);
+    this.say(pane, ...entries);
+  }
+
+  /** Every open connection ends, as in a tunnel; `off` keeps new ones out. */
+  cut(): void { for (const reader of [...this.#readers]) reader.end(); }
+
+  async fetch(request: Request, path: string, query: URLSearchParams): Promise<Response> {
+    if (this.off) return new Response(null, { status: 502 });
+    if (path === "/v1/events") return this.#events();
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands)(?:\/(.+))?$/.exec(path) ?? [];
+    if (!what) return new Response(null, { status: 404 });
+    const pane = decodeURIComponent(id!);
+    if (this.delayMs) await Bun.sleep(this.delayMs);
+    if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
+    if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
+    if (what === "files") {
+      const file = { name: query.get("name") ?? "", size: (await request.arrayBuffer()).byteLength };
+      this.uploads.push(file);
+      return Response.json({ path: `/shop/.ovis/${file.name}` });
+    }
+    const receipt = this.#act(pane, what, await request.json() as { request: string });
+    if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
+    return Response.json(receipt);
+  }
+
+  #act(pane: string, what: string, body: { request: string }): Receipt {
+    const { request } = body;
+    this.asked.set(request, (this.asked.get(request) ?? 0) + 1);
+    const before = this.#receipts.get(request);
+    if (before) return before;
+    const receipt = this.next?.(request) ?? this.#take(pane, what, body);
+    this.next = null;
+    this.#receipts.set(request, receipt);
+    return receipt;
+  }
+
+  #take(pane: string, what: string, body: { request: string }): Receipt {
+    const { request } = body;
+    const open = [...this.entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane) ?? null;
+    if (what === "answer") {
+      const answer = Answer.parse(body);
+      if (open?.id !== answer.question) return { request, result: "gone", now: open };
+      this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
+      this.onAnswer(open, answer);
+    } else if (what === "message") {
+      if (open) return { request, result: "refused", why: "question" };
+      const message = Message.parse(body);
+      if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
+      this.onMessage(pane, message);
+    } else {
+      this.typed.push(`${pane} stops`);
+      this.change(pane, { status: "idle" });
+    }
+    return { request, result: "delivered" };
+  }
+
+  #conversationOf(pane: string): string { return `c${this.#conversation.get(pane) ?? 0}`; }
+
+  #chat(pane: string, query: URLSearchParams): Response {
+    const all = this.chats.get(pane) ?? [], conversation = this.#conversationOf(pane);
+    const same = query.get("conversation") === conversation, before = same ? query.get("before") : null, after = same ? query.get("after") : null;
+    const end = before === null ? all.length : Number(before);
+    // a call without an answer yet is told again until it has one
+    const open = all.findIndex((entry) => entry.type === "tool" && entry.ok === null);
+    const start = after === null ? Math.max(0, end - this.page) : Number(after);
+    return Response.json({
+      from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
+      before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
+    });
+  }
+
+  #events(): Response {
+    const encoder = new TextEncoder();
+    let reader: { tell(event: Event): void; end(): void };
+    const readers = this.#readers;
+    return new Response(new ReadableStream<Uint8Array>({
+      start: (stream) => {
+        const tell = (event: Event): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        reader = { tell, end: () => { readers.delete(reader); stream.close(); } };
+        readers.add(reader);
+        tell({ type: "all", entities: [...this.entities.values()] });
+      },
+      cancel: () => { readers.delete(reader); },
+    }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  }
+
+  #tell(event: Event): void { for (const reader of this.#readers) reader.tell(event); }
+}
+
+/** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
+export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
+  return Bun.serve({
+    port, hostname: "127.0.0.1", idleTimeout: 0,
+    async fetch(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
+      if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams) ?? new Response(null, { status: 502 });
+      // the first one hands out the page too
+      if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      const file = Bun.file(join(dist, normalize(pathname)));
+      if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+      if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
+      return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html"))) : new Response(null, { status: 404 });
+    },
+  });
+}

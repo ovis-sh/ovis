@@ -368,7 +368,7 @@ describe("PaneTerminal parts (characterisation)", () => {
   });
 
   it("defines compact terminal padding, crisp underline/kerning rules, modern cursor styles, and frosted glass overlays in CSS", () => {
-    const paneTerminalCss = readFileSync(new URL("./PaneTerminal.css", import.meta.url), "utf8");
+    const paneTerminalCss = ["../../../../packages/terminal/terminal.css", "./PaneTerminal.css"].map((file) => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
     const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
     expect(stylesCss).toMatch(/body\s*\{[^}]*-moz-osx-font-smoothing:\s*grayscale;/);

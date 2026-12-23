@@ -12,7 +12,7 @@ import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { KeyBarLayoutPreview, KeyBarLayouts, KeyBarToggles, useKeyBarLayoutChooser } from "./KeyBarSettings.tsx";
 import { SettingsBare, Segmented, SettingsFold, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Stepper, Toggle, useTouchPhone } from "./SettingsControls.tsx";
 import { HERDR_WINDOW_CHOICES, type HerdrWindowChoice } from "../lib/herdrWindow.ts";
-import { DEFAULT_KEY_BAR_LAYOUT, keyBarLayoutOf } from "../lib/keyBar.ts";
+import { DEFAULT_KEY_BAR_LAYOUT, keyBarLayoutOf } from "../../../../packages/terminal/keyBar.ts";
 
 /** `picturesArrive`: a PC Ovis reaches runs herdr-core, the one runtime that passes a pane's pictures on (herdr's TUI redraws
  *  a pane from its own grid, which keeps none), so only then is there a picture switch to show */
