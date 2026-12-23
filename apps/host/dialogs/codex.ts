@@ -530,6 +530,23 @@ const CODEX_TRANSCRIPT_LABEL_COLUMNS = 15;
 
 export const CODEX_OWN_SCREEN_MESSAGE = "Codex has one of its own screens open in the terminal; close it there, then send";
 
+/**
+ * `Archive this session?`, which ctrl+c asks in a side chat (0.179.0): a list that floats over the conversation, whose
+ * rows may go on to its left and right, with the side chat's empty box still drawn below it. Codex takes the box's hints
+ * away meanwhile. A list that an answer quotes has them under it, or a box with a text in it or of the main chat.
+ */
+function archiveListOpen(rows: string[]): boolean {
+  const place = (row: string, text: string) => { const at = row.indexOf(text); return at < 0 ? -1 : Bun.stringWidth(row.slice(0, at)); };
+  const title = findLastIndex(rows, (row) => row.includes("Archive this session?"));
+  if (title < 0) return false;
+  const left = place(rows[title]!, "Archive this session?"), list = rows.slice(title + 1, title + 12);
+  const foot = list.findIndex((row) => place(row, "enter select · esc back") === left);
+  const boxes = foot < 0 ? [] : rows.slice(title + foot + 2).filter((row) => /(?:^|│)[›»!] ?\S/.test(row));
+  if (boxes.length > 0 && !boxes.some((row) => row.includes("› Ask a follow-up question"))) return false;
+  return foot > 0 && list.slice(0, foot).some((row) => ["› 1. ", "› 2. ", "» 1. ", "» 2. "].some((cursor) => place(row, cursor) === left - 2))
+    && !/← for agents|\? for shortcuts|\? \/ esc close|esc to interrupt|(?:\^|ctrl\+)\/ (?:for|to) /.test(rows.filter((row) => row.trim()).at(-1) ?? "");
+}
+
 /** rows at the end of the screen a footer is looked for in: two rows of keys (/resume), or one a narrow pane wrapped */
 const CODEX_FOOTER_ROWS = 3;
 
@@ -555,6 +572,7 @@ const CODEX_FOOTER_ROWS = 3;
 export function codexOwnScreenOpen(screen: string): boolean {
   if (codexPagedQuestionOpen(screen)) return true;
   const rows = plainLines(screen, true);
+  if (archiveListOpen(rows)) return true;
   const filled = rows.map((row, at) => ({ text: row.trim(), at })).filter(({ text }) => text !== "");
   if (filled.length === 0) return false;
   const end = filled.at(-1)!;

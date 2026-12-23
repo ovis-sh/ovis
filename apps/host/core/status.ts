@@ -23,13 +23,13 @@ import type { TurnEvent } from "../approvals/hub.ts";
 import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge.ts";
-import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
+import { coreConnection, coreIdentity, hcMachine } from "../herdr-core/runtime.ts";
 import { capabilities, checksPromptCards, readsPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { type CollieBook, namingCollies } from "./collies.ts";
-import { Finishes, type FinishOwners } from "../panes/finishes.ts";
+import { Finishes, type FinishOwners, herdrLifetime } from "../panes/finishes.ts";
 import { LOCAL_MACHINE } from "../../../packages/protocol/machines.ts";
 import type { SeenFinish } from "../../../packages/protocol/seen.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
@@ -44,7 +44,7 @@ import type { DeviceStore } from "../services/access/devices.ts";
 import { createGjcStatus, gjcPanes, gjcTurnAfter, readOmoSnapshot, reconcileProviderStatus } from "../agents/gjc/gjc-status.ts";
 import { createLettaStatus, lettaPanes, lettaTitleName } from "../agents/letta/letta-status.ts";
 import type { HerdrMachineProfile } from "../services/machines/herdr-profiles.ts";
-import { paneGet, paneRead, sessionSnapshot } from "../herdr/client.ts";
+import { herdrSocketPath, paneGet, paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { AgyStatus } from "../agents/agy/agy-status.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
 import { versionSourceOf } from "../panes/pane-agent.ts";
@@ -151,7 +151,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   const { lifetime, currentHerdrLifetime } = sessions;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
   const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver });
-  const mutes = lifetime.register(keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences), kept => kept.resetLocal());
+  const mutes = lifetime.register(keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences,
+    () => lifetime.known === null ? undefined : { place: coreIdentity()?.socket ?? herdrSocketPath(), life: herdrLifetime(lifetime.known) }), kept => kept.resetLocal());
   const push = lifetime.register(createPushService({
     stateDir: options.stateDir ?? defaultStateDir(),
     webhook: alertWebhook,

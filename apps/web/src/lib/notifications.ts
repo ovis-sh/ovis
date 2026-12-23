@@ -3,7 +3,7 @@ import type { AgentStatus } from "../../../../packages/protocol/protocol.ts";
 import { alertBodyIn, blockedAlertKind, ENDED_NOTIFICATION_BODY, ERROR_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, PERMISSION_NOTIFICATION_BODY, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY, type AlertKind } from "../../../../packages/protocol/notify-policy.ts";
 import { currentLanguage } from "./i18n.ts";
 import { bringWindowBack } from "./desktopLink.ts";
-import { callNative, hasNativePlugin, inDesktopApp, PUSH_PLUGIN } from "./nativeApp.ts";
+import { callNative, hasNativeMethod, hasNativePlugin, inDesktopApp, PUSH_PLUGIN } from "./nativeApp.ts";
 import { pageInFront } from "./presence.ts";
 
 /**
@@ -90,6 +90,21 @@ async function alertWorker(): Promise<ServiceWorkerRegistration | undefined> {
   return navigator.serviceWorker.getRegistration();
 }
 
+/**
+ * Closes the phone app's alerts of this page's PC that `over` names: the app shows the PC's pushes itself and lists them
+ * for its page, each with an ID of its own, so one that came meanwhile stays. An app from before `listAlerts` keeps them.
+ */
+async function closeAppAlerts(over: (alert: { machineId: string; paneId: string; kind: AlertKind | undefined }) => boolean): Promise<void> {
+  if (!hasNativeMethod(PUSH_PLUGIN, "listAlerts") || !hasNativeMethod(PUSH_PLUGIN, "dismiss")) return;
+  try {
+    const { alerts } = await callNative<{ alerts: { id: string; pane_id: string; machine_id: string | null; kind: AlertKind | null }[] }>(PUSH_PLUGIN, "listAlerts");
+    const ids = alerts.filter((alert) => over({ machineId: alert.machine_id ?? "local", paneId: alert.pane_id, kind: alert.kind ?? undefined })).map(({ id }) => id);
+    if (ids.length > 0) await callNative(PUSH_PLUGIN, "dismiss", { ids });
+  } catch {
+    // an app that cannot list them leaves them alone
+  }
+}
+
 type DismissibleStatus = "blocked" | "done" | "failed";
 const alertIdOf = (alert: Notification) => (alert.data as { alert_id?: string } | null)?.alert_id;
 
@@ -119,6 +134,10 @@ export async function dismissPaneNotifications(paneId: string, machineId: string
     if (shownAs !== tag || !matches(alert)) continue;
     openPageNotifications.delete(alert);
     alert.close();
+  }
+  if (hasNativePlugin(PUSH_PLUGIN)) {
+    await closeAppAlerts((alert) => alert.paneId === paneId && alert.machineId === machineId && kinds[previous].some((kind) => kind === alert.kind));
+    return;
   }
   try {
     const registration = await alertWorker();
@@ -159,6 +178,10 @@ export async function closeAlerts(over: (alert: { machineId: string; paneId: str
     if (!isOver(alert)) continue;
     openPageNotifications.delete(alert);
     alert.close();
+  }
+  if (hasNativePlugin(PUSH_PLUGIN)) {
+    await closeAppAlerts(over);
+    return;
   }
   try {
     const registration = await alertWorker();

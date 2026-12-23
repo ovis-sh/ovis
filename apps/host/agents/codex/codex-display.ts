@@ -16,7 +16,7 @@ import { activeExchange, codexColumns, completedExchange, runningQuestion } from
 import { sharedDisplayWriters, type SharedDisplayWriters } from "./codex-display-locks.ts";
 import { codexDisplayStatus, statusConfigured } from "./codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "./codex-display-store.ts";
-import { record } from "./codex-transcript-parser.ts";
+import { record, string } from "./codex-transcript-parser.ts";
 import { tipStripped } from "./tip/codex-tip.ts";
 
 /** Windows tells a process's start through its own handle (process-start.ts answers null there). */
@@ -125,7 +125,7 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
         if (!current || current.requireName && !writers.requireName) return null;
         if (current.births.get(view.writer) !== writers.births.get(view.writer)) return null;
       }
-      return { ...owner, path: view.path, view, editor: columns ? columns[columns.focus] : live };
+      return { ...owner, path: view.path, view, editor: columns ? columns.focus === "side" ? columns.side : columns.main : live };
     }
     if (writers) return null;
     if (!columns && /│|Side from main thread|Ask a follow-up question/.test(live)) return null;
@@ -133,8 +133,23 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
     if (!loaded?.size) return null;
     const candidates = [...loaded.keys()].map(path => ({ path, text: codexHistoryTail(path, 1024 * 1024, home) }));
     if (!candidates.every(hasKnownTurn)) return null;
-    const main = columns?.main ?? live;
     const working = pane.agent_status === "working";
+    /** The side chat the side's own rows show, opened from the thread `from`, where the screen shows that one too. */
+    const sideShown = (screen: string, from?: string) => {
+      const child = working ? activeExchange(screen, candidates) : completedExchange(screen, candidates);
+      const side = child && rolloutThread(child.path), header = child && rolloutHeader(child.path);
+      const parent = string(header?.forked_from_id), path = child && loaded.get(child.path)?.segments.at(-2)?.path;
+      if (!child || !path || child.path === path || loaded.get(child.path)?.child || !side || header?.id !== side
+        || header.thread_source !== "tui_side_chat" || record(header.history_base).thread_id !== parent || from !== undefined && from !== path) return null;
+      const thread = loaded.get(path);
+      return thread?.offered && !thread.child && rolloutThread(path) === parent && rolloutHeader(path)?.id === parent
+        && (!hint || hint.threadId === parent) ? { path: child.path, side } : null;
+    };
+    if (columns?.main === null) {
+      const shown = sideShown(columns.side);
+      return shown && processStartIdentity(pid) === birth ? { ...owner, ...shown } : null;
+    }
+    const main = columns?.main ?? live;
     const candidate = working && columns?.focus !== "side" ? activeExchange(main, candidates) : completedExchange(main, candidates);
     if (!candidate) return null;
     const { path } = candidate;
@@ -147,14 +162,8 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
     const id = rolloutThread(path);
     if (!thread.offered || thread.child || !id || hint && hint.threadId !== id || rolloutHeader(path)?.id !== id) return null;
     if (columns?.focus === "side") {
-      const child = working ? activeExchange(columns.side, candidates) : completedExchange(columns.side, candidates);
-      if (!child || child.path === path || loaded.get(child.path)?.child) return null;
-      const side = rolloutThread(child.path);
-      const header = rolloutHeader(child.path);
-      if (!side || header?.id !== side || header.thread_source !== "tui_side_chat"
-        || header.forked_from_id !== id || record(header.history_base).thread_id !== id
-        || loaded.get(child.path)?.segments.at(-2)?.path !== path) return null;
-      return processStartIdentity(pid) === birth ? { ...owner, path: child.path, side } : null;
+      const shown = sideShown(columns.side, path);
+      return shown && processStartIdentity(pid) === birth ? { ...owner, ...shown } : null;
     }
     return processStartIdentity(pid) === birth ? { path, ...owner } : null;
   } catch { return null; }

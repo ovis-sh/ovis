@@ -14,6 +14,8 @@ import { herdrSocketPath, sessionSnapshot } from "../herdr/client.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { processStartedAt } from "../platform/process-start.ts";
 import { transcriptPage } from "./transcript-pages.ts";
+import type { CodexChat } from "../dialogs/codex-side-chat.ts";
+import { noteCodexChat } from "./codex-chat-shown.ts";
 import { forgets, forgottenSince, rememberCodexPreviewTarget, rememberPaneRead } from "./transcript-state.ts";
 import { pageFile, readSettled, transcriptStream } from "./transcript-stream.ts";
 import { rolloutHeader } from "../agents/codex/codex-rollout-paths.ts";
@@ -146,7 +148,7 @@ export async function codexDisplayPage(pane: HerdrPane, page: ConversationPage, 
   const { live, accepts, hint } = displayGuard(paneId, terminalId, socket);
   if (terminalId.includes("/") || !live()) return null;
   let first = true;
-  let selected: { home: string; path: string } | undefined;
+  let selected: { home: string; path: string } | undefined, shows: CodexChat = "main";
   const answer = await checkedPage(paneId, page, live, async () => {
     const current = first ? pane : (await sessionSnapshot()).panes.find(p => p.pane_id === paneId);
     first = false;
@@ -154,6 +156,7 @@ export async function codexDisplayPage(pane: HerdrPane, page: ConversationPage, 
     const match = await codexDisplayRollout(current, hint, home);
     if (!match || !live() || !accepts(match.pid)) return null;
     selected = match;
+    shows = match.view?.parent ?? match.side ? "side" : "main";
     if (match.view) return { ...match, ...match.view, terminal: terminalId };
     if (!match.side) return { ...match, terminal: terminalId, parent: null };
     const side = await loadedCodexView(match.home, match.side);
@@ -161,6 +164,7 @@ export async function codexDisplayPage(pane: HerdrPane, page: ConversationPage, 
     return { ...match, ...side, terminal: terminalId };
   });
   if (answer && selected) rememberCodexPreviewTarget(paneId, terminalId, socket, selected.home, selected.path, answer);
+  if (answer) noteCodexChat(paneId, terminalId, shows);
   return answer && { ...answer, screen: true, version: answerVersion(answer.version, "codex-screen") };
 }
 

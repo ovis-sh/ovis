@@ -3,6 +3,7 @@ import type { AgentStatus, PendingMessage } from "../../../packages/protocol/pro
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import type { CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
+import type { CodexChat } from "../dialogs/codex-side-chat.ts";
 
 export interface PendingIdentity {
   agent: string | null;
@@ -10,6 +11,8 @@ export interface PendingIdentity {
   session: string | null;
   /** Undefined is unbound, null an unproven binding. A known selection never follows a new thread. */
   codexSelection?: string | null | undefined;
+  /** Which of Codex's two chats Chat showed when the message was accepted (panes/codex-chat-shown.ts). It is typed into no other. */
+  codexChat?: CodexChat | undefined;
   /** A clear and return can repeat the same UUID and timestamp. Keep the report object as a veto only. */
   readonly codexReport?: CodexResumeHint | undefined;
   requireEmptyCodexEditor?: true;
@@ -337,6 +340,7 @@ export class PendingInputs<Owner, Lease> {
 
   unverifiedLaunch(id: string): Fault | undefined { return this.records.get(id)?.identity.unverifiedLaunch; }
   resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
+  resendCodexChat(id: string): CodexChat | undefined { return this.records.get(id)?.identity.codexChat; }
   resendAgySelection(id: string): string | undefined { return this.records.get(id)?.identity.agySelection; }
   /** The identity a held Pi copy was pinned to (agent, terminal, process, herdr's report, branch), for a resend of that copy. */
   resendPi(id: string): PendingIdentity | undefined {

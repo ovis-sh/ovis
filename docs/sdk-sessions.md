@@ -667,6 +667,10 @@ A write that is not sent again fails at once. Its message says that it was not s
 connection, or that its outcome is not known, with the read that shows it. The kinds and codes of errors are the same with
 and without the wait: `unreachable` or `outcome_unknown`.
 
+A shell that may not open network connections, as in Codex's default sandbox, is no restart: every call fails at once with
+`forbidden` and `network_forbidden`, and nothing was sent. Run that one command again with approval, outside the sandbox.
+`ovis status` says `unknown` there, not `down`.
+
 The two commands say in one line on stderr that they wait, and print nothing more on stdout. `--restart-wait SECONDS` sets
 the time for both, and `0` gives the error at once. In a program:
 

@@ -10,8 +10,9 @@ const health = () => Response.json({ ok: true, bridge_protocol: 1 });
 const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) await close(); });
 
-/** One address at which an Ovis goes away and comes back. `seen` holds every request but the health checks. */
+/** One address at which an Ovis goes away and comes back. `seen` holds every request but the health checks, `shown` what each one was let to know. */
 function address() {
+  const shown: { readonly path: string; readonly authorization: string | null }[] = [];
   const seen: { readonly path: string; readonly body: string }[] = [];
   let server: ReturnType<typeof Bun.serve> | undefined;
   let port = 0;
@@ -20,6 +21,7 @@ function address() {
       port, hostname: "127.0.0.1",
       async fetch(request) {
         const path = new URL(request.url).pathname;
+        shown.push({ path, authorization: request.headers.get("authorization") });
         if (path === "/api/health") return look();
         const body = await request.text();
         seen.push({ path, body });
@@ -36,7 +38,7 @@ function address() {
     return new Promise<Response>(() => {});
   };
   closers.push(down);
-  return { seen, up, down, takeAndDie, url: () => `http://127.0.0.1:${port}` };
+  return { seen, shown, up, down, takeAndDie, url: () => `http://127.0.0.1:${port}` };
 }
 
 /** `waiting` resolves once a call of this client waits for its Ovis. */
@@ -196,6 +198,29 @@ it.each([
   expect(ovis.seen.length).toBe(1);
 });
 
+it.each([["token", { token: "SENTINEL_TOKEN" }, "Bearer SENTINEL_TOKEN"], ["device token", { deviceToken: "SENTINEL_TOKEN" }, "Device SENTINEL_TOKEN"]])(
+  "shows its %s to an Ovis that came back, and to nothing that only took its port", async (_name, credential, header) => {
+    const ovis = address();
+    ovis.up(() => Response.json({}));
+    await ovis.down();
+    const { client, waiting } = clientOf(ovis.url(), credential);
+    const read = client.tasks.list();
+    await waiting;
+    ovis.up(() => Response.json({ tasks: ["t"] }));
+    expect(await read).toEqual(["t"] as never);
+    expect(ovis.shown.map(({ path, authorization }) => [path, authorization])).toEqual([["/api/health", null], [TASK_PATH, header]]);
+
+    const taken = address();
+    taken.up(() => Response.json({}));
+    await taken.down();
+    const other = clientOf(taken.url(), credential);
+    const lost = caught(other.client.tasks.list());
+    await other.waiting;
+    taken.up(() => Response.json({}), () => Response.json({ ok: true }));
+    await lost;
+    expect(taken.shown).toEqual([{ path: "/api/health", authorization: null }]);
+  });
+
 it("looks once more as the wait ends, so that a wait shorter than the first pause is one too", async () => {
   const ovis = address();
   ovis.up(() => Response.json({}));
@@ -222,6 +247,36 @@ it("waits behind a proxy that says nothing listens there, and never on a refusal
   expect(await caught(client.asks.list())).toMatchObject({ kind: "unreachable", code: "ask_unavailable" });
   expect(front.seen.length).toBe(asked + 1);
   expect(waits.length).toBe(1);
+});
+
+it.each([
+  ["as Bun names it", () => Object.assign(new TypeError("EPERM: Was there a typo in the url or port?"), { code: "EPERM" })],
+  ["as Node names it", () => new TypeError("fetch failed", { cause: Object.assign(new Error("connect EPERM 127.0.0.1:7317"), { code: "EPERM" }) })],
+  ["as Landlock and a Windows firewall do", () => Object.assign(new TypeError("EACCES"), { code: "EACCES" })],
+])("tells at once that nothing was sent where the shell may not open connections (%s)", async (_name, error) => {
+  let asked = 0;
+  const fetchImpl = (() => { asked += 1; return Promise.reject(error()); }) as unknown as typeof fetch;
+  const { client, waits } = clientOf("http://127.0.0.1:7317", { fetchImpl });
+  const calls = [() => client.tasks.list(), () => client.tasks.start(START), () => client.sessions.delegate(SEND), () => client.workspaces.create()];
+  for (const call of calls) {
+    expect(toSafeErrorPayload(await caught(call()))).toEqual({
+      kind: "forbidden", code: "network_forbidden", retryable: false,
+      message: "Nothing was sent to Ovis at http://127.0.0.1:7317: this shell may not open network connections, as in an agent's sandbox.",
+      hint: "Ovis may be running all the same. Run this one command again with approval, outside the sandbox.",
+    });
+  }
+  expect([asked, waits]).toEqual([calls.length, []]);
+});
+
+it("never says of a write an Ovis may have taken that nothing was sent", async () => {
+  const errors = ["ECONNRESET", "EPERM"];
+  const fetchImpl = ((url: string) => String(url).includes("/api/health") ? Promise.resolve(health())
+    : Promise.reject(Object.assign(new TypeError("lost"), { code: errors.shift() }))) as unknown as typeof fetch;
+  const { client } = clientOf("http://127.0.0.1:7317", { fetchImpl });
+  const error = await caught(client.tasks.start(START));
+  expect(error).toMatchObject({ kind: "outcome_unknown", code: "network_error" });
+  expect(error.message).toStartWith("The outcome of tasks.start is not known: ");
+  expect(errors).toEqual([]);
 });
 
 it("knows of every tool that writes whether it may be sent again", () => {

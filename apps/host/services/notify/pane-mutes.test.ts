@@ -94,17 +94,26 @@ describe("the mute of a pane (M7)", () => {
     expect(muted()).toEqual(["w1:p1"]);
   });
 
-  it("stays on a new pane whose roster has not come yet, and through an empty roster", () => {
+  it("stays on a new pane whose roster has not come yet", () => {
     const { mute, muted } = ovis(folder());
     handlers.onBaseline([pane("w1:p1", "t1")]);
     mute("w1:p1", "w1:p2");
     // asked for before the pane was there, or while its number was another terminal's
     handlers.onBaseline([pane("w1:p1", "t1")], new Set(), Date.now() - 1_000);
     handlers.onBaseline([pane("w1:p1", "t1"), pane("w1:p2", "t0")], new Set(), Date.now() - 1_000);
-    handlers.onBaseline([]);
     expect(muted()).toEqual(["w1:p1", "w1:p2"]);
     handlers.onBaseline([pane("w1:p1", "t1"), pane("w1:p2", "t2")]);
     expect(muted()).toEqual(["w1:p1", "w1:p2"]);
+  });
+
+  it("stays through an empty roster of a herdr that nothing proves to be the same", () => {
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences);
+    mutes.roster("local", [pane("w1:p1", "t1")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+    mutes.roster("local", []);
+    expect(preferences.get().muted_panes).toEqual(["w1:p1"]);
+    mutes.stop();
   });
 
   it("is the new terminal's when the number was another's before every pane went", () => {
@@ -127,6 +136,82 @@ describe("the mute of a pane (M7)", () => {
     handlers.onBaseline([pane("w1:p1", "t2")], new Set(), Date.now() + 1_000);
     expect(preferences.get().muted_panes).toEqual(["w1:p1"]);
     status.collector.stop();
+  });
+
+  it.each([["on", false], ["off, as over a reboot of the PC", true]] as const)("stays with its pane when herdr starts again while Ovis is %s", (_how, off) => {
+    let herdr = "a";
+    const dir = folder(), preferences = new PreferenceStore(dir);
+    const start = () => hub(undefined, undefined, undefined, () => herdr, undefined, { stateDir: dir }, preferences).status.collector;
+    let collector = start();
+    handlers.onBaseline([pane("w1:p1", "t1"), pane("w1:p2", "t2"), pane("w1:p3", "t3")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1", "w1:p2"] });
+    if (off) collector.stop();
+    herdr = "b";
+    if (off) collector = start(); else handlers.herdrLive?.identity();
+    // w1:p2 did not come back
+    handlers.onBaseline([pane("w1:p1", "t7"), pane("w1:p3", "t8")]);
+    expect(preferences.get().muted_panes).toEqual(["w1:p1"]);
+    // from then on it is that terminal's, as before
+    handlers.onBaseline([pane("w1:p2", "t9"), pane("w2:p1", "t7"), pane("w1:p1", "t5")]);
+    expect(preferences.get().muted_panes).toEqual(["w2:p1"]);
+    handlers.onBaseline([pane("w2:p1", "t6")]);
+    expect(preferences.get().muted_panes).toEqual([]);
+    collector.stop();
+  });
+
+  it("goes with its terminal over an update of herdr that hands the terminals on", () => {
+    let life = "a";
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences, () => ({ place: "/run/herdr.sock", life }));
+    mutes.roster("local", [pane("w1:p1", "t1")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+    life = "b";
+    mutes.roster("local", [pane("w1:p1", "t2"), pane("w2:p1", "t1")]);
+    expect(preferences.get().muted_panes).toEqual(["w2:p1"]);
+    mutes.stop();
+  });
+
+  it("does not pass on over such an update, when its terminal closed and its number is a new one's by then", () => {
+    let life = "a";
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences, () => ({ place: "/run/herdr.sock", life }));
+    mutes.roster("local", [pane("w1:p1", "t1"), pane("w1:p2", "t2")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+    life = "b";
+    mutes.roster("local", [pane("w1:p1", "t3"), pane("w1:p2", "t2")]);
+    expect(preferences.get().muted_panes).toEqual([]);
+    mutes.stop();
+  });
+
+  it("is not a terminal's of another herdr that has the same name, as herdr-core counts them from t1 everywhere", () => {
+    let at = { place: "/run/one.sock", life: "a" };
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences, () => at);
+    mutes.roster("local", [pane("t1", "t1"), pane("t2", "t2")]);
+    preferences.set({ settings: {}, muted_panes: ["t1"] });
+    // the same one under another path
+    at = { place: "/run/one-too.sock", life: "a" };
+    mutes.roster("local", [pane("t1", "t1"), pane("t2", "t2")]);
+    expect(preferences.get().muted_panes).toEqual(["t1"]);
+    at = { place: "/run/two.sock", life: "b" };
+    mutes.roster("local", [pane("t1", "t1")]);
+    expect(preferences.get().muted_panes).toEqual([]);
+    mutes.stop();
+  });
+
+  it("is not a pane's of another herdr that answers now, nor of one nothing proves to be the same", () => {
+    const dir = folder(), preferences = new PreferenceStore(dir);
+    let at: { place: string; life: string } | undefined = { place: "/run/one.sock", life: "a" };
+    const mutes = keepPaneMutes(dir, preferences, () => at);
+    mutes.roster("local", [pane("w1:p1", "t1"), pane("w1:p2", "t2")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1", "w1:p2"] });
+    at = undefined;
+    mutes.roster("local", [pane("w1:p1", "t3"), pane("w1:p2", "t2")]);
+    expect(preferences.get().muted_panes).toEqual(["w1:p2"]);
+    at = { place: "/run/two.sock", life: "b" };
+    mutes.roster("local", [pane("w1:p2", "t4")]);
+    expect(preferences.get().muted_panes).toEqual([]);
+    mutes.stop();
   });
 
   it("keeps two mutes apart when a late roster has one pane under the number the other has now", () => {
@@ -188,7 +273,7 @@ describe("the mute of a pane (M7)", () => {
       expect(warned).toHaveBeenCalled();
       rmSync(file, { recursive: true });
       mutes.roster("local", [pane("w1:p1", "t1")]);
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ terminals: { "w1:p1": "t1" } });
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ terminals: { "w1:p1": "t1" }, herdrs: {} });
       mutes.stop();
     } finally { warned.mockRestore(); }
   });
@@ -218,6 +303,32 @@ describe("the mute of a pane (M7)", () => {
     mutes.stop();
   });
 
+  it("stays with its pane when the herdr of a PC this server reaches starts again, and leaves when that PC is read from another one", () => {
+    const preferences = new PreferenceStore(folder());
+    const mutes = keepPaneMutes(folder(), preferences);
+    const heard = (life: unknown, target: { destination: string; session?: string; own_ovis?: string }, ...panes: ReturnType<typeof pane>[]): void => { mutes.heard({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "ssh", enabled: true, state: "connected", error: null, target, snapshot: { panes, herdr_lifetime: life } } as unknown as Machine] }); };
+    const muted = () => preferences.get().muted_panes, mute = (): void => { preferences.set({ settings: {}, muted_panes: ["remote:nas:w1%3Ap1"] }); };
+    heard("a", { destination: "nas" }, pane("w1:p1", "t1"));
+    mute();
+    heard("b", { destination: "nas" }, pane("w1:p1", "t2"));
+    expect(muted()).toEqual(["remote:nas:w1%3Ap1"]);
+    heard("c", { destination: "nas", session: "work" }, pane("w1:p1", "t3"));
+    expect(muted()).toEqual([]);
+    mute();
+    heard("d", { destination: "attic", session: "work" }, pane("w1:p1", "t4"));
+    expect(muted()).toEqual([]);
+    mute();
+    heard("e", { destination: "attic", session: "work", own_ovis: "/home/u/ovis/herdr-core.sock" }, pane("w1:p1", "t5"));
+    expect(muted()).toEqual([]);
+    // a life that is no word proves nothing
+    for (const life of ["", 7, null]) {
+      mute();
+      heard(life, { destination: "attic", session: "work" }, pane("w1:p1", `t6${life}`));
+      expect(muted()).toEqual([]);
+    }
+    mutes.stop();
+  });
+
   it("keeps the mute as it was when the list cannot be saved, and tries at the next roster", () => {
     const dir = folder();
     const preferences = new PreferenceStore(dir);
@@ -231,6 +342,98 @@ describe("the mute of a pane (M7)", () => {
     preferences.set = set;
     mutes.roster("local", [pane("w2:p1", "t1")]);
     expect(preferences.get().muted_panes).toEqual(["w2:p1"]);
+    mutes.stop();
+  });
+
+  it("goes by where the panes were when a list could not be saved and herdr then started again", () => {
+    let life = "a";
+    const dir = folder(), preferences = new PreferenceStore(dir);
+    const mutes = keepPaneMutes(dir, preferences, () => ({ place: "/run/herdr.sock", life }));
+    mutes.roster("local", [pane("w1:p1", "t1"), pane("w1:p2", "t2")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1", "w1:p2"] });
+    const set = preferences.set.bind(preferences);
+    preferences.set = () => { throw new Error("EACCES"); };
+    // the first closed and its number is another's; the second moved
+    mutes.roster("local", [pane("w1:p1", "t3"), pane("w2:p1", "t2")]);
+    preferences.set = set;
+    life = "b";
+    mutes.roster("local", [pane("w1:p1", "t4"), pane("w2:p1", "t5")]);
+    expect(preferences.get().muted_panes).toEqual(["w2:p1"]);
+    mutes.stop();
+  });
+
+  it("goes by the names after herdr started again when the first list from then cannot be saved", () => {
+    let life = "a";
+    const dir = folder(), preferences = new PreferenceStore(dir);
+    const mutes = keepPaneMutes(dir, preferences, () => ({ place: "/run/herdr.sock", life }));
+    mutes.roster("local", [pane("w1:p1", "t1"), pane("w1:p2", "t2")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1", "w1:p2"] });
+    life = "b";
+    const set = preferences.set.bind(preferences);
+    preferences.set = () => { throw new Error("EACCES"); };
+    // the second did not come back
+    mutes.roster("local", [pane("w1:p1", "t3")]);
+    preferences.set = set;
+    // by the next roster its number is a new terminal's, and the first moved
+    mutes.roster("local", [pane("w1:p2", "t4"), pane("w2:p1", "t3")]);
+    expect(preferences.get().muted_panes).toEqual(["w2:p1"]);
+    expect(JSON.parse(readFileSync(join(dir, "muted-terminals.json"), "utf8"))).toEqual({ terminals: { "w2:p1": "t3" }, herdrs: { local: { place: "/run/herdr.sock", life: "b" } } });
+    mutes.stop();
+  });
+
+  it.each<[string, { first: boolean; panes: ReturnType<typeof pane>[] }]>([
+    ["herdr had started again before it", { first: true, panes: [] }],
+    ["herdr starts again after it, a new terminal there already", { first: false, panes: [pane("w1:p1", "t2")] }],
+    ["herdr starts again after it, with nothing there", { first: false, panes: [] }],
+  ])("does not pass on when the list that says its terminal is gone cannot be saved and Ovis starts again: %s", (_when, { first, panes }) => {
+    let life = "a";
+    const dir = folder(), preferences = new PreferenceStore(dir), set = preferences.set.bind(preferences);
+    const start = () => keepPaneMutes(dir, preferences, () => ({ place: "/run/herdr.sock", life }));
+    let mutes = start();
+    mutes.roster("local", [pane("w1:p1", "t1")]);
+    preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+    if (first) life = "b";
+    preferences.set = () => { throw new Error("EACCES"); };
+    mutes.roster("local", panes);
+    expect(preferences.get().muted_panes).toEqual(["w1:p1"]);
+    preferences.set = set;
+    mutes.stop();
+    mutes = start();
+    if (!first) life = "b";
+    mutes.roster("local", [pane("w1:p1", "t9")]);
+    expect(preferences.get().muted_panes).toEqual([]);
+    mutes.stop();
+  });
+
+  it("leaves when the last pane closed, also while Ovis was off and herdr started again, so that no new terminal gets it", () => {
+    let life = "a";
+    const dir = folder(), preferences = new PreferenceStore(dir);
+    const start = () => keepPaneMutes(dir, preferences, () => ({ place: "/run/herdr.sock", life }));
+    let mutes = start();
+    for (const off of [false, true]) {
+      mutes.roster("local", [pane("w1:p1", `${life}1`)]);
+      preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+      if (off) mutes.stop(); else mutes.roster("local", []);
+      life += "+";
+      if (off) { mutes = start(); mutes.roster("local", []); }
+      mutes.roster("local", [pane("w1:p1", `${life}2`)]);
+      expect(preferences.get().muted_panes).toEqual([]);
+    }
+    mutes.stop();
+  });
+
+  it("does not pass on from a terminal the pages showed before any roster of the herdr that started again", () => {
+    let life = "a";
+    const dir = folder(), preferences = new PreferenceStore(dir);
+    const mutes = keepPaneMutes(dir, preferences, () => ({ place: "/run/herdr.sock", life }));
+    mutes.roster("local", [pane("w1:p1", "t1")]);
+    life = "b";
+    mutes.resetLocal();
+    mutes.heard({ type: "machines", machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: { panes: [pane("w1:p1", "t2")], herdr_lifetime: life } } as unknown as Machine] });
+    preferences.set({ settings: {}, muted_panes: ["w1:p1"] });
+    // that one closed, and its number is a new terminal's
+    mutes.roster("local", [pane("w1:p1", "t3")], Date.now() + 1_000);
+    expect(preferences.get().muted_panes).toEqual([]);
     mutes.stop();
   });
 });

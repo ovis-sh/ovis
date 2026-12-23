@@ -47,6 +47,7 @@ import { servedConnection, servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
 import { codexFreshSession, codexHistorySegments, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
 import { codexDisplayPage } from "./codex-history-view.ts";
+import { noteCodexChat } from "./codex-chat-shown.ts";
 import { finish } from "../agents/common/codex-images.ts";
 import { opencodeDatabasePath, opencodeFreshSession, opencodeReadKey, opencodeToolOutput } from "../agents/opencode/opencode.ts";
 import { DevinHistoryUnavailable } from "../agents/devin/devin.ts";
@@ -230,6 +231,7 @@ export async function paneConversation(...args: Parameters<typeof readPaneConver
   const conversation = await readPaneConversation(...args).catch((error: unknown) => {
     // Restart once from a fresh snapshot. A second switch stays pending, never returning the old page.
     if (error instanceof PiBranchMoved) return readPaneConversation(...args);
+    if (error instanceof ConversationUnavailable) noteCodexChat(args[0], "", null);
     throw error;
   });
   return { ...conversation, turns: withHcNotes(conversation.turns) };
@@ -571,6 +573,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   }
   if (resolved.source === "codex-transcript") {
     const served = servedStatus(paneId);
+    if (pane) noteCodexChat(paneId, pane.terminal_id, "main");
     if (pane && !served && resolved.codexHome) rememberCodexPreviewTarget(paneId, pane.terminal_id, socket, resolved.codexHome, resolved.path, answer);
     if (served !== null && rolloutThread(resolved.path) === served.threadId.toLowerCase()) {
       answer = withServedCodex(answer, served.settings, served.model);

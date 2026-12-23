@@ -587,7 +587,9 @@ describe("WebSocket submit", () => {
   // #7389: a chat message sent just after the agent exited ran as a command, while herdr still named the agent its hooks
   // had reported, and also once herdr named none and the page had not heard of it (it asks for no agent_only then)
   it.each([true, false])("runs no chat message in the shell of an agent that has exited (herdr still names it: %p)", async (named) => {
-    const program = join(root, `left-${named}`, "opencode"), started = join(root, `left-${named}-started`), ran = join(root, `left-${named}-ran`);
+    // Not named after an agent, so the name herdr gives the pane is only the reported one. An agent herdr also finds by its
+    // process loses its name within 0.3 s of its end, reported or not, and once released keeps it (30 s and more, 0.9.5).
+    const program = join(root, `left-${named}`, "stand-in"), started = join(root, `left-${named}-started`), ran = join(root, `left-${named}-ran`);
     mkdirSync(dirname(program), { recursive: true });
     copyFileSync(process.execPath, program);
     chmodSync(program, 0o755);
