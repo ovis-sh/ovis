@@ -387,7 +387,6 @@
   "packages/crypto/resume-keys.ts": 1,
   "packages/ghostty-wasm/engine.test.ts": 7,
   "packages/ghostty-wasm/engine.ts": 5,
-  "packages/ghostty-wasm/input.ts": 1,
   "packages/ghostty-wasm/pool.test.ts": 1,
   "packages/ghostty-wasm/pool.ts": 1,
   "packages/hc/core.fake.live.test.ts": 2,

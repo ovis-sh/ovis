@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { mainHelp, parseCommand, type CliContext } from "./plugin-cli.ts";
-
+import { mainHelp, parseCommand } from "./plugin-cli.ts";
 
 describe("the public names", () => {
   it.each([
