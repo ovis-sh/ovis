@@ -1,5 +1,6 @@
 import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
-import { recall, remember, settings } from "./settings.ts";
+import { recall, remember } from "./remember.ts";
+import { settings } from "./settings.ts";
 import { language } from "./words.ts";
 
 /** Whether somebody turned the alerts on, on this device. */

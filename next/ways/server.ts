@@ -1,5 +1,5 @@
-import { join, normalize } from "node:path";
-import { Answer, type Commands, type Entity, type Entry, type Event, keyOf, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+import { Answer, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+import { join, normalize, resolve } from "node:path";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
 export class ScriptedPc {
@@ -8,6 +8,13 @@ export class ScriptedPc {
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, string>();
   commands: Commands["commands"] = [];
+  /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
+  readonly files = new Map<string, string>();
+  /** A save is answered only after this. */
+  saving: Promise<void> = Promise.resolve();
+  changes: Changes | null = null;
+  readonly patches = new Map<string, string>();
+  load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
   page = 50;
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
@@ -70,11 +77,14 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen)(?:\/(.+))?$/.exec(path) ?? [];
+    if (path === "/v1/files") return this.#file(request, query);
+    if (path === "/v1/load") return Response.json(this.load);
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
+    if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "seen") {
       if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
@@ -90,6 +100,24 @@ export class ScriptedPc {
     const receipt = this.#act(pane, what, await request.json() as { request: string });
     if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
     return Response.json(receipt);
+  }
+
+  async #file(request: Request, query: URLSearchParams): Promise<Response> {
+    const { folder } = this.entities.get(`pane:${query.get("pane")}`) as Pane, path = resolve(folder, query.get("path")!), text = this.files.get(path);
+    const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
+    if (text === undefined) {
+      const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
+      const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
+      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder) : none(404, "not_found");
+    }
+    const tag = (text: string): string => `"${Bun.hash(text)}"`;
+    if (request.method === "PUT") {
+      if (request.headers.get("if-match") !== tag(text)) return none(412, "changed");
+      this.files.set(path, await request.text());
+      await this.saving;
+      return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
+    }
+    return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
   }
 
   #act(pane: string, what: string, body: { request: string }): Receipt {

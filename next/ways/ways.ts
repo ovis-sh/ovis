@@ -278,6 +278,114 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual([await marked.count(), await agent.count()], [1, 1]);
   } },
 
+  "a file: from its folder, edited, and nobody's change is lost when an agent wrote it meanwhile": { async walk({ page, pc, open }) {
+    const path = "/home/me/shop/src/lib/idempotency.ts", text = pc.files.get(path)!;
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
+    await page.getByRole("button", { name: "src" }).tap();
+    await page.getByRole("button", { name: "lib" }).tap();
+    await page.getByRole("link", { name: "idempotency.ts" }).tap();
+    await see(page.getByText("// Keep the first answer for 24 hours."));
+    await page.getByRole("button", { name: "Edit" }).tap();
+    const box = page.getByRole("textbox", { name: "idempotency.ts" });
+    await box.fill(text.replace("24 hours", "48 hours"));
+    // what was not saved is still there after the page was gone
+    await written(page);
+    await page.reload();
+    equal(await box.inputValue(), text.replace("24 hours", "48 hours"));
+    pc.files.set(path, text.replace("24 hours", "12 hours"));
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alertdialog").getByText(/48 hours/));
+    await see(page.getByRole("alertdialog").getByText(/12 hours/));
+    ok(pc.files.get(path)!.includes("12 hours"));
+    await page.getByRole("button", { name: "Save mine over it" }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), text.replace("24 hours", "48 hours"));
+    // what is typed while a slow connection still saves stays an edit
+    const sent = Promise.withResolvers<void>();
+    pc.saving = sent.promise;
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await box.fill("saved");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await box.fill("saved, and more");
+    sent.resolve();
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), "saved, and more");
+    // the arrow goes where it was opened from, and then to the pane
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "README.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
+    await open("/next/pane/pay/changes");
+    await see(page.getByRole("heading", { name: /Changed files 3/ }));
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await see(page.locator('[data-s="+"]').getByText("if (cached) return cached.response;"));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
+    await page.getByRole("link", { name: "README.md" }).tap();
+    await page.getByRole("link", { name: "처음 답" }).tap();
+    await see(page.getByText("const KEEP_MS"));
+  } },
+
+  "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
+    await open("/next/pane/pay");
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    await boxes.getByRole("link", { name: "README.md" }).click();
+    await stand("README.md");
+    ok(page.url().endsWith("/next/pane/pay"));
+    await page.getByRole("button", { name: "Keep it here" }).click();
+    await boxes.getByRole("link", { name: "처음 답" }).click();
+    await stand("README.md", "idempotency.ts");
+    // the next one takes the place of the one that is not pinned, and the arrow brings that back
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await stand("README.md", "Changed files 3");
+    await boxes.nth(1).getByRole("button", { name: "Back" }).click();
+    await stand("README.md", "idempotency.ts");
+    // one that is being written in stays too
+    await boxes.nth(1).getByRole("button", { name: "Edit" }).click();
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await stand("README.md", "idempotency.ts", "Changed files 3");
+    await boxes.nth(2).getByRole("button", { name: "Close" }).click();
+    // a page the PC serves, which is not loaded anew because another box closes
+    await page.getByRole("button", { name: "More" }).first().click();
+    await page.getByText("Web page").click();
+    await page.getByRole("textbox", { name: "Address on this PC" }).fill(String(served.port));
+    await page.keyboard.press("Enter");
+    const frame = page.frameLocator("iframe");
+    await frame.getByRole("textbox", { name: "note" }).fill("kept");
+    await boxes.nth(1).getByRole("button", { name: "Close" }).click();
+    equal(await frame.getByRole("textbox", { name: "note" }).inputValue(), "kept");
+    await stand("README.md", `localhost:${served.port}`);
+    // their edge follows the mouse over the page too, which would keep the mouse for itself
+    const width = async (): Promise<number> => Math.round((await boxes.first().boundingBox())!.width), before = await width(), edge = (await page.getByRole("separator", { name: /^Width of the boxes/ }).boundingBox())!;
+    await page.mouse.move(edge.x, 700);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + 40, 700);
+    await page.mouse.move(edge.x + 90, 700);
+    await page.mouse.up();
+    equal(await width(), before - 90);
+    await page.reload();
+    await see(frame.getByRole("heading", { name: "Payments" }));
+    await stand("README.md", `localhost:${served.port}`);
+    equal(await width(), before - 90);
+    // the button is each pane's own: it does not close what is open of another one
+    const changes = page.locator("main > header").getByRole("link", { name: /^Changed files/ });
+    await changes.click();
+    await page.locator("main > header").getByRole("link", { name: "내보내기 버튼" }).click();
+    await changes.click();
+    await stand("README.md", `localhost:${served.port}`, "Changed files 3");
+    await changes.click();
+    await stand("README.md", `localhost:${served.port}`);
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("cli-tools"));
@@ -327,6 +435,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "the branch's pull request and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer");
+    equal(await line.getByRole("link", { name: /#482/ }).getAttribute("href"), "https://github.com/me/shop/pull/482");
+    await line.getByRole("button", { name: /CPU 12%.*Memory 39%.*Disk 90%/ }).click();
+    await see(page.getByText("71 GB / 184 GB"));
+    await see(page.getByText("up for 5d"));
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("searchbox").fill("#482");
+    await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
+    equal(await page.locator(".pc").count(), 1);
+  } },
+
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:sidebar-width", "400"); });
     await open("/next/pane/pay");
@@ -362,6 +484,41 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await width(), 256);
   } },
 
+  "keys go to who waits one after the other, to the search, and between chat and terminal": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.change("refund", { status: "blocked" });
+    await open("/next/pane/count");
+    await see(page.locator(".pane nav a"));
+    const at = async (path: string): Promise<void> => { await page.waitForURL(`**${path}`); };
+    // in the order of the list, and round again
+    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); }
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund/terminal");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund");
+    // as a Korean keyboard says it, with the list folded
+    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
+    await see(search(page));
+    await page.keyboard.type("재고");
+    await page.keyboard.press("Enter");
+    await at("/pane/count");
+    await page.getByRole("button", { name: "More" }).click();
+    await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
+    await page.getByRole("menuitem", { name: "Search" }).click();
+    await see(search(page));
+  } },
+
+  "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: ",", "toggle-view": null } }))`);
+    await open("/next/pane/count");
+    // the list behind the pane is made ready once that stands
+    await page.locator(".list").waitFor({ state: "attached" });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
+    await page.waitForURL("**/next/");
+    await see(search(page));
+  } },
+
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
@@ -370,6 +527,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 };
 
+/** The field of the search, while one types into it. */
+const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
