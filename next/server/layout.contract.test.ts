@@ -139,6 +139,10 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: panes chang
   await change({ do: "alone", pane: made[4]!, on: true });
   await change({ do: "to_workspace", pane: made[0]!, workspace: (await runtime.read()).workspaces[1]!.id });
   expect(await shown()).toEqual(["shop: ((d|b)|c)", "till: e a"]);
+  const ids = (await runtime.read()).workspaces.map(({ id }) => id);
+  await change({ do: "order_workspaces", workspaces: [ids[1]!, "gone"] });
+  expect((await runtime.read()).workspaces.map(({ name }) => name)).toEqual(["till", "shop"]);
+  await change({ do: "order_workspaces", workspaces: ids });
   // the last one of a workspace takes that along
   await change({ do: "bring", pane: made[0]!, beside: made[2]! });
   await change({ do: "bring", pane: made[4]!, beside: made[2]! });

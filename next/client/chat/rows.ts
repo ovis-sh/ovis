@@ -62,15 +62,20 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
   return entries.slice(from).some((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)));
 }
 
+/** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
+const SCREEN = "terminal";
+
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
- * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
+ * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`,
+ * and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
   const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
-  return sent.filter((item) => item.what.kind === "answer" ? item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since
-    : !hasArrived(item, entries) && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS));
+  const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
+  return sent.filter((item, i) => item.what.kind === "answer" ? item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since
+    : !hasArrived(item, entries) && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared)));
 };
 const GONE_MS = 20_000;
 
