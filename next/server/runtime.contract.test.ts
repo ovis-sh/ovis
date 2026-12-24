@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event, Pane } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
@@ -110,5 +110,18 @@ describe("the list of a real runtime", () => {
     expect((await shop(list)).status).toBe("idle");
     // hc tells its other programs, herdr has no word for it
     expect((await shop(other)).status).toBe(name === "herdr" ? "done" : "idle");
+  }, 60_000);
+
+  for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves nothing of a trial behind, not even a program that goes on without its terminal`, async () => {
+    let root: string, pid: number;
+    {
+      await using live = await start();
+      root = live.root;
+      await live.open(root, ["sh", "-c", `nohup '${process.execPath}' -e 'await Bun.write("pid", String(process.pid)); await Bun.sleep(120_000)' >/dev/null 2>&1 & sleep 120`]);
+      pid = Number(await until(() => Bun.file(join(root, "pid")).text()));
+      await live.kill();
+    }
+    expect(existsSync(root)).toBe(false);
+    await until(() => { try { return !process.kill(pid, 0); } catch { return true; } });
   }, 60_000);
 });

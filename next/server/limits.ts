@@ -61,11 +61,11 @@ interface Known {
 }
 
 /** What the program showed last goes before an older reading, or none, while its maker does not answer. */
-async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>): Promise<Limit> {
+async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>, before?: Limit | null): Promise<Limit> {
   const shown = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && told.read >= (limit.read ?? 0));
   if (!shown) return { ...limit, problem };
-  // what the line does not say is as old as it was
-  const rest = limit.windows.map((window) => ({ ...window, read: limit.read ?? 0 })).filter(({ span, of, resets }) => (resets === null || resets > Date.now()) && !shown.windows.some((window) => window.span === span && window.of === of));
+  // what the line does not say is as old as it was, also where an earlier line said it
+  const old = before ?? limit, rest = old.windows.map((window) => ({ ...window, read: window.read ?? old.read ?? 0 })).filter(({ span, of, resets }) => (resets === null || resets > Date.now()) && !shown.windows.some((window) => window.span === span && window.of === of));
   return { ...limit, windows: [...shown.windows, ...rest], read: shown.read, problem: null };
 }
 
@@ -174,7 +174,7 @@ export class Limits {
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
       if (isHidden()) return;
       if (before && before.next > Date.now()) {
-        if (before.last && before.problem) before.limit = await standIn(sources, before.last, before.problem);
+        if (before.last && before.problem) before.limit = await standIn(sources, before.last, before.problem, before.limit);
         return;
       }
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.last, problem: null };
@@ -207,7 +207,7 @@ export class Limits {
         }
       }
       if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
-      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), last: limit, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!, before?.limit), last: limit, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
     const hidden = [...accounts.values()].filter((sources) => this.#isHidden(sources.flatMap(({ names }) => names))).length, problems = [...this.#known.values()].flatMap(({ limit, gone }) => gone ? [] : limit?.problem ?? []);
     this.#say([
