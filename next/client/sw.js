@@ -48,8 +48,11 @@ async function file(request) {
   return answer;
 }
 
-/** What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. */
-const LARGE = /\/(?:diagram|maths|katex|picture)-/;
+/**
+ * What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. And
+ * what reaches a PC that is not this page's (apps/web/src/next/far.ts) once there was such a PC.
+ */
+const LARGE = /\/(?:diagram|maths|katex|picture|far|transport)-/;
 
 /** One page after the other: each lets go of the files that are not its own. */
 let keeping = Promise.resolve();
