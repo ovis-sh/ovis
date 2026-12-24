@@ -107,6 +107,6 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return typedIn(lines) === "" ? "empty" : "draft";
 }
 
-/** The line at its foot counts what it has read and written, and how much of the model's memory is full: nothing yet. What went wrong all the same is to be read. */
-export const unsaid = (terminal: string): string | null => written(terminal) !== null && !/^ *(?:Error|Warning): /m.test(terminal)
+/** The line at its foot counts what it has read and written, and how much of the model's memory is full: nothing yet. What went wrong all the same is to be read, and what a command of the shell answered, of which it keeps no record before the first word. */
+export const unsaid = (terminal: string): string | null => written(terminal) !== null && !/^ *(?:Error|Warning): /m.test(terminal) && !linesOf(terminal).some((line, at, all) => /^ \$ \S/.test(line) && /^─{8,}/.test(all[at - 1] ?? ""))
   && /^ *(?:\$0\.000 \(sub\) )?0\.0%\//.test(linesOf(terminal).findLast((line) => /\d%\/\d/.test(line)) ?? "") ? terminal : null;

@@ -21,4 +21,6 @@ it("shows no word of a conversation that /clear has emptied, and one that nobody
   expect(left(first)).toEqual(["1"]);
   expect(left(first, clear)).toEqual([]);
   expect(left(first, clear, next)).toEqual(["3"]);
+  // said while the agent was still starting, and its screen stood there
+  expect(left(said("4", "count the bolts", "terminal"))).toEqual(["4"]);
 });
