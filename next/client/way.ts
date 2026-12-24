@@ -40,8 +40,8 @@ export interface Way {
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
-  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
-  settings?: (back: string) => string;
+  /** The address of the settings, which only today's Ovis has, at one of their pages. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
+  settings?: (back: string, page: string) => string;
 }
 
 /** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
@@ -64,8 +64,8 @@ const browsers: Way = {
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
-/** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ settings: "menu", [TODAY]: backHere() })}` : today();
+/** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
+export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
 const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
 /** Where today's Ovis lets this device in, and then leads back. */
 export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);

@@ -20,7 +20,7 @@ import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
-import { recall, remember } from "./remember.ts";
+import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
@@ -49,9 +49,6 @@ function match(pattern: string, path: string): Record<string, string> | null {
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
-
-/** The last screen beside the list, on this device: what a phone shows behind its list. */
-const LAST = "ovis:next-last";
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
@@ -116,7 +113,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
-  const list = <Held as="list"><List {...given} chosen={chosen} /></Held>;
+  const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
@@ -124,7 +121,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
+    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
   </div></Beside>;
 }
 

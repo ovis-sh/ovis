@@ -132,11 +132,17 @@ it("calls for the end of a long turn and for an error, not for what was there be
   await pass(12);
   expect([phone.length, always.length]).toEqual([0, 1]);
   await pass(50);
-  put(pane("done", { said: "All tests pass." }), pane("done", { id: "muted", quiet: true }));
+  const muted = pane("done", { id: "muted", quiet: true });
+  put(pane("done", { said: "All tests pass." }), muted);
   await pass(55);
   expect(phone).toEqual([]);
   await pass(10);
   expect(phone).toEqual([{ kind: "call", language: "en", tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "All tests pass." }]);
+  // heard again, it says nothing of what it did meanwhile
+  const told = always.length;
+  put({ ...muted, quiet: undefined });
+  await pass(70);
+  expect([phone.length, always.length]).toEqual([1, told]);
   busy = true;
   put(pane("done", { failed: true }));
   await pass(120);

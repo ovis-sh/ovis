@@ -158,7 +158,6 @@ export const TERMINAL_WAYS: Ways = {
     await open();
     await tap(page.getByRole("link", { name: "Terminal" }));
     await tap(page.getByRole("link", { name: /^Back/ }));
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(listed(page, "내보내기 버튼"));
     await see(box(page));
     await tap(page.getByRole("link", { name: /^Back/ }));
@@ -1053,7 +1052,6 @@ export const TERMINAL_WAYS: Ways = {
       return "fresh";
     };
     await open("/next/");
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(row);
     await tap(page.getByRole("button", { name: "New tab" }));
     await until(() => page.url().endsWith("/pane/fresh/terminal"));
@@ -1217,7 +1215,6 @@ export const TERMINAL_WAYS: Ways = {
     pc.gone("question:q1");
     pc.terminal("pay").print("$ ");
     await open("/next/");
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(listed(page, "결제 중복 막기"));
     await tap(page.getByRole("link", { name: "Terminal" }));
     await shows(page, "$");
