@@ -23,7 +23,6 @@ const QUIET_MS = 31_000;
 export function Limits({ pcs, services, chosen, change, now, tapped, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; tapped: boolean; children: ReactElement }) {
   const [asking, setAsking] = useState(false), shown = sourcesOf(pcs, chosen.source), read = Math.max(0, ...services.flatMap(([, accounts]) => accounts.map((account) => account.read ?? 0)));
   const askAgain = (): void => {
-    if (asking) return;
     setAsking(true);
     void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(45_000) }))).then(() => setAsking(false));
   };
@@ -43,7 +42,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
                 <Popover.Title className="mr-auto min-w-0 truncate text-sm/tight font-semibold tracking-tight text-strong">{t.usage}</Popover.Title>
                 {pcs.length > 1 && <Source pcs={pcs} source={shown.length === pcs.length ? "*" : shown[0]!.address} change={change} />}
                 <button type="button" className={`${SMALL} border border-hair px-2`} onClick={() => change({ count: chosen.count === "left" ? "used" : "left" })}>{t.counts[chosen.count]}</button>
-                <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={askAgain}><RefreshCw size={12} className={asking ? "animate-spin motion-reduce:animate-none" : ""} /></button>
+                <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={() => { if (!asking) askAgain(); }}><RefreshCw size={12} className={asking ? "animate-spin motion-reduce:animate-none" : ""} /></button>
               </header>
               {services.some(([, accounts]) => accounts.length > 1) && <div role="group" aria-label={t.sortAccounts} className="flex gap-0.5 rounded-md border border-hair bg-chrome p-px">{SORTS.map((sort) =>
                 <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-[0_1px_2px_#0000002e] touch:h-7" onClick={() => change({ sort })}>{t.sorts[sort]}</button>)}</div>}
