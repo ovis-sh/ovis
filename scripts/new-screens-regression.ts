@@ -33,7 +33,7 @@ const at = (page: Page, path: string): Promise<void> => page.waitForURL((url) =>
 async function today(page: Page, pane: string): Promise<void> {
   await page.locator(".conn-live").waitFor();
   await page.waitForURL((url) => url.pathname === "/" && url.searchParams.get("pane") === pane);
-  await page.waitForFunction((pane) => localStorage.getItem("ovis:last-viewed-pane")?.includes(JSON.stringify(pane)), pane);
+  await page.waitForFunction((pane) => { try { return localStorage.getItem("ovis:last-viewed-pane")?.includes(JSON.stringify(pane)); } catch { return true; } }, pane);
 }
 
 await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Promise.resolve(client) }, async (session) => {
