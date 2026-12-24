@@ -132,8 +132,8 @@ export interface Limits {
   read(ask: Ask, account: Pick<Account, "ids" | "name" | "workspace">, /** Throws where it was hidden meanwhile: for one that does without `ask`. */ check?: () => void): Promise<Pick<Limit, "plan" | "windows" | "extra" | "spare"> & { /** Its name, and what it may be hidden by, where only the answer tells it. */ name?: string; ids?: readonly string[] } | null>;
   /** The hub knows this service too. */
   inHub?: true;
-  /** Its maker answers 403 where nobody is told the numbers, as of a company's account, and 401 where the sign-in is over. */
-  refuses?: true;
+  /** What its maker says with a 403 where the sign-in is over. Any other 403 of it is that nobody is told the numbers, as of a company's account. */
+  revoked?: RegExp;
 }
 
 export interface Account {

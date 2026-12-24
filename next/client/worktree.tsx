@@ -61,7 +61,8 @@ export function Trees({ pc, workspace, onPick }: { pc: PcView; workspace: Worksp
     fetch(`${pc.address}/v1/worktrees?${new URLSearchParams({ workspace: workspace.id })}`, { signal: within(20_000, stop.signal) }).then(async (answer) => {
       if (answer.status >= 500) throw new Error();
       const said: unknown = await answer.json();
-      setFound(answer.ok ? Worktrees.parse(said).worktrees : (await refused(said)).message);
+      const now = answer.ok ? Worktrees.parse(said).worktrees : (await refused(said)).message;
+      if (!stop.signal.aborted) setFound(now);
     }).catch(() => {
       if (stop.signal.aborted) return;
       setFound((before) => before ?? t.connection.lost);

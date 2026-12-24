@@ -23,7 +23,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^Git still lists the worktree\. Its files are at (.+)$/s, "Git 목록에 워크트리가 남아 있어요. 파일은 여기에 있어요: $1"],
   [/^There are Git submodules in (.+), and what was committed in them may be nowhere else$/s, "안에 Git 서브모듈이 있어요. 거기서 커밋한 것이 다른 곳에 없을 수 있어요: $1"],
   [/^Git did not answer in time$/, "Git이 제때 대답하지 않았어요."],
-  [/^The checkout is at (.+), but no terminal opened in it: (.+)$/s, "체크아웃은 만들었지만($1) 터미널을 열지 못했어요. …"],
+  [/^The checkout is at (.+), but no terminal opened in it: (.+)$/s, "체크아웃은 $1에 있지만 터미널을 열지 못했어요. …"],
   // tabs and panes
   [/^The terminals it started would close with it\. Close those first$/, "여기서 시작한 터미널도 함께 닫혀요. 그것부터 닫으세요."],
   [/^The workspaces of its worktrees would close with it\. Close those first$/, "딸린 워크트리의 워크스페이스도 함께 닫혀요. 그것부터 닫으세요."],
@@ -42,16 +42,35 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^It came into the tab, but not where it was wanted: (.+)$/s, "그 탭에 들어갔지만 원하던 자리는 아니에요. …"],
   [/^It is in that tab already$/, "이미 그 탭에 있어요."],
   [/^It was made, but is not among the panes$/, "만들었지만 패널 목록에 아직 없어요."],
+  [/^There is no such split in this tab$/, "그사이 탭의 배치가 바뀌었어요."],
   [/^(\S+) has no place$/, "패널의 자리를 알 수 없어요."],
   [/^herdr left it where it was: (.+)$/s, "herdr가 옮기지 않았어요: $1"],
   // herdr and herdr-core
-  [/^[\w.]+: Failed to connect$/, "herdr에 연결하지 못했어요."],
+  [/^(?:[\w.]+: )?Failed to connect$/, "herdr에 연결하지 못했어요."],
+  [/^[\w.]+: (?:no answer in \d+ ms|closed without an answer|the answer is no JSON)$/, "herdr가 대답하지 않았어요."],
   [/^herdr-core has no machine (.+) any more$/, "herdr-core에 이제 없는 컴퓨터예요: $1"],
   [/^herdr-core (\S+) of (.+) is too old: (\S+) or later is needed there$/, "그 컴퓨터의 herdr-core가 오래됐어요($2, $1). $3 이상이 필요해요."],
   [/^herdr-core answered of another machine than (.+)$/, "herdr-core가 다른 컴퓨터의 답을 줬어요. 다시 해 보세요."],
+  // the agents a restart ended
+  [/^The pane is gone\.$/, "이제 없는 패널이에요."],
+  [/^Something runs in the pane now: nothing was started\.$/, "지금 패널에서 다른 프로그램이 돌고 있어 시작하지 않았어요."],
+  [/^Ovis cannot tell whether the pane's shell is free: start the agent from its terminal\.$/, "패널의 셸이 비어 있는지 알 수 없어요. 터미널에서 에이전트를 시작하세요."],
+  [/^The pane's shell is in another folder now: nothing was started\.$/, "패널의 셸이 다른 폴더로 가 있어 시작하지 않았어요."],
+  [/^The runtime changed since this list: read it again\.$/, "그사이 herdr가 바뀌었어요. 목록을 다시 확인하세요."],
+  [/^This Ovis server is stopping: nothing was started\.$/, "Ovis 서버가 멈추는 중이라 시작하지 않았어요."],
+  [/^This pane is not offered any more\.$/, "그사이 이 패널의 복원은 끝났어요."],
+  // a PC behind this one
+  [/^There is no such PC here$/, "이제 없는 PC예요."],
+  [/^Update Ovis on that PC to see it here\.$/, "여기서 보려면 그 PC의 Ovis를 업데이트하세요."],
+  [/^The PC did not answer in time$/, "PC가 제때 대답하지 않았어요."],
+  [/^The connection to the PC was interrupted$/, "PC와의 연결이 끊겼어요."],
+  [/^That PC does not let this one in any more$/, "그 PC가 이 PC의 접속을 더는 받지 않아요."],
   // what today's Ovis answers of a PC, and of a sign-in
+  [/^Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page\.$/, "이 PC의 PC 목록은 소유자가 로그인했거나 페어링한 기기에서만 바꿀 수 있어요."],
+  [/^Only the owner's own signed-in or paired devices can update this PC, from this app's own page\.$/, "이 PC의 업데이트는 소유자가 로그인했거나 페어링한 기기에서만 할 수 있어요."],
   [/^this device can only watch$/i, "이 기기는 보기만 할 수 있어요."],
   [/^PC not found$/, "이제 없는 PC예요."],
+  [/^This PC is a machine of herdr-core: .+$/, "herdr-core에 등록된 컴퓨터예요. 이름을 바꾸거나 지우려면 그 PC에서 `hc machine`을 쓰거나 Herdr 앱에서 하세요."],
   [/^This PC is disconnected$/, "이 PC와의 연결이 끊겼어요."],
   [/^This sign-in has ended\. Start it again\.$/, "이 로그인은 끝났어요. 다시 시작하세요."],
   [/^Paste the code the sign-in page showed, as it is$/, "로그인 페이지에 나온 코드를 그대로 붙여 넣으세요."],
@@ -70,7 +89,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
 export function korean(why: string): string {
   for (const [said, now] of SENTENCES) {
     const named = said.exec(why);
-    if (named) return now.replace(/\$(\d)/g, (_, at: string) => named[Number(at)]!).replace("…", () => korean(named.at(-1)!));
+    if (named) return now.replace(/\$(\d)|…/g, (_, at?: string) => at ? named[Number(at)]! : korean(named.at(-1)!));
   }
   return why;
 }

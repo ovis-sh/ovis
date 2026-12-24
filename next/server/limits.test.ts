@@ -280,10 +280,12 @@ there("asks nobody to sign in again where Claude's maker refuses the numbers of 
   await claude(".claude", "one", "one@example.com", "key-one");
   const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
   await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
-  maker.mockImplementation((async (url: string) => { asked.push(url); return new Response("", { status: 403 }); }) as unknown as typeof fetch);
-  const limits = new Limits(state, () => new Set());
-  expect(await read(limits)).toEqual(["claude|one@example.com|, failed", "codex|me@example.com|shop, signed_out"]);
-  expect(limits.now().flatMap(({ agent, renew }) => renew ? [agent] : [])).toEqual(["codex"]);
+  let said = "Your organization does not allow this";
+  maker.mockImplementation((async () => Response.json({ error: { message: said } }, { status: 403 })) as unknown as typeof fetch);
+  const now = async (): Promise<unknown> => { const limits = new Limits(state, () => new Set()); return [await read(limits), limits.now().flatMap(({ agent, renew }) => renew ? [agent] : [])]; };
+  expect(await now()).toEqual([["claude|one@example.com|, failed", "codex|me@example.com|shop, signed_out"], ["codex"]]);
+  said = "OAuth token has been revoked. Please obtain a new token or refresh your existing token.";
+  expect(await now()).toEqual([["claude|one@example.com|, signed_out", "codex|me@example.com|shop, signed_out"], ["claude", "codex"]]);
 });
 
 there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {
