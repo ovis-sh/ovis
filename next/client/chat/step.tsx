@@ -39,13 +39,13 @@ function Long({ text, children }: { text: string; children?: ReactNode }) {
   const lines = text.replace(/\n+$/, "").split("\n");
   return <Folded many={lines.length} size={text.length}>{(open) => {
     const shown = open ? text : lines.slice(0, HEAD).join("\n").slice(0, 4_000);
-    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Linked text={shown} /></pre></>;
+    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
   }}</Folded>;
 }
 
 type Sign = "+" | "-" | "@" | "";
 const Lines = ({ lines }: { lines: readonly (readonly [Sign, string])[] }) => <Folded many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
-  <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}>{sign === "@" ? text : `${sign || " "} ${text}`}{"\n"}</div>)}</div></pre>}</Folded>;
+  <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}><Linked text={sign === "@" ? text : `${sign || " "} ${text}`} />{"\n"}</div>)}</div></pre>}</Folded>;
 
 /** What became of the lines of a text. Two long ones are told apart by their beginnings and ends alone. */
 export function linesOf(before: string, after: string): [Sign, string][] {
