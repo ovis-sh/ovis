@@ -129,7 +129,7 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
-        <div className="flex h-12.5 items-center gap-1 touch:h-15">
+        <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           {wanted !== null ? <input autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)} />
