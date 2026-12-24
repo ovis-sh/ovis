@@ -1,0 +1,96 @@
+import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
+
+/** A connection of somebody who looks at a scripted terminal. */
+export interface Viewing { terminal: ScriptedTerminal; query: URLSearchParams }
+interface Wire { data: Viewing; send(message: string | Uint8Array<ArrayBuffer>): unknown; close(code?: number): void; terminate(): void }
+
+const bytes = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
+
+/** The terminal of a scripted PC: it prints what a test tells it to, and keeps what was typed into it and which sizes were asked for. */
+export class ScriptedTerminal {
+  /** What it has printed: whoever comes gets all of it. */
+  #printed = "";
+  #viewers = new Map<string, { id: string; typed: number; wish: number }>();
+  /** Who it has its size from. */
+  #sizer = "";
+  #wires = new Set<Wire>();
+  /** How many connections it has had. */
+  opened = 0;
+  /** What was typed, all in one. Backspace and the like are in it too. */
+  typed = "";
+  /** The size it has, which somebody on a PC gave it. */
+  grid = { columns: 100, rows: 30 };
+  /** The sizes somebody wanted, and `own` where one gave it back. */
+  readonly sizes: string[] = [];
+  /** What it typed it does not say. */
+  quiet = false;
+  /** The background a program is told of. */
+  back = "";
+  /** What comes on a connection is lost before it is typed. */
+  deaf = false;
+  /** The connections are there, and nothing gets through either way. */
+  dead = false;
+  /** Whoever comes is known from then on, and what they are told is lost. */
+  misses = false;
+  /** Whoever comes may type, and not only look: what one sends who may not is counted. */
+  types = true;
+  refused = 0;
+
+  print(text: string): void {
+    this.#printed += text;
+    if (!this.dead) for (const wire of this.#wires) wire.send(bytes(text));
+  }
+
+  /** Every connection to it is lost. */
+  cut(): void { for (const wire of [...this.#wires]) wire.terminate(); }
+
+  /** Everybody gets the whole screen anew, as when somebody has changed its size. */
+  redraw(): void {
+    for (const wire of this.#wires) for (const message of [JSON.stringify({ type: "screen", ...this.grid, yours: false } satisfies TerminalWord), bytes(this.#printed), JSON.stringify({ type: "shown" } satisfies TerminalWord)]) wire.send(message);
+  }
+
+  /** It knows nobody any more who was here, as after its Ovis has begun anew. */
+  forget(): void { this.#viewers.clear(); }
+
+  #wants(viewer: string, grid: { columns: number; rows: number } | null): void {
+    this.sizes.push(grid ? `${grid.columns}x${grid.rows}` : "own");
+    if (grid) this.grid = grid;
+    this.#sizer = grid ? viewer : "";
+  }
+
+  open(wire: Wire): void {
+    const { viewer, fit, columns, rows, wish, mark } = TerminalQuery.parse(Object.fromEntries(wire.data.query)), known = this.#viewers.get(viewer);
+    const now = known ?? { id: crypto.randomUUID(), typed: 0, wish };
+    this.#viewers.set(viewer, now);
+    if (known ? wish > now.wish : fit === "always") this.#wants(viewer, fit === "always" ? { columns, rows } : null);
+    now.wish = wish;
+    this.#wires.add(wire);
+    this.opened++;
+    if (this.misses) return;
+    for (const word of [{ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types }, { type: "screen", ...this.grid, yours: this.#sizer === viewer }] satisfies TerminalWord[]) wire.send(JSON.stringify(word));
+    wire.send(bytes(this.#printed));
+    wire.send(JSON.stringify({ type: "shown" } satisfies TerminalWord));
+  }
+
+  message(wire: Wire, message: string | Uint8Array): void {
+    if (this.dead) return;
+    const { viewer } = TerminalQuery.parse(Object.fromEntries(wire.data.query)), now = this.#viewers.get(viewer);
+    if (!now) return;
+    if (typeof message === "string") {
+      const word = ViewerWord.parse(JSON.parse(message));
+      if (word.type === "size" || word.type === "own") {
+        if (word.wish !== undefined || this.#sizer === viewer) this.#wants(viewer, word.type === "size" ? { columns: word.columns, rows: word.rows } : null);
+        now.wish = word.wish ?? now.wish;
+      }
+      if (word.type === "looks") this.back = word.back;
+      if (word.type === "there") wire.send(JSON.stringify({ type: "typed", bytes: now.typed } satisfies TerminalWord));
+    } else if (!this.types) this.refused++;
+    else if (!this.deaf) {
+      now.typed += message.length;
+      this.typed += new TextDecoder().decode(message);
+      if (!this.quiet) wire.send(JSON.stringify({ type: "typed", bytes: now.typed } satisfies TerminalWord));
+    }
+  }
+
+  close(wire: Wire): void { this.#wires.delete(wire); }
+}

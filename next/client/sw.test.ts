@@ -91,6 +91,11 @@ it("opens the pane in the window that is there, and never in one of today's Ovis
   await tap(1);
   expect(asked).toEqual([{ path: "/v1/alerts/opened", body: { since: 4 } }]);
   expect([opened.length, pages[0]!.heard.length, pages[1]!.heard[0]]).toEqual([1, 0, { open: "/next/pane/a" }]);
+  // one of another PC opens and is answered there
+  await push({ ...call("b a", "3"), pc: "b", pane: "a" } as Alert);
+  await tap(2);
+  await tap(2, "0");
+  expect([pages[1]!.heard.at(-1), asked.map(({ path }) => path)]).toEqual([{ open: "/next/pc/b/pane/a" }, ["/pc/b/v1/panes/a/answer"]]);
 });
 
 it("tells the PC the new address a browser gave this device, with the wishes it had, and nothing where alerts are off", async () => {

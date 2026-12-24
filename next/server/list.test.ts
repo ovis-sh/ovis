@@ -33,6 +33,20 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
   end();
 });
 
+it("tells all that is there once a runtime answers that did not when Ovis was started, and never waits for it with what the host says", async () => {
+  const now: { reading: Reading | null } = { reading: null };
+  let usage = true;
+  const list = new List(fake(now), "desk", 1_000, undefined, undefined, undefined, null, undefined, () => ({ usage }));
+  const events: Event[] = [];
+  const end = await list.listen((event) => events.push(event));
+  usage = false;
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc", version: null, usage: false }] });
+  now.reading = reading;
+  await list.refresh();
+  expect(events).toMatchObject([{ type: "all", entities: [{ version: null, usage: true }] }, { type: "all", entities: [{ version: "1" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }] }]);
+  end();
+});
+
 it("shows the question of an agent that has just started, while the runtime does not know yet that it waits", async () => {
   const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.356-trust.txt")).text();
   const panes = [{ ...reading.panes[0]!, status: "unknown" as const }];

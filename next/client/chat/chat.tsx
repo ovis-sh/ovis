@@ -51,7 +51,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
         <div className="mx-auto mb-auto w-full max-w-213 px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text">
           {view?.before != null && <button type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={older} onClick={readOlder}>{older ? t.loading : t.older}</button>}
           {view?.from === "screen" && <p className={note}>{t.fromScreen}</p>}
-          {!view && !failed && <p className={note}>{connected ? t.loading : t.noConnection}</p>}
+          {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {view && rows.length === 0 && <p className={note}>{t.empty}</p>}
           <div ref={content}>

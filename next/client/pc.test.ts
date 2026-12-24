@@ -12,7 +12,7 @@ afterEach(async () => { connection?.close(); setSystemTime(); await server?.stop
 const opened = (address: string, retryMs: number) => {
   const pc = connection = new PcConnection(address, retryMs);
   return (wanted: (view: PcView) => boolean) => new Promise<PcView>((resolve) => {
-    const look = (): void => { if (wanted(pc.view())) { stop(); resolve(pc.view()); } };
+    const look = (): void => { const [own] = pc.views(); if (wanted(own!)) { stop(); resolve(own!); } };
     const stop = pc.subscribe(look);
     look();
   });
@@ -50,6 +50,21 @@ it("follows the stream, keeps what it knows through a lost connection, and is to
   await until((view) => view.connection === "signed_out");
 });
 
+it("keeps what is known of a PC whose runtime has not answered since its Ovis was started", async () => {
+  let say!: (event: Event) => void;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => new Response(new ReadableStream({ start(controller) { say = (event) => controller.enqueue(new TextEncoder().encode(line(event))); say({ type: "all", entities: [{ ...pc, workspaces: ["w"] }, pane] }); } })) });
+  const until = opened(server.url.origin, 10);
+  await until(({ entities }) => entities.size === 2);
+  say({ type: "all", entities: [{ ...pc, version: null, problem: "no answer yet" }] });
+  const { entities } = await until(({ entities }) => (entities.get("pc") as Pc).problem !== null);
+  expect([...entities.values()]).toEqual([{ ...pc, version: null, problem: "no answer yet", workspaces: ["w"] }, pane]);
+  say({ type: "change", put: [{ ...pc, version: null, problem: "gone" }], gone: [] });
+  expect((await until(({ entities }) => (entities.get("pc") as Pc).problem === "gone")).entities.get("pc")).toMatchObject({ workspaces: ["w"] });
+  // the pane was closed meanwhile
+  say({ type: "all", entities: [pc] });
+  expect([...(await until(({ entities }) => (entities.get("pc") as Pc).problem === null)).entities.values()]).toEqual([pc]);
+});
+
 it("connects at once when the page is looked at again, after a failure and after a stream that fell silent", async () => {
   let asked = 0;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => ++asked === 1 ? new Response("", { status: 502 }) : new Response(new ReadableStream({
@@ -67,4 +82,21 @@ it("connects at once when the page is looked at again, after a failure and after
   connection!.wake();
   await version("3");
   expect(asked).toBe(3);
+});
+
+it("shows each PC behind the first as that one tells of it, and only a longer loss", async () => {
+  let say!: (event: Event) => void;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: ({ url }) => {
+    expect(new URL(url).search).toBe("?others");
+    return new Response(new ReadableStream({ start: (controller) => { say = (event) => controller.enqueue(new TextEncoder().encode(line(event))); say({ type: "all", entities: [{ ...pc, others: [{ id: "b", name: "far" }, { id: "c", name: "old" }] }] }); } }));
+  } });
+  const until = opened(server.url.origin, 10), far = () => connection!.views().slice(1).map(({ address, connection, brief, entities }) => [address.slice(server!.url.origin.length), connection, brief, entities.size]);
+  await until((view) => view.connection === "live");
+  expect(far()).toEqual([["/pc/b", "connecting", false, 0], ["/pc/c", "connecting", false, 0]]);
+  const told = async (event: Event) => { const change = new Promise<void>((resolve) => { const stop = connection!.subscribe(() => { stop(); resolve(); }); }); say(event); await change; return far(); };
+  await told({ type: "all", pc: "b", entities: [pc, pane] });
+  expect(await told({ type: "away", pc: "c", why: "update" })).toEqual([["/pc/b", "live", false, 2], ["/pc/c", "update", false, 0]]);
+  // it is gone only just now, and is back before anybody is told
+  expect((await told({ type: "away", pc: "b", why: "off" }))[0]).toEqual(["/pc/b", "off", true, 2]);
+  expect((await told({ type: "all", pc: "b", entities: [pc] }))[0]).toEqual(["/pc/b", "live", false, 1]);
 });

@@ -1,7 +1,6 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import type { Pane } from "../protocol/v1.ts";
 import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
@@ -114,7 +113,7 @@ async function start(): Promise<void> {
     read.follow(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join();
     if (now !== live) { live = now; outbox.wake(); }
-    const waiting = pcs.flatMap(({ entities }) => [...entities.values()]).filter((entity): entity is Pane => entity.kind === "pane" && entity.agent !== null && entity.status === "blocked").length;
+    const waiting = waitingAfter(pcs, undefined).length;
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
   });
   read.subscribe(() => read.follow(all.views()));

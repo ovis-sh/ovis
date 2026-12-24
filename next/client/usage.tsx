@@ -3,6 +3,8 @@ import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, pe
 import { later } from "./later.ts";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
+import { ownOf, pcOf } from "./pcs.ts";
+import { settings } from "./settings.ts";
 import { use } from "./used.ts";
 import { percent, t } from "./words.ts";
 
@@ -33,8 +35,8 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
     return () => { line.current = null; watch.disconnect(); };
   }, [count]);
 
-  // a PC that was chosen has its choice, though it tells of no account
-  if (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit"))) return null;
+  // a PC that is off cannot take back what it told before they were turned off. One that was chosen has its choice, though it tells of no account
+  if (!(pcOf(ownOf(pcs))?.usage ?? settings.usage) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
   const said = services.flatMap(([agent, accounts]) => accounts.map((account) => {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
     const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count);
