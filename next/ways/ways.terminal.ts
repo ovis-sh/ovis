@@ -106,7 +106,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => asked(rest).size > 0);
   } },
 
-  "a terminal that is there before its letters gets the size they have": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  "a terminal that is there before its letters gets the size they have": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/);
     await open(TERMINAL);
     await until(() => terminal.opened > 0);
