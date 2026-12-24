@@ -906,6 +906,7 @@ export const WAYS: Ways = {
     pc.delayMs = 2_500;
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     const line = page.getByText("Line 72."), before = await rest(line);
+    ok(before > 0, `went to the beginning, and was thrown off it: ${before}`);
     await page.locator(".scroller button").first().evaluate((above) => { (above as HTMLElement).style.display = "none"; });
     await page.getByText("Line 20.").waitFor({ state: "attached" });
     const after = await rest(line);
