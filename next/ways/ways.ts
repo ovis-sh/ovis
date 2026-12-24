@@ -737,6 +737,113 @@ export const WAYS: Ways = {
     ok(!page.url().includes("terminal"));
   } },
 
+  "a message that the agent took and never wrote down says so, and gives its words back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.clock.install();
+    await open();
+    await write(page, "Look into the refunds");
+    await until(() => pc.typed.length === 1);
+    await write(page, "/compact");
+    await until(() => pc.typed.length === 2);
+    pc.change("pay", { status: "working" });
+    await page.clock.fastForward("00:30");
+    const row = page.locator(".mine", { hasText: "Look into the refunds" });
+    // while it works, it may still come to it, also where its record is not found for a moment
+    await see(row.getByText("Delivered"));
+    pc.unread.add("pay");
+    pc.change("pay", { chat: "unread" });
+    await see(page.getByText("Only the terminal"));
+    await Bun.sleep(300);
+    pc.unread.delete("pay");
+    pc.change("pay", { chat: "read" });
+    await see(row.getByText("Delivered"));
+    // it makes its conversation shorter at rest, and keeps what is said meanwhile
+    pc.waits.add("pay");
+    pc.change("pay", { status: "done" });
+    await Bun.sleep(300);
+    const reads = async (fails = false): Promise<void> => {
+      pc.off = fails;
+      const asked = page.waitForRequest(/\/panes\/pay\/chat/);
+      await page.clock.fastForward("00:21");
+      await (await asked).response();
+      await Bun.sleep(300);
+      pc.off = false;
+    };
+    await reads();
+    await see(row.getByText("Delivered"));
+    pc.waits.delete("pay");
+    await reads(true);
+    await see(row.getByText("Delivered"));
+    // the connection comes back too, and the agent has to rest from then on
+    const missing = row.getByText("Not in the conversation. If the agent showed an error, it is in the terminal.");
+    await until(async () => { await page.clock.fastForward("00:21"); await Bun.sleep(300); return missing.isVisible(); });
+    await see(row.getByRole("link", { name: "See the terminal" }));
+    await gone(page.locator(".mine", { hasText: "/compact" }));
+    await page.reload();
+    await row.getByRole("button", { name: "Edit" }).tap();
+    equal(await box(page).inputValue(), "Look into the refunds");
+    await gone(row);
+  } },
+
+  "a message that was in the conversation once is not called missing again, also after somebody took it back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    // the call that has no answer yet stands last
+    pc.chats.get("pay")!.pop();
+    await page.clock.install();
+    await open();
+    await write(page, "Look into the refunds");
+    await until(() => pc.typed.length === 1);
+    await page.clock.fastForward("00:20");
+    await Bun.sleep(300);
+    await page.clock.fastForward("00:03");
+    const missing = page.getByText("Not in the conversation."), undelivered = page.getByText("Not delivered");
+    await see(missing);
+    await page.locator("a.back").tap();
+    await see(undelivered);
+    // somebody gives it to the agent in the terminal
+    const before = [...pc.chats.get("pay")!];
+    pc.say("pay", { type: "user", id: "again", at: Date.now(), text: "Look into the refunds", files: [] }, { type: "text", id: "done", at: Date.now(), text: "Three of them were paid twice." });
+    await page.goBack();
+    await gone(missing);
+    await see(page.getByText("Look into the refunds"));
+    pc.chats.set("pay", before);
+    pc.say("pay", { type: "text", id: "undone", at: Date.now(), text: "I took that back." });
+    await page.reload();
+    await see(page.getByText("I took that back."));
+    await gone(page.getByText("Look into the refunds"));
+    await page.clock.fastForward("00:30");
+    await Bun.sleep(300);
+    await gone(missing);
+    await page.locator("a.back").tap();
+    await see(page.locator(".agents"));
+    await gone(undelivered);
+  } },
+
+  "a message that the agent went on without while nobody looked is found out in older entries": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    pc.chats.get("pay")!.pop();
+    await page.clock.install();
+    await open();
+    for (const [i, text] of ["Look into the refunds", "And into the invoices"].entries()) {
+      await write(page, text);
+      await until(() => pc.typed.length === i + 1);
+    }
+    await see(page.locator(".mine", { hasText: "invoices" }).getByText("Delivered"));
+    await page.goto("about:blank");
+    pc.say("pay", { type: "user", id: "invoices", at: Date.now(), text: "And into the invoices", files: [] }, ...Array.from({ length: 2 * pc.page }, (_, i): Entry => ({ type: "text", id: `more${i}`, at: Date.now(), text: `Invoice ${i} is right.` })));
+    await open();
+    await see(page.getByText(`Invoice ${2 * pc.page - 1} is right.`));
+    await Bun.sleep(300);
+    for (let i = 0; i < 2; i++) {
+      await page.clock.fastForward("00:21");
+      await Bun.sleep(300);
+    }
+    await see(page.locator(".mine", { hasText: "Look into the refunds" }).getByText("Not in the conversation."));
+    await gone(page.locator(".mine", { hasText: "invoices" }).getByText(/Not in|Delivered/));
+  } },
+
   "nobody who has gone on writing, or waited for a connection, is led away for a command": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
