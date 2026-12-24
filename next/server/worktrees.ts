@@ -112,12 +112,12 @@ export async function remove(workspace: Workspace, { folder, force }: Extract<Ch
   // they would be left in a folder that is gone
   if (others.flat().length > 0) throw new Error(`${folder} is also open in ${others.flat().join(", ")}. Close that first`);
   await close();
-  const aside = join(dirname(folder), `.ovis-trash-${process.pid}-${crypto.randomUUID()}`);
+  const trash = `.ovis-trash-${process.pid}-${crypto.randomUUID()}`, aside = join(dirname(folder), trash), forgotten = join(id, trash);
   await rename(folder, aside);
-  // what git knows of it. Git itself would refuse where a program has made the folder again by now
-  try { await rm(own.git, { recursive: true }); } catch (error) {
+  // what git knows of it, in one step too: half of it would be a broken checkout. Git itself would refuse where a program has made the folder again by now
+  try { await rename(own.git, forgotten); } catch (error) {
     await rename(aside, folder).catch(() => { throw new Error(`Git still lists the worktree. Its files are at ${aside}`, { cause: error }); });
     throw error;
   }
-  void rm(aside, { recursive: true, force: true }).catch(() => {});
+  for (const gone of [aside, forgotten]) void rm(gone, { recursive: true, force: true }).catch(() => {});
 }

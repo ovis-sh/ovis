@@ -173,7 +173,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       if (!workspace) throw new Error(`There is no workspace ${id}`);
       return await worktreesOf(workspace, workspaces);
     },
-    change: (change, access) => changeCore((method, params) => ask(method, params, access), look, env, change),
+    change: (change, access) => changeCore((method, params) => ask(method, params, access), async () => { const now = await look(); access?.throwIfAborted(); return now; }, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status, background } = paneOf(terminal, first);
