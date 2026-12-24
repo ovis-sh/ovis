@@ -21,13 +21,13 @@ type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
-export type Live = { status: "working" | "blocked"; since: number | undefined } | null;
+export type Live = { status: "working" | "blocked" | "cut"; since: number | undefined; /** Why nobody can say how it goes on. */ says?: string } | null;
 
 const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%]";
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
+export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && same(a.row, b.row));
 
 interface RowProps { row: Row; live?: Live; reader: Reader; act: Acts }
 /** One that cannot be drawn takes no other with it, and its words are there as they were written. */
@@ -49,7 +49,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
         <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
       </div>}
     </>;
-    case "text": return <div className="says"><Markdown text={entry.text} /></div>;
+    case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
@@ -59,8 +59,8 @@ type Reader = Pick<ChatReader, "detail" | "picture">;
 
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
-/** The pictures in what somebody said or a tool answered. Their room is there before them. */
-function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" }>; reader: Reader; look?: string }) {
+/** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
+function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
   const part = useShots(pictures > 0);
   return pictures > 0 && <div className={`${SHOTS} ${look}`}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
 }
@@ -124,10 +124,11 @@ function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: s
   return { icon: Wrench, tint: "", words: name };
 }
 
-/** What a tool was given, the name of a file brighter than its folders. */
-function Given({ tool }: { tool: Tool }) {
-  const kind = kindOf(tool.name), cut = (kind === "edit" || kind === "read") && !/\s/.test(tool.summary) ? tool.summary.lastIndexOf("/") + 1 : 0;
-  return <span className="font-mono text-xs">{tool.summary.slice(0, cut)}<span className={cut ? "text-text" : ""}>{tool.summary.slice(cut)}</span></span>;
+/** What a tool did and what it was given, the name of a file brighter than its folders. Where there is no room for all of it, the first folders go. */
+function Given({ words, tool: { name, summary } }: { words: string; tool: Tool }) {
+  const kind = kindOf(name), whole = /^(?:~?[\\/]|[A-Za-z]:[\\/])/.test(summary), cut = (kind === "edit" || kind === "read") && !summary.includes("://") && (whole || !/\s/.test(summary)) ? summary.lastIndexOf("/") + 1 : 0;
+  if (cut === 0) return <span className="min-w-0 flex-1 truncate">{words} <span className="font-mono text-xs">{summary}</span></span>;
+  return <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><span className="max-w-full flex-none truncate">{words}</span> <span className="truncate font-mono text-xs [direction:rtl]"><bdi dir="ltr">{summary.slice(0, cut)}<span className="text-text">{summary.slice(cut)}</span></bdi></span></span>;
 }
 
 /** How long the agent has been at it, by the second. */
@@ -153,7 +154,7 @@ export function Working({ since, tool, counts }: { since: number | undefined; to
   const step = tool && told(tool, true);
   return <>
     <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
-    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="truncate">{step.words} <Given tool={tool} /></span></span>}
+    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<Given words={step.words} tool={tool} /></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
   </>;
@@ -170,8 +171,8 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
         {live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={counts.join(" · ")} /> : <>
-          {live && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
-          <span className="truncate">{[live ? t.needsYou : tools.length > 0 ? time : t.thought, ...counts].join(" · ")}</span>
+          {live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
+          <span className="truncate">{[live ? live.says ?? t.needsYou : tools.length > 0 ? time : t.thought, ...counts].join(" · ")}</span>
         </>}
         {/* never cut, as the counts before it may be */}
         {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}
@@ -198,7 +199,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
@@ -226,10 +227,10 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
 /** Whether it went, and what can still be done with it. */
 function Went({ sent, act }: { sent: Sent; act: Acts }) {
-  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
+  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? (sent.opened ? t.opensThere : t.delivered);
   return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
-    {sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input") && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
+    {(sent.opened || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;

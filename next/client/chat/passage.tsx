@@ -158,6 +158,8 @@ function Form({ chat, placed: { quote, left, top }, layer, close }: { chat: stri
   useLayoutEffect(() => field.current!.focus({ preventScroll: true }), []);
   // what is written there waits, as with Escape
   useBack(() => close(false), handy());
+  // the chat stands still under it (scroll.ts), and is told when it goes
+  useEffect(() => () => { document.dispatchEvent(new Event("selectionchange")); }, []);
   const save = (): void => {
     if (!text.trim()) return;
     if (!addComment(chat, { quote, comment: text })) return setFailed(true);
@@ -172,7 +174,7 @@ function Form({ chat, placed: { quote, left, top }, layer, close }: { chat: stri
   };
   const button = "min-h-8.5 rounded-md px-4 text-sm font-medium touch:min-h-11";
   return (
-    <form aria-label={more.commentOn} onSubmit={(event) => { event.preventDefault(); save(); }} onKeyDown={onKeyDown}
+    <form data-holds aria-label={more.commentOn} onSubmit={(event) => { event.preventDefault(); save(); }} onKeyDown={onKeyDown}
       className="pointer-events-auto absolute grid gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-3 shadow-menu" style={foot ? { left: EDGE, right: EDGE, bottom: EDGE + over(layer), maxHeight: `calc(100% - ${2 * EDGE + over(layer)}px)` } : { left: within(left, width - FORM_W - EDGE), top: within(top, height - FORM_H), width: FORM_W, maxHeight: `calc(100% - ${2 * EDGE}px)` }}>
       <Cited>{quote}</Cited>
       <textarea ref={field} rows={2} className="max-h-[30vh] min-h-17 resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-base text-text outline-offset-0 [field-sizing:content] touch:text-field" value={text} placeholder={more.addComment} aria-label={more.comment} onChange={({ target }) => { setText(target.value); draft.write(target.value); }} />

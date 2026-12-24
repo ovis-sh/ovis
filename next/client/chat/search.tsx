@@ -9,21 +9,24 @@ import { timeOf } from "./foot.tsx";
 import { more } from "./more-words.ts";
 
 export type Revealed = "shown" | "missing" | "failed";
+/** Where an entry stands: `end` and `newer` as the reader takes them (reader.ts), null for the newest page. */
+export interface Place { entry: string; end: string | null; newer: string[] }
 type State = "looks" | "all" | "many" | "gone" | "failed";
 
 const LEAST = 2, MOST = 200, TYPING_MS = 250;
 
 /** Finds words in the whole conversation, also in what is not on the page yet, and brings the chat there. */
-export function Search({ at, conversation, agent, reveal, onClose }: { /** Where the PC tells of the chat. */ at: string; /** null for a terminal that no record belongs to, nothing before the PC has told. */ conversation: string | null | undefined; agent: Pane["agent"]; reveal: (entry: string, over: AbortSignal) => Promise<Revealed>; onClose: () => void }) {
+export function Search({ at, conversation, agent, reveal, onClose }: { /** Where the PC tells of the chat. */ at: string; /** null for a terminal that no record belongs to, nothing before the PC has told. */ conversation: string | null | undefined; agent: Pane["agent"]; reveal: (find: Place, over: AbortSignal) => Promise<Revealed>; /** `there`: the chat has gone to what was found. */ onClose: (there: boolean) => void }) {
   const [words, setWords] = useState(""), [again, setAgain] = useState(0), [active, setActive] = useState(0);
   const [found, setFound] = useState<{ finds: Finds["finds"]; state: State } | null>(null), [going, setGoing] = useState<Revealed | "goes" | null>(null);
-  const field = useRef<HTMLInputElement>(null), goes = useRef<AbortController>(undefined);
+  const field = useRef<HTMLInputElement>(null), goes = useRef<AbortController>(undefined), ends = useRef<string[]>([]);
 
   const wanted = words.trim();
   useEffect(() => {
     setActive(0);
     setGoing(null);
     setFound(null);
+    ends.current = [];
     if (wanted.length < LEAST || conversation == null) return;
     const over = new AbortController();
     const look = async (): Promise<void> => {
@@ -36,6 +39,7 @@ export function Search({ at, conversation, agent, reveal, onClose }: { /** Where
           if (!answer.ok) return setFound({ finds, state: answer.status === 409 ? "gone" : "failed" });
           const next = Finds.parse(await answer.json());
           finds = [...finds, ...next.finds];
+          ends.current = [...ends.current, ...next.ends];
           if (finds.length > MOST || (finds.length === MOST && next.before !== null)) return setFound({ finds: finds.slice(0, MOST), state: "many" });
           before = next.before;
         }
@@ -55,9 +59,9 @@ export function Search({ at, conversation, agent, reveal, onClose }: { /** Where
     if (!find || going === "goes") return;
     setActive(index);
     setGoing("goes");
-    const { signal } = goes.current = new AbortController(), how = await reveal(find.entry, signal);
+    const { signal } = goes.current = new AbortController(), how = await reveal({ entry: find.entry, end: find.end, newer: find.end === null ? [] : ends.current.slice(0, ends.current.indexOf(find.end)) }, signal);
     if (signal.aborted) return;
-    if (how === "shown") onClose(); else setGoing(how);
+    if (how === "shown") onClose(true); else setGoing(how);
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     // the arrows and Enter of a word that is being composed choose a sign
@@ -74,7 +78,7 @@ export function Search({ at, conversation, agent, reveal, onClose }: { /** Where
     : state === "gone" ? more.conversationGone : state === "failed" ? more.searchFailed : state === "many" ? more.newestFinds(MOST) : finds.length === 0 ? more.noFinds : more.searchedAll;
   useBack(onClose, handy());
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(false); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-20 bg-scrim" />
         <Dialog.Popup initialFocus={field} className="fixed inset-x-0 bottom-0 z-20 mx-auto flex h-[calc(100%-3rem)] flex-col overflow-hidden rounded-t-xl border border-hair-strong bg-panel pb-safe text-sm text-text shadow-menu outline-none wide:top-[12vh] wide:bottom-auto wide:h-auto wide:max-h-[76vh] wide:w-150 wide:max-w-[calc(100%-2rem)] wide:rounded-lg wide:pb-0">

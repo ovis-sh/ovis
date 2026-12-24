@@ -1,4 +1,4 @@
-import type { Answer, Commands, Detail, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
+import type { Answer, Commands, Detail, Entry, Limit, Page, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
 import type { Work } from "./work.ts";
 
@@ -95,6 +95,11 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+  /**
+   * For how many seconds it says that it works, null where it does not, and how many times that it was stopped: for an
+   * agent whose lists, records or way of typing take the key that stops it first. By these it shows whether one did.
+   */
+  turn?(screen: Screen): { seconds: number | null; stops: number };
 
   /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
   runs?(screen: Screen, recorded: Runs | null): Runs;
@@ -103,8 +108,8 @@ export interface Agent {
   /** How it is asked something beside its conversation. */
   aside?: Aside;
 
-  /** What it does for a message that starts with `/` and one of these names, in `folder`. */
-  commands?(folder: string): Promise<Command[]>;
+  /** What it does for a message that starts with `/` and one of these names, in `folder`. The pane's `processes`, and its conversation where that is known, tell which of a person's settings they have. */
+  commands?(folder: string, processes: Running["processes"], record?: string): Promise<Command[]>;
 
   /** Its own record of what was said. */
   records?: Records;
@@ -117,13 +122,13 @@ export interface Agent {
   limits?: Limits;
 }
 
-interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
+interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string | undefined>>; /** What it keeps all the same, where that is known before. */ left?: string }
 /** A run of its own command without a terminal, that may only read, starts nothing of the person's own that it can do without, answers once and leaves nothing behind: neither in the conversation nor beside it. */
 export interface Aside {
   /** The run has the whole conversation. Without this it is told the end of it in words. */
   copies?: true;
-  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
-  run(record: string, folder: string, words: string, signal: AbortSignal): Run | Promise<Run>;
+  /** `record` is the conversation, `folder` where its pane works, `processes` what runs there. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
+  run(record: string, folder: string, words: string, signal: AbortSignal, processes: Running["processes"]): Run | Promise<Run>;
   /** What one line of its output says: the last `text` is the answer, unless it `failed` or the run did not end well. `left` names what the run keeps all the same. */
   read(line: string): { text?: string; failed?: true; left?: string } | undefined;
   /** Takes that away; `signal` when there is no more time for it. */
@@ -198,6 +203,8 @@ export interface Records {
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
   work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan">>;
+  /** The pages it has put on the web, the last one first. All of a record is read for them, once. */
+  pages?(record: string): Promise<Page[]>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<Detail | null>;
   /** The picture `n` of an entry that has `pictures`, which only such records tell. */

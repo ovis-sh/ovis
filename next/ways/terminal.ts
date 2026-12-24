@@ -6,6 +6,10 @@ interface Wire { data: Viewing; send(message: string | Uint8Array<ArrayBuffer>):
 
 const bytes = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
 
+/** One zstd stream over all that is printed on a connection, as the page unpacks it: its head with some empty blocks, and then blocks that say every byte as it is. */
+const HEAD = Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0, 0x38, ...new Uint8Array(12)), BLOCK = 1 << 17;
+const packed = (all: Uint8Array): Uint8Array[] => Array.from({ length: Math.ceil(all.length / BLOCK) }, (_, i) => all.subarray(i * BLOCK, (i + 1) * BLOCK)).flatMap((part) => [Uint8Array.of(part.length << 3, part.length >> 5, part.length >> 13), part]);
+
 /** The terminal of a scripted PC: it prints what a test tells it to, and keeps what was typed into it and which sizes were asked for. */
 export class ScriptedTerminal {
   /** What it has printed: whoever comes gets all of it. */
@@ -13,7 +17,8 @@ export class ScriptedTerminal {
   #viewers = new Map<string, { id: string; typed: number; wish: number }>();
   /** Who it has its size from. */
   #sizer = "";
-  #wires = new Set<Wire>();
+  /** With whether it is told what is printed as a zstd stream. */
+  #wires = new Map<Wire, boolean>();
   /** How many connections it has had. */
   opened = 0;
   /** What was typed, all in one. Backspace and the like are in it too. */
@@ -30,6 +35,8 @@ export class ScriptedTerminal {
   quiet = false;
   /** The background a program is told of. */
   back = "";
+  /** How large a letter is, as a program is told. */
+  cell = "";
   /** What comes on a connection is lost before it is typed. */
   deaf = false;
   /** The connections are there, and nothing gets through either way. */
@@ -42,19 +49,27 @@ export class ScriptedTerminal {
 
   print(text: string): void {
     this.#printed += text;
-    if (!this.dead) for (const wire of this.#wires) wire.send(bytes(text));
+    if (!this.dead) for (const wire of this.#wires.keys()) this.#tell(wire, text);
+  }
+
+  #tell(wire: Wire, text: string, begins = false): void { wire.send(this.#wires.get(wire) ? Buffer.concat([...begins ? [HEAD] : [], ...packed(bytes(text))]) : bytes(text)); }
+
+  #screen(wire: Wire, yours: boolean, begins = false): void {
+    wire.send(JSON.stringify({ type: "screen", ...this.grid, yours, ...this.theirs && { theirs: true } } satisfies TerminalWord));
+    this.#tell(wire, this.#printed, begins);
+    wire.send(JSON.stringify({ type: "shown" } satisfies TerminalWord));
   }
 
   /** Every connection to it is lost. */
-  cut(): void { for (const wire of [...this.#wires]) wire.terminate(); }
+  cut(): void { for (const wire of [...this.#wires.keys()]) wire.terminate(); }
 
   /** Everybody gets the whole screen anew, as when somebody has changed its size. */
   redraw(): void {
-    for (const wire of this.#wires) for (const message of [JSON.stringify({ type: "screen", ...this.grid, yours: false, ...this.theirs && { theirs: true } } satisfies TerminalWord), bytes(this.#printed), JSON.stringify({ type: "shown" } satisfies TerminalWord)]) wire.send(message);
+    for (const wire of this.#wires.keys()) this.#screen(wire, false);
   }
 
   /** Its program is over. */
-  end(): void { for (const wire of this.#wires) wire.send(JSON.stringify({ type: "end", why: "exited" } satisfies TerminalWord)); }
+  end(): void { for (const wire of this.#wires.keys()) wire.send(JSON.stringify({ type: "end", why: "exited" } satisfies TerminalWord)); }
 
   /** It knows nobody any more who was here, as after its Ovis has begun anew. */
   forget(): void { this.#viewers.clear(); }
@@ -66,18 +81,17 @@ export class ScriptedTerminal {
   }
 
   open(wire: Wire): void {
-    const { viewer, fit, columns, rows, wish, mark, behind } = TerminalQuery.parse(Object.fromEntries(wire.data.query)), known = this.#viewers.get(viewer);
+    const { viewer, fit, columns, rows, wish, mark, packed, behind } = TerminalQuery.parse(Object.fromEntries(wire.data.query)), known = this.#viewers.get(viewer);
     const now = known ?? { id: crypto.randomUUID(), typed: 0, wish };
     this.#viewers.set(viewer, now);
     if (known ? wish > now.wish : fit === "always") this.#wants(viewer, fit === "always" ? { columns, rows } : null);
     now.wish = wish;
-    this.#wires.add(wire);
+    this.#wires.set(wire, packed !== undefined);
     this.behind = behind !== undefined;
     this.opened++;
     if (this.misses) return;
-    for (const word of [{ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types }, { type: "screen", ...this.grid, yours: !this.theirs && this.#sizer === viewer, ...this.theirs && { theirs: true } }] satisfies TerminalWord[]) wire.send(JSON.stringify(word));
-    wire.send(bytes(this.#printed));
-    wire.send(JSON.stringify({ type: "shown" } satisfies TerminalWord));
+    wire.send(JSON.stringify({ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types, ...packed && { packed: true } } satisfies TerminalWord));
+    this.#screen(wire, !this.theirs && this.#sizer === viewer, true);
   }
 
   message(wire: Wire, message: string | Uint8Array): void {
@@ -95,7 +109,7 @@ export class ScriptedTerminal {
         now.wish = word.wish ?? now.wish;
       }
       if (word.type === "front") this.behind = false;
-      if (word.type === "looks") this.back = word.back;
+      if (word.type === "looks") [this.back, this.cell] = [word.back, String(word.cell)];
       if (word.type === "there") wire.send(JSON.stringify({ type: "typed", bytes: now.typed } satisfies TerminalWord));
     } else if (!this.types) this.refused++;
     else if (!this.deaf) {
