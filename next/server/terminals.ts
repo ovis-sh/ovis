@@ -26,7 +26,8 @@ const LOST_MS = 15_000;
 /** What a viewer typed is counted so long after it was last here. */
 const COUNTED_MS = 24 * 60 * 60_000;
 /** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
-const DONE = 1000, AGAIN = 1012;
+const DONE = 1000;
+export const AGAIN = 1012;
 /**
  * A runtime sends 256 KiB ahead of what was read, for which a phone's line would wait in every round. Whoever has seen a
  * frame so soon after it was told is sent four times as much, where that packs to no more than it was: the host closes a

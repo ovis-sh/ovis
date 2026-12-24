@@ -13,7 +13,7 @@ const time = z.number();
 /** Columns or rows of a terminal, also as an address says them. */
 const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 
-// ── What a PC tells by itself: GET /v1/events ────────────────────────────────────────────────────────────────────────
+// ── What a PC tells by itself: GET /v1/events, or a WebSocket there ──────────────────────────────────────────────────
 
 /** herdr's five words. `done` is finished and not looked at yet; `blocked` waits for an answer. */
 export const Status = z.enum(["working", "blocked", "done", "idle", "unknown"]);
@@ -39,6 +39,8 @@ export const Pc = z.object({
   runtime: z.enum(["herdr", "herdr-core"]),
   /** The runtime's version, null until it answered once. */
   version: z.nullable(z.string()),
+  /** Another one whenever the runtime was started anew: it gives the ids of its panes out again then. */
+  run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
@@ -339,7 +341,7 @@ export type Runs = z.infer<typeof Runs>;
 export const Chat = z.object({
   /** Whether the entries are the agent's own record or, where none agrees with the screen, the terminal's text. */
   from: z.enum(["record", "screen"]),
-  /** Another one when the pane goes on with another conversation; null for the terminal's text. */
+  /** Another one when the pane goes on with another conversation; null for the terminal's text, and for a record without entries where nobody has said anything yet. */
   conversation: z.nullable(id),
   /** These are the newest and take the place of all that was read before. So it is also where the pane has moved on to another conversation, or somebody went back to an earlier message. */
   fresh: z.boolean(),
