@@ -16,7 +16,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   /** Ovis with an agent in a pane: `restart` ends Ovis and starts it again, `another` opens a second agent. */
   async function open() {
     const live = await start();
-    process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
+    process.env["CLAUDE_CONFIG_DIR"] = live.env["CLAUDE_CONFIG_DIR"];
     let next = createNext(live.runtime, live.root);
     const ask = async (path: string, init?: RequestInit, access?: Until): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init), access))!.json();
     /** What a client is told first. */
