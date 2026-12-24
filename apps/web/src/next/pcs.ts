@@ -1,3 +1,5 @@
+// a page that a PC has served begins without it
+import "../lib/builtins.ts";
 import { SignedOutError } from "../../../../packages/account/service-wire.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites } from "../../../../packages/account/store.ts";
 import { browserCandidates, browserPcOpen } from "../lib/account/browserPcs.ts";
@@ -198,7 +200,7 @@ export class PhonePc {
 /** Where this device keeps its pairings and its sign-in, and whom it asks for the account's PCs. */
 const RECORDS = { devices: indexedDeviceStore, accounts: indexedAccountStore, account: signedInAccount };
 
-/** The PCs this device reaches by itself: those it was paired with, and those of the account somebody is signed in to. `shown` is told of them, and `told` of one that only today's screens can open, or that this device was told to forget. */
+/** The PCs this device reaches by itself: those it was paired with, and those of the account somebody is signed in to. `shown` is told of them, and `told` of one that only today's screens can open, or that this device was told to forget. Those that `otherwise` names are reached by the PC that has served the page, and `look` is for when it names others. */
 export class PhonePcs {
   readonly #pcs = new Map<string, PhonePc>();
   readonly #account: Pick<ReturnType<typeof signedInAccount>, "list">;
@@ -210,20 +212,20 @@ export class PhonePcs {
   #read = -Infinity;
   #again: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly shown: Shown, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS) {
+  constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set()) {
     this.#account = from.account();
-    this.#known = this.#look();
+    this.#known = this.look();
     watchSavedDeviceWrites();
-    window.addEventListener(SAVED_PCS_CHANGED_EVENT, () => void this.#look());
-    subscribeRemovals(() => void this.#look());
+    window.addEventListener(SAVED_PCS_CHANGED_EVENT, () => void this.look());
+    subscribeRemovals(() => void this.look());
     // somebody signed in or out, in this window or another: the PCs of the account come or go at once
     watchAccountWrites();
-    window.addEventListener(ACCOUNT_SESSION_EVENT, () => void this.#look());
+    window.addEventListener(ACCOUNT_SESSION_EVENT, () => void this.look());
     const wake = (): void => {
       if (document.hidden) return;
       for (const pc of this.#pcs.values()) pc.wake();
       // what this page was not told of while it lay aside, too
-      void this.#look();
+      void this.look();
       if (Date.now() - this.#read > PC_RECHECK_MS) void this.#ask();
     };
     document.addEventListener("visibilitychange", wake);
@@ -252,25 +254,26 @@ export class PhonePcs {
       if (!(error instanceof SignedOutError)) console.warn("Ovis: the account's PCs could not be read", error instanceof Error ? error.name : error);
     }
     // also where the account says that this sign-in is over
-    await this.#look();
+    await this.look();
   }
 
   /** Finds out which they are. What was found before holds where this device's records cannot be read, until they can be. */
-  readonly #look = async (): Promise<void> => {
+  readonly look = async (): Promise<void> => {
     try { await this.#compare(); } catch (error) {
       console.warn("Ovis: the PCs of this device could not be read", error instanceof Error ? error.name : error);
-      if (!this.#again) this.#again = setTimeout(() => { this.#again = undefined; void this.#look(); }, RECORDS_MS);
+      if (!this.#again) this.#again = setTimeout(() => { this.#again = undefined; void this.look(); }, RECORDS_MS);
     }
   };
   async #compare(): Promise<void> {
     const [devices, session] = await Promise.all([this.from.devices.list(), this.from.accounts.get("session")]);
     const before = this.#signIn;
     this.#signIn = session?.sign_in_id ?? null;
-    stillReady(this.shown.page, session?.sign_in_id ?? "");
+    if (this.shown.page !== null) stillReady(this.shown.page, session?.sign_in_id ?? "");
     // what the account said last, so that its PCs open before it is asked again: each PC still decides whom it lets in.
     // It is read after both, so that of two looks the later one has the later list
     const listing = kept<AccountListing>(LISTED), account = listing && session?.account === listing.account && session.sign_in_id === listing.browserSignInId ? listing : null;
-    const candidates = browserCandidates(account?.pcs ?? [], [], "", account?.account ?? "", account?.browserSignInId ?? "", readRemovals(), devices);
+    const others = this.otherwise();
+    const candidates = browserCandidates(account?.pcs ?? [], [], "", account?.account ?? "", account?.browserSignInId ?? "", readRemovals(), devices).filter(({ server_id }) => !others.has(server_id));
     const were = [...this.#pcs.keys()];
     for (const [id, pc] of this.#pcs) if (!candidates.some((now) => now.server_id === id && pc.isStill(now))) { this.#pcs.delete(id); pc.close(); }
     for (const candidate of candidates) if (!this.#pcs.has(candidate.server_id)) this.#pcs.set(candidate.server_id, new PhonePc(candidate, () => { this.told(candidate.server_id); }));

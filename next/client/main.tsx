@@ -116,6 +116,7 @@ async function start(): Promise<void> {
     const waiting = waitingAfter(pcs, undefined).length;
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
   });
+  shows?.(all.views());
   read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);

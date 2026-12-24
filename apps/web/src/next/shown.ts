@@ -43,12 +43,12 @@ export function remember(key: string, value: unknown): void {
 
 interface Named { readonly server_id: string; readonly name: string | null }
 
-/** Which PCs the new client shows, each under the address `/pc/<server id>`. `page` is the one the page belongs to, and leads. */
-export class Shown {
+/** Which PCs the new client shows, each under the address `/pc/<server id>`. `page` is the one the page belongs to, and leads; null where that one has served the page, and stands at no address. */
+export class Shown<Page extends string | null = string> {
   readonly #changed = new Set<() => void>();
   #list: readonly Reached[];
 
-  constructor(readonly page: string) {
+  constructor(readonly page: Page) {
     const before = kept<unknown>(SHOWN);
     this.#list = this.#of(Array.isArray(before) ? before.filter((pc): pc is Named => typeof (pc as Named | null)?.server_id === "string") : []);
   }
@@ -65,8 +65,11 @@ export class Shown {
   }
 
   #of(pcs: readonly Named[]): readonly Reached[] {
-    const own = pcs.find(({ server_id }) => server_id === this.page) ?? { server_id: this.page, name: null };
-    // `shell-pc-…` is what today's Ovis keeps of another PC under (lib/relay/otherPcs.ts otherPcId)
-    return [own, ...pcs.filter((pc) => pc !== own)].map(({ server_id, name }) => ({ address: `/pc/${server_id}`, id: server_id === this.page ? null : `shell-pc-${server_id}`, name: name ?? "", server: server_id }));
+    const page: string | null = this.page, own = pcs.find(({ server_id }) => server_id === page);
+    return [
+      page === null ? { address: "", id: null, name: "" } : { address: `/pc/${page}`, id: null, name: own?.name ?? "", server: page },
+      // `shell-pc-…` is what today's Ovis keeps of another PC under (lib/relay/otherPcs.ts otherPcId)
+      ...pcs.filter((pc) => pc !== own).map(({ server_id, name }) => ({ address: `/pc/${server_id}`, id: `shell-pc-${server_id}`, name: name ?? "", server: server_id })),
+    ];
   }
 }

@@ -6,7 +6,7 @@ export interface Reached { readonly address: string; readonly id: string | null;
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page
  * that a PC has served it is the browser's own. The phone apps and app.ovis.sh carry this client themselves and reach a
- * PC otherwise. They hand theirs in as `ovisWay` before it starts, so a new way is one file there and no change here.
+ * PC otherwise. They hand theirs in as `ovisWay` before it starts, or what makes it of the browser's, so a new way is one file there and no change here.
  *
  * A `url` begins at the root of a PC: `/v1/…` is of the one the page belongs to, `/pc/:id/v1/…` of another.
  */
@@ -48,7 +48,8 @@ const browsers: Way = {
   today: (pc = "", pane, view = "") => pane === undefined ? "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", pane, view })}`,
 };
 
-const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;
+export type Handed = Way | ((browsers: Way) => Way);
+const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay ?? browsers, way = typeof handed === "function" ? handed(browsers) : handed;
 export const { home: HOME, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
