@@ -5,10 +5,11 @@ import { Broken } from "../broken.tsx";
 import { Card } from "../card.tsx";
 import { type Back, Composer } from "../composer.tsx";
 import type { Draft } from "../drafts.ts";
+import { go, led, overlays } from "../go.ts";
 import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
-import { isOpen, isTrouble, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
@@ -18,6 +19,9 @@ import { ChatBox } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
 import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
+
+/** So long after they sent a command nobody expects any more to be led anywhere for it. */
+const LEADS_MS = 5_000;
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
@@ -47,6 +51,14 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [terminal, outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);
   const send = (what: Sent["what"]): Promise<void> => outbox.send(address, pane.id, what);
+  // a view that a command opened is only in the terminal: it leads there, but nobody who has gone on to something else
+  const opened = openedIn(sent);
+  useEffect(() => {
+    const next = drafts.of(draftKey), writes = next.text !== "" || next.files.length > 0 || document.activeElement?.matches(":read-write:not(.composer [role=combobox])");
+    if (!opened || !front || document.hidden || overlays() || writes || Date.now() - opened.made > LEADS_MS) return;
+    led.at = performance.now();
+    go(linkTo(pc, pane.id, "terminal"), true);
+  }, [opened?.request]);
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
   const returned = (messages: Back): void => {
     const all = messages.map(({ request, text }): Draft => {

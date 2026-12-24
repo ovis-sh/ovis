@@ -136,6 +136,15 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft", draft: "Another one, and more" });
   }, 60_000);
 
+  it("says that a command opened a view of its own, and not of one that only drew its screen anew", async () => {
+    await using ovis = await open();
+    await ovis.agent({ views: "closes" });
+    expect(await ovis.message("/clear")).toEqual({ request: expect.any(String), result: "delivered" });
+    await ovis.agent({ views: "stays" });
+    expect(await ovis.message("/config")).toMatchObject({ result: "delivered", opened: true });
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "no_input" });
+  }, 60_000);
+
   it("sends a message that ends in the sign for a new line", async () => {
     await using ovis = await open();
     expect(await ovis.message("Look into C:\\shop\\")).toMatchObject({ result: "delivered" });

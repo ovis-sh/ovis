@@ -300,7 +300,8 @@ export type PinChange = z.infer<typeof PinChange>;
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
- *              with its files as lines
+ *              with its files as lines. `opened`, of a command: a view of the program's own has come in place of
+ *              that line, which only the terminal shows
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
@@ -309,7 +310,7 @@ export type PinChange = z.infer<typeof PinChange>;
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))) }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)) }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
   z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear") }),
