@@ -1,0 +1,56 @@
+import { expect, it } from "bun:test";
+import type { Limit } from "../protocol/v1.ts";
+import type { PcView } from "./pc.ts";
+
+// it belongs to a browser: what it reads of one while it loads
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+const { accountsOf, foldable, sourcesOf } = await import("./allowance.ts");
+
+const NOW = 1_800_000_000_000;
+const limit = (account: string, used: number, more: Partial<Limit> = {}): Limit =>
+  ({ kind: "limit", id: `codex|${account}|`, agent: "codex", account, plan: null, read: NOW, windows: [{ span: "session", of: null, used, resets: NOW + 1 }], extra: null, problem: null, ...more });
+const pc = (address: string, ...limits: Limit[]): PcView =>
+  ({ address, connection: "live", brief: false, seen: NOW, entities: new Map([{ kind: "pc" as const, name: address || "here", runtime: "herdr" as const, version: null, problem: null, workspaces: [] }, ...limits].map((entity) => [entity.kind === "limit" ? `limit:${entity.id}` : "pc", entity])) });
+const shown = (pcs: PcView[], sort: "manual" | "remaining" | "used" = "manual"): unknown[] => accountsOf(pcs, sort, "session", NOW).flatMap(([, accounts]) => accounts.map(({ account, windows, pc }) => [account, windows[0]?.used, pc]));
+
+it("shows the PC that was chosen, also this one, which it is too where that one is gone", () => {
+  const here = pc(""), mini = pc("/pc/mini");
+  expect(sourcesOf([here, mini], "")).toEqual([here]);
+  expect(sourcesOf([here, mini], "mini")).toEqual([mini]);
+  expect(sourcesOf([here, mini], "*")).toEqual([here, mini]);
+  expect(sourcesOf([here, mini], "gone")).toEqual([here]);
+  const id = "0123456789abcdef".repeat(2), far = pc(`/pc/${id}`);
+  for (const name of [id, `account-${id}`, `shell-pc-${id}`]) expect(sourcesOf([here, far], name)).toEqual([far]);
+});
+
+it("has an account once: as it was read last, but not without numbers nor where it went wrong", () => {
+  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2))])).toEqual([["a", .2, null]]);
+  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", 0, { windows: [] }), limit("b", .3))])).toEqual([["a", .1, null], ["b", .3, "mini"]]);
+  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", 0, { problem: "failed", windows: [] }))])).toEqual([["a", .1, null]]);
+  // the last numbers before it went wrong may still be the newest
+  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2, { problem: "failed" }))])).toEqual([["a", .2, null]]);
+  // credits are numbers too, and what one does not say another may
+  const credits = { currency: null, used: null, most: null, left: 5 };
+  expect(accountsOf([pc("", limit("a", .1, { read: NOW - 9, plan: "pro" })), pc("mini", limit("a", 0, { windows: [], extra: credits }))], "manual", "session", NOW)[0]![1]).toMatchObject([{ plan: "pro", extra: credits, windows: [{ used: .1 }] }]);
+});
+
+it("keeps the week that only an older reading has, until that starts anew", () => {
+  const week = (resets: number | null): Limit["windows"][number] => ({ span: "week", of: null, used: .7, resets }), older = (resets: number | null): Limit => limit("a", .1, { read: NOW - 9, windows: [{ span: "session", of: null, used: .1, resets: NOW + 1 }, week(resets)] });
+  const spans = (resets: number | null): unknown[] => accountsOf([pc("", older(resets)), pc("mini", limit("a", .2))], "manual", "session", NOW)[0]![1][0]!.windows.map(({ span, used }) => [span, used]);
+  expect(spans(NOW + 1)).toEqual([["session", .2], ["week", .7]]);
+  expect(spans(null)).toEqual([["session", .2], ["week", .7]]);
+  expect(spans(NOW - 1)).toEqual([["session", .2]]);
+});
+
+it("puts what is over as unused, and what cannot be read last", () => {
+  const over = limit("over", .9, { windows: [{ span: "session", of: null, used: .9, resets: NOW - 1 }] }), all = pc("", limit("bad", 0, { problem: "failed" }), limit("half", .5), over);
+  expect(shown([all], "remaining").map((account) => (account as unknown[])[0])).toEqual(["over", "half", "bad"]);
+  expect(shown([all], "used").map((account) => (account as unknown[])[0])).toEqual(["half", "over", "bad"]);
+});
+
+it("folds a model's own limit away until it is nearly used up", () => {
+  const windows = [["session", null, .1], ["week", "Sonnet", .2], ["week", "Opus", .85], ["week", "Fable", .1]].map(([span, of, used]) => ({ span, of, used, resets: null })) as Limit["windows"];
+  expect(foldable(windows, NOW).map((some) => some.map(({ of }) => of))).toEqual([[null, "Opus", "Fable"], ["Sonnet"]]);
+  // a plan that counts only by model has nothing else to show
+  expect(foldable(windows.slice(1), NOW)[1]).toEqual([]);
+});
