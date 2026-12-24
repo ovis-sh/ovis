@@ -105,25 +105,13 @@ export const TERMINAL_WAYS: Ways = {
     await gone(face(page));
   } },
 
-  "the terminal stands beside the chat, and each has its own keyboard": { size: { width: 1400, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "who had the terminal open beside the chat has the chat and the other boxes": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const terminal = pc.terminal("pay");
-    terminal.print("see the harbour\r\n$ ");
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "", at: "face", was: [] }, { id: 2, pane: "pay", at: "changes", was: [] }]]])); });
     await open();
-    await see(box(page));
-    await page.getByRole("button", { name: "Chat and terminal side by side" }).click();
-    await shows(page, "$");
-    ok(!await typing(page), "the terminal takes what is typed, though nobody pressed it");
-    await canvas(page).click();
-    await page.keyboard.type("ls");
-    await until(() => terminal.typed.replace(REPORTS, "") === "ls");
-    await page.keyboard.press("Control+Shift+F");
-    await see(page.getByRole("search"));
-    await page.keyboard.press("Escape");
-    // the other way round there is one chat still, and it is not behind the terminal
-    await page.getByRole("link", { name: "Terminal", exact: true }).click();
-    await until(async () => await box(page).count() === 1 && await page.locator("section.terminal").count() === 1);
-    ok((await face(page).boundingBox())!.x < (await box(page).boundingBox())!.x);
+    // the other box is still there
+    await see(page.locator("[data-box]").getByText("idempotency.ts").first());
+    equal(await page.locator("[data-box]").count(), 1);
   } },
 
   "a pane opens with the face it was left with": { async walk({ page, pc, open }) {
@@ -1002,6 +990,12 @@ export const TERMINAL_WAYS: Ways = {
     };
     await open(TERMINAL);
     await shows(page, "new harbour");
+    // its key opens the same
+    await canvas(page).click();
+    await page.keyboard.press("Control+Shift+F");
+    await see(page.getByRole("search"));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("search"));
     const count = await findIn(page, "harbour");
     await until(async () => await count() === "2/2" && await marked(page, "harbour") === "harbour");
     equal(await page.locator(".pane-places i").count(), 2);
