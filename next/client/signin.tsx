@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import { serviceOf } from "./allowance.ts";
 import { copy } from "./chat/code.tsx";
+import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { t } from "./words.ts";
@@ -99,7 +100,9 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
       run.login = null;
       if (run.closed) return;
       const { pane_id: pane } = z.object({ pane_id: z.string() }).parse(await ask("", { provider: agent, account }));
-      if (!run.closed) location.assign(`/next/pane/${encodeURIComponent(pane)}/terminal`);
+      if (run.closed) return;
+      close();
+      go(`/next/pane/${encodeURIComponent(pane)}/terminal`);
     } catch (error) { setMoving(false); setFailed(error instanceof Refused ? error.message : t.signInFailed); }
   };
   const send = async (field: HTMLInputElement): Promise<void> => {

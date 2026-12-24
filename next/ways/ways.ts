@@ -543,6 +543,130 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual([await marked.count(), await agent.count()], [1, 1]);
   } },
 
+  "a file: from its folder, edited, and nobody's change is lost when an agent wrote it meanwhile": { async walk({ page, pc, open }) {
+    const path = "/home/me/shop/src/lib/idempotency.ts", text = pc.files.get(path)!;
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
+    await page.getByRole("button", { name: "src" }).tap();
+    await page.getByRole("button", { name: "lib" }).tap();
+    await page.getByRole("link", { name: "idempotency.ts" }).tap();
+    await see(page.getByText("// Keep the first answer for 24 hours."));
+    await page.getByRole("button", { name: "Edit" }).tap();
+    const box = page.getByRole("textbox", { name: "idempotency.ts" });
+    await box.fill(text.replace("24 hours", "48 hours"));
+    // what was not saved is still there after the page was gone
+    await written(page);
+    await page.reload();
+    equal(await box.inputValue(), text.replace("24 hours", "48 hours"));
+    pc.files.set(path, text.replace("24 hours", "12 hours"));
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alertdialog").getByText(/48 hours/));
+    await see(page.getByRole("alertdialog").getByText(/12 hours/));
+    ok(pc.files.get(path)!.includes("12 hours"));
+    await page.getByRole("button", { name: "Save mine over it" }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), text.replace("24 hours", "48 hours"));
+    // what is typed while a slow connection still saves stays an edit
+    const sent = Promise.withResolvers<void>();
+    pc.saving = sent.promise;
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await box.fill("saved");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await box.fill("saved, and more");
+    sent.resolve();
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), "saved, and more");
+    // the arrow goes where it was opened from, and then to the pane
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "README.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
+    await open("/next/pane/pay/changes");
+    await see(page.getByRole("heading", { name: /Changed files 3/ }));
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await see(page.locator('[data-s="+"]').getByText("if (cached) return cached.response;"));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
+    await page.getByRole("link", { name: "README.md" }).tap();
+    await page.getByRole("link", { name: "처음 답" }).tap();
+    await see(page.getByText("const KEEP_MS"));
+  } },
+
+  "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {
+    await open("/next/pane/pay");
+    const chat = page.getByRole("log"), named = chat.getByRole("link", { name: "idempotency.ts" });
+    await see(named);
+    await show(named);
+    await tap(named);
+    await see(page.getByText('import { db } from "./db";'));
+    await page.getByRole("link", { name: "Back" }).click();
+    await see(named);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await see(named);
+    await show(named);
+    await tap(named);
+    await see(page.locator("[data-box]").getByText('import { db } from "./db";'));
+    await see(named);
+  } },
+  "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
+    await open("/next/pane/pay");
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    await boxes.getByRole("link", { name: "README.md" }).click();
+    await stand("README.md");
+    ok(page.url().endsWith("/next/pane/pay"));
+    await page.getByRole("button", { name: "Keep it here" }).click();
+    await boxes.getByRole("link", { name: "처음 답" }).click();
+    await stand("README.md", "idempotency.ts");
+    // the next one takes the place of the one that is not pinned, and the arrow brings that back
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await stand("README.md", "Changed files 3");
+    await boxes.nth(1).getByRole("button", { name: "Back" }).click();
+    await stand("README.md", "idempotency.ts");
+    // one that is being written in stays too
+    await boxes.nth(1).getByRole("button", { name: "Edit" }).click();
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await stand("README.md", "idempotency.ts", "Changed files 3");
+    await boxes.nth(2).getByRole("button", { name: "Close" }).click();
+    // a page the PC serves, which is not loaded anew because another box closes
+    await page.getByRole("button", { name: "More" }).first().click();
+    await page.getByText("Web page").click();
+    await page.getByRole("textbox", { name: "Address on this PC" }).fill(String(served.port));
+    await page.keyboard.press("Enter");
+    const frame = page.frameLocator("iframe");
+    await frame.getByRole("textbox", { name: "note" }).fill("kept");
+    await boxes.nth(1).getByRole("button", { name: "Close" }).click();
+    equal(await frame.getByRole("textbox", { name: "note" }).inputValue(), "kept");
+    await stand("README.md", `localhost:${served.port}`);
+    // their edge follows the mouse over the page too, which would keep the mouse for itself
+    const width = async (): Promise<number> => Math.round((await boxes.first().boundingBox())!.width), before = await width(), edge = (await page.getByRole("separator", { name: /^Width of the boxes/ }).boundingBox())!;
+    await page.mouse.move(edge.x, 700);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + 40, 700);
+    await page.mouse.move(edge.x + 90, 700);
+    await page.mouse.up();
+    equal(await width(), before - 90);
+    await page.reload();
+    await see(frame.getByRole("heading", { name: "Payments" }));
+    await stand("README.md", `localhost:${served.port}`);
+    equal(await width(), before - 90);
+    // the button is each pane's own: it does not close what is open of another one
+    const changes = page.locator("main > header").getByRole("link", { name: /^Changed files/ });
+    await changes.click();
+    await page.locator("main > header").getByRole("link", { name: "내보내기 버튼" }).click();
+    await changes.click();
+    await stand("README.md", `localhost:${served.port}`, "Changed files 3");
+    await changes.click();
+    await stand("README.md", `localhost:${served.port}`);
+  } },
+
   "what is left of the accounts: the short of it below the list, all of it on a press": { async walk({ page, pc, open }) {
     await open("/next/");
     const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), list = page.getByRole("dialog", { name: "Workspaces" });

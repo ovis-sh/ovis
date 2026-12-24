@@ -1,8 +1,8 @@
 import { type PointerEvent, useRef, useState } from "react";
-import { recall, remember } from "./settings.ts";
+import { recall, remember } from "./remember.ts";
 
 /** A size somebody gave a box on this device, in pixels; until then the one of the old client, which kept it under `before`. */
-export function useSize(key: string, before: string): [size: number | null, resize: (size: number | null) => void] {
+export function useSize(key: string, before = key): [size: number | null, resize: (size: number | null) => void] {
   const [size, setSize] = useState(() => Number(recall(key) ?? recall(before)) || null);
   return [size, (size) => { setSize(size); remember(key, String(size ?? "")); }];
 }

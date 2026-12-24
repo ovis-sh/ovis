@@ -1,5 +1,5 @@
-/** The screen this one was opened from: to go there is to go back, so that a phone's own back leads out and not through the list again. */
-let before: string | null = null;
+/** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
+export const cameFrom = (): string | undefined => (history.state as { from?: string } | null)?.from;
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
 let changed = (): void => {};
@@ -7,14 +7,9 @@ let changed = (): void => {};
 /** Goes to a screen; with `replace` it is another face of the same place. */
 export function go(href: string, replace = false): void {
   const { pathname } = new URL(href, location.href);
-  if (pathname === location.pathname) return;
-  if (leaving) return;
-  if (pathname === before) {
-    leaving = true;
-    return history.back();
-  }
-  if (!replace) before = location.pathname;
-  history[replace ? "replaceState" : "pushState"](null, "", href);
+  if (leaving || pathname === location.pathname) return;
+  if (pathname === cameFrom()) { leaving = true; return history.back(); }
+  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: location.pathname }, "", href);
   changed();
 }
 
@@ -27,7 +22,7 @@ export function onNavigate(tell: () => void): () => void {
     event.preventDefault();
     go(link.href, link.dataset["replace"] !== undefined);
   };
-  const moved = (): void => { before = null; leaving = false; tell(); };
+  const moved = (): void => { leaving = false; tell(); };
   document.addEventListener("click", follow);
   window.addEventListener("popstate", moved);
   return () => { document.removeEventListener("click", follow); window.removeEventListener("popstate", moved); };
