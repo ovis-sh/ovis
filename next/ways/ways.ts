@@ -2232,6 +2232,7 @@ export const WAYS: Ways = {
 
   "a chat whose PC is gone says so where it said that the agent works, and a short cut says nothing": { async walk({ page, pc, open }) {
     const log = page.getByRole("log"), works = log.getByText("Working…"), cut = log.getByRole("status").getByText("Can't reach the PC. Reconnecting…");
+    pc.chats.set("count", [{ type: "user", id: "m1", at: null, text: "Count the files", files: [] }]);
     pc.change("count", { status: "working" });
     await open("/next/pane/count");
     await see(works);
