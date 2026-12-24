@@ -46,9 +46,16 @@ export interface Hold {
   kill(): void;
 }
 
+/** How herdr says that somebody else holds the terminal. */
+const THEIRS = /taken over|already has an attached client/;
+/** So many looks lie between two at whether they still do: each is an attach that is refused. */
+const LOOKS = 2;
+
 /** What is asked of herdr about the pane. */
 export interface Asked {
   hold(grid: Grid, take: boolean, took: Took): Hold;
+  /** Looks on while somebody else holds it, who has given it that size. */
+  watch?(grid: Grid, take: boolean, took: Took): Hold;
   /** The size it has now. */
   size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
@@ -103,10 +110,10 @@ function isWhole(update: string, { columns, rows }: Grid): boolean {
 }
 
 /** herdr takes 1 MiB at once at most. What is longer goes in several, none of which ends in the middle of a letter or of a line's end. */
-export function inPieces(text: string): string[] {
+export function inPieces(text: string, most = 1_000_000): string[] {
   const all: string[] = [];
   for (let from = 0, to: number; from < text.length; from = to) {
-    to = from + 1_000_000;
+    to = from + most;
     if (to < text.length) to -= (/(?:[\xc0-\xff][\x80-\xbf]{1,3}|\r\n)$/.exec(text.slice(to - 3, to + 1))?.[0].length ?? 1) - 1;
     all.push(text.slice(from, to));
   }
@@ -130,7 +137,8 @@ function pastes(bytes: Uint8Array): Uint8Array {
 /**
  * A terminal of herdr 1, through one of its own commands. herdr lets only one in, so it is one for all who look
  * here. It holds the terminal at a size of its own: the one somebody wants, else the one the pane had without it, which
- * it also leaves behind, as herdr gives the size back only where a window of its own is open.
+ * it also leaves behind, as herdr gives the size back only where a window of its own is open. While another program is
+ * in, as today's screens of this Ovis, it looks on.
  */
 export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boolean): Promise<Terminal> {
   /** `waits`: for a whole screen. `ahead`: what it was sent and has not read. */
@@ -141,6 +149,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   let place = take ? "" : await asked.place(), own = least(await asked.size());
   if (wanted) wanted = least(wanted);
   let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
+  /** Whether somebody else holds it, and this only looks on. `shows`: it has shown something. */
+  let theirs = false, shows = false;
 
   const give = (reader: Reader, state: { ahead: number }, text: string): void => {
     if (!text) return;
@@ -222,6 +232,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     if (asks.size > 0 && !over) void lookUp();
   };
   const show = (painted: string, says?: Grid & { whole: boolean }): void => {
+    shows = true;
     ready.resolve();
     letIn.resolve(true);
     keep(painted);
@@ -232,7 +243,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {
         state.waits = false;
-        reader.screen(grid);
+        reader.screen(grid, theirs);
         give(reader, state, [...modes.values()].join("") + update);
         reader.shown();
       } else if (!state.waits) {
@@ -267,7 +278,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   let ready = Promise.withResolvers<void>();
   /** Settles with whether herdr let it in, as far as it says so: by a screen, or by its end without one. */
   let letIn = Promise.withResolvers<boolean>();
-  const start = (takes: boolean): Hold => {
+  const start = (takes: boolean, looks: boolean): Hold => {
     // who waits for the one before looks again
     ready.resolve();
     const { promise, resolve } = ready = Promise.withResolvers();
@@ -276,12 +287,18 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     void Bun.sleep(LET_IN_MS).then(() => inside.resolve(true));
     rest = words = "";
     modes.clear();
-    gone = false;
-    const started = asked.hold(grid, takes, took);
+    gone = shows = false;
+    theirs = looks;
+    const started = theirs ? asked.watch!(grid, takes, took) : asked.hold(grid, takes, took);
     void started.over.then(() => {
       gone = true;
       inside.resolve(false);
-      if (!moving) end(/taken over|already has an attached client/.test(words) ? "taken" : undefined);
+      if (moving) return;
+      const isTaken = THEIRS.test(words);
+      if (isTaken && !theirs && asked.watch) follow(true);
+      // nor could it be looked at, unless there is nothing any more to look at
+      else if (theirs && !shows) void asked.place().then(() => end("taken"), () => end());
+      else end(isTaken ? "taken" : undefined);
     });
     return started;
   };
@@ -298,9 +315,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   /** All it was typed goes through first, and its last size. It is there for a moment longer where herdr does not answer. */
   const letGo = async (): Promise<void> => {
     // said before its first screen, the size it leaves behind is lost
-    await ready.promise;
+    if (!gone) await ready.promise;
     if (gone) return;
-    if (!same(grid, own)) resize(own);
+    if (!theirs && !same(grid, own)) resize(own);
     hold.leave();
     const late = setTimeout(() => hold.kill(), 1_000);
     await hold.over;
@@ -310,7 +327,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   let gone = false;
   /** Set while there is none: it leaves, herdr gives the pane its own size back, and it comes again in that. */
   let moving: Promise<void> | undefined;
-  let hold = start(take);
+  let hold = start(take, false);
 
   /** Has the whole screen painted, for those who wait for one and have read what they were sent. */
   const paint = (): void => {
@@ -319,21 +336,47 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     if (!moving) hold.paint();
     again = setTimeout(paint, AGAIN_MS);
   };
-  const follow = (): void => {
+  /** Settles once the one that is left is over. */
+  let left: Promise<unknown> = Promise.resolve();
+  const follow = (looks = false): void => {
     moving ??= (async () => {
-      await writing;
-      await letGo();
+      await (left = writing.then(letGo));
       await Bun.sleep(LAID_OUT_MS);
       // asked again at the next look where herdr did not say
       own = await asked.size().then(least, () => { place = ""; return own; });
       if (over) return;
-      grid = wanted ?? own;
+      grid = looks ? own : wanted ?? own;
       for (const state of readers.values()) state.waits = true;
       // herdr's program may be away for a moment, as while it is brought up to date: who looks comes again
-      try { hold = start(false); } catch { end(); }
+      try { hold = start(false, looks); } catch { end(); }
     })().finally(() => { moving = undefined; });
   };
+  /** Whether herdr lets somebody in again: only an attach shows it. */
+  const isFree = async (): Promise<boolean> => {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const one = asked.hold(grid, false, (part, says) => { if (says || part.includes(BEGIN)) resolve(true); }), late = setTimeout(() => one.kill(), LET_IN_MS);
+    void one.over.then(() => resolve(false));
+    if (await promise) one.leave();
+    await one.over;
+    clearTimeout(late);
+    return promise;
+  };
+  let looked = 0;
+  /** Has the size that the other one gives it, and comes back once that one has left. */
+  const seeOther = async (): Promise<void> => {
+    const now = await asked.size().then(least, () => own), isOver = (): boolean => over || moving !== undefined || !theirs;
+    if (isOver()) return;
+    if (!same(now, own)) {
+      own = now;
+      for (const state of readers.values()) state.waits = true;
+      return resize(now);
+    }
+    if (++looked % LOOKS || !await isFree() || isOver()) return;
+    place = await asked.place().catch(() => "");
+    if (!isOver()) follow();
+  };
   const seePlace = async (): Promise<void> => {
+    if (theirs && !moving) return seeOther();
     if (wanted || moving) return;
     const now = await asked.place().catch(() => place);
     if (now === place || wanted || over) return;
@@ -370,7 +413,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       for (const { text, arrow } of parts) {
         if (gone) throw new Error("herdr's terminal is over");
         if (text) {
-          await hold.type(pastes(Buffer.from(text, "latin1")));
+          const typed = Buffer.from(text, "latin1");
+          await hold.type(theirs ? typed : pastes(typed));
           if (!REPORTS.test(text)) through = Math.max(through, performance.now() + throughMs(text));
         }
         if (!arrow) continue;
@@ -384,7 +428,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     writing = done.catch(() => {});
     await done;
   };
-  const looking = setInterval(() => void seePlace(), LOOK_MS);
+  let seeing: Promise<void> | undefined;
+  // herdr's program may be away for a moment: the next look finds it
+  const looking = setInterval(() => { seeing ??= seePlace().catch(() => {}).finally(() => { seeing = undefined; }); }, LOOK_MS);
   const stop = (): void => {
     clearInterval(looking);
     clearTimeout(again);
@@ -413,10 +459,21 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     size(next) {
       wanted = next && least(next);
       const now = wanted ?? own;
-      if (over || moving || same(now, grid)) return;
+      if (over || moving || theirs || same(now, grid)) return;
       for (const state of readers.values()) state.waits = true;
       resize(now);
       paint();
+    },
+    async giveWay() {
+      // also where this one has only just tried whether it is free
+      await seeing;
+      await moving;
+      if (over || moving || theirs || !asked.watch) return false;
+      // that one has some seconds to come in
+      looked = 0;
+      follow(true);
+      await left;
+      return true;
     },
     async leave() {
       await Promise.race([typed, Bun.sleep(1_000)]);
