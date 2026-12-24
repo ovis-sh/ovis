@@ -11,7 +11,7 @@ import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
-import { found, isAbove, isPersons, type Row, rowsOf, shown } from "./rows.ts";
+import { found, GONE_MS, isAbove, isPersons, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -45,20 +45,25 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
   const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
-  // what was seen in the record once is never shown as sent again, also when it stands further up than what is here
+  // between two messages that wait for it an agent rests for a moment too
+  const [rested, setRested] = useState(false);
   useEffect(() => {
-    if (view?.from !== "record") return;
-    const has = found(sent, view);
+    if (!resting || !known) return;
+    const timer = setTimeout(() => setRested(true), GONE_MS);
+    return () => { clearTimeout(timer); setRested(false); };
+  }, [resting, known]);
+  // what was seen in the record once, or is over without it, is never shown as sent again: not when the agent goes on, nor when it stands further up than what is here
+  useEffect(() => {
+    if (!view) return;
+    const has = found(sent, view), done = spent(sent, view, rested);
     for (const item of sent) {
       const entry = has.get(item.request);
-      if (entry !== undefined && !isOpen(item)) act.recorded(item, entry);
-      // so much came after it that it waits no more
-      else if (item.state === "delivered" && view.entries.length >= BACK && isAbove(item, view)) act.forget(item);
+      if (entry !== undefined && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request)) act.forget(item);
     }
-  }, [sent, view, act]);
+  }, [sent, view, act, rested]);
   // of what was written further up the record tells there whether it has it, or it still waits
-  const back = view && view.entries.length < BACK && sent.some((item) => isAbove(item, view)) ? view.before : null;
-  useEffect(() => { if (back !== null && connected) void reader.older(); }, [reader, back, connected]);
+  const back = view && !resting && view.entries.length < BACK && sent.some((item) => isAbove(item, view)) ? view.before : null;
+  useEffect(() => { if (back !== null && connected && !failed) void reader.older(); }, [reader, back, connected, failed]);
   // what is written now is no answer yet that somebody copies
   const rows = useMemo(() => rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && !writing && view?.from === "record", thinking: settings.thinking }), [entries, sent, view, resting, writing, carded]);
   const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");

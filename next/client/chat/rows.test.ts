@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { found, isAbove, rowsOf, shown } from "./rows.ts";
+import { found, isAbove, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -54,9 +54,24 @@ it("takes no entry for two messages, and none for one that was written elsewhere
   const twice = [one, said("two", "Go on")];
   expect([...found([sent("1", "Go on", "one"), sent("2", "Go on", "one")], viewOf(twice))]).toEqual([["1", "a two"]]);
   // one from further up, one that may not have arrived and one of another conversation leave it to the one that was said here
-  for (const other of [sent("1", "Go on", "zero"), sent("1", "Go on", "one", { state: "unclear" }), sent("1", "Go on", "one", {}, "b")]) expect([...found([other, sent("2", "Go on", "one")], viewOf(twice, { before: "9" }))]).toEqual([["2", "a two"]]);
+  for (const other of [sent("1", "Go on", "zero"), sent("1", "Go on", "one", { state: "unclear" }), sent("1", "Go on", "one", {}, "b")]) {
+    for (const state of ["delivered", "sending"] as const) expect([...found([other, sent("2", "Go on", "one", { state })], viewOf(twice, { before: "9" }))]).toEqual([["2", "a two"]]);
+  }
+  // written before the chat was there: not what was said long before, and the later of two has the later entry
+  expect([...found([sent("1", "Go on", null, { made: 3_600_000, state: "unclear" })], viewOf(twice))]).toEqual([]);
+  expect([...found([sent("1", "Go on", null, { made: 80 }), sent("2", "Go on", null)], viewOf(twice))]).toEqual([["2", "a two"]]);
   // two conversations begin alike: `two` was another message there
   expect(left([sent("1", "Fix A", "one", { entry: "b two" }, "b"), sent("2", "Fix B", "one")], [one, said("two", "Fix B")])).toEqual([]);
   // said there, and nothing here is it
   expect([90, 110].map((at) => left([sent("1", "Fix A", "one", {}, "b")], [one, said("two", "Fix B", at)]))).toEqual([["1"], []]);
+});
+
+it("is done with a command that no record has once the agent rests, or comes to what was sent after it", () => {
+  const command = sent("1", "/compact", "one"), next = sent("2", "Go on", "one"), done = (items: Sent[], resting: boolean, now: number, entries = [one]): string[] => [...spent(items, viewOf(entries), resting, now)];
+  expect([done([command], false, 60_000), done([command], true, 101), done([command], true, 60_000)]).toEqual([[], [], ["1"]]);
+  expect([done([command, next], false, 101), done([command, next], false, 101, [one, said("two", "Go on")])]).toEqual([[], ["1"]]);
+  // of words it is not known yet that they are lost
+  expect(done([sent("1", "And this", "one"), next], false, 101, [one, said("two", "Go on")])).toEqual([]);
+  // Claude writes "! ls" for it
+  expect([...found([sent("1", "!ls", "one")], viewOf([one, said("two", "! ls")]))]).toEqual([["1", "a two"]]);
 });

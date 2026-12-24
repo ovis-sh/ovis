@@ -49,7 +49,8 @@ const askedAt = ({ what, made }: Sent): number => what.kind === "answer" ? what.
 type Message = Extract<Sent["what"], { kind: "message" }>;
 const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
 
-const words = (text: string): string => text.replace(/\s+/g, " ").trim();
+/** Claude's record has a blank after the `!` of a command for the shell. */
+const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace(/^! ?/, "! ");
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
@@ -73,8 +74,8 @@ function isSaid(entry: Entry, { text, files }: Message): boolean {
 
 /**
  * By its request, the entry that each message of `sent` is, of those of which that was not known yet. No entry is two of them.
- * One whose place is here goes before one that may be anywhere, and one that was delivered before one of which that is not known.
- * Of one whose place is not here nothing is said: the same words may be another's.
+ * One whose place is here goes before one that may be anywhere, and one that was delivered, or is on its way, before one of
+ * which nobody knows whether it arrived. Of one whose place is not here nothing is said: the same words may be another's.
  */
 export function found(sent: readonly Sent[], view: Of): Map<string, string> {
   const all = new Map<string, string>(), taken = new Set(sent.map(({ entry }) => entry)), nameOf = ({ id }: Entry): string => `${view.conversation} ${id}`;
@@ -84,15 +85,25 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
     if (what.kind !== "message" || entry !== undefined || state === "refused" || (state === "waiting" && !unsure)) return [];
     const place = placeOf(what, view);
     if (place === null || (place === undefined && what.after !== null && state !== "delivered")) return [];
-    return [{ item, what, place, rank: place === undefined ? 2 : state === "delivered" ? 0 : 1 }];
+    return [{ item, what, place, rank: place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" ? 2 : 1 }];
   });
-  for (const { item, what, place } of open.sort((a, b) => a.rank - b.rank)) {
-    const entry = view.entries.slice(place).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry)));
+  for (const { item, what, place } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
+    const entry = view.entries.slice(place).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry)) && (place !== undefined || (entry.at ?? Infinity) > item.made - CLOCKS_MS));
     if (!entry) continue;
     taken.add(nameOf(entry));
     all.set(item.request, nameOf(entry));
   }
   return all;
+}
+
+/**
+ * What was delivered and is over, though the record never had it, as `/model`: the agent has rested since, or has no
+ * record. A command also where the agent came to something that was sent after it.
+ */
+export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
+  const has = found(sent, view), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
+  return new Set(sent.flatMap(({ request, what, state, entry, settled }, i) => what.kind === "message" && state === "delivered" && entry === undefined && !has.has(request)
+    && (((resting || view.from !== "record") && now - settled! > GONE_MS) || (i < last && /^\s*[/!]/.test(what.text))) ? [request] : []));
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
@@ -104,24 +115,25 @@ export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind =
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
- * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered is not shown
- * while its place is not here. One that never shows up, as `/model`, goes once the agent is `resting` or has no record,
- * and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
+ * here, as those before it are of another conversation or stand further up, and messages until the record has them. One
+ * that was delivered is not shown while its place is not here, nor once it is `spent`, and `/clear` as soon as nothing is
+ * left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
-  const entries = view?.entries ?? [], since = sinceOf(entries), newest = entries.findLast(({ at }) => at !== null)?.at ?? 0, has = view && found(sent, view), isRecord = view?.from === "record";
+  const entries = view?.entries ?? [], since = sinceOf(entries), newest = entries.findLast(({ at }) => at !== null)?.at ?? 0, has = view && found(sent, view), done = view && spent(sent, view, resting, now);
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
-  const isEarlier = (item: Sent, what: Message): boolean => isRecord && entries.length > 0
+  const isEarlier = (item: Sent, what: Message): boolean => view?.from === "record" && entries.length > 0
     && (what.after === null || what.after === SCREEN ? item.made < since : what.conversation === view.conversation ? placeOf(what, view) === null : item.made < newest);
   return sent.filter((item, i) => {
     const { what, state } = item;
     if (what.kind === "answer") return what.question.screen ? isTrouble(item) : state !== "delivered" || askedAt(item) >= since;
     if (item.entry !== undefined || has?.has(item.request)) return false;
-    return state !== "delivered" || !(isEarlier(item, what) || ((resting || !isRecord) && now - item.settled! > GONE_MS) || (resting && i <= cleared));
+    return state !== "delivered" || !(isEarlier(item, what) || done?.has(item.request) || (resting && i <= cleared));
   });
 };
-const GONE_MS = 20_000;
+/** So long after it was delivered, and in a rest of the agent, the record has a message or never will. */
+export const GONE_MS = 20_000;
 
 /** A file of this device that the chat shows as a picture. */
 export const isPicture = ({ type }: Blob): boolean => type.startsWith("image/");
