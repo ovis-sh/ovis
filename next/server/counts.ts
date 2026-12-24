@@ -1,5 +1,5 @@
 import { type DONE, PRESSED } from "../protocol/counted.ts";
-import type { Counting } from "../protocol/v1.ts";
+import type { Change, Counting } from "../protocol/v1.ts";
 import type { Result } from "./receipts.ts";
 
 /** Who counts how Ovis is used, as far as the person at this PC was told of it and lets it. It never fails, and holds nothing up. */
@@ -26,6 +26,7 @@ type Done = typeof DONE[number];
 /** Counts `names` once something was delivered. */
 export const delivered = (counts: Counts | undefined, request: Request, names: readonly Done[]): Begins => () => ({ result }) => { if (result === "delivered") counts?.used(request, names); };
 /** A change of the tabs. Which button, menu or key asked for it nobody tells. */
-export const BY_CHANGE: Partial<Record<string, Done>> = { split: "split_by_button", new_tab: "new_tab_by_button", close: "close_pane_by_button" };
+const BY_CHANGE: Partial<Record<Change["do"], Done>> = { split: "split_by_button", new_tab: "new_tab_by_button", new_workspace: "new_workspace_by_button", close: "close_pane_by_button" };
+export const namesOfChange = (change: Change): Done[] => [...BY_CHANGE[change.do] ? [BY_CHANGE[change.do]!] : [], ..."start" in change && change.start?.resume ? ["session_resume"] as const : []];
 /** What a page may say was used there: what the server does it counts itself. */
 export const isPressed = (name: string): boolean => name.startsWith("view_") || PRESSED.some((other) => other === name);
