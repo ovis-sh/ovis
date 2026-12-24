@@ -92,6 +92,10 @@ const en = {
     outside: "Only a file below this terminal's folder can be edited.", no_repository: "This folder is in no Git repository.", not_trusted: "Git does not trust this folder, as it belongs to another user.", no_base: "This repository has no main branch to compare with.", too_slow: "Git did not answer in time.", read_only: "This device may only watch.",
   },
   quickReplies: ["continue", "commit and push", "retry"],
+  // tabs and splits
+  tab: (n: number) => `Tab ${n}`, newTab: "New tab", renameTab: "Rename tab", closeTab: "Close tab", closePane: "Close pane", renamePane: "Rename pane", splitRight: "Split right", splitDown: "Split down", zoomPane: "Zoom pane", unzoomPane: "Unzoom pane", resizeSplit: "Resize split",
+  tabActions: (name: string) => `Actions for ${name}`, paneActions: (name: string) => `Pane actions for ${name}`, notDone: "Not done.", maybeDone: "No answer from the PC. It may have been done all the same.",
+  closesAgent: "Its agent, and every command still running in it, ends with it.", closesWorkspace: (name: string) => `It is the last tab of ${name}: the workspace closes with it, and everything in it ends.`,
   // the terminal
   opensTerminal: "Opening the terminal…", comesBack: "Connection lost. Coming back…", heldTyped: "Typed while there was no connection, and not in the terminal yet:", unsureTyped: "This may or may not have been typed. Look at the terminal:", typeNow: "Type it now", drop: "Drop",
   notDrawn: "This terminal could not be drawn.", openAgain: "Open it again", asksSecret: "Not typed: the terminal asks for a password", notPut: "Not put in: another field is open by now", lookFirst: "Several lines: look them over, then send",
@@ -189,6 +193,9 @@ const ko: Words = {
     outside: "이 터미널의 폴더 아래에 있는 파일만 고칠 수 있어요.", no_repository: "Git 저장소가 아닌 폴더예요.", not_trusted: "다른 사용자의 폴더라서 Git이 믿지 않아요.", no_base: "견주어 볼 메인 브랜치가 없어요.", too_slow: "Git이 제때 대답하지 않았어요.", read_only: "이 기기는 보기만 할 수 있어요.",
   },
   quickReplies: ["계속", "커밋하고 푸시", "다시"],
+  tab: (n) => `탭 ${n}`, newTab: "새 탭", renameTab: "탭 이름 변경", closeTab: "탭 닫기", closePane: "패널 닫기", renamePane: "패널 이름 변경", splitRight: "오른쪽으로 분할", splitDown: "아래로 분할", zoomPane: "패널 확대", unzoomPane: "패널 확대 해제", resizeSplit: "분할 경계 크기 조절",
+  tabActions: (name) => `${name} 메뉴`, paneActions: (name) => `${name} 패널 메뉴`, notDone: "하지 못했어요.", maybeDone: "PC가 답하지 않았어요. 그래도 됐을 수 있어요.",
+  closesAgent: "그 안의 에이전트와 실행 중인 명령도 함께 끝나요.", closesWorkspace: (name) => `${name}의 마지막 탭이에요. 워크스페이스도 함께 닫히고 그 안의 것이 모두 끝나요.`,
   opensTerminal: "터미널을 여는 중…", comesBack: "연결이 끊겼어요. 다시 잇는 중…", heldTyped: "연결이 없을 때 친 글이에요. 아직 터미널에 넣지 않았어요.", unsureTyped: "이 글이 들어갔는지 알 수 없어요. 터미널을 보세요.", typeNow: "지금 입력", drop: "버리기",
   notDrawn: "이 터미널을 화면에 그리지 못했어요.", openAgain: "다시 열기", asksSecret: "입력하지 않았어요. 터미널이 비밀번호를 묻고 있어요.", notPut: "넣지 않았어요. 그사이 입력하는 칸이 바뀌었어요.", lookFirst: "여러 줄이에요. 확인하고 보내세요.",
   exited: "이 터미널의 프로그램이 끝났어요.", taken: "다른 앱이 이 터미널을 열고 있어요.", openHere: "여기서 열기",

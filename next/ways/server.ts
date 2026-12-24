@@ -64,6 +64,9 @@ export class ScriptedPc {
   /** What happens in the terminal when an answer or a message was typed. */
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
+  /** Every change asked of its tabs, and what happens then: the pane it made. */
+  readonly layouts: Change[] = [];
+  onChange: ((change: Change) => string | null) | null = null;
 
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
@@ -140,7 +143,9 @@ export class ScriptedPc {
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/layout") {
       if (this.delayMs) await Bun.sleep(this.delayMs);
-      const made = this.#layout(Change.parse(await request.json()));
+      const change = Change.parse(await request.json());
+      this.layouts.push(change);
+      const made = this.onChange ? Response.json({ pane: this.onChange(change) } satisfies Changed) : this.#layout(change);
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
