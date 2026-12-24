@@ -1,8 +1,8 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Maximize2, Minus, Plus, Scan, X } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useBack } from "../back.ts";
 import { TOOL } from "../parts.tsx";
-import { useBack } from "../terminal/back.ts";
 import { t } from "../words.ts";
 import { more } from "./more-words.ts";
 
@@ -71,7 +71,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
     return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2 };
   }, []);
   // a phone's own back closes it, as if it were a screen
-  const leave = useBack(() => close(null));
+  useBack(() => close(null));
   /** One whose words could not be read as it fits opens at its own size, where it was pressed. */
   const begin = (): void => {
     const fit = fitted(), { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!;
@@ -108,7 +108,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
     event.preventDefault();
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) leave(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) close(null); }}>
       <Dialog.Portal>
         <Dialog.Popup className="still fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
           <Dialog.Title className="sr-only">{name}</Dialog.Title>
