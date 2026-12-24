@@ -10,8 +10,6 @@ export interface ModelChoice {
   keeps?: true;
   /** The runtime knows nothing of it before its first turn, and calls it `unknown`. */
   late?: true;
-  /** All that stands in its line for messages, without the sign before it; null where the line is not on the screen, or takes an answer. */
-  written(screen: Screen): string | null;
   /** How the terminal is told to take one of `models`, or one of the efforts of the model it runs. */
   change(to: ModelChange, runs: Runs, models: Models["models"]): Typed;
 }
@@ -27,7 +25,7 @@ export interface Typed {
 /** So long a program gets to answer, and so long its list is kept, or that it gave none. */
 const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS = 30_000;
 
-interface How { folder?: string; env?: Readonly<Record<string, string>>; ms?: number; signal?: AbortSignal }
+interface How { folder?: string; env?: Readonly<Record<string, string | undefined>>; ms?: number; signal?: AbortSignal }
 /**
  * Runs a program of an agent that is started for this alone, and gives `heard` each line of its output until that answers
  * true, which ends it. `done`: ended so, or by itself and well. `open`: its input stays open behind `input`.

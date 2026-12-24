@@ -133,6 +133,19 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
     expect(await sdk.browser.list()).toEqual([panel]);
   }));
 
+it("takes a page for the agent's where an SDK caller opened it, and not where a window of Ovis did", () =>
+  served(async ({ origin, token, context, sdk }) => {
+    const panels = context.services.browserPanels!;
+    const window = new Request(`${origin}${BROWSER_PANELS_PATH}`, { ...post({ pane_id: "t1", url: PAGE }), headers: { host: new URL(origin).host, origin, authorization: `Bearer ${token}`, "content-type": "application/json" } });
+    expect((await handleRequest(window, { ...context, requestIP: () => ({ address: "127.0.0.1" }) }))?.status).toBe(200);
+    expect(panels.list()).toHaveLength(1);
+    expect(panels.openedByAgent("t1")).toBeUndefined();
+    const { paneId } = await sdk.browser.open("t1", PAGE, { place: "tab" });
+    expect(paneId).not.toBe("t1");
+    expect(panels.openedByAgent("t1")?.url).toBe(PAGE);
+    expect(panels.openedByAgent(paneId)).toBeUndefined();
+  }));
+
 it("opens a site beside the agent's pane, in a split and in a new tab, each in that pane's own panel", () =>
   served(async ({ sdk }) => {
     const site = "https://example.com/";

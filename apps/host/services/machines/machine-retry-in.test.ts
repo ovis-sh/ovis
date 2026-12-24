@@ -6,6 +6,7 @@ import type { Machine, MachineEvent } from "../../../../packages/protocol/machin
 import type { AgentRowTokens } from "../../../../packages/protocol/pane-tokens.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
 import { subscribeMachineEvents } from "./machine-events.ts";
+import { QUICK_TRIES } from "./machines-parts.ts";
 import { MachineManager } from "./machines.ts";
 import type { PushService } from "../notify/push-payload.ts";
 
@@ -29,9 +30,9 @@ it("tells how long until it tries a PC again on its own only while that try wait
   let clock = 1_000;
   const now = spyOn(performance, "now").mockImplementation(() => clock);
   cleanups.push(() => now.mockRestore());
-  runtime.attempts = 3;
+  runtime.attempts = QUICK_TRIES + 2;
   internals.retryLater(runtime);
-  // the fourth try waits 8 s
+  // the third try after the quick ones waits 8 s
   expect(listed().retry_in_ms).toBe(8_000);
   clock += 3_000;
   expect(listed().retry_in_ms).toBe(5_000);
@@ -39,6 +40,21 @@ it("tells how long until it tries a PC again on its own only while that try wait
   manager.retryNow("pc");
   expect(reconnect).toHaveBeenCalledTimes(1);
   expect(listed().retry_in_ms).toBeUndefined();
+});
+
+it("tries a PC that was lost once a second for as long as an update of its Ovis takes, and then ever less often", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-retry-waits-"));
+  const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("fixture local offline"); }, { now: () => 0 });
+  cleanups.push(async () => { await manager.stop(); rmSync(dir, { recursive: true, force: true }); });
+  const internals = manager as unknown as Internals;
+  const runtime = internals.runtime({ id: "pc", kind: "address", name: "PC", address: "https://pc.example", enabled: true, state: "reconnecting", snapshot: null, error: null });
+  internals.machines.set("pc", runtime);
+  const waits = Array.from({ length: 15 }, () => {
+    internals.retryLater(runtime);
+    clearTimeout(runtime.retry);
+    return manager.list().find((machine) => machine.id === "pc")!.retry_in_ms! / 1_000;
+  });
+  expect(waits).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 32, 60, 60]);
 });
 
 it("tells how long tries have failed in a row since the PC was last up, never counting a session lost or a run a person ended", () => {
@@ -86,7 +102,7 @@ it("tells the time left in the machine events SSE and the socket send, read agai
   cleanups.push(async () => { now.mockRestore(); reconnect.mockRestore(); await manager.stop(); rmSync(dir, { recursive: true, force: true }); });
   const runtime = internals.runtime({ id: "pc", kind: "address", name: "PC", address: "https://pc.example", enabled: true, state: "reconnecting", snapshot: null, error: "Remote herdr unavailable (502)" });
   internals.machines.set("pc", runtime);
-  runtime.attempts = 3;
+  runtime.attempts = QUICK_TRIES + 2;
   internals.retryLater(runtime);
   let changeTokens: (rows: AgentRowTokens | null) => void = () => {};
   const herdrSidebar = { get: () => null, subscribe(listener: (rows: AgentRowTokens | null) => void) { changeTokens = listener; return () => {}; } };
