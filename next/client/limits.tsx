@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, Ro
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
 import { within } from "./outbox.ts";
+import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
@@ -15,18 +16,25 @@ const TEXT: Record<Tone, string> = { high: "text-blocked", warn: "text-notice", 
 
 interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: number }
 
+/** So long the server leaves an account alone after it was read, also where somebody signed in to it since. */
+const QUIET_MS = 31_000;
+
 /** Every account with all its limits and when they come back, over the button that has the short of it. */
 export function Limits({ pcs, services, chosen, change, now, tapped, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; tapped: boolean; children: ReactElement }) {
   const [asking, setAsking] = useState(false), shown = sourcesOf(pcs, chosen.source), read = Math.max(0, ...services.flatMap(([, accounts]) => accounts.map((account) => account.read ?? 0)));
   const askAgain = (): void => {
-    if (asking) return;
     setAsking(true);
     void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(45_000) }))).then(() => setAsking(false));
   };
+  // whoever signs in takes minutes: what is connected then counts
+  const again = useRef(askAgain);
+  useEffect(() => { again.current = askAgain; });
+  /** The account that somebody signs in to again. */
+  const [renewed, renew] = useState<Account | null>(null);
   // it takes the place of the button that was pressed while this was loading
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (tapped) button.current?.focus({ preventScroll: true }); }, []);
-  return (
+  return <>
     <Popover.Root defaultOpen={tapped}>
       <Popover.Trigger ref={button} render={children} />
       <Popover.Portal>
@@ -37,7 +45,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
                 <Popover.Title className="mr-auto min-w-0 truncate text-sm/tight font-semibold tracking-tight text-strong">{t.usage}</Popover.Title>
                 {pcs.length > 1 && <Source pcs={pcs} source={shown.length === pcs.length ? "*" : shown[0]!.address} change={change} />}
                 <button type="button" className={`${SMALL} border border-hair px-2`} onClick={() => change({ count: chosen.count === "left" ? "used" : "left" })}>{t.counts[chosen.count]}</button>
-                <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={askAgain}><RefreshCw size={12} className={asking ? "animate-spin motion-reduce:animate-none" : ""} /></button>
+                <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={() => { if (!asking) askAgain(); }}><RefreshCw size={12} className={asking ? "animate-spin motion-reduce:animate-none" : ""} /></button>
               </header>
               {services.some(([, accounts]) => accounts.length > 1) && <div role="group" aria-label={t.sortAccounts} className="flex gap-0.5 rounded-md border border-hair bg-chrome p-px">{SORTS.map((sort) =>
                 <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-[0_1px_2px_#0000002e] touch:h-7" onClick={() => change({ sort })}>{t.sorts[sort]}</button>)}</div>}
@@ -46,7 +54,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
               {services.length === 0 && <p className="py-4 text-center text-xs text-dim">{t.noAccounts}</p>}
               {services.map(([agent, accounts]) => <section key={agent} className="flex flex-col gap-2">
                 <h3 className="flex items-center gap-1.5 px-0.5 text-xs/none font-semibold tracking-tight text-strong"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={15} />{serviceOf(agent)}</h3>
-                <ul className="flex flex-col gap-2.5">{accounts.map((account) => <Card key={account.id} {...{ account, chosen, now }} />)}</ul>
+                <ul className="flex flex-col gap-2.5">{accounts.map((account) => <Card key={account.id} {...{ account, chosen, now, renew }} />)}</ul>
               </section>)}
             </div>
             {read > 0 && <p className="flex flex-none items-center gap-1 border-t border-hair px-3 py-1.5 text-2xs text-dim"><Clock size={11} />{since(read, now)}</p>}
@@ -54,7 +62,8 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-  );
+    {renewed?.renew && <SignIn agent={renewed.agent} account={renewed.renew} done={() => { again.current(); setTimeout(() => again.current(), QUIET_MS); }} close={() => { renew(null); button.current?.focus(); }} />}
+  </>;
 }
 
 /** Whose reading is shown: that of all PCs together, or of one. */
@@ -77,7 +86,8 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
   );
 }
 
-function Card({ account: { agent, account, plan, windows, extra, spare, problem, pc, off, read }, chosen: { count }, now }: { account: Account; chosen: Choice; now: number }) {
+function Card({ account: whole, chosen: { count }, now, renew }: { account: Account; chosen: Choice; now: number; renew: (account: Account) => void }) {
+  const { agent, account, plan, windows, extra, spare, problem, pc, off, read, renew: name } = whole;
   const [open, folded] = foldable(windows, now), [unfolded, setUnfolded] = useState(false), at = account.lastIndexOf("@"), old = off;
   // the first of them is over by now, where nothing newer came
   const left = !spare ? 0 : spare.count - (spare.ends !== null && spare.ends <= now ? 1 : 0);
@@ -94,7 +104,8 @@ function Card({ account: { agent, account, plan, windows, extra, spare, problem,
         {plan && <Badge><span className="text-text capitalize">{plan}</span></Badge>}{pc !== null && <Badge>{pc}</Badge>}
       </p>
       {off && pc !== null && read !== null && <p className="text-xs text-dim">{t.readOn(pc, since(read, now))}</p>}
-      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{t.usageProblem[problem](serviceOf(agent))}</p>}
+      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{name && problem === "signed_out" ? t.signInOver : t.usageProblem[problem](serviceOf(agent))}</p>}
+      {name && problem === "signed_out" && <Popover.Close className="relative min-h-7 self-start rounded-md border border-line-strong bg-raised px-3 text-xs font-medium text-strong hover:bg-hover touch:min-h-9 touch:after:absolute touch:after:-inset-1 touch:after:content-['']" aria-label={t.signInAgainTo(`${serviceOf(agent)} · ${account}`)} onClick={() => renew(whole)}>{t.signInAgain}</Popover.Close>}
       {open.map((window) => row(window))}
       {folded.length > 0 && <div className="flex flex-col gap-1.5 border-t border-hair pt-1.5">
         <button type="button" aria-expanded={unfolded} aria-label={t.modelLimits} className={`${SMALL} -mx-1 min-w-0 gap-1 px-1 text-left`} onClick={() => setUnfolded(!unfolded)}>{unfolded ? <ChevronDown size={12} className="flex-none" /> : <ChevronRight size={12} className="flex-none" />}

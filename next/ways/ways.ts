@@ -437,7 +437,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
     await page.getByRole("button", { name: "Search" }).tap();
-    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]]] as const) {
+    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]], ["영수증", ["checkout-api", "환불 화면"]]] as const) {
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
     }
@@ -465,6 +465,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // what was looked at is at rest
     const agents = page.locator(".agents");
     await agents.getByRole("button", { name: "Agents" }).tap();
+    // what a person called it comes first, then what the agent calls it
+    await see(agents.getByRole("link", { name: /^재시도 테스트\s*Backoff in the payment client · checkout-api/ }));
     await see(agents.getByRole("link", { name: "내보내기 버튼" }).getByRole("img", { name: "Done" }));
     await agents.getByText("내보내기 버튼").tap();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
@@ -764,6 +766,44 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // what somebody chose stays chosen
     await page.reload();
     await see(strip.getByText("90%"));
+  } },
+
+  "an account whose sign-in is over: to sign in again on this device, or in a terminal": { async walk({ page, pc, open }) {
+    const claude = pc.entities.get("limit:claude|sam@example.com|") as Limit;
+    pc.put({ ...claude, problem: "signed_out", renew: "claude:one" });
+    await open("/next/");
+    const strip = page.getByRole("button", { name: /^Subscription usage/ }), again = page.getByRole("button", { name: "Sign in again to Claude · sam@example.com" }), dialog = page.getByRole("dialog", { name: "Sign in to Claude Code" });
+    await strip.tap();
+    await again.tap();
+    await see(dialog.getByText("Waiting for Claude Code to show its sign-in page…"));
+    pc.signIn = { ...pc.signIn, url: "https://claude.ai/oauth?code=1", wants_code: true };
+    equal(await dialog.getByRole("link", { name: "Open sign-in page" }).getAttribute("href"), "https://claude.ai/oauth?code=1");
+    await dialog.getByRole("textbox", { name: "Paste the code the page shows" }).fill(" abc#state ");
+    await dialog.getByRole("button", { name: "Send code" }).tap();
+    await see(dialog.getByText("Finishing the sign-in…"));
+    pc.onRead = () => { pc.put(claude); };
+    pc.signIn = { ...pc.signIn, wants_code: false, ended: true, succeeded: true, account: "sam@example.com" };
+    await see(dialog.getByText("Signed in as sam@example.com."));
+    await dialog.getByRole("button", { name: "Done" }).tap();
+    await gone(dialog);
+    deepEqual(pc.signIns, ["claude claude:one true", "/code one abc#state"]);
+    // the numbers are read at once
+    await strip.tap();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
+    await until(async () => await again.count() === 0);
+    // whoever closes it ends it; and a terminal does it too
+    pc.signIn = { ...pc.signIn, url: null, ended: false };
+    pc.put({ ...claude, problem: "signed_out", renew: "claude:one" });
+    await again.tap();
+    await see(dialog.getByText("Waiting for Claude Code to show its sign-in page…"));
+    await dialog.getByRole("button", { name: "Close" }).tap();
+    await gone(dialog);
+    await until(() => pc.signIns.at(-1) === "/cancel one");
+    await strip.tap();
+    await again.tap();
+    await dialog.getByRole("button", { name: "Open terminal" }).tap();
+    await page.waitForURL(/\/next\/pane\/pay\/terminal$/);
+    deepEqual(pc.signIns.slice(-3), ["claude claude:one true", "/cancel one", "claude claude:one"]);
   } },
 
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
