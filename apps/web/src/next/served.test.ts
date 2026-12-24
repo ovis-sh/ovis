@@ -14,8 +14,6 @@ it("sends what is of the page's PC, and of those it passes on to, the browser's 
   // what it looks for by itself later is not looked for here
   jest.useFakeTimers();
   await import("./served.ts");
-  // with the clock stopped only what needs none goes on
-  const turns = async (): Promise<string> => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); return "waits"; };
   const near: string[] = [], opened: string[] = [];
   const way = (given.ovisWay as (browsers: Way) => Way)({
     home: "/next", served: true, page: null, openAlone: (url) => { opened.push(url); }, openSocket: () => { throw new Error("no socket"); },
@@ -24,10 +22,12 @@ it("sends what is of the page's PC, and of those it passes on to, the browser's 
   expect(way.pcs!.list()).toEqual([{ address: "", id: null, name: "" }, { address: `/pc/${STUDIO}`, id: `shell-pc-${STUDIO}`, name: "Studio", server: STUDIO }]);
   await way.fetch("/v1/events");
   await way.fetch("/pc/attic/v1/load");
-  // also one that is not in the list any more, whose message still waits here
-  const far = Promise.race([STUDIO, GONE].map((pc) => way.fetch(`/pc/${pc}/v1/panes/p/message`, { method: "POST" }).then(() => "answered")));
+  // also one that is not in the list any more, whose message still waits here: it is told that none has heard of it
+  const far = await Promise.all([STUDIO, GONE].map((pc) => way.fetch(`/pc/${pc}/v1/panes/p/message`, { method: "POST" })));
+  expect(far.map(({ status }) => status)).toEqual([503, 503]);
   way.openAlone!("/v1/files?path=a");
-  expect(await Promise.race([far, turns()])).toBe("waits");
+  // a terminal there is told that it is closed, and opened again
+  expect(await new Promise((resolve) => { way.openSocket(`/pc/${STUDIO}/v1/panes/p/terminal`).onclose = () => { resolve("closed"); }; })).toBe("closed");
   expect([near, opened]).toEqual([["/v1/events", "/pc/attic/v1/load"], ["/v1/files?path=a"]]);
   expect(await way.address!("/v1/files?path=a", new AbortController().signal)).toBe("/v1/files?path=a");
   expect([way.today("", "p"), way.today("/pc/attic", "p"), way.today(`/pc/${STUDIO}`, "p")]).toEqual([" p", "/pc/attic p", `/pc/shell-pc-${STUDIO} p`]);

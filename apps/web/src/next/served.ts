@@ -1,7 +1,7 @@
 import type { Handed, Way } from "../../../../next/client/way.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
 import type { PhonePcs } from "./pcs.ts";
-import { ITSELF, ready, Shown, until } from "./shown.ts";
+import { ITSELF, looks, says, Shown, until } from "./shown.ts";
 import type { reach } from "./way.ts";
 
 /**
@@ -22,19 +22,17 @@ const shows: Way["shows"] = (now) => {
   // once it was started anew it knows an id only when that PC has answered it
   passedOn = new Map([{ ...own, id: "" }, ...own.others ?? []].flatMap(({ id, server = before.get(id) }) => server ? [[id, server]] : []));
   said();
-  if ([...passedOn.values()].join() !== [...before.values()].join()) loading?.then((pcs) => pcs.look()).catch(warn);
+  if ([...passedOn.values()].join() !== [...before.values()].join()) pcs?.then((all) => all.look()).catch(warn);
 };
 
-let loading: Promise<PhonePcs> | undefined;
-/** Once for the page; where it fails, whoever needs it next tries anew. */
-const load = (): Promise<PhonePcs> => loading ??= Promise.all([import("./pcs.ts"), known, bring()]).then(
-  ([{ PhonePcs: Pcs }]) => new Pcs(shown, () => { /* the list says why it is not there */ }, undefined, () => new Set(passedOn.values())),
-  (error: unknown) => { loading = undefined; throw error; },
-);
-/** What asks such a PC. It is there before one comes into the list, and on its way from the start where one of last time stands in it. */
-let far: ReturnType<typeof reach> | undefined;
-const bring = async (): Promise<ReturnType<typeof reach>> => far ??= (await import("./way.ts")).reach(load);
-if (shown.list().length > 1) bring().catch(warn);
+/** What reaches the PCs of this browser, there before one comes into the list. One of last time stands in it from the start: until this is there it is as one that is not connected. */
+let far: ReturnType<typeof reach> | undefined, pcs: Promise<PhonePcs> | undefined;
+/** Where it fails, whoever needs it next tries anew; Chrome does that only on a page that is loaded again. */
+const bring = async (): Promise<NonNullable<typeof far>> => {
+  const code = await import("./far.ts");
+  pcs ??= known.then(() => new code.PhonePcs(shown, () => { /* the list says why it is not there */ }, undefined, () => new Set(passedOn.values())));
+  return far ??= code.reach(pcs);
+};
 
 const isItself = (url: string): boolean => ITSELF.test(url);
 /** As one that is refused: whoever opened it tries again. */
@@ -45,8 +43,8 @@ function none(): WebSocket {
 }
 
 async function seek(): Promise<void> {
-  if (loading || document.hidden) return;
-  if (shown.list().length > 1 || await (await import("./reaches.ts")).reachesAny()) await load();
+  if (far || document.hidden) return;
+  if (shown.list().length > 1 || await (await import("./reaches.ts")).reachesAny()) await bring();
 }
 // one of last time is asked for at once, and brings it; to look for others comes after what somebody came to see
 setTimeout(() => { seek().catch(warn); }, 1_000);
@@ -60,14 +58,15 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
   shows,
   fetch: async (url, init = {}) => {
     if (!isItself(url)) return await near.fetch(url, init);
-    const there = await ready(bring(), init);
-    return there instanceof Response ? there : await there.fetch(url, init);
+    if (!far && !looks(init)) return says(503, "machine_offline");
+    return await (far ?? await until(bring(), init.signal)).fetch(url, init);
   },
   openSocket: (url) => isItself(url) ? far?.openSocket(url) ?? none() : near.openSocket(url),
   openAlone: (url) => { (isItself(url) ? far : near)?.openAlone?.(url); },
   address: async (url, signal) => isItself(url) ? await (await until(bring(), signal)).address(url, signal) : url,
   download: async (url) => {
-    if (isItself(url)) return await bring().then((there) => there.download(url), () => "failed");
+    // way.ts asks for the same part. It is named here because the page's worker keeps what this file names (next/client/public/sw.js)
+    if (isItself(url)) return await Promise.all([bring(), import("./files.ts")]).then(([there]) => there.download(url), () => "failed");
     Object.assign(document.createElement("a"), { href: url, download: "" }).click();
     return null;
   },

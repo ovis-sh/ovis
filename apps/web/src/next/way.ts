@@ -19,13 +19,13 @@ export function todays(page: string, address = "", pane?: string, view?: string,
 
 /**
  * What asks a PC that this device reaches by itself, each over a connection of its own, by the relay or without it. A
- * request that names no PC is for `page`. What it takes to reach one is large, and `load` brings it beside the page.
+ * request that names no PC is for `page`. What it takes to reach one is large, and comes beside the page.
  */
-export function reach(load: () => Promise<PhonePcs>, page = ""): Pick<Way, "fetch" | "openSocket" | "openAlone"> & Required<Pick<Way, "address" | "download">> {
+export function reach(load: Promise<PhonePcs>, page = ""): Pick<Way, "fetch" | "openSocket" | "openAlone"> & Required<Pick<Way, "address" | "download">> {
   /** What stands behind such a PC, `/pc/<id>/…` again, that one passes on itself. */
   const find = async (url: string): Promise<{ pc: PhonePc | undefined; target: string }> => {
     const [, id = page, target = url] = ITSELF.exec(url) ?? [];
-    return { pc: await (await load().catch(() => undefined))?.find(id), target };
+    return { pc: await (await load).find(id), target };
   };
   const addressOf = async (url: string, signal: AbortSignal): Promise<string> => {
     const { pc, target } = await until(find(url), signal);
@@ -61,7 +61,7 @@ export function reach(load: () => Promise<PhonePcs>, page = ""): Pick<Way, "fetc
 /** The way the hosted shell and the phone apps have today, as the new client takes it (next/client/way.ts). The list as it was last stands before any PC is reached. */
 export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
   return {
-    ...reach(() => load, shown.page),
+    ...reach(load, shown.page),
     home: nextHome(shown.page),
     served: false,
     page: shown.page,
