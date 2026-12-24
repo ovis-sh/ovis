@@ -32,6 +32,16 @@ export function paste(text: string, textarea: HTMLTextAreaElement, bracketed: bo
   textarea.value = "";
 }
 
+/**
+ * Answers a copy with what is marked. Blanks alone, as of two presses on an empty place, leave what was copied before. The
+ * browser's own copy, which would take what the hidden field holds, is held back all the same, but not on a Mac: WebKit
+ * empties the clipboard of a copy that is held back and has nothing to write.
+ */
+export function copyMarked(event: ClipboardEvent, words: string, mac: boolean): void {
+  if (words) event.clipboardData?.setData("text/plain", words);
+  if (words || !mac) event.preventDefault();
+}
+
 export function handlePasteEvent(event: ClipboardEvent, pasteText: (text: string) => void): void {
   event.stopPropagation();
   if (event.clipboardData) pasteText(event.clipboardData.getData("text/plain"));

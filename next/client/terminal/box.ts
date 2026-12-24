@@ -226,6 +226,8 @@ export class TerminalBox {
   get size(): number { return this.#wanted; }
   unmark(): void { this.view.mark(null); this.#look(); }
   async copy(text: string): Promise<void> {
+    // a finger held on an empty place marks a blank
+    if (!text) return;
     this.#show({ copy: null });
     const typing = document.activeElement === this.view.field, done = await copy(text);
     if (this.#closed) return;
