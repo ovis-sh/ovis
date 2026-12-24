@@ -168,15 +168,20 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, near.at(-1)?.end ?? after);
       }
       const end = from.before === undefined ? size : Number(from.before);
+      let page: Stretch | undefined;
       for (let window = WINDOW; ; window *= 4) {
         const start = Math.max(0, end - window);
         const all = await linesIn(file, start, end), lines = standing(all, place, start === 0 ? Infinity : 0);
         // somebody went back to a line before these
+        if (!lines && page) return page;
         if (!lines) continue;
         const first = start === 0 ? 0 : closed(lines, tell);
         const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
         const read = stretch(lines.slice(first), tell, before, all.at(-1)?.end ?? start);
-        if (start === 0 || (read.entries.length >= PAGE && !(from.turn && read.background === "unknown" && window < TURN))) return read;
+        if (start === 0) return read;
+        if (read.entries.length < PAGE) continue;
+        page = read;
+        if (!from.turn || window >= TURN || lines.slice(first).some(({ value }) => tell(value).some((told) => told.type === "user" && !told.during))) return page;
       }
     }),
     detail: (record, entry) => reading(record, async (file, size) => {

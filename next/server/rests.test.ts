@@ -80,6 +80,13 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     for (let second = 0; second < 30; second++) expect((await covered(second, dialog)).background).toBe(true);
   });
 
+  it("has not finished as long as its screen says so, where the turn is too long to read what it started", async () => {
+    const after = follow({ background: "unknown" });
+    for (const [second, screen] of [[0, running], [5, running], [20, dialog], [40, over], [49, over]] as const) expect((await after(second, screen)).background).toBe(true);
+    await after(50, over);
+    expect((await after(51, over)).status).toBe("done");
+  });
+
   it("has not finished while it is to go on by itself at a time it set", async () => {
     const record: Parameters<typeof follow>[0] = { wakes: start + 1_200_000 }, after = follow(record);
     await after(-5, over, "working", "1");

@@ -97,4 +97,7 @@ it("knows what its last turn started in the background and has not ended, and lo
   expect(await goesOn(line(said("go")), ...starts("server"), done(), line(said("and the docs")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
   const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat(), long = record(line(said("go")), ...wide, done());
   expect([(await records.read(long))!.background, (await records.read(long, { turn: true }))!.background]).toEqual(["unknown", undefined]);
+  // also where its end started something: more may stand at its beginning
+  const both = record(line(said("go")), line({ type: "wakes", at: 5 }), ...wide, ...starts("suite"), done());
+  expect(await records.read(both, { turn: true })).toMatchObject({ background: true, wakes: 5 });
 });
