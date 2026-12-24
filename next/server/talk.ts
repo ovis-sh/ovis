@@ -147,9 +147,10 @@ export class Talk {
         return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
-      if (!(await this.#see(pane, (now) => now !== null && !now.question && !now.early && stands(now), 1)).seen) return { result: "unclear" };
-      // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
-      if (conversation && !await this.#isIn(pane, conversation, words)) return { result: "unclear" };
+      const ready = (now: Look | null): boolean => now !== null && !now.question && !now.early && stands(now);
+      if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear" };
+      // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now. A dialog may too
+      if (conversation && !(await this.#isIn(pane, conversation, words) && ready(await this.questions.look(pane)))) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
       const command = words.startsWith("/");

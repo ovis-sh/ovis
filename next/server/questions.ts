@@ -88,7 +88,7 @@ export class Questions {
       // what comes after a moment without one may be asked anew
       else if (kept) kept.until = 0;
       // no dialog that is drawn leaves the line for messages there
-      const blocked = state.status === "blocked", line = blocked && !told && Boolean(agent?.input?.(screen)), early = this.#isEarly(pane, line && !state.otherwise ? state.mark : null);
+      const blocked = state.status === "blocked", line = blocked && told !== false && !told && Boolean(agent?.input?.(screen)), early = this.#isEarly(pane, line && !state.otherwise ? state.mark : null);
       const read = told ?? (blocked && !early && !(line && state.otherwise) ? UNREADABLE : null);
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };

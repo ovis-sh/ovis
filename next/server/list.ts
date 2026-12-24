@@ -30,7 +30,7 @@ export class List {
   #asking = new Map<string, Question>();
   /** When those were read. */
   #askedAt = 0;
-  /** What those are that the runtime calls blocked and that ask nothing. */
+  /** By pane and mark, what those are that the runtime calls blocked and that ask nothing. */
   #instead = new Map<string, Status>();
   #repos = new Repos();
   #pulls: Pulls;
@@ -119,7 +119,7 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read();
-      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces : this.#repos.place(workspaces), this.#ask(this.#names.of(found, tabs)).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
+      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces : this.#repos.place(workspaces), this.#ask(this.#names.of(found, tabs), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
       this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.alerts(pane.id) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
@@ -134,16 +134,16 @@ export class List {
    * seconds. It also calls an agent at rest that waits in a dialog it does not know, as Claude from its second question in a
    * row on: so one that has just come to rest is looked at for a while. Answers `panes` as their screens tell them.
    */
-  async #ask(panes: readonly Pane[]): Promise<Pane[]> {
+  async #ask(panes: readonly Pane[], marks: ReadonlyMap<string, string>): Promise<Pane[]> {
     const resting = new Map(panes.flatMap(({ id, agent, status }) => agent && (status === "idle" || status === "done") ? [[id, agent.id] as const] : [])), were = this.#resting;
     for (const { id, status } of panes) if ((status === "working" && this.#expected.has(id)) || (were && resting.has(id) && were.get(id) !== resting.get(id))) this.expect(id);
-    const failed = new Set<string>(), instead = new Map<string, Status>();
+    const failed = new Set<string>(), instead = new Map<string, Status>(), key = (id: string): string => `${id} ${marks.get(id)}`;
     const looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
-      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(id))).catch(() => void failed.add(id));
-      const now = look === undefined ? this.#instead.get(id) : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
-      if (status === "blocked" && now) instead.set(id, now);
+      const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(key(id)))).catch(() => void failed.add(id));
+      const now = look === undefined ? this.#instead.get(key(id)) : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
+      if (status === "blocked" && now) instead.set(key(id), now);
       return [id, look === undefined ? before : look?.question] as const;
     });
     const asking = await Promise.all(looks);
@@ -160,7 +160,7 @@ export class List {
       if (question) return { ...pane, status: "blocked", since: question.asked };
       // answered: until the next reading it works, for the runtime was read before the screen, and nobody is to hear that it has finished
       if (before.has(id) && (status === "idle" || status === "done")) return { ...pane, status: "working" };
-      return instead.has(id) ? { ...pane, status: instead.get(id)! } : pane;
+      return { ...pane, status: instead.get(key(id)) ?? status };
     });
   }
 
