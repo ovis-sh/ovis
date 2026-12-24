@@ -3882,6 +3882,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(reply);
     ok(await suggested.isVisible());
     equal(await page.evaluate("window.same"), true);
+    // and where no box was there yet to hear of it
+    await page.goto(new URL("/next/pane/pay/terminal", page.url()).href);
+    const toChat = page.getByRole("link", { name: "Chat", exact: true });
+    await see(toChat);
+    equal(await box(page).count(), 0);
+    await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), suggestionChip: false }))`);
+    await toChat.tap();
+    await until(async () => await box(page).getAttribute("placeholder") === "run the load test");
+    equal(await suggested.count(), 0);
   } },
 
   "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {

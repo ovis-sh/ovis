@@ -320,8 +320,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     attach(event.dataTransfer.files);
   };
 
-  const numbers = numberedPictures(draft.files.map(({ name }) => name)), on = useOffers(), replies = unsaid || !on.replies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
-  const suggested = on.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0);
+  useOffers();
+  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid || !settings.showsReplies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
+  const suggested = settings.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
