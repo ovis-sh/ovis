@@ -13,6 +13,8 @@ export const overlays = (): number => (history.state as { over?: number } | null
 /** Whether the screen shown came by itself, to somebody who may type elsewhere: it takes no keyboard. */
 export const cameAlone = (): boolean => alone;
 let alone = false;
+/** When somebody was led on together with their keyboard, whose next keys may be meant for where they were. */
+export const led = { at: -Infinity };
 
 /** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. */
 export function go(href: string, replace = false, byItself = false): void {
