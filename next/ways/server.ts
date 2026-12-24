@@ -56,6 +56,9 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
+  /** Those that were asked for, in order, and what draws a terminal is given only after this. */
+  readonly parts: string[] = [];
+  engine: Promise<void> = Promise.resolve();
   /** Its Ovis is from before /v1. */
   old = false;
   /** How often it was asked to be updated from the PC the page came from. */
@@ -412,7 +415,12 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (updated) { const asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1"); pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
-      if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
+      if (pathname.startsWith("/next/assets/")) {
+        const { parts, engine, lacks } = pcs().get("")!;
+        parts.push(pathname);
+        if (pathname.endsWith(".wasm")) await engine;
+        return await file.exists() && !lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
+      }
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },

@@ -3,22 +3,29 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 /**
- * What draws a chat is no part of the entry. A page that opens at one asks for it by itself, beside the entry: a question
- * is not to wait for one after the other. The page names those files, so public/sw.js keeps them with it, and a script
- * asks for them, a file of its own because a PC lets no other run (`script-src` in apps/host/routes/static.ts).
+ * What draws a chat or a terminal is no part of the entry. A page that opens at one asks for it by itself, beside the
+ * entry: a question is not to wait for one after the other. The page names those files, so public/sw.js keeps them with
+ * it, and a script asks for them, a file of its own because a PC lets no other run (`script-src` in
+ * apps/host/routes/static.ts).
  */
-const EARLY = `if (/\\/pane\\/[^/]+$/.test(location.pathname + location.hash)) for (const link of document.querySelectorAll("link[rel=chat]")) link.rel = "modulepreload";\n`;
+const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash);\nif (at) for (const link of document.querySelectorAll(at[1] ? "link[rel~=terminal]" : "link[rel~=chat]")) link.rel = "modulepreload";\n`;
 let base = "";
-const chatEarly: Plugin = {
-  name: "next-chat-early", apply: "build",
+const facesEarly: Plugin = {
+  name: "next-faces-early", apply: "build",
   // the hosted shell and the phone apps have it elsewhere (scripts/next-shell-build.ts)
   configResolved(config) { base = config.base; },
   buildStart() { this.emitFile({ type: "asset", name: "early.js", source: EARLY }); },
   transformIndexHtml: { order: "post", handler(html, { bundle }) {
-    const files = Object.values(bundle!), chat = files.filter((file) => file.type === "chunk").find(({ facadeModuleId }) => facadeModuleId?.endsWith("/next/client/chat/face.tsx")), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"));
-    if (!chat || !early) throw new Error("next/client/chat/face.tsx is no part of its own any more");
-    const names = [chat.fileName, ...chat.imports].filter((file) => !html.includes(file));
-    return [...names.map((file) => ({ tag: "link", attrs: { rel: "chat", href: `${base}${file}` } })), { tag: "script", attrs: { async: true, src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
+    const files = Object.values(bundle!), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"))!;
+    const faces = ["chat", "terminal"].map((name) => {
+      const face = files.filter((file) => file.type === "chunk").find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${name}/face.tsx`));
+      if (!face) throw new Error(`next/client/${name}/face.tsx is no part of its own any more`);
+      return { name, parts: [face.fileName, ...face.imports] };
+    });
+    // a file that both need stands there once: public/sw.js keeps none of a page that names one twice
+    const links = [...new Set(faces.flatMap(({ parts }) => parts))].filter((file) => !html.includes(file))
+      .map((file) => ({ tag: "link", attrs: { rel: faces.filter(({ parts }) => parts.includes(file)).map(({ name }) => name).join(" "), href: `${base}${file}` } }));
+    return [...links, { tag: "script", attrs: { async: true, src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };
 
@@ -29,7 +36,7 @@ const chatEarly: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [tailwindcss(), react(), chatEarly],
+  plugins: [tailwindcss(), react(), facesEarly],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today

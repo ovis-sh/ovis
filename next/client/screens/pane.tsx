@@ -32,14 +32,14 @@ import { Strip, useLayout } from "./tabs.tsx";
 /** What a right click has for a tab and a pane; main.tsx fetches it after the first picture. */
 export const usePaneMenu = later(() => import("./pane-menu.tsx"));
 const useClose = later(() => import("./close.tsx"));
-const useBoxes = later(() => import("../box/boxes.tsx"));
+export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
-const useTerminal = later(() => import("../terminal/face.tsx"));
+export const useTerminal = later(() => import("../terminal/face.tsx"));
 /** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
 export const useChat = later(() => import("../chat/face.tsx"));
 /** A face that comes later. What stands there until then is where the chat says that it is read. */
@@ -62,7 +62,7 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
-  const narrow = useNarrow(), load = useLoad(), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const narrow = useNarrow(), load = useLoad(!narrow && settings.pcLoad), seen = useSyncExternalStore(read.subscribe, read.panes);
   const [offered, offer] = useState<readonly Choice[]>([]);
 
   const done = pane?.status === "done";
@@ -78,7 +78,7 @@ export function PaneScreen(props: ScreenProps) {
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pulls = workspace?.pulls;
-  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", kept = useOpen(home), busy = useRef(new Set<number>()), loaded = useBoxes();
+  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", kept = useOpen(home), busy = useRef(new Set<number>()), loaded = useBoxes(!narrow);
   // a device that may only watch is given no files: what it had open comes back once it may, and what somebody writes in one stays
   const open = pc?.watch ? kept.filter(({ id, at }) => !/^(?:file\/|changes$)/.test(at) || busy.current.has(id)) : kept;
   /** On a PC a link to a box of this workspace opens it beside, and the address stays. */

@@ -1,9 +1,10 @@
 /**
- * gzip for the text this server answers with, when the browser takes it. A conversation page is
- * JSON of up to a few megabytes, polled every 2 s while it changes; over a Tailscale relay or a
- * phone's link those bytes were most of a session switch (2026-10-08: 2.1 MB → about a fifth).
+ * gzip for the text this server answers with, and for the new client's terminal engine, when the
+ * browser takes it. A conversation page is JSON of up to a few megabytes, polled every 2 s while it
+ * changes; over a Tailscale relay or a phone's link those bytes were most of a session switch
+ * (2026-10-08: 2.1 MB → about a fifth).
  *
- * Only finished bodies of a text type: the event stream (SSE) and a WebSocket upgrade pass
+ * Only finished bodies of those types: the event stream (SSE) and a WebSocket upgrade pass
  * untouched, and so do files a user downloads, a range answer and anything already encoded.
  * Every answer whose form depends on Accept-Encoding says so in `Vary`, the plain one and a 304
  * too, so a cache never hands one form to a client that asked for the other.
@@ -15,7 +16,7 @@ import { isNextApi } from "../services/access/auth.ts";
 
 const gzipAsync = promisify(gzipCallback);
 
-const COMPRESSIBLE = /^(?:application\/(?:json|javascript|manifest\+json)|text\/(?:html|css|javascript|plain)|image\/svg\+xml)\b/i;
+const COMPRESSIBLE = /^(?:application\/(?:json|javascript|manifest\+json|wasm)|text\/(?:html|css|javascript|plain)|image\/svg\+xml)\b/i;
 const MIN_BYTES = 1024;
 const KEPT_BYTES = 8 * 1024 * 1024;
 const KEPT_ENTRY_BYTES = 2 * 1024 * 1024;

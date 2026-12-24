@@ -89,6 +89,18 @@ const chosen = (page: Page, all: Record<string, unknown>): Promise<unknown> => p
 const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{ 1: await wordAt(page, word) }], 700);
 
 export const TERMINAL_WAYS: Ways = {
+  "opened at a terminal, a page asks for what draws that first, and for the chat and the menus once it is here": { async walk({ pc, open }) {
+    const rest = () => pc.parts.filter((path) => /\/(?:comments|pane-menu|count|pretendard)/.test(path));
+    let here!: () => void;
+    pc.engine = new Promise((done) => { here = done; });
+    await open(TERMINAL);
+    // the chat would come as soon as the PC is there, which is before anybody can look at a terminal of it
+    await until(() => pc.terminal("pay").opened > 0);
+    deepEqual(rest(), []);
+    here();
+    await until(() => rest().length > 0);
+  } },
+
   "the terminal opens from a chat, and back is where one was in it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));

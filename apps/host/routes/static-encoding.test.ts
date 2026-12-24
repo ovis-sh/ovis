@@ -69,6 +69,15 @@ test("serves the terminal's WebAssembly module compressed, as application/wasm",
   expect(plain.headers.get("content-type")).toBe("application/wasm");
 }));
 
+test("the new client's files are kept for good and packed on their way, its terminal's module too", () => fixture(async (serve, distDir) => {
+  mkdirSync(join(distDir, "next", "assets"), { recursive: true });
+  writeFileSync(join(distDir, "next", "assets", "module-hash.wasm"), WASM);
+  const request = new Request("http://127.0.0.1/next/assets/module-hash.wasm", { headers: { "accept-encoding": "gzip" } });
+  const sent = (await compressResponse(request, await serve("/next/assets/module-hash.wasm", "gzip")))!;
+  expect(["content-type", "content-encoding", "cache-control"].map((name) => sent.headers.get(name))).toEqual(["application/wasm", "gzip", "public, max-age=31536000, immutable"]);
+  expect(gunzipSync(await sent.arrayBuffer())).toEqual(WASM);
+}));
+
 test("honors encoding preferences, explicit exclusions, wildcards and identity fallback", () => fixture(async serve => {
   for (const [header, wanted] of [["br;q=0, gzip;q=1", "gzip"], ["gzip;q=0.8, br;q=0.4", "gzip"], ["gzip;q=0, br;q=0", null], ["*;q=1, br;q=0", "gzip"], ["identity;q=1, gzip;q=0.5", null], ["", null], [null, null]] as const) {
     const response = await serve("/assets/app-hash.js", header);

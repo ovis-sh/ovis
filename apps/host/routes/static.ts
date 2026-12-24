@@ -1,6 +1,6 @@
 /**
  * Cache-Control is decided per file on purpose: Vite fingerprints everything under
- * /assets/, so those are safe to pin for a year, while the service worker, the web
+ * /assets/ and /next/assets/, so those are safe to pin for a year, while the service worker, the web
  * manifest and the index.html shell must revalidate on every load - a cached sw.js
  * or shell pins the installed PWA to a build the user can no longer get rid of.
  */
@@ -41,7 +41,7 @@ function contentTypeFor(path: string, file: BunFile): string {
 
 function cacheControlFor(pathname: string): string {
   if (REVALIDATED_PATHS.has(pathname)) return REVALIDATE;
-  if (pathname.startsWith("/assets/")) return IMMUTABLE_CACHE;
+  if (pathname.startsWith("/assets/") || pathname.startsWith("/next/assets/")) return IMMUTABLE_CACHE;
   return SHORT_CACHE;
 }
 

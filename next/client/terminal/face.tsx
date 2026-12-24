@@ -1,7 +1,7 @@
 import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Search, WrapText } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
+import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
 import { Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
@@ -30,6 +30,8 @@ const onKeysShown = (changed: () => void): (() => void) => { keysShown.addEventL
 const keepSent = (): void => setSentHistoryRecording(keysShown.matches && settings.bar.some((item) => item.type === "panel" && item.panel === "history"));
 onKeysShown(keepSent);
 keepSent();
+/** Most of what comes for a terminal: beside the fonts, and not only once they are there. */
+export const engine = fetchEngine().catch(() => {});
 
 /** The face of a pane that is its terminal. */
 export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {

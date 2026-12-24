@@ -19,7 +19,7 @@ import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
-import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
+import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
@@ -150,7 +150,7 @@ async function start(): Promise<void> {
     read.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
-    if (now !== live) { live = now; outbox.wake(); fetchChat(); }
+    if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && ownOf(pcs).connection === "signed_out") unlock();
@@ -175,13 +175,15 @@ async function start(): Promise<void> {
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
+/** Opened at a terminal, what draws that has the line to itself: all that nobody waits for comes after it. */
+const first = match("/pane/:pane/terminal", screenAt(location.href).slice(HOME.length)) ? useTerminal.get().then(({ engine }) => engine).catch(() => {}) : Promise.resolve();
 void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-setTimeout(() => {
+void first.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
-  for (const menu of [useListMenu, usePaneMenu]) menu.want();
-}, navigator.serviceWorker?.controller ? 0 : 3_000);
+  for (const part of [useListMenu, usePaneMenu, useBoxes]) part.want();
+}, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });

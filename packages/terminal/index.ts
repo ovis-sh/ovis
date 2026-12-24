@@ -32,6 +32,7 @@ import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
 const WHEEL_ROW: Record<string, typeof codexTranscriptRow | undefined> = { codex: codexTranscriptRow };
 
 export { looksLikeKey } from "../protocol/secret-prompt.ts";
+export { preloadGhostty as fetchEngine } from "./ghostty/vt.ts";
 export { extendTouchRange, edgeScrollDelta } from "./touchSelection.ts";
 export { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STEP_INTERVAL_MS } from "./touchFling.ts";
 export { createTouchWheelPacer } from "./touchWheelPacer.ts";

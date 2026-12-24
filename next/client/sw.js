@@ -23,7 +23,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || origin !== location.origin) return;
   // a file that is opened alone or drawn in a frame is a page of its own, and so is the way back from a sign-in
   if (request.mode === "navigate") { if (OURS.test(pathname)) event.respondWith(page(event)); }
-  else if (pathname.startsWith("/next/assets/")) event.respondWith(file(request));
+  else if (pathname.startsWith("/next/assets/")) event.respondWith(file(event));
 });
 
 async function page(event) {
@@ -38,13 +38,13 @@ async function page(event) {
   ]);
 }
 
-/** A file's name changes with what is in it, so a kept one is always right. */
-async function file(request) {
-  const all = await cache, kept = await all.match(request);
+/** A file's name changes with what is in it, so a kept one is always right. A new one goes to the page as it comes, and is kept beside that. */
+async function file(event) {
+  const { request } = event, all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
   // a full disk takes nothing, and the page needs its file all the same
-  if (answer.ok) await all.put(request, answer.clone()).catch(() => {});
+  if (answer.ok) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
   return answer;
 }
 

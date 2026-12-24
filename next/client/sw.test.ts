@@ -7,11 +7,11 @@ interface Shown { title: string; body: string; tag: string; silent: boolean; act
 type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag, which a handle from before closes too. */
-let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null, turn: Promise<unknown>;
+let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>;
 const source = await Bun.file(join(import.meta.dir, "sw.js")).text();
 
 beforeEach(() => {
-  [shown, handlers, pages, opened, asked, told, turn, answer] = [[], {}, [], [], [], null, Promise.resolve(), () => Response.json({ request: "r", result: "delivered" })];
+  [shown, handlers, pages, opened, asked, told, turn, keeping, answer] = [[], {}, [], [], [], null, Promise.resolve(), Promise.resolve(), () => Response.json({ request: "r", result: "delivered" })];
   const standing = (): Shown[] => shown.filter(({ closed }) => !closed);
   const self = {
     addEventListener: (name: string, handler: Handler) => { handlers[name] = handler; },
@@ -25,8 +25,8 @@ beforeEach(() => {
       },
     },
   };
-  const ask = async (path: string, { body }: { body?: string }): Promise<Response> => { asked.push({ path, body: JSON.parse(body ?? "null") as Record<string, unknown> }); return answer(); };
-  runInNewContext(source, { self, URL, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => ({ match: async () => told && Response.json(told) }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
+  const ask = async (path: string, { body }: { body?: string } = {}): Promise<Response> => { asked.push({ path, body: JSON.parse(body ?? "null") as Record<string, unknown> }); return answer(); };
+  runInNewContext(source, { self, URL, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => ({ match: async () => told && Response.json(told), put: () => keeping }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
 });
 
 const happen = async (name: string, event: object): Promise<void> => { let done: unknown; handlers[name]!({ ...event, waitUntil: (work: unknown) => { done = work; } }); await done; };
@@ -110,4 +110,14 @@ it("tells the PC the new address a browser gave this device, with the wishes it 
   turn = turn.then(() => { told = null; });
   await happen("pushsubscriptionchange", {});
   expect(asked).toEqual([]);
+});
+
+it("gives the page a file as it comes, and does not hold it back until it is kept", async () => {
+  let kept!: () => void, given: Promise<Response> | undefined;
+  keeping = new Promise<void>((done) => { kept = done; });
+  answer = () => new Response("code");
+  const work = happen("fetch", { request: new Request("https://pc/next/assets/a.js"), respondWith: (response: Promise<Response>) => { given = response; } });
+  expect(await (await given!).text()).toBe("code");
+  kept();
+  await work;
 });
