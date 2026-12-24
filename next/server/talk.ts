@@ -390,11 +390,11 @@ export class Talk {
       access?.throwIfAborted();
       this.#stopped.set(pane, Date.now());
       await this.#press(pane, key, access);
-      // on a PC that is slow for a moment both a key and a look can take long. `from`: no look began before that
+      // on a PC that is slow for a moment both a key and a look can take long
       const pressed = Date.now();
       this.#stopped.set(pane, pressed);
-      let over = 0, draws = 0, from = pressed;
-      await this.#see(pane, (now) => {
+      let over = 0, draws = 0;
+      await this.#see(pane, (now, from) => {
         over = isOver(now) ? over + 1 : 0;
         if (more > 0 && over === 0 && now && !now.question && !now.early && now.screen !== last) {
           const { seconds, stops } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
@@ -402,7 +402,6 @@ export class Talk {
           last = now.screen;
           if (from - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
         }
-        from = Date.now();
         return over === 2 || draws === 2;
       }, 1);
       if (over === 2) return true;
@@ -427,11 +426,11 @@ export class Talk {
     return look?.question?.options.length === 0 ? await this.questions.settled(pane) : look;
   }
 
-  /** Looks until the pane shows what is wanted, twice in a row, as a program that draws itself anew shows anything for a moment. */
-  async #see(pane: string, wanted: (look: Look | null) => boolean, wantedTimes = 2, ms = TAKEN_MS): Promise<{ seen: boolean; look: Look | null }> {
+  /** Looks until the pane shows what is wanted, twice in a row, as a program that draws itself anew shows anything for a moment. `from`: when that look began. */
+  async #see(pane: string, wanted: (look: Look | null, from: number) => boolean, wantedTimes = 2, ms = TAKEN_MS): Promise<{ seen: boolean; look: Look | null }> {
     for (let looks = 1, times = 0, end = Date.now() + ms; ; looks++) {
-      const look = await this.questions.look(pane);
-      times = wanted(look) ? times + 1 : 0;
+      const from = Date.now(), look = await this.questions.look(pane);
+      times = wanted(look, from) ? times + 1 : 0;
       if (times === wantedTimes) return { seen: true, look };
       if (Date.now() >= end && looks >= LOOKS) return { seen: false, look };
       await Bun.sleep(LOOK_MS);
