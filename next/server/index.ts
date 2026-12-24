@@ -15,6 +15,8 @@ import { Receipts } from "./receipts.ts";
 import { Rests } from "./rests.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { Terminals, type Wired } from "./terminals.ts";
+import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -23,6 +25,8 @@ export type Until = (end: () => void) => () => void;
 export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. */
   fetch(request: Request, until?: Until, owner?: string | null): Promise<Response | null>;
+  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `types`: it may type, not only look. */
+  socket(url: URL, types: boolean): Wired | null;
 }
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
@@ -56,7 +60,7 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands|changes)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -64,7 +68,8 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
-  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
+  const turns = new Turns(), terminals = new Terminals(runtime, turns);
+  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
@@ -141,6 +146,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
+    socket({ pathname, searchParams }, types) {
+      const [, pane, what] = PANE.exec(pathname) ?? [];
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+    },
     async fetch(request, until, owner = null) {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
@@ -157,6 +166,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
+      if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
