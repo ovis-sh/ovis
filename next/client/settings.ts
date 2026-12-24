@@ -125,7 +125,17 @@ function noto(): string {
 /** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
 export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
-export const addColors = (css: string): void => { document.head.append(Object.assign(document.createElement("style"), { textContent: css })); };
+/** Safari counts a `<style>` only once no style sheet is on its way any more, and a phone's bars would keep the colours from before. */
+export function addColors(css: string): void {
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch {
+    // Safari before 16.4
+    document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
+  }
+}
 let added: Promise<void> | undefined;
 /** The themes beside Codex. */
 const palettes = (): Promise<void> => added ??= styleIn(palettesAt).then(addColors).catch((error: unknown) => { added = undefined; throw error; });
