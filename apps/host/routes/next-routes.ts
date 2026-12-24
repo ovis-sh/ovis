@@ -1,15 +1,17 @@
-import type { AlertDevice } from "../../../next/protocol/v1.ts";
+import type { AlertDevice, Notices } from "../../../next/protocol/v1.ts";
 import { isDone, type Wired } from "../../../next/server/terminals.ts";
 import { type AlertPrefs, isAlertLanguage } from "../../../packages/protocol/notify-policy.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
 import { type FrameRecorder } from "../services/access/audit-log.ts";
 import { nextPath } from "../services/access/auth.ts";
-import type { DeviceStore } from "../services/access/devices.ts";
+import { lanExposed } from "../services/access/access.ts";
+import { type DeviceStore, streamKeys } from "../services/access/devices.ts";
 import { decoded } from "../services/access/next-audit.ts";
 import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
+import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
@@ -28,7 +30,8 @@ export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" |
  * The one door from this host to the new Ovis (next/server), of this PC or behind `/pc/:id` of another one. Who may come
  * in is decided before it, as for every route here; next/ itself knows neither devices nor tokens.
  */
-export function nextRoutes({ request, url, pathname, ctx, permissions, loopback, requestIngress, actor }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
+export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
+  const { request, url, pathname, ctx, permissions, loopback, requestIngress, actor } = route;
   const { next, devices, core: { machines } } = ctx.services, path = nextPath(pathname);
   if (path === null) return NO_ROUTE;
   const pc = pathname === path ? null : pathname.split("/")[2]!;
@@ -45,14 +48,28 @@ export function nextRoutes({ request, url, pathname, ctx, permissions, loopback,
   ctx.timeout(request, 60);
   if (pc !== null) {
     // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
-    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || path === "/v1/notices" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
+  if (path === "/v1/notices" && request.method === "GET") return jsonResponse(notices(route), 200, { "cache-control": "no-store" });
   if (path === "/v1/counts") {
     const way = requestIngress();
     cameBy(request, way === "direct" ? loopback ? "local" : "lan" : way);
   }
   return next.fetch(request, until, owner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
+}
+
+/** What only this host knows and whoever uses this PC ought to: how open it is, which devices are new, and which Ovis. */
+function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
+  const { hostname, token, devices, options: { updates } } = ctx.services, offer = permissions.readOnly ? undefined : updates?.status();
+  // one that signed in with the token or a login was added at no time: as in today's, it hears of who came since its page was opened
+  const opened = Date.now() - Number(url.searchParams.get("age")), viewer = joinViewer.since === undefined && opened > 0 ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
+  return {
+    ...lanExposed({ hostname, tokenConfigured: token !== "", gated: devices.gated }) ? { open: hostname } : {},
+    devices: waitingJoins(ctx, access, streamKeys(request), viewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),
+    // one that is being put on is none to offer. While it looks for another, the one it knows stands
+    ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "checking" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
+  };
 }
 
 const failure = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
