@@ -1,8 +1,5 @@
 import { isContextClear, piMessage } from "../agents/common/transcript-records.ts";
 import { piContextWindow } from "../agents/pi/pi-models.ts";
-import { cmdContextWindow } from "../agents/cmd/cmd.ts";
-import { copilotRecords } from "../agents/copilot/copilot.ts";
-import { museModel } from "../agents/muse/muse.ts";
 import { localCommandStdout } from "../agents/claude/claude-transcript.ts";
 import { CLAUDE_FAMILY, VERSION } from "../agents/common/start-screen.ts";
 import type { ConversationMetadata, ConversationResponse } from "../../../packages/protocol/protocol.ts";
@@ -99,34 +96,6 @@ export function parseConversationMetadata(text: string, source: ConversationResp
   const metadata: ConversationMetadata = before ? { ...before } : { model: null, reasoning_effort: null };
   // Agy's exported rows do not attest the selected model or reasoning effort.
   if (source === "agy-transcript") return metadata;
-  // Kimi's loop names the model and thinking effort on every request.
-  if (source === "kimi-transcript") {
-    for (const line of text.split("\n")) {
-      if (!line.includes('"llm.request"')) continue;
-      try {
-        const record = JSON.parse(line) as { type?: unknown; kind?: unknown; model?: unknown; thinkingEffort?: unknown } | null;
-        if (record === null || record.type !== "llm.request" || record.kind === "compaction") continue;
-        if (typeof record.model === "string") metadata.model = record.model;
-        if (typeof record.thinkingEffort === "string") metadata.reasoning_effort = record.thinkingEffort;
-      } catch { /* a partial line: the next read has it whole */ }
-    }
-    return metadata;
-  }
-  if (source === "copilot-transcript") {
-    for (const { type, data } of copilotRecords(text)) {
-      const model = type === "session.start" ? label(data.selectedModel)
-        : type === "session.model_change" ? label(data.newModel)
-        : type === "session.resume" ? label(data.selectedModel)
-        : type === "assistant.message" ? label(data.model) : null;
-      if (model) metadata.model = model;
-      if (type === "session.start" || type === "session.model_change" || type === "session.resume") {
-        if ("reasoningEffort" in data) metadata.reasoning_effort = label(data.reasoningEffort);
-      }
-    }
-    return metadata;
-  }
-  // Muse names its model, but no effort or context window; most of its lines are skipped unparsed
-  if (source === "muse-transcript") return { ...metadata, model: museModel(text, metadata.model) };
   // pi states the provider on the same records that state usage, so the window is asked for
   // from what this line says rather than remembered across sources
   let piProvider: string | null = fold?.piProvider ?? null;
@@ -139,7 +108,6 @@ export function parseConversationMetadata(text: string, source: ConversationResp
     if (!piWindows.has(key)) piWindows.set(key, piContextWindow(model, piProvider, piAgentDir));
     return piWindows.get(key)!;
   };
-  const geminiStack: { id: string; model: string | null; used: number | null }[] = [];
   for (const line of text.split("\n")) {
     let entry: RecordValue;
     try { entry = record(JSON.parse(line)); } catch { continue; }
@@ -166,7 +134,7 @@ export function parseConversationMetadata(text: string, source: ConversationResp
         : "reasoning_effort" in payload ? payload.reasoning_effort : settings.reasoning_effort;
       if (model) metadata.model = model;
       if (model || effort !== undefined) metadata.reasoning_effort = label(effort);
-    } else if (source === "omp-transcript" || source === "omo-transcript" || source === "gjc-transcript" || source === "pi-transcript" || source === "cmd-transcript") {
+    } else if (source === "omp-transcript" || source === "omo-transcript" || source === "pi-transcript") {
       if (entry.type === "model_change") {
         // pi and omo name `provider` and `modelId`; omp names one `model`, "provider/id", where
         // the id is what its answers name as their model
@@ -174,28 +142,18 @@ export function parseConversationMetadata(text: string, source: ConversationResp
         const slash = named?.indexOf("/") ?? -1;
         metadata.model = label(entry.modelId) ?? (slash > 0 ? named!.slice(slash + 1) : named);
         piProvider = label(entry.provider) ?? (slash > 0 ? named!.slice(0, slash) : null);
-        if (source !== "cmd-transcript") {
-          if (piProvider === null) delete metadata.provider; else metadata.provider = piProvider;
-        }
+        if (piProvider === null) delete metadata.provider; else metadata.provider = piProvider;
       }
       if (entry.type === "thinking_level_change") metadata.reasoning_effort = label(entry.thinkingLevel);
       const message = piMessage(entry) ?? {};
       if (entry.type === "message" && message.role === "assistant" && label(message.model)) {
         metadata.model = label(message.model);
-        if (source === "cmd-transcript") piProvider = "commandcode";
-        else if (label(message.provider)) piProvider = metadata.provider = label(message.provider)!;
+        if (label(message.provider)) piProvider = metadata.provider = label(message.provider)!;
         else delete metadata.provider;
       }
       if (entry.type === "message" && message.role === "assistant") {
         const usage = record(message.usage);
-        if (source === "cmd-transcript") {
-          // cmd (Command Code) uses camelCase usage fields and resolves its window through
-          // the commandcode catalog; otherwise it is pi-shaped (counts the answer too)
-          const filled = message.stopReason === "error" || message.stopReason === "aborted" ? 0
-            : count(usage.totalTokens) || count(usage.inputTokens) + count(usage.outputTokens) + count(usage.cacheReadTokens) + count(usage.cacheWriteTokens);
-          const window = metadata.model === null ? null : cmdContextWindow(metadata.model);
-          metadata.context = contextOf(filled, metadata.model, window, metadata.context);
-        } else if (source !== "pi-transcript") {
+        if (source !== "pi-transcript") {
           metadata.context = contextOf(count(usage.input) + count(usage.cacheRead) + count(usage.cacheWrite), metadata.model, null, metadata.context);
           continue;
         } else {
@@ -218,46 +176,6 @@ export function parseConversationMetadata(text: string, source: ConversationResp
         const usage = record(message.usage);
         metadata.context = contextOf(count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens), metadata.model, null, metadata.context);
       }
-    } else if (source === "gemini-transcript") {
-      const setPayload = record(entry.$set);
-      if (Array.isArray(setPayload.messages)) {
-        geminiStack.length = 0;
-        for (const msg of setPayload.messages) {
-          const m = record(msg);
-          const id = typeof m.id === "string" ? m.id : "";
-          if (m.type === "gemini") {
-            const model = label(m.model);
-            const tokens = record(m.tokens);
-            const used = count(tokens.input) + count(tokens.output);
-            geminiStack.push({ id, model, used: used > 0 ? used : null });
-          } else if (m.type === "user") {
-            geminiStack.push({ id, model: null, used: null });
-          }
-        }
-      } else if (typeof entry.$rewindTo === "string") {
-        const rewindTarget = entry.$rewindTo;
-        const idx = geminiStack.findIndex((item) => item.id === rewindTarget);
-        if (idx !== -1) {
-          geminiStack.length = idx;
-        }
-      } else if (entry.type === "gemini") {
-        const id = typeof entry.id === "string" ? entry.id : "";
-        const model = label(entry.model);
-        const tokens = record(entry.tokens);
-        const used = count(tokens.input) + count(tokens.output);
-        geminiStack.push({ id, model, used: used > 0 ? used : null });
-      } else if (entry.type === "user") {
-        const id = typeof entry.id === "string" ? entry.id : "";
-        geminiStack.push({ id, model: null, used: null });
-      }
-    }
-  }
-  if (source === "gemini-transcript") {
-    const lastWithModel = [...geminiStack].reverse().find((item) => item.model !== null);
-    if (lastWithModel?.model) metadata.model = lastWithModel.model;
-    const lastWithTokens = [...geminiStack].reverse().find((item) => item.used !== null);
-    if (lastWithTokens?.used) {
-      metadata.context = contextOf(lastWithTokens.used, metadata.model, null, metadata.context);
     }
   }
   if (fold) fold.piProvider = piProvider;

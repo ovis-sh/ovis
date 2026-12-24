@@ -379,7 +379,7 @@ it("keeps a legacy removed workspace-only Codex key removed across sibling and f
   expect(afterRemoveAgain.report.removed?.map((a) => a.key)).toEqual([placeA, placeB, placeC]);
 });
 
-it("marks peer eligibility unreliable across restarts and routine removals until the corrupt backup is cleared", async () => {
+it("marks the removed list unreliable across restarts and routine removals until the corrupt backup is cleared", async () => {
   const root = newDir();
   const stateDir = join(root, "state");
   mkdirSync(stateDir, { recursive: true });
@@ -404,7 +404,7 @@ it("marks peer eligibility unreliable across restarts and routine removals until
   };
   const first = new UsageAccountList(stateDir, stub);
   const r1 = await first.reportWithStatus();
-  // Local recovery still lists the accounts, while peer sync eligibility stays unreliable
+  // Local recovery still lists the accounts, while the removed list stays unreliable
   expect(r1.report.providers.map((a) => a.key)).toEqual(["claude:acct-1", "claude:acct-2"]);
   expect(r1.removedReadable).toBe(false);
   expect(first.peerExcludedKeys()).toBeNull();
@@ -412,7 +412,6 @@ it("marks peer eligibility unreliable across restarts and routine removals until
   // Even after a server restart (fresh instance seeing missing usage-removed.json + .corrupt-* backup), stays unreliable
   const restarted = new UsageAccountList(stateDir, stub);
   expect((await restarted.reportWithStatus()).removedReadable).toBe(false);
-  expect(restarted.cachedReportWithStatus().removedReadable).toBe(false);
   expect(restarted.peerExcludedKeys()).toBeNull();
 
   // Removing an unrelated account writes a valid usage-removed.json, yet corruption protection MUST stay active
@@ -429,7 +428,7 @@ it("marks peer eligibility unreliable across restarts and routine removals until
   expect((await restartedAfterDelete.reportWithStatus()).removedReadable).toBe(false);
   expect(restartedAfterDelete.peerExcludedKeys()).toBeNull();
 
-  // Only explicitly clearing the quarantined .corrupt-* backup restores peer reliability
+  // Only explicitly clearing the quarantined .corrupt-* backup makes the list reliable again
   const backups = readdirSync(stateDir).filter((name) => name.startsWith("usage-removed.json.corrupt-"));
   expect(backups.length).toBeGreaterThan(0);
   for (const name of backups) rmSync(join(stateDir, name));

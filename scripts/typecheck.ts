@@ -34,7 +34,7 @@ const run = async (args: readonly string[]): Promise<number> =>
 // ES2024.Promise is Promise.withResolvers, which apps/web/src/lib/builtins.ts fills in where Safari lacks it. The
 // server (tsconfig.server.json) has no DOM library: what runs on Bun must not use document or window. A package file is checked once per environment that imports it: each package has a
 // project per environment it runs in, <package>/tsconfig.web.json and tsconfig.bun.json (packages/hc runs on Bun alone,
-// packages/account and packages/ghostty-wasm in the browser alone), and an app reaches a package only through its environment's project. A file
+// packages/account, packages/ghostty-wasm and packages/terminal in the browser alone), and an app reaches a package only through its environment's project. A file
 // that cannot run in the browser stays out of its package's web project (protocol's four Node-only files), so a browser
 // import of it is refused (TS6307). A Cloudflare Worker (apps/telemetry, apps/push-relay, the relay's worker.ts) runs
 // in neither: its project has the WebWorker library and no Bun or Node types, so it can use neither Bun nor document,

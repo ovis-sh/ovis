@@ -180,7 +180,7 @@ const STEPS: readonly Step[] = [
     // never send an unknown frame to an older bridge or replay a hidden/detached chat.
     if (first && conn.features.has("conversation-watch")) {
       for (const paneId of conn.attached.keys()) {
-        if (conn.conversationWanted.has(paneId)) ports.send({ type: "conversation-watch", pane_id: paneId, enabled: true, visible_cards: true });
+        if (conn.conversationWanted.has(paneId)) ports.send({ type: "conversation-watch", pane_id: paneId, enabled: true });
       }
     }
     if (conn.features.has("watch")) {

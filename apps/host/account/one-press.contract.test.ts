@@ -640,6 +640,26 @@ test("the completion receipt is kept until the service takes it or says its list
   expect(kept()).toBeNull();
 });
 
+test("a bound PC's completion receipt the service did not take is sent again after its next pull, and the directory then shows it completed", async () => {
+  // the first read asks about the listing, then the receipt is sent: both fail once the service is down
+  let refuse = 2;
+  const f = await pc({ accountFetch: async (request, service) => {
+    if (pathOf(request) === "/v1/pc/complete" && refuse-- > 0) return Response.json({ error: { code: "unavailable", message: "down" } }, { status: 503 });
+    return await service.fetch(request);
+  } });
+  await setUpFor(f, "acct_1");
+  await admitAt(f, "acct_1");
+  expect((await press(f, "acct_1")).status).toBe(200);
+  const serverId = f.app.context.services.relay.currentIdentity()!.server_id;
+  const completedAt = async () => {
+    const answer = await f.account.fetch(new Request("https://account.test/v1/pcs", { headers: { authorization: `Bearer ${f.account.issueToken("acct_1")}` } }));
+    return ((await answer.json()) as { pcs: { server_id: string; completed_at?: string | null }[] }).pcs.find((listed) => listed.server_id === serverId)?.completed_at;
+  };
+  expect(await completedAt()).toBeNull();
+  await f.app.context.services.accountMailbox.pull();
+  expect(await completedAt()).toEqual(expect.any(String));
+});
+
 test.each([
   ["no listing ID", (body: Record<string, unknown>) => { const { listing_id: _listing, ...rest } = body; return rest; }],
   ["a null listing ID", (body: Record<string, unknown>) => ({ ...body, listing_id: null })],

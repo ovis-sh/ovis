@@ -69,7 +69,7 @@ const taken = (): Read[] => reads.splice(0);
 /** Settings' row of that PC, which offers Remove PC only for a saved pairing. */
 async function rows(): Promise<() => boolean> {
   const machine = { id: otherPcId(PC), kind: "relay", name: "Den", enabled: true, state: "connected", snapshot: null, error: null, server_id: PC } as unknown as Machine;
-  await page.render(<SettingsProvider><MyPcRows machines={[machine]} accountPcs={null} accountReachable={false} onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} /></SettingsProvider>);
+  await page.render(<SettingsProvider><MyPcRows machines={[machine]} accountPcs={null} onAccountChanged={noop} relayKey="" watching={false} /></SettingsProvider>);
   return () => page.container.querySelector(".devices-row-menu") !== null;
 }
 

@@ -23,7 +23,7 @@ import type { FileInfo } from "../../../../packages/protocol/protocol.ts";
 import { MAX_EDITABLE_TEXT_BYTES } from "../../../../packages/protocol/files.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { errorFrom } from "../lib/api.ts";
-import { formatBytes } from "../lib/bridgeProgress.ts";
+import { formatBytes } from "../lib/formatBytes.ts";
 import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { useOpeningPaneLane } from "../lib/chatLane.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
@@ -109,7 +109,7 @@ export interface FileViewerProps {
   onKind?: (kind: ViewedKind, path: string) => void;
   /** moves a popup's file beside its pane, where it can stand there */
   onShowBeside?: (() => void) | undefined;
-  /** this browser drives the PC (not a watching device, a Portal visitor or an open LAN window): with Settings → Edit text files on, a text file can be edited */
+  /** this browser drives the PC (not a watching device or an open LAN window): with Settings → Edit text files on, a text file can be edited */
   editable?: boolean;
 }
 
@@ -432,8 +432,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   // A PDF is shown by the browser's own viewer (zoom, find, print) where that draws every page in a frame: a
   // desktop browser. Elsewhere PdfView draws the pages itself: Chrome on Android and Android's WebView have no
   // built-in viewer (pdfViewerEnabled false) and draw nothing in a frame, and iOS Safari and the app's WebKit
-  // views (a touch screen) draw only the first page there. The desktop app's window says for itself
-  // whether it has the viewer (pdfViewerEnabled).
+  // views (a touch screen) draw only the first page there.
   const touch = useMediaQuery("(pointer: coarse)");
   const builtInPdf = navigator.pdfViewerEnabled === true && !touch && (!relay || getTransport().kind === "relay");
   const download = useResourceUrlState(savedHere || info === null || mediaDownload ? null : fileUrl(info.path, paneId, true));

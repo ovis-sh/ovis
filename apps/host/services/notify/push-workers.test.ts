@@ -29,46 +29,43 @@ let pushes: ReturnType<typeof watchPushes>;
 beforeEach(async () => { stateDir = mkdtempSync(join(tmpdir(), "ovis-push-")); fake = await startFakePushService(); pushes = watchPushes(); });
 afterEach(async () => { pushes.stop(); await fake.stop(); rmSync(stateDir, { recursive: true, force: true }); });
 
-/** One phone and one chat destination with the same choices, on a clock moved by hand. `says`: what each pane says of its finish. */
+/** One phone, on a clock moved by hand. `says`: what each pane says of its finish. */
 function phone(prefs: AlertPrefs = EVERY) {
   const says = new Map<string, FinishAlert>();
   const at = { inUse: false, linked: true };
   const clock = handClock(() => pushes.over());
-  const chat: string[] = [];
   const push = createPushService({
     loopbackHttp: true, stateDir, clock, now: () => clock.now(), inUse: () => at.inUse, linked: () => at.linked, finishAlert: (machineId, paneId) => says.get(machineId === "local" ? paneId : `${machineId} ${paneId}`),
-    webhook: { prefs: () => prefs, wants: () => true, generation: () => 0, destination: () => "chat", send: ({ kind, current }) => { if (current?.() !== false) chat.push(kind); } },
   });
   push.subscribe(fake.subscription, prefs);
   push.seed([pane(WORKER), pane(LEAD)]);
   const told = (): string[] => fake.received.map(({ payload }) => payload.body);
-  return { push, clock, says, at, chat, told };
+  return { push, clock, says, at, told };
 }
 
 describe("a worker's finish", () => {
-  it("rings neither phone nor chat once the agent that gave the task told its own", async () => {
-    const { push, clock, says, told, chat } = phone();
+  it("does not ring where the agent that gave the task had told its own", async () => {
+    const { push, clock, says, told } = phone();
     says.set(WORKER, "told");
     await push.onStatus(WORKER, "done");
     await clock.to(60 * MINUTE);
-    expect([told(), chat]).toEqual([[], []]);
+    expect(told()).toEqual([]);
   });
 
   it("waits for that agent as long as it takes, and rings once it is anybody's", async () => {
-    const { push, clock, says, told, chat } = phone();
+    const { push, clock, says, told } = phone();
     says.set(WORKER, "held");
     says.set(LEAD, "held");
     await push.onStatus(WORKER, "done");
     await push.onStatus(LEAD, "done");
     await clock.to(40 * MINUTE);
-    expect([told(), chat]).toEqual([[], []]);
+    expect(told()).toEqual([]);
     says.delete(LEAD);
     await clock.to(41 * MINUTE);
     expect(fake.received.map(({ payload }) => payload.pane_id)).toEqual([LEAD]);
     says.delete(WORKER);
     await clock.to(42 * MINUTE);
     expect(fake.received.map(({ payload }) => payload.pane_id)).toEqual([LEAD, WORKER]);
-    expect(chat).toEqual(["done", "done"]);
     await clock.to(90 * MINUTE);
     expect(told()).toHaveLength(2);
   });
@@ -88,13 +85,13 @@ describe("a worker's finish", () => {
   });
 
   it("does not ring once that agent told its own finish", async () => {
-    const { push, clock, says, told, chat } = phone();
+    const { push, clock, says, told } = phone();
     says.set(WORKER, "held");
     await push.onStatus(WORKER, "done");
     await clock.to(4 * MINUTE);
     says.set(WORKER, "told");
     await clock.to(60 * MINUTE);
-    expect([told(), chat]).toEqual([[], []]);
+    expect(told()).toEqual([]);
   });
 
   it("is not tried again after a failed push once that agent has it", async () => {
@@ -124,25 +121,23 @@ describe("a worker's finish", () => {
     expect(fake.tries).toBe(6);
   });
 
-  it("does not ring a device or a chat that gave the choice up before it went out", async () => {
-    const prefs = { ...EVERY, workers: true };
-    const { push, clock, says, chat } = phone(prefs);
+  it("does not ring a device that gave the choice up before it went out", async () => {
+    const { push, clock, says } = phone({ ...EVERY, workers: true });
     says.set(WORKER, "told");
     await push.onStatus(WORKER, "done");
     await clock.to(5_000);
-    prefs.workers = false;
     push.subscribe(fake.subscription, EVERY);
     await clock.to(60 * MINUTE);
-    expect([fake.received.length, chat]).toEqual([0, []]);
+    expect(fake.received).toHaveLength(0);
   });
 
   it("rings a device that asked for it, and no other", async () => {
-    const { push, clock, says, chat } = phone();
+    const { push, clock, says } = phone();
     push.subscribe({ ...fake.subscription, endpoint: `${fake.subscription.endpoint}-2` }, { ...EVERY, workers: true });
     says.set(WORKER, "told");
     await push.onStatus(WORKER, "done");
     await clock.to(60 * MINUTE);
-    expect([fake.received.length, chat]).toEqual([1, []]);
+    expect(fake.received).toHaveLength(1);
   });
 
   it("waits five minutes at most for the word of a PC that is out of reach", async () => {
@@ -171,7 +166,7 @@ describe("a worker's finish", () => {
 });
 
 it.each(["told", "held"] as const)("a worker whose finish is %s still tells its questions and errors", async (word) => {
-  const { push, clock, says, told, chat } = phone();
+  const { push, clock, says, told } = phone();
   says.set(WORKER, word);
   await push.onStatus(WORKER, "blocked");
   await clock.to(MINUTE);
@@ -180,42 +175,41 @@ it.each(["told", "held"] as const)("a worker whose finish is %s still tells its 
   await push.onFailed(WORKER);
   await clock.to(2 * MINUTE);
   expect(told()).toEqual(["waiting for your input", "stopped on an error"]);
-  expect(chat).toEqual(["input", "error"]);
 });
 
 it.each([["told", 0], ["held", 1], [undefined, 1]] as const)("a terminal that ends as its finish is %s rings %d time(s)", async (word, times) => {
-  const { push, clock, told, chat } = phone();
+  const { push, clock, told } = phone();
   await push.onEnded(WORKER, "local", word);
   await clock.to(MINUTE);
-  expect([told().length, chat.length]).toEqual([times, times]);
+  expect(told()).toHaveLength(times);
 });
 
 it.each([["long", 1], [undefined, 0]] as const)("a turn of a few seconds that ends as %s rings %d time(s) where only long ones do", async (word, times) => {
-  const { push, clock, says, told, chat } = phone(DEFAULT);
+  const { push, clock, says, told } = phone(DEFAULT);
   await push.onStatus(LEAD, "idle");
   await push.onStatus(LEAD, "working");
   await clock.to(5_000);
   if (word) says.set(LEAD, word);
   await push.onStatus(LEAD, "done");
   await clock.to(60 * MINUTE);
-  expect([told().length, chat.length]).toEqual([times, times]);
+  expect(told()).toHaveLength(times);
 });
 
 it.each([["long", 1], [undefined, 0]] as const)("a turn of a few seconds that waited for another agent and is %s then rings %d time(s) where only long ones do", async (word, times) => {
-  const { push, clock, says, told, chat } = phone(DEFAULT);
+  const { push, clock, says, told } = phone(DEFAULT);
   await push.onStatus(LEAD, "idle");
   await push.onStatus(LEAD, "working");
   await clock.to(5_000);
   says.set(LEAD, "held");
   await push.onStatus(LEAD, "done");
   await clock.to(40 * MINUTE);
-  expect([told(), chat]).toEqual([[], []]);
+  expect(told()).toEqual([]);
   if (word) says.set(LEAD, word); else says.delete(LEAD);
   await clock.to(60 * MINUTE);
-  expect([told().length, chat.length]).toEqual([times, times]);
+  expect(told()).toHaveLength(times);
 });
 
-/** An agent at work and those it gives tasks to, told to the real rule, the phone and the chat as the server tells them. */
+/** An agent at work and those it gives tasks to, told to the real rule and the phone as the server tells them. */
 function crew() {
   // errors off, so that nothing but a finish can tell of the work
   const all = phone({ ...DEFAULT, error: false });
@@ -287,7 +281,7 @@ describe("ten minutes of work whose agent finished for nobody", () => {
     const all = await handedOver();
     await happens(all);
     await all.clock.to(90 * MINUTE);
-    expect([all.rang(), all.chat.filter((kind) => kind !== "error")]).toEqual([[WORKER], ["done"]]);
+    expect(all.rang()).toEqual([WORKER]);
   });
 
   it("is told by the other's next finish when that one went on before its own was told", async () => {
@@ -299,12 +293,12 @@ describe("ten minutes of work whose agent finished for nobody", () => {
     await all.clock.to(at(40));
     await all.is(LEAD, "done");
     await all.clock.to(90 * MINUTE);
-    expect([all.rang(), all.chat]).toEqual([[LEAD], ["done"]]);
+    expect(all.rang()).toEqual([LEAD]);
   });
 });
 
 it("work whose terminal ended rings as the short turn of the one that gave it, once the agent above that one is closed", async () => {
-  const { push, clock, workers, is, task, finishes, rang, chat } = crew();
+  const { push, clock, workers, is, task, finishes, rang } = crew();
   await is(OTHER, "working");
   task("t0", LEAD, "accepted", OTHER);
   task("t1", WORKER, "accepted");
@@ -325,7 +319,7 @@ it("work whose terminal ended rings as the short turn of the one that gave it, o
   workers.left(OTHER);
   push.closed(OTHER);
   await clock.to(90 * MINUTE);
-  expect([rang(), chat]).toEqual([[LEAD], ["done"]]);
+  expect(rang()).toEqual([LEAD]);
 });
 
 /**

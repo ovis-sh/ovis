@@ -1,0 +1,73 @@
+import type { Pane, Pc, Status, Workspace } from "../protocol/v1.ts";
+import type { Grid, Terminal } from "./terminal.ts";
+
+/** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
+export interface Reading {
+  version: string;
+  workspaces: Workspace[];
+  panes: Pane[];
+}
+
+/** What a runtime says now of the agent in one pane. */
+export interface State {
+  /** The runtime's word for it. */
+  agent: string;
+  status: Status;
+  /** Another one after each change of the status, also where it is blocked again by the time somebody looks. */
+  mark: string;
+  /** Since when it has this status, where the runtime says so. */
+  since: number | null;
+}
+
+/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`). */
+export type Input = { text: string } | { key: string };
+
+/** What a runtime knows of the program in front of a pane. */
+export interface Running {
+  folder: string;
+  /** The processes in front, the program's own first. herdr-core tells one, and none where a shell script stands before the program. */
+  processes: { pid: number; argv: string[] }[];
+  /** The conversation its agent reported: an id, or a file. */
+  session: string | null;
+}
+
+/** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
+export interface Runtime {
+  readonly kind: Pc["runtime"];
+  read(): Promise<Reading>;
+  /** null for a pane without an agent. */
+  state(pane: string): Promise<State | null>;
+  /** What a pane shows, a line per row with its colours (SGR). The last row is the last one now, wherever somebody scrolled to. */
+  screen(pane: string): Promise<string>;
+  /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. Of a program on the alternate screen, its screen. */
+  history(pane: string, lines: number): Promise<string>;
+  /** Types at once. When it fails, nobody knows whether the input arrived. */
+  type(pane: string, input: Input): Promise<void>;
+  running(pane: string): Promise<Running>;
+  /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
+  open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
+  /** Whether somebody looks at it who is not here, as far as the runtime tells. */
+  watched(pane: string): Promise<boolean>;
+  /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */
+  seen(pane: string, since: number | null): Promise<boolean>;
+}
+
+/** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */
+export const pasted = (text: string): string =>
+  `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
+
+/** A path's last part, a Windows path's too. */
+export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/**
+ * What a shell calls its terminal: `user@host:~/shop`, or a path. An agent that has not named its own leaves that there.
+ * "/review the login" is a task, and "/tmp" may be one: only the pane's own folder tells (titleOf).
+ */
+const SHELL_TITLE = /^[^:@\s]+@[^:@\s]+:|^~([\\/]|$)|^\/[^\s/]+\/|^[A-Za-z]:[\\/]/;
+
+/**
+ * What a pane is called: the name somebody gave it, else what its agent says it works on, without the sign some agents
+ * set before it ("✳ Fix the login"), else its folder.
+ */
+export const titleOf = (given: string | null | undefined, agent: Pane["agent"], said: string | null | undefined, folder: string): string =>
+  given || (agent === null || SHELL_TITLE.test(said ?? "") || said === folder ? "" : said?.replace(/^[\p{S}\p{Po}]\s+/u, "").trim()) || folderName(folder);

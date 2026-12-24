@@ -1,0 +1,89 @@
+import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import type { Records } from "../agent.ts";
+import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+
+const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+
+/** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
+const of: Records["of"] = async ({ folder, processes, session }) => {
+  const names: string[] = [];
+  for (const { pid, argv } of processes) {
+    const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
+    if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
+    names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
+  }
+  const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
+  const projects = await readdir(join(home(), "projects")).catch(() => []);
+  const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
+  const found = await Promise.all(files.map(async ({ project, name }) => {
+    const path = join(home(), "projects", project, name);
+    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, named: ids.includes(name.slice(0, -6)) }), () => null);
+  }));
+  const there = found.flatMap((file) => file ?? []);
+  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20);
+  return [...new Set([...there.filter(({ named }) => named), ...newest].map(({ path }) => path))];
+};
+
+async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
+  const project = folder.replace(/[^A-Za-z0-9]/g, "-");
+  const names = await readdir(join(home(), "projects", project)).catch(() => []);
+  return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
+}
+
+/** What a line says to a person. Claude keeps much more in it: its reminders to itself, its subagents' talk, its counts. */
+function tell(line: Json): Told[] {
+  const at = Date.parse(line["timestamp"]) || null;
+  const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim() }] : [];
+  /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
+  const said = (text: string, origin: Json | undefined): Told[] => {
+    const tagged = (tag: string): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(text)?.[1];
+    if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) return note(tagged("summary"));
+    if (origin?.["kind"] === "peer") return note(origin["body"] ?? text);
+    if (line["isMeta"]) return [];
+    const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [] }] : [];
+    if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
+    if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
+    if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text));
+    if (!origin && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1));
+    // a long paste stands in tags for the model, and without them on the screen
+    return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
+  };
+  if (line["isSidechain"] || line["isCompactSummary"]) return [];
+  const content = line["message"]?.content;
+  const blocks: Json[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
+  switch (line["type"]) {
+    case "user":
+      // a picture without a word is a message too
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
+      return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
+        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]) }]
+        : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
+    // a message that was sent while Claude worked
+    case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
+    case "assistant": return blocks.flatMap((block): Told[] => {
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
+      const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
+      if (!text.trim()) return [];
+      // what the API refused, and what Claude Code says in the model's place
+      if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
+      return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }];
+    });
+    case "system": return line["subtype"] === "local_command" ? note(printed(line["content"])) : note(line["content"]);
+    default: return [];
+  }
+}
+
+const textOf = (content: unknown): string => typeof content === "string" ? content
+  : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";
+
+/** What a command printed, without the tags around it; null for the command's own echo. */
+const printed = (text: string): string | null =>
+  /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
+
+export const records = jsonlRecords({
+  of, tell,
+  place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
+    : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
+});

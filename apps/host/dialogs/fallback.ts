@@ -1,9 +1,8 @@
 import type { DialogReader } from "./registry.ts";
 import { type InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { CLAUDE_DIALOG_RULE_RE, CLAUDE_MORE_LINES_RE } from "./claude-keys.ts";
-import { copilotQuestionPanel } from "./copilot-question.ts";
 import { createHash } from "node:crypto";
-import { type AnswerStep, type CardWords, KEY, type MenuRow, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, normalizeText, own, parseNumberedRows, plainLines, publicPrompt, sequentialRows, parsedByPublicPrompt } from "./shared.ts";
+import { type AnswerStep, type CardWords, KEY, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, own, parseNumberedRows, plainLines, publicPrompt, sequentialRows } from "./shared.ts";
 
 const ASKED_RE = /\?\s*(?:[([][^)\]]*[)\]])?\s*$/;
 
@@ -12,12 +11,10 @@ const YES_NO_RE = /[([]\s*y(?:es)?\s*\/\s*n(?:o)?\s*[)\]]\s*[:?]?\s*$/i;
 const ARROWS_RE = /[↑↓]|\barrow keys\b/i;
 
 /**
- * The refusal row of Copilot's and Letta's approval dialogs (Copilot 1.0.109, Letta Code 0.34.23): "3. No, and tell
- * Copilot what to do differently (Esc to stop)", "3. No, and tell Letta Code what to do differently". Neither takes
- * its typed number (Copilot moves its cursor there, Letta ignores it); Esc refuses in both (#4570).
+ * The refusal row of Letta's approval dialog (Letta Code 0.34.23): "3. No, and tell Letta Code what to do
+ * differently". Letta ignores its typed number; Esc refuses (#4570).
  */
 const ESCAPE_REFUSAL_ROW_RE: Readonly<Record<string, RegExp>> = {
-  copilot: /^No, and tell Copilot what to do differently\b/,
   letta: /^No, and tell Letta Code what to do differently$/,
 };
 
@@ -61,11 +58,6 @@ function grokPermissionPanel(rows: string[]): string[] | null {
  * ("Enter recovery code", "Enter your phone number", "Press any key").
  */
 const MENU_HINT_RE = /\b(?:select|choose|pick|confirm|navigate|move|esc|cancel)\b|[↑↓↵⏎]|\b(?:enter|type)\s+(?:(?:a|an|the)\s+)?number\b|\b\d\s*[-–]\s*\d\b/i;
-
-const GJC_SELECT_HINT_RE = /^(?:\[↑↓ to navigate, enter to select, esc to (?:cancel|go back)\]|up\/down navigate\s+enter select(?:\s+←\/→ question)?\s+esc cancel|↑\/↓ select\s+enter(?:\s+←\/→ question)?\s+esc\s+PgUp\/PgDn\/Ctrl\+u\/d: question · Wheel: transcript)$/i;
-
-/** GJC also uses the Nerd Font chevron for its active question row. */
-const GJC_SELECTED_RE = /^[❯›>]\s*/;
 
 const INPUT_FIELD_RE = /:\s*\S{0,3}$/;
 
@@ -127,7 +119,7 @@ function steadyReader(agent: string, shown: string[]): SteadyReader {
   return { read: (other) => other === line ? steady : other, working: at };
 }
 
-/** A spinner of braille frames as maki and kimi draw it at the start of a row: one frame and a space. */
+/** A spinner of braille frames as maki draws it at the start of a row: one frame and a space. */
 const BRAILLE_SPINNER = "[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]";
 
 /** an elapsed time as agents draw it: "7.4s", "59s", "1m 06s", "01m05s", "1h 2m 3s" */
@@ -139,12 +131,10 @@ const ELAPSED = String.raw`(?:\d+h ?)?(?:\d+m ?)?\d+(?:\.\d+)?s`;
  * blanked, every word kept. A rule is applied only when exactly one shown line has its shape, so two rows of a menu
  * that happen to look alike are read as written; `each` applies to every row with the shape, for a tool row an agent
  * can draw more than once. A spinner frame is blanked only on the rows it was recorded on: frames that start a
- * menu's rows may be its selection mark. Recorded from Copilot 1.0.109, Grok 1.0.77,
- * Hermes 0.21.5, Muse 1.4.14, maki, kimi and dsh-tui as the agent lab runs them (2026-11-12).
+ * menu's rows may be its selection mark. Recorded from Grok 1.0.77,
+ * Hermes 0.21.5, maki and dsh-tui as the agent lab runs them (2026-11-12).
  */
 const WAITING_LINES: Readonly<Record<string, readonly WaitingLine[]>> = {
-  // "○ Asking user Waiting for response      36s"
-  copilot: [{ pattern: /^(○ \S(?:.*\S)?) {2,}(?:\d+h )?(?:\d+m )?\d+s$/u, steady: "$1 <time>" }],
   // "◆ Waiting on answers for Option A or option B?      7.4s ⇣21.5k [stop]"
   grok: [
     { pattern: /^(◆ Waiting on answers for \S(?:.*\S)?) {2,}(?:\d+m )?\d+(?:\.\d+)?s [⇣↓][\d.]+[kKmM]? \[stop\]$/u, steady: "$1 <time> <tokens> [stop]" },
@@ -163,20 +153,12 @@ const WAITING_LINES: Readonly<Record<string, readonly WaitingLine[]>> = {
     // "☤ gpt-6-luna │ 12.7K/1.1M │ … │ ⏱ 1m 2s   ─ Use your…"
     { pattern: new RegExp(`^☤ ([^│\\s][^│]*?) │ (?:.* │ )?⏱ ${ELAPSED}(?: {2,}(\\S.*))?$`, "u"), steady: (_all, model, echo) => `☤ ${model} <status>${echo ? ` ${echo}` : ""}` },
   ],
-  // "◈ Request user input Color — running (59s)", its glyph turning ◆/◈/◇
-  muse: [
-    { pattern: new RegExp(`^[◆◈◇] (\\S(?:.*\\S)?) — running \\(${ELAPSED}\\)$`, "u"), steady: "◈ $1 — running (<time>)" },
-    // over its approval dialog, while the call waits (Muse 1.4.25): "◇ Calling tools (21s · esc to interrupt)"
-    { pattern: new RegExp(`^[◆◈◇] (\\S(?:.*\\S)?) \\(${ELAPSED} · esc to interrupt\\)$`, "u"), steady: "◈ $1 (<time> · esc to interrupt)" },
-  ],
   maki: [
     // its tool row: "⠏ bash> List directory contents    16:34:03"
     { pattern: new RegExp(`^${BRAILLE_SPINNER} (\\S+> \\S.* \\d{2}:\\d{2}:\\d{2})$`, "u"), steady: "<spinner> $1", each: true },
     // its status bar: "⠇ [BUILD]../lab-maki  anthropic/… $0.001"
     { pattern: new RegExp(`^${BRAILLE_SPINNER} (\\[[A-Z]+\\]\\s*\\S.*)$`, "u"), steady: "<spinner> $1" },
   ],
-  // "⠋ Using Shell (ls -la)"
-  kimi: [{ pattern: new RegExp(`^${BRAILLE_SPINNER} (Using \\S+ \\(.*\\))$`, "u"), steady: "<spinner> $1", each: true }],
   // the tool call its permission dialog asks about, above it, its spinner turning: "┃  ⠧ echo matrix > denied.txt" (OpenCode 2.4.5)
   opencode: [{ pattern: new RegExp(`^(┃ +)${BRAILLE_SPINNER} (\\S.*)$`, "u"), steady: "$1<spinner> $2", each: true }],
   // "🌖 Checking with you · 50s · ↑ 11.3k · ↓ 18 tokens", its moon turning
@@ -203,46 +185,10 @@ function waitingReader(rules: readonly WaitingLine[], shown: string[]): SteadyRe
 interface SteadyReader {
   read(line: string): string;
   working: number | number[] | null;
-  dialog?: true;
 }
 
 /** A dialog known to be all that is asked: every line of it as the screen has it. */
-const AS_DRAWN: SteadyReader = { read: (line) => line, working: null, dialog: true };
-
-/** The keys Copilot's dialog names under its options when it shows the whole of what it asks (1.0.109 to 1.0.130). */
-const COPILOT_WHOLE_HINT = "↑/↓ to navigate · enter to select · esc to cancel";
-
-/**
- * The rows of what Copilot asks, where that ends the screen and is shown whole: its approval, a box of a title over a
- * rule, the file and its diff, the command or the path, then the question, the options and the keys, with a blank row
- * between each; or its question's panel. That is what the person decides on, so it is all the card shows, and its id
- * takes every row of it as drawn: a line of the diff that looks like Copilot's timer, its logo or a running tool is the
- * file's.
- *
- * Null for anything else, which is read as any screen is: a box taller than the pane, which shows only its start and
- * names keys to scroll it, one with another hint, or with nothing but its question under the rule.
- */
-function copilotDialog(lines: string[], shown: number[]): number[] | null {
-  const panel = copilotQuestionPanel(lines);
-  if (panel) return shown.filter((index) => index > panel.top && index < panel.bottom);
-  const bottom = findLastIndex(lines, (line) => line.trim() !== "");
-  const edge = /^( *)╰(─+)╯$/u.exec(lines[bottom]?.trimEnd() ?? "");
-  if (!edge) return null;
-  const top = findLastIndex(lines.slice(0, bottom), (line) => line.trimEnd() === `${edge[1]}╭${edge[2]}╮`);
-  const inside = lines.slice(top + 1, bottom);
-  if (top < 0 || !inside.every((line) => line.startsWith(`${edge[1]}│`) && line.trimEnd().endsWith("│"))) return null;
-  const blocks: number[][] = [[]];
-  for (const [at, line] of inside.entries()) {
-    if (cleanLine(line) !== "") blocks.at(-1)!.push(top + 1 + at);
-    else if (blocks.at(-1)!.length > 0) blocks.push([]);
-  }
-  const [keys, options] = [blocks.at(-1)!, blocks.at(-2) ?? []];
-  const rule = blocks[0]!.findIndex((index) => isDivider(lines[index]!));
-  const subject = [...blocks[0]!.slice(rule + 1), ...blocks.slice(1, -3).flat()];
-  return blocks.length >= 4 && rule > 0 && subject.length > 0 && NUMBERED_OPTION_RE.test(cleanLine(lines[options[0]!]!))
-    && keys.map((index) => cleanLine(lines[index]!)).join(" ") === COPILOT_WHOLE_HINT
-    ? shown.filter((index) => index > top && index < bottom) : null;
-}
+const AS_DRAWN: SteadyReader = { read: (line) => line, working: null };
 
 /**
  * The rows of a dialog of Claude Code's that no reader knows: all that stands under the rule over it, whatever its keys
@@ -273,27 +219,8 @@ const claudeRowOver = (line: string): string => cleanLine(line)
 interface OwnDialog { rows(lines: string[], shown: number[]): number[] | null; over(line: string): string }
 
 const OWN_DIALOG: Readonly<Record<string, OwnDialog>> = {
-  copilot: { rows: copilotDialog, over: (line) => copilotRowOver(cleanLine(line)) },
   claude: { rows: claudeDialog, over: claudeRowOver },
 };
-
-/** What Copilot's dialog on `screen` says (copilotDialog), or null where there is none. */
-export function copilotDialogText(screen: string): string | null {
-  const lines = Bun.stripANSI(screen).split(/\r?\n/);
-  return copilotDialog(lines, [...lines.keys()])?.map((index) => cleanLine(lines[index]!)).join("\n") ?? null;
-}
-
-/**
- * A row of a call of Copilot's, above what it asks. The mark of a call that runs beside the asking one turns about ten
- * times a second as long as Copilot waits ("◉ Searched **\/*.txt in .", 1.0.121 and 1.0.130), and the row of its own
- * question gets a clock after some seconds ("○ Asking user Pick a color      14s"). Only there: in a menu, a filled and a
- * hollow mark are its rows' own.
- */
-const COPILOT_CALL_ROW_RE = /^[●◉◎○] (\S.*?)(?: {2,}(?:\d+h )?(?:\d+m )?\d+s)?(?: +(┃))?$/u;
-
-/** A row above what Copilot asks, without what it draws again while it waits. */
-const copilotRowOver = (line: string): string => line.replace(COPILOT_LOGO_OVER_RE, logoRow)
-  .replace(COPILOT_CALL_ROW_RE, (_all, words: string, bar: string | undefined) => `● ${words}${bar === undefined ? "" : ` ${bar}`}`);
 
 export function parseFallbackPrompt(agent: string, screen: string): InteractivePrompt {
   const lines = Bun.stripANSI(screen).split(/\r?\n/);
@@ -303,9 +230,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
   // the screen above the dialog stays in the id: with the same command asked once more, only that tells the two apart
   const over = dialog ? drawn.filter((index) => index < dialog[0]!) : [];
   const steady = dialog ? AS_DRAWN : steadyReader(agent, shown.map((index) => cleanLine(lines[index]!)));
-  // GJC's exact selector first: a label of its that starts with a number is still moved to, never typed
-  const selectionMenu = fallbackGjcSelectionMenu(agent, lines, shown);
-  const menu = selectionMenu ? null : fallbackMenu(lines.map(unboxed), shown);
+  const menu = fallbackMenu(lines.map(unboxed), shown);
   if (menu) {
     const above = shown.filter((index) => index < menu.start).map((index) => cleanLine(lines[index]!));
     const question = [...above].reverse().find((line) => ASKED_RE.test(line)) ?? above.at(-1);
@@ -331,48 +256,7 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
       responder: "fallback-menu", menuLabels: choices.map(({ label }) => label), selectedIndex: 0,
       rejectWithEscapeIndex: escapeRow,
       optionSteps: choices.map(({ steps }) => steps),
-    }, steadyFields(agent, question, body, steady)));
-  }
-  if (selectionMenu) {
-    let headEnd = selectionMenu.start;
-    while (headEnd > 0 && (!cleanLine(lines[headEnd - 1]!) || isDivider(lines[headEnd - 1]!))) headEnd -= 1;
-    // GJC's question dialog has its own opening border before the title. The transcript and
-    // ticking status above it do not belong to this asking. Its outer borders are unindented
-    // and identical; Markdown title rules have left padding. Keep every title paragraph inside,
-    // including approval details; without the matching frame keep the whole screen.
-    const closing = lines[findLastIndex(lines, (line) => Boolean(line.trim()))]?.trimEnd();
-    const border = closing && isDivider(closing) && !/^\s/.test(closing)
-      ? findLastIndex(lines.slice(0, headEnd), (line) => line.trimEnd() === closing)
-      : -1;
-    const dialogShown = border < 0 ? shown : shown.filter((index) => index > border);
-    const above = dialogShown.filter((index) => index < selectionMenu.start).map((index) => cleanLine(lines[index]!));
-    let headStart = headEnd;
-    while (headStart > 0 && cleanLine(lines[headStart - 1]!) && !isDivider(lines[headStart - 1]!)) headStart -= 1;
-    const heading = lines.slice(headStart, headEnd).map((line) => cleanLine(line));
-    const question = [...heading].reverse().find((line) => ASKED_RE.test(line)) ?? heading.at(-1);
-    const choiceRows = new Set(selectionMenu.rows.map((row) => row.lineIndex));
-    const customRows = selectionMenu.rows.flatMap((row, index) => /^(?:\d+\.\s*)?Other \(type your own\)$/i.test(row.label) ? [index] : []);
-    const customIndex = customRows.length === 1 ? customRows[0]! : null;
-    const choices = [
-      ...selectionMenu.rows.map((row, index) => ({
-        label: row.label,
-        steps: keySteps([...navigationKeys(index - selectionMenu.selectedIndex), KEY.enter]),
-      })),
-      { label: "Esc", steps: keySteps([KEY.escape]) },
-    ];
-    const body = withoutLine(above, question);
-    return screenCard(lines, dialogShown, over, steady, finishPrompt(agent, {
-      kind: "menu", fallback: true, title: own("Waiting for your answer"), question: question ?? own("The agent is waiting for your answer."),
-      body,
-      options: choices.map(({ label }) => ({ label, description: null })),
-      multi_select: false, custom_option_index: customIndex,
-    }, {
-      responder: "fallback-gjc-menu", menuLabels: choices.map(({ label }) => label), selectedIndex: selectionMenu.selectedIndex,
-      customMenuIndex: customIndex,
-      optionSteps: choices.map(({ steps }) => steps),
-      gjcTitleRows: above,
-      ...(border >= 0 && closing ? { gjcTitleWidth: closing.length } : {}),
-    }, steadyFields(agent, question, body, steady)), choiceRows);
+    }, steadyFields(question, body, steady)));
   }
   const last = shown.slice(-16).map((index) => cleanLine(lines[index]!));
   // letters and arrows only for the prompt's own last lines, never while an input box ends the
@@ -402,42 +286,11 @@ export function parseFallbackPrompt(agent: string, screen: string): InteractiveP
     responder: "fallback-keys", menuLabels: choices.map(({ label }) => englishOf(label)), selectedIndex: 0,
     checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
     optionSteps: choices.map(({ steps }) => steps),
-  }, steadyFields(agent, question, body, steady)));
+  }, steadyFields(question, body, steady)));
 }
 
-function steadyFields(agent: string, question: string | undefined, body: string | null, steady: SteadyReader): Partial<Pick<InteractivePrompt, "question" | "body">> {
-  return { ...(question === undefined ? {} : { question: steady.read(question) }), body: body === null ? null : body.split("\n").map((line) => steady.dialog ? line : tickless(agent, steady.read(line))).join("\n") };
-}
-
-/**
- * Copilot's banner logo (Copilot 1.0.109), which it animates while a prompt of its waits: a drawing at the start of a
- * banner row, before the row's own words and the panel's `│` ("╰─╯╰─╯  Copilot v1.0.109 uses AI.  │  Use the tabs…").
- * Only that drawing, on a row whose words are the banner's own (each of its four rows, as recorded), reads as one mark; the words after it stay. Drawing glyphs anywhere else are
- * read as written: a glyph may mark a menu's selected row ("██ Delete" against "░░ Keep"), and no rule tells it from a
- * drawing, so only an animation known to the letter is read as steady.
- */
-const COPILOT_LOGO_ROW_RE = /^[\u2500-\u259f\u2800-\u28ff](?:[\u2500-\u259f\u2800-\u28ff ]*[\u2500-\u259f\u2800-\u28ff])?(\s+(?:(?:Copilot v\S+ uses AI\.|Check for mistakes\.)\s+)?│(?:\s+(?:Getting started|Use the tabs above to explore your sessions and pull requests|\/model — Switch models across providers, or use Copilot Fusion))?)\s*$/u;
-
-/**
- * The same with any tip beside the logo ("/init — Initialize Copilot instructions…", 1.0.121) and a scrollbar after it.
- * Only for the rows above a dialog known to be whole: elsewhere a row may be one of what is asked, its drawing included.
- */
-const COPILOT_LOGO_OVER_RE = /^[\u2500-\u259f\u2800-\u28ff](?:[\u2500-\u259f\u2800-\u28ff ]*[\u2500-\u259f\u2800-\u28ff])?(\s+(?:(?:Copilot v\S+ uses AI\.|Check for mistakes\.)\s+)?│(?:\s+(?:Getting started|Use the tabs above to explore your sessions and pull requests|\/[a-z-]+ — [^│┃]*[^│┃\s]))?(?:\s+│\s+┃)?)\s*$/u;
-
-const logoRow = (_all: string, rest: string): string => `<logo>${rest.replace(/\s+/g, " ")}`;
-
-function tickless(agent: string, line: string): string {
-  return agent === "copilot" ? line.replace(COPILOT_LOGO_ROW_RE, logoRow) : line;
-}
-
-const gjcMenuIdentities = new WeakMap<ParsedPrompt, string>();
-
-/** A gjc selector's card with other words shown (apps/host/panes/gjc-ask.ts): its id, keys and custom-editor identity stay the screen's. */
-export function gjcMenuShown(parsed: ParsedPrompt, shown: Pick<ParsedPrompt, "question" | "body" | "options" | "text_format" | "gjcCall">): ParsedPrompt {
-  const next = { ...parsed, ...shown };
-  const identity = gjcMenuIdentities.get(parsed);
-  if (identity !== undefined) gjcMenuIdentities.set(next, identity);
-  return next;
+function steadyFields(question: string | undefined, body: string | null, steady: SteadyReader): Partial<Pick<InteractivePrompt, "question" | "body">> {
+  return { ...(question === undefined ? {} : { question: steady.read(question) }), body: body === null ? null : body.split("\n").map((line) => steady.read(line)).join("\n") };
 }
 
 /**
@@ -446,20 +299,11 @@ export function gjcMenuShown(parsed: ParsedPrompt, shown: Pick<ParsedPrompt, "qu
  * line's spinner, time and token count are the one thing it leaves out (steadyReader). `shown` are the
  * rows the card is made of, `over` the ones above an agent's own dialog (OWN_DIALOG).
  */
-function screenCard(lines: string[], shown: number[], over: number[], steady: SteadyReader, parsed: ParsedPrompt, cursorRows?: ReadonlySet<number>): InteractivePrompt {
-  // Preserve the card hash before adding the selector footer's screen hash. The inline editor
-  // has a different footer, but must retain the full question body hashed before its display cap.
-  if (parsed.responder === "fallback-gjc-menu") gjcMenuIdentities.set(parsed, parsed.id);
+function screenCard(lines: string[], shown: number[], over: number[], steady: SteadyReader, parsed: ParsedPrompt): InteractivePrompt {
   const rows = over.map((index): [number, string] => [index + 1, OWN_DIALOG[parsed.agent]!.over(lines[index]!)]);
-  rows.push(...shown.map((index): [number, string] => {
-    const line = cleanLine(lines[index]!);
-    // GJC moves its cursor within the same menu; the selectedIndex is checked separately on reread.
-    const read = steady.read(cursorRows?.has(index) ? line.replace(GJC_SELECTED_RE, "") : line);
-    return [index + 1, read === parsed.question ? read : steady.dialog ? read : tickless(parsed.agent, read)];
-  }));
+  rows.push(...shown.map((index): [number, string] => [index + 1, steady.read(cleanLine(lines[index]!))]));
   parsed.idRows = rows;
-  // A cmd heredoc's indentation and separators can change which text is executable.
-  const screen = parsed.agent === "cmd" ? lines.join("\n") : rows.map(([, text]) => text).join("\n");
+  const screen = rows.map(([, text]) => text).join("\n");
   parsed.id = createHash("sha256").update(JSON.stringify({ card: parsed.id, screen, ...(steady.working === null ? {} : { working: steady.working }) })).digest("hex").slice(0, 12);
   return publicPrompt(parsed);
 }
@@ -505,67 +349,15 @@ function fallbackMenu(lines: string[], shown: number[]): { start: number; rows: 
   return { start, rows };
 }
 
-/** GJC's unnumbered selector: a cursor-marked row, two-space rows, and its own selection footer. */
-function fallbackGjcSelectionMenu(agent: string, lines: string[], shown: number[]): { start: number; rows: MenuRow[]; selectedIndex: number } | null {
-  if (agent !== "gjc" || shown.length === 0) return null;
-  let hintStart = -1;
-  for (let length = 1; length <= Math.min(3, shown.length); length += 1) {
-    const suffix = shown.slice(-length).map((index) => cleanLine(lines[index]!)).join(" ");
-    if (GJC_SELECT_HINT_RE.test(suffix)) {
-      hintStart = shown[shown.length - length]!;
-      break;
-    }
-  }
-  if (hintStart < 0) return null;
-
-  // GJC's standard selector separates the footer with a spacer and can outline its rows.
-  // The provider wizard puts its footer directly below them.
-  let end = hintStart;
-  while (end > 0 && (!cleanLine(lines[end - 1]!) || isDivider(lines[end - 1]!))) end -= 1;
-  let start = end;
-  while (start > 0 && cleanLine(lines[start - 1]!) && !isDivider(lines[start - 1]!)) start -= 1;
-  if (start === 0 || (cleanLine(lines[start - 1]!) && !isDivider(lines[start - 1]!))) return null;
-  const rows: MenuRow[] = [];
-  for (let index = start; index < end; index += 1) {
-    const text = cleanLine(lines[index]!);
-    const selected = GJC_SELECTED_RE.test(text);
-    const label = normalizeText(text.replace(GJC_SELECTED_RE, ""));
-    if (!label || /^\(\d+\/\d+\)$/.test(label) || /…|\.\.\./.test(label)) return null;
-    rows.push({ label, selected, checked: false, lineIndex: index });
-  }
-  const selectedIndex = rows.findIndex((row) => row.selected);
-  if (rows.length < 2 || selectedIndex < 0 || rows.filter((row) => row.selected).length !== 1) return null;
-  return { start, rows, selectedIndex };
-}
-
 const PICKER_MOVE_RE = /↑\s*\/?\s*↓|\bup\/down\s+(?:to\s+)?(?:move|choose|select|navigate)\b/i;
 const PICKER_CHOOSE_RE = /[↵⏎]|\benter\b/i;
 
-const PICKER_CURSOR_ROW_RE = /^[❯›>❭]\s*\S/;
-
-/** The unchanged rules around Devin's composer distinguish its pasted text from the rows of a picker. */
-export function withoutEchoedDevinDraft(before: string, after: string, draft: string): string {
-  const rows = (screen: string): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((row) => row.trimEnd());
-  const earlier = rows(before);
-  const prompt = findLastIndex(earlier, (row) => /^❭(?: Ask Devin\b.*)?$/.test(row));
-  const rule = earlier[prompt - 1];
-  if (rule === undefined || !/^─{10,}$/.test(rule) || earlier[prompt + 1] !== rule) return after;
-
-  const current = rows(after);
-  const start = findLastIndex(current, (row, index) => /^❭(?: |$)/.test(row) && current[index - 1] === rule);
-  if (start < 0) return after;
-  const end = current.indexOf(rule, start + 1);
-  if (end < 0) return after;
-  // Soft wraps and terminal padding can change the whitespace in the echo.
-  const echo = current.slice(start, end).join("\n").replace(/^❭/, "");
-  return echo.replace(/\s/g, "") === draft.replace(/\s/g, "")
-    ? [...current.slice(0, start), ...current.slice(end)].join("\n") : after;
-}
+const PICKER_CURSOR_ROW_RE = /^[❯›>]\s*\S/;
 
 /**
  * Whether a picker of the agent's own owns its input: a key hint that moves and chooses with Enter among the screen's
  * last two lines, and a row under a cursor marker in the few lines above it. Agents no reader knows draw their folder
- * trust this way at start (Devin 2026.7, Copilot 1.0.109, Antigravity 1.5.6), and herdr reports them at rest under it,
+ * trust this way at start (Antigravity 1.5.6), and herdr reports them at rest under it,
  * so a chat message's paste and Enter would pick the row under the cursor ("Yes, trust") and the message would be lost.
  * A narrow pane wraps the hint onto a second row, so two rows joined (where the wrap fell inside a word or not) count too.
  */
@@ -582,7 +374,7 @@ export function agentPickerOwnsScreen(screen: string): boolean {
 
 /**
  * A line with the side borders of the boxes it is drawn in taken off, the indentation inside kept ("│   2. No  │" is
- * "  2. No"): a numbered menu Copilot draws in a box (its folder trust, its command and edit approvals) reads as the
+ * "  2. No"): a numbered menu drawn in a box reads as the
  * same menu drawn bare, its rows' numbers and the lines they wrap onto where they are.
  */
 function unboxed(line: string): string {
@@ -593,60 +385,7 @@ function unboxed(line: string): string {
   }
 }
 
-export function gjcCustomEditorMatches(screen: string, expected: ParsedPrompt, draft: string): boolean {
-  if (expected.responder !== "fallback-gjc-menu" || expected.customMenuIndex === null) return false;
-  const identity = gjcMenuIdentities.get(expected);
-  if (!identity || /[\r\n]/.test(draft)) return false;
-  const lines = Bun.stripANSI(screen).split(/\r?\n/);
-  const shown = lines.flatMap((line, index) => cleanLine(line) && !isDivider(line) ? [index] : []);
-  const footer = "enter submit esc back to options ctrl+g external editor PgUp/PgDn: question · Wheel: transcript";
-  let footerStart = -1;
-  let footerEnd = -1;
-  for (let count = 1; count <= Math.min(3, shown.length); count++) {
-    const tail = shown.slice(-count);
-    if (normalizeText(tail.map((index) => cleanLine(lines[index]!)).join(" ")) === footer) {
-      footerStart = tail[0]!;
-      footerEnd = tail.at(-1)!;
-      break;
-    }
-  }
-  if (footerStart < 0) return false;
-  const text = draft.normalize("NFC").replace(/\t/g, "    ");
-  const draftCharacters = text.replace(/\s/g, "").length;
-  const editorLines = lines.slice(0, footerStart).map((line) => line.normalize("NFC").replace(/\t/g, "    ").trimEnd());
-  while (editorLines.at(-1) === "") editorLines.pop();
-  let characters = 0;
-  // A wrapped draft can itself start a row with "> ". Only the start that restores the
-  // original selector identity belongs to its editor, rather than to the draft or transcript.
-  for (let input = editorLines.length - 1; input >= 0; input--) {
-    characters += editorLines[input]!.replace(/\s/g, "").length;
-    if (characters > draftCharacters + 1) break;
-    if (characters !== draftCharacters + 1 || !/^>(?:\s|$)/.test(cleanLine(editorLines[input]!))) continue;
-    // Like claudeRestoredDraft, walk exact row contents: a soft wrap can split a word or
-    // consume one separating space. Do not flatten internal whitespace or accept missing text.
-    let positions = new Set([0]);
-    for (let index = input; index < editorLines.length; index++) {
-      // Keep leading spaces in continuation rows: a wrap can split two adjacent spaces.
-      const row = index === input ? editorLines[index]!.replace(/^\s*> ?/, "") : editorLines[index]!;
-      const next = new Set<number>();
-      for (const from of positions) {
-        const starts = index > input && text[from] === " " ? [from, from + 1] : [from];
-        for (const start of starts) if (text.startsWith(row, start)) next.add(start + row.length);
-      }
-      positions = next;
-      if (positions.size === 0) break;
-    }
-    if (!positions.has(text.length)) continue;
-    const restored = [...lines.slice(0, input), "↑/↓ select enter esc PgUp/PgDn/Ctrl+u/d: question · Wheel: transcript", ...lines.slice(footerEnd + 1)].join("\n");
-    const parsed = parsedByPublicPrompt.get(parseFallbackPrompt("gjc", restored));
-    return parsed?.responder === expected.responder && parsed.selectedIndex === expected.customMenuIndex
-      && gjcMenuIdentities.get(parsed) === identity;
-  }
-  return false;
-}
-
 export const readers: readonly DialogReader[] = [
   { id: "fallback-menu", agents: ["*"], priority: 1000, reread: "none", list: "none", parse: () => null },
-  { id: "fallback-gjc-menu", agents: ["*"], priority: 1000, reread: "before-commit", list: "none", parse: () => null },
   { id: "fallback-keys", agents: ["*"], priority: 1000, reread: "none", list: "none", parse: () => null },
 ];

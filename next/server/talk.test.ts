@@ -1,0 +1,97 @@
+import { expect, it } from "bun:test";
+import { join } from "node:path";
+import { Chats } from "./chats.ts";
+import { Questions } from "./questions.ts";
+import { Receipts } from "./receipts.ts";
+import type { Input, Runtime, State } from "./runtime.ts";
+import { Talk } from "./talk.ts";
+
+/** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({})) {
+  const typed: Input[] = [];
+  const none = (): never => { throw new Error("Nobody asks for this"); };
+  const runtime: Runtime = {
+    kind: "herdr", read: none, history: none, running: none, open: none, watched: none, seen: none, screen: async () => screen(typed.length),
+    state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
+  };
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null));
+  return {
+    typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
+    message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
+    answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
+  };
+}
+const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
+
+it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
+  const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
+  expect(await stop()).toBe("unclear");
+  expect(typed).toEqual([{ key: "esc" }]);
+}, 10_000);
+
+it("lets 2 s pass before it presses again what stops an agent, as twice quits Hermes", async () => {
+  // it works until a key comes, and again after what the test puts in
+  const { stop, typed } = pane("claude", () => "", (after) => ({ status: after % 2 ? "idle" : "working" }));
+  const start = Date.now();
+  expect(await stop()).toBe("delivered");
+  typed.push({ text: "Go on" });
+  expect(await stop()).toBe("delivered");
+  expect(typed.at(-1)).toEqual({ key: "esc" });
+  expect(Date.now() - start).toBeGreaterThanOrEqual(2_000);
+}, 10_000);
+
+it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const words = "and the tests", line = draft!.replace("a draft", words);
+  const { message, stop, typed } = pane("opencode", (after) => after === 1 || after === 2 ? line : start!, (after) => ({ status: "working", mark: after > 2 ? "2" : "1" }));
+  expect(await message(words)).toBe("delivered");
+  expect(typed.splice(0)).toEqual([{ text: words }, { key: "ctrl+x" }, { key: "enter" }]);
+  await stop();
+  expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
+}, 10_000);
+
+it("answers a question whose program cuts an answer short once its pointer has left it", async () => {
+  const words = "by sea and then on foot over the hill and through the long tunnel to the shop where the parcels are weighed";
+  const [asked, written, first] = await Promise.all(["question", "own-written", "first"].map((name) => recorded(`grok/recordings/1.0.92-${name}.ansi`)));
+  const { answer, typed } = pane("grok", (after) => [asked!, written!][after] ?? first!, (after) => after < 2 ? { status: "blocked" } : { status: "working", mark: "2" });
+  expect(await answer(words)).toBe("delivered");
+  expect(typed).toEqual([{ key: "z" }, { key: "enter" }]);
+}, 10_000);
+
+it("knows a message that went into a queue which shows only how many there are", async () => {
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const queue = (many: number, screen: string): string => `  ┃  1 queued · said long ago\n  ┃  ${many} queued · The first one\n${screen}`;
+  for (const [after, result] of [[2, "delivered"], [1, "unclear"]] as const) {
+    const { message } = pane("opencode", (typed) => typed === 0 ? queue(1, start!) : typed < 3 ? queue(1, draft!.replace("a draft", "The next one")) : queue(after, start!), () => ({ status: "working" }));
+    expect([after, await message("The next one")]).toEqual([after, result]);
+  }
+}, 15_000);
+
+it("presses no Enter where somebody typed into the line just before the words went in", async () => {
+  const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
+  const list = "---\nnext", rowed = (first: string): string => `${first}\n  ┃  next`;
+  for (const [words, stands, result] of [
+    ["Fix the login", "Fix the login", "delivered"], ["Fix the login", "[Pasted ~5 lines]", "delivered"], [list, rowed("---"), "delivered"],
+    ["Fix the login", "half a thouFix the login", "unclear"], ["Fix the login", "half a thou[Pasted ~5 lines]", "unclear"], [list, rowed("half a thou---"), "unclear"],
+  ] as const) {
+    const { message, typed } = pane("opencode", (after) => after === 1 ? draft!.replace("a draft", stands) : start!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([stands, await message(words)]).toEqual([stands, result]);
+    expect(typed).toEqual([{ text: words }, ...result === "delivered" ? [{ key: "enter" }] : []]);
+  }
+}, 20_000);
+
+it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
+  const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
+  const dialog = "\x1b[1m  Hooks need review\x1b[0m\n  1 hook is new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n\n  enter confirm · esc skip";
+  const { message, typed } = pane("codex", (after) => after === 0 ? idle : dialog);
+  expect(await message("Fix the login")).toBe("unclear");
+  expect(typed).toEqual([{ text: "Fix the login" }]);
+}, 10_000);
+
+it("sends a message of so many lines that nothing but them is on the screen, and calls it delivered though its turn is over at once", async () => {
+  const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
+  const lines = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of 60`);
+  const { message, typed } = pane("codex", (after) => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, (after) => ({ mark: after > 1 ? "3" : "1" }));
+  expect(await message(lines.join("\n"))).toBe("delivered");
+  expect(typed.at(-1)).toEqual({ key: "enter" });
+}, 10_000);

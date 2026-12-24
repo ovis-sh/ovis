@@ -1,0 +1,49 @@
+import { type ReactNode, useSyncExternalStore } from "react";
+import { Check, SquareTerminal, TriangleAlert } from "lucide-react";
+import type { Status } from "../protocol/v1.ts";
+import logoDark from "./logo-dark.png";
+import logoLight from "./logo-light.png";
+import { t } from "./words.ts";
+
+/** A button that is only its icon: 44px under a finger, less with a mouse. */
+export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
+
+/** Where a phone's header ends. */
+export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
+
+/** The name of the app, for dark and for light; `head` is only the sheep before it. */
+export const Logo = ({ height, head = false }: { height: number; head?: boolean }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none ${head ? "object-cover object-left" : ""}`} style={{ height, width: head ? height * 1.12 : undefined }} src={src} alt="Ovis" />)}</>;
+
+/** The marks of the agents: a new one is its file, named by the agent's id. */
+const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
+  .map(([path, svg]) => [path.slice("./marks/".length, -".svg".length), svg]));
+
+/** The agent's mark; an unknown one has its first letter, a plain terminal its icon. */
+export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
+  const svg = agent && MARKS.get(agent.id);
+  const given = { className: `mark grid flex-none place-items-center overflow-hidden not-italic ${tint}`, style: { width: size, height: size }, "aria-hidden": true };
+  if (svg) return <i {...given} dangerouslySetInnerHTML={{ __html: svg }} />;
+  return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-xs bg-key text-2xs">{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
+}
+
+/** How a pane stands, as the one small sign the tabs and the list have for it. At rest it has none. */
+export function StatusSign({ status, failed = false }: { status: Status; failed?: boolean | undefined }): ReactNode {
+  if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
+  switch (status) {
+    case "working": return <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
+    case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
+    case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
+    case "idle": case "unknown": return null;
+  }
+}
+
+/** Whether the window has the one narrow layout, a phone's: one box at a time. */
+const narrow = matchMedia("(max-width: 768px)");
+const onNarrow = (changed: () => void): (() => void) => { narrow.addEventListener("change", changed); return () => narrow.removeEventListener("change", changed); };
+export const useNarrow = (): boolean => useSyncExternalStore(onNarrow, () => narrow.matches);
+
+/** The time, anew every `every` milliseconds, for "8m" and the like. */
+export const useNow = (every = 10_000): number => useSyncExternalStore((changed) => {
+  const timer = setInterval(changed, every);
+  return () => clearInterval(timer);
+}, () => Math.floor(Date.now() / every) * every);

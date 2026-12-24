@@ -15,7 +15,7 @@ const phone = { id: "0123456789abcdef", label: "Phone", role: "drive" as const }
 const relay: Access = { level: "full", via: "relay", role: "drive", device: phone };
 const local: Access = { level: "full", via: "local", role: "drive" };
 const facts = (access: Access, extra: Partial<Parameters<typeof auditActor>[0]> = {}) => ({
-  access, ownWindow: access.level === "full" && access.via === "local", bridge: false, address: null, node: null, headers: new Headers(), ...extra,
+  access, ownWindow: access.level === "full" && access.via === "local", address: null, node: null, headers: new Headers(), ...extra,
 });
 const phoneActor: AuditActor = { who: { via: "relay", device: phone.id, label: "Phone" } };
 
@@ -25,7 +25,6 @@ describe("who a request is", () => {
     expect(auditActor(facts({ level: "full", via: "tailscale", role: "drive", login: "me@example.com" }, { node: "laptop" })))
       .toEqual({ who: { via: "tailscale", login: "me@example.com", node: "laptop" } });
     expect(auditActor(facts({ level: "full", via: "token", role: "drive" }, { address: "192.168.1.7" }))).toEqual({ who: { via: "token", address: "192.168.1.7" } });
-    expect(auditActor(facts(local, { bridge: true }))).toEqual({ who: { via: "bridge" } });
     // the owner at this PC's own screen is not logged
     expect(auditActor(facts(local))).toBeNull();
     expect(auditActor(facts({ level: "none", reason: "token_required" }))).toBeNull();
@@ -157,7 +156,7 @@ describe("what the log keeps of a command", () => {
     for (const token of ["ghp_abcdefghijklmnopqrstuvwxyz0123456789", "sk-live-abcdefghijklmnop", "xoxb-1234-5678-abcdef", "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9.e30.x", "Zk3s9QpL2mN8vR4tY7uW1xA6cE0bH5jD"]) {
       expect(firstWord(`${token} --flag`)).toBe("[redacted]");
     }
-    for (const command of ["claude", "codex", "/model", "opencode", "gemini-cli"]) expect(firstWord(`${command} x`)).toBe(command);
+    for (const command of ["claude", "codex", "/model", "opencode", "prime-agent"]) expect(firstWord(`${command} x`)).toBe(command);
   });
 
   it("reads a quoted assignment whole, and skips what env's own options take", () => {

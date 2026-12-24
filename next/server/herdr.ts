@@ -1,0 +1,117 @@
+import * as z from "zod/mini";
+import { AGENTS, agentNamed } from "../agents/index.ts";
+import { Status } from "../protocol/v1.ts";
+import { ask as askOne } from "./ask.ts";
+import { herdrTerminal } from "./herdr-terminal.ts";
+import { pasted, type Runtime, titleOf } from "./runtime.ts";
+
+const text = z.nullish(z.string());
+
+/** What is read of herdr's `session.snapshot`; it says a lot more. */
+const Snapshot = z.object({
+  snapshot: z.object({
+    version: z.string(),
+    workspaces: z.array(z.object({ workspace_id: z.string(), label: z.string() })),
+    panes: z.array(z.object({
+      pane_id: z.string(), workspace_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
+      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
+    })),
+  }),
+});
+
+const Info = z.object({
+  pane: z.object({
+    terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
+    scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
+  }),
+});
+const Agents = z.object({
+  agents: z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) })),
+});
+const Processes = z.object({
+  process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
+});
+const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
+const Read = z.object({ read: z.object({ text: z.string() }) });
+
+/** What herdr lays its panes out in while no window of its own is open. */
+const NO_WINDOW = { width: 120, height: 40 };
+
+/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal. */
+export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"]): Runtime {
+  let last: Promise<unknown> = Promise.resolve();
+  /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
+  const ask = (method: string, params?: object): Promise<unknown> => {
+    const answer = last.then(() => askOne(socket, method, params));
+    last = answer.catch(() => {});
+    return answer;
+  };
+  const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
+  const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text.replaceAll("\r\n", "\n");
+  /** The pane's own program first, then what that runs. */
+  const processes = async (pane_id: string) => {
+    const { shell_pid, foreground_process_group_id: own, foreground_processes: all } = Processes.parse(await ask("pane.process_info", { pane_id })).process_info;
+    return { shell: shell_pid ?? null, running: all.map(({ pid, argv }) => ({ pid, argv: argv ?? [] })).sort((a, b) => Number(b.pid === own) - Number(a.pid === own)) };
+  };
+  /** Which agent it is that herdr calls `told`: one that is built on another it takes for that one. */
+  const named = async (pane_id: string, told: string): Promise<string> => {
+    const others = AGENTS.filter(({ builtOn }) => builtOn?.id === told);
+    if (others.length === 0) return told;
+    const own = await processes(pane_id).then(({ running }) => running[0], () => undefined);
+    return others.find(({ builtOn }) => builtOn!.runs(own?.argv ?? []))?.id ?? told;
+  };
+  const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
+  return {
+    kind: "herdr",
+    async read() {
+      const { version, workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
+      return {
+        version,
+        workspaces: workspaces.map(({ workspace_id: id, label }) => ({
+          kind: "workspace", id, name: label, panes: panes.filter((pane) => pane.workspace_id === id).map((pane) => pane.pane_id),
+        })),
+        panes: await Promise.all(panes.map(async (pane) => {
+          const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
+          const folder = pane.foreground_cwd || pane.cwd || "";
+          return {
+            kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
+            title: titleOf(pane.label, agent, pane.title || pane.terminal_title, folder),
+          };
+        })),
+      };
+    },
+    async state(pane) {
+      const found = Agents.parse(await ask("agent.list")).agents.find(({ pane_id }) => pane_id === pane);
+      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
+    },
+    async screen(pane) {
+      const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);
+      // `visible` is what somebody scrolled to; `recent` ends where the screen does, and may begin above a screen with empty rows
+      return scroll?.offset_from_bottom ? await text(pane, { source: "recent", format: "ansi", strip_ansi: false, lines: scroll.viewport_rows }) : visible;
+    },
+    // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
+    history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
+    async type(pane_id, input) {
+      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
+      else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
+    },
+    async running(pane) {
+      const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
+      return { folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null, processes: running };
+    },
+    async open(pane_id, wanted, take) {
+      const [{ terminal_id: terminal }, { shell }] = await Promise.all([info(pane_id), processes(pane_id)]);
+      const place = async (): Promise<string> => {
+        const { zoomed, panes } = await layout(pane_id);
+        return JSON.stringify([zoomed, panes.length, panes.find((pane) => pane.pane_id === pane_id)?.rect]);
+      };
+      return await herdrTerminal(command, socket, { terminal, pid: shell, place }, wanted, take);
+    },
+    async watched(pane) {
+      const { width, height } = (await layout(pane)).area;
+      return width !== NO_WINDOW.width || height !== NO_WINDOW.height;
+    },
+    // only a look in its own window counts for herdr
+    seen: async () => false,
+  };
+}

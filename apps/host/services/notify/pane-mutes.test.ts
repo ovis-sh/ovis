@@ -243,7 +243,7 @@ describe("the mute of a pane (M7)", () => {
   });
 
   const pc = (state: Machine["state"], ...panes: ReturnType<typeof pane>[]): MachineEvent =>
-    ({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "ssh", enabled: true, state, error: null, snapshot: { panes } } as unknown as Machine] });
+    ({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "address", enabled: true, state, error: null, snapshot: { panes } } as unknown as Machine] });
 
   it("is the terminal's that the pages show, also before a roster of the collector has it", () => {
     const preferences = new PreferenceStore(folder());
@@ -306,24 +306,18 @@ describe("the mute of a pane (M7)", () => {
   it("stays with its pane when the herdr of a PC this server reaches starts again, and leaves when that PC is read from another one", () => {
     const preferences = new PreferenceStore(folder());
     const mutes = keepPaneMutes(folder(), preferences);
-    const heard = (life: unknown, target: { destination: string; session?: string; own_ovis?: string }, ...panes: ReturnType<typeof pane>[]): void => { mutes.heard({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "ssh", enabled: true, state: "connected", error: null, target, snapshot: { panes, herdr_lifetime: life } } as unknown as Machine] }); };
+    const heard = (life: unknown, address: string, ...panes: ReturnType<typeof pane>[]): void => { mutes.heard({ type: "machines", machines: [{ id: "nas", name: "nas", kind: "address", enabled: true, state: "connected", error: null, address, snapshot: { panes, herdr_lifetime: life } } as unknown as Machine] }); };
     const muted = () => preferences.get().muted_panes, mute = (): void => { preferences.set({ settings: {}, muted_panes: ["remote:nas:w1%3Ap1"] }); };
-    heard("a", { destination: "nas" }, pane("w1:p1", "t1"));
+    heard("a", "https://nas.example", pane("w1:p1", "t1"));
     mute();
-    heard("b", { destination: "nas" }, pane("w1:p1", "t2"));
+    heard("b", "https://nas.example", pane("w1:p1", "t2"));
     expect(muted()).toEqual(["remote:nas:w1%3Ap1"]);
-    heard("c", { destination: "nas", session: "work" }, pane("w1:p1", "t3"));
-    expect(muted()).toEqual([]);
-    mute();
-    heard("d", { destination: "attic", session: "work" }, pane("w1:p1", "t4"));
-    expect(muted()).toEqual([]);
-    mute();
-    heard("e", { destination: "attic", session: "work", own_ovis: "/home/u/ovis/herdr-core.sock" }, pane("w1:p1", "t5"));
+    heard("c", "https://attic.example", pane("w1:p1", "t3"));
     expect(muted()).toEqual([]);
     // a life that is no word proves nothing
     for (const life of ["", 7, null]) {
       mute();
-      heard(life, { destination: "attic", session: "work" }, pane("w1:p1", `t6${life}`));
+      heard(life, "https://attic.example", pane("w1:p1", `t4${life}`));
       expect(muted()).toEqual([]);
     }
     mutes.stop();

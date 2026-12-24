@@ -1,13 +1,10 @@
-import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { homeUnsafe, registryUnsafe, toolMissing } from "./machine-setup.ts";
-import { BUNDLE_DIR, detectHost, LINUX_MOUNT_TYPE, MACOS_ACL, posixHost, refuseUnsafe, windowsHost } from "./remote-host.ts";
-import { SshConnection } from "./ssh.ts";
+import { homeUnsafe, MACOS_ACL, posixBridgesChecked, POSIX_REGISTRATIONS, refuseUnsafe, registryUnsafe, toolMissing } from "./registry-checks.ts";
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -19,7 +16,7 @@ afterEach(async () => {
   }
 });
 
-const registration: BridgeDescriptor = { managed_remote: true, port: 31020, token: "a".repeat(64), pid: 4242, socket_path: "/home/u/.config/herdr/herdr.sock", bridge_protocol: 1, bundle_version: "61" };
+const registration: BridgeDescriptor = { port: 31020, pid: 4242, socket_path: "/home/u/.config/herdr/herdr.sock" };
 
 /** a PC's home with one bridge registration, as a bridge writes it: the home 0700, ~/.ovis and its bridges folder 0700, the file 0600 */
 function pc() {
@@ -35,18 +32,34 @@ function pc() {
   return { home, ovis, bridges, file };
 }
 
-/** the PC's sh over SSH, as posixHost reads the registrations there; the commands `shims` holds first, where given */
-const ssh = (home: string, shims?: string) => ({
-  run: async (script: string) => Bun.$`sh -c ${script}`.env({ ...process.env, HOME: home, ...(shims ? { PATH: `${shims}:${process.env["PATH"]}` } : {}) }).nothrow().text(),
-}) as unknown as SshConnection;
-const read = (home: string, shims?: string) => posixHost.descriptors(ssh(home, shims)).then((found) => found, (error: Error) => error.message);
+/** the lines the PC's sh prints for `script`, the account's home being `home` and its PATH `path` */
+const sh = (script: string, home: string, path = process.env["PATH"]!): string[] => {
+  const { stdout, stderr, exitCode } = Bun.spawnSync(["/bin/sh", "-c", script], { env: { ...process.env, HOME: home, PATH: path } });
+  const lines = stdout.toString().split("\n");
+  // a script that broke off says neither a registration nor a refusal: never an empty registry
+  if (exitCode !== 0 && !lines.some((line) => line.startsWith("UNSAFE ") || line.startsWith("HOMEUNSAFE "))) throw new Error(`the script exited ${exitCode}: ${stderr.toString()}`);
+  return lines;
+};
+/** the registrations the read of ~/.ovis/bridges sends, or its refusal */
+async function read(home: string, path?: string): Promise<unknown[] | string> {
+  const lines = sh(POSIX_REGISTRATIONS, home, path);
+  try { refuseUnsafe(lines); } catch (error) { return (error as Error).message; }
+  return lines.filter((line) => line.startsWith("BODY ")).map((line) => JSON.parse(Buffer.from(line.split(" ")[2]!, "base64").toString("utf8")));
+}
 
-/** a folder of commands that stand in for the PC's own, each given as its shell script */
+/** a PATH whose first folder holds commands that stand in for the PC's own, each given as its shell script */
 function shims(home: string, commands: Record<string, string>): string {
   const dir = join(home, "shims");
   mkdirSync(dir, { recursive: true });
   for (const [name, script] of Object.entries(commands)) writeFileSync(join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  return dir;
+  return `${dir}:${process.env["PATH"]}`;
+}
+/** a PATH that is one folder of links to this PC's own `commands`, but `missing` */
+function without(home: string, missing: readonly string[], commands: readonly string[]): string {
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  for (const command of commands) if (!missing.includes(command)) symlinkSync(Bun.which(command)!, join(bin, command));
+  return bin;
 }
 /** `stat` that answers `answer` for the open registration (Linux names it /dev/fd/3, macOS reads it from stdin) and stats everything else for real */
 const fdStat = (answer: string) => `last=; for a in "$@"; do last=$a; done; case "$last" in /dev/fd/3|%*) echo "${answer}"; exit 0;; esac; exec /usr/bin/stat "$@"`;
@@ -77,7 +90,7 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
 
   it.skipIf(process.getuid?.() === 0)("refuses a home folder that is not the account's own", async () => {
     const { home } = pc();
-    // the SSH account as another uid sees it: the home is neither its own nor root's
+    // the account as another uid sees it: the home is neither its own nor root's
     expect(await read(home, shims(home, { id: `if [ "$1" = "-u" ]; then echo 4242; else exec /usr/bin/id "$@"; fi` }))).toBe(homeUnsafe(home, "owner"));
   });
 
@@ -123,37 +136,11 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     try { expect(await read(home)).toBe(registryUnsafe(bridges)); } finally { chmodSync(bridges, 0o700); }
   });
 
-  it("refuses a registration too big or not a registration, naming it, so no older one stands in for it", async () => {
-    const big = pc();
-    writeFileSync(big.file, "x".repeat(16 * 1024 + 1), { mode: 0o600 });
-    expect(await read(big.home)).toBe(registryUnsafe(big.file));
-    const corrupt = pc();
-    writeFileSync(corrupt.file, "{\"port\": 31020, \"tok", { mode: 0o600 });
-    expect(await read(corrupt.home)).toBe(registryUnsafe(corrupt.file));
-    const empty = pc();
-    writeFileSync(empty.file, "", { mode: 0o600 });
-    expect(await read(empty.home)).toBe(registryUnsafe(empty.file));
-  });
-
-  it("refuses a registration that names no slot (no socket_path), naming it, so it shadows nothing as an empty one", async () => {
-    for (const body of ["{}", JSON.stringify({ port: 31030, token: "a".repeat(64) }), JSON.stringify({ socket_path: "" })]) {
-      const { home, file } = pc();
-      writeFileSync(file, body, { mode: 0o600 });
-      expect(await read(home)).toBe(registryUnsafe(file));
-    }
-  });
-
-  it("reads from the folder older releases used only the files of the sockets it is asked for", async () => {
-    const { home } = pc();
-    const old = join(home, ".config", "herdr-web-ui", "bridges");
-    mkdirSync(old, { recursive: true });
-    const name = (socket: string) => `${createHash("sha256").update(socket).digest("hex")}.json`;
-    for (const socket of ["/a", "/b"]) writeFileSync(join(old, name(socket)), JSON.stringify({ port: 1, token: "a".repeat(64), socket_path: socket }));
-    let said = "";
-    const at = { run: async (script: string) => (said = await Bun.$`sh -c ${script}`.env({ ...process.env, HOME: home }).nothrow().text()) } as unknown as SshConnection;
-    const found = await posixHost.legacyDescriptors(at, ["/a"]);
-    expect(found.map((descriptor) => descriptor.socket_path)).toEqual(["/a"]);
-    expect(said.split("\n").filter((line) => line.startsWith("BODY ")).map((line) => line.split(" ")[1])).toEqual([join(old, name("/a"))]);
+  it("sends one byte past 16 KiB of a registration at most, which tells the reader it is too big", async () => {
+    const { home, file } = pc();
+    writeFileSync(file, "x".repeat(20 * 1024), { mode: 0o600 });
+    const body = sh(POSIX_REGISTRATIONS, home).find((line) => line.startsWith(`BODY ${file} `))!;
+    expect(Buffer.from(body.split(" ")[2]!, "base64")).toHaveLength(16 * 1024 + 1);
   });
 
   it("takes a readable, empty bridges folder for an empty registry", async () => {
@@ -218,51 +205,9 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     it("reads it where the mount cannot be told: no mount point holds the path, or awk is missing", async () => {
       const outside = pc();
       expect(await read(outside.home, mounted(outside.home, "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw\n"))).toEqual([registration]);
-      expect(await readWithout(pc().home, ["awk"])).toBe("read");
+      const { home } = pc();
+      expect(await read(home, without(home, ["awk"], ["id", "stat", "ls", "grep", "uname", "cut", "head", "base64", "tr"]))).toEqual([registration]);
     });
-
-    it("tells the setup which drive the home folder is on only where its lists stay unread", async () => {
-      const drive = async (type: string) => {
-        const { home } = pc();
-        return (await posixHost.inspect(ssh(home, mount(home, type)))).homeDrive;
-      };
-      expect([await drive("nfs4"), await drive("cifs"), await drive("ext4"), await drive("lustre")]).toEqual(["nfs4", "cifs", undefined, undefined]);
-    });
-  });
-
-  /** posixHost's read with the account's PATH a folder of links to this PC's own commands the read runs, but `missing` */
-  async function readWithout(home: string, missing: readonly string[]) {
-    const bin = join(home, "bin");
-    mkdirSync(bin);
-    for (const command of ["id", "stat", "awk", "ls", "grep", "uname", "cut", "head", "base64", "tr"]) if (!missing.includes(command)) symlinkSync(Bun.which(command)!, join(bin, command));
-    const at = { run: async (script: string) => Bun.spawnSync(["/bin/sh", "-c", script], { env: { HOME: home, PATH: bin } }).stdout.toString() } as unknown as SshConnection;
-    return posixHost.descriptors(at).then(() => "read", (error: Error) => error.message);
-  }
-
-  it("says which command the account's PATH lacks, never that its home folder is unsafe (#7044)", async () => {
-    const { home } = pc();
-    expect(await readWithout(home, ["stat"])).toBe(toolMissing("stat"));
-  });
-
-  it("keeps a home folder others could change as the refusal when only a command its check does not run is missing", async () => {
-    const { home } = pc();
-    chmodSync(home, 0o770);
-    expect(await readWithout(home, ["base64"])).toBe(homeUnsafe(home));
-  });
-
-  it("names, of the commands missing, only those its check runs", async () => {
-    const { home } = pc();
-    chmodSync(home, 0o770);
-    expect(await readWithout(home, ["base64", "stat"])).toBe(toolMissing("stat"));
-  });
-
-  // a Mac's check reads the home folder's ACL through ls first
-  it.skipIf(process.platform !== "linux")("keeps a ~/.ovis that is a link as the refusal when ls is missing, refused before any ls runs", async () => {
-    const { home, ovis } = pc();
-    rmSync(ovis, { recursive: true });
-    mkdirSync(join(home, "ovis-moved", "bridges"), { recursive: true, mode: 0o700 });
-    symlinkSync(join(home, "ovis-moved"), ovis);
-    expect(await readWithout(home, ["ls"])).toBe(registryUnsafe(ovis));
   });
 
   it.skipIf(process.platform !== "darwin")("refuses a path whose ls -led fails, whatever it printed", async () => {
@@ -310,73 +255,62 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
   });
 });
 
-describe.skipIf(process.platform === "win32")("starting a bridge only into a bridges folder of the account's own (#6427)", () => {
-  /** posixHost.start on a PC whose home is `home`, as setup starts a bridge there: its answer, or the refusal */
-  const start = (home: string) => posixHost.start(ssh(home), { session: undefined, herdrPath: "/bin/true", inspection: { home, registryDir: join(home, ".ovis", "bridges"), platform: process.platform === "darwin" ? "darwin-arm64" : "linux-x64" }, herdr_socket: undefined, start_new_herdr: false } as never).then(() => "started", (error: Error) => error.message);
+describe.skipIf(process.platform === "win32")("making ~/.ovis/bridges the account's own before a registration is written there (#6427)", () => {
+  /** the writer's check of the folders in `home`: ready, or its refusal; the account's PATH lacks `missing`, where given */
+  function check(home: string, missing?: readonly string[]): string {
+    const lines = sh(posixBridgesChecked(process.platform), home, missing && without(home, missing, ["id", "stat", "awk", "ls", "mkdir", "base64"]));
+    try { refuseUnsafe(lines); } catch (error) { return (error as Error).message; }
+    return lines.some((line) => line.startsWith("READY ")) ? "ready" : "no answer";
+  }
 
-  it("refuses a bridges folder that is a link, and writes nothing through it", async () => {
+  it("refuses a bridges folder that is a link, and writes nothing through it", () => {
     const { home, bridges } = pc();
     const elsewhere = join(home, "elsewhere");
     mkdirSync(elsewhere, { mode: 0o700 });
     rmSync(bridges, { recursive: true });
     symlinkSync(elsewhere, bridges);
-    expect(await start(home)).toBe(registryUnsafe(bridges));
+    expect(check(home)).toBe(registryUnsafe(bridges));
     expect(readdirSync(elsewhere)).toEqual([]);
   });
 
-  it("refuses a bridges folder another account could write, and writes nothing in it", async () => {
+  it("refuses a bridges folder another account could write, and writes nothing in it", () => {
     const { home, bridges, file } = pc();
     rmSync(file);
     chmodSync(bridges, 0o770);
-    expect(await start(home)).toBe(registryUnsafe(bridges));
+    expect(check(home)).toBe(registryUnsafe(bridges));
     expect(readdirSync(bridges)).toEqual([]);
   });
 
-  it("makes a missing ~/.ovis and bridges folder the account's own, and logs there", async () => {
+  it("makes a missing ~/.ovis and bridges folder the account's own", () => {
+    const { home, ovis, bridges } = pc();
+    rmSync(ovis, { recursive: true });
+    expect(check(home)).toBe("ready");
+    expect([statSync(ovis).mode & 0o777, statSync(bridges).mode & 0o777]).toEqual([0o700, 0o700]);
+  });
+
+  it("says which command the account's PATH lacks, never that its home folder is unsafe (#7044)", () => {
+    const { home } = pc();
+    expect(check(home, ["stat"])).toBe(toolMissing("stat"));
+  });
+
+  it("keeps a home folder others could change as the refusal when only a command its check does not run is missing", () => {
+    const { home } = pc();
+    chmodSync(home, 0o770);
+    expect(check(home, ["base64"])).toBe(homeUnsafe(home));
+  });
+
+  it("names, of the commands missing, only those its check runs", () => {
+    const { home } = pc();
+    chmodSync(home, 0o770);
+    expect(check(home, ["base64", "stat"])).toBe(toolMissing("stat"));
+  });
+
+  it("keeps a ~/.ovis that is a link as the refusal when mkdir is missing, refused before any mkdir runs", () => {
     const { home, ovis } = pc();
     rmSync(ovis, { recursive: true });
-    expect(await start(home)).toBe("started");
-    const log = join(ovis, "bridges", "bridge.log");
-    // the bridge's start runs in the background: its log is opened by the shell before that returns
-    expect([statSync(ovis).mode & 0o777, statSync(join(ovis, "bridges")).mode & 0o777, existsSync(log)]).toEqual([0o700, 0o700, true]);
-  });
-
-  it("starts herdr, and so its terminals, under the account's own umask, while the bridge's own files stay 0600 (#6891)", async () => {
-    const { home, bridges } = pc();
-    // the installed bridge, run from this checkout; a herdr that writes down its umask and its bridge, then stops that
-    // bridge, which would otherwise wait for a socket that never comes
-    const server = join(home, BUNDLE_DIR, "ovis-server"), herdr = join(home, "herdr"), told = join(home, "herdr.umask");
-    mkdirSync(dirname(server), { recursive: true });
-    writeFileSync(server, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(join(import.meta.dir, "../../remote-entry.ts"))}\n`, { mode: 0o755 });
-    writeFileSync(herdr, `#!/bin/sh\nprintf '%s %s\\n' "$(umask)" "$PPID" > ${shellQuote(`${told}.tmp`)} && mv ${shellQuote(`${told}.tmp`)} ${shellQuote(told)}\nkill -KILL "$PPID"\n`, { mode: 0o755 });
-    // the PC's sh over SSH under the account's umask, herdr's config in this home alone
-    const account = { run: async (script: string) => Bun.$`sh -c ${`umask 027; ${script}`}`.env({ ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, "config") }).nothrow().text() } as unknown as SshConnection;
-    await posixHost.start(account, { session: undefined, herdrPath: herdr, inspection: { home, registryDir: bridges, platform: process.platform === "darwin" ? "darwin-arm64" : "linux-x64" }, herdr_socket: undefined, start_new_herdr: false } as never);
-    for (let i = 0; i < 300 && !existsSync(told); i++) await Bun.sleep(100);
-    const [umask, bridge] = readFileSync(told, "utf8").trim().split(" ");
-    const alive = () => { try { process.kill(Number(bridge), 0); return true; } catch { return false; } };
-    for (let i = 0; i < 100 && alive(); i++) await Bun.sleep(50);
-    // regression (fails on main): herdr ran under the start command's own umask 077
-    expect(umask).toBe("0027");
-    expect([statSync(join(bridges, "bridge.log")).mode & 0o777, statSync(join(bridges, "herdr.log")).mode & 0o777]).toEqual([0o600, 0o600]);
-  }, 60_000);
-});
-
-describe.skipIf(process.platform === "win32")("the file system a Linux path is on, read from /proc/self/mountinfo", () => {
-  const mountinfo = [
-    "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
-    "36 22 0:45 / /home rw,relatime shared:2 - xfs /dev/sdb1 rw",
-    "37 36 0:46 / /home/a\\040b rw,relatime shared:3 - nfs4 server:/export rw,vers=4.2",
-  ].join("\n");
-  const type = async (path: string, lines = mountinfo) => (await Bun.$`awk -v p=${path} ${LINUX_MOUNT_TYPE} < ${new Response(`${lines}\n`)}`.nothrow().text()).trim();
-  it("finds a path under a mount point the kernel wrote with an escaped space", async () => {
-    expect(await type("/home/a b/.ovis")).toBe("nfs4");
-  });
-  it("takes the longest mount point that holds the path", async () => {
-    expect([await type("/home/ab/.ovis"), await type("/srv/x")]).toEqual(["xfs", "ext4"]);
-  });
-  it("tells nothing when no mount point holds the path", async () => {
-    expect(await type("/home/x", "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw")).toBe("");
+    mkdirSync(join(home, "ovis-moved", "bridges"), { recursive: true, mode: 0o700 });
+    symlinkSync(join(home, "ovis-moved"), ovis);
+    expect(check(home, ["mkdir"])).toBe(registryUnsafe(ovis));
   });
 });
 
@@ -418,7 +352,7 @@ describe.skipIf(process.platform === "win32")("a macOS ACL, read from ls -led as
     expect(judged.exitCode === 0 ? "safe" : judged.exitCode === 3 ? "acl" : "unread").toBe(verdict);
   });
 
-  /** posixHost's read of a home on a PC that answers as a Mac, whose `ls -led` prints `entries` under the home's own line */
+  /** the read of a home on a PC that answers as a Mac, whose `ls -led` prints `entries` under the home's own line */
   async function mac(entries: string, others: Record<string, string> = {}) {
     const { home } = pc();
     const stat = process.platform === "darwin" ? {} : { stat: `exec /usr/bin/stat -c '%d:%i %a %u' "$3"` };
@@ -449,66 +383,5 @@ describe("the reason a PC gives for refusing its home folder", () => {
   ];
   for (const [name, answer, why] of answers) it(`takes ${name}`, () => {
     expect(() => refuseUnsafe(answer.split("\n"))).toThrow(homeUnsafe("/home/u", why));
-  });
-});
-
-describe("a Windows PC's inspect, as SshConnection sends it", () => {
-  it("leaves room for the SSH mux request on macOS as well as cmd.exe's 8191 character limit", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ovis-inspect-"));
-    homes.push(dir);
-    const ssh = new SshConnection({ destination: "windows-pc" }, dir);
-    const commands: string[] = [];
-    spyOn(ssh as unknown as { exec(args: string[]): Promise<string> }, "exec").mockImplementation(async (args) => {
-      const command = args.at(-1)!;
-      if (!command.startsWith("powershell ")) return "";
-      commands.push(command);
-      return commands.length === 1 ? "Windows\nAMD64\nC:\\Users\\u\nC:\\Roaming\n\nC:\\Local\n\n" : "";
-    });
-    try { await windowsHost.inspect(ssh); } finally { ssh.close(); }
-    expect(commands).toHaveLength(2);
-    // Reserve 2 KiB of the 8 KiB control socket buffer for the rest of the mux request.
-    for (const command of commands) expect(command.length).toBeLessThan(6 * 1024);
-  });
-});
-
-describe("a Windows PC's bridge start, as SshConnection sends it", () => {
-  it("fits on cmd.exe's command line (8191 characters), its folder checks included", async () => {
-    const ssh = new SshConnection({ destination: "windows-pc" }, mkdtempSync(join(tmpdir(), "ovis-start-")));
-    let command = "";
-    spyOn(ssh as unknown as { exec(args: string[]): Promise<string> }, "exec").mockImplementation(async (args: string[]) => { command = args.at(-1)!; return ""; });
-    // a long profile name, as some accounts have
-    const home = "C:\\Users\\a-rather-long-account-name";
-    await windowsHost.start(ssh, { session: "work", herdrPath: "C:\\Users\\a-rather-long-account-name\\AppData\\Local\\Programs\\Herdr\\bin\\herdr.exe", inspection: { home, platform: "win32-x64", runtimeDir: `${home}\\AppData\\Local\\herdr-web-ui\\remote-v61` }, headless: true } as never);
-    expect(command.startsWith("powershell ")).toBe(true);
-    expect(command.length).toBeLessThan(8191);
-  });
-});
-
-describe("a PC's registry refusal past host detection", () => {
-  it("keeps a Windows PC's refusal with its path, never the error of the POSIX shell tried before it", async () => {
-    const path = "C:\\Users\\u\\.config\\herdr-web-ui\\bridges\\a1.json";
-    const ssh = {
-      run: async () => { throw new Error("'uname' is not recognized as an internal or external command, operable program or batch file."); },
-      runPowerShell: async (script: string) => script.includes("PROCESSOR_ARCHITECTURE")
-        ? ["Windows", "AMD64", "C:\\Users\\u", "C:\\Users\\u\\AppData\\Roaming", "", "C:\\Users\\u\\AppData\\Local", ""].join("\n")
-        : `UNSAFE ${path}\n`,
-    } as unknown as SshConnection;
-    expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(registryUnsafe(path));
-  });
-
-  // a real POSIX shell's refusal: none on Windows
-  it.skipIf(process.platform === "win32")("keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both", async () => {
-    const { home } = pc();
-    chmodSync(home, 0o775);
-    let windowsAsked = false;
-    const ssh = {
-      run: async (script: string) => (await Bun.$`sh -c ${script}`.env({ ...process.env, HOME: home }).nothrow().text()),
-      // a PC whose Windows shell answers too, with a registry of its own it would read
-      runPowerShell: async () => { windowsAsked = true; return ["Windows", "AMD64", "C:\\Users\\u", "C:\\Users\\u\\AppData\\Roaming", "", "C:\\Users\\u\\AppData\\Local", "", ""].join("\n"); },
-    } as unknown as SshConnection;
-    try {
-      expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(homeUnsafe(home));
-      expect(windowsAsked).toBe(false);
-    } finally { chmodSync(home, 0o700); }
   });
 });

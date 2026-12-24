@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
 import { contentSecurityPolicy } from "../apps/host/routes/static.ts";
-import { formatBytes } from "../apps/web/src/lib/bridgeProgress.ts";
+import { formatBytes } from "../apps/web/src/lib/formatBytes.ts";
 import { SOURCE_PREVIEW_LINES, TEXT_PREVIEW_BYTES } from "../apps/web/src/lib/filePreviewText.ts";
 import { VIRTUAL_HIGHLIGHT_LINES, VIRTUAL_SOURCE_LINES } from "../apps/web/src/lib/sourcePreview.ts";
 import { waitForFirstLoad, withBrowserPage } from "./browser-page.ts";

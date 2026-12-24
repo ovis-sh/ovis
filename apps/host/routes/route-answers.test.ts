@@ -37,7 +37,7 @@ const PANEL = "bp_0123456789abcdef01234567";
 /** One value for each parameter a route's path has. */
 const VALUES: Readonly<Record<string, string>> = {
   ":panel_id": PANEL, ":device_id": "0123456789abcdef", ":file": "a.woff2", ":media_id": "m".repeat(32),
-  ":machine_id": PC, ":job_id": "job1", ":id": "pc1",
+  ":machine_id": PC, ":id": "pc1",
 };
 const asked = (route: string): string => route.replace(/:[a-z_]+/g, (name) => VALUES[name]!);
 
@@ -75,9 +75,9 @@ const STRAY = [
 
 const device = { id: "d1", label: "Phone", role: "watch" as const };
 const watching: Access = { level: "full", role: "watch", via: "device", device };
-const watcher = new PermissionManager(watching, { loopback: false, forwarded: false, portalRecheckMs: undefined, untilRefused: undefined });
+const watcher = new PermissionManager(watching, { loopback: false, forwarded: false, untilRefused: undefined });
 const watched = (pathname: string, target: HostTarget): string =>
-  watcher.refusal(pathname, "GET", target, { bridgeAuthorized: false, funnel: false, provisional: false })?.code ?? "read";
+  watcher.refusal(pathname, "GET", target, { funnel: false, provisional: false })?.code ?? "read";
 
 /** `GET HEAD: this | POST: that`: the methods in order under each answer, the answer alone when all have one. */
 function byMethod(answers: readonly (readonly [string, string])[]): string {

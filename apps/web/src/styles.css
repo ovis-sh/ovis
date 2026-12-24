@@ -369,7 +369,6 @@
   --outline-w: 240px;
   --file-panel-min-w: 320px;
   --qr-size: 132px;
-  --voice-wave-h: 20px;
   --kbd-h: 18px;
   --btn-submit-min-w: 88px;
   --ring-inset-offset: -2px;
@@ -2108,8 +2107,8 @@ button {
   }
 }
 
-/* The macOS desktop window (hiddenInset) and retired Ovis for Mac wrapper fold the title bar away
-   and mark the traffic lights' corner as an iPad window's (the rules below): the wide header takes
+/* The retired Ovis for Mac wrapper folds the title bar away
+   and marks the traffic lights' corner as an iPad window's (the rules below): the wide header takes
    the bar's height, drags the window, and leaves room for the lights' right edge. The narrow one
    keeps its own height, which its 44px buttons need. */
 :root[data-mac-title-bar] {
@@ -2562,11 +2561,6 @@ button {
   .agent-picker .agent-picker-trigger {
     min-height: var(--touch-target);
     height: var(--touch-target);
-  }
-
-  .machine-dialog summary {
-    min-height: var(--touch-target);
-    align-content: center;
   }
 }
 

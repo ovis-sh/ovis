@@ -24,7 +24,7 @@ import { AlertsPage } from "./SettingsAlertsPage.tsx";
 import { ExperimentalPage } from "./SettingsExperimentalPage.tsx";
 import { GitHubPage } from "./SettingsGitHubPage.tsx";
 import { ShortcutsPage } from "./SettingsShortcutsPage.tsx";
-import { DEVICES_SECTION, DevicesPage } from "./SettingsDevicesPage.tsx";
+import { DevicesPage } from "./SettingsDevicesPage.tsx";
 import { AboutPage } from "./SettingsAboutPage.tsx";
 import { ThisPcRuntime } from "./SettingsEnvironmentsPage.tsx";
 import { ModelsPage, PermissionsPage, UsagePage } from "./SettingsAgentTopics.tsx";
@@ -108,10 +108,10 @@ function shownBy(entry: SettingsLevel | null): { page: SettingsPage | null; keyB
   return page === null && entry.page !== null ? null : { page, keyBar: entry.keyBar && page === "terminal" };
 }
 
-const MOVED_GROUPS: Readonly<Record<string, string>> = { "agent-claude": "agent-models", "agent-codex": "agent-models", phone: "devices", remote: "devices", portal: "devices", "chat-more": "conversation", links: "file-viewer" };
+const MOVED_GROUPS: Readonly<Record<string, string>> = { "agent-claude": "agent-models", "agent-codex": "agent-models", phone: "devices", remote: "devices", "chat-more": "conversation", links: "file-viewer" };
 
 /** the groups that left a page for one of their own: a link or a request for the old page lands on the new one */
-const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { connect: "environments", "plan-limits": "usage", "other-accounts": "usage", "usage-connection": "usage", "agent-claude": "models", "agent-codex": "models", runtime: "runtime", account: "environments", pcs: "environments", remote: "environments", portal: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments" };
+const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { connect: "environments", "plan-limits": "usage", "other-accounts": "usage", "usage-connection": "usage", "agent-claude": "models", "agent-codex": "models", runtime: "runtime", account: "environments", pcs: "environments", remote: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments" };
 
 function pageOf(page: SettingsPage | null, section: string | null | undefined): SettingsPage | null {
   const moved = section ? MOVED_TO_PAGE[section] : undefined;
@@ -367,19 +367,12 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   };
   const tab = (id: SettingsPage | null): HTMLElement | null => tabsRef.current?.querySelector<HTMLElement>(id === null ? '[role="tab"]' : `[data-settings-page="${id}"]`) ?? null;
   const [pcSettings, setPcSettings] = useState<MachineSettings | null>(null);
-  const [pcSettingsError, setPcSettingsError] = useState<string | null>(null);
   useEffect(() => {
-    if (page !== "environments" && page !== "about" && !searching) return;
+    if (page !== "environments" && !searching) return;
     let live = true;
     machineRequest<MachineSettings>("/settings").then((settings) => { if (live) setPcSettings(settings); }, () => { if (live) setPcSettings(null); });
     return () => { live = false; };
   }, [page, searching]);
-  const updatePcSettings = async (patch: Partial<MachineSettings>) => {
-    try { setPcSettings(await machineRequest<MachineSettings>("/settings", "PATCH", patch)); setPcSettingsError(null); }
-    catch (e) { setPcSettingsError(e instanceof Error ? e.message : String(e)); }
-  };
-
-
   const onTabKey = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
     const to = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? pages.length - 1 : null;
     if (to === null) return;
@@ -400,9 +393,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
       case "shortcuts": return <ShortcutsPage />;
       // after every device went, its own pairing included, a browser asks the server where it stands: the roster answers, or the gate does
       case "runtime": return <ThisPcRuntime version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} restoreScreen={herdrRestoreScreen} />;
-      case "environments": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
-        onShowDevicesFromSearch={() => openFromSearch("environments", [DEVICES_SECTION])}
-        machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} />;
+      case "environments": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} connectPc={actions.connectPc} onHome={onClose}
+        machines={machines} pcSettings={pcSettings} />;
       case "permissions": return <PermissionsPage watching={auth?.role === "watch"} />;
       case "models": return <ModelsPage watching={auth?.role === "watch"} />;
       case "usage": return <>
@@ -411,7 +403,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
       </>;
       case "github": return <GitHubPage machines={machines} watching={auth?.role === "watch"} onOpenPane={onOpenPane} />;
       case "experimental": return <ExperimentalPage />;
-      case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrRuntimeFacts={herdrRuntimeFacts} bridgesFollow={pcSettings?.auto_update_bridges === true} />;
+      case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrRuntimeFacts={herdrRuntimeFacts} />;
       default: return null;
     }
   };

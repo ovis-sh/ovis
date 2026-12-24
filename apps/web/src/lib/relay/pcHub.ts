@@ -12,7 +12,8 @@ export const PC_RECHECK_MS = 60_000;
 export const ACCOUNT_READ_WAIT_MS = 8_000;
 export const PAGE_SLOTS = 3;
 export const PAGE_RETRIES = [2_000, 6_000] as const;
-export { NO_ROSTER_MS } from "../../../../../packages/protocol/ssh-failure.ts";
+/** How long a session that opened may bring no roster before it counts as failed. */
+export const NO_ROSTER_MS = 10_000;
 
 export function probeInSight(shown: boolean, hidden: boolean): boolean {
   return shown && !hidden;

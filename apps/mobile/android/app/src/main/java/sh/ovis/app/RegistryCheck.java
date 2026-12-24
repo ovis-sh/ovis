@@ -6,7 +6,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The PC's bridge registry, read as Ovis on a PC reads it (apps/host/services/machines/remote-host.ts POSIX_REGISTRATIONS,
+ * How the phone reads the PC's bridge registry (apps/host/services/machines/registry-checks.ts POSIX_REGISTRATIONS,
  * carried here byte for byte; apps/host/services/machines/registry-script-copies.test.ts holds every copy to it): the new
  * folder, ~/.ovis/bridges, only from paths no other account can change, in the same command that reads it. A path the PC
  * finds unsafe refuses the whole PC before the phone sends anything there, as iOS's RegistryCheck.swift does.
@@ -31,8 +31,8 @@ final class RegistryCheck {
     /**
      * `strict`'s answer (the PC's own read of the new folder) as printed, with a `D <json>` line after each registration
      * (`BODY <path> <base64>`) whose bridge is alive; only when it printed no registration and refused nothing, an old
-     * bridge's registrations ({@link #LEGACY}). A refused new folder never falls back to the old path. Run by sh, as Ovis on
-     * a PC runs its own (apps/host/services/machines/ssh.ts run), whatever the account's login shell: zsh, a Mac's, would
+     * bridge's registrations ({@link #LEGACY}). A refused new folder never falls back to the old path. Run by
+     * sh, whatever the account's login shell: zsh, a Mac's, would
      * neither split words as the script expects nor let a glob that matches nothing pass.
      */
     static String reading(String strict) {
@@ -46,7 +46,7 @@ final class RegistryCheck {
 
     /**
      * The command to run on the PC for a home folder it refused, by the reason it gave (`HOMEWHY`, as
-     * apps/host/services/machines/machine-setup.ts homeUnsafe has its advice): for a Mac's access list or its mode, what
+     * apps/host/services/machines/registry-checks.ts homeUnsafe has its advice): for a Mac's access list or its mode, what
      * fixes it; for another owner, or an owner and mode that could not be read, what shows them. Never a chown: the folder
      * may be another account's.
      */
@@ -56,11 +56,11 @@ final class RegistryCheck {
         return "chmod g-w,o-w ~";
     }
 
-    /** The most a registration's JSON may be (remote-host.ts REGISTRATION_BYTES). */
+    /** The most a registration's JSON may be. */
     static final int REGISTRATION_BYTES = 16 * 1024;
 
     /**
-     * Refuses an answer the PC's own read would refuse (remote-host.ts parseDescriptors): first a home folder other accounts
+     * Refuses an answer that cannot be trusted: first a home folder other accounts
      * may change (`HOMEUNSAFE`) as `home-unsafe` with the command that fixes it, then any other path (`UNSAFE`) as
      * `registry-unsafe`, then a registration that is too big, no JSON object or names no slot (`socket_path`) as
      * `registry-invalid`, each of those two with its path.

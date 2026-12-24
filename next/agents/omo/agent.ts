@@ -1,0 +1,16 @@
+import type { Agent } from "../agent.ts";
+import { records } from "./records.ts";
+import { input, press, question } from "./screen.ts";
+
+const OMO = /(?:^|[\\/])omo(?:\.(?:js|exe|cmd))?$/i, SCRIPTS = /(?:^|[\\/])(?:node|bun)(?:\.exe)?$/i;
+/** OmO is a program of its own, or a script, or what it puts into the engine it shares with pi: herdr takes all of them for pi. */
+function runs([program = "", ...rest]: readonly string[]): boolean {
+  if (!SCRIPTS.test(program)) return OMO.test(program);
+  return OMO.test(rest.find((word) => !word.startsWith("-")) ?? "") || rest.some((word, at) => rest[at - 1] === "--extension" && /[\\/]omo-ai[\\/]/.test(word));
+}
+
+export const omo: Agent = {
+  id: "omo", name: "OmO", builtOn: { id: "pi", runs },
+  start: ({ model, resume }) => ["omo", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
+  question, press, input, queueKey: "alt+enter", records,
+};

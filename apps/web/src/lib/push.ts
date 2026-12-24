@@ -1,7 +1,7 @@
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { fetchPushKey, registerPushSubscription, sendTestPush, unregisterPushSubscription } from "./api.ts";
-import { callNative, hasNativePlugin, inDesktopApp, PUSH_PLUGIN } from "./nativeApp.ts";
+import { callNative, hasNativePlugin, PUSH_PLUGIN } from "./nativeApp.ts";
 import { notificationState } from "./notifications.ts";
 import { recordConfirmation, recordTestFailure } from "./pushConfirm.ts";
 import { endOtherSubscriptions } from "./pushElsewhere.ts";
@@ -30,12 +30,8 @@ async function appSubscription(): Promise<AppSubscription | null> {
   return (await callNative<{ subscription: AppSubscription | null }>(PUSH_PLUGIN, "getSubscription")).subscription;
 }
 
-/**
- * The desktop app (Electron, apps/desktop) offers a PushManager with no push service behind it: its
- * subscribe always fails.
- */
 export function pushSupported(): boolean {
-  return appPush() || (typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof globalThis.PushManager !== "undefined" && !inDesktopApp());
+  return appPush() || (typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof globalThis.PushManager !== "undefined");
 }
 
 export async function testDevicePush(tested?: (endpoint: string) => void): Promise<"sent" | "unsupported" | "permission" | "missing"> {

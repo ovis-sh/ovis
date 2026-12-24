@@ -8,12 +8,9 @@ import { asks, claudeKeys, claudeKeysTwice, confirms, keepsToSession, leaves, pl
 import { OMP_CLIPPED_SINGLE_HINT_RE, OMP_MULTI_CLIPPED_HINT_RE, OMP_MULTI_HINT_RE, OMP_REVIEW_HINT_RE, OMP_SINGLE_CLIPPED_HINT_RE, OMP_SINGLE_HINT_RE, ompApprovalPanelShown } from "./omp.ts";
 import { HERMES_HINT_RE } from "./hermes.ts";
 import { AGY_APPROVAL_HINT_RE, AGY_ASK_HINT_RE, parseAgyTrust } from "./agy.ts";
-import { parseDevinTrust } from "./devin.ts";
-import { KIRO_APPROVAL_HINT_RE } from "./kiro.ts";
 import { PI_INPUT_HINT_RE, PI_MENU_HINT_RE, PI_THINKING_HINT_LINES } from "./pi.ts";
 import { openCodeV1QuestionActive } from "./opencode.ts";
 import { isPiQuestionnaireScreen } from "./pi-questionnaire.ts";
-import { cmdFooterStart } from "./cmd.ts";
 import { dshQuestionActive } from "./dsh.ts";
 
 /**
@@ -115,9 +112,8 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   if (prompt.responder === "hermes-question" || prompt.responder === "hermes-input") return shown.slice(-4).some((line) => HERMES_HINT_RE.test(line));
   if (prompt.responder === "agy-question") return shown.slice(-6).some((_, at, tail) => AGY_ASK_HINT_RE.test(tail.slice(at, at + 3).join(" ")));
   if (prompt.responder === "agy-approval") return shown.slice(-6).some((_, at, tail) => AGY_APPROVAL_HINT_RE.test(tail.slice(at, at + 3).join(" ")));
-  // the folder trust's readers take it only with its hint ending the screen
+  // the folder trust's reader takes it only with its hint ending the screen
   if (prompt.responder === "agy-trust") return parseAgyTrust(screen) !== null;
-  if (prompt.responder === "devin-trust") return parseDevinTrust(screen) !== null;
   if (prompt.responder === "hermes-approval") return true;
   if (prompt.responder === "codex-menu") return ends(CODEX_CONTINUE_HINT_RE);
   if (prompt.responder === "codex-question") return ends(CODEX_ASK_HINT_RE);
@@ -133,7 +129,6 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   }
   // the panel (with 18.13's composer under it), or the older Approve/Deny menu's rows
   if (prompt.responder === "omp-approval") return ompApprovalPanelShown(screen) || ends(/^(?:[›>❯•]\s*)?(?:Approve|Deny)$|esc.*cancel/i);
-  if (prompt.responder === "kiro-approval") return ends(KIRO_APPROVAL_HINT_RE);
   // Text under an old approval, or one quoted in an answer, is no line of keys. 2.1.330's fetch has no such line: its last row, which names the key, ends it.
   if (prompt.responder === "claude-approval") return leaves(keys) || ends(/^(?:❯\s*)?\d+\.\s+No, and tell Claude what to do differently \(esc\)$/i);
   if (prompt.responder === "claude-auto-check") return leaves(keys);
@@ -178,9 +173,6 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
     return hintAtEnd(shown, PI_MENU_HINT_AT_END_RE, piFooterLines(shown), 4)
       || hintAtEnd(shown, PI_INPUT_HINT_AT_END_RE, piFooterLines(shown), 4);
   }
-  // Command Code's permission footer names its keys at the dialog's end and wraps on a narrow
-  // pane: `↑/↓ navigate · enter select · ctrl+e explain · Run cmd --yolo to bypass all …`
-  if (prompt.responder === "cmd-question") return cmdFooterStart(shown) >= 0;
   // dsh-tui keeps its context meter and status lines under the panel's hint
   if (prompt.responder === "dsh-question") return dshQuestionActive(screen);
   // its footer ends the screen, wrapped or not (dialogs/opencode.ts)

@@ -13,8 +13,8 @@ Identify your own pane with the workspace skill first.
    Any `http` or `https` address. The page stands in a panel beside your pane. `"place"` puts it elsewhere:
    `"split"` beside a new pane split off yours, `"tab"` in a new tab of your workspace, `{"paneId":"ID"}` beside
    another pane, `{"tabId":"ID"}` beside the focused pane of a tab. A split or tab made this way is yours (step 7
-   closes it). The answer's `panel.id`, `tabId` and `paneId` say where it stands. A site opens on this PC, never
-   on another PC; another PC's own `localhost` page opens there.
+   closes it). The answer's `panel.id`, `tabId` and `paneId` say where it stands. A page opens on this PC, never
+   on another PC.
 2. **Start driving it.**
 
    ```sh
@@ -57,7 +57,7 @@ one unless the person gave it to you for that page. A key you hold drives only t
 | `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the panel is another PC's. Tell the person. |
 | `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
 | `browser_not_web` | The address is no `http` or `https` page, or carries a user name or password. Ask the person for the page's address. |
-| `browser_wrong_pc` | A site was asked for on another PC. Open it on this PC (leave out `machineId`). |
+| `browser_pc_unsupported` | A page was asked for on another PC. Open it on this PC (leave out `machineId`). |
 | `browser_control_elsewhere` | Your call did not come from this PC itself (`OVIS_URL` points elsewhere, or through a forward). Use this terminal's own Ovis (step 1). |
 
 ### Drive it with Playwright

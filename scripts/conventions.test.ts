@@ -770,8 +770,8 @@ describe("server layers", () => {
     const table = (...rows: string[]): string => `export const PENDING: Record<string, string> = {\n${rows.map((row) => `  ${row},\n`).join("")}};\n`;
     const base = table('"claude-store.ts": "agents/claude"', '"gone.ts": "platform"');
     expect(pendingGrowth(base, table('"claude-store.ts": "agents/claude"'))).toEqual([]);
-    expect(pendingGrowth(base, table('"claude-store.ts": "agents/copilot"', '"new.ts": "panes"'))).toEqual([
-      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/copilot"',
+    expect(pendingGrowth(base, table('"claude-store.ts": "agents/grok"', '"new.ts": "panes"'))).toEqual([
+      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/grok"',
       'new.ts: a new row, to "panes"',
     ]);
   });
@@ -1433,6 +1433,8 @@ describe("the tools typecheck", () => {
 const packages = posix.dirname(HOME.shared);
 type Environment = "web" | "bun";
 const VENDOR = within(shared, "vendor/paseo-e2ee");
+/** The new Ovis: a folder of its own, built like a package (scripts/next-boundary.test.ts holds what it may import). */
+const NEXT = "next/tsconfig.bun.json";
 const build = JSON.parse(read("tsconfig.build.json")) as { files?: unknown; references?: { path: string }[] };
 /** The references of the project at `project`, as repository paths. */
 const referencesOf = (project: string, config: { references?: unknown }): string[] =>
@@ -1588,7 +1590,7 @@ describe("the browser typecheck", () => {
 
 describe("the server typecheck", () => {
   const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: string[]; references?: unknown; compilerOptions?: Record<string, unknown> };
-  // main.ts, whose plugin and TUI entries reach browser code, is left out where it sits in the server's folders; a move may take it elsewhere
+  // main.ts, whose plugin entry reaches browser code, is left out where it sits in the server's folders; a move may take it elsewhere
   const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]),
     ...folders(host).map((folder) => `${folder}/main.ts`).filter((file) => existsSync(join(repo, file)))];
   /** The entries of a "files" list that are the server's own (its include checks them) or name no file `exists` finds. */
@@ -1599,14 +1601,14 @@ describe("the server typecheck", () => {
     expect(sorted(config.include), `tsconfig.server.json checks ${named(host)} whole.`).toEqual(sorted(folders(host)));
     fail(strayFiles(config.files ?? [], (file) => existsSync(join(repo, file))),
       `tsconfig.server.json's "files" names only files outside ${named(host)} that server code imports (a composite project lists every file it checks): take these out.`);
-    expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
+    expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin entry reaches browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
     const options = config.compilerOptions ?? {};
     expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS, ...CHECK_FLAGS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
       .toEqual([["ES2022"], ["bun"], []]);
     builds("tsconfig.server.json", options);
     const references = referencesOf("tsconfig.server.json", config);
-    expect([references.includes(VENDOR), references.filter((reference) => reference !== VENDOR && !PACKAGE_PROJECTS.bun.includes(reference))], `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages only through their Bun projects (each package's own tsconfig.bun.json), built without the DOM.`)
+    expect([references.includes(VENDOR), references.filter((reference) => reference !== VENDOR && reference !== NEXT && !PACKAGE_PROJECTS.bun.includes(reference))], `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages and the new Ovis (next/) only through their Bun projects (each one's own tsconfig.bun.json), built without the DOM.`)
       .toEqual([true, []]);
   });
 
@@ -1720,13 +1722,11 @@ describe("demo transport", () => {
     "/api/account/lock": "strict mode: only with the release flag on, which the demo never is",
     "/api/account/unlock": "strict mode: only with the release flag on, which the demo never is",
     "/api/account/relay-account": "relay pass: named by a signed-in owner's account screen, which the demo never reaches (no sign-in there)",
-    "/api/account/ssh-add": "adding another PC to the account over SSH: this PC's own window, signed in, after a setup job reached that PC's own Ovis; the demo has no sign-in and no SSH",
     "/api/account/one-press": "one-press PC add: only with the release flag on and after the account service admitted the PC, which the demo never reaches (no sign-in there)",
     "/api/account/move": "moving a PC requires its own window and an account sign-in, neither of which the demo offers",
     "/api/devices/pair/cancel": `called by the plugin's terminal \`link --code\` only (${scripts}/plugin-link.ts); no screen of the app asks for it`,
     "/api/auth": "the demo is never locked (/api/health says authenticated), so neither the token form nor sign-out runs",
-    "/api/bridge": "a remote PC's bridge endpoint, asked by another server, never by the browser",
-    "/api/usage/peer": `a server-to-server route connected PCs use to share newer usage snapshots (${host}/usage-peer.ts), never asked by the browser`,
+    "/api/usage/peer": "asked by a connected PC on an older Ovis, never by the browser",
     "/api/runtime": "switching the runtime: only demo_runtime=both offers a Switch, and its check cancels the confirmation, so the route is never asked",
     "/api/event": "OpenCode v2's own service's event stream, read by this server (opencode-service.ts), never by the browser",
     "/api/info": "OpenCode v2's own service's identity, checked by this server (opencode-service.ts), never by the browser",

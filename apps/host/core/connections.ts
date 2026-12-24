@@ -30,15 +30,14 @@ export interface SocketData extends Partial<SocketGrant> {
    * pane back for another client, and a stop resets its stream instead of closing it.
    */
   away?: boolean;
-  bridge?: boolean;
-  /** A managed machine's own bearer can correlate submissions; it grants no bridge-only API access. */
+  /** A managed machine's own bearer can correlate submissions. */
   managedReceipts?: boolean;
   commandBrowser?: string;
   surface?: TelemetrySurface | undefined;
   ingress?: TelemetryIngress | undefined;
   connectionId: string;
   /** A fresh claim per attach lifetime; deleting it invalidates queued terminal keys. */
-  attached: Map<string, { keepSize: boolean; visibleCards?: boolean; receiptResumeId?: string | undefined; fitGrid?: { cols: number; rows: number; drives: boolean }; /** the input ledger's number in the pane's last output frame to this connection */ writesThrough?: number }>;
+  attached: Map<string, { keepSize: boolean; receiptResumeId?: string | undefined; fitGrid?: { cols: number; rows: number; drives: boolean }; /** the input ledger's number in the pane's last output frame to this connection */ writesThrough?: number }>;
   conversationInterests: Set<string>;
   conversationWatches: Set<string>;
   promptWatches: Set<string>;
@@ -61,7 +60,6 @@ interface ConnectionState {
   unwatchDevice?: () => void;
   unwatchGate?: () => void;
   unwatchLock?: () => void;
-  recheck?: ReturnType<typeof setTimeout>;
   excused?: { frames: ExcusedFrame[]; last: number } | undefined;
 }
 
@@ -77,7 +75,7 @@ function stateOf(client: Client): ConnectionState {
 }
 
 /** The data for a connection's upgrade: it starts to interact unless its access is read-only. */
-export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; recheckMs?: number; untilLock?: (close: () => void) => () => void }): SocketData {
+export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; untilLock?: (close: () => void) => () => void }): SocketData {
   const data: SocketData = { connectionId: crypto.randomUUID(), attached: new Map<string, { keepSize: boolean }>(), conversationInterests: new Set<string>(), conversationWatches: new Set<string>(), promptWatches: new Set<string>(), output: new Map(), ...fields };
   states.set(data, { closing: false, revoked: false, mode: fields.readOnly ? "observe" : "interact", roles: 0, watches: new Map<string, PaneView>(), waiting: new Map() });
   return data;
@@ -367,7 +365,6 @@ export function createConnections({ clients, present, pending, devices, detachCl
       state.unwatchLock = client.data.untilLock(() => end(client, "revoked"));
       if (state.revoked) return false;
     }
-    if (client.data.recheckMs !== undefined) state.recheck = setTimeout(() => client.close(1000, "Portal sign-in check"), client.data.recheckMs);
     return true;
   }
 
@@ -501,7 +498,6 @@ export function createConnections({ clients, present, pending, devices, detachCl
         state.unwatchDevice?.();
         state.unwatchGate?.();
         state.unwatchLock?.();
-        clearTimeout(state.recheck);
         state.closing = true;
         present.delete(client);
         if (client.data.relay) { client.data.relay.close(); return; }
@@ -515,14 +511,5 @@ export function createConnections({ clients, present, pending, devices, detachCl
     }
   }
 
-  /** Only a foreground Chat can answer. Background transcript and prompt subscriptions cannot. */
-  function chatConnected(paneId: string): boolean {
-    for (const client of clients) {
-      if (client.readyState === WebSocket.OPEN && mayType(client) && client.data.conversationInterests.has(paneId)
-        && client.data.attached.get(paneId)?.visibleCards === true) return true;
-    }
-    return false;
-  }
-
-  return { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end };
+  return { mayType, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end };
 }

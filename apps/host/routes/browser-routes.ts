@@ -18,8 +18,6 @@ import { deviceAuthorizationValue } from "../services/access/auth.ts";
 import { isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { ActionFailed, type BrowserControls } from "../services/browser/browser-control.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "../services/browser/browser-panels.ts";
-import { MachineForwardError } from "../services/machines/port-forward.ts";
-import { updateRequestAllowed } from "../services/updates/update-api.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -103,7 +101,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
 }
 
 async function answer(route: RouteRequest, panels: BrowserPanels, controls: BrowserControls | null, rest: readonly string[]): Promise<Response> {
-  const { request, url, ctx, permissions, loopback, forwarded } = route;
+  const { request, url, ctx } = route;
   const { method } = request;
   if (rest.length === 0) {
     setRequestRoute(BROWSER_PANELS_PATH);
@@ -128,13 +126,13 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
     setRequestRoute(`${BROWSER_PANELS_PATH}/:id/display`);
     if (method !== "POST") return fail("method_not_allowed", "Use POST", 405);
     const relay = ctx.peer.kind === "relay";
-    const shown = await panels.display(id, { here: loopback && !forwarded && !relay, relay, owner: permissions.owner && updateRequestAllowed(request) }, request.signal);
+    const shown = panels.display(id, { relay });
     return jsonResponse(shown satisfies BrowserPanelDisplay, 200, NO_STORE);
   }
   setRequestRoute(`${BROWSER_PANELS_PATH}/:id`);
   if (method === "GET") return jsonResponse({ panel: panels.get(id) } satisfies BrowserPanelOpened, 200, NO_STORE);
   if (method !== "DELETE") return fail("method_not_allowed", "Use GET or DELETE", 405);
-  const closed = await panels.close(id, url.searchParams.get("tab_id") ?? undefined);
+  const closed = panels.close(id, url.searchParams.get("tab_id") ?? undefined);
   // the tab that let go may be the one its agent drives from, and a panel no tab holds has no page to drive
   controls?.observe();
   return jsonResponse({ panel: closed } satisfies BrowserPanelClosed, 200, NO_STORE);
@@ -148,7 +146,6 @@ export function browserRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
   return answer(route, panels, route.ctx.services.browserControls, pathname === BROWSER_PANELS_PATH ? [] : pathname.slice(BROWSER_PANELS_PATH.length + 1).split("/")).catch((error: unknown) => {
     if (error instanceof BrowserPanelRefused) return fail(error.code, error.message, error.status);
     if (error instanceof ActionFailed) return fail("browser_action_failed", error.message, 422);
-    if (error instanceof MachineForwardError) return fail(error.code, error.message, 499);
     return errorResponse(error);
   });
 }

@@ -19,7 +19,7 @@ const TWO_PCS = String.raw`(() => {
   let last = null;
   const roster = (original) => ["local", "work"].map((id) => {
     const machine = structuredClone(original.find((item) => item.id === "local"));
-    machine.id = id; machine.kind = id === "local" ? "local" : "ssh";
+    machine.id = id; machine.kind = id === "local" ? "local" : "address";
     machine.name = id === "local" ? "Laptop" : "Work PC";
     machine.runtime = id === "local" ? "herdr" : "herdr-core";
     machine.state = id === "work" && localStorage.getItem("heads-fixture:work-offline") === "1" ? "disconnected" : "connected";
@@ -229,7 +229,7 @@ await withDemoBrowser({ tempPrefix: "ovis-sidebar-heads-", prefix: "/", afterTra
         const rowEnd = phone ? rest.plusBox! : rest.title;
         assert.ok(Math.abs(rowEnd.right - rest.contentRight) <= 1, `${label}: ${phone ? "the +" : "the title"} ends the row (${rowEnd.right} vs ${rest.contentRight})`);
         if (phone) assert.ok(rest.title.right <= rest.plusBox!.left + 0.5, `${label}: the title stops where the + starts (${rest.title.right} vs ${rest.plusBox!.left})`);
-        assert.deepEqual([rest.way, rest.wayWord], ["ssh", "SSH"], `${label}: the SSH PC says beside its name how it is reached`);
+        assert.deepEqual([rest.way, rest.wayWord], ["address", "Address"], `${label}: a PC added by address says beside its name how it is reached`);
         assert.equal((await pcHeader(page, "Laptop")).way, null, `${label}: this PC names no way`);
         if (phone) {
           assert.equal(await page.locator(".app-header .new-workspace-button").count(), 0, `${label}: the top row over the drawer draws no +`);

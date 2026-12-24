@@ -5,13 +5,13 @@ import { NO_CUSTOM_THEMES, type CustomThemes } from "./customThemes.ts";
 import type { LanguageSetting } from "./i18n/language.ts";
 import type { DoneAlerts } from "../../../../packages/protocol/notify-policy.ts";
 import type { AgentGroupSort } from "../../../../packages/protocol/attention.ts";
-import type { KeyBarExtra } from "./keys.ts";
-import { DEFAULT_KEY_BAR_ITEMS, type KeyBarCustomStyle, type KeyBarItem } from "./keyBar.ts";
+import type { KeyBarExtra } from "../../../../packages/terminal/keys.ts";
+import { DEFAULT_KEY_BAR_ITEMS, type KeyBarCustomStyle, type KeyBarItem } from "../../../../packages/terminal/keyBar.ts";
 import { DEFAULT_MARKDOWN_STYLE, type MarkdownStyle, type ThemeSetting } from "./themeBoot.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import type { StatusIndicators } from "./status.ts";
-import type { PredictiveEcho } from "./terminalInput/predict.ts";
-import type { RendererChoice } from "./ghostty/rendererPick.ts";
+import type { PredictiveEcho } from "../../../../packages/terminal/terminalInput/predict.ts";
+import type { RendererChoice } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 import type { WebLinkTarget } from "./webPanel.ts";
 import type { FileOpenTarget } from "./filePresentation.ts";
 import type { CLAUDE_EFFORTS, CODEX_EFFORTS, LaunchDefaultsByAgent, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
@@ -35,23 +35,6 @@ export type UsageSort = "manual" | "remaining" | "used";
 export type Palette = ThemeId;
 export type ChatWidth = "narrow" | "default" | "wide" | "full";
 export const CHAT_WIDTHS: readonly ChatWidth[] = ["narrow", "default", "wide", "full"];
-export type VoiceButton = "auto" | "on" | "off";
-export const VOICE_BUTTONS: readonly VoiceButton[] = ["auto", "on", "off"];
-export type VoiceEngineChoice = "auto" | "browser" | "server";
-export const VOICE_ENGINES: readonly VoiceEngineChoice[] = ["auto", "browser", "server"];
-/**
- * The languages dictation can be set to, as BCP 47 tags (SpeechRecognition.lang; the transcribe
- * route takes the first subtag).
- */
-export const DICTATION_LANGUAGES = [
-  "ar-SA", "cs-CZ", "da-DK", "de-DE", "el-GR", "en-GB", "en-US", "es-419", "es-ES", "fi-FI", "fr-FR", "he-IL", "hi-IN",
-  "hu-HU", "id-ID", "it-IT", "ja-JP", "ko-KR", "nb-NO", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU",
-  "sk-SK", "sv-SE", "th-TH", "tr-TR", "uk-UA", "vi-VN", "zh-CN", "zh-TW",
-] as const;
-export type DictationLanguage = "auto" | (typeof DICTATION_LANGUAGES)[number];
-export function isDictationLanguage(value: unknown): value is DictationLanguage {
-  return value === "auto" || DICTATION_LANGUAGES.some((tag) => tag === value);
-}
 
 export type DefaultView = "auto" | "chat" | "terminal";
 export const TERMINAL_DISPLAY_MODES = ["fit", "wrap", "original"] as const;
@@ -103,7 +86,6 @@ export interface Settings {
   opencodeParentEnds: boolean;
   /** Settings -> Experimental -> OMP on macOS herdr-core: the server reads an omp pane's chat from the session its omp holds open, through lsof (apps/host/agents/omp/omp.ts ompHeldOpen); off, the chat there falls back to the terminal */
   ompHeldFiles: boolean;
-  restoreReplacedServer: boolean;
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
   lockedAgents: string[];
@@ -131,12 +113,12 @@ export interface Settings {
   /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
    *  terminal takes it as it opens. null: TERMINAL_SCROLLBACK_BYTES, Ghostty's 10 MB */
   terminalScrollbackMb: number | null;
-  /** typing drawn in a terminal pane before the PC echoes it (lib/terminalInput/predict.ts), an experiment: Off unless
+  /** typing drawn in a terminal pane before the PC echoes it (packages/terminal/terminalInput/predict.ts), an experiment: Off unless
    *  chosen; Auto draws only while the echo is slow */
   predictiveEcho: PredictiveEcho;
   /** the faint underline under typing not yet echoed */
   predictiveEchoUnderline: boolean;
-  /** what draws a terminal pane's text on this device (lib/ghostty/rendererPick.ts): Auto is WebGL2 on a desktop with a
+  /** what draws a terminal pane's text on this device (packages/terminal/ghostty/rendererPick.ts): Auto is WebGL2 on a desktop with a
    *  real GPU, else DOM; a terminal takes it as it opens */
   terminalRenderer: RendererChoice;
   terminalFontFamily: string;
@@ -235,12 +217,6 @@ export interface Settings {
   defaultView: DefaultView;
   usageOrder: string[];
   usageHidden: string[];
-  /** the microphone button in the composer and the terminal input line; nothing is recorded until it is pressed */
-  voiceInput: VoiceButton;
-  voiceLanguage: DictationLanguage;
-  voiceEngine: VoiceEngineChoice;
-  voicePolishChat: boolean;
-  voicePolishTerminal: boolean;
   wrapCode: boolean;
   editTextFiles: boolean;
   reopenFileOnReturn: boolean;
@@ -306,7 +282,6 @@ export const DEFAULT_SETTINGS: Settings = {
   agentLocks: false,
   opencodeParentEnds: false,
   ompHeldFiles: false,
-  restoreReplacedServer: false,
   restoreLostScreen: false,
   lockedAgents: [],
   pinnedTabs: [],
@@ -384,11 +359,6 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultView: "auto",
   usageOrder: [],
   usageHidden: [],
-  voiceInput: "off",
-  voiceLanguage: "auto",
-  voiceEngine: "auto",
-  voicePolishChat: true,
-  voicePolishTerminal: false,
   wrapCode: false,
   editTextFiles: false,
   reopenFileOnReturn: false,

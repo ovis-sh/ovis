@@ -1,8 +1,8 @@
 /**
  * Whose finish it is: an agent that works on a task another agent gave it (tasks.start, tasks.assign) tells its finish to
  * that agent, which goes on with it, finishes later and is alerted for then (packages/protocol/notify-policy.ts
- * `FinishAlert`). It decides this once for every way out: push and the chat webhook ask `alertOf`, and a page reads the
- * same word from the pane's row and frames.
+ * `FinishAlert`). It decides this once for every way out: push asks `alertOf`, and a page reads the same word from the
+ * pane's row and frames.
  *
  * Nothing is guessed. A worker is a pane this run of Ovis sent a task to, as long as nobody typed into it since (an
  * answer to what it asked aside), no other turn followed, and the same agent and conversation are there. Its finish is

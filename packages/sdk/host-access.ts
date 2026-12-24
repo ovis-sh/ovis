@@ -1,6 +1,6 @@
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../protocol/tailnet-nodes.ts";
 import { machinePath, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts } from "../protocol/machines.ts";
-import type { DevicesRevokedAll, HealthAuth, LanExposure, DirectExposure, SecuritySummary, DeviceKind, PairedDevice, PairingCode, PushKey, PortalAuth, PortalInvite, PushSubscriptionStatus, PortalStatus, RelayStatus, RemoteAccess } from "../protocol/protocol.ts";
+import type { DevicesRevokedAll, HealthAuth, LanExposure, DirectExposure, SecuritySummary, DeviceKind, PairedDevice, PairingCode, PushKey, PushSubscriptionStatus, RelayStatus, RemoteAccess } from "../protocol/protocol.ts";
 import type { AlertPrefs } from "../protocol/notify-policy.ts";
 import { ApiError, type HostHttp } from "./host-http.ts";
 
@@ -61,24 +61,6 @@ export function createAccessRequests(http: HostHttp) {
   /** Opens the Tailscale app on this PC (this PC's own window only); false where it has none or it did not open. */
   async function openTailscaleApp(): Promise<boolean> {
     return (await apiFetch("/api/access/tailscale/open", { method: "POST", headers: { "x-herdr-machine": "1" } })).ok;
-  }
-
-  function fetchPortal(): Promise<PortalStatus> {
-    return getJson<PortalStatus>("/api/portal");
-  }
-
-  async function requestPortal(action: "start" | "stop", relay?: string, auth?: PortalAuth): Promise<void> {
-    const url = `/api/portal/${action}`;
-    const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify(relay === undefined ? {} : { relay, auth }) });
-    if (!response.ok) throw await errorFrom(url, response);
-  }
-
-  /** A private link for `name`, good for `days`: a bearer secret the server keeps nowhere, so this is the one time it is read. */
-  async function issuePortalInvite(name: string, days: number): Promise<PortalInvite> {
-    const url = "/api/portal/invite";
-    const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify({ name, days }) });
-    if (!response.ok) throw await errorFrom(url, response);
-    return (await response.json()) as PortalInvite;
   }
 
   /** Settings → Phone & devices: the Ovis relay, through which paired phones reach this PC from anywhere. */
@@ -228,13 +210,6 @@ export function createAccessRequests(http: HostHttp) {
     if (!response.ok) throw await errorFrom("/api/auth", response);
   }
 
-  /** Portal's own sign-out, answered by its gateway and never by this server: a same-origin POST that clears Portal's session cookie for this address. */
-  async function signOutOfPortal(): Promise<void> {
-    const url = "/_portal/auth/logout";
-    const response = await apiFetch(url, { method: "POST" });
-    if (!response.ok) throw await errorFrom(url, response);
-  }
-
   /** Chunked btoa: the naive one-liner blows the stack on multi-MB screenshots. */
 
   /** GET /api/push: the server's VAPID key, the `applicationServerKey` this device subscribes with. */
@@ -271,11 +246,11 @@ export function createAccessRequests(http: HostHttp) {
   }
 
   return {
-    fetchRemoteAccess, serveOnTailscale, openTailscaleApp, fetchPortal, requestPortal, issuePortalInvite,
+    fetchRemoteAccess, serveOnTailscale, openTailscaleApp,
     fetchRelay, fetchRelayUsage, requestRelay, requestRelayDirect, requestRelayOffer, fetchListReason,
     fetchHealth, authenticate, pairDevice, fetchDevices, startPairing,
     endPairing, renameDevice, markJoinSeen, fetchTailnetNodes, blockTailnetNodes, answerTailnetNode, revokeDevice,
-    revokeAllDevices, signOut, signOutOfPortal, fetchPushKey, registerPushSubscription,
+    revokeAllDevices, signOut, fetchPushKey, registerPushSubscription,
     unregisterPushSubscription, sendTestPush, fetchPushSubscriptionStatus,
   };
 }

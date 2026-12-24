@@ -1,9 +1,9 @@
 /**
- * Another PC's own Ovis added by its address (Add a connection → Direct, docs/remote-pcs.md). This server pairs with it
+ * Another PC's own Ovis added by its address (Add a connection → Address). This server pairs with it
  * the way a script does (#2744): that PC shows a six-digit code, its POST /api/devices/pair answers this server's device
  * token in JSON, and every later request carries it as `Authorization: Device <token>`. That PC lists this one as one
  * more paired device that drives it, which it can revoke. A loopback forward then gives the PC the same `{ url, token }`
- * endpoint an SSH local forward or a relay tunnel gives (machines.ts), so everything that reads a remote PC through its
+ * endpoint a relay tunnel gives (machines.ts), so everything that reads a remote PC through its
  * endpoint (its roster, status socket, API routes and terminals) runs unchanged.
  *
  * Nothing of this server's own callers crosses to that PC: requests and answers pass only the relay's header allowlists

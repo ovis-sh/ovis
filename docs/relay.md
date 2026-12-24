@@ -279,10 +279,8 @@ page offers no code. On a PC in no account, any paired relay device that can typ
 may still start one under Devices, as before.
 
 **Who controls the relay.** Start, stop, pairing offers and identity reset require drive access
-and a direct connection to the PC. A Portal visitor may read the state but cannot change it:
-the default watch visitor gets 403 `read_only`; even a visitor with a saved drive role gets
-403 `owner_only`. The watch guard runs before the Portal owner guard
-(`handleRequest` in [`apps/host/routes/dispatch.ts`](../apps/host/routes/dispatch.ts), its `watch-refusal` before its `owner-refusal`).
+and a direct connection to the PC. A watching device may read the state but cannot change it:
+it gets 403 `read_only`.
 Settings shows a disabled switch, an explanation of the direct-owner requirement, no offer and
 no reset. Open Ovis on the PC or at its direct address, using the owner's access token or a
 paired device with drive access instead.
@@ -1186,7 +1184,7 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   at once when the global relay is away, the regional relay is the primary one again. No link is
   closed for a change, so a session goes on over the relay it is on, and one that waits to be resumed
   can be resumed over either.
-- **The client discovers Ovis relays in both directions.** A client (phone app, desktop app, or
+- **The client discovers Ovis relays in both directions.** A client (phone app or
   browser) tries Direct first when supported, then opens the PC's advertised relay (`offer.relay`).
   If that relay says the PC is not there, can't be reached, or brings nothing from the PC within 2
   seconds, the client asks the remaining Ovis-owned relays from `relayFallbacks(offer.relay)`

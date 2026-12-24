@@ -8,26 +8,20 @@ export const AGENT_LABELS: Record<string, string> = {
   codex: "Codex",
   omp: "Oh My Pi",
   omo: "OmO",
-  gjc: "Gajae Code",
   pi: "pi",
-  gemini: "Gemini CLI",
   cursor: "Cursor",
   opencode: "OpenCode",
-  copilot: "GitHub Copilot",
-  kimi: "Kimi",
   qwen: "Qwen Code",
   "prime-agent": "Prime Agent",
   amp: "Amp",
   hermes: "Hermes",
   grok: "Grok",
   agy: "Antigravity",
-  devin: "Devin",
-  cmd: "Command Code",
   letta: "Letta Code",
   "dsh-tui": "DeepSeek Harness",
 };
 
-export const SHELL_AGENT_KINDS = ["omo", "gjc", "dsh-tui", "cmd"] as const;
+export const SHELL_AGENT_KINDS = ["omo", "dsh-tui"] as const;
 
 /**
  * Today herdr-core's snapshot names its panes here (herdr's TUI names its own); sessions and status
@@ -51,7 +45,7 @@ function candidatesOf(platform: ProgramPlatform): readonly CatalogPlatform[] {
   return platform === "posix" ? ["linux", "macos"] : [platform];
 }
 
-const REPORTED_NAMES: Readonly<Record<string, string>> = { "claude-code": "claude", antigravity: "agy", "kimi-code": "kimi", "qwen-code": "qwen", "grok-build": "grok", "command-code": "cmd" };
+const REPORTED_NAMES: Readonly<Record<string, string>> = { "claude-code": "claude", antigravity: "agy", "qwen-code": "qwen", "grok-build": "grok" };
 
 /** The interpreters, Python aside (pythonScript), an agent's script runs under when its install is a script (npm's node bin). */
 const INTERPRETERS = new Set(["node", "bun"]);
@@ -75,16 +69,6 @@ function fileName(word: string, platform: CatalogPlatform, program: boolean): st
 
 /** Interpreter options after which the next word is code or a module, not a script file. */
 const NOT_A_SCRIPT = new Set(["-e", "--eval", "-p", "--print", "-c", "-m", "-"]);
-
-const CMD_BINS = new Set(["cmd", "cmdc", "command-code", "commandcode"]);
-const CMD_ENTRY = /(?:^|\/)node_modules\/command-code\/dist\/(?:index|cli)\.mjs$/u;
-
-/** The POSIX launch's process title, or Node still running one of the package's bins or its entry. */
-export function isCmdProcess(argv: readonly string[]): boolean {
-  const program = nodePath.posix.basename(argv[0] ?? "");
-  const script = argv[1] ?? "";
-  return program === "command-code" || (program === "node" && (CMD_BINS.has(nodePath.posix.basename(script)) || CMD_ENTRY.test(script)));
-}
 
 function scriptOf(argv: readonly string[]): string | null {
   for (const word of argv.slice(1)) {
@@ -239,12 +223,12 @@ export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
 /**
  * The catalog agent a foreground process is: one of its detect binaries run directly, or the
  * extensionless script by that name an interpreter runs (npm's bin, a Python entry point), never
- * any `pi.js` that shares a name. A binary whose name proves nothing on `platform` (Windows' own
- * cmd) names none there. `platform` is the one the pane's terminal runs on, not this server's: a
+ * any `pi.js` that shares a name. A binary whose name proves nothing on `platform`
+ * (`unreliable_on`) names none there. `platform` is the one the pane's terminal runs on, not this server's: a
  * Windows terminal started directly as `letta.cmd` (npm's shim) is Letta, as Windows runs
  * `letta` from that shim, while `letta.cmd` on Linux or macOS is a file named so and names none.
  * Where the platform is not known for sure, a name counts only when every platform it may be
- * reads it alike: neither `cmd` nor a shim names anyone there.
+ * reads it alike: a shim names no one there.
  */
 export function processAgent(argv: readonly string[], platform: ProgramPlatform): string | null {
   if (isHermesInstalledLauncher(argv)) return "hermes";
@@ -253,13 +237,11 @@ export function processAgent(argv: readonly string[], platform: ProgramPlatform)
 }
 
 function agentOn(argv: readonly string[], platform: CatalogPlatform): string | null {
-  if (platform !== "windows" && isCmdProcess(argv)) return "cmd";
   const first = fileName(argv[0] ?? "", platform, true);
   if (isHermesScript(argv, platform)) return "hermes";
   const script = first === "python" || first === "python3" ? pythonScript(argv) : INTERPRETERS.has(first) ? scriptOf(argv) : undefined;
   const program = script === undefined ? first : fileName(script ?? "", platform, false);
   if (!program) return null;
-  if (program === "command-code") return "cmd";
   const entry = AGENT_CATALOG.find((candidate) => candidate.detect.binaries.includes(program) && !candidate.detect.unreliable_on?.[platform]);
   return entry?.id ?? null;
 }

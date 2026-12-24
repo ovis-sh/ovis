@@ -53,7 +53,6 @@ export function paneWithReport(pane: HerdrPane, status: AgentStatus, time?: Core
     delete next.agent_kind;
     delete next.agent_message;
     if (interrupted || !isAgentBusy(status) || !isAgentBusy(pane.agent_status)) delete next.agent_progress;
-    if (status === "working" && pane.copilot_processing === false) delete next.copilot_processing;
   }
   return next;
 }

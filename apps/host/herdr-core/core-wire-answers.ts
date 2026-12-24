@@ -11,7 +11,7 @@ import { encodeChord, type KeyboardModes } from "./key-encoding.ts";
 import { KeyModeTracker } from "./key-modes.ts";
 import { type HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "../../../packages/hc/layout-doc.ts";
-import { AGENT_LABELS, isCmdProcess, isHermesInstalledLauncher, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
+import { AGENT_LABELS, isHermesInstalledLauncher, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
 import { agentInfoOf, agyPlanReview, coreHost, effectiveStatus, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, paneOf as buildPane, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, terminalPlatform, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
@@ -683,11 +683,9 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     // herdr starts an agent by its kind (its command is its kind) from herdr's own manifests; hc has
     // none, so the kinds Ovis knows are offered, and the start types the command into the pane's
     // shell as a person would. Ovis's own shell-started agents are offered and started by the
-    // server itself (shell-agents.ts), through pane.send_text, except Command Code, which uses
-    // agent.start here so the adapter checks for an idle shell. Its resolved executable is local, and
-    // `cmd` is cmd.exe on Windows; neither Windows nor a machine-scoped adapter offers Command Code.
+    // server itself (shell-agents.ts), through pane.send_text.
     async "server.agent_manifests"() {
-      const manifests = Object.keys(AGENT_LABELS).filter((agent) => agent === "cmd" ? platform !== "win32" && !options.otherMachine : !SHELL_AGENT_KINDS.some((kind) => kind === agent))
+      const manifests = Object.keys(AGENT_LABELS).filter((agent) => !SHELL_AGENT_KINDS.some((kind) => kind === agent))
         .map((agent) => ({ agent, source: "herdr-core", source_kind: "herdr-core", local_override_shadowing_remote: false }));
       return { manifests };
     },
@@ -695,8 +693,6 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       const paneId = paneIdOf(params);
       const kind = params["kind"];
       if (typeof kind !== "string" || !/^[a-z][a-z0-9-]*$/.test(kind)) throw new AdapterError("invalid_params", "kind is required");
-      // Command Code's command `cmd` is cmd.exe here, which would answer as a started agent
-      if (!options.otherMachine && platform === "win32" && kind === "cmd") throw new AdapterError("invalid_params", "Command Code's command is cmd.exe on Windows");
       const args = Array.isArray(params["args"]) ? params["args"].filter((arg): arg is string => typeof arg === "string") : [];
       // a control character could end the quoted line early and type something else
       if (args.some((arg) => /[\u0000-\u001f\u007f]/.test(arg))) throw new AdapterError("invalid_params", "an argument holds a control character");
@@ -721,7 +717,6 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       await inTurn(paneId, () => decided(hand, async () => {
         const ready = await terminal(paneId);
         on = programPlatform(ready);
-        if (on === "win32" && kind === "cmd") throw new AdapterError("invalid_params", "Command Code's command is cmd.exe on Windows");
         // the terminal's own program must be a plain shell: one the app started as a program (`claude`)
         // is in front of itself too, and `sh -c claude` (a template, a line) runs it under dash's pid.
         // Such a pane never takes a start: no retry
@@ -732,8 +727,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const front = ready.foreground;
         const frontArgv = front?.argv ?? (front ? [front.name] : []);
         if ([own[0], frontArgv[0]].some((program) => /(?:^|\/)-?fish$/u.test(program ?? "")) && args.some((arg) => arg.includes("\\"))) throw new AdapterError("invalid_params", "fish would read a backslash in an argument differently");
-        // Command Code's program is the agent itself; the Codex launcher already carries its args.
-        const agentArgs = program === undefined || kind === "cmd" ? args : [];
+        // the Codex launcher already carries its args
+        const agentArgs = program === undefined ? args : [];
         line = startLine(shell, program ?? command, agentArgs, program === undefined ? agentProgram : undefined);
         // and a plain shell in front now: a program it runs, or one it `exec`ed (same pid, `exec bash -c …` too), would take the line
         if (!ready.pid || front?.pid !== ready.pid || startShellOf(frontArgv, on) === null) throw new AdapterError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
@@ -809,10 +804,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const programs = named && namesAgent(named.flat(), kind) ? named : await running(record, Math.max(500, deadline - Date.now()), on);
         if (programs?.length) {
           const installedHermes = kind === "hermes" && on !== "win32" && isHermesInstalledLauncher(record.foreground?.argv ?? []);
-          const front = record.foreground;
-          const started = kind === "cmd"
-            ? !!front && isCmdProcess(front.argv?.length ? front.argv : [front.name])
-            : installedHermes || namesAgent(programs.flat(), kind);
+          const started = installedHermes || namesAgent(programs.flat(), kind);
           if (started) {
             if (remotePoll && Date.now() >= deadline) throw failed();
             return { type: "agent_started", pane_id: paneId };
@@ -821,6 +813,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           // it reads the typed line (#5061): only one the line ran, or a command-not-found handler named for it
           // (`… -- amp`, `command not found: amp`), ends the start. A word naming the kind whole (`claude`,
           // `claude.exe`), not one only starting with it (`claude-tools`)
+          const front = record.foreground;
           left ||= on === "win32" || [front?.name ?? "", ...(front?.argv ?? [])].some((word) => word === run
             || word.split(/[\\/\s:]/).some((part) => part === runName || part.toLowerCase() === command || part.toLowerCase().startsWith(`${command}.`)));
         } else if (programs && left) throw new AdapterError("agent_start_failed", `${kind} did not start in pane ${paneId}`);

@@ -103,10 +103,10 @@ test("a Disconnect on the desktop ends the device's session on a PC its own serv
   const client = new AccountService({ store, fetch: service.fetch, lock: memoryLock() });
   await blockAccountDevice(client, ACCOUNT, { key: target.spki, no: targetNo },
     { account: ACCOUNT, sign_in_id: "desktop", no, key: { private_key: signer.keys.privateKey, public_spki: signer.spki } });
-  // the desktop window's own server: it holds the other PC as a connected PC and passes its routes on (machine-api.ts)
+  // the page's own server: it holds the other PC as a connected PC and passes its routes on (machine-api.ts)
   // that PC as the roster lists it: driven here, and a PC this window only watches, which is asked nothing
   const driven = "other-pc";
-  const roster = [{ id: driven, kind: "ssh", name: "Other PC", state: "connected" },
+  const roster = [{ id: driven, kind: "address", name: "Other PC", state: "connected" },
     { id: "watched", kind: "relay", name: "Watched PC", state: "connected", view_only: true }];
   const manager = { endpoint: (pc: string) => pc === driven ? { url: `http://127.0.0.1:${other.fixture.app.port}`, token: "" } : undefined,
     trackTerminal: () => () => undefined } as unknown as MachineManager;

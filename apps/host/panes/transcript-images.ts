@@ -10,21 +10,20 @@ import { OPENCODE_IMAGE_REF, opencodeImage } from "../agents/opencode/opencode.t
 import { GROK_IMAGE_REF, grokImage } from "../agents/grok/grok.ts";
 import { AGY_MEDIA_REF, agyImage } from "../agents/agy/agy.ts";
 import { piBranchRecords } from "../agents/pi/pi-tree.ts";
-import { COPILOT_IMAGE_REF, copilotImage } from "../agents/copilot/copilot.ts";
 import { boundSteps, checkBoundFile, ConversationUnavailable, type FileIdentity, readBound } from "../agents/common/conversation-shared.ts";
 import { isContextClear, omoTaskResults, PI_IMAGE_REF, PI_PROMPT_IMAGE_REF, piImageBlock, piMessage, piNotice, piPromptImages, piResults } from "../agents/common/transcript-records.ts";
 import { skillPromptMessage } from "../agents/common/skill-activity.ts";
 import { CLAUDE_IMAGE_REF, claudeImageType, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { clearScans, rememberPaneRead, pictureChecks } from "./transcript-state.ts";
-import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, SHAPE_MAX_BYTES, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore, scanTurn, seenBytesStandSteps } from "./transcript-stream.ts";
-import { type ResolvedTranscript, resolveTranscript } from "./transcript-paths.ts";
+import { type TranscriptStream, authorizedFile, transcriptStream, readStreamInto, streamBytes, type PictureIndex, type PictureRead, type PictureBytes, type IndexedPicture, pieceEnd, applyHistoryBoundarySteps, keepScan, scanToGoOn, holdsMark, unreadIndexed, uuidMark, SHAPE_STRING_BYTES, shapeMaxBytes, PICTURE_TEXT_BYTES, readAuthorized, RECORDS_PER_STEP, longTranscript, countBefore, scanTurn, seenBytesStandSteps } from "./transcript-stream.ts";
+import { type NativeTranscript, resolveTranscript } from "./transcript-paths.ts";
 
 export async function conversationImage(paneId: string, ref: string, codexHome?: string, opencodeDb?: string, grokHome?: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
-  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref) && !AGY_MEDIA_REF.test(ref)) return null;
+  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !AGY_MEDIA_REF.test(ref)) return null;
   const snapshot = await sessionSnapshot();
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
   if (pane === undefined || typeof pane.cwd !== "string" || pane.cwd.length === 0) return null;
-  let resolved: ResolvedTranscript;
+  let resolved: NativeTranscript;
   try { resolved = await resolveTranscript(pane, pane.cwd, codexHome, snapshot.panes, opencodeDb, undefined, grokHome); }
   catch (error) { if (error instanceof ConversationUnavailable) return null; throw error; }
   if (resolved.source === "opencode-transcript") return opencodeImage(resolved.path, resolved.session, ref);
@@ -33,7 +32,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
     if (CODEX_TOOL_IMAGE_REF.test(ref)) return codexToolImage(resolved.path, ref, resolved.codexHome ?? codexHome ?? defaultCodexHome());
     return codexPromptImage(resolved.path, ref, pane.cwd, resolved.codexHome ?? codexHome);
   }
-  if (resolved.source === "pi-transcript" || resolved.source === "cmd-transcript") {
+  if (resolved.source === "pi-transcript") {
     return readAuthorized(resolved.path, () => piTranscriptImage(resolved.path, ref, resolved.piSelection?.leaf));
   }
   if (resolved.source === "omo-transcript") {
@@ -41,7 +40,6 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
     return ompTranscriptImage(resolved.path, ref, null, "omo-transcript", dev === undefined || ino === undefined ? undefined : { dev, ino });
   }
   if (resolved.source === "grok-transcript") return resolved.grokDatabase ? null : grokImage(resolved.path, ref);
-  if (resolved.source === "copilot-transcript") return copilotImage(resolved.path, ref);
   if (resolved.source === "agy-transcript") return agyImage(resolved.path, ref);
   // the store is held to the identity it had where the transcript was authorized (ompAuthorizedTranscript):
   // a path above it swapped since cannot move the read elsewhere
@@ -182,7 +180,7 @@ export function* recordShapeSteps(stream: TranscriptStream, [start, end]: [numbe
       }
     }
     if (from !== -1) keep(bytes.subarray(from));
-    if (size > SHAPE_MAX_BYTES) return UNREAD;
+    if (size > shapeMaxBytes) return UNREAD;
     if (position + IMAGE_SEARCH_WINDOW < end) yield;
   }
   let entry: unknown;

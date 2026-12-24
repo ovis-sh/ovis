@@ -83,7 +83,7 @@ it.each(["drive", "watch"] as const)("shows the browser's %s tree once and resto
   function Roster() {
     const { machines, setMachines } = useRosterState();
     // A second registration following the watch link makes a move to the bottom visible.
-    useEffect(() => setMachines([saved, { kind: "ssh", id: "other", name: "Other", enabled: true, state: "connected", error: null, snapshot: null }]), []);
+    useEffect(() => setMachines([saved, { kind: "address", id: "other", name: "Other", enabled: true, state: "connected", error: null, snapshot: null }]), []);
     return machines.map(machine => machine.id + (machine.view_only ? " watch" : " drive")).join(",");
   }
   try {

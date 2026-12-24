@@ -3,7 +3,7 @@
  * herdr's prefix (Ctrl+B unless its config.toml says otherwise), then a key herdr binds to one of
  * the actions in packages/protocol/herdr-keys.ts runs the app's own action for it.
  */
-import { tally } from "./usageCounters.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts";
 import { useEffect, useState } from "react";
 import { bindingChords, parseHerdrBinding, type HerdrChord, type HerdrKeys, type HerdrPrefixAction } from "../../../../packages/protocol/herdr-keys.ts";
@@ -151,7 +151,9 @@ export function useHerdrPrefixKeys(actions: AppActions, enabled: boolean, notice
       if (step.kind === "hold") return;
       if (step.kind === "arm") { waiting = true; setArmed(true); return; }
       disarm();
-      if (step.kind === "run") runHerdrAction(actions, step.action, step.index, (reason) => notice(t("New terminal failed: {reason}", { reason: saidReason(reason, t) })));
+      if (step.kind !== "run") return;
+      tally(() => usageCounters.count("herdr_prefix"));
+      runHerdrAction(actions, step.action, step.index, (reason) => notice(t("New terminal failed: {reason}", { reason: saidReason(reason, t) })));
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", disarm);

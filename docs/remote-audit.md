@@ -29,9 +29,7 @@ anywhere.
 - `who`: how the party came in, with what names it.
   - `relay` or `device`: the paired device's id and label.
   - `tailscale`: the login and its tailnet node.
-  - `portal`: the Portal user.
   - `token` and `open`: the address.
-  - `bridge`: the connection server of another PC that manages this one. That PC logs which of its devices asked.
   - `local`: a program on this PC that named itself.
 - `client` and `tool`: the name a program gave itself, such as `mcp:claude-code` (`ovis mcp` with the MCP client's
   name), `ovis-sdk` (`ovis sdk call`) or what an SDK caller set (`createOvisClient({ client })`), and the tool it was
@@ -61,7 +59,7 @@ variables, tokens, or any request field outside the target list above.
 
 ## What is not logged
 
-- **You, at this PC's own screen.** That means its desktop window, a browser on this PC, and a program on it that does
+- **You, at this PC's own screen.** That means a browser on this PC, and a program on it that does
   not name itself. Logging the owner's own typing would only bury the remote actions. Every request from anywhere else
   is logged, whether or not it names itself, and a program on this PC that names itself (as `ovis sdk` and `ovis mcp`
   do) is logged too.
@@ -72,8 +70,8 @@ variables, tokens, or any request field outside the target list above.
   PCs, and scrolling a pane's view.
 - A request refused before it reaches its route (no sign-in, a watch device's write, the wrong origin). The per-request
   log `http-requests.jsonl` has those.
-- Frames sent through this PC to another PC's terminal. That PC logs them with `who: bridge`, and this PC logs the
-  connection.
+- Frames sent through this PC to another PC's terminal. That PC logs them, with the device this PC is paired there as,
+  and this PC logs the connection.
 
 ## Where it hooks
 

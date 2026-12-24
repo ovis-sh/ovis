@@ -68,12 +68,13 @@ export function plan(args: readonly string[]): { fast: boolean; lanes: Lane[]; c
 }
 
 /**
- * What fast mode adds to `verify:tla --fast`: on a pull request, the commit it is compared with (ci.yml's RATCHET_BASE,
- * its merge commit's first parent), so only the models that read a changed file run. One without a commit to compare
- * with fails there: it could leave out a slow model that it needs. Nothing in the merge queue or anywhere else.
+ * What fast mode adds to `verify:tla --fast`: on a pull request, and for a change to next/ alone (UNIT_SHARD=next) in
+ * the merge queue too, the commit it is compared with (ci.yml's RATCHET_BASE), so only the models that read a changed
+ * file run. One without a commit to compare with fails there: it could leave out a slow model that it needs. Nothing
+ * for any other change in the merge queue, or anywhere else.
  */
 export function tlaSinceArgs(env: Readonly<Record<string, string | undefined>>): string[] {
-  return env["GITHUB_EVENT_NAME"] === "pull_request" ? ["--since", env["RATCHET_BASE"] ?? ""] : [];
+  return env["GITHUB_EVENT_NAME"] === "pull_request" || env["UNIT_SHARD"] === "next" ? ["--since", env["RATCHET_BASE"] ?? ""] : [];
 }
 
 /**
@@ -794,8 +795,10 @@ export async function main(groupSeams: GroupSeams & {
     }
   }
   const bun = process.execPath;
-  // the part of the fast run this is (k/n, one of CI's Fast checks), for the unit files and the models alike
-  const part = todo.fast ? process.env["UNIT_SHARD"]?.trim() : undefined;
+  // the part of the fast run this is (k/n, one of CI's Fast checks), for the unit files and the models alike; "next", the
+  // one part of a change to next/ alone, has every step, and only the unit files choose by it (scripts/ci-tests.ts)
+  const shard = todo.fast ? process.env["UNIT_SHARD"]?.trim() : undefined;
+  const part = shard === "next" ? undefined : shard;
   const tlaCommand = [bun, "run", "verify:tla", "--fast", ...tlaSinceArgs(process.env), ...(part ? ["--part", part] : [])];
   const specs: { name: string; command: string[] | null }[] = [];
   if (todo.fast || todo.concurrent) {
@@ -1249,6 +1252,9 @@ export async function main(groupSeams: GroupSeams & {
         const lint = run("lint", [bun, "run", "lint"], plain);
         const tla = run("tla verification", tlaCommand, plain);
         code = await build(plain);
+        // the "next" part holds scripts/typecheck.test.ts, which outgrew a runner's memory beside these two
+        // (scripts/ci-test-timings.ts); they end about when the build does
+        if (shard === "next") await Promise.all([typecheck, lint]);
         if (todo.fast && code === 0 && !ending) code = await run("unit tests", [bun, "run", "test:unit"], plain);
         const [typecheckCode, lintCode, tlaCode] = await Promise.all([typecheck, lint, tla]);
         if (code === 0) code = typecheckCode !== 0 ? typecheckCode : lintCode !== 0 ? lintCode : tlaCode;

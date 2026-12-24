@@ -9,7 +9,6 @@ import { accountNow, AccountService, indexedAccountService } from "../../../../.
 import { accountProvidersOf, AccountServiceError, AccountServiceUnreachableError, accountServiceOf, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "../../../../../packages/account/service-wire.ts";
 import { beginSignIn, finishOwnSignIn, finishSignIn, SignInError, signInReturn } from "../../../../../packages/account/signin.ts";
 import { memoryAccountStore, memoryLock, type AccountStore } from "../../../../../packages/account/store.ts";
-import { desktopProviders } from "./desktop.ts";
 
 const SERVICE = "https://account.example";
 const REDIRECT = WEB_REDIRECT;
@@ -552,12 +551,6 @@ describe("which account service a page signs in with", () => {
     expect(accountProvidersOf(named("apple, github"))).toEqual(["github", "apple"]);
     expect(accountProvidersOf(named("gitlab"))).toEqual(["github"]);
   });
-  it("offers GitHub alone in the desktop app unless its service names Apple too", () => {
-    const bridge = (providers?: string[]) => ({ service: SERVICE, start: async () => "", open: async () => "", ...(providers ? { providers } : {}) });
-    expect(desktopProviders(bridge())).toEqual(["github"]);
-    expect(desktopProviders(bridge(["apple", "github"]))).toEqual(["github", "apple"]);
-  });
-
 });
 
 describe("the account key", () => {
@@ -626,7 +619,7 @@ describe("My PCs", () => {
     expect(row(generateKeyPair().publicKey, true)?.accountRoute).toBeUndefined();
   });
 
-  // docs/account.md, "Adding a PC over SSH": a listing or an admission alone never shows as added
+  // a listing or an admission alone never shows as added
   it("counts a listed PC as in the account only once it completed its add or came by as the account's PC", () => {
     const row = (fields: { last_seen_at: string | null; completed_at?: string | null; admitted_at?: string | null }) =>
       myPcs([{ server_id: PC_B, label: "nuc", added_at: recent, admitted_at: null, public_key: null, relay: null, ...fields }], [], { now })[0]?.joined === true;
@@ -728,7 +721,7 @@ describe("the account service's clock", () => {
 describe("the shared account client", () => {
   it("takes no spy of its own: a test spies on AccountService.prototype, which reaches it, and leaves nothing behind on it", async () => {
     // a spy on the instance would be restored to an own copy of the method, hiding every later spy on the prototype
-    // in the same test process (#5733, and AccountManage.ui after SettingsDevicesPage.map). Bun 1.4 rejects spying on
+    // in the same test process (#5733, and AccountManage.ui after SettingsDevicesPage.list). Bun 1.4 rejects spying on
     // the non-configurable getter; Bun 1.5 allows it and restores the getter cleanly on mockRestore().
     try {
       const instanceSpy = spyOn(indexedAccountService, "session");

@@ -420,7 +420,7 @@ try {
       await frames(4);
       assert.equal(await seen(), 0, "a line below the fold is not recorded as seen");
       assert.equal(await page.locator(".update-notice.is-telemetry").count(), 0, "the page's own line is not drawn under the guide");
-      // a native showModal() dialog over the guide (as Add PC opens) covers the line too, though it has no aria-modal (#3882)
+      // a native showModal() dialog over the guide covers the line too, though it has no aria-modal (#3882)
       await page.evaluate(() => { const native = document.createElement("dialog"); native.id = "native-over"; native.textContent = "native"; document.body.append(native); native.showModal(); });
       await line.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
       await lineInView.waitFor({ state: "attached" });

@@ -23,7 +23,6 @@ import { networkForbidden } from "../../packages/sdk/transport.ts";
 import { DEFAULT_OVIS_URL, sdkHelp } from "./sdk-help.ts";
 import { exitAfterOutput } from "./cli-output.ts";
 import { followTasks, parseFollowed, type Followed } from "./follow-tasks.ts";
-import type { commandServer } from "./plugin-port.ts";
 import sdkGuide from "../../skills/ovis-workspace/references/sdk.md" with { type: "text" };
 import agentsGuide from "../../skills/ovis-workspace/references/agents.md" with { type: "text" };
 import machinesGuide from "../../skills/ovis-workspace/references/machines.md" with { type: "text" };
@@ -54,7 +53,7 @@ export interface SdkCommandDeps {
   readonly createClient?: (options: OvisClientHttpOptions) => OvisClient;
   readonly signal?: AbortSignal;
   /** The Ovis this command belongs to (apps/cli/plugin-port.ts commandServer), asked when neither --url nor OVIS_URL names one. */
-  readonly ownHost?: () => ReturnType<typeof commandServer>;
+  readonly ownHost?: () => Promise<string>;
 }
 
 /** The `--restart-wait SECONDS` of a command: how long its calls wait for an Ovis that restarts, 0 for the error at once. */
@@ -69,9 +68,7 @@ export function parseRestartWait(value: string): number {
 /**
  * The client of a command. With neither --url nor OVIS_URL, its host is its own Ovis (`ownHost`, as `ovis status` finds
  * it); where a host is named, nothing local is looked up, so a settings file that cannot be read never stops it, and the
- * ambient host stays OVIS_URL or the loopback default. A desktop app's own command checks before each request that the
- * app's listener is still the one it found, on the same port, and sends with no proxy and no redirect, as `ovis approve`
- * does: a request after the app closed or restarted fails with desktop_listener_changed. Any other host a command found
+ * ambient host stays OVIS_URL or the loopback default. A host a command found
  * (PORT, the port a start kept, the default) is sent the environment's token only after it answered as an Ovis, asked as
  * `ovis status` asks it (bridgeHealth) with no token, no proxy and no redirect, and the requests then go to it the same
  * direct way. It is asked before the client is handed out and, while it has not answered so, again before each request
@@ -81,8 +78,7 @@ export function parseRestartWait(value: string): number {
  * a port named by mistake, not from one that answers as an Ovis, nor from one that took the port between two requests.
  *
  * A call that loses its Ovis waits for it at the same address (packages/sdk/restart.ts), for `restartWaitMs` where the
- * command names it, and says so in one line on stderr. A desktop app's command has no such wait: the listener it found is
- * gone for good.
+ * command names it, and says so in one line on stderr.
  */
 export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, caller?: HttpTransportOptions["client"], restartWaitMs?: number): Promise<OvisClient> {
   const env = deps.env ?? process.env;
@@ -90,84 +86,59 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const host = named ? undefined : await deps.ownHost?.();
   // the name the host's remote action log records for this command (docs/remote-audit.md)
   const connection: OvisClientHttpOptions = {
-    ...resolveOvisConnection(flags, env, host?.origin), ...(caller === undefined ? {} : { client: caller }),
+    ...resolveOvisConnection(flags, env, host), ...(caller === undefined ? {} : { client: caller }),
     ...(restartWaitMs === undefined ? {} : { restartWaitMs }),
     onRestartWait: ({ url, waitMs }) => {
       (deps.stderr ?? ((text: string) => { process.stderr.write(text); }))(
         `ovis: ${url} does not answer, as while Ovis restarts. Asking again for up to ${Math.round(waitMs / 1000)} s.\n`);
     },
   };
-  const desktop = host?.desktop ?? null;
   const given = flags.token !== undefined || flags.tokenEnv !== undefined || flags.deviceToken !== undefined || flags.deviceTokenEnv !== undefined;
-  const found = !named && desktop === null && !given && (connection.token !== undefined || connection.deviceToken !== undefined);
-  if (desktop === null && !found) return (deps.createClient ?? createOvisClient)(connection);
+  const found = !named && !given && (connection.token !== undefined || connection.deviceToken !== undefined);
+  if (!found) return (deps.createClient ?? createOvisClient)(connection);
 
   // built first, so a URL the transport refuses (plaintext off this PC) is refused before anything is asked of it
   const transport = createHttpTransport(connection);
   const direct = (init?: RequestInit) => ({ ...init, proxy: false, redirect: "error" as const });
-  let listener: { now(): Promise<void>; open(path: string): OvisWebSocketLike; lost(): void };
-  if (desktop === null) {
-    const { bridgeAnswer } = await import("./plugin-server.ts");
-    let last: Awaited<ReturnType<typeof bridgeAnswer>> = null;
-    const barred = () => last === "barred" ? networkForbidden(transport.baseUrl) : null;
-    const unverified = () => barred() ?? new OvisError({
-      kind: "unreachable",
-      code: "host_unverified",
-      message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
-      hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
-      // another program holds the port: no restart of Ovis to wait for (packages/sdk/transport.ts awayAtAddress)
-      ...(last === "stranger" ? { details: { answered: true } } : {}),
-    });
-    let verified = false;
-    let asking: Promise<boolean> | null = null;
-    const ask = (): Promise<boolean> => {
-      if (asking !== null) return asking;
-      const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {
-        const ovis = answer !== null && typeof answer !== "string";
-        if (asking === asked) {
-          verified = ovis;
-          last = answer;
-          if (!verified) asking = null;
-        }
-        return ovis;
-      });
-      return asking = asked;
-    };
-    const lost = () => { verified = false; asking = null; };
-    // answered before the client is handed out, so its first socket does not wait; no answer is no failure here: the first
-    // request asks again, so a command still starts while Ovis is down
-    await ask();
-    listener = {
-      now: async () => { if (!verified && !await ask()) throw unverified(); },
-      open: (path) => socketOnceAnswered(verified ? Promise.resolve(true) : ask(), () => transport.openSocket(path), lost, barred),
-      lost,
-    };
-  } else {
-    const { record, identity } = desktop;
-    const { desktopCommandListener, desktopCommandListenerSync } = await import("../../packages/protocol/desktop-command-listener.ts");
-    const checkListener = (current: ReturnType<typeof desktopCommandListenerSync>) => {
-      if (current === null || current.identity !== identity || `http://127.0.0.1:${current.port}` !== connection.url) {
-        throw new OvisError({
-          kind: "conflict",
-          code: "desktop_listener_changed",
-          message: "The Ovis desktop server closed or changed.",
-          hint: "Open the Ovis app and restart the command.",
-        });
+  const { bridgeAnswer } = await import("./plugin-server.ts");
+  let last: Awaited<ReturnType<typeof bridgeAnswer>> = null;
+  const barred = () => last === "barred" ? networkForbidden(transport.baseUrl) : null;
+  const unverified = () => barred() ?? new OvisError({
+    kind: "unreachable",
+    code: "host_unverified",
+    message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
+    hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
+    // another program holds the port: no restart of Ovis to wait for (packages/sdk/transport.ts awayAtAddress)
+    ...(last === "stranger" ? { details: { answered: true } } : {}),
+  });
+  let verified = false;
+  let asking: Promise<boolean> | null = null;
+  const ask = (): Promise<boolean> => {
+    if (asking !== null) return asking;
+    const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {
+      const ovis = answer !== null && typeof answer !== "string";
+      if (asking === asked) {
+        verified = ovis;
+        last = answer;
+        if (!verified) asking = null;
       }
-    };
-    listener = {
-      now: async () => checkListener(await desktopCommandListener(record)),
-      open: (path) => {
-        checkListener(desktopCommandListenerSync(record));
-        return transport.openSocket(path);
-      },
-      lost: () => {},
-    };
-  }
+      return ovis;
+    });
+    return asking = asked;
+  };
+  const lost = () => { verified = false; asking = null; };
+  // answered before the client is handed out, so its first socket does not wait; no answer is no failure here: the first
+  // request asks again, so a command still starts while Ovis is down
+  await ask();
+  const listener = {
+    now: async () => { if (!verified && !await ask()) throw unverified(); },
+    open: (path: string) => socketOnceAnswered(verified ? Promise.resolve(true) : ask(), () => transport.openSocket(path), lost, barred),
+    lost,
+  };
   return createOvisClient({
     transport: {
       baseUrl: connection.url,
-      ...(desktop === null && transport.restart && { restart: transport.restart }),
+      ...(transport.restart && { restart: transport.restart }),
       async fetch(path, init) {
         await listener.now();
         try {
@@ -275,15 +246,14 @@ function tryParseOrigin(rawUrl: string): string | undefined {
 
 /**
  * Resolves Ovis host connection settings from explicit flags -> environment (`OVIS_URL`, `OVIS_TOKEN`, `OVIS_DEVICE_TOKEN`)
- * -> `ownHost`, the command's own Ovis (`commandClient`; loopback default `http://127.0.0.1:7317`), where null means
- * it is not running. Never spawns host processes.
+ * -> `ownHost`, the command's own Ovis (`commandClient`; loopback default `http://127.0.0.1:7317`). Never spawns host processes.
  * When `--url` explicitly overrides the ambient URL with a different origin, ambient `OVIS_TOKEN` / `OVIS_DEVICE_TOKEN`
  * are NOT inherited (explicit credential flags/env are required).
  */
 export function resolveOvisConnection(
   flags: ConnectionFlagInput,
   env: CliEnv = process.env,
-  ownHost: string | null = DEFAULT_OVIS_URL,
+  ownHost: string = DEFAULT_OVIS_URL,
 ): ResolvedOvisConnection {
   if (flags.token !== undefined && flags.tokenEnv !== undefined) {
     throw new OvisError({
@@ -349,22 +319,14 @@ export function resolveOvisConnection(
   }
   const hasExplicitUrl = flagUrlRaw !== undefined;
   const url = flagUrlRaw ?? ambientUrl;
-  if (url === null) {
-    throw new OvisError({
-      kind: "unreachable",
-      code: "host_not_running",
-      message: "The Ovis app this command belongs to is not running.",
-      hint: "Open the Ovis app, or name a host with --url or OVIS_URL.",
-    });
-  }
 
   const canInheritAmbientAuth =
     !hasExplicitUrl ||
-    (ambientUrl !== null && (() => {
+    (() => {
       const targetOrigin = tryParseOrigin(url);
       const ambientOrigin = tryParseOrigin(ambientUrl);
       return targetOrigin !== undefined && ambientOrigin !== undefined && targetOrigin === ambientOrigin;
-    })());
+    })();
 
   let token = explicitToken;
   let deviceToken = explicitDeviceToken;

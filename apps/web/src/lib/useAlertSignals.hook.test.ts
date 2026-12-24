@@ -6,7 +6,7 @@ import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { dismissDroplet, DROPLET_REPEAT_MS, onDroplet, type QueuedDroplet } from "./droplet.ts";
 import { Droplet } from "../components/Droplet.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
-import { dismissPaneNotifications, showPaneStatusNotification, showTestNotification } from "./notifications.ts";
+import { dismissPaneNotifications, showPaneStatusNotification } from "./notifications.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
 import { setPaneMutes } from "./paneMutes.ts";
 import { openPage, type Page } from "./page.fixture.ts";
@@ -22,8 +22,6 @@ type Data = { pane_id?: string; workspace_id?: string; machine_id?: string; aler
 interface Shown { tag: string; title: string; body: string; data: Data; close: () => void }
 let page: Page;
 let tray: Shown[];
-/** the notifications a desktop app's page made itself */
-let made: { shown: Shown; options: NotificationOptions; click(): void }[];
 let cards: QueuedDroplet[];
 let stopCards: () => void;
 
@@ -41,7 +39,6 @@ beforeEach(() => {
   // each test starts past the last one's cards: a card like the last one is dropped for a moment (DROPLET_REPEAT_MS)
   jest.useFakeTimers({ now: clock += 60_000 });
   tray = [];
-  made = [];
   cards = [];
   stopCards = onDroplet((card) => { cards.push(card); });
   const registration = {
@@ -66,33 +63,6 @@ function windowIs(state: "front" | "covered" | "away"): void {
   Object.defineProperty(document, "hasFocus", { configurable: true, value: () => state === "front" });
 }
 
-/**
- * The desktop app as measured in Electron 45.6.1: its worker says it showed an alert and shows none, never answers
- * what it shows, and only the page's own Notification reaches the desktop.
- */
-function desktopApp({ refuses = false } = {}) {
-  let windowsShown = 0;
-  Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 Electron/45.6.1" });
-  const registration = { active: {}, showNotification: async () => {}, getNotifications: () => new Promise(() => {}) };
-  Object.defineProperty(page.window.navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => registration } });
-  Object.assign(page.window, { ovisWindow: { show: () => { windowsShown += 1; } } });
-  class PageNotification extends EventTarget {
-    static permission = "granted";
-    readonly data: unknown;
-    readonly close: () => void;
-    constructor(title: string, options: NotificationOptions = {}) {
-      super();
-      const shown = put(title, options);
-      this.data = options.data;
-      this.close = shown.close;
-      made.push({ shown, options, click: () => { this.dispatchEvent(new Event("click")); } });
-      queueMicrotask(() => this.dispatchEvent(new Event(refuses ? "error" : "show")));
-    }
-  }
-  page.setGlobals({ Notification: PageNotification });
-  return { windowsShown: () => windowsShown };
-}
-
 const machine = (status: string, extra: Partial<HerdrPane> = {}): Machine => ({
   id: "local", name: "Desk", state: "connected", snapshot: { workspaces: [], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "claude", agent_status: status, terminal_title: "build", ...extra }] },
 } as unknown as Machine);
@@ -107,7 +77,6 @@ const settle = async () => {
   await dismissPaneNotifications("last", "local", "blocked");
   await showPaneStatusNotification("last", "last", "blocked");
   tray = tray.filter(({ title }) => title !== "last");
-  made = made.filter(({ shown: { title } }) => title !== "last");
 };
 const pass = async (ms: number) => { jest.advanceTimersByTime(ms); await settle(); };
 const shown = () => tray.map(({ body, data }) => `${data.kind}: ${body}`);
@@ -140,71 +109,6 @@ async function signals(prefs: AlertPrefs = DEFAULT_ALERTS, { beside = null, ...n
     workedFor: (ms: number) => { for (const key of turnStart.keys()) turnStart.set(key, Date.now() - ms); },
   };
 }
-
-describe("alerts in the desktop app", () => {
-  it("shows an alert by the one way Electron has, and answers its test with what became of it", async () => {
-    windowIs("away");
-    desktopApp();
-    await showPaneStatusNotification("w1:p1", "Desk · build", "blocked");
-    expect(made.map(({ shown: { title, body } }) => `${title}: ${body}`)).toEqual(["Desk · build: waiting for your input"]);
-    windowIs("front");
-    expect(await showTestNotification("Test alert", "This is how alerts look.")).toBe(true);
-    expect(tray.map(({ title }) => title)).toEqual(["Desk · build", "Test alert"]);
-  });
-
-  it("says that a test the desktop refused was not sent", async () => {
-    windowIs("front");
-    desktopApp({ refuses: true });
-    expect(await showTestNotification("Test alert", "")).toBe(false);
-  });
-
-  it("takes back an alert whose question is answered in the same tick", async () => {
-    windowIs("away");
-    desktopApp();
-    await Promise.all([showPaneStatusNotification("w1:p1", "Desk · build", "blocked"), dismissPaneNotifications("w1:p1", "local", "blocked")]);
-    expect(made).toHaveLength(1);
-    expect(tray).toEqual([]);
-  });
-
-  it("tells while its window is covered, and not while it is in use", async () => {
-    desktopApp();
-    windowIs("front");
-    await showPaneStatusNotification("w1:p1", "Desk · build", "blocked");
-    expect(tray).toEqual([]);
-    windowIs("covered");
-    await showPaneStatusNotification("w1:p1", "Desk · build", "blocked");
-    expect(tray).toHaveLength(1);
-  });
-
-  it("brings its window back and opens the pane on a click", async () => {
-    windowIs("away");
-    const { windowsShown } = desktopApp();
-    const api = await signals();
-    api.roster(machine("working"));
-    api.status(machine("working", { agent_kind: "question" }), status("blocked"));
-    await settle();
-    made[0]!.click();
-    expect(windowsShown()).toBe(1);
-    expect(api.opened).toEqual([{ machine_id: "local", pane_id: "w1:p1", view: "chat", workspace_id: "w1" }]);
-    expect(tray).toEqual([]);
-  });
-
-  it("keeps one alert a pane without a tag (Electron on Linux closes a tag's second alert with its first), and takes it back", async () => {
-    windowIs("away");
-    desktopApp();
-    const api = await signals({ ...DEFAULT_ALERTS, done: "always" });
-    api.roster(machine("working"));
-    api.status(machine("working", { agent_kind: "question" }), status("blocked"));
-    await settle();
-    api.status(machine("blocked"), status("done"));
-    await settle();
-    expect(shown()).toEqual(["done: work finished"]);
-    expect(made.map(({ options }) => options.tag)).toEqual([undefined, undefined]);
-    api.status(machine("done"), status("working"));
-    await settle();
-    expect(tray).toEqual([]);
-  });
-});
 
 describe("one rule for the card, the sound and the page's own notification", () => {
   const long = 61_000;
@@ -447,7 +351,6 @@ describe("one rule for the card, the sound and the page's own notification", () 
 
   it("tells nothing of a question that came while questions were off, also when they are turned on right after", async () => {
     windowIs("covered");
-    desktopApp();
     const prefs = { ...DEFAULT_ALERTS, input: false };
     const api = await signals(prefs);
     api.roster(machine("working"));
@@ -595,19 +498,6 @@ describe("an alert shown while no page was open", () => {
     await settle();
     expect(titles()).toEqual([]);
   });
-
-  it("closes them in the desktop app too, whose worker never lists any", async () => {
-    windowIs("away");
-    desktopApp();
-    const api = await signals();
-    api.roster(machine("working"));
-    api.status(machine("working", { agent_kind: "question" }), status("blocked"));
-    await settle();
-    expect(tray).toHaveLength(1);
-    api.roster(empty);
-    await settle();
-    expect(tray).toEqual([]);
-  });
 });
 
 describe("the alert sound with two windows of Ovis", () => {
@@ -637,7 +527,7 @@ describe("an alert that is over", () => {
     windowIs("front");
     page.setGlobals({ ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
     const failed = { turn_failed: true } as const;
-    const api = await signals({ ...DEFAULT_ALERTS, error: true }, { beside: createElement(SettingsProvider, null, createElement(Droplet, { onOpen: () => {} })) });
+    const api = await signals({ ...DEFAULT_ALERTS, error: true }, { beside: createElement(SettingsProvider, null, createElement(Droplet, { onOpen: () => true })) });
     const card = () => page.window.document.querySelector(".droplet")?.getAttribute("data-phase");
     api.roster(machine("working"));
     await act(async () => { api.status(machine("idle", failed), status("idle", failed)); });
@@ -675,9 +565,8 @@ describe("alerts through the page's roster feed", () => {
   const laptop = (...panes: Machine[]): Machine => ({ ...machine("idle"), name: "Laptop", state: "connected", snapshot: { workspaces: [], tabs: [], panes: panes.flatMap(({ snapshot }) => snapshot?.panes ?? []) } } as unknown as Machine);
   afterEach(() => { installOtherPcs(null); });
 
-  async function feed(prefs: AlertPrefs = DEFAULT_ALERTS, { desktop = true } = {}) {
+  async function feed(prefs: AlertPrefs = DEFAULT_ALERTS) {
     windowIs("away");
-    if (desktop) desktopApp();
     // the feed's batches run on the test's clock
     Object.assign(page.window, { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
     let pc!: OtherPcEvents;
@@ -724,7 +613,8 @@ describe("alerts through the page's roster feed", () => {
     await page.render(createElement(Probe));
     await act(async () => { pcs.setFolded(laptopId, false); });
     await act(async () => { pc.live(true); });
-    const local = (message: object) => act(async () => { for (const listener of [...heard]) listener(message as ServerMessage); });
+    const heardBy = async (work: () => void) => { await act(async () => { work(); }); await settle(); };
+    const local = (message: object) => heardBy(() => { for (const listener of [...heard]) listener(message as ServerMessage); });
     return {
       roster: (row: Machine) => local({ type: "machine-event", event: { type: "machines", machines: [{ ...row, state: "connected" }] } }),
       status: (word: string) => local({ type: "machine-event", event: { type: "machine-message", machine_id: "local", message: status(word) } }),
@@ -732,11 +622,11 @@ describe("alerts through the page's roster feed", () => {
       lock: () => act(async () => { lock(true); }),
       reconnect: () => act(async () => { for (const listener of [...lost]) listener(); }),
       laptop: {
-        roster: (...panes: Machine[]) => act(async () => { pc.machines([laptop(...panes)]); }),
-        reconnect: () => act(async () => { pc.live(false); pc.live(true); }),
-        status: (word: string) => act(async () => { pc.message({ type: "machine-message", machine_id: "local", message: status(word) }); }),
+        roster: (...panes: Machine[]) => heardBy(() => { pc.machines([laptop(...panes)]); }),
+        reconnect: () => heardBy(() => { pc.live(false); pc.live(true); }),
+        status: (word: string) => heardBy(() => { pc.message({ type: "machine-message", machine_id: "local", message: status(word) }); }),
       },
-      pass: (ms: number) => act(async () => { jest.advanceTimersByTime(ms); }),
+      pass: (ms: number) => heardBy(() => { jest.advanceTimersByTime(ms); }),
     };
   }
 
@@ -827,7 +717,7 @@ describe("alerts through the page's roster feed", () => {
   });
 
   it("closes nothing by a row the page kept because the PC's roster could not be read", async () => {
-    const api = await feed(DEFAULT_ALERTS, { desktop: false });
+    const api = await feed();
     await api.roster(machine("working"));
     // asked while this page was away: its row still says that the agent works
     put("Desk · build", { tag: paneNotificationTag("w1:p1", "local"), body: "waiting for your input", data: { pane_id: "w1:p1", machine_id: "local", alert_id: "a", kind: "input" } });

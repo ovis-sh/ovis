@@ -256,7 +256,7 @@ old delivery leases. It does not count a replacement as evidence that a turn fin
   by the pane's own thread and the turn's id: its tests). The check takes a told end as that turn's.
 - Whether the status the queue is told is right: herdr's detection, `CompletionTracker`,
   `restingClaude`, `queueStatus` and `queueHeld` (a Claude that rests on a background subagent or
-  resumed a turn by itself), OmO, GJC and Letta. The check takes the status given to
+  resumed a turn by itself), OmO and Letta. The check takes the status given to
   `pending.status` and the one a snapshot shows as herdr's reading.
 - Statuses outside herdr's ordered event stream and the modeled native agent baselines,
   including a wrapper's provider work, a resync after lost events and a replay (both reach the queue through `pending.baseline` as a reconcile's

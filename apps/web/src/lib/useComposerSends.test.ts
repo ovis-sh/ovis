@@ -1,7 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { testTerminal } from "./ghostty/testTerminal.test-support.ts";
+import { testTerminal } from "../../../../packages/terminal/ghostty/testTerminal.test-support.ts";
 import { readFileSync } from "node:fs";
 import { claudeMainAtRest } from "./compose.ts";
 import { inputRowState, readScreen, readScreenLines } from "./inputRow.ts";
@@ -666,11 +666,10 @@ it.each([
   ["Claude blocked on a card", { agentStatus: "blocked" }, "queue"],
   ["manual delivery", { settings: { autoSendQueued: false } }, "hold"],
   ["standalone Codex", { agent: "codex" }, { queueAgent: "codex" }],
-  ["Copilot with a stale idle report", { agent: "copilot", agentStatus: "idle" }, { queueAgent: "copilot" }],
   ["omp with a stale idle report", { agent: "omp", agentStatus: "idle" }, { queueAgent: "omp" }],
   ["Hermes with a stale idle report", { agent: "hermes", agentStatus: "idle" }, { queueAgent: "hermes" }],
   ["unsupported", { agent: "omo" }, "queue"],
-  ...(["agy", "grok", "pi", "omp", "copilot", "hermes", "gemini"] as const).map(agent => [agent, { agent }, { queueAgent: agent }] as const),
+  ...(["agy", "grok", "pi", "omp", "hermes"] as const).map(agent => [agent, { agent }, { queueAgent: agent }] as const),
 ] as const)("requests native queueing by default only on a plain send to an eligible working agent (%s)", async (_name, extra, expected) => {
   const deliveries: SubmitDelivery[] = [];
   const actions = sends(`native-queue-${_name}`, { ok: true }, [], {

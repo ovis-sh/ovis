@@ -42,7 +42,7 @@ final class RegistryCheckTests: XCTestCase {
         for (why, fix) in [("mode", "chmod g-w,o-w ~"), ("owner", "ls -ld ~"), ("acl", "chmod -N ~"), ("unread", "ls -ld ~")] {
             XCTAssertEqual(refusal("HOMEUNSAFE /Users/me\nHOMEWHY \(why)\n")?.command, fix, why)
         }
-        // the reason right after the refusal alone, as remote-host.ts refuseUnsafe
+        // the reason right after the refusal alone
         XCTAssertEqual(refusal("HOMEWHY acl\nHOMEUNSAFE /Users/me\nHOMEWHY owner\nHOMEWHY mode\n")?.command, "ls -ld ~")
         for answer in ["HOMEUNSAFE /Users/me\nlauncher=launchd\nHOMEWHY acl\n", "HOMEUNSAFE /Users/me\nHOMEWHY other\nHOMEWHY acl\n", "HOMEWHY acl\nHOMEUNSAFE /Users/me\n"] {
             XCTAssertEqual(refusal(answer)?.command, "chmod g-w,o-w ~", answer)
@@ -50,7 +50,7 @@ final class RegistryCheckTests: XCTestCase {
     }
 
     func testRefusesABodyThatIsNoRegistrationWithItsPath() {
-        // as remote-host.ts parseDescriptors: past 16 KiB, not a JSON object, no slot named, or not base64 at all
+        // past 16 KiB, not a JSON object, no slot named, or not base64 at all
         let lines = [
             body(bridges + "/big.json", "{\"socket_path\":\"/h/herdr.sock\",\"pad\":\"" + String(repeating: "x", count: 16 * 1024) + "\"}"),
             body(bridges + "/list.json", "[]"),

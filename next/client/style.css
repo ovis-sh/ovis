@@ -1,0 +1,98 @@
+/* Unlayered: iOS before 15.4 knows no @layer and would drop all that stands in one. */
+@import "tailwindcss/preflight.css";
+@import "tailwindcss/utilities.css" source("./");
+@import "./themes.css";
+
+/* The names a class can use. The sizes and radii are those of the Ovis before this one, 14px its body; the colours are themes.css's. */
+@theme inline reference {
+  --spacing: .25rem;
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Pretendard Variable", monospace;
+  --text-2xs: .6875rem; --text-xs: .75rem; --text-sm: .8125rem; --text-base: .875rem; --text-chat: var(--chat-size); --text-lg: 1rem;
+  --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
+  --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
+  --animate-spin: spin 1s linear infinite; --animate-pulse: pulse 2s ease-in-out infinite;
+  --radius-xs: 4px; --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px; --radius-2xl: 24px;
+  --shadow-card: var(--shadow-card); --shadow-menu: var(--shadow-menu); --shadow-drawer: var(--shadow-drawer); --shadow-edge: var(--shadow-edge);
+  --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
+  --color-line: var(--line); --color-line-strong: var(--line-strong); --color-hair: var(--hair); --color-hair-strong: var(--hair-strong);
+  --color-text: var(--text); --color-dim: var(--dim); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
+  --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft);
+  --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
+  --color-code: var(--code); --color-code-head: var(--code-head); --color-code-word: var(--code-word);
+}
+/* what Tailwind says in a layer, for the iPhones that know neither @layer nor @property */
+@supports (-webkit-hyphens: none) and (not (margin-trim: block)) {
+  *, ::before, ::after { --tw-border-style: solid; --tw-content: ""; --tw-shadow: 0 0 #0000; --tw-inset-shadow: 0 0 #0000; --tw-ring-shadow: 0 0 #0000; --tw-inset-ring-shadow: 0 0 #0000; --tw-ring-offset-shadow: 0 0 #0000; }
+}
+/* two boxes beside each other from here on, as useNarrow has it */
+@custom-variant wide (@media (min-width: 769px));
+@custom-variant max-wide (@media (max-width: 768px));
+/* what a finger presses is 44px, what a mouse does 34 */
+@custom-variant touch (@media (pointer: coarse));
+/* the edges a phone's own bars and corners take */
+@utility pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@utility px-safe-* { padding-right: calc(--spacing(--value(integer)) + env(safe-area-inset-right, 0px)); padding-left: calc(--spacing(--value(integer)) + env(safe-area-inset-left, 0px)); }
+
+@font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
+
+:root { --chat-size: .9375rem; }
+@media (pointer: coarse) { :root { --chat-size: 1rem; } }
+
+html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: .875rem/1.5 --theme(--font-sans);
+  word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
+}
+#root { height: 100%; height: var(--height, 100dvh); }
+button { touch-action: manipulation; cursor: pointer; }
+[aria-disabled="true"], :disabled { cursor: default; }
+code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
+/* weighs nothing, so that a class can take it away */
+:where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+::placeholder { color: var(--dim); opacity: 1; }
+[data-theme="light"] .for-dark, [data-theme="dark"] .for-light { display: none; }
+.mark svg { display: block; width: 100%; height: 100%; }
+
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes pulse { 50% { opacity: .5; } }
+
+/* ── The chat ── */
+.scroller { overflow-anchor: none; }
+/* what is far off the screen costs nothing until it comes near; its last height is remembered */
+.row { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
+/* what takes two cells of a terminal does so here */
+.wide { display: inline-block; width: 2ch; text-align: center; }
+
+/* what an agent writes: its elements come from the Markdown and carry no classes */
+.says { font-size: var(--chat-size); line-height: 1.65; }
+.says > * + *, .says blockquote > * + * { margin-top: .75rem; }
+.says li > * + *, .says li + li, .says li > :is(ul, ol) { margin-top: .25rem; }
+.says :is(h3, h4, h5, h6) { color: var(--strong); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.says * + :is(h3, h4, h5, h6) { margin-top: 1.25rem; }
+.says h3 { font-size: 1.5rem; }
+.says h4 { font-size: 1.1875rem; }
+.says :is(ul, ol) { padding-left: 1.25rem; }
+.says ol { padding-left: 3ch; list-style: decimal; }
+.says ul { list-style: disc; }
+.says ul > li::marker { color: var(--accent); }
+.says .task { margin-left: -1.25rem; list-style: none; }
+.says strong { color: var(--strong); font-weight: 600; }
+/* in the room before the first word, so that no line ends between the two */
+.says .web { position: relative; padding-left: 1.18em; }
+.web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; color: var(--dim); }
+.says a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
+.says hr { width: 32%; margin: 1rem auto; border-top: 1px solid var(--line); }
+.says blockquote { padding: .5rem .75rem; border-left: 3px solid var(--line-strong); border-radius: 0 6px 6px 0; color: var(--dim); }
+:is(.says :not(pre), .me) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
+.me > code { background: var(--hover); }
+.says table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
+.says th { background: var(--raised); color: var(--strong); font-weight: 600; }
+.says img { max-width: 100%; max-height: 60vh; }
+
+.c-cmnt { color: var(--dim); } .c-kwd, .c-esc { color: var(--s-keyword); } .c-str { color: var(--s-string); } .c-num, .c-bool { color: var(--s-number); } .c-func { color: var(--s-function); } .c-class, .c-type { color: var(--s-type); }
+.c-var { color: var(--s-variable); } .c-section { color: var(--s-meta); } .c-insert { color: var(--done); } .c-deleted, .c-err { color: var(--blocked); }
+
+@media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition: none !important; } }

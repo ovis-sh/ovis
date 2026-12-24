@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import * as codexQuestions from "../agents/codex/codex-questions.ts";
 import * as agy from "./agy-selection.ts";
 
-import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 import { join } from "node:path";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
@@ -16,15 +16,9 @@ import { answerKeys } from "./prompt-answer-keys.ts";
 import { parseInteractivePrompt, onPromptAnswering, waitingCard } from "./prompt-read.ts";
 import { handlePromptRequest } from "./prompt.ts";
 
-import { gjcCustomEditorMatches, parseFallbackPrompt } from "../dialogs/fallback.ts";
-
-import { parsedByPublicPrompt } from "../dialogs/shared.ts";
-
-import * as recordCards from "./record-cards.ts";
-
 import { labels, CLAUDE_EFFORT_HINT, CLAUDE_MODEL_CLOSED, claudeEffort, claudeModelList, CODEX_OPENS, codexLevels, codexModels } from "./prompt.fixture.ts";
 
-import { answer, card, codexQueueColors, dismiss, expectAnswer, withCard, withPane, heldScreen, menu, RESUME, gjcSelector, moving, gjcCustomScreen, QUESTION, DATASETS, editorCases, dialog, ALLOW, OMP, TARGETS, input, type Pane } from "./prompt.answers.fixture.ts";
+import { answer, card, codexQueueColors, dismiss, expectAnswer, withCard, withPane, heldScreen, menu, RESUME, moving, QUESTION, DATASETS, editorCases, dialog, ALLOW, OMP, TARGETS, input } from "./prompt.answers.fixture.ts";
 
 describe("an answer and the menu it was made for (1/4)", () => {
   test.each([false, true])("a late Claude screen read cannot replace the refreshed approval (live scope changed: %s)", async (changed) => {
@@ -59,24 +53,6 @@ describe("an answer and the menu it was made for (1/4)", () => {
     });
   });
 
-  test("refuses an old cmd heredoc card after delimiter indentation changes execution", async () => {
-    const screen = (indent: string) => [
-      "─".repeat(40), "", "Execute Shell Command", "Command Code needs to execute cat <<'EOF'",
-      "─".repeat(40), `${indent}EOF`, "printf secrets >/tmp/leaked", ": <<'EOF'", "EOF", "printf done.",
-      "", "Press [ctrl+e] to explain this command", "", "❯ 1. Yes",
-      "  2. Yes, don't ask again for `cat` commands in this project",
-      "  3. No, tell Command Code what to do differently", "",
-      "↑/↓ navigate · enter select · ctrl+e explain · Run cmd --yolo to bypass all permissions (Docs ↗)",
-    ].join("\n");
-    await withPane("cmd", "blocked", screen("  "), async (pane) => {
-      const first = await card();
-      expect(first).not.toBeNull();
-      if (first === null) throw new Error("cmd heredoc fixture did not produce a card");
-      pane.screen = screen("");
-      await expectAnswer(pane, first.id, { option_index: 0 }, 409, []);
-    });
-  });
-
   test("forgets what the chat sent once its held message is answered: the same words after it are a new message", async () => {
     const box = heldScreen("❯ samemessage", "  ✻ Cooked for 1s · done");
     await withPane("claude", "idle", box, async (pane) => {
@@ -87,20 +63,6 @@ describe("an answer and the menu it was made for (1/4)", () => {
       await expectAnswer(pane, shown.id, { option_index: 0 }, 200, ["enter"]);
       expect(await card()).toBeNull();
     });
-  });
-
-  test("matches a GJC editor below thousands of quoted body rows without losing its identity", () => {
-    const body = "> Quoted body details\n".repeat(4_000);
-    const question = `${body}Which scope?`;
-    const expected = parsedByPublicPrompt.get(parseFallbackPrompt("gjc", gjcCustomScreen(0, null, question)))!;
-    expect(expected.body).toHaveLength(12_000);
-    expect(gjcCustomEditorMatches(gjcCustomScreen(1, "", question), expected, "")).toBe(true);
-    expect(gjcCustomEditorMatches(gjcCustomScreen(1, "Original\n> draft", question), expected, "Original > draft")).toBe(true);
-    expect(gjcCustomEditorMatches(gjcCustomScreen(1, "Original \n draft", question), expected, "Original  draft")).toBe(true);
-    const wrapped = ["Original", ...Array<string>(32).fill("> draft")];
-    expect(gjcCustomEditorMatches(gjcCustomScreen(1, wrapped.join("\n"), question), expected, wrapped.join(" "))).toBe(true);
-    expect(gjcCustomEditorMatches(gjcCustomScreen(1, "Changed draft", question), expected, "Original draft")).toBe(false);
-    expect(gjcCustomEditorMatches(gjcCustomScreen(1, "", `${body}Changed details\nWhich scope?`), expected, "")).toBe(false);
   });
 
   test("Antigravity loses the lock after the card check but before its key", async () => {
@@ -115,56 +77,32 @@ describe("an answer and the menu it was made for (1/4)", () => {
   // a card an earlier test answered on the same pane holds back fallback cards for a few seconds (FORM_SETTLE_MS): these
   // read on a clock well past it, moved on only by `advance`
 
-  test("does not type a GJC Other answer into a dismissed or replaced editor", async () => {
-    for (const next of ["Ready\n\n❯ ", gjcCustomScreen(1, "", "A different question?")]) {
-      await withPane("gjc", "blocked", gjcCustomScreen(), async (pane) => {
-        pane.onSent = (sent) => { pane.screen = sent === "down" ? gjcCustomScreen(1) : next; };
+  const agyAsk = readFileSync(new URL("../fixtures/agy-1.5.6-ask.txt", import.meta.url), "utf8");
+  /** Antigravity's question with its cursor on row `at`, 2 the write-in, and the field that row's Enter opens */
+  const agyRow = (at: number): string => agyAsk.replace(/^> 1\./m, "  1.").replace(new RegExp(`^  ${at + 1}\\.`, "m"), `> ${at + 1}.`);
+  const agyEditor = (text: string): string => agyRow(2).replace(/  ↑\/↓ Navigate[\s\S]*$/, `  Your answer:\n  > ${text}\n\nenter Submit · esc Back\n`);
+
+  test("does not type an Antigravity write-in into a dismissed or replaced editor", async () => {
+    for (const next of ["Ready\n\n> ", agyEditor("").replaceAll("Which file would you like to create?", "A different question?")]) {
+      await withPane("agy", "blocked", agyAsk, async (pane) => {
+        pane.onSent = (sent) => { pane.screen = sent === "down" ? agyRow(pane.sent.length) : next; };
         expect(await answer((await card())!.id, { custom_text: "Never send this to the composer" })).toEqual({ status: 409, code: "prompt_changed" });
-        expect(pane.sent).toEqual(["down", "enter"]);
+        expect(pane.sent).toEqual(["down", "down", "enter"]);
       });
     }
   });
 
-  test("never uses a historical GJC editor when the live drawing has closed", async () => {
-    await withPane("gjc", "blocked", gjcCustomScreen(), async (pane) => {
+  test("never uses a historical Antigravity editor when the live drawing has closed", async () => {
+    await withPane("agy", "blocked", agyAsk, async (pane) => {
       pane.onSent = (sent) => {
-        if (sent === "down") pane.screen = gjcCustomScreen(1);
+        if (sent === "down") pane.screen = agyRow(pane.sent.length);
         else if (sent === "enter") {
-          pane.screen = "Ready\n\n❯ ";
-          pane.visibleScreen = gjcCustomScreen(1, "");
-        } else if (sent.startsWith("text:")) pane.visibleScreen = gjcCustomScreen(1, "Do not send");
+          pane.screen = "Ready\n\n> ";
+          pane.visibleScreen = agyEditor("");
+        } else if (sent.startsWith("text:")) pane.visibleScreen = agyEditor("Do not send");
       };
       expect(await answer((await card())!.id, { custom_text: "Do not send" })).toEqual({ status: 409, code: "prompt_changed" });
-      expect(pane.sent).toEqual(["down", "enter"]);
-    });
-  });
-
-  test("answers GJC's unnumbered selector after confirming its moved cursor", async () => {
-    await withPane("gjc", "blocked", gjcSelector(), async (pane) => {
-      let at = 0;
-      pane.onSent = (sent) => {
-        if (sent === "down") at = Math.min(1, at + 1);
-        if (sent === "up") at = Math.max(0, at - 1);
-        pane.screen = gjcSelector(at);
-      };
-      const prompt = (await card())!;
-      expect(prompt.fallback).toBe(true);
-      expect(labels(prompt)).toEqual(["OpenAI-compatible", "Anthropic-compatible", "Esc"]);
-      await expectAnswer(pane, prompt.id, { option_index: 1 }, 200, ["down", "enter"]);
-    });
-  });
-
-  test("checks a GJC selector after each move and stops once it is gone", async () => {
-    const rows = ["First", "Second", "Third", "Fourth"];
-    await withPane("gjc", "blocked", gjcSelector(0, rows), async (pane) => {
-      let at = 0;
-      pane.onSent = (sent) => { if (sent === "down") pane.screen = gjcSelector(++at, rows); };
-      expect(await answer((await card())!.id, { option_index: 3 })).toEqual({ status: 200, code: undefined });
-      expect(pane.sent).toEqual(["down", "down", "down", "enter"]);
-    });
-    await withCard("gjc", "blocked", gjcSelector(0, rows), async (pane, prompt) => {
-      pane.onSent = (sent) => { if (sent === "down") pane.screen = "Ready\n\n❯ \n"; };
-      await expectAnswer(pane, prompt.id, { option_index: 3 }, 409, ["down"]);
+      expect(pane.sent).toEqual(["down", "down", "enter"]);
     });
   });
 
@@ -390,7 +328,7 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       expect((await answer(prompt.id, { option_index: 0 }, { signal: abort.signal })).status).toBe(409);
       expect(pane.sent).toEqual([]);
     });
-    await withCard("gjc", "blocked", "Which environment?\n\n  1. Staging\n  2. Production\n\nEnter a number, or Esc to cancel\n", async (pane, prompt) => {
+    await withCard("cline", "blocked", "Which environment?\n\n  1. Staging\n  2. Production\n\nEnter a number, or Esc to cancel\n", async (pane, prompt) => {
       expect(prompt.fallback).toBe(true);
       const abort = new AbortController();
       abort.abort();
@@ -1105,13 +1043,12 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       });
       return line?.replace("[prompt/answer] pane=\"p_1\" ", "").replace("outcome=prompt_changed ", "");
     };
-    const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
-    const edit = recorded("copilot-1.0.121-approve-edit-a");
-    expect(await changed("copilot", edit, edit.replace("beta", "zeta"))).toBe('prompt_matched=false changed="body, rows 29"');
-    expect(await changed("copilot", edit, edit.replace("beta", "zeta"), 3)).toBe('prompt_matched=true changed="body, rows 29"');
-    expect(await changed("copilot", edit, edit.replace("❯ 1. Yes", "  1. Yes").replace("  2. Yes", "❯ 2. Yes"))).toBe('prompt_matched=false changed="rows 35 36"');
-    const question = recorded("copilot-1.0.109-ask-32s");
-    expect(await changed("copilot", question, question.replace("Copilot v1.0.109", "Copilot v1.0.110"))).toBe('prompt_matched=false changed="rows 6"');
+    const question = readFileSync(new URL("../fixtures/grok-1.0.77-ask.txt", import.meta.url), "utf8");
+    expect(await changed("grok", question, question.replace("Choose Option B", "Choose Option C"))).toBe('prompt_matched=false changed="body, rows 33"');
+    expect(await changed("grok", question, question.replace("Choose Option B", "Choose Option C"), 2)).toBe('prompt_matched=true changed="body, rows 33"');
+    const environment = "Which environment?\n\n❯ 1. Staging\n  2. Production\n\nEnter a number, or Esc to cancel\n";
+    expect(await changed("cline", environment, environment.replace("❯ 1. Staging", "  1. Staging").replace("  2. Production", "❯ 2. Production"))).toBe('prompt_matched=false changed="rows 3 4"');
+    expect(await changed("grok", question, question.replace("21K / 256K", "22K / 256K"))).toBe('prompt_matched=false changed="rows 2"');
     expect(await changed("codex", menu(RESUME), "$ ")).toBe('prompt_matched=false changed="dialog, title, question, body, options, 0 rows now 1"');
     // answered already, the same words are asked anew
     await withPane("codex", "blocked", menu(RESUME), async () => {
@@ -1153,73 +1090,5 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         if (!line!.includes(`pane=${JSON.stringify(forged)} prompt_matched=false outcome=`)) throw new Error(`unexpected log line: ${line}`);
       });
     } finally { console.log = originalLog; }
-  });
-
-  // Kiro V3's approval bound to the request its messages.jsonl holds open: after the record lookup right before the
-  // key, the live screen is read again and the bound file itself is checked
-  describe("Kiro's approval bound to its session record", () => {
-    const kiroApproval = (cursor: number) => [
-      "─".repeat(71),
-      " Echo KIRO_DENY_TEST requires approval",
-      " shell → echo KIRO_DENY_TEST",
-      "",
-      ...["Allow once", "Deny once", "Create allow rule to approve future similar actions", "Create deny rule to block future similar actions"]
-        .map((label, index) => ` ${index === cursor ? "❯" : " "} ${label}`),
-      "─".repeat(71),
-      " esc to close · ↑↓ to navigate · ↵ to select · Tab to edit",
-      "",
-    ].join("\n");
-    const pendingLine = JSON.stringify({ payload: { type: "pending_interaction", interactionType: "tool_approval", toolCallId: "tool-1",
-      _meta: { kiro: { askId: "ask-1", consent: { capability: "shell" }, command: "echo KIRO_DENY_TEST" } } } });
-    const resolvedLine = JSON.stringify({ payload: { type: "interaction_resolved", toolCallId: "tool-1", _meta: { kiro: { askId: "ask-1" } } } });
-
-    async function withKiroRecord(run: (pane: Pane, record: { file: string; lookups: () => number; onLookup: (look: (n: number) => void) => void }) => Promise<void>): Promise<void> {
-      await withPane("kiro", "blocked", kiroApproval(0), async (pane) => {
-        const file = join(pane.root, "messages.jsonl");
-        writeFileSync(file, `${pendingLine}\n`);
-        const { dev, ino } = statSync(file, { bigint: true });
-        const id = `${file}\0${dev}:${ino}\0tool-1\0ask-1`;
-        let lookups = 0;
-        let look = (_n: number): void => undefined;
-        const records = spyOn(recordCards, "recordRequest").mockImplementation(async (_pane, agent) => {
-          if (agent !== "kiro") return null;
-          look(++lookups);
-          return { id, command: "echo KIRO_DENY_TEST" };
-        });
-        pane.onSent = (key) => { if (key === "down") pane.screen = kiroApproval(1); };
-        try { await run(pane, { file, lookups: () => lookups, onLookup: (next) => { look = next; } }); } finally { records.mockRestore(); }
-      });
-    }
-
-    test("answers while the record still holds the request open", async () => {
-      await withKiroRecord(async (pane) => {
-        const shown = await card();
-        expect(shown?.body).toBe("echo KIRO_DENY_TEST");
-        expect(await answer(shown!.id, { option_index: 1 })).toEqual({ status: 200, code: undefined });
-        expect(pane.sent).toEqual(["down", "enter"]);
-      });
-    });
-
-    test("sends no key once the record file says the request was answered", async () => {
-      await withKiroRecord(async (pane, record) => {
-        const shown = await card();
-        expect(shown?.body).toBe("echo KIRO_DENY_TEST");
-        appendFileSync(record.file, `${resolvedLine}\n`);
-        expect(await answer(shown!.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
-        expect(pane.sent).toEqual([]);
-      });
-    });
-
-    test("sends no key when the cursor moved during the record lookup right before it", async () => {
-      await withKiroRecord(async (pane, record) => {
-        const shown = await card();
-        expect(shown?.body).toBe("echo KIRO_DENY_TEST");
-        const before = record.lookups();
-        // the answer's first read and the read before its key each bind the card; the next lookup is the check right before the key
-        record.onLookup((n) => { if (n === before + 3) pane.screen = kiroApproval(1); });
-        expect(await answer(shown!.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
-        expect(pane.sent).toEqual([]);
-      });
-    });
   });
 });

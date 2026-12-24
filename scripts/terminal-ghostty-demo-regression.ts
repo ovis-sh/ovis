@@ -5,8 +5,8 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
-import { DEFAULT_DARK_ANSI } from "../apps/web/src/lib/ghostty/ansiPalette.ts";
-import { readableColor } from "../apps/web/src/lib/terminalFold.ts";
+import { DEFAULT_DARK_ANSI } from "../packages/terminal/ghostty/ansiPalette.ts";
+import { readableColor } from "../packages/terminal/terminalFold.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { checkGhosttySixel, ghosttyPicture as picture, squarePng } from "./terminal-demo-pictures.ts";
 

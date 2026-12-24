@@ -11,6 +11,7 @@
 import { promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
 import { errorResponse } from "../herdr/worded-errors.ts";
+import { isNextApi } from "../services/access/auth.ts";
 
 const gzipAsync = promisify(gzipCallback);
 
@@ -153,7 +154,7 @@ export async function compressResponse(request: Request, response: Response | un
   let body: Uint8Array<ArrayBuffer>;
   try { body = new Uint8Array(await response.arrayBuffer()); } catch (error) { return errorResponse(error); }
   if (body.byteLength < MIN_BYTES || request.signal.aborted) return new Response(body, init);
-  const gzipped = await gzipOf(body, !pathname.startsWith("/api/"), request.signal);
+  const gzipped = await gzipOf(body, !pathname.startsWith("/api/") && !isNextApi(pathname), request.signal);
   if (gzipped === null) return new Response(body, init);
   headers.set("content-encoding", "gzip");
   headers.delete("content-length");

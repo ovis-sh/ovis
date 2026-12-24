@@ -16,6 +16,6 @@ export function alertMeWhenChips(t: Translate, settings: Settings, filters: Aler
     // a finish like any other: with those off it is off too, and on it brings the long ones
     label: t("Task for another agent finished"), title: t("An agent finished a task another agent gave it. When off, you hear once the agent that gave it finishes."), icon: ListChecks, on: filters.workers === true && settings.alertDone !== "off",
     onChange: (workers) => { updateAlertFilters({ workers }); if (workers && settings.alertDone === "off") update({ alertDone: "long" }); },
-  }, { label: t("Stopped on an error"), title: t("A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it"), icon: OctagonX, on: filters.error !== false, onChange: (error) => updateAlertFilters({ error }) });
+  }, { label: t("Stopped on an error"), title: t("A turn that ended on an error, as Claude Code, Codex, OmO and Letta report it"), icon: OctagonX, on: filters.error !== false, onChange: (error) => updateAlertFilters({ error }) });
   return chips;
 }

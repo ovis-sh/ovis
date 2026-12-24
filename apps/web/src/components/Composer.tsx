@@ -84,7 +84,6 @@ import { ImageLightbox } from "./ImageLightbox.tsx";
 import { SideQuestions } from "./lazySurfaces.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
-import { VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import { isImeComposingKey } from "../lib/ime.ts";
 import { useT } from "../lib/i18n.ts";
@@ -111,7 +110,7 @@ export interface ComposerProps {
   /** the question card open now: its prompt's id, and the refusal a send gets for a reply that is none of its options, which goes with it */
   card?: { id: string; refusal: string } | null;
   waitingAnswer?: { confirm(): Promise<boolean | string>; cancel(): void } | null;
-  /** what the agent suggests typing next (the grey text in Claude's, gjc's or omp's empty input): the placeholder, taken with Tab */
+  /** what the agent suggests typing next (the grey text in Claude's or omp's empty input): the placeholder, taken with Tab */
   suggestion?: string | null;
   restored?: string | null;
   greeting?: ReactNode;
@@ -124,7 +123,7 @@ export interface ComposerProps {
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
-  /** a masked prompt is on screen now, read at once: what the keyboard commits, a paste or a dictation then is not
+  /** a masked prompt is on screen now, read at once: what the keyboard commits or a paste then is not
    * written to the draft, though React has not taken the composer away yet (apps/web/src/AGENTS.md) */
   secretUp?: () => boolean;
 }
@@ -214,8 +213,7 @@ export function Composer({
       a.usageHidden === b.usageHidden &&
       a.usageOrder === b.usageOrder &&
       a.usageSort === b.usageSort &&
-      a.usageSource === b.usageSource &&
-      a.voicePolishChat === b.voicePolishChat,
+      a.usageSource === b.usageSource,
   );
   const mobile = useMediaQuery("(max-width: 640px), (pointer: coarse)");
   const viewOnly = role === "observe";
@@ -495,34 +493,6 @@ export function Composer({
     highlightedItemId.current = null;
     highlightedSearchKey.current = searchKey;
   }
-
-  const dictation = useDictation({
-    mode: "chat",
-    // a watch-only composer takes no dictation either: its shortcut would write into the draft
-    active: active && !inert && !viewOnly,
-    connected,
-    phone: mobile,
-    polish: settings.voicePolishChat,
-    keywords: () => [...(agent ? [agentLabel] : []), ...commands.map((command) => command.name)],
-    box: textareaRef,
-    read: () => textRef.current,
-    // a dictation that does not fit is refused whole: cutting would drop the draft after the caret
-    maxLength: MAX_COMPOSER_CHARS,
-    write: (value, at) => {
-      if (secretUp?.()) return;
-      syncPlaces(textRef.current);
-      movePlaces(editBetween(placesText.current, value, { caret: at }), value);
-      textRef.current = value;
-      caretRef.current = at;
-      setText(value);
-      setCaret(at);
-      requestAnimationFrame(() => {
-        const element = textareaRef.current;
-        if (element) element.selectionStart = element.selectionEnd = at;
-      });
-    },
-    onNote: setNote,
-  });
 
   const pasteCutNote = useRef<string | null>(null);
 
@@ -807,7 +777,6 @@ export function Composer({
       if (!sentComments.every((item) => waiting.has(item.id)) || !composerDrafts.claim(draftKey, draft)) return false;
       sendId = composerDrafts.sendOf(draftKey);
       replyComments.reserve(sentComments);
-      dictation.forget();
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
         const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
@@ -835,7 +804,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, dictation.forget, draftKey, drafted, forgetErased, kind, look, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, draftKey, drafted, forgetErased, kind, look, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -993,7 +962,7 @@ export function Composer({
 
   const { pasteAttachmentAsText, onPaste, onBeforeInput, takeKeyboardInsert } = useComposerPaste({
     textRef, textareaRef, composingRef, composingPrefix, compositionStart, places, placed, pastedTexts, pasteCutNote, syncPlaces, removeAttachment,
-    uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste: settings.composerAttachLongPaste, viewOnly, secretUp,
+    uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste: settings.composerAttachLongPaste, machineId, viewOnly, secretUp,
   });
   // React's onBeforeInput is not the native event: its inputType tells a keyboard's insertion from a paste or a composition
   useEffect(() => {
@@ -1019,19 +988,16 @@ export function Composer({
   const sendShown = sending || carried.length > 0 || composerSendShown({ working: isWorking, text });
   useShownCount("composer", true, machineId);
   useShownCount("composer_stop", !sendShown, machineId);
-  useShownCount("composer_voice", dictation.shown, machineId);
   useShownCount("composer_paste_send", settings.composerPasteSend && !viewOnly, machineId);
   useShownCount("composer_quick_reply", quickOpen && quickReplies.length > 0, machineId);
   useShownCount("composer_suggestion", settings.suggestionChip && offered !== null && text === "", machineId);
-  const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
-  useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
   const hintText = hint === null ? null
     : hint === "no-room" ? t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(roomless?.missing ?? 0) })
     : hint === "near-limit" ? composerFull(outgoing.length, MAX_COMPOSER_CHARS) ? t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }) : t("{count} characters left", { count: MAX_COMPOSER_CHARS - outgoing.length })
     : hint === "uploading" ? t("Uploading file…") : offlineSentence;
   useLayoutEffect(fitStatus, [fitStatus, agent, paneModel.shown.model, paneModel.shown.effort, paneModel.state, paneModel.trouble, metadata?.permission_mode,
-    metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
+    metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;
   // the arrow keys move the selection, not the focus (it stays in the box), so the browser does not scroll to it
@@ -1047,7 +1013,7 @@ export function Composer({
   );
 
   return (
-    <div className={`composer${notices ? " has-notices" : ""}`} role="group" aria-label={t("Message composer")} data-dictating={dictation.voice.state !== "idle" ? "" : undefined} inert={inert || undefined}>
+    <div className={`composer${notices ? " has-notices" : ""}`} role="group" aria-label={t("Message composer")} inert={inert || undefined}>
       {greeting}
       {notices}
       <ComposerQuickRows
@@ -1120,8 +1086,7 @@ export function Composer({
               // WebKit updates the value with an input event after compositionend: send the committed word
               setTimeout(sendCommitted);
             }
-            // after the input that commits the candidate, which WebKit sends after compositionend, and
-            // in a frame, after the caret of dictation held through the composition has landed
+            // in a frame after the input that commits the candidate, which WebKit sends after compositionend
             setTimeout(() => requestAnimationFrame(() => { if (mounted.current) placeWaitingMentions(); }), 0);
           }}
           className={COMPOSER_TEXT_CLS}
@@ -1174,7 +1139,7 @@ export function Composer({
           pasteSendShown={settings.composerPasteSend && !viewOnly} pasteReading={pasteReading}
           pasteSendDisabled={!connected || sending || uploading || pasteReading || text !== "" || attachments.length > 0}
           onPasteSend={() => { tally(() => usageCounters.paneUse("composer_paste_send", machineId)); pasteAndSend(); }}
-          dictation={dictation} paneId={paneId} agent={agent} kind={kind} backgroundTasks={backgroundTasks} plan={plan} agentStatus={agentStatus}
+          paneId={paneId} agent={agent} kind={kind} backgroundTasks={backgroundTasks} plan={plan} agentStatus={agentStatus}
           backgroundWait={backgroundWait} />
         <ComposerStatusRow statusRef={statusRef} hintRef={hintRef} active={active} connected={connected} shownStatus={shownStatus}
           hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
@@ -1183,8 +1148,6 @@ export function Composer({
           sendDisabled={viewOnly || !connected || roomless !== undefined || sending || waitsForUpload || (uploading ? loneCommand : text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />
       </div>
-      {/* above the whole composer: inside the surface it would cover the text being dictated */}
-      {dictation.shown && <VoiceRecordingPill dictation={dictation} align="start" />}
       {previewIndex >= 0 && (
         <ImageLightbox
           images={previewGallery}

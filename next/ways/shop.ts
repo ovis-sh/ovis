@@ -1,0 +1,56 @@
+import type { Entry, Pane, Question } from "../protocol/v1.ts";
+import { ScriptedPc } from "./server.ts";
+
+const MINUTE = 60_000;
+const claude = { id: "claude", name: "Claude Code" }, codex = { id: "codex", name: "Codex" }, pi = { id: "pi", name: "Pi" }, agy = { id: "agy", name: "Antigravity" };
+
+const pane = (id: string, agent: Pane["agent"], status: Pane["status"], title: string, more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, agent, status, title, folder: "/home/me/shop", ...more });
+
+export const push = (id = "q1"): Question => ({
+  kind: "question", id, pane: "pay", asked: Date.now() - 20_000, text: "이 명령을 실행할까요?", about: "git push origin feat/idempotency",
+  options: [{ id: "1", label: "예", detail: null }, { id: "2", label: "예, 이 폴더의 git push는 묻지 않기", detail: null }, { id: "3", label: "아니요, 다르게 하라고 말하기", detail: null }], many: false, write: false,
+});
+
+/** Entries of a conversation, a minute after each other, the last of them now. */
+export function talk(...entries: (Record<string, unknown> & { type: Entry["type"] })[]): Entry[] {
+  const start = Date.now() - entries.length * MINUTE;
+  return entries.map((entry, i) => ({ id: `e${i}`, at: start + i * MINUTE, ...entry.type === "user" ? { files: [] } : {}, ...entry.type === "tool" ? { ok: true, detail: true } : {}, ...entry }) as unknown as Entry);
+}
+
+/** The three PCs of the approved pictures, and the conversation in the first pane. */
+export function shop(): Map<string, ScriptedPc> {
+  const now = Date.now();
+  const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
+  desk.put(
+    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
+    { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"] },
+    pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
+    pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
+    pane("retry", claude, "working", "재시도 테스트", { since: now - 4 * MINUTE }),
+    push(),
+    { kind: "limit", id: "l1", agent: "claude", account: "me", read: now, windows: [{ name: "5h", used: .38, resets: null }] },
+    { kind: "limit", id: "l2", agent: "codex", account: "me", read: now, windows: [{ name: "5h", used: .22, resets: null }, { name: "week", used: .82, resets: null }] },
+  );
+  mini.put(
+    { kind: "pc", name: "맥미니", runtime: "herdr-core", version: "0.9", problem: null, workspaces: ["cli"] },
+    { kind: "workspace", id: "cli", name: "cli-tools", panes: ["flag"] },
+    pane("flag", pi, "working", "--retry 옵션", { since: now - MINUTE }),
+    { kind: "limit", id: "l3", agent: "agy", account: "me", read: now, windows: [{ name: "day", used: .1, resets: null }] },
+  );
+  hatch.put(
+    { kind: "pc", name: "호스트해치", runtime: "herdr", version: "1.0", problem: null, workspaces: ["landing"] },
+    { kind: "workspace", id: "landing", name: "landing", panes: ["copy"] },
+    pane("copy", agy, "idle", "첫 화면 문구", { since: now - 25 * 60 * MINUTE }),
+  );
+  desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
+  desk.chats.set("pay", talk(
+    { type: "user", text: "결제가 두 번 되는 문제 고쳐 줘. 같은 키면 처음 답을 돌려주면 돼" },
+    { type: "tool", name: "Read", summary: "src/routes/payments.ts" }, { type: "tool", name: "Edit", summary: "src/lib/idempotency.ts" }, { type: "tool", name: "Edit", summary: "src/routes/payments.ts" },
+    { type: "tool", name: "Bash", summary: "bun test payments" }, { type: "tool", name: "Bash", summary: "bun test payments", ok: false }, { type: "tool", name: "Bash", summary: "bun test" },
+    { type: "text", text: "원인은 재시도였습니다. 휴대폰이 답을 못 받으면 같은 요청을 한 번 더 보내는데, 서버가 그것을 새 결제로 처리했습니다.\n\n이제 같은 키로 다시 온 요청은 처음 답을 그대로 돌려줍니다." },
+    { type: "user", text: "테스트 통과하면 올려 줘" },
+    { type: "text", text: "테스트 14개가 모두 통과했습니다. 브랜치를 올리겠습니다." },
+    { type: "tool", name: "Bash", summary: "git push origin feat/idempotency", ok: null },
+  ));
+  return new Map([["", desk], ["mini", mini], ["hatch", hatch]]);
+}

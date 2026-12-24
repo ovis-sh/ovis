@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isAbsolute, relative } from "node:path";
 import { coreSocket, plainSession } from "../../../packages/hc/core-socket.ts";
-import { aclReader, discoverHc, findHc, herdrCoreFacts, macAclGrantsWrite, ownedByUser, PROBE_TIMEOUT_MS, trustRefusal } from "./discovery.ts";
+import { aclReader, discoverHc, findHc, macAclGrantsWrite, ownedByUser, PROBE_TIMEOUT_MS, trustRefusal } from "./discovery.ts";
 import { harmlessGroups, privateGroup } from "../platform/harmless-groups.ts";
 
 const unix = process.platform !== "win32";
@@ -100,32 +100,6 @@ it.skipIf(!unix)("regression: a set OVIS_HC_BIN that fails is not swapped for an
   expect(await look(broken)).toBeNull();
   expect(await look(join(root, "missing", "hc"))).toBeNull();
   expect(await look("no-such-hc")).toBeNull();
-});
-
-it.skipIf(!unix)("looks in the usual places when the app's own hc (OVIS_HC_BIN_BUNDLED) fails, and says which it used instead", async () => {
-  const { root, log } = scratch();
-  const broken = fake(join(root, "app"), "herdr-core", "not hc", log);
-  const usual = fake(join(root, "usual"), "hc", "hc 0.1.17", log);
-  const options = { env: { OVIS_HC_BIN: broken, OVIS_HC_BIN_BUNDLED: "1", PATH: join(root, "empty") }, home: root, usualDirs: [join(root, "usual")] };
-  expect(await findHc({ ...options, loginShellPath: async () => null })).toEqual({ bin: usual, version: "0.1.17", insteadOf: broken });
-  expect(runs(log)).toEqual(["--version", "--version"]);
-  // Settings is told the app's own hc was not used
-  await discoverHc(options);
-  expect(herdrCoreFacts()).toMatchObject({ version: "0.1.17", bundled_unused: true });
-});
-
-it.skipIf(!unix)("gives the app's own hc longer to answer --version than any other", async () => {
-  const { root, log } = scratch();
-  const own = fake(join(root, "app"), "herdr-core", "hc 0.1.17", log);
-  const usual = fake(join(root, "usual"), "hc", "hc 0.1.17", log);
-  const asked: [string, number][] = [];
-  const version = async (bin: string, _env: unknown, timeoutMs: number) => { asked.push([bin, timeoutMs]); return bin === usual ? "0.1.17" : null; };
-  const look = (env: Record<string, string>) => findHc({ env: { ...env, OVIS_HC_BIN: own, PATH: join(root, "empty") }, home: root, loginShellPath: async () => null, usualDirs: [join(root, "usual")], version });
-  expect(await look({ OVIS_HC_BIN_BUNDLED: "1" })).toEqual({ bin: usual, version: "0.1.17", insteadOf: own });
-  expect(asked.splice(0)).toEqual([[own, 10_000], [usual, 3_000]]);
-  // one the user named keeps the usual wait, and nothing else is asked
-  expect(await look({})).toBeNull();
-  expect(asked).toEqual([[own, 3_000]]);
 });
 
 it.skipIf(!unix)("runs one in the user's own folder, through a sticky shared one and a link, and an explicit OVIS_HC_BIN anywhere", async () => {

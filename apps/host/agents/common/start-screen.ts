@@ -316,15 +316,6 @@ export function opencodeStartScreenUnused(screen: string): boolean {
   return /^╹▀+$/u.test(lines[end] ?? "") && !lines.slice(end + 1).some((line) => OPENCODE_FRAME.test(line));
 }
 
-/** ` ⬢ opus-5.5 · ◉ xhigh · 1.5% / …`, the status line over the composer. */
-function gjcScreen(lines: string[]): Screen {
-  const found = lastMatch(lines, new RegExp(`⬢ (\\S+) · ◉ (${EFFORT})(?: |$)`, "u"));
-  if (!found) return NOTHING;
-  const claude = new RegExp(`^(${CLAUDE_FAMILY})-(${VERSION})(?:\\.(0|${VERSION}))?$`, "u").exec(found[1]!);
-  const model = claude ? `claude-${claude[1]}-${claude[2]}${claude[3] === undefined ? "" : `-${claude[3]}`}` : found[1]!;
-  return { model, reasoning_effort: found[2]! };
-}
-
 /**
  * `? for shortcuts          Gemini 3.8 Flash · high`, the status row under the composer. The left
  * is `? for shortcuts`, `esc to cancel` while a turn or question is up, or blank while a panel is
@@ -436,7 +427,6 @@ const SCREENS: Partial<Record<ConversationResponse["source"], (lines: string[]) 
   "agy-transcript": agyScreen,
   "claude-transcript": claudeScreen,
   "codex-transcript": codexScreen,
-  "gjc-transcript": gjcScreen,
   "pi-transcript": piScreen,
 };
 

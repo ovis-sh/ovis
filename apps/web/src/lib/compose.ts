@@ -14,7 +14,7 @@ import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { knownStatus, STATUS_WORD } from "./status.ts";
 import { t, type Vars } from "./i18n.ts";
 import type { ActiveTrigger } from "./mentions.ts";
-import { bracketTextForPaste, withoutPasteMarkers } from "./terminalInput/clipboard.ts";
+import { bracketTextForPaste, withoutPasteMarkers } from "../../../../packages/terminal/terminalInput/clipboard.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, AGENT_NOT_STARTED_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedAhead, NO_AGENT_MESSAGE, submitNotTyped } from "../../../../packages/protocol/submit-outcome.ts";
 export { submitNotTyped } from "../../../../packages/protocol/submit-outcome.ts";
 

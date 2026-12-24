@@ -16,7 +16,7 @@ export const ROW_FIELDS = {
     foreground_cwd: "string?", label: "string?", pane_id: "string", restore_error: "string?", revision: "number", scroll: "object?",
     state_labels: "object", tab_id: "string", terminal_id: "string", terminal_title: "string?", terminal_title_stripped: "string?",
     title: "string?", tokens: "object", workspace_id: "string",
-    core_status_time: "object", copilot_processing: "boolean", background_tasks: "number", background_wait: "boolean", turn_failed: "boolean", finish_alert: "string",
+    core_status_time: "object", background_tasks: "number", background_wait: "boolean", turn_failed: "boolean", finish_alert: "string",
     plan: "object", context: "object", parent_pane_id: "string", own_tab: "boolean", agent_kind: "string", agent_message: "string",
     agent_progress: "number", grid: "object", finish_id: "number", changed_at: "number",
   },
@@ -86,7 +86,7 @@ const tabRow = (row: Record<string, unknown>): Record<string, unknown> => row["l
  * agents are lists of rows that name their pane, workspaces and tabs (when there) lists of their rows, and its finish
  * run a text. A field of another kind would otherwise reach a reader that takes it as typed (a label trimmed, tokens
  * walked) and break every roster this server sends while the snapshot is kept. null: a snapshot this server cannot use,
- * from the status socket, a read of /api/session or machines.json alike. A plan or context it cannot read, or a tab
+ * from the status socket, a read of /api/session or address-pcs.json alike. A plan or context it cannot read, or a tab
  * without a label, does not cost the snapshot: the answer is then a copy without the one, and with the other unnamed.
  */
 export function remoteSnapshot(sent: unknown): SessionSnapshot | null {

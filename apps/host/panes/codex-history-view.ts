@@ -58,7 +58,7 @@ async function pageOnce(paneId: string, page: ConversationPage, live: () => bool
   Promise<({ kind: "page" | "grew"; grown: FileStat } & PageRead) | null> {
   const initial = await inspect();
   if (!initial || !live() || (first && !sameDisplay(initial, first))) return null;
-  const read = await readSettled({ path: initial.path, checkWindow: false, noLinks: true, live }, () => {
+  const read = await readSettled({ path: initial.path, noLinks: true, live }, () => {
     rememberPaneRead(paneId, initial.path);
     return { answer: selectedPage(initial, initial.home, page), file: fstatSync(pageFile!.fd) };
   });
@@ -80,7 +80,7 @@ const born = (info: { birthtimeMs: number }) => info.birthtimeMs > 0 ? info.birt
  * A file that is still the pane's own but grew through every read proves no page, yet the conversation is there. On
  * ConversationReadPending Chat keeps what it shows and asks again, where a null would empty it (#6973): only for a reader
  * of this very history, which its history_id says, or the cursor its page was found by. One that shows another history
- * lets go of it, and one that names none may show another: null, as for Copilot and Agy (conversation.ts).
+ * lets go of it, and one that names none may show another: null, as for Agy (conversation.ts).
  */
 function stillGrowing(page: ConversationPage, ...read: PageRead[]): null {
   if (page.history_id !== undefined && read.some(({ answer }) => answer.history_id !== page.history_id)) throw new HistoryChanged();

@@ -12,7 +12,7 @@ import { claudeShowing } from "../agents/claude/claude-box.fake.ts";
 import * as claude from "../agents/claude/claude-sessions.ts";
 import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import * as agy from "../panes/agy-selection.ts";
-import { readOmoSnapshot } from "../agents/gjc/gjc-status.ts";
+import { readOmoSnapshot } from "../agents/omo/omo-status.ts";
 import { noteReportsAnswered } from "../herdr/report-clock.ts";
 import * as receipts from "../agents/pi/pi-delivery.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
@@ -427,16 +427,16 @@ unix.each(["learning", "binding"])("holds a first message when Pi replaces the l
   let snapshots = 0;
   const { delivery, owner, serialize } = writer(writes, async () => {
     snapshots++;
-    return { ...await f.snapshot(), panes: [{ ...f.pane, agent: "gjc", agent_session: null }] };
+    return { ...await f.snapshot(), panes: [{ ...f.pane, agent: "cline", agent_session: null }] };
   });
   spyOn(client, "paneProcessInfo").mockImplementation(async () => {
     // The roster still names the launch. Pi takes over on the first or second lookup after enqueue.
-    const name = snapshots >= (step === "learning" ? 2 : 3) ? "pi" : "gjc";
+    const name = snapshots >= (step === "learning" ? 2 : 3) ? "pi" : "cline";
     return { pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name, argv: [name] }] };
   });
   cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
   delivery.pending.status("p", "idle");
-  const first = await delivery.queueFirstMessage("p", "FIRST", "gjc", owner.data.connectionId, 41001);
+  const first = await delivery.queueFirstMessage("p", "FIRST", "cline", owner.data.connectionId, 41001);
   expect(first.state).toBe("queued");
   await serialize("p", () => {});
   expect(delivery.pending.list(FIRST_MESSAGE_OWNER, "p")[0]).toMatchObject({
@@ -520,7 +520,7 @@ unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evi
       return discovery.promise;
     });
     // Agy refuses fallback outright. Exercise the generic paste and Enter on a writer that uses them.
-    const agent = ["prompt", "stable prompt", "agy refusal", "node", "pi"].includes(change) ? "agy" : "gjc";
+    const agent = ["prompt", "stable prompt", "agy refusal", "node", "pi"].includes(change) ? "agy" : "cline";
     let name: string = agent;
     const pane = { ...f.pane, agent, agent_session: null, agent_status: "idle" as const };
     const writes: string[] = [];
@@ -572,14 +572,14 @@ unix.each(["before", "after"] as const)("retries a held copy only if Pi appeared
     observed = options?.onForegroundPi;
     return discovery.promise;
   });
-  const pane = { ...f.pane, agent: "gjc", agent_session: null, agent_status: "idle" as const };
+  const pane = { ...f.pane, agent: "cline", agent_session: null, agent_status: "idle" as const };
   const writes: string[] = [];
   const submit = createSubmitText({ options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
     terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
     DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1 });
   const { delivery, owner, frames } = writer(writes, async () => ({ ...await f.snapshot(), panes: [pane] }), submit);
   spyOn(client, "paneProcessInfo").mockResolvedValue({
-    pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "gjc", argv: ["gjc"] }],
+    pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "cline", argv: ["cline"] }],
   });
   spyOn(client, "paneGet").mockResolvedValue(pane);
   spyOn(client, "agentPrompt").mockImplementation(async (_id, _text, _socket, guard, _hand, confirm) => {
@@ -722,9 +722,9 @@ unix("an admission that proves Pi after enqueue still vetoes the replacement wri
     return lookup(...args);
   });
   spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
-    foreground_processes: [{ pid: 41002, name: "gjc", argv: ["gjc"] }] });
+    foreground_processes: [{ pid: 41002, name: "cline", argv: ["cline"] }] });
   const { delivery, owner, serialize } = writer(writes, async () => ({
-    ...await f.snapshot(), panes: [{ ...f.pane, agent: "gjc", agent_session: null }],
+    ...await f.snapshot(), panes: [{ ...f.pane, agent: "cline", agent_session: null }],
   }));
   cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "x", payload: "x", delivery: "queue" });
@@ -1622,9 +1622,9 @@ unix.each(([2, 3] as const).flatMap(k => (["another terminal", "another agent", 
       const change = ++shots === k;
       spyOn(birth, "processStartedAtAsync").mockResolvedValue(change ? null : 1000);
       spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000,
-        foreground_processes: change && shift === "another agent" ? [{ pid: 41001, name: "gjc", argv: ["gjc"] }] : [...f.front] });
+        foreground_processes: change && shift === "another agent" ? [{ pid: 41001, name: "cline", argv: ["cline"] }] : [...f.front] });
       if (change && shift === "another terminal") pane.terminal_id = "q";
-      if (change && shift === "another agent") pane.agent = "gjc";
+      if (change && shift === "another agent") pane.agent = "cline";
       return shot;
     };
     const writes: string[] = [];

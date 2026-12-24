@@ -1,0 +1,175 @@
+import { Receipt, type Question, Uploaded } from "../protocol/v1.ts";
+import { keep, keptUnder, onKept } from "./kept.ts";
+
+/** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
+export interface Attached { name: string; file: File; path?: string }
+
+/** An answer or a message on its way, and what became of it. */
+export interface Sent {
+  /** Made once per tap. The PC does nothing twice for one, so it is asked again until it says what became of it. */
+  request: string;
+  address: string;
+  pane: string;
+  made: number;
+  what:
+    | { kind: "answer"; question: Question; options: string[]; text: string | null }
+    /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
+    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null };
+  /** `waiting`: for a connection. `expired`: an answer that found none in time. The others are the PC's words. */
+  state: "sending" | "waiting" | "expired" | "delivered" | "gone" | "refused" | "unclear";
+  /** It may have arrived already, though no answer to it did: a connection can end between the two. */
+  unsure?: boolean;
+  why?: Extract<Receipt, { result: "refused" }>["why"];
+  settled?: number;
+}
+
+/** So long an answer is worth something; a message always is. */
+const ANSWER_LIVES_MS = 15 * 60_000;
+const AGAIN_MS = 3_000;
+/** The PC types and looks for some seconds; one silent for this long was lost on the way. */
+const PATIENCE_MS = 30_000;
+/** Settled ones are kept this long, for the line in the chat that says what was answered. */
+const REMEMBERED_MS = 7 * 24 * 60 * 60_000;
+
+export const isOpen = ({ state }: Sent): boolean => state === "sending" || state === "waiting";
+/** It did not arrive, or nobody knows: something a person has to be told. */
+export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "gone" || state === "refused" || state === "unclear";
+
+/** Everything that was sent from this device and not forgotten yet. It outlives the page, so a tap is never lost. */
+export class Outbox {
+  #items: readonly Sent[] = [];
+  #changed = new Set<() => void>();
+  /** What is being handed over, one at a time for each pane and kind: a message never overtakes the one before it. */
+  #busy = new Set<string>();
+  #wake = new Set<() => void>();
+  /** Those not written down yet, which reading what is written would lose. */
+  #writing = new Set<string>();
+
+  static async open(): Promise<Outbox> {
+    const outbox = new Outbox();
+    onKept((key) => { if (key.startsWith("sent:")) void outbox.#read(); });
+    await outbox.#read();
+    return outbox;
+  }
+
+  readonly items = (): readonly Sent[] => this.#items;
+  readonly subscribe = (changed: () => void): (() => void) => {
+    this.#changed.add(changed);
+    return () => { this.#changed.delete(changed); };
+  };
+
+  send(address: string, pane: string, what: Sent["what"]): void {
+    const sent: Sent = { request: uuid(), address, pane, made: Date.now(), what, state: "sending" };
+    this.#items = [...this.#items, sent];
+    this.#tell();
+    // on its way only once it is written down, or a page that dies now would forget it
+    this.#writing.add(sent.request);
+    void keep(`sent:${sent.request}`, sent).then(() => { this.#writing.delete(sent.request); this.#work(); });
+  }
+
+  forget(request: string): void {
+    this.#items = this.#items.filter((sent) => sent.request !== request);
+    void keep(`sent:${request}`, undefined);
+    this.#tell();
+  }
+
+  /** For when a connection is there again: whatever waits tries at once. */
+  wake(): void { for (const go of [...this.#wake]) go(); }
+
+  async #read(): Promise<void> {
+    const now = Date.now(), all = await keptUnder<Sent>("sent:");
+    for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
+    // what this tab knows to be settled stays so, whatever it read meanwhile
+    const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
+    const unwritten = this.#items.filter(({ request }) => this.#writing.has(request) && !all.has(request));
+    this.#items = [...[...all.values()].map((sent) => settled.get(sent.request) ?? sent), ...unwritten].sort((a, b) => a.made - b.made);
+    this.#tell();
+    this.#work();
+  }
+
+  #tell(): void { for (const changed of this.#changed) changed(); }
+
+  #change(request: string, change: Partial<Sent>): void {
+    this.#items = this.#items.map((sent) => sent.request === request ? { ...sent, ...change } : sent);
+    this.#tell();
+  }
+
+  #work(): void {
+    for (const sent of this.#items) {
+      const lane = JSON.stringify([sent.address, sent.pane, sent.what.kind]);
+      if (!isOpen(sent) || this.#busy.has(lane) || this.#writing.has(sent.request)) continue;
+      this.#busy.add(lane);
+      void this.#handOver(sent).finally(() => { this.#busy.delete(lane); this.#work(); });
+    }
+  }
+
+  async #handOver(sent: Sent): Promise<void> {
+    const { request, what } = sent;
+    // another tab may settle or forget it meanwhile
+    const open = (): boolean => this.#items.some((item) => item.request === request && isOpen(item));
+    while (open()) {
+      if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
+      let unsure = navigator.onLine;
+      const receipt = await ask(sent, () => { unsure = false; }).catch(() => null);
+      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why } : {} });
+      if (!open()) return;
+      this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
+      await new Promise<void>((resolve) => {
+        const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
+        const timer = setTimeout(go, AGAIN_MS);
+        this.#wake.add(go);
+      });
+    }
+  }
+
+  async #settle(request: string, how: Partial<Sent>): Promise<void> {
+    this.#change(request, { ...how, settled: Date.now() });
+    const sent = this.#items.find((item) => item.request === request);
+    if (sent) await keep(`sent:${request}`, sent);
+  }
+}
+
+/** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
+async function ask({ request, address, pane, what }: Sent, never: () => void): Promise<Receipt | null> {
+  const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
+  if (what.kind === "message") for (const attached of what.files) {
+    if (attached.path !== undefined) continue;
+    const answer = await post(`${at}/files?name=${encodeURIComponent(attached.name)}`, attached.file, 10 * PATIENCE_MS).catch(() => null);
+    if (!answer) { never(); return null; }
+    if (!answer.ok) return { request, result: "refused", why: "failed" };
+    attached.path = Uploaded.parse(answer.said).path;
+  }
+  const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
+    ? { request, question: what.question.id, options: what.options, text: what.text }
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path) });
+  if (!receipt) never();
+  return receipt;
+}
+
+/** Asks a PC for something that types, and gives its receipt; null where the PC was not reached, an error where nobody knows. */
+export async function act(url: string, body: { request: string; [more: string]: unknown }): Promise<Receipt | null> {
+  const answer = await post(url, JSON.stringify(body), PATIENCE_MS);
+  if (!answer) return null;
+  if (!answer.ok) return { request: body.request, result: "refused", why: "failed" };
+  // a receipt this client does not know: something was done, and nobody can say what
+  return Receipt.safeParse(answer.said).data ?? { request: body.request, result: "unclear" };
+}
+
+/** The whole answer, within `patience`; null where another answered in the PC's place, that could not reach it or wants a sign-in first. */
+async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; said: unknown } | null> {
+  const over = new AbortController();
+  const timer = setTimeout(() => over.abort(), patience);
+  try {
+    const answer = await fetch(url, { method: "POST", body, signal: over.signal });
+    if (answer.status === 504) throw new Error("Nobody knows whether the PC took it");
+    return [401, 403, 429, 502, 503].includes(answer.status) ? null : { ok: answer.ok, said: answer.ok ? await answer.json() : null };
+  } finally { clearTimeout(timer); }
+}
+
+/** Also where `crypto.randomUUID` is missing: on a page without HTTPS, as of a PC in the same network. */
+export function uuid(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = bytes[6]! & 0x0f | 0x40;
+  bytes[8] = bytes[8]! & 0x3f | 0x80;
+  return [...bytes].map((byte, i) => (i === 4 || i === 6 || i === 8 || i === 10 ? "-" : "") + byte.toString(16).padStart(2, "0")).join("");
+}

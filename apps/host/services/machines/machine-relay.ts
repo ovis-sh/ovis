@@ -241,7 +241,7 @@ export class MachineRelay {
         text = JSON.stringify({ type: "role", mode: "observe" });
       } else if (message?.type === "browser-control" || message?.type === "browser-input") {
         // A PC from before the built-in browser's removal still acts on these, and cannot tell who sent them: the
-        // relayed socket arrives as this server's trusted bridge, whoever the open LAN or Portal let in.
+        // relayed socket arrives as this server's trusted bridge, whoever the open LAN let in.
         this.send(JSON.stringify({ type: "error", code: "browser_refused", message: "This server no longer drives a PC's browser tabs" }));
         return;
       }

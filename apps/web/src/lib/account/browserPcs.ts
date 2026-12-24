@@ -238,7 +238,7 @@ export function browserOtherPcs(): OtherPcs {
   return new OtherPcs({ ...pagePcDeps(), open: browserPcOpen() });
 }
 
-/** Keep a working server route (SSH or address PC). Skip this PC itself when its server_id is known. */
+/** Keep a working server route (an address PC). Skip this PC itself when its server_id is known. */
 export function browserCandidates(
   directory: readonly ListedAccountPc[],
   machines: readonly Machine[],
@@ -302,7 +302,7 @@ type AccountCheck = ReturnType<typeof usePageAccountCheck>["accountCheck"];
 
 /**
  * Feeds verified directory candidates and browser-saved pairings (including migrated legacy host relay PCs)
- * directly to `OtherPcs`. Works in both Electron desktop and regular browsers, with or without an account.
+ * directly to `OtherPcs`. Works with or without an account.
  */
 export function useBrowserTrees(
   others: OtherPcs | null,

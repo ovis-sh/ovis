@@ -1918,7 +1918,6 @@ describe("answer buttons on a question's alert (#2916)", () => {
       fake.received.length = 0;
       const started = deferred();
       const slow = deferred();
-      const hooks: string[] = [];
       let switched = false;
       const read = async <T>(before: T, after: T): Promise<T> => {
         if (switched) return after;
@@ -1927,12 +1926,11 @@ describe("answer buttons on a question's alert (#2916)", () => {
         return before;
       };
       const push = createPushService({ loopbackHttp: true, stateDir, timing: { short, long: short, longTurn: 0 },
-        lookupPane: () => read({ title: "the old one" }, { title: "the new one" }), lookupPrompt: () => read(onScreen(former), onScreen(own)),
-        webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook", send: ({ title }) => { hooks.push(title); } } });
+        lookupPane: () => read({ title: "the old one" }, { title: "the new one" }), lookupPrompt: () => read(onScreen(former), onScreen(own)) });
       push.subscribe(fake.subscription);
       push.seed([pane("w1:p1", "working", "the old one")]);
       await push.onStatus("w1:p1", "blocked");
-      return { push, hooks, started: started.promise, finish: slow.resolve, switch: () => { switched = true; push.newConversation(asks); } };
+      return { push, started: started.promise, finish: slow.resolve, switch: () => { switched = true; push.newConversation(asks); } };
     }
     const ownAlert = [["the new one", "own", "Pick one\nShip it?", ["Yes", "No"]]];
     const alerts = () => fake.received.map(({ payload }) => [payload.title, payload.prompt_id, payload.body, payload.actions?.map(({ label }) => label)]);
@@ -1945,7 +1943,6 @@ describe("answer buttons on a question's alert (#2916)", () => {
       h.finish();
       await h.push.settled();
       expect(alerts()).toEqual(ownAlert);
-      expect(h.hooks).toEqual(["the new one"]);
     });
 
     it("is alerted for once when the former one's alert was still waiting", async () => {
@@ -1953,7 +1950,6 @@ describe("answer buttons on a question's alert (#2916)", () => {
       h.switch();
       await h.push.settled();
       expect(alerts()).toEqual(ownAlert);
-      expect(h.hooks).toEqual(["the new one"]);
     });
 
     it("is not alerted for again when the question already went out, which may be its own", async () => {

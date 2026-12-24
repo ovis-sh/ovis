@@ -130,7 +130,7 @@ describe("keepsArrowsForText", () => {
 describe("settings on a Mac", () => {
   const comma = (patch: Partial<ShortcutEventLike> = {}) => keyEvent(",", { code: "Comma", metaKey: true, shiftKey: false, ...patch });
 
-  it("opens with ⌘, in the Mac and desktop apps, as every Mac app's does, and still with ⌘⇧,", () => {
+  it("opens with ⌘, in the Mac app, as every Mac app's does, and still with ⌘⇧,", () => {
     expect(matchShortcut(comma(), true, {}, true)).toBe("settings");
     expect(matchShortcut(keyEvent(",", { metaKey: true }), true, {}, true)).toBe("settings");
     expect(matchShortcut(comma({ key: "<" }), true, {}, true)).toBe("settings");
@@ -141,7 +141,7 @@ describe("settings on a Mac", () => {
     expect(matchShortcut(keyEvent(",", { metaKey: true }), true, {}, false)).toBe("settings");
   });
 
-  it("is the Mac and desktop apps' page alone, on a Mac", () => {
+  it("is the Mac app's page alone, on a Mac", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
     const as = (userAgent: string) => Object.defineProperty(globalThis, "navigator", { value: { userAgent, platform: "MacIntel" }, configurable: true });
     try {
@@ -149,8 +149,6 @@ describe("settings on a Mac", () => {
       expect([settingsCommaHere(true), settingsCommaHere(false)]).toEqual([true, false]);
       expect(shortcutConflict("palette", ["meta+,"], {}, true)).toBe(true);
       expect(shortcutConflict("palette", ["meta+,"], { settings: null }, true)).toBe(false);
-      as("Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Electron/38.0.0 Safari/537.36");
-      expect(settingsCommaHere(true)).toBe(true);
       as("Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36");
       expect(settingsCommaHere(true)).toBe(false);
       expect(shortcutConflict("palette", ["meta+,"], {}, true)).toBe(false);
@@ -214,17 +212,15 @@ describe("shortcutDisplayKeys", () => {
     expect(shortcutDisplayKeys("quote-chat", shortcutOverrides)).toEqual([]);
   });
 
-  it("keeps Off for both fixed chords after loading device settings", () => {
-    const overrides = sanitizeShortcutOverrides({ voice: null, "hold-message": null });
-    expect(shortcutDisplayKeys("voice", overrides)).toEqual([]);
+  it("keeps Off for the fixed chord after loading device settings", () => {
+    const overrides = sanitizeShortcutOverrides({ "hold-message": null });
     expect(shortcutDisplayKeys("hold-message", overrides)).toEqual([]);
   });
 
-  it("shows the default chord, custom chord, disabled state, and uncustomizable voice chord", () => {
+  it("shows the default chord, custom chord and disabled state", () => {
     expect(shortcutDisplayKeys("palette", {})).toEqual(["Mod", "Shift", "K"]);
     expect(shortcutDisplayKeys("toggle-view", { "toggle-view": "p" })).toEqual(["Mod", "Shift", "P"]);
     expect(shortcutDisplayKeys("settings", { settings: null })).toEqual([]);
-    expect(shortcutDisplayKeys("voice", { voice: "p" })).toEqual(["Mod", "Shift", "Space"]);
   });
 
   it("lists the composer's Alt+Enter hold, never dispatched or rebound", () => {

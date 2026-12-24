@@ -46,7 +46,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
   }));
   const state = { drive: true, readOnly: false, agentStarted: true, replaceWorker: false,
     /** the ID of the worker's pane now, whether another pane has "B" since it moved, the agent in it, and Agy's ledger */
-    at: "B", given: false, front: worker, ledger: null as string | null, session: "first", selection: "", named: true, runtime: "r1", creates: 0, launches: 0, bridge: false,
+    at: "B", given: false, front: worker, ledger: null as string | null, session: "first", selection: "", named: true, runtime: "r1", creates: 0, launches: 0,
     /** the process in front of B: its pid, its start, a bound on when it began, and whether the runtime lists it now */
     /** a Pi whose first message is not written yet */
     unused: false,
@@ -134,7 +134,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       const url = new URL(path, "http://host");
       const request = new Request(url, init);
       const response = await nativeTaskRoutes({
-        request, url, pathname: url.pathname, loginOwner: "token", readOnly: state.readOnly, bridgeAuthorized: state.bridge,
+        request, url, pathname: url.pathname, loginOwner: "token", readOnly: state.readOnly,
         permissions: { owner: state.owner, streamLifetime: () => (close: () => void) => { state.endGrant = close; return () => {}; }, terminalGrant: () => ({ deviceId: "own", readOnly: state.readOnly }) },
         ctx: { services: { core, options: {}, devices: { canDrive: () => state.drive } }, peer: { kind: "direct" }, timeout() {} },
       } as never);
@@ -1138,7 +1138,7 @@ describe("native task lifecycle", () => {
     state.readOnly = true;
     await expect(client.tasks.assign(assignment)).rejects.toMatchObject({ code: "task_access" });
     state.readOnly = false;
-    state.bridge = true;
+    state.drive = false;
     await expect(client.tasks.assign(assignment)).rejects.toMatchObject({ code: "task_access" });
     expect(orders).toEqual([]);
   });
@@ -1342,7 +1342,6 @@ describe("native task lifecycle", () => {
 
   it("returns an opened worker to the PC proxy but gives the launch endpoint no way to send", async () => {
     const { client, state, created, orders } = host();
-    state.bridge = true;
     created.resolve();
     const worker = await client.sessions.spawn({ workspaceId: "w", agent: "codex", label: "Review" });
     expect(worker).toMatchObject({ paneId: "B", target: { paneId: "B", binding: expect.any(String) } });
@@ -1352,14 +1351,14 @@ describe("native task lifecycle", () => {
     expect(state.creates).toBe(1);
   });
 
-  it("blocks SSH bridge, read-only and unknown operations before launching", async () => {
+  it("blocks a device that may not drive, read-only and unknown operations before launching", async () => {
     const { client, state } = host();
     await expect(invokeSurface(client, "tasks.start", { ...input, extra: true })).rejects.toMatchObject({ kind: "usage" });
     await expect(invokeSurface(client, "tasks.read", { id: "x" }, { readOnly: true })).rejects.toMatchObject({ code: "read_only" });
     state.readOnly = true;
     await expect(client.tasks.start(input)).rejects.toMatchObject({ code: "task_access" });
     state.readOnly = false;
-    state.bridge = true;
+    state.drive = false;
     await expect(client.tasks.list()).rejects.toMatchObject({ code: "task_access" });
     expect(state.creates).toBe(0);
   });

@@ -27,10 +27,7 @@ const BODY_BYTES = 64 * 1024;
 export type AuditWho =
   | { readonly via: "relay" | "device"; readonly device: string; readonly label: string }
   | { readonly via: "tailscale"; readonly login: string; readonly node?: string }
-  | { readonly via: "portal"; readonly user: string }
   | { readonly via: "token" | "open"; readonly address?: string }
-  /** the connection server of another PC that manages this one (its bridge token or channel) */
-  | { readonly via: "bridge" }
   /** a program on this PC that named itself */
   | { readonly via: "local" };
 
@@ -57,8 +54,6 @@ const named = (value: string | null): string | undefined => value !== null && NA
 export function auditActor(facts: {
   readonly access: Access;
   readonly ownWindow: boolean;
-  /** the request carries another PC's bridge token, or came through its protected channel */
-  readonly bridge: boolean;
   readonly address: string | null;
   readonly node: string | null;
   readonly headers: Headers;
@@ -66,7 +61,6 @@ export function auditActor(facts: {
   const client = named(facts.headers.get("x-ovis-client"));
   const tool = named(facts.headers.get("x-ovis-tool"));
   const labels = { ...(client === undefined ? {} : { client }), ...(tool === undefined ? {} : { tool }) };
-  if (facts.bridge) return { who: { via: "bridge" }, ...labels };
   const { access } = facts;
   if (access.level !== "full") return null;
   if (facts.ownWindow) return client === undefined ? null : { who: { via: "local" }, ...labels };
@@ -77,7 +71,6 @@ export function auditActor(facts: {
       return access.device === undefined ? { who: { via: "token", ...address }, ...labels }
         : { who: { via: access.via, device: access.device.id, label: access.device.label }, ...labels };
     case "tailscale": return { who: { via: "tailscale", login: access.login ?? "", ...(facts.node === null ? {} : { node: facts.node }) }, ...labels };
-    case "portal": return { who: { via: "portal", user: access.portal?.user ?? "" }, ...labels };
     case "local":
     case "token":
     case "open":
@@ -173,7 +166,7 @@ function targetOf(fields: Record<string, unknown>, into: Record<string, string>)
 }
 
 /** Requests that change nothing but the asking client's own bookkeeping, or only where a pane's view is scrolled to. */
-const QUIET = new Set(["/api/telemetry", "/api/connection-diagnostics", "/api/seen", "/api/devices/joins/seen", "/api/usage/peer", "/api/usage/statusline", "/api/pane/scroll"]);
+const QUIET = new Set(["/api/telemetry", "/api/connection-diagnostics", "/api/seen", "/api/devices/joins/seen", "/api/usage/statusline", "/api/pane/scroll"]);
 /** Reads of a file's or a change's contents, logged like an action. */
 const READS = new Set(["/api/fs/file", "/api/fs/text", "/api/workspace/diff/file", "/api/workspace/git/show", "/ws"]);
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);

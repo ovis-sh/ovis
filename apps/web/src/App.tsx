@@ -5,13 +5,12 @@ import { Activity, type CSSProperties, type ReactNode, type RefObject, useCallba
 import { Bell, CircleHelp, FileDiff, FolderOpen, GitPullRequest, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
-import { authenticate, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
+import { authenticate, fetchAgentKinds, movePaneBeside, shareSeen, signOut, swapPaneWith } from "./lib/api.ts";
 import { useOptimisticMachines } from "./lib/optimisticRoster.ts";
 import { prefetchAgentKinds } from "./lib/dialogCache.ts";
 import { warmPaneSwitch } from "./lib/hoverPrefetch.ts";
 import { hostedAccountItems, openGroupItems, useGroupClosedWhenEmpty, useMoreMenu } from "./lib/moreMenu.ts";
 import { displayPaneTitle, tabPaneTitle } from "./components/SidebarParts.tsx";
-import { endSignIn } from "./lib/signOut.ts";
 import { type PaneActions } from "./components/PaneCanvas.tsx";
 import { MachineSessionsProvider } from "./lib/machineSessionContext.tsx";
 import { paneCovered, paneContentKey, paneContentPresented } from "./lib/panePresentation.ts";
@@ -40,7 +39,7 @@ import { linksSomewhere, readLink } from "./lib/deepLink.ts";
 import { pageSearch } from "./lib/pageQuery.ts";
 import { copyText } from "./lib/clipboard.ts";
 import { AppLayoutContext, appLayoutOf, MachineContext } from "./lib/machineContext.tsx";
-import { addPcExit, addPcMoreItem, MachineActionBanner, MachineSidebar } from "./components/MachineSidebar.tsx";
+import { addPcExit, addPcMoreItem, MachineSidebar, PcUpdateBanner } from "./components/MachineSidebar.tsx";
 import { HeaderPcSwitch } from "./components/HeaderPcSwitch.tsx";
 import { machineTitle } from "./lib/relay/otherPcs.ts";
 import { machineLogoutWarning } from "./components/MachineLogoutMark.tsx";
@@ -78,17 +77,14 @@ import type { PaneView, PaneControls } from "./lib/actions.ts";
 import { removePushSubscription } from "./lib/push.ts";
 import { resetPushHealth, usePushHealth } from "./lib/pushHealth.ts";
 import { useUpdates } from "./lib/updates.ts";
-import { desktopUpdateBridge, useDesktopUpdate } from "./lib/desktopUpdate.ts";
-import { DesktopUpdateNotice, UpdateNotice } from "./components/UpdateControls.tsx";
+import { UpdateNotice } from "./components/UpdateControls.tsx";
 import { RestoreNotice } from "./components/RestoreNotice.tsx";
 import { LanExposureNotice } from "./components/LanExposureNotice.tsx";
 import { PushHealthNotice } from "./components/PushHealthNotice.tsx";
 import { RelayNotice } from "./components/RelayNotice.tsx";
 import { MoveSuggestion } from "./components/MoveSuggestion.tsx";
-import { SecurityNotice } from "./components/SecurityNotice.tsx";
 import { TooManyWindowsNotice } from "./components/TooManyWindowsNotice.tsx";
 import { InstallHint } from "./components/InstallHint.tsx";
-import { DesktopAppHint } from "./components/DesktopAppHint.tsx";
 import { DevicePairedNotice, DeviceRemovedNotice } from "./components/DevicePairedNotice.tsx";
 import { UnconfirmedPcNotices } from "./components/UnconfirmedPcNotices.tsx";
 import "./components/RelayShell.css";
@@ -112,7 +108,6 @@ import { useAccessState, useLockedRef, usePairFromAddress } from "./lib/useAcces
 import { useLocalHealth } from "./lib/useLocalHealth.ts";
 import { useWaitingAsks } from "./lib/useWaitingAsks.ts";
 import { useMachinesRef, useRecentFolderMemory, useRefetchTimer, useRosterError, useRosterEvents, useRosterLoader, useRosterState } from "./lib/useMachineRoster.ts";
-import { useMachineDialog } from "./lib/useMachineDialog.ts";
 import { useNewSessionMachine, useNewSessionState, useSessionHistoryList } from "./lib/useNewSessionDialog.ts";
 import { useCommandPalette } from "./lib/useCommandPalette.ts";
 import { useRenameRequest } from "./lib/useRenameRequest.ts";
@@ -146,7 +141,8 @@ import { CrashProbe, RegionCrash } from "./components/AppCrash.tsx";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
 import { shownCollies } from "./lib/collie.ts";
 import { usePaneLens, usePaneLensState, usePaneViewPicks } from "./lib/usePaneLens.ts";
-import { useShownCount } from "./lib/usageCounters.ts";
+import { useSettingsCount } from "./lib/settingsCount.ts";
+import { tally, usageCounters, useShownCount } from "./lib/usageCounters.ts";
 import { moreFilesRun } from "./lib/appCounting.ts";
 import { useSplitLayout, useSplitRecheck, useSplitState } from "./lib/useSplitView.ts";
 import { useCollieBeside } from "./lib/useCollieBeside.ts";
@@ -223,8 +219,6 @@ export function App() {
   useRecentFolderMemory({ machines });
   const { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot } = useSelectedMachine({ initialLink, machines });
   const { machinesRef, toldMachinesRef } = useMachinesRef({ machines, store });
-  const [updateRemote, setUpdateRemote] = useState(false);
-  const { machineDialog, setMachineDialog, addPcPreset, setAddPcPreset, addPcFocusReturn, closeMachineDialog } = useMachineDialog();
   const { newSessionMachineId, setNewSessionMachineId } = useNewSessionMachine();
   // a PC this one only watches there (Machine.view_only) is drawn as a watching device draws every PC
   const viewOnly = useCallback((machineId: string): boolean => auth?.role === "watch" || machines.find((machine) => machine.id === machineId)?.view_only === true, [auth?.role, machines]);
@@ -245,7 +239,6 @@ export function App() {
   const ownWindow = ownWindowHere(health?.auth);
   const { prompts } = useOwnWindowPrompts({ ownWindow, unlocked: locked === false, machineSessions });
   const updates = useUpdates(locked === false);
-  const desktopUpdate = useDesktopUpdate();
   const { selectedPaneId, setSelectedPaneId, notificationViewTarget, setNotificationViewTarget, terminalPeek, setTerminalPeek, endPeek, pendingLink, linkLanded, setLinkLanded, rosterSeq, linkSince, selectionSince, rosterTick, setRosterTick, linkTick, setLinkTick } = useSelectionState({ initialLink });
   const { otherRecheck, otherRosterTick, setOtherRosterTick } = useSplitRecheck();
   const { rosterIn, pendingFile, selectionHint, setHeaderNote, note, autoSelected, setAutoSelected } = useLinkLanding({ initialLink, otherRecheck, setOtherRosterTick, pendingLink, rosterSeq, setRosterTick, linkLanded, t });
@@ -285,10 +278,11 @@ export function App() {
   const { newSessionOpen, setNewSessionOpen, newPrefill, setNewPrefill, newFields, setNewFields, pendingCreate, newSessionPending, newTab, setNewTab, sessionHistory, setSessionHistory, worktreeFor, setWorktreeFor } = useNewSessionState({ initialLink, watching: auth?.role === "watch" });
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
   const { notifications, setNotifications, pushOn, setPushOn, pushOnRef } = useNotificationState();
-  const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown } = usePreferencesSync(locked === false);
+  const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown, cut: preferencesCut } = usePreferencesSync(locked === false);
+  useSettingsCount(sharedSettingsKnown, preferencesCut);
   const tabLabelWatching = auth?.role === "watch";
   // a file is edited only from a browser that drives this PC, as the server checks too (apps/host/services/files/file-edit.ts)
-  const fileEditable = auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open";
+  const fileEditable = auth?.role === "drive" && auth.via !== "open";
   useEffect(() => {
     setTabLabelLearning(settings.autoTabNames, tabLabelWatching);
     const settle = (): void => settleTabLabels(machines);
@@ -335,7 +329,7 @@ export function App() {
   const rowOn = useSetupRowShown() && rowFacts;
   const otherDevicePaired = useOtherDevice(rowOn, [...pairedNotices, ...removedNotices].map((notice) => notice.event_id).join(" "), true);
   const alertsHealth = usePushHealth();
-  const rowAlerts = alertsSurfaces(alertsHere({ alertsOn, notifications, desktop: desktopUpdateBridge() !== null, pushSupported: pushSupported(), pushOn, push: { checked: alertsHealth.checked, problem: alertsHealth.health.problem, delivered: alertsHealth.delivered }, confirmed: confirmation(registeredPushEndpoint()) })).row;
+  const rowAlerts = alertsSurfaces(alertsHere({ alertsOn, notifications, pushSupported: pushSupported(), pushOn, push: { checked: alertsHealth.checked, problem: alertsHealth.health.problem, delivered: alertsHealth.delivered }, confirmed: confirmation(registeredPushEndpoint()) })).row;
   const setupFacts = rowOn && otherDevicePaired !== undefined && rowAlerts !== "wait"
     ? { workspace: localSnapshot.workspaces.length > 0, phone: otherDevicePaired !== null, alerts: rowAlerts === "done" } : null;
   const setupDone = setupFacts === null ? null : setupLeft(setupFacts);
@@ -345,7 +339,7 @@ export function App() {
       // Add a connection on the Ovis relay tab, which needs no Tailscale; Tailscale only when picked there
       phone: () => { askAddConnection("relay"); setSettingsLinkPage("environments"); setSettingsOpen(true); },
       // the guide's alerts step's own call; a browser that refused says why in Settings → Alerts
-      alerts: () => { void enableNotifications().then((result) => { if (alertsFailed(result, desktopUpdateBridge() !== null)) { setSettingsLinkPage("alerts"); setSettingsOpen(true); } }); },
+      alerts: () => { void enableNotifications().then((result) => { if (alertsFailed(result)) { setSettingsLinkPage("alerts"); setSettingsOpen(true); } }); },
     }} />
     : null;
   const pcSettingsShown = settingsOpen && settingsPage === "environments";
@@ -382,17 +376,15 @@ export function App() {
     await removePushSubscription().catch(() => undefined);
     setPushOn(false);
     resetPushHealth();
-    let reload = false;
     try {
-      ({ reload } = await endSignIn(auth?.via));
+      await signOut();
     } catch {
       throw new Error(t("Could not sign out. Try again."));
     } finally {
       // The response may have been lost after the cookie was cleared.
-      if (!reload) await loadHealth();
+      await loadHealth();
     }
-    if (reload) window.location.reload();
-  }, [auth?.via, loadHealth, t]);
+  }, [loadHealth, t]);
 
   const { selectedMachineRef, selectTarget, selectTargetRef, picks, takesKeyboard, noPane } = useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick: () => { setupGuide.stepAside(); }, onGo: collieBeside.leave, closeTo: collieBeside.back });
 
@@ -488,13 +480,14 @@ export function App() {
   const [untoldFinishes] = useState(() => new Map<string, SeenFinish>());
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
     && !drawerOpen && !settingsOpen && !newSessionOpen
-    && !filesOpen && !machineDialog && !paletteOpen && !diffViewing && !viewing
+    && !filesOpen && !paletteOpen && !diffViewing && !viewing
     && !dialogCover && !paneCovered()) ? "covered"
     : contentReady && paneContentPresented(contentKey) ? "front" : "loading",
-  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, filesOpen, machineDialog, paletteOpen, diffViewing, viewing, dialogCover, contentReady, contentKey]);
+  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, filesOpen, paletteOpen, diffViewing, viewing, dialogCover, contentReady, contentKey]);
   const agentOf = (machineId: string, paneId: string) => machines.find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.agent;
   const { pickView, setView } = usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setTerminalPeek, setLens, setAutoSelected, selectedPaneId, selectedMachineId, view, agentOf, onPicked: collieBeside.onViewPicked });
   const { unsentFor, openUnsent, closeUnsent, recover } = useUnsentRecovery({ selectedMachineId, selectedPaneId, setView, pickView });
+  useShownCount("setup_guide", guideShown, LOCAL_MACHINE);
   useShownCount("view_switch_header", selectedPane !== null, selectedMachineId);
   usePhoneSheetBack(() => endPeek(), terminalPeek !== null, true);
 
@@ -527,8 +520,7 @@ export function App() {
     selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
     terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
     setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-    machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
-    setAddPcPreset, setMachineDialog, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
+    machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
     requestSearch, split, soloSlot, guideShown, paneLocked
   });
   // an agent a restart stopped that starts fresh: its last conversation is resumed through Earlier sessions, for its pane
@@ -635,7 +627,7 @@ export function App() {
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && !wideScreen ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
     ...(selectedPane && wideScreen ? [{ id: "changes", label: t("Changes"), icon: FileDiff, run: openChanges }] : []),
-    ...(settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
+    ...(settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => { tally(() => usageCounters.paneUse("pull_requests_open", selectedMachineId)); setPrOverviewOpen(true); } }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
@@ -773,6 +765,7 @@ export function App() {
     if (collie !== undefined) requestAnimationFrame(() => focusPaneInput(document, collie));
   }, [beside, closeSlot]);
   const openWorkspacePr = useCallback((selection: WorkspacePrSelection): void => {
+    tally(() => usageCounters.paneUse("pull_requests_open", selection.machineId));
     selectTarget(selection.machineId, selection.paneId, undefined, false, false);
     setWorkspacePrDialog(selection);
     setDrawerOpen(false);
@@ -781,7 +774,6 @@ export function App() {
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { selectTarget(machineId, paneId, undefined, false, focusInput); }, [selectTarget]);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
   const onSidebarUsageLogin = useCallback((paneId: string): void => { selectTarget("local", paneId, "terminal"); void load(); }, [selectTarget, load]);
-  const onSidebarSetup = useCallback((machine: Machine, update = false): void => { setUpdateRemote(update); setMachineDialog(machine); }, []);
   const carrierLostProp = useMemo(() => carrierLost === null ? null : { at: carrierLost, retry: () => void load() }, [carrierLost, load]);
   const onRailExpand = useCallback((): void => setSidebarCollapsed(false), []);
   const onRailPalette = useCallback((): void => openPalette(), [openPalette]);
@@ -811,7 +803,7 @@ export function App() {
 
   return (
     <RosterContext.Provider value={store}>
-    <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open"} machines={machines} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
+    <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "open"} machines={machines} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
     <RosterActivity alertsRef={alertsRef} listed={machines} shown={sidebarMachines} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId}
       presentedPaneId={presentedPaneId} panePresence={panePresence} untoldFinishes={untoldFinishes}
       onOpen={onRosterOpen}>
@@ -856,7 +848,7 @@ export function App() {
           {listError && <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} onScreen={wideScreen ? !sidebarCollapsed || sidebarPeeking : drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onNew={openNewOn}
               onOpenWorkspacePr={settings.showPullRequests ? openWorkspacePr : undefined}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>
@@ -871,7 +863,7 @@ export function App() {
         <WebPanelContext.Provider value={openWebPage}>
         <div ref={paneColumnRef} className={cn("pane-column flex flex-auto flex-col min-w-0 min-h-0", chatShown && "is-chat", hasTabMenu && "has-tab-menu")} inert={drawerModal || undefined}>
         {/* Actionable PC and pairing requests always render directly, never folded into NoticeSlot. */}
-        <MachineActionBanner machines={machines} onSetup={(machine, update = false) => { setDrawerOpen(false); setUpdateRemote(update); setMachineDialog(machine); }} />
+        <PcUpdateBanner machines={machines} />
         <StoppedSessionsNotice api={stoppedApi} pcName={(machineId) => machines.find((machine) => machine.id === machineId)?.name ?? machineId} />
         {prompts.length > 0 && <RelayPairingPrompt pairings={prompts} />}
         {/* the hosted app's sign-in again comes back to this page, which goes on with the add */}
@@ -904,7 +896,6 @@ export function App() {
         </Activity>}
         <NoticeSlot>
           <TooManyWindowsNotice pc={machines.find((machine) => machine.id === LOCAL_MACHINE)?.name} />
-          <SecurityNotice machineId={selectedMachineId} pc={selectedMachine?.name} row={selectedMachine} />
           <RestoreNotice />
           {layoutNotice && <p className="pane-notice flex-none m-0 py-[var(--space-1)] px-[var(--space-3)] border-b [border-bottom-width:var(--hairline)] border-border text-status-blocked text-xs" role="alert">{layoutNotice}</p>}
           {/* the last answer that got through: a listener does not stop because herdr's ping failed */}
@@ -915,12 +906,10 @@ export function App() {
           {pairedNotices.length > 0 && <DevicePairedNotice events={pairedNotices} onDismiss={dismissPairedNotice} onOpen={(event) => { dismissPairedNotice(event); setSettingsLinkPage("environments"); setSettingsOpen(true); }} />}
           {removedNotices.length > 0 && <DeviceRemovedNotice events={removedNotices} onDismiss={dismissRemovedNotice} />}
           <UpdateNotice updates={updates} onOpen={() => { setSettingsSection("updates"); setSettingsOpen(true); }} />
-          <DesktopUpdateNotice update={desktopUpdate} />
           {health !== null && <MoveSuggestion key={health.web_ui?.server_id ?? ""} pc={health.web_ui?.server_id ?? ""} enabled={locked === false && auth?.role === "drive" && setupGuide.settled && !guideShown && selectedMachineId === LOCAL_MACHINE} onStarted={() => { askMoveProgress(health.web_ui?.boot_id ?? null); setSettingsLinkPage("runtime"); setSettingsOpen(true); }} />}
           {setupGuide.guide !== null && setupGuide.paused && <SetupGuideResume onResume={setupGuide.resume} />}
           <TelemetryNotice enabled={locked === false && setupGuide.settled && !guideShown} onOpen={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }} />
           <InstallHint />
-          <DesktopAppHint />
           {setupGuide.guide === null && <FirstStartHints active={locked === false} />}
         </NoticeSlot>
         {statusBarShown && selectedPane && <SessionSummaryContext.Consumer>{({ waiting, openNext, crumb }) => crumb && <StatusBar machineId={selectedMachineId} workspaceId={selectedPane.workspace_id}
@@ -944,7 +933,6 @@ export function App() {
       <AppDialogs
         hiddenMachines={hiddenMachines} auth={auth} security={security} readBridgeHealth={readBridgeHealth} machineSessions={machineSessions}
         machines={machines} selectedMachineId={selectedMachineId} selectedMachine={selectedMachine} snapshot={snapshot} machinesRef={machinesRef}
-        updateRemote={updateRemote} machineDialog={machineDialog} addPcPreset={addPcPreset} closeMachineDialog={closeMachineDialog}
         newSessionMachineId={newSessionMachineId} viewOnly={viewOnly} health={health} shownHealth={shownHealth} readLocalHealth={readLocalHealth} updates={updates}
         selectedPaneId={selectedPaneId} terminalPeek={terminalPeek} paletteOpen={paletteOpen} paletteQuery={paletteQuery}
         setPaletteOpen={setPaletteOpen} setFilesOpen={setFilesOpen} viewing={viewing} openFromPopup={openFromPopup}

@@ -9,16 +9,13 @@ import { HcConnection, HcError, HcReplyError, type HcTransport } from "../../../
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
-import { SHARED_SESSION, appOwnsSession, readAppRecord } from "../../../packages/hc/app-session.ts";
-import { sameSocket } from "../../../packages/hc/test-session.ts";
 import { editHcConfig, hcConfigPath, withHistoryMb } from "./hc-config.ts";
 import { writeRestoreScreen } from "./restore-screen.ts";
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, lacksLoginEnv, shellHooksFor, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
-import { BUNDLED_PROBE_TIMEOUT_MS, findHc, runningCoreFacts, setRunningCoreFacts, type FoundHc } from "./discovery.ts";
-import { newerHcWaiting } from "./newer-hc.ts";
+import { findHc, setRunningCoreFacts, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdStateFolder, refuseStateFolderEntry, repairForHold, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
@@ -243,20 +240,9 @@ export function coreHistoryBudget(): void {
 
 /**
  * What a start writes into hc's settings file by itself: `history_mb` where it names none (coreHistoryBudget), and the
- * person's saved `restore_screen` again (coreRestoreScreen). The desktop app's server writes neither unless the core it
- * serves is positively the app's: its session one the app owns (app-session.ts appOwnsSession: the shared session never
- * is) and the endpoint the app recorded for it the very one this server locked and serves (heldCoreEndpoint), never
- * hc's settings read again, which may name another socket by then. No held endpoint or no record: no write.
- * Otherwise that file is the person's own hc's, changed only when they change the setting here. A write that fails is logged.
+ * person's saved `restore_screen` again (coreRestoreScreen). A write that fails is logged.
  */
-export async function startCoreConfig(restoreLostScreen: unknown, env: Record<string, string | undefined> = process.env): Promise<void> {
-  const file = env["OVIS_DESKTOP_APP"] === "1" ? env["OVIS_APP_SESSION_FILE"] : undefined;
-  if (file !== undefined) {
-    const held = heldCoreEndpoint();
-    const session = (hcEnv() ?? env)["HC_SESSION"]?.trim() || SHARED_SESSION;
-    const record = readAppRecord(file);
-    if (held === null || record === null || !appOwnsSession(session, record.session) || record.endpoint === null || sameSocket(record.endpoint) !== sameSocket(held)) return;
-  }
+export async function startCoreConfig(restoreLostScreen: unknown): Promise<void> {
   try { coreHistoryBudget(); }
   catch (error) { console.warn(`herdr-core: history_mb could not be written: ${error instanceof Error ? error.message : String(error)}`); }
   if (typeof restoreLostScreen === "boolean") await coreRestoreScreen(restoreLostScreen).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
@@ -340,13 +326,10 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     if (core === null) {
       const passedOver = refused.length === 0 ? "" : ` Passed over as another account could change them: ${refused.join("; ")}. ${unix ? "Make the folder yours alone (`chmod g-w <folder>`)" : "Keep hc inside your profile folder"} or set OVIS_HC_BIN to the hc you trust.`;
       const named = process.env["OVIS_HC_BIN"];
-      if (named && process.env["OVIS_HC_BIN_BUNDLED"] === "1") throw new NoHerdrCoreError(`no herdr-core found: the app's own hc (OVIS_HC_BIN=${named}) did not answer \`--version\` with \`hc …\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s, nor did herdr-core or hc in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, mise, Nix, cargo, the PATH or the login shell's PATH. Reinstall the app, or install herdr-core (https://herdr.dev/core).${passedOver}`);
       if (named) throw new NoHerdrCoreError(`no herdr-core found: OVIS_HC_BIN (${named}) did not answer \`--version\` with \`hc …\`, and no other hc is run while it is set. Fix OVIS_HC_BIN or unset it.${passedOver}`);
       throw new NoHerdrCoreError(`no herdr-core found: no OVIS_HC_BIN, nor herdr-core or hc in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, mise, Nix, cargo, the PATH or the login shell's PATH, answered \`--version\` with \`hc …\` (one in a folder another account can change is not run). Install herdr-core (https://herdr.dev/core) or set OVIS_HC_BIN to its full path.${passedOver}`);
     }
     if (!supportedHcVersion(core.version)) throw new Error(HC_UPDATE_REQUIRED);
-    // the app's own hc did not answer: say which one runs instead, once, as the server starts
-    if (core.insteadOf) console.warn(`[herdr-core] the app's own hc (${core.insteadOf}) did not answer \`--version\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s; using ${core.bin} (hc ${core.version}) instead`);
     // the folder this start makes or keeps is checked again
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // a link, a junction or another account's folder is refused before anything is changed (its lock never follows one
@@ -440,9 +423,9 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     }
     // which Ovis holds the core's lock, for a second server's message: first written once this server listens (listening),
     // past every check that may still refuse its start, so a refused start writes nothing there
-    if (hcMachine() === null) record = new ServerRecord(hc!, { pid: process.pid, state: realpathSync.native(stateDir), desktop: process.env["OVIS_DESKTOP_APP"] === "1" });
-    // A presence at the address (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a
-    // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
+    if (hcMachine() === null) record = new ServerRecord(hc!, { pid: process.pid, state: realpathSync.native(stateDir) });
+    // A presence at the address (platform/presence.ts), which speaks nothing, is what keeps a server of the previous
+    // version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
     // finds it held
     presence = await holdPresence(address, platform, folderHeld);
     unserve = serveWire(address, forwarding(core.wire, (call) => {
@@ -501,15 +484,11 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   if (unix && hcMachine() === null) {
     const current = ++run;
     const source = hcEnv() ?? process.env;
-    const told = (found: { newer_waiting?: true; login_env_missing?: true }) => { if (current === run) setRunningCoreFacts({ ...runningCoreFacts(), ...found }); };
-    facts = Promise.all([
-      asked.hello().then((hello) => newerHcWaiting(hello.version, process.env, source)).then((newer) => told(newer ? { newer_waiting: true } : {})),
-      reading.then(async () => {
-        const login = answeredTerminalEnv(source);
-        const core = coreRuns && login !== null ? await coreEnvironment(asked) : null;
-        if (core !== null && login !== null && lacksLoginEnv(core, login)) told({ login_env_missing: true });
-      }),
-    ]).then(() => {}, (error: unknown) => {
+    facts = reading.then(async () => {
+      const login = answeredTerminalEnv(source);
+      const core = coreRuns && login !== null ? await coreEnvironment(asked) : null;
+      if (core !== null && login !== null && lacksLoginEnv(core, login) && current === run) setRunningCoreFacts({ login_env_missing: true });
+    }).then(() => {}, (error: unknown) => {
       // a start that is ending refuses the reads itself (asked): that is no failure to tell
       if (!ending) console.warn(`[herdr-core] what Settings says of the running core could not be read: ${error instanceof Error ? error.message : String(error)}`);
     });

@@ -8,7 +8,7 @@ import { appContext } from "./app-context.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { rosterRead, rosterStream } from "./drained-route.ts";
 
-/** The update status and the waiting PC are answered here; nothing is installed. */
+/** The update status and another PC are answered here; nothing is installed. */
 export async function checkUpdateNotice(browser: Browser, origin: string, shots?: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "en-US" });
   try {
@@ -38,7 +38,7 @@ export async function checkUpdateNotice(browser: Browser, origin: string, shots?
       status = { ...status, phase: "idle", available: true, error: null };
       await route.fulfill({ status: 202, json: { accepted: true } });
     });
-    const pc: Machine = { id: "qa-pc", name: "QA PC", kind: "ssh", target: { destination: "qa@example.invalid" }, enabled: true, state: "error", error: null, action_required: "update_bridge", snapshot: null };
+    const pc: Machine = { id: "qa-pc", name: "QA PC", kind: "address", address: "https://qa.example.invalid", enabled: true, state: "connected", error: null, snapshot: null };
     let remote: Machine | null = null;
     // The real SSE roster would remove the synthetic PC between these polled snapshots.
     await context.route(rosterStream, (route) => route.abort());
@@ -108,72 +108,14 @@ export async function checkUpdateNotice(browser: Browser, origin: string, shots?
     assert.equal(await page.locator(".update-notice").count(), 0, "an installed update leaves no line");
     console.log("PASS a release installs from its line with one button and shows its steps");
 
-    const desktop = await context.newPage();
-    try {
-      desktop.on("pageerror", (error) => errors.push(error.message));
-      await desktop.addInitScript(() => {
-        const asked = { install: 0, closed: [] as string[] };
-        const listeners = new Set<(update: unknown) => void>();
-        let update = { version: "9.9.10", closed: false };
-        Object.assign(window, {
-          __desktopUpdateAsked: asked,
-          ovisUpdate: {
-            current: async () => update,
-            onChange: (listener: (update: unknown) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-            install: () => { asked.install += 1; return new Promise<void>(() => undefined); },
-            close: (version: string) => { asked.closed.push(version); update = { ...update, closed: true }; for (const listener of listeners) listener(update); },
-          },
-        });
-      });
-      const asked = () => desktop.evaluate(() => (window as unknown as { __desktopUpdateAsked: { install: number; closed: string[] } }).__desktopUpdateAsked);
-      await desktop.goto(origin);
-      const ready = desktop.locator(".pane-column .update-notice.is-line").filter({ hasText: "Ovis 9.9.10 is ready." });
-      await ready.waitFor();
-      assert.equal(await desktop.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "the desktop app's line overflows nothing sideways");
-      assert.equal(await ready.evaluate((line) => new Set([...line.children].map((item) => Math.round(item.getBoundingClientRect().top + item.getBoundingClientRect().height / 2))).size), 1, "the desktop app's line is one row");
-      if (shots) await desktop.screenshot({ path: join(shots, "1b-desktop-update-ready.png") });
-      const restart = ready.getByRole("button", { name: "Restart to Update", exact: true });
-      await restart.click();
-      await desktop.waitForFunction(() => [...document.querySelectorAll<HTMLButtonElement>(".update-notice button")].some((button) => button.textContent === "Restart to Update" && button.disabled));
-      await restart.click({ force: true });
-      assert.deepEqual(await asked(), { install: 1, closed: [] }, "Restart to Update asks the app once, and waits for it");
-      await ready.getByRole("button", { name: "Dismiss", exact: true }).click();
-      await ready.waitFor({ state: "hidden" });
-      assert.deepEqual(await asked(), { install: 1, closed: ["9.9.10"] }, "Dismiss closes that version's line in the app");
-      await desktop.addInitScript(() => {
-        (window as unknown as { ovisUpdate: { current: () => Promise<unknown> } }).ovisUpdate.current = async () => ({ version: "9.9.10", closed: true });
-      });
-      await desktop.reload();
-      await desktop.locator(".conn-live").waitFor();
-      assert.equal(await desktop.getByText("Ovis 9.9.10 is ready.", { exact: true }).count(), 0, "a closed line stays closed after a reload");
-      console.log("PASS the desktop app's downloaded update is one line with Restart to Update, and closes in the app");
-    } finally {
-      await desktop.close();
-    }
-
-    const line = page.getByText("QA PC needs a bridge update to reconnect.", { exact: true });
-    const dismissed = () => page.evaluate(() => localStorage.getItem("ovis:pc-notice-dismissed"));
-    remote = pc;
+    const line = page.locator(".update-notice").getByText("Updating QA PC's own Ovis…", { exact: true });
+    remote = { ...pc, updating: { job_id: "qa-update", step: "Installing the update" } };
     await line.waitFor();
-    await fits("bridge update needed");
-    await shot("4-bridge-update-needed");
-    await page.locator(".update-notice").getByRole("button", { name: "Dismiss", exact: true }).click();
-    await line.waitFor({ state: "hidden" });
-    assert.equal(await dismissed(), JSON.stringify(["qa-pc:update_bridge"]));
-    remote = { ...pc, state: "reconnecting", action_required: null };
-    await page.reload();
-    await page.locator(".conn-live").waitFor();
+    await fits("another PC updating");
+    await shot("4-pc-updating");
     remote = pc;
-    await page.reload();
-    await page.locator(".conn-live").waitFor();
-    assert.equal(await line.count(), 0, "the closed line stays closed through a failed retry and a reload");
-    assert.equal(await dismissed(), JSON.stringify(["qa-pc:update_bridge"]));
-    await shot("5-bridge-line-closed");
-    remote = { ...pc, state: "connected", action_required: null };
-    await page.waitForFunction(() => localStorage.getItem("ovis:pc-notice-dismissed") === null);
-    remote = pc;
-    await line.waitFor();
-    console.log("PASS the line for a PC that needs a bridge update closes and stays closed until the PC connects");
+    await line.waitFor({ state: "detached" });
+    console.log("PASS the line for a PC that updates its Ovis shows while it does, and goes with it");
 
     remote = null;
     await page.reload();
@@ -235,8 +177,7 @@ export async function checkUpdateNotice(browser: Browser, origin: string, shots?
 
 /**
  * A page open across an update: the server has no file of its build that is fetched when first needed. Its dialogs say
- * that the app was updated, only once the server says so, and their Reload app keeps an unsent text. Beside it, an SSH
- * PC whose helper could not be downloaded after that update says that Ovis tries again.
+ * that the app was updated, only once the server says so, and their Reload app keeps an unsent text.
  */
 export async function checkOldPageDialogs(browser: Browser, origin: string, paneId: string, shots = process.env["EVIDENCE_DIR"]): Promise<void> {
   const context = await appContext(browser, { viewport: { width: 1280, height: 800 }, locale: "en-US" });
@@ -255,18 +196,9 @@ export async function checkOldPageDialogs(browser: Browser, origin: string, pane
     };
     await page.route("**/api/updates", (route) => route.fulfill({ json: status }));
     let missing = 0;
-    await page.route(/\/assets\/(?:NewSessionDialog|MachineDialog)-[^/]*\.js/, (route) => { missing += 1; return route.fulfill({ status: 404, body: "" }); });
-    const later = "The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.";
-    const pc: Machine = { id: "qa-pc", name: "QA PC", kind: "ssh", target: { destination: "qa@example.invalid" }, enabled: true, state: "reconnecting", error: later, retry_in_ms: 8000, action_required: null, snapshot: null };
-    await context.route(rosterStream, (route) => route.abort());
-    await page.route(rosterRead, async (route) => {
-      const body = await (await route.fetch()).json() as { machines: Machine[] };
-      await route.fulfill({ json: { ...body, machines: [...body.machines, pc] } });
-    });
-
+    await page.route(/\/assets\/NewSessionDialog-[^/]*\.js/, (route) => { missing += 1; return route.fulfill({ status: 404, body: "" }); });
     await page.goto(`${origin}/?pane=${encodeURIComponent(paneId)}`);
     await page.locator(".conn-live").waitFor();
-    await page.locator(".machine-state-detail").filter({ hasText: later }).waitFor();
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
     await composer.fill("not sent yet");
 
@@ -283,7 +215,6 @@ export async function checkOldPageDialogs(browser: Browser, origin: string, pane
     // a fresh page: a part asks for the server's release when it first fails, and later only the 30 s poll does
     await page.reload();
     await page.locator(".conn-live").waitFor();
-    await page.locator(".machine-state-detail").filter({ hasText: later }).waitFor();
     assert.equal(await composer.inputValue(), "not sent yet");
     status = { ...status, current_revision: "d".repeat(40), served_revision: null };
     await page.getByRole("button", { name: "New workspace", exact: true }).first().click();

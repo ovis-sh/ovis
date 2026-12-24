@@ -136,13 +136,11 @@ run_script scripts/device-security-part2-demo-regression.ts
 run_script scripts/device-security-part3-demo-regression.ts
 run_script scripts/device-security-part4-demo-regression.ts
 run_script scripts/device-security-part5-demo-regression.ts
-run_script scripts/relay-orbit-map-demo-regression.ts
 run_script scripts/relay-usage-demo-regression.ts
 run_script scripts/account-device-list-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
 run_script scripts/usage-account-management-regression.ts
 run_script scripts/terminal-keyboard-demo-regression.ts
-run_script scripts/portal-regression.ts
 run_script scripts/deep-link-part1-demo-regression.ts
 run_script scripts/deep-link-part2-demo-regression.ts
 run_script scripts/deep-link-part3-demo-regression.ts
@@ -154,7 +152,6 @@ run_script scripts/chat-virtual-part4-browser-qa.ts
 run_script scripts/chat-hold-visible-row-regression.ts
 run_script scripts/chat-fallback-browser-qa.ts
 run_script scripts/grok-chat-browser-qa.ts
-run_script scripts/copilot-chat-browser-qa.ts
 run_script scripts/omo-plan-browser-regression.ts
 run_script scripts/tap-targets-demo-regression.ts
 run_script scripts/agent-skill-menu-part1-demo-regression.ts
@@ -262,13 +259,11 @@ run_script scripts/render-crash-demo-regression.ts
 run_script scripts/recent-folders-part1-regression.ts
 run_script scripts/recent-folders-part2-regression.ts
 run_script scripts/unconfirmed-pc-notice-regression.ts
-run_script scripts/leftover-bridge-notice-regression.ts
 run_script scripts/notice-prompt-geometry-regression.ts
 run_script scripts/my-pcs-row-layout-regression.ts
 run_script scripts/browser-control-status-layout-regression.ts
 run_script scripts/side-question-scroll-regression.ts
 run_script scripts/relay-new-pc-press-regression.ts
-run_script scripts/herdr-profiles-browser-qa.ts
 run_script scripts/relay-e2e-regression.ts
 run_script scripts/relay-shell-part1-browser-qa.ts
 run_script scripts/relay-shell-part2-browser-qa.ts

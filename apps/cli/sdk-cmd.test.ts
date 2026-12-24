@@ -136,12 +136,9 @@ describe("ovis sdk CLI", () => {
     ];
     expect(named.map((run) => run.code)).toEqual([0, 0]);
     expect(asked).toBe(0);
-    const own = await runCaptured(["call", "workspaces.list"], { createClient, ownHost: async () => ({ origin: "http://127.0.0.1:4192", desktop: null }) });
+    const own = await runCaptured(["call", "workspaces.list"], { createClient, ownHost: async () => "http://127.0.0.1:4192" });
     expect(own.code, own.stderr).toBe(0);
     expect(urls).toEqual(["http://127.0.0.1:4190", "http://127.0.0.1:4191", "http://127.0.0.1:4192"]);
-    const closed = await runCaptured(["call", "workspaces.list"], { createClient, ownHost: async () => ({ origin: null, desktop: { record: "", identity: null } }) });
-    expect(closed.code).toBe(1);
-    expect(JSON.parse(closed.stderr).error.code).toBe("host_not_running");
   });
 
   it("prints help for top-level and subcommands", async () => {

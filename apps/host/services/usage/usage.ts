@@ -23,7 +23,6 @@ import { installStatusline, removeStatusline, StatuslineInstallError, statusline
 import type { ProviderUsage, UsageCredits, UsageFailure, UsageProblem, UsageProviderId, UsageReport, UsageResets, UsageWindow } from "../../../../packages/protocol/protocol.ts";
 import { knownUsageProviders } from "../../../../packages/protocol/usage.ts";
 import { jsonResponse } from "../../platform/http.ts";
-import { kimiUsage } from "./usage-kimi.ts";
 import { recordedUsages, type RecordedReading, type RecordedSource, type RecordedUsage } from "./usage-recorded.ts";
 import { FRESH_MS, keychainOrFile, type UsageContext, type Account, type SignIn, type Found, type CredentialHome, type Reading, type UsageProvider, UsageFailed, UsageHttpError, readText } from "./usage-read.ts";
 import { claude, claudeAccount, claudeHome, claudeSignIn } from "./usage-claude.ts";
@@ -33,7 +32,6 @@ import { copilot } from "./usage-copilot.ts";
 import { grok } from "./usage-grok.ts";
 import { antigravity, antigravityUsesApiKey } from "./usage-antigravity.ts";
 import { opencode } from "./usage-opencode.ts";
-import { devin } from "./usage-devin.ts";
 import { systemUsageContext } from "./usage-system.ts";
 
 export const MIN_REFRESH_MS = 30_000;
@@ -49,7 +47,7 @@ export function failureOf(error: unknown): UsageFailure | null {
 const extras = (from: { resets?: UsageResets | null; credits?: UsageCredits | null }): { resets?: UsageResets; credits?: UsageCredits } =>
   ({ ...(from.resets ? { resets: from.resets } : {}), ...(from.credits ? { credits: from.credits } : {}) });
 
-export const USAGE_PROVIDERS: readonly UsageProvider[] = [claude, codex, cursor, copilot, grok, antigravity, opencode, devin, kimiUsage];
+export const USAGE_PROVIDERS: readonly UsageProvider[] = [claude, codex, cursor, copilot, grok, antigravity, opencode];
 
 interface Entry {
   usage: ProviderUsage | null;
@@ -149,7 +147,7 @@ export class UsageService {
 
   /**
    * Synchronous snapshot of readings already held in memory, without discovering credentials or
-   * contacting any provider. Used by peer sync when a cold collection exceeds its fast-reply budget.
+   * contacting any provider.
    */
   cachedReport(): UsageReport {
     const now = this.ctx.now();
@@ -354,7 +352,7 @@ export class UsageService {
         const sameAccount = sameAccountTag(provider.id, as.account, "locked" in signIn ? null : signIn.chatgptAccount ?? null);
         return [source, { usage: { id: provider.id, key: as.key, account: as.account, plan: "locked" in signIn ? null : signIn.plan ?? null, windows: [], problem: null, checked_at: null }, readAt: now, nextAt: now, holder: holderOf(signIn), askedAt: null, ...(as.legacyKey ? { legacyKey: as.legacyKey } : {}), ...(sameAccount ? { sameAccount } : {}) }];
       }
-      // Drop prior identity and numbers when the credential holder changed (e.g. a different token in an unnamed home like Kimi),
+      // Drop prior identity and numbers when the credential holder changed (e.g. a different token in an unnamed home),
       // while preserving prior identity, reading, and holder across a temporarily locked keychain.
       const reuseEntry = !hidden && (sameHolder || lockedSamePlace);
       const next = await this.read(provider, signIn, reuseEntry ? entry.usage : null, reuseEntry ? entry.askedAt : null, now, forced, lockedSamePlace ? entry.holder : undefined, lockedSamePlace ? entry.sameAccount : undefined);
@@ -545,8 +543,7 @@ function standingIn(own: ProviderUsage, record: RecordedUsage): ProviderUsage {
 function holderOf(found: Found): string {
   if (found.account && !found.account.localOnly) return `account:${found.account.id}`;
   if ("locked" in found) return "locked";
-  const credential = found.devinServer ? JSON.stringify([found.devinServer, found.token]) : found.token;
-  return `token:${createHash("sha256").update(credential).digest("hex")}`;
+  return `token:${createHash("sha256").update(found.token).digest("hex")}`;
 }
 
 /** The key an account is listed by: its id, or, for a sign-in that names none (or is local-only), where it was found, hashed. */
@@ -713,44 +710,21 @@ export async function homeSignIn(ctx: UsageContext, provider: "claude" | "codex"
   };
 }
 
-export interface UsageRequestPeerOptions {
-  readonly peerSync?: {
-    merge(
-      report: UsageReport,
-      options?: {
-        readonly refresh?: boolean;
-        readonly isEnabled?: (() => boolean) | undefined;
-        readonly excludedKeys?: (() => ReadonlySet<string> | null) | undefined;
-      },
-    ): Promise<UsageReport>;
-  } | undefined;
-  readonly isEnabled?: () => boolean;
-  readonly excludedKeys?: () => ReadonlySet<string> | null;
+export interface UsageRequestOptions {
   readonly onReport?: (report: UsageReport) => void;
 }
 
 export async function handleUsageRequest(
   request: Request,
   url: URL,
-  service: Pick<UsageService, "report"> & { reportWithStatus?(refresh?: boolean): Promise<{ readonly report: UsageReport; readonly removedReadable: boolean }> },
-  peer?: UsageRequestPeerOptions,
+  service: Pick<UsageService, "report">,
+  options?: UsageRequestOptions,
 ): Promise<Response> {
   if (request.method !== "GET") return jsonResponse({ error: { code: "method_not_allowed", message: "Use GET /api/usage" } }, 405, { allow: "GET" });
   const known = knownUsageProviders(url.searchParams);
-  const refresh = url.searchParams.get("refresh") === "1";
-  const fetched = service.reportWithStatus
-    ? await service.reportWithStatus(refresh)
-    : { report: await service.report(refresh), removedReadable: true };
-  peer?.onReport?.(fetched.report);
-  const enabledNow = peer?.isEnabled ? peer.isEnabled() : true;
-  const merged = peer?.peerSync && fetched.removedReadable && enabledNow
-    ? await peer.peerSync.merge(fetched.report, {
-      refresh,
-      isEnabled: peer.isEnabled,
-      excludedKeys: peer.excludedKeys,
-    })
-    : fetched.report;
-  const { providers, removed, ...report } = merged;
+  const fetched = await service.report(url.searchParams.get("refresh") === "1");
+  options?.onReport?.(fetched);
+  const { providers, removed, ...report } = fetched;
   const visibleRemoved = removed?.filter(({ id }) => known.has(id));
   return jsonResponse({
     ...report,
@@ -759,7 +733,7 @@ export async function handleUsageRequest(
   } satisfies UsageReport, 200, { "cache-control": "no-store" });
 }
 
-export interface SharedUsageRequestOptions extends UsageRequestPeerOptions {
+export interface SharedUsageRequestOptions extends UsageRequestOptions {
   readonly isEnabled: () => boolean;
   readonly excludedKeys: () => ReadonlySet<string> | null;
   readonly order?: () => readonly string[];
@@ -798,24 +772,10 @@ export async function handleSharedUsageRequest(
     return jsonResponse({ error: { code: "usage_unavailable", message: "Plan limits could not be read reliably on this PC." } }, 503, { "cache-control": "no-store" });
   }
   options.onReport?.(fetched.report);
-  const merged = options.peerSync
-    ? await options.peerSync.merge(fetched.report, {
-      refresh,
-      isEnabled: options.isEnabled,
-      excludedKeys: options.excludedKeys,
-    })
-    : fetched.report;
-  if (!options.isEnabled()) {
-    return jsonResponse({ error: { code: "usage_disabled", message: "Plan limits are turned off on this PC." } }, 403, { "cache-control": "no-store" });
-  }
-  const excludedFinal = options.excludedKeys();
-  if (excludedFinal === null) {
-    return jsonResponse({ error: { code: "usage_unavailable", message: "Plan limits could not be read reliably on this PC." } }, 503, { "cache-control": "no-store" });
-  }
   const order = options.order?.() ?? [];
   const rank = new Map(order.map((key, index) => [key, index]));
-  const providers = merged.providers
-    .filter((account) => known.has(account.id) && !excludedFinal.has(account.key))
+  const providers = fetched.report.providers
+    .filter((account) => known.has(account.id) && !excludedAfter.has(account.key))
     .map(({ statusline_offer: _offer, ...account }): ProviderUsage => account)
     .sort((a, b) => {
       const left = rank.get(a.key);
@@ -825,7 +785,7 @@ export async function handleSharedUsageRequest(
       return 0;
     });
   return jsonResponse({
-    ...(merged.server_time !== undefined ? { server_time: merged.server_time } : {}),
+    ...(fetched.report.server_time !== undefined ? { server_time: fetched.report.server_time } : {}),
     providers,
   } satisfies UsageReport, 200, { "cache-control": "no-store" });
 }

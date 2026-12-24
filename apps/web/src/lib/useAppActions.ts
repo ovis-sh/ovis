@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from "react";
 
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { LOCAL_MACHINE, pairedPc, paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { host } from "./host.ts";
 import { layoutActions } from "./layoutActions.ts";
@@ -12,7 +12,9 @@ import { sessionHistoryListAgent, sessionHistorySourcePane } from "./sessionHist
 import { shellMode } from "./shellMode.ts";
 import { rosterPanes } from "./dagPane.ts";
 import { adjacentTabPane, adjacentWorkspacePane, agentStepOrder, drawnAgentList, numberedTabPane, drawnWorkspaceRows, sidebarWorkspaceSteps, stepAgent, zoomedAway, type AgentTarget, type ViewedPane } from "./adjacentTarget.ts";
+import { askAddConnection } from "./addConnectionRequest.ts";
 import { lastViewedPane } from "./lastViewedPane.ts";
+import { requestSettingsPage } from "./paletteSettings.ts";
 import { currentSidebarPins, pinnedWorkspaceIds } from "./sidebarPins.ts";
 import { pinnedTabIds } from "./tabPins.ts";
 import { collieTabs } from "./collie.ts";
@@ -28,7 +30,6 @@ import { useSettingsRef, type useSettings } from "./settings.ts";
 import type { usePaneLocked } from "./paneLocks.ts";
 import type { useAccessState } from "./useAccess.ts";
 import type { useMachinesRef, useRosterLoader } from "./useMachineRoster.ts";
-import type { useMachineDialog } from "./useMachineDialog.ts";
 import type { useNewSessionMachine, useNewSessionState } from "./useNewSessionDialog.ts";
 import type { useCommandPalette } from "./useCommandPalette.ts";
 import type { useRenameRequest } from "./useRenameRequest.ts";
@@ -41,6 +42,7 @@ import type { useSelectionMark, useSelectionState, useSelectPane, useSelectTarge
 import type { useSidebarLayout } from "./useSidebarLayout.ts";
 import type { useNotificationSwitch } from "./useNotifications.ts";
 import type { alertsBell } from "./alertsBell.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 
 /** What App's actions read: App owns every one of them, and the hook only builds the actions over them. */
 export interface AppActionInputs {
@@ -89,10 +91,6 @@ export interface AppActionInputs {
   setFindRequest: Dispatch<SetStateAction<{ paneId: string | null; serial: number }>>;
   setSettingsSection: ReturnType<typeof useSettingsDialog>["setSettingsSection"];
   setSettingsOpen: ReturnType<typeof useSettingsDialog>["setSettingsOpen"];
-  setUpdateRemote: Dispatch<SetStateAction<boolean>>;
-  addPcFocusReturn: ReturnType<typeof useMachineDialog>["addPcFocusReturn"];
-  setAddPcPreset: ReturnType<typeof useMachineDialog>["setAddPcPreset"];
-  setMachineDialog: ReturnType<typeof useMachineDialog>["setMachineDialog"];
   auth: ReturnType<typeof useAccessState>["auth"];
   canSignOut: ReturnType<typeof useAccessState>["canSignOut"];
   lock: () => Promise<void>;
@@ -115,8 +113,7 @@ export function useAppActions({
   selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
   terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
   setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-  machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
-  setAddPcPreset, setMachineDialog, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
+  machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
   requestSearch, split, soloSlot, guideShown, paneLocked
 }: AppActionInputs): AppActions {
   const latestSettings = useSettingsRef();
@@ -293,6 +290,7 @@ export function useAppActions({
         const askingPaneId = target?.paneId ?? null;
         const paneId = sessionHistorySourcePane(agent, [...found.panes].sort((one, other) => tabNumber(one.tab_id) - tabNumber(other.tab_id)), { workspaceId: found.workspace.workspace_id, askingPaneId, selectedPaneId: selected });
         setDrawerOpen(false);
+        tally(() => usageCounters.paneUse("session_history_open", found.machineId));
         setSessionHistory({ machineId: found.machineId, workspaceId: found.workspace.workspace_id, agent, paneId, askingPaneId, selectedPaneId: selected });
       },
       openWorktree: (mode) => {
@@ -315,23 +313,17 @@ export function useAppActions({
         setSettingsSection(null);
         setSettingsOpen(true);
       },
-      openAddPc: (preset) => {
-        setSettingsOpen(false);
-        setUpdateRemote(false);
-        addPcFocusReturn.current = true;
-        setAddPcPreset(preset ?? null);
-        setMachineDialog("new");
+      openAddPc: () => {
+        requestSettingsPage({ page: "environments" });
+        askAddConnection("address");
+        setDrawerOpen(false);
+        setSettingsSection(null);
+        setSettingsOpen(true);
       },
-      connectPc: (machine, update = false) => {
+      connectPc: (machine) => {
         setSettingsOpen(false);
-        if (pairedPc(machine) && !update) {
-          const at = picks.current;
-          void load().finally(() => { if (picks.current === at) selectTarget(machine.id, null); });
-          return;
-        }
-        setUpdateRemote(update);
-        addPcFocusReturn.current = true;
-        setMachineDialog(machine);
+        const at = picks.current;
+        void load().finally(() => { if (picks.current === at) selectTarget(machine.id, null); });
       },
       toggleSidebar: () => {
         if (window.matchMedia("(max-width: 768px)").matches) setDrawerOpen((open) => !open);

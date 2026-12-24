@@ -38,13 +38,8 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
     async get(id: string, signal?: AbortSignal): Promise<BrowserPanel> {
       return (await ask<BrowserPanelOpened>(one(id), read(signal))).panel;
     },
-    /**
-     * `x-herdr-update`: the server forwards a port to an SSH PC only for a request that carries it, since no form on
-     * another site's page can send a header of its own (update-api.ts updateRequestAllowed). It is no credential: any
-     * caller sends it, and what lets one in is the owner's own.
-     */
     display(id: string, signal?: AbortSignal): Promise<BrowserPanelDisplay> {
-      return ask<BrowserPanelDisplay>(one(id, "/display"), { method: "POST", headers: { ...FROM_APP, "x-herdr-update": "1" }, ...(signal && { signal }) }, "browser.display");
+      return ask<BrowserPanelDisplay>(one(id, "/display"), { method: "POST", headers: FROM_APP, ...(signal && { signal }) }, "browser.display");
     },
     async close(id: string, tabId?: string, signal?: AbortSignal): Promise<BrowserPanel | null> {
       const query = tabId === undefined ? "" : `?tab_id=${encodeURIComponent(tabId)}`;

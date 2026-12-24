@@ -1,12 +1,13 @@
 import { useEffect } from "react";
 import { useSettingsSelector } from "./settingsSelectors.ts";
-import { bindingChord, FIXED_SHORTCUT_IDS, formatExactChord, isMacPlatform, parseExactChord, type ExactChord, type ShortcutOverrides } from "./shortcutBindings.ts";
-import { physicalKey } from "./keys.ts";
-import { inDesktopApp, inMacApp } from "./nativeApp.ts";
+import { isMacPlatform } from "../../../../packages/terminal/platform.ts";
+import { bindingChord, FIXED_SHORTCUT_IDS, formatExactChord, parseExactChord, type ExactChord, type ShortcutOverrides } from "./shortcutBindings.ts";
+import { physicalKey } from "../../../../packages/terminal/keys.ts";
+import { inMacApp } from "./nativeApp.ts";
 
 import type { AppActions } from "./actions.ts";
 import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts";
-import { tally } from "./usageCounters.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 import { closePickedAgents } from "./agentPicks.ts";
 
 export const SHORTCUTS = [
@@ -40,7 +41,6 @@ export const SHORTCUTS = [
   { id: "previous-agent", label: "Previous agent", keys: [] },
   { id: "next-agent", label: "Next agent", keys: [] },
   { id: "settings", label: "Settings", keys: ["Mod", "Shift", ","] },
-  { id: "voice", label: "Dictate (hold)", keys: ["Mod", "Shift", "Space"] },
   { id: "hold-message", label: "Hold message in chat", keys: ["Alt", "Enter"] },
 ] as const;
 
@@ -80,11 +80,11 @@ const KEY_TO_ID: Readonly<Record<string, ShortcutId>> = {
 };
 
 /**
- * ⌘, is every Mac app's Settings key. Only the Mac and desktop apps' page gets it: Chrome hands it to a
+ * ⌘, is every Mac app's Settings key. Only the Mac app's page gets it: Chrome hands it to a
  * tab's page first, and a browser tab keeps it for the browser's own settings.
  */
 export function settingsCommaHere(platformIsMac = isMacPlatform()): boolean {
-  return platformIsMac && (inMacApp() || inDesktopApp());
+  return platformIsMac && inMacApp();
 }
 
 export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere()): string[] {
@@ -182,11 +182,6 @@ export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, 
   }
   const id = KEY_TO_ID[key];
   return id && !Object.hasOwn(overrides, id) ? id : null;
-}
-
-export function isVoiceShortcut(event: ShortcutEventLike, platformIsMac: boolean): boolean {
-  const hasMod = platformIsMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  return hasMod && event.shiftKey && !event.altKey && (event.code === "Space" || event.key === " ");
 }
 
 const STEP_SHORTCUTS: ReadonlySet<ShortcutId> = new Set(["previous-pane", "next-pane", "previous-tab", "next-tab", "previous-workspace", "next-workspace", "previous-agent", "next-agent"]);
@@ -301,6 +296,7 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
       event.preventDefault();
       if (event.repeat && (shortcut === "new-tab" || shortcut === "rename-tab" || shortcut === "split-right" || shortcut === "split-down" || shortcut === "zoom-pane" || shortcut === "reopen-panel")) return;
       if (closeStep === "ignore") return;
+      if (Object.hasOwn(shortcutOverrides, shortcut)) tally(() => usageCounters.count("own_shortcut"));
       const counted = SHORTCUT_ACTIONS[shortcut];
       if (counted) tally(() => actions.counted?.(counted, "shortcut"));
       switch (shortcut) {
@@ -380,7 +376,7 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
         case "settings":
           actions.openSettings();
           break;
-        case "hold-message": case "voice": break;
+        case "hold-message": break;
       }
     };
     // The retired Ovis for Mac wrapper's Settings… menu item: Settings opens whatever key it has, or none

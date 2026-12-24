@@ -61,6 +61,19 @@ it("logs a relay device's action and an MCP call, redacted, and nothing of the o
   expect(readFileSync(join(root, AUDIT_FILE), "utf8")).not.toContain("hunter2");
 });
 
+it("answers a connected PC on an older Ovis that shares its usage readings 404, and logs nothing of it", async () => {
+  const device = { id: "0123456789abcdef", label: "Desk", role: "drive" as const };
+  const ctx: ServerContext = { ...server.context, peer: { kind: "relay", device, sessionId: "s", serverId: "0123456789abcdef0123456789abcdef", key: "" }, requestIP: () => null, timeout: () => {} };
+  const ask = (path: string) => handleRequest(new Request(`https://relay.ovis.invalid${path}`, { method: "POST", headers: guard, body: JSON.stringify({ pc: "Desk", accounts: [] }) }), ctx);
+  const before = lines().length;
+  expect((await ask("/api/usage/peer"))?.status).toBe(404);
+  // a line is written after its answer: once the next action's is there, one of the ask before it would be too
+  const splitLine = lineWritten("POST /api/pane/split");
+  await ask("/api/pane/split");
+  await splitLine;
+  expect(lines().slice(before).map(({ what }) => what)).toEqual(["POST /api/pane/split"]);
+});
+
 it("logs a WebSocket frame of a program that names itself, without the text it typed", async () => {
   const before = lines().length;
   const submitLine = lineWritten("ws submit");

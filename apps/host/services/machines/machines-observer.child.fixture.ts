@@ -26,7 +26,9 @@ let reads = 0;
 const bridge = Bun.serve({
   port: 0, hostname: "127.0.0.1",
   fetch(request, server) {
-    if (new URL(request.url).pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
+    const { pathname } = new URL(request.url);
+    if (pathname === "/ws") return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
+    if (pathname !== "/api/session") return new Response(null, { status: 404 });
     // the first read answers and later ones never do: what this server knows of the PC after it comes from the frames alone
     if (reads++ === 0) return process.env["OVIS_FIXTURE_SESSION"] ? new Response(process.env["OVIS_FIXTURE_SESSION"], { headers: { "content-type": "application/json" } }) : jsonResponse({ snapshot });
     return new Promise<Response>(() => {});
@@ -40,15 +42,14 @@ const bridge = Bun.serve({
   },
 });
 
-type Runtime = { machine: Machine; endpoint?: { url: string; token: string }; ssh?: { close(): void } };
+type Runtime = { machine: Machine; endpoint?: { url: string; token: string } };
 const root = mkdtempSync(join(tmpdir(), "ovis-observer-frames-"));
 // names each pane's window as the real one does (push.ts seed)
 const push = { seed(panes: HerdrPane[], _id: string, _name: string, _server: string, options?: { tabs?: HerdrTab[] }) { for (const pane of panes) paneWindowName(pane, options?.tabs ?? []); }, async onStatus() {}, async onEnded() {}, async onTerminalsLost() {} } as unknown as PushService;
 const manager = new MachineManager(join(root, "state"), push, new CompletionTracker(null), async () => snapshot);
 const drive = manager as unknown as { machines: Map<string, Runtime>; runtime(machine: Machine): Runtime; observe(runtime: Runtime): Promise<void> };
-const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "ssh", enabled: true, state: "connecting", error: null, snapshot: null });
+const runtime = drive.runtime({ id: "remote", name: "Fixture PC", kind: "address", address: "https://pc.example", enabled: true, state: "connecting", error: null, snapshot: null, herdr: { version: "fixture", protocol: 22 } });
 runtime.endpoint = { url: `http://127.0.0.1:${bridge.port}`, token: "fixture-token" };
-runtime.ssh = { close() {} };
 drive.machines.set(runtime.machine.id, runtime);
 
 const last = Promise.withResolvers<void>();

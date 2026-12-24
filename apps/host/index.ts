@@ -11,12 +11,11 @@ import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
-import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
-import { recordDesktopListener } from "./services/desktop-listener.ts";
 import { serverUrl } from "./herdr-core/core-lock.ts";
+import { nextOvis } from "./herdr-core/next.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../../packages/protocol/protocol.ts";
@@ -46,7 +45,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -55,7 +54,6 @@ import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService 
 import { startChosenRuntime } from "./herdr-core/runtime-start.ts";
 import { answeredTerminalEnv } from "./herdr-core/terminal-env.ts";
 import { moveService, type HcInstaller } from "./services/machines/runtime-move-service.ts";
-import { herdrImportSocket } from "./services/machines/runtime-move.ts";
 import { moveLockPath } from "./services/machines/runtime-move-lock.ts";
 import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
@@ -65,15 +63,12 @@ import { LOCAL_MACHINE, type RuntimeFallback } from "../../packages/protocol/mac
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
 import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes.ts";
-import { sweepSshDirs } from "./services/machines/ssh.ts";
 import { OpenCodePromptState } from "./agents/opencode/opencode-prompt.ts";
 import { noteHookCommand, readHeldApprovals } from "./panes/command-sends.ts";
 import { readToldModes } from "./panes/conversation.ts";
-import { readToldSessions } from "./panes/transcript-paths.ts";
 import { publishConversationDelta } from "./agents/common/conversation-delta.ts";
 import { connectUpdater } from "./services/updates/update-api.ts";
 import { HerdrUpdater } from "./services/updates/herdr-update.ts";
-import { PortalService } from "./services/access/portal.ts";
 import { RelayService } from "./relay/service.ts";
 import { AccountMailbox, accountServiceUrl, passAccountService } from "./account/mailbox.ts";
 import { PcAccountState } from "./account/pc-binding.ts";
@@ -93,13 +88,9 @@ import { CLIProxyService } from "./services/usage/cliproxy.ts";
 import { CLIProxyRoutes } from "./routes/cliproxy-routes.ts";
 import { UsageLoginService } from "./services/usage/usage-login.ts";
 import { UsageAccountList } from "./services/usage/usage-account-list.ts";
-import { PeerUsageSync } from "./services/usage/usage-peer.ts";
-import { VoiceService } from "./services/voice.ts";
-import { homedir, hostname as hostName } from "node:os";
+import { homedir } from "node:os";
 import { installAgentSkills } from "./services/agent-skills.ts";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
-import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
-import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -112,9 +103,6 @@ import { handleRequest, type RequestServices, type ServerContext } from "./route
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
-import { jsonResponse } from "./platform/http.ts";
-
-
 
 export const SUBMIT_DELAY_MS = 120;
 /**
@@ -178,10 +166,6 @@ export const herdrCoreAgents: RuntimeAgents = {
 };
 
 export interface ServerInstance {
-  /** the protected channel's port on 127.0.0.1, which a bridge's registration names (bridge-channel.ts); none without one */
-  bridgeChannelPort?: number;
-  /** the 127.0.0.1 port the channel carries its requests to (channelListener); none without a channel */
-  bridgeChannelTarget?: number;
   readonly context: ServerContext;
   port: number;
   hostname: string;
@@ -276,7 +260,7 @@ export function createServer(
   const options = provided.profile === "machine" ? { ...provided,
     machineEngine: machineEngine(stateDir, provided.port ?? Number(process.env["PORT"] ?? 0)),
     // OVIS_TOKEN lets nobody in: the local owner is the caller on the owner's socket
-    token: "", hostname: "127.0.0.1", ipv6Loopback: false, lanHttps: undefined, portal: undefined,
+    token: "", hostname: "127.0.0.1", ipv6Loopback: false, lanHttps: undefined,
     // nothing updates this server from inside it: its updates answer `updates_unmanaged`, whatever updater it is given
     updates: undefined, herdrUpdate: undefined, herdrCoreInstaller: undefined, herdrCoreFacts: undefined, runtimeService: undefined,
     machines: false, bridgeOnly: false, localFiles: true, registerBridge: false, tailscaleServeOnly: false,
@@ -297,7 +281,7 @@ export function createServer(
   // The local pairing registry and owner socket both need the private folder even on a first, accountless run: made 0700
   // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
   // serving herdr-core holds, its lease let go of at once) before anything here writes to it, unless serve() claimed
-  // it already. A bridge starts here (remote-entry.ts, machine-entry.ts)
+  // it already. A machine's server starts here (machine-entry.ts)
   if (options.stateFolderHold) heldStateFolderPath(stateDir, options.stateFolderHold);
   else if (options.stateFolderClaimed !== true) checkStateFolder(stateDir);
   const candidate = options.siblingStateDir;
@@ -391,7 +375,7 @@ export function createServer(
   // hc's settings file is the person's own too: it takes only the choice they made here, and the one amount it names
   // where they named none, the history hc keeps for each terminal (as much as a browser keeps). A choice made once is
   // written again at each start (nothing when it says so already), so a write that failed, or an hc updated to take the
-  // key since, ends up as the switch shows; none of that by itself on a core the desktop app does not own (startCoreConfig)
+  // key since, ends up as the switch shows (startCoreConfig)
   let restoreLostScreen = preferences.get().settings.restoreLostScreen;
   void startCoreConfig(restoreLostScreen);
   preferences.subscribe((next) => {
@@ -403,7 +387,6 @@ export function createServer(
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
   const approvals = new ApprovalHub(join(stateDir, "approval hooks"), driverApprovals, {
-    chatConnected: (paneId): boolean => core.chatConnected(paneId),
     onTurn: (paneId, kind, turn) => core.hookTurn(paneId, kind, turn),
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
@@ -432,18 +415,6 @@ export function createServer(
   usageLogin.persistTo(stateDir);
   const usage = options.usage ?? new UsageService(undefined, undefined, (refresh, skipped) => cliProxy.report(refresh, skipped));
   const usageAccounts = new UsageAccountList(stateDir, usage, () => cliProxy.hiddenChanged());
-  const peerUsageSync = options.peerUsageSync ?? new PeerUsageSync({
-    peers: () => (machines?.list() ?? []).flatMap((machine) => {
-      if (machine.id === LOCAL_MACHINE || !machine.enabled || machine.state !== "connected") return [];
-      const endpoint = machines!.endpoint(machine.id);
-      if (!endpoint) return [];
-      return [{ id: machine.id, name: machine.name, endpoint }];
-    }),
-    knownPeerIds: () => new Set((machines?.list() ?? []).filter((machine) => machine.id !== LOCAL_MACHINE && machine.enabled).map((machine) => machine.id)),
-    localName: () => machines?.list().find((machine) => machine.id === LOCAL_MACHINE)?.name ?? hostName(),
-    clientId: () => serverIdNow() ?? createHash("sha256").update(stateDir).digest("hex").slice(0, 32),
-    bootId,
-  });
   const hiddenAccounts = (hidden: unknown): Set<string> => new Set(Array.isArray(hidden) ? hidden.filter((key): key is string => typeof key === "string") : []);
   // an account hidden in Settings (the shared usageHidden) or removed from Ovis has its sign-in looked up no more (#3333)
   let removedReadable = true;
@@ -523,7 +494,6 @@ export function createServer(
       catch (error) { console.warn("Could not restore the signed-in account to Ovis", error instanceof Error ? error.message : String(error)); }
     }
   });
-  const voice = options.voice ?? new VoiceService({ stateDir, env: process.env, fetch });
   /** a login named here is taken as it is: a tagged node has none of its own to read (OVIS_TAILSCALE_OWNER) */
   const namedOwner = options.tailscaleOwner !== undefined ? options.tailscaleOwner : process.env["OVIS_TAILSCALE_OWNER"]?.trim() || undefined;
   const tailnet = options.tailnet ?? new TailnetIdentitySource();
@@ -535,8 +505,6 @@ export function createServer(
     return grantPath ? tailnet.freshIdentity(host) : loginPath ? tailnet.loginIdentity() : tailnet.identity();
   };
   const serveOnly = options.tailscaleServeOnly ?? process.env["OVIS_TAILSCALE_SERVE_ONLY"] === "1";
-  /** what lets Portal open an address: this server's own values, never a request's */
-  const portalGuards = () => ({ tokenSet: token !== "", serveOnly });
 
   const shellAgents = options.shellAgents ?? new ShellAgentLocator({ probe: null });
   const agentDetector = options.agentDetector ?? new AgentDetector({ locate: catalogLocator({ probe: null }) });
@@ -546,7 +514,6 @@ export function createServer(
   // the agent's version as the catalog reads it (its version flag, kept per executable): none read is none supported
   readHeldApprovals(approvals);
   readToldModes((paneId) => approvals.toldMode(paneId));
-  readToldSessions((paneId, kind) => approvals.toldSession(paneId, kind));
   useApprovalHub(approvals, async (kind) => {
     const entry = AGENT_CATALOG.find((candidate) => candidate.id === kind);
     if (!entry) return null;
@@ -577,13 +544,12 @@ export function createServer(
   const draftTimer = setInterval(() => openCodeState.prune(), 60_000);
   draftTimer.unref();
   // a snapshot as a browser is told it, wherever it goes: without the token values herdr's sidebar rows hide (#2160).
-  // A bridge this app starts on a PC (`bridgeOnly`, apps/host/remote-entry.ts) serves only its connection server, with
-  // the credential it registered as its token: that server applies its own rows, so it gets every snapshot whole.
+  // The server of one of the core's other machines (`bridgeOnly`, apps/host/machine-entry.ts) serves only the server that
+  // started it, with the token it gave that server: that one applies its own rows, so it gets every snapshot whole.
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
   const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
-    chatLeft: () => approvals.releaseUnwatched(),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); },
@@ -614,26 +580,8 @@ export function createServer(
   // started after createCore's PTY host check (apps/host/pty/host.ts probeRustHost), which can hold the thread up to 6 s: that wait
   // would count against the read's own 2.5 s limit, and a read cut short leaves the owner unknown for 5 minutes
   void identityOf(false, null);
-  const bridgeToken = options.bridgeToken ?? randomBytes(32).toString("hex");
   const piReader = new PiSessionReader({ deadlineMs: options.piSessionDeadlineMs });
 
-  type PortalStartup = { ok: true } | { ok: false; error: unknown };
-  let settlePortalStartup!: (result: PortalStartup) => void;
-  let portalStartupResult: PortalStartup | undefined;
-  const portalStartup = new Promise<PortalStartup>((resolve) => {
-    settlePortalStartup = (result) => {
-      if (portalStartupResult !== undefined) return;
-      portalStartupResult = result;
-      resolve(result);
-    };
-  });
-
-
-  // the key of the protected channel this server answers its connection server on (bridge-channel.ts): a bridge this
-  // app starts names one of its own (remote-entry.ts), and this PC's own Ovis makes one for this process alone, as its
-  // registration names it at each start. Never the relay identity: a start makes none, and a reset of it leaves no
-  // channel on its old key. None, no channel
-  const channelKey: KeyPair | undefined = options.bridgeChannel ?? (options.registerBridge ? newBridgeKey().keyPair : undefined);
   const envPort = process.env["PORT"];
   const clientConnectionLog = new ClientConnectionLog();
   const socketContext = (bunServer: Bun.Server<SocketData>): ServerContext => ({
@@ -651,7 +599,6 @@ export function createServer(
     accountRows?.stop();
     devices.stop();
     void ovisRelay.shutdown();
-    settlePortalStartup({ ok: false, error: new Error("Server stopped before Portal startup cleanup completed") });
     const stoppingMachines = core.stop(() => {
       clearInterval(draftTimer);
       openCodeState.clear();
@@ -719,7 +666,7 @@ export function createServer(
   const requestLog = new RequestLog(stateDir);
   const auditLog = new AuditLog(stateDir);
   const stopRelayAccountWatch = pcAccount?.onBindingChange(() => ovisRelay.accountChanged());
-  const recoverySocket = openPcAccountSocket({ stateDir, devices, relay: ovisRelay, accountMailbox, addedRelayOnlineMs: options.accountAddRelayMs });
+  const recoverySocket = openPcAccountSocket({ stateDir, devices, relay: ovisRelay, accountMailbox });
   const readPorts = () => snapshotPorts({ devices, pc: pcAccount, serverId: serverIdNow,
     lastVersion: () => accountRows?.store()?.lastVersion(pcAccount.account()) ?? null,
     commitList: snapshot => {
@@ -730,14 +677,13 @@ export function createServer(
   // a panel goes with its tab: each roster this server reads says which tabs are left (BrowserPanels.observe)
   const browserPanels = machines ? new BrowserPanels({
     stateDir, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
-    forward: (id, remotePort, bind, signal) => machines.forwardWebPort(id, remotePort, bind, server.port ?? DEFAULT_PORT, signal, "panel"),
-    release: (id, remotePort, bind) => machines.releaseWebPort(id, remotePort, bind),
   }) : null;
   // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
   // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
   const browserControls = browserPanels && machines
-    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true }) : null;
+    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
+      toolConnected: () => options.telemetry?.host.count("browser_agent_tool") }) : null;
   if (browserPanels) machines?.subscribe((event) => {
     if (event.type !== "machines") return;
     browserPanels.observe(event.machines);
@@ -750,6 +696,7 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
+    next: nextOvis(stateDir),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
@@ -765,15 +712,12 @@ export function createServer(
       switching: () => options.runtimeService?.switching?.() ?? false,
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
-      ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
     }) : null,
-    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog, portalStartup,
+    options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
     accountMove,
     browserPanels,
     browserControls,
-    bridgeChannel: channelKey !== undefined,
     tailscaleBinary: options.tailscaleBinary,
-    get portalStartupResult() { return portalStartupResult; },
   };
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
@@ -793,7 +737,7 @@ export function createServer(
         const listener = Bun.serve<SocketData>({
           hostname: address, port, maxRequestBodySize: BUN_BODY_CEILING, tls: { cert: certificate.cert, key: certificate.key },
           fetch: (request, bunServer) => privateLanPeer(bunServer.requestIP(request)?.address)
-            // the port is the main listener's: Portal and /api/access route plain http to it, never to this TLS one
+            // the port is the main listener's: /api/access routes plain http to it, never to this TLS one
             ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, lanHttps: true })
             : new Response("forbidden", { status: 403 }),
           websocket: core.websocket,
@@ -808,43 +752,11 @@ export function createServer(
     }
   }
 
-  if (options.portal) {
-    // a Portal that ends on its own is started again only while this server's own token and serve-only allow it
-    options.portal.authorize(portalGuards);
-    let resume: Promise<void>;
-    try {
-      resume = options.portal.resume({ port: server.port ?? DEFAULT_PORT, ...portalGuards() });
-    } catch (error) {
-      resume = Promise.reject(error);
-    }
-    void resume.then(
-      () => settlePortalStartup({ ok: true }),
-      (error: unknown) => settlePortalStartup({ ok: false, error }),
-    );
-  } else {
-    settlePortalStartup({ ok: true });
-  }
-
-  // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
+  // the phone apps' SSH tunnel reaches this server on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  // the channel ends at a listener this server binds for it alone, so the address its requests go to can be no other
-  // program's, whatever HOST this server listens on; they are a `channel` peer there, which only a bearer token admits
-  // A request there is the channel's only if it carries the secret the channel's own end puts on what it carries out
-  // (bridge-channel.ts CHANNEL_HEADER): another program here that reaches this listener directly is refused before any route
-  const channelSecret = randomBytes(32).toString("hex");
-  const channelListener = channelKey ? Bun.serve<SocketData>({
-    hostname: "127.0.0.1", port: 0, maxRequestBodySize: BUN_BODY_CEILING,
-    fetch: (request, bunServer) => cameThroughChannel(request, channelSecret)
-      ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } })
-      : jsonResponse({ error: { code: "unauthorized", message: "Not through this server's channel" } }, 401),
-    websocket: core.websocket,
-  }) : null;
-  const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
-  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, {
     ...(options.stateFolderHold ? { stateHold: options.stateFolderHold } : {}),
-    ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
-    ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
@@ -869,8 +781,6 @@ export function createServer(
   return {
     context: socketContext(server),
     port: server.port ?? 0,
-    ...(bridgeChannel ? { bridgeChannelPort: bridgeChannel.port } : {}),
-    ...(channelListener?.port ? { bridgeChannelTarget: channelListener.port } : {}),
     hostname,
     lanHttps,
     statusReady: Promise.all([collector.ready, collector.structureReady]).then(() => undefined),
@@ -889,10 +799,7 @@ export function createServer(
       browserPanels?.stop();
       browserControls?.stop();
       const stopped = stopHost(() => {
-        void options.portal?.shutdown();
         registration?.close();
-        bridgeChannel?.stop();
-        void channelListener?.stop(true);
         relay?.stop();
         closeCodexDaemonSources();
         releaseOpenCodeNative();
@@ -955,8 +862,6 @@ async function startServing(): Promise<void> {
     const refusal = profileFolderRefusal(defaultStateDir());
     if (refusal !== null) return refuseStart(refusal);
   }
-  // SSH connection folders an earlier server left in /tmp; here, not in createServer, so tests never touch them
-  if (!profile) void sweepSshDirs();
   // resolved once, for the same reason as in createServer, and spelled once (stateFolderEntry) as every check and writer
   // below names it: the runtime's start, the folder's claim, telemetry, recover/ and the account state
   let stateDir: string;
@@ -1038,7 +943,6 @@ async function startServing(): Promise<void> {
   }
   const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
   const telemetry = new Telemetry({ stateDir, stateFolderHold, version: appBuild.version(), env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
-  const portal = profile ? undefined : new PortalService({ stateDir });
   // the direct carrier on this PC's private and Tailscale addresses, which the phone apps' OvisDirect plugin opens (docs/relay.md)
   const tailnet = new TailnetIdentitySource();
   let relay: RelayService | undefined;
@@ -1049,15 +953,12 @@ async function startServing(): Promise<void> {
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
-      // the desktop app's own server brings herdr's work into its core instead of moving to it
-      ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
+      relay: createRelay, tailnet, telemetry, registerBridge: true, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       ...(startEnv["OVIS_CODEX_THREAD_ID"] === "0" ? {} : {
         codexStatuslineHome: () => defaultCodexHome(capabilities().spawner === "core" ? answeredTerminalEnv(startEnv) : null),
       }),
-      desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });
     ownership?.listening(instance.port, instance.hostname);
     if (profile) {
@@ -1091,19 +992,11 @@ async function startServing(): Promise<void> {
     await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
-  let clearDesktopListener: (() => void) | undefined;
-  const desktopRecord = process.env["OVIS_DESKTOP_APP"] === "1" ? process.env["OVIS_DESKTOP_COMMAND_RECORD"] : undefined;
-  if (desktopRecord !== undefined) {
-    try { clearDesktopListener = recordDesktopListener(desktopRecord, process.pid); }
-    catch (error) { console.error("Cannot record the desktop listener:", error); }
-  }
   telemetry.start();
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
-    try { clearDesktopListener?.(); }
-    catch (error) { console.error("Cannot clear the desktop listener record:", error); }
     telemetry.stop();
     // the supervisor kills a server 6 s after SIGTERM (apps/host/supervisor.ts): what the drain has not saved by
     // SHUTDOWN_DRAIN_MS the browser sends again, as its request then fails
@@ -1112,10 +1005,9 @@ async function startServing(): Promise<void> {
       console.warn(`Read receipts and machine bridges did not finish saving within ${SHUTDOWN_DRAIN_MS / 1000} s; stopping anyway`);
       resolve();
     }, SHUTDOWN_DRAIN_MS); })]).finally(() => clearTimeout(drainTimer));
-    // Attach sidecars need ~1.2s to release herdr's exclusive client slot; Portal unregisters from
-    // its relay, and the pipes it logs to must outlive it
+    // Attach sidecars need ~1.2s to release herdr's exclusive client slot
     // herdr-core's adapter answers what the stopping server still asks meanwhile
-    void Promise.all([seenDrained, Bun.sleep(2000), portal?.shutdown(), relay?.shutdown()]).then(async () => {
+    void Promise.all([seenDrained, Bun.sleep(2000), relay?.shutdown()]).then(async () => {
       await herdrCore?.stop({ drain: true });
       process.exit(0);
     });

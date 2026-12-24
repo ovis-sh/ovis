@@ -233,11 +233,9 @@ describe("a push its service did not take", () => {
     }, "blocked", { inUse: () => inUse })).toEqual([]);
   });
 
-  it("tells the chat webhook once, however often the push is tried", async () => {
-    const hooks: string[] = [];
-    await failedThen(() => fake.answerWith(503), "blocked", { webhook: { prefs: () => ({ input: true, done: "always" }), wants: () => true, generation: () => 0, destination: () => "hook", send: ({ body }) => { hooks.push(body); } } });
+  it("gives a question up after the last further try", async () => {
+    await failedThen(() => fake.answerWith(503));
     expect(fake.tries).toBe(3);
-    expect(hooks).toEqual(["waiting for your input"]);
   });
 
   it("tells again of a terminal that ended, of terminals that all stopped and of a new device", async () => {
@@ -572,9 +570,8 @@ describe("a very long name", () => {
     expect(sizes[0]).toBeLessThanOrEqual(4_096);
   });
 
-  it("is cut between characters, on every alert and for the chat webhook, and leaves the phone its PC", async () => {
-    const hooks: string[] = [];
-    const push = service({ webhook: { prefs: () => ({ input: true, done: "always", error: true }), wants: () => true, generation: () => 0, destination: () => "hook", send: ({ title }) => { hooks.push(title); } } });
+  it("is cut between characters, on every alert, and leaves the phone its PC", async () => {
+    const push = service();
     push.subscribe(phoneEndpoint("a"), { input: true, done: "always", error: true });
     push.seed([pane("w1:p1", "working", "🙂".repeat(3_000))]);
     for (const status of ["blocked", "working", "done"] as const) { await push.onStatus("w1:p1", status); await push.settled(); }
@@ -586,6 +583,5 @@ describe("a very long name", () => {
       expect(payload.title).toMatch(/^(?:🙂)+…$/u);
       expect(payload.endpoint).toBe(phoneEndpoint("a").endpoint);
     }
-    expect(hooks).toEqual(fake.received.map(({ payload }) => payload.title));
   });
 });

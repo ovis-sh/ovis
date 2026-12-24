@@ -1,0 +1,27 @@
+{
+ "question": {
+  "text": "Which checks should run?",
+  "about": null,
+  "options": [
+   {
+    "id": "1",
+    "label": "Lint (Recommended)",
+    "detail": null
+   },
+   {
+    "id": "2",
+    "label": "Types",
+    "detail": null
+   },
+   {
+    "id": "3",
+    "label": "Unit",
+    "detail": null
+   }
+  ],
+  "many": true,
+  "write": false
+ },
+ "input": null,
+ "suggestion": null
+}

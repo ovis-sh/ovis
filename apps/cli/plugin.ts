@@ -42,7 +42,7 @@ import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 import { canServe, commandServer, FALLBACK_PORTS, freePort, savedPort, settledPort } from "./plugin-port.ts";
 import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
 import { parseCommand, shortAccount, unknownCommand } from "./plugin-cli.ts";
-import { desktopCommandRecord, ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, readPluginSettings, renameLegacySettings } from "./plugin-settings.ts";
+import { ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, readPluginSettings, renameLegacySettings } from "./plugin-settings.ts";
 import { adoptLegacyEnv, logRenamed } from "../host/platform/legacy-env.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
 import { herdrStateDir } from "./plugin-state.ts";
@@ -75,31 +75,12 @@ if (early.kind === "help" && (words[0] === "sdk" || words[1] === "sdk" || words[
   await exitAfterOutput(0);
 }
 if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")) {
-  // the Ovis this command belongs to, as `ovis status` finds it (in a desktop app's terminal, that app), unless OVIS_URL or --url names another
+  // the Ovis this command belongs to, as `ovis status` finds it, unless OVIS_URL or --url names another
   // the settings read over the environment as started, as `ovis status` reads them: a file's old name gives way only to a new name set before this run adopted the shell's old ones
-  const ownHost = () => commandServer(process.env, () => readPluginSettings(startedWith, homedir()), homedir());
+  const ownHost = async () => commandServer(process.env, () => readPluginSettings(startedWith, homedir()), homedir());
   await exitAfterOutput(early.command === "sdk"
     ? await (await import("./sdk-cmd.ts")).runSdkCommand(early.args, { ownHost })
     : await runMcpCli(early.args, { ownHost }));
-}
-
-let desktopPort: number | null = null;
-// help and the version are answered here without a server, so they work with the app closed
-if (process.env["OVIS_DESKTOP_COMMAND"] === "1" && early.kind !== "help" && early.kind !== "version") {
-  // The app owns its server; these commands only explain how to start or stop it.
-  if (early.kind === "run" && (early.command === "start" || early.command === "stop")) {
-    process.stderr.write(early.command === "start" ? "The Ovis app starts its own server: open the app.\n" : "The Ovis app stops its own server: quit the app from its menu or tray.\n");
-    await exitAfterOutput(1);
-  }
-  const record = desktopCommandRecord(process.env);
-  const { desktopCommandListener } = await import("../../packages/protocol/desktop-command-listener.ts");
-  const listener = record ? await desktopCommandListener(record) : null;
-  if (!record || listener === null || String(listener.port) !== process.env["PORT"]) {
-    process.stderr.write("ovis: open the Ovis app first, then run this again\n");
-    await exitAfterOutput(1);
-  }
-  if (listener === null) process.exit(1);
-  desktopPort = listener.port;
 }
 
 const CONFIG_DIR = pluginConfigDir(process.env, homedir());
@@ -147,12 +128,6 @@ const fileVars = CONFIG_FILES.map(readEnvFile);
 const shadowed = fileVars.length === 2 ? Object.keys(fileVars[0]!).filter((key) => key in fileVars[1]! && fileVars[0]![key] !== fileVars[1]![key]) : [];
 // under the names now, as renameLegacySettings wrote them, or would have where a file could not be written
 const env: Record<string, string | undefined> = Object.assign({}, process.env, fileSettings(fileVars, startedWith));
-// the desktop app's word to its own server about which core is its own (app-session.ts): a server this starts is not that one
-delete env["OVIS_APP_SESSION_FILE"];
-if (desktopPort !== null) {
-  env["PORT"] = String(desktopPort);
-  env["HOST"] = "127.0.0.1";
-}
 const givenStateDir = process.env[GIVEN_STATE_DIR_VARIABLE] ?? process.env["OVIS_STATE_DIR"] ?? "";
 // resolved where the command was run: a handed-on release runs in the plugin's root. And told this process alone: a server
 // or command it starts reads its own
@@ -171,7 +146,7 @@ const machineProfile = fleetPreview(env) && env["OVIS_PROFILE"] === "machine";
 
 
 settleContext({
-  early, desktopPort, CONFIG_DIR, ROOT, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env,
+  early, CONFIG_DIR, ROOT, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env,
   GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port: settledPort(env, PORT_FILE), host,
   ipv6Loopback, machineProfile, pluginFile: import.meta.filename,
 });

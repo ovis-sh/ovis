@@ -12,12 +12,13 @@
  * notice is ever told. A pane on another PC is not counted, and neither is a switch the app makes by
  * itself. A window at most SHEET_QUERY wide counts as narrow, any other as wide.
  */
-import { useEffect } from "react";
+import { createContext, useContext, useEffect } from "react";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import { COUNTS_ON } from "../../../../packages/protocol/telemetry-notice.ts";
 import { harnessOf, type TelemetryAction, type TelemetryActionSource, type TelemetryCounter, type TelemetryCountsChange, type TelemetryOpenWay, type TelemetryShown, type TelemetryStatus, type TelemetryViewSource, type TelemetryWidth } from "../../../../packages/protocol/telemetry.ts";
 import type { PaneView } from "./actions.ts";
 import { changeTelemetry, fetchTelemetry, onTelemetryStatus } from "./api.ts";
+import { onFeatureUse } from "./featureUse.ts";
 import { SHEET_QUERY } from "./sheets.ts";
 
 export const FLUSH_MS = 60_000;
@@ -125,7 +126,8 @@ export function createUsageCounters(options: UsageCountersOptions) {
     batch.keys.push(key);
     schedule();
   };
-  const reshow = (): void => { if (ready()) for (const name of drawn.keys()) markShown(name); };
+  // nothing drawn asks the server nothing: a page may load this module and never count
+  const reshow = (): void => { if (drawn.size > 0 && ready()) for (const name of drawn.keys()) markShown(name); };
 
   function flush(keepalive: boolean): void {
     if (allowed !== true || refused) { drop(); return; }
@@ -203,20 +205,28 @@ export const usageCounters: UsageCounters = createUsageCounters({
 
 if (typeof document !== "undefined") {
   onTelemetryStatus(usageCounters.heard);
+  onFeatureUse((name) => tally(() => usageCounters.count(name)));
   // a phone's page is often closed by leaving it: what it used goes as it is hidden; back, what is drawn is told for today
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") usageCounters.flush(true); else usageCounters.reshow(); });
   window.matchMedia?.(SHEET_QUERY).addEventListener?.("change", () => usageCounters.reshow());
   window.addEventListener("pagehide", () => usageCounters.flush(true));
 }
 
+/** The agents whose messages have a counter of their own, by the agent's name. */
+export const AGENT_SEND_COUNTERS: Readonly<Partial<Record<string, TelemetryCounter>>> = { letta: "letta_send", "dsh-tui": "deepseek_send" };
+
+/** False around what is mounted out of sight (a sidebar that is folded away, MachineSidebar.tsx): nothing in it is shown. */
+export const OnScreenContext = createContext(true);
+
 /** `name` is drawn while `drawn`, for a pane of `machineId`: told once a day per width while it stays, only for this PC's own panes */
 export function useShownCount(name: TelemetryShown, drawn: boolean, machineId: string): void {
+  const onScreen = useContext(OnScreenContext);
   useEffect(() => {
-    if (!drawn || machineId !== LOCAL_MACHINE) return undefined;
+    if (!drawn || !onScreen || machineId !== LOCAL_MACHINE) return undefined;
     let undo: (() => void) | undefined;
     tally(() => { undo = usageCounters.draw(name); });
     return () => tally(() => undo?.());
-  }, [name, drawn, machineId]);
+  }, [name, drawn, onScreen, machineId]);
 }
 
 /**

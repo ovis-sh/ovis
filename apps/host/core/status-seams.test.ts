@@ -47,24 +47,24 @@ const shown = (panes: readonly { pane_id: string; agent?: string | null; agent_s
 
 it("learns each pane's agent from every read, client, delivery or collector, and forgets a pane a read no longer shows", async () => {
   const { h, trace, during } = traced();
+  h.herdrSays(pane("w1:p1", "cline", "idle"));
+  expect(shown((await h.status.clientSnapshot()).panes)).toEqual([["w1:p1", "cline", "idle"]]);
   h.herdrSays(pane("w1:p1", "codex", "idle"));
-  expect(shown((await h.status.clientSnapshot()).panes)).toEqual([["w1:p1", "codex", "idle"]]);
-  h.herdrSays(pane("w1:p1", "cmd", "idle"));
-  expect(shown((await h.status.deliverySnapshot()).panes)).toEqual([["w1:p1", "cmd", "idle"]]);
-  // a known cmd pane hears its mod's turn
-  expect(during(() => h.status.hookTurn("w1:p1", "cmd", { turn: "began", prompt: null }))).toEqual(["frame pane-status w1:p1 working", "alert working"]);
+  expect(shown((await h.status.deliverySnapshot()).panes)).toEqual([["w1:p1", "codex", "idle"]]);
+  // a known codex pane hears its server's turn
+  expect(during(() => h.status.hookTurn("w1:p1", "codex", { turn: "ended", prompt: null, failed: true }))).toEqual(["frame pane-status w1:p1 idle", "alert idle"]);
   h.herdrSays();
   expect((await h.status.clientSnapshot()).panes).toEqual([]);
-  // the read that no longer showed the pane forgot its agent: the mod's next report for that ID is nobody's
-  expect(during(() => h.status.hookTurn("w1:p1", "cmd", { turn: "ended", prompt: null }))).toEqual([]);
+  // the read that no longer showed the pane forgot its agent: the server's next report for that ID is nobody's
+  expect(during(() => h.status.hookTurn("w1:p1", "codex", { turn: "began", prompt: null }))).toEqual([]);
   h.herdrSays(pane("w1:p2", "codex", "working"));
   expect(shown((await collectorSnapshot()).panes as HerdrPane[])).toEqual([["w1:p2", "codex", "working"]]);
-  expect(trace.filter((step) => step.startsWith("hook-agent"))).toEqual(["hook-agent w1:p1 codex", "hook-agent w1:p1 cmd", "hook-agent w1:p2 codex"]);
+  expect(trace.filter((step) => step.startsWith("hook-agent"))).toEqual(["hook-agent w1:p1 cline", "hook-agent w1:p1 codex", "hook-agent w1:p2 codex"]);
 });
 
 it("learns nothing from a read a pane closed under, nor goes on with a read the hub stopped under, and learns the pane again from the next read", async () => {
   const { h, trace } = traced();
-  const refreshes = spyOn(h.status.gjc, "refresh");
+  const refreshes = spyOn(h.status.letta, "refresh");
   h.herdrSays(pane("w1:p2", "codex", "working"));
   const answerClosed = await h.heldSnapshot();
   expect(trace).toEqual([]);

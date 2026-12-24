@@ -426,7 +426,7 @@ describe("a pane's document panel", () => {
     await open("docs/a.md");
     await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }); });
     await draw();
-    expect(page.one<HTMLElement>('[role="tabpanel"]:not([hidden]) .web-panel-notice').dataset["failure"]).toBe("browser_wrong_pc");
+    expect(page.one<HTMLElement>('[role="tabpanel"]:not([hidden]) .web-panel-notice').dataset["failure"]).toBe("browser_not_web");
     await act(async () => { button("Close localhost:5173/app")!.click(); });
     expect(tabs()).toEqual(["a.md"]);
   });

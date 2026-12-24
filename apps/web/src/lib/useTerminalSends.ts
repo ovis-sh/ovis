@@ -2,16 +2,16 @@ import { useCallback, useLayoutEffect, useRef, type Dispatch, type RefObject, ty
 import type { HerdrSocket, SubmitDelivery, SubmitResult, SubmitSelection } from "./ws.ts";
 import type { MachineSession } from "./machineSession.ts";
 import { EMPTY_DRAFT } from "./draft.ts";
-import { keyboardControl } from "./keyboardControl.ts";
+import { keyboardControl } from "../../../../packages/terminal/keyboardControl.ts";
 import { composerMessage, composerPayload, insertNote, submitNote, submitNotTyped } from "./compose.ts";
 import { afterSend, afterSettled, greetingMemory, rememberGreeting } from "./greeting.ts";
-import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
+import { hasModifiers, terminalChord, type StickyModifiers } from "../../../../packages/terminal/keys.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
-import { beforeCursor, cursorRow, echoed, forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
+import { beforeCursor, cursorRow, echoed, forgetTyped, noteTyped, rememberOnceEchoed } from "../../../../packages/terminal/sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
-import type { GhosttyTerminal } from "./ghostty/terminal.ts";
+import type { GhosttyTerminal } from "../../../../packages/terminal/ghostty/terminal.ts";
 import type { InputDraft } from "./draft.ts";
 import type { Settings } from "./settings-model.ts";
 

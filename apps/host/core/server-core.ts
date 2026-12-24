@@ -52,7 +52,6 @@ const COLLIE_WAIT_MS = 1_000;
 
 type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & ConstructorParameters<typeof AgentController>[0] & Parameters<typeof createStatusHub>[0]["options"] & {
     herdrIdentity?: () => string | null;
-    chatLeft?: () => void;
     terminalAttach?: boolean | (() => Promise<boolean>);
     sidecar?: boolean | (() => boolean);
     attachRetryForMs?: number;
@@ -69,7 +68,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   preferences: PreferenceStore;
   usage: UsageService;
   usageLogin: UsageLoginService;
-  /** a snapshot as a browser's /ws is told it (apps/host/herdr-host/herdr-sidebar.ts snapshotWithoutHiddenTokens); a bridge connection gets it whole */
+  /** a snapshot as a browser's /ws is told it (apps/host/herdr-host/herdr-sidebar.ts snapshotWithoutHiddenTokens); a `bridgeOnly` server's gets it whole */
   browserSnapshot: (snapshot: SessionSnapshot) => SessionSnapshot;
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
@@ -113,7 +112,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     shownPromptText(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: watchedOpenCode, ompLookups: watchedOmp, answers: options.openCodeState }),
   });
 
-  const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
+  const { mayType, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
     dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); typingLeases.leave(client.data.connectionId); } });
   // the one Ovis on its runtime: this server holds its herdr-core's lock (S3). On herdr, or a core another Ovis holds, none
   const leaseAuthority = () => heldCoreEndpoint() !== null;
@@ -185,7 +184,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); workers.left(paneId); }, workers });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
   sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); asks.runtimeReplaced(); workers.clear(); });
-  const { push, alertWebhook, finishRead, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;
+  const { push, finishRead, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;
   function batchUntilReadStarts(read: () => Promise<SessionSnapshot>) {
     let queued: Promise<SessionSnapshot> | undefined;
     return () => queued ??= setImmediate().then(() => {
@@ -197,7 +196,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const clientSnapshot = batchUntilReadStarts(namingCollies(collies, status.clientSnapshot, () => sessions.lifetime.epoch));
   const passiveSnapshot = batchUntilReadStarts(namingCollies(collies, status.passiveSnapshot, () => sessions.lifetime.epoch));
   const socketHandlers = createSocket({
-    chatLeft: options.chatLeft,
     delegations: () => delegations.list(),
     asks: () => { try { return asks.list(); } catch { return []; } },
     typingLease: leaseAuthority,
@@ -245,8 +243,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 
   return {
     readPaneServices: () => { sessions.lifetime.observe(); return status; },
-    sessions, agents, delegations, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, finishRead, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
-    chatConnected,
+    sessions, agents, delegations, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, finishRead, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
      */

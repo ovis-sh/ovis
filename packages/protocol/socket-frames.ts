@@ -2,7 +2,7 @@ import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAn
 import type { HopMarks } from "./hop-marks.ts";
 import type { WriteStamp } from "./input-ledger.ts";
 import type { LeaseClientFrame, LeaseServerFrame } from "./typing-lease.ts";
-import type { MachineAction, MachineEvent } from "./machines.ts";
+import type { MachineEvent } from "./machines.ts";
 import type { CoreStatusTime, PaneContext, PlanSummary, SessionSnapshot } from "./protocol.ts";
 import type { TaskReceipt } from "./session-turn.ts";
 import type { AsksFrame } from "./ask.ts";
@@ -87,11 +87,10 @@ export type ClientMessage =
    * Subscribe to this connection server's authorized machine document; requires machine-events. `notify` (feature
    * "machine-events-notify"): each roster comes as its revision (machines-changed) for the client to read with GET
    * /api/machines, never whole; the other documents still come whole. An older server ignores it and sends the roster.
-   * `actions`: the PC actions this client words (MACHINE_ACTIONS, as a roster read's `actions=`); an older server ignores it.
    * `browser_panels`: this client reads the browser panels again when told (`browser-panels` events, as the event
    * stream's `browser_panels=1`); a client that does not say so is never sent one.
    */
-  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[]; browser_panels?: boolean }
+  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; browser_panels?: boolean }
   /** the typing lease (feature `typing-lease`, typing-lease.ts) */
   | LeaseClientFrame
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
@@ -102,7 +101,7 @@ export type ClientMessage =
    * `detached: true` (feature "conversation-watch-detached"): an interest that needs no attachment, for a client that
    * shows the chat and no terminal. It survives attaching and detaching the pane and ends with a `detached: true`
    * disable or the connection; at most 32 per connection (`too_many_conversation_watches`). */
-  | { type: "conversation-watch"; pane_id: string; enabled: boolean; detached?: boolean; visible_cards?: true }
+  | { type: "conversation-watch"; pane_id: string; enabled: boolean; detached?: boolean }
   /** feature "prompt-watch": a `prompt-changed` whenever the prompt on the pane's screen opens, closes or becomes
    * another one, without attaching the pane. Ends with a disable, the connection, or an error `prompt_watch_ended`
    * (the pane closed, or its screen could not be read 10 times in a row); at most 32 per connection

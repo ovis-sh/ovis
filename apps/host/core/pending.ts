@@ -24,6 +24,7 @@ import { createClaudeStart, type PaneInput } from "./claude-start.ts";
 import { AGENT_PICKER_MESSAGE, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
 import { maskedPrompt } from "./masked-prompt.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
+import { personConnection } from "./connection-kinds.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { queuePane } from "./native-queue.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
@@ -65,6 +66,7 @@ import { createPendingFrames } from "./pending-frames.ts";
 import { paneSize } from "./paste-watch.ts";
 import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, otherReaderBeside, ownsOmoPin } from "./omo-target.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
+import type { HostUse } from "../services/telemetry-host-use.ts";
 import { boxOnScreen } from "../dialogs/own-box.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, onlyShellInFront, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
@@ -98,8 +100,8 @@ export type PendingItem = PendingRecord<PendingOwner, PendingLease | null>;
 export type SubmitReply = { ok: boolean; pending?: PendingMessage; sending_at?: string; code?: string; message?: string; /** the code-owned name of the check that refused (log only; never sent) */ check?: string; refusal?: { draft: string | null; box: string | null; identity: PendingIdentity };
   unannounced?: true; keepTurnGate?: true };
 /**
- * A picker of the agent's own that has the input of an agent no reader knows (registry agentPickerWaits: Devin's or
- * Copilot's folder trust). herdr reports the agent at rest under it and says nothing when it is answered, so a queued
+ * A picker of the agent's own that has the input of an agent no reader knows (registry agentPickerWaits: a
+ * folder trust). herdr reports the agent at rest under it and says nothing when it is answered, so a queued
  * message refused for it is held as one refused for Codex's own screens is.
  */
 const agentPickerRefusal = (): HerdrError => new CodexOwnScreenRefusal(AGENT_PICKER_MESSAGE);
@@ -168,7 +170,8 @@ const FIRST_MESSAGE_RECEIPTS = 8;
 
 export function createPendingDelivery({ options, clients, devices, attachments, sight, serialize, laneBusy = () => true, lastTyped, typedInto = () => 0, launchedAs = () => false, captureLifetime, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
   options: { pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; claudeStartPollMs?: number; claudeStartMs?: number; openCodeStateDir?: string; codexHome?: string;
-    currentLifetime?: () => string | undefined; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
+    currentLifetime?: () => string | undefined; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView;
+    telemetry?: { readonly host: Pick<HostUse, "queue"> } };
   clients: Set<Client>;
   devices?: Pick<DeviceStore, "canDrive" | "gated" | "onRevoke" | "endWithGate">;
   attachments: ReadonlyMap<string, AttachmentView>;
@@ -209,6 +212,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   const pending = new PendingInputs<PendingOwner, PendingLease | null>((owner, paneId, messages, removed) => {
     pendingFrames.tasks.queue(messages, removed);
     if (isClient(owner)) {
+      // a person's own messages: an agent's task or call is counted as that
+      if (personConnection(owner.data)) options.telemetry?.host.queue(messages, removed);
       for (const message of messages) if (message.state === "held" || message.state === "uncertain") releaseGrant(message.id);
       for (const entry of removed ?? []) releaseGrant(entry.id);
       send(owner, { type: "pending-messages", pane_id: paneId, messages, ...(removed ? { removed } : {}) });
@@ -1278,7 +1283,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     return { ...message };
   }
   function canMonitorAccess({ data }: Client): boolean {
-    if (data.bridge || data.managedReceipts || data.recheckMs !== undefined) return false;
+    if (data.managedReceipts) return false;
     return devices !== undefined || (!data.deviceId && !data.open);
   }
   function watchGrant(client: Client, revoke: () => void): () => void {

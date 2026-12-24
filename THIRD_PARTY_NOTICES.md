@@ -85,49 +85,6 @@ the test sequences of
 2026 Nathan Brake. The MIT license text below applies. Ovis asserts them against its own xterm
 preedit and commit handling, not that project's hidden-input model.
 
-## Collie Muse record mapping
-
-`apps/host/agents/muse/muse.ts` adapts the choice of Muse Code session records that carry a conversation, and
-the reading of a tool result's JSON envelope and `tool denied:` / `tool failed:` verdicts, from
-[`AltanS/collie`](https://github.com/AltanS/collie), `bridge/journal/muse.ts`, under MIT,
-Copyright (c) 2026 Altan Sarisin. The MIT license text below applies. The session binding in
-`apps/host/agents/muse/muse-store.ts` is Ovis's own.
-
-## GOAT FleetGraph orbit layout and spring drag
-
-`src/lib/relayOrbitLayout.ts` and `src/components/RelayOrbitDialog.tsx` adapt the radial orbit
-geometry, compact overflow folding, and rubber-band / damped-spring drag motion from
-[`goat-si/goat`](https://github.com/goat-si/goat):
-`packages/v1/client-runtime/src/state/fleetLayout.ts`, and `fleetDrag.ts` and `FleetGraph.tsx` in
-`apps/web/src/v1/components/fleet/`, at revision `26e4d7a807fbd7121b3104fcfeda25277dd809aa`, under
-MIT, Copyright (c) 2026 goat-si contributors. The MIT license text below applies. Ovis's
-hub-and-spoke connection model, presence/route mapping, accessibility controls, and theme styling
-are Ovis's own.
-
-## Ovis for the desktop
-
-The desktop app (`apps/desktop`) ships these programs unmodified, downloaded at build time from
-their official releases and checked against the SHA-256 pinned in `apps/desktop/scripts/runtimes.ts`.
-None of them is in this repository.
-
-- [herdr-core](https://github.com/herdrdev/herdr-core) 0.1.23 (`hc`), under Apache-2.0, from
-  `releases.herdr.dev`. Its `LICENSE` and `THIRD-PARTY-NOTICES` ship beside it, in the app's
-  `resources/ovis/licenses/herdr-core/`.
-- [Bun](https://github.com/oven-sh/bun) 1.5.0, under MIT. Its `LICENSE.md` ships beside it, in
-  `resources/ovis/licenses/bun/`. Bun statically links JavaScriptCore and WebKit (LGPL-2) and the
-  other libraries that file lists; the sources of the WebKit it links are at
-  [oven-sh/WebKit](https://github.com/oven-sh/WebKit).
-- [Electron](https://github.com/electron/electron) 45, under MIT, Copyright (c) Electron
-  contributors and GitHub Inc. Its `LICENSE` and Chromium's `LICENSES.chromium.html` ship in the
-  app as electron-builder puts them there.
-
-The app's main process bundles [electron-updater](https://github.com/electron-userland/electron-builder)
-6.8.11 (MIT) and the packages it uses: builder-util-runtime, debug, fs-extra, has-flag, js-yaml,
-jsonfile, lazy-val, lodash.escaperegexp, lodash.isequal, ms, supports-color and universalify (MIT),
-semver (ISC), and graceful-fs and sax (Blue Oak Model License 1.0.0). Their license texts, with
-their copyright notices, ship in the app as `out/THIRD_PARTY_LICENSES.txt`, which
-`apps/desktop/scripts/build.ts` writes from the packages the bundle took in.
-
 ## oh-my-pi figure tokens
 
 `src/lib/svgFigure.ts` adapts the figure token vocabulary and the token and root-tag resolution of
@@ -1155,7 +1112,7 @@ SOFTWARE.
 
 ## Nerd Fonts Symbols Only
 
-`src/fonts/SymbolsNerdFontMono-Regular.woff2` is Symbols Nerd Font Mono from the
+`packages/terminal/fonts/SymbolsNerdFontMono-Regular.woff2` is Symbols Nerd Font Mono from the
 [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) v3.5.1 release (`NerdFontsSymbolsOnly.zip`),
 converted from TrueType to WOFF2 and otherwise unchanged. Nerd Fonts is under the MIT license
 below. The icon sets it gathers keep their own licenses, as Nerd Fonts lists them in
@@ -1972,6 +1929,7 @@ See [./licenses](./licenses) for licenses of code being used in the repo:
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) v2.304 release, unchanged. They draw the
 terminal's Latin and the code in the chat and the interface (the stylesheet loads them under the family
 name "JetBrains Mono Web"), under the SIL Open Font License 1.1 below (the release's `OFL.txt`).
+`next/client/fonts/JetBrainsMono-Regular.woff2` is the same file; it draws the boxes and lines agents write in the new client.
 
 ```
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -2073,18 +2031,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 The browser terminal uses libghostty and includes code adapted from xterm.js, not the xterm.js package.
 
-`src/lib/terminalInput` adapts the browser input code from xterm.js 6.0.0, including Ovis's
+`packages/terminal/terminalInput` adapts the browser input code from xterm.js 6.0.0, including Ovis's
 local keyboard, mouse, and composition patches. The MIT license below applies to that port.
 xterm.js 6 includes parts of Visual Studio Code's base library (`src/vs/base`), under the same
 MIT license.
 The queue/watermark approach follows joonhoekim's MIT-licensed proposal in
 https://github.com/xtermjs/xterm.js/pull/6090.
-`src/lib/ghostty/selection.ts` adapts xterm.js 6's selection rules (selected text, word and line
+`packages/terminal/ghostty/selection.ts` adapts xterm.js 6's selection rules (selected text, word and line
 selection, from `SelectionService` and `Buffer`) to read libghostty's rows.
-`src/lib/terminalSelection/` adapts xterm.js 6.0.0's `SelectionService`, `SelectionModel`,
+`packages/terminal/terminalSelection/` adapts xterm.js 6.0.0's `SelectionService`, `SelectionModel`,
 mouse coordinates, `Linkifier` and `LinkProviderService` for Ovis under the same MIT license.
-`src/lib/terminalSelection/webLinks.ts` adapts the Web Links addon 0.12.0.
-`src/components/PaneTerminal.css` adapts the input helper, composition and cursor styles from xterm.js.
+`packages/terminal/terminalSelection/webLinks.ts` adapts the Web Links addon 0.12.0.
+`packages/terminal/terminal.css` adapts the input helper, composition and cursor styles from xterm.js.
 
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
@@ -2159,6 +2117,14 @@ Redistributions in binary form must reproduce the above copyright notice, this l
 THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## The new client's Markdown and code
+
+The new client (`next/client`) reads an agent's Markdown with [marked](https://github.com/markedjs/marked) 18.4.4, under
+the license printed in full under "marked" below, and
+[marked-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) 0.1.4, under the MIT license printed above, with this
+copyright notice: `Copyright (c) 2024 Tatsunori Uchino, and authors and contributors of original packages`. It colours code
+with [@speed-highlight/core](https://github.com/speed-highlight/core) 2.2.3, which is in the public domain (CC0 1.0).
 
 ## PDF.js
 

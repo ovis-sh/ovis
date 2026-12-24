@@ -8,7 +8,7 @@ import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.t
 /**
  * The one-time move suggestion's facts on this PC: GET whether it was answered and whether a move was ever journaled,
  * POST the answer (idempotent). The owner's driving devices alone, directly or over the relay; never a watching device,
- * the bridge token, an open install's visitor or a Portal visitor.
+ * or an open install's visitor.
  */
 export function moveSuggestionRoutes(route: RouteRequest): RouteAnswer {
   const { request, pathname, ctx, access } = route;

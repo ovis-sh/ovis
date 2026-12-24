@@ -36,13 +36,13 @@ import { ThemeCard, THEME_NAMES } from "./ThemeCard.tsx";
 import { themeLabel } from "./ThemeFiles.tsx";
 import { repairFailureText } from "./PushHealthNotice.tsx";
 import { inNativeApp } from "../lib/nativeApp.ts";
-import { desktopUpdateBridge } from "../lib/desktopUpdate.ts";
 import { alertsFailed, alertsHere, alertsSurfaces, type AlertsHere as AlertsAnswer } from "../lib/setupGuideFlow.ts";
 import { pushSupported, registeredPushEndpoint } from "../lib/push.ts";
 import { confirmation } from "../lib/pushConfirm.ts";
 import { AlertsChecking, ALERTS_CHECK_GIVE_UP_MS, useLongerThan } from "./AlertsChecking.tsx";
 import { chosenTheme } from "../lib/customThemes.ts";
 import { TelemetryNotice } from "./TelemetryControls.tsx";
+import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { UsageSignInDialog } from "./UsageSignInDialog.tsx";
 import { cn } from "./ui/cn.ts";
 import "./SetupGuide.css";
@@ -443,7 +443,7 @@ function Steps({ page, setPage, onEnableAlerts, notifications, settingsOpen = fa
   const alertFilters = useAlertFilters();
   const alertKinds = alertMeWhenChips(t, settings, alertFilters, update, true).filter((chip) => chip.on && !(settings.alertDone === "always" && chip.label === t("Long turn finished"))).map((chip) => chip.label);
   const { health, checked, delivered } = usePushHealth();
-  const alerts = alertsHere({ alertsOn: settings.alertsOn, notifications, desktop: desktopUpdateBridge() !== null, pushSupported: pushSupported(), pushOn, push: { checked, problem: health.problem, delivered }, confirmed: confirmation(registeredPushEndpoint()) });
+  const alerts = alertsHere({ alertsOn: settings.alertsOn, notifications, pushSupported: pushSupported(), pushOn, push: { checked, problem: health.problem, delivered }, confirmed: confirmation(registeredPushEndpoint()) });
   const uncheckable = useLongerThan(alerts === "checking", ALERTS_CHECK_GIVE_UP_MS);
   const alertsDone = alertsSurfaces(alerts).done;
   const alertsSummary = alertsDone === "done" && alertKinds.length > 0 ? alertKinds.join(", ") : null;
@@ -486,7 +486,7 @@ function Steps({ page, setPage, onEnableAlerts, notifications, settingsOpen = fa
         {madeWithout !== null
           ? <button type="button" className="btn btn-primary" onClick={() => void start()}><Play aria-hidden="true" />{t("Open the workspace")}</button>
           : chosen === null
-            ? <button type="button" className="btn btn-primary" onClick={onClose}>{t("Done")}</button>
+            ? <button type="button" className="btn btn-primary" onClick={() => { tally(() => usageCounters.count("setup_guide_done")); onClose(); }}>{t("Done")}</button>
             : <button type="button" className="btn btn-primary" disabled={locked} onClick={() => setPage("done")}>{t("Continue")}<ArrowRight aria-hidden="true" /></button>}
       </footer>
     </>
@@ -652,10 +652,7 @@ function ThemePreview() {
   );
 }
 
-/**
- * The test is the page's own notification, as an open tab of Ovis shows its alerts, so it works in the
- * desktop app too, where web push does not reach; Settings → Alerts' test goes through the push service.
- */
+/** The test is the page's own notification, as an open tab of Ovis shows its alerts; Settings → Alerts' test goes through the push service. */
 function AlertsHere({ onEnable, notifications: state, alerts, uncheckable, failure, onFailure }: { onEnable: () => Promise<PushActionResult>; notifications: NotificationState; alerts: AlertsAnswer; uncheckable: boolean; failure: string | null; onFailure: (text: string | null) => void }) {
   const t = useT();
   const { settings, update } = useSettings();
@@ -667,7 +664,7 @@ function AlertsHere({ onEnable, notifications: state, alerts, uncheckable, failu
     onFailure(null);
     try {
       const result = await onEnable();
-      if (alertsFailed(result, desktopUpdateBridge() !== null) === false) { onFailure(null); return; }
+      if (!alertsFailed(result)) { onFailure(null); return; }
       onFailure(alertsFailureText(t, result));
     } finally { setBusy(null); }
   };

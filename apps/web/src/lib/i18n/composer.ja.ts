@@ -1,7 +1,7 @@
 /**
  * Japanese for the keys only the composer files use:
  * components/Composer.tsx and the parts cut out of it (SOURCE_LABEL in ComposerMenu.tsx; PART_FILES in lib/i18n.test.ts lists them), components/SideQuestions.tsx, components/ComposerModel.tsx, components/ComposerNotices.tsx,
- * components/VoiceInput.tsx, components/SecretInput.tsx, components/TerminalInput.tsx,
+ * components/SecretInput.tsx, components/TerminalInput.tsx,
  * components/PendingMessages.tsx, lib/compose.ts, components/PromptCard.tsx, lib/promptAnswer.ts,
  * and ../../../packages/protocol/card-text.ts (CARD_TEXT, the card text the bridge writes itself).
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
@@ -126,23 +126,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "{name} could not be attached": "{name} を添付できませんでした",
   "Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.": "未送信: ターミナルで Claude Code の巻き戻しダイアログが開いています。そこで完了するか閉じて (Esc) から、このメッセージを送信してください。",
   "Not updated: the question on screen may have changed.": "更新されていません：画面の質問が変わっている可能性があります。",
-  "The dictation does not fit in the box": "音声入力の内容が入力欄の上限を超えるため挿入しませんでした",
-  "No speech was heard": "音声が聞こえませんでした",
-  "Add an OpenAI API key in Settings > Voice input": "設定 > 音声入力で OpenAI API キーを追加してください",
-  "Cancel dictation": "音声入力をキャンセル",
-  "Insert dictation": "音声入力を挿入",
-  "Dictate": "音声入力",
-  "No microphone found": "マイクが見つかりません",
-  "Microphone access was denied; allow it in the browser's site settings (the icon beside the address bar), or type your message instead.": "マイクの使用が許可されなかったため、ブラウザーのサイト設定（アドレスバー横のアイコン）で許可するか、代わりにメッセージを入力してください。",
-  "Speech recognition is off or unavailable on this device": "この端末の音声認識がオフか、使用できません",
-  "No microphone input": "マイク入力がありません",
-  "Ready…": "準備完了…",
-  "Recording": "録音中",
-  "Recording is too long": "録音が長すぎます",
-  "The OpenAI key was refused": "OpenAI キーが拒否されました",
-  "This browser cannot record audio": "このブラウザーでは音声を録音できません",
-  "Transcribing…": "文字起こし中…",
-  "Transcription failed": "文字起こしに失敗しました",
   "Use the suggestion": "提案を使う",
   "Send “{reply}”": "「{reply}」を送信",
   "Skills and files": "スキルとファイル",

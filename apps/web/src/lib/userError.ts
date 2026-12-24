@@ -1,5 +1,3 @@
-import type { SetupErrorCode, SetupStepCode } from "../../../../packages/protocol/machines.ts";
-import { LINE_BREAK_RE, type SshFailure } from "../../../../packages/protocol/ssh-failure.ts";
 import { DISK_FULL, NO_PERMISSION } from "../../../../packages/protocol/failure-causes.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { t, type Translate } from "./i18n.ts";
@@ -112,126 +110,10 @@ export function machineErrorText(words: string, translateIn: Translate): string 
   const t = translateIn;
   const known: ReadonlyArray<[string, string]> = [
     ["That PC removed this PC's access. Add it again with a new pairing link.", t("That PC removed this PC's access. Add it again with a new pairing link.")],
-    ["The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.", t("The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.")],
-    ["The Ovis helper for this PC could not be downloaded. Try again in a few minutes.", t("The Ovis helper for this PC could not be downloaded. Try again in a few minutes.")],
     ["The other PC's answer was larger than this app accepts", t("The other PC's answer was larger than this app accepts")],
     ["The other PC's answer could not be read", t("The other PC's answer could not be read")],
-    ["Start Ovis on that PC, or start a new herdr here", t("Start Ovis on that PC, or start a new herdr here")],
-    ["Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.", t("Ovis on this PC is running but not answering right now. Try it again in a moment, or start a new herdr here.")],
-    ["The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.", t("The Ovis chosen on this PC serves herdr-core from a socket that is not this SSH account's own, so it was not used. Choose again, or start a new herdr here.")],
-    ["Choosing this PC's Ovis server over SSH requires Linux or macOS", t("Choosing this PC's Ovis server over SSH requires Linux or macOS")],
-    ["Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.", t("Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.")],
-    ["This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.", t("This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.")],
-    ["This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.", t("This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.")],
-    ["Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.", t("Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.")],
-    ["Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.", t("Only Linux, macOS (x64 or arm64) and Windows (x64) PCs are supported.")],
-    ["Choose this PC's Ovis server or a running herdr session.", t("Choose this PC's Ovis server or a running herdr session.")],
-    ["A herdr session is already running on this PC. Choose it, or start a new one.", t("A herdr session is already running on this PC. Choose it, or start a new one.")],
-    ["The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again.", t("The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again.")],
-    ["That PC runs only a bridge this app started, not Ovis of its own. Install Ovis on it, then add it to your account.", t("That PC runs only a bridge this app started, not Ovis of its own. Install Ovis on it, then add it to your account.")],
-    ["Ovis is not running on that PC. Install it there, then add it to your account.", t("Ovis is not running on that PC. Install it there, then add it to your account.")],
-    ["Adding a Windows PC to your account over SSH is not supported yet. Sign in or scan the QR code on its Ovis page instead.", t("Adding a Windows PC to your account over SSH is not supported yet. Sign in or scan the QR code on its Ovis page instead.")],
-    ["Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.", t("Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.")],
-    ["That PC's Ovis is too old to be added over SSH. Update it there, then try again.", t("That PC's Ovis is too old to be added over SSH. Update it there, then try again.")],
   ];
-  // a registration path Ovis did not trust (the server's registryUnsafe): its words translated, the path kept as it is
-  const named = words.replace(/This PC's bridge registration at (.+?) is a link, or other users could change it, so Ovis did not trust it\. Fix the permissions on \1: owned by you, not writable by group or others, and not a link\./g,
-    (_sentence, path: string) => t("This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
-  // a home folder Ovis did not trust (the server's homeUnsafe, one sentence for each reason): its words translated, the path kept as it is
-  const home = named
-    .replace(/This PC's home folder (.+?) can be changed by other accounts, so Ovis did not trust it\. Run chmod g-w,o-w ~ on that PC, then try again\./g,
-      (_sentence, path: string) => t("This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }))
-    .replace(/This PC's home folder (.+?) belongs to another account, so Ovis did not trust it\. Sign in as the account that owns it, or have its owner corrected, then try again\./g,
-      (_sentence, path: string) => t("This PC's home folder {path} belongs to another account, so Ovis did not trust it. Sign in as the account that owns it, or have its owner corrected, then try again.", { path }))
-    .replace(/This PC's home folder (.+?) has an access list that lets other accounts change it, so Ovis did not trust it\. Run chmod -N ~ on that PC to remove the list, then try again\./g,
-      (_sentence, path: string) => t("This PC's home folder {path} has an access list that lets other accounts change it, so Ovis did not trust it. Run chmod -N ~ on that PC to remove the list, then try again.", { path }))
-    .replace(/Ovis could not read the owner and permissions of this PC's home folder (.+?), so it did not trust it\. Check that ls -ld ~ works on that PC, then try again\./g,
-      (_sentence, path: string) => t("Ovis could not read the owner and permissions of this PC's home folder {path}, so it did not trust it. Check that ls -ld ~ works on that PC, then try again.", { path }));
-  // a check of those folders that could not run (the server's toolMissing), and a herdr too old there (HERDR_TOO_OLD)
-  const unchecked = home.replace(/Ovis could not check this PC's home folder and ~\/\.ovis\/bridges, so it did not trust them: (.+?) cannot be found on that PC\. Install \1 there, then try again\./g,
-    (_sentence, commands: string) => t("Ovis could not check this PC's home folder and ~/.ovis/bridges, so it did not trust them: {commands} cannot be found on that PC. Install {commands} there, then try again.", { commands }))
-    .replace(/The installed herdr is incompatible\. Update it to ([\d.]+) or newer before connecting\. It was left unchanged\./g,
-      (_sentence, version: string) => t("The installed herdr is incompatible. Update it to {version} or newer before connecting. It was left unchanged.", { version }));
-  return known.reduce((text, [english, local]) => text.replaceAll(english, local), unchecked);
-}
-
-/** a prerelease (-beta, -preview): offered only as a preview, never as a plain update */
-export function previewVersion(version: string | null | undefined): boolean {
-  return version?.includes("-") === true;
-}
-
-/**
- * A failed setup's words in the app's language: from its code where the server gave one, else its English as
- * machineErrorText reads it. A prerelease target is named a preview, with a line that it
- * is a test build.
- */
-export function setupErrorLines(job: { error: string | null; error_code?: SetupErrorCode | null }, t: Translate): string[] {
-  const coded = job.error_code;
-  if (!coded) return job.error ? [machineErrorText(job.error, t)] : [];
-  const older = coded.version ? t("This PC runs its own Ovis {version}, older than this app.", { version: `v${coded.version}` }) : t("This PC runs its own Ovis, older than this app.");
-  const preview = previewVersion(coded.target);
-  const update = coded.target === null ? t("Update it to reconnect.")
-    : preview ? t("Update it to the preview version {target} to reconnect.", { target: `v${coded.target}` })
-    : t("Update it to {target} to reconnect.", { target: `v${coded.target}` });
-  return [`${older} ${update}`, ...(preview ? [t("A preview version is a test build, not a stable release.")] : [])];
-}
-
-/**
- * A setup step's words in the app's language: from its code where the server gave one, else as it came (an older
- * server's English, a PC's own notice). An own Ovis's prerelease target is named a preview, as setupErrorLines does.
- */
-export function setupStepText(job: { step: string; step_code?: SetupStepCode | null }, t: Translate): string {
-  const step = job.step_code;
-  if (!step) return job.step;
-  const ownStage = (stage: string): string => {
-    switch (stage) {
-      case "download": return t("downloading");
-      case "dependencies": return t("installing dependencies");
-      case "typecheck": return t("type-checking");
-      case "build": case "building": return t("building");
-      case "restart": case "restarting": return t("restarting");
-      default: return stage;
-    }
-  };
-  switch (step.code) {
-    case "connecting": return t("Connecting with SSH keys and ssh-agent…");
-    case "fingerprint": return t("Verify the server fingerprint");
-    case "authentication": return t("SSH authentication required");
-    case "checking": return t("Checking the remote environment…");
-    case "review": return t("Review the changes on this PC");
-    case "installing": return t("Installing on this PC…");
-    case "install_bundle": return t("Installing verified {platform} bundle…", { platform: step.platform });
-    case "install_herdr": return t("Installing herdr with its own installer…");
-    case "register_key": return t("Registering the app SSH key…");
-    case "restart_bridge": return t("Restarting the verified remote bridge…");
-    case "start_bridge": return t("Starting the remote bridge…");
-    case "own_update_ask": return step.target === null ? t("Asking this PC's own Ovis to update itself…")
-      : previewVersion(step.target) ? t("Asking this PC's own Ovis to update itself to the preview version {target}…", { target: `v${step.target}` })
-      : t("Asking this PC's own Ovis to update itself to {target}…", { target: `v${step.target}` });
-    case "own_update_running": return step.target === null ? t("This PC's own Ovis is updating itself: {stage}…", { stage: ownStage(step.stage) })
-      : previewVersion(step.target) ? t("This PC's own Ovis is updating itself to the preview version {target}: {stage}…", { target: `v${step.target}`, stage: ownStage(step.stage) })
-      : t("This PC's own Ovis is updating itself to {target}: {stage}…", { target: `v${step.target}`, stage: ownStage(step.stage) });
-    case "own_update_connect": return t("Connecting to this PC's updated Ovis…");
-    case "headless": return t("Starting without Windows sign-in…");
-    case "connected": return t("Connected");
-    case "failed": return t("Connection failed");
-    case "timed_out": return t("Connection timed out");
-    case "cancelled": return t("Cancelled");
-  }
-}
-
-export { sshFailure, type SshFailure } from "../../../../packages/protocol/ssh-failure.ts";
-
-/** An SSH failure in plain words (sshFailure), naming the host and port ssh tried, or the PC where it names none. */
-export function sshFailureText(ssh: SshFailure, name: string, t: Translate): string {
-  const where = ssh.host === null ? name : ssh.port === null ? ssh.host : `${ssh.host}:${ssh.port}`;
-  switch (ssh.reason) {
-    case "refused": return t("{where} refused the SSH connection: the PC may be off, or nothing answers on that port.", { where });
-    case "unknown-host": return t("{where} is not a name this web server can look up: check the address.", { where });
-    case "timeout": return t("{where} did not answer in time: check that the PC is on and reachable.", { where });
-    case "unreachable": return t("{where} cannot be reached from this web server: check the network.", { where });
-    case "auth": return t("{where} did not accept this web server's SSH key or password.", { where });
-  }
+  return known.reduce((text, [english, local]) => text.replaceAll(english, local), words);
 }
 
 export function userFailure(cause: unknown): UserFailure {
@@ -246,6 +128,7 @@ export function offersRetry(failure: UserFailure): boolean {
 }
 
 const FAILURE_REASON_MAX = 160;
+const LINE_BREAK_RE = /\r\n|[\r\n\u0085\u2028\u2029]/;
 
 function singleLineReason(detail: string): string | null {
   const first = detail.split(LINE_BREAK_RE).map((line) => line.trim()).find((line) => line.length > 0) ?? "";

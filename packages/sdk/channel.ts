@@ -1,4 +1,3 @@
-import { MACHINE_ACTIONS } from "../protocol/machines.ts";
 import type { ClientMessage, ClientRole, ServerMessage } from "../protocol/socket-frames.ts";
 import type { OvisSocketCloseEvent, OvisSocketMessageEvent, OvisTransport, OvisWebSocketLike } from "./transport.ts";
 
@@ -178,7 +177,7 @@ export class OvisChannel {
   setMachineEvents(enabled: boolean, notify = false): boolean {
     if (!this.machineEventsAvailable) return false;
     return this.send({
-      type: "machine-events", enabled, compact_agents: true, actions: MACHINE_ACTIONS, browser_panels: true,
+      type: "machine-events", enabled, compact_agents: true, browser_panels: true,
       ...(notify && this.machineEventsNotify ? { notify: true } : {}),
     });
   }

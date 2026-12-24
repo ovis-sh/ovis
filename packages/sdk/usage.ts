@@ -17,7 +17,6 @@ export interface UsageAccountSummary {
   readonly plan: string | null;
   readonly problem: ProviderUsage["problem"];
   readonly checked_at: string | null;
-  readonly read_on?: string;
 }
 
 export interface UsageAccountsReport {
@@ -47,7 +46,6 @@ function toAccountSummary(provider: ProviderUsage): UsageAccountSummary {
     plan: provider.plan,
     problem: provider.problem,
     checked_at: provider.checked_at,
-    ...(provider.read_on !== undefined ? { read_on: provider.read_on } : {}),
   };
 }
 

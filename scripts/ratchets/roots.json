@@ -1,9 +1,9 @@
 {
   "web": "apps/web/src",
   "host": "apps/host",
-  "shared": ["packages/protocol", "packages/crypto", "packages/mux", "packages/ghostty-wasm", "packages/account", "packages/sdk"],
+  "shared": ["packages/protocol", "packages/crypto", "packages/mux", "packages/ghostty-wasm", "packages/account", "packages/sdk", "packages/terminal"],
   "site": "apps/web/site",
-  "native": ["apps/mobile", "apps/desktop"],
+  "native": "apps/mobile",
   "scripts": ["scripts", "apps/cli"],
   "integrations": "apps/host/integrations",
   "telemetry": "apps/telemetry",

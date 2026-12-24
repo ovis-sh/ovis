@@ -1,5 +1,6 @@
 import { isMachinePath } from "../../../../packages/protocol/machines.ts";
 import type { OvisTransport } from "@ovis/sdk/host";
+import { countRequest } from "./featureUse.ts";
 import { getTransport, type Transport } from "./transport.ts";
 
 /** Scope request metadata to the current server. Native and relay pages both change transports at runtime. */
@@ -19,7 +20,9 @@ function request(page: Transport, url: string, init?: RequestInit): Promise<Resp
     }).join("");
     headers.set("x-request-id", `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`);
   }
-  return page.fetch(url, { ...init, headers });
+  const answer = page.fetch(url, { ...init, headers });
+  void Promise.resolve(answer).then(({ ok }) => countRequest(init?.method, target.pathname, ok)).catch(() => {});
+  return answer;
 }
 
 export function createWebOvisTransport(transport?: Transport): OvisTransport {

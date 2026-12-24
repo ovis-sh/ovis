@@ -10,7 +10,7 @@ let told = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let unwatch: (() => void) | null = null;
 
-/** On screen with focus, with somebody there or nobody: what the desktop app's own alerts go by (notifications.ts), as whoever reads there needs none. */
+/** On screen with focus, with somebody there or nobody. */
 export function pageInFront(): boolean {
   return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
 }

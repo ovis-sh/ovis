@@ -54,7 +54,7 @@ async function hosted() {
   function Hosted() {
     const rows = useSyncExternalStore(others.subscribe, others.rows);
     return <PagePcs shown><MachineSidebar machines={[...rows]} actions={actions} selectedMachineId="local" selectedPaneId={null}
-      activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop} /></PagePcs>;
+      activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onUsageLogin={noop} /></PagePcs>;
   }
   await page.render(<SettingsProvider><Hosted /></SettingsProvider>);
   await until(() => state.session !== null, "the tree's session opened after the first check answered");
@@ -121,7 +121,7 @@ function ownTree() {
   const machine = { ...self, server_id: own };
   const draw = (row: Machine, { carrierLost = false, shown = false, watching = false } = {}) => page.render(<SettingsProvider><PagePcs shown={shown} carrierLost={carrierLost} watching={watching}>
     <MachineSidebar machines={[row]} actions={actions} selectedMachineId="local" selectedPaneId={null} watching={watching}
-      activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop}
+      activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onUsageLogin={noop}
       carrierLost={carrierLost ? { at: Date.now(), retry: noop } : null} /></PagePcs></SettingsProvider>);
   const ownCheck = () => page.one('section[aria-label="PC Desk"]').querySelector<HTMLButtonElement>("button.machine-recheck");
   const press = async () => {

@@ -30,6 +30,7 @@ import { displayPaneTitle } from "../components/SidebarParts.tsx";
 import { useHeaderConnection, type HeaderConnection } from "./headerConnection.ts";
 import { CarrierDownError, getTransport } from "./transport.ts";
 import { optimisticRoster } from "./optimisticRoster.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 import type { usePreferencesSync } from "./preferencesSync.ts";
 import type { useAlertSignals } from "./useAlertSignals.ts";
 
@@ -506,6 +507,7 @@ export function useRosterEvents({ onPaneMoved, onRosterOpened, machineSessions, 
         splitOthers: splitShownRef.current ? otherTargets(splitRef.current) : [], linkPending: pendingLink.current !== null,
         busy: deviceInUse(selectionRef.current), ownMove: movingHerdrFocusOn(machine.id),
       })) {
+        tally(() => usageCounters.paneUse("herdr_focus_followed", machine.id));
         selectionHint.current = null;
         onGo?.(machine.id, message.pane_id);
         setSelectedPaneId(message.pane_id);

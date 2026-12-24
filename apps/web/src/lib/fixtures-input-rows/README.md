@@ -5,8 +5,7 @@ checks off and no account where it could run without one.
 
 - `<agent>/<command>-<state>-<cols>.ansi`: one screen as `herdr pane read --format ansi` gave it
   (SGR only, one line per row). States: `idle` before the send, `open` with the command's screen
-  up, `closed` after Escape (`closed-q` after `q`), and a few named states (`open-early`,
-  `open-loading10s`, `typed-autocomplete`, `after-first-enter`).
+  up, `closed` after Escape (`closed-q` after `q`), and `typed-autocomplete`.
 - `<agent>/<name>.frames.jsonl`: herdr observe frames (`terminal.frame`) decoded to text, one per
   line as `{cols, rows, data}`. Each frame is one synchronized-update block, as the attach stream
   draws it.

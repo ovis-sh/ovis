@@ -826,7 +826,7 @@ export class HerdrSocket {
     this.conn.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit, announcementOwed: keepSize || this.conn.mode === "observe" });
     this.send({ type: "attach", pane_id: paneId, cols, rows, flow_control: "ack", compress: TERMINAL_ZSTD, ...(windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(keepSize ? { keep_size: true } : {}) });
     if (this.conn.conversationWanted.has(paneId) && this.conn.features.has("conversation-watch")) {
-      this.send({ type: "conversation-watch", pane_id: paneId, enabled: true, visible_cards: true });
+      this.send({ type: "conversation-watch", pane_id: paneId, enabled: true });
     }
     if (this.conn.stopped) {
       this.conn.stopped = false;
@@ -841,7 +841,7 @@ export class HerdrSocket {
     if (enabled) this.conn.conversationWanted.add(paneId);
     else this.conn.conversationWanted.delete(paneId);
     if (this.conn.attached.has(paneId) && this.conn.features.has("conversation-watch")) {
-      this.send({ type: "conversation-watch", pane_id: paneId, enabled, ...(enabled ? { visible_cards: true } : {}) });
+      this.send({ type: "conversation-watch", pane_id: paneId, enabled });
     }
   }
 
