@@ -82,11 +82,12 @@ it("says how the letters of an old text are written, which nobody edits, and giv
     "b0a1b3aab4d91a",
   ];
   for (const [i, text] of old.entries()) expect(await of(`g${i}.txt`, hex(text))).toEqual(["text/plain; charset=euc-kr", "GET"]);
-  // Russian, Japanese and French ones of that time are none of these
+  // Russian, Japanese and French ones of that time are none of these: of the first two hardly a letter could be read
   const others = ["cff0e8e2e5f22c20fdf2ee20eee1fbf7edfbe920f0f3f1f1eae8e920f2e5eaf1f22e20deebff20e820dff8e020f7e8f2e0fef220e6f3f0ede0eb2e0a", "a4b3a4eca4cfb8c5a4a4c6fccbdcb8eca4cecab8becfa4c7a4b9a1a3b4c1bbfaa4e2beafa4b7a4a2a4eaa4dea4b9a1a30a", "44e96ae02076753a20e0206c61206372e86d65206272fb6ce9652c20e96ce876652e0a"];
-  for (const [i, text] of others.entries()) expect(await of(`h${i}.txt`, hex(text))).toEqual(["text/plain; charset=utf-8", "GET"]);
+  expect(await Promise.all(others.map((text, i) => of(`h${i}.txt`, hex(text))))).toEqual([["application/octet-stream", "GET"], ["application/octet-stream", "GET"], ["text/plain; charset=utf-8", "GET"]]);
   // what a program wrote for itself is no text, however little of it there is
   expect(await of("i.bin", [...korean, 0x02, 0x17, ...korean])).toEqual(["application/octet-stream", "GET"]);
+  expect(await of("k.bin", [0x89, 0xa2, 0xc3, 0xf0, 0x9b, 0x41, 0xe2, 0x85, 0xd0, 0x99, 0xff, 0x7a, 0xaa, 0x84, 0xc1, 0x92])).toEqual(["application/octet-stream", "GET"]);
   // a page from before this takes every text for UTF-8: it is told of none
   expect((await files.read(join(shop, "old/a.txt"), shop)).headers.get("content-type")).toBe("application/octet-stream");
   expect([await of("e.txt", "가나다\n"), await of("f.txt", [...korean, 0])]).toEqual([["text/plain; charset=utf-8", "GET, PUT"], ["application/octet-stream", "GET"]]);

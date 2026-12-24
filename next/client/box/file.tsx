@@ -78,12 +78,15 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
     const before = last.current;
     last.current = opened;
     if (!before || before.tag === opened.tag || edit?.tag !== before.tag || edit.text !== before.text) return;
-    setEdit({ tag: opened.tag, text: opened.text });
+    // a key that is pressed just now comes first
+    setEdit((now) => now === edit ? { tag: opened.tag, text: opened.text } : now);
     void keep(key, undefined, (now) => (now as Edit | undefined)?.text === edit.text && (now as Edit).tag === edit.tag);
   }, [opened]);
 
-  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
   const given = { pc, pane, path, ends, again };
+  // a file that is gone, or is none that can be read here any more, takes nothing from whoever writes in it: behind that stands what was read last. Without it nobody knows how its lines end, and it is not saved
+  if (edit && opened && opened.kind !== "text" && edit.text !== last.current?.text) return <Editor {...given} opened={last.current ?? { kind: "text", text: "", tag: edit.tag, ends: "\n", editable: false }} gone={none?.why ?? "failed"} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} />;
+  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
@@ -130,8 +133,9 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   </Frame>;
 }
 
-function Editor({ opened, edit, write, settle, setEdit, onSaved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit) => void; settle: (text: string, edit?: Edit | null) => void; setEdit: (edit: Edit | null) => void; onSaved: (opened: Text) => void }) {
-  const { pc, pane, path, ends } = given, narrow = useNarrow();
+/** `gone`: why the file is not there now. */
+function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given }: Given & { opened: Text; gone?: string; edit: Edit; write: (edit: Edit) => void; settle: (text: string, edit?: Edit | null) => void; setEdit: (edit: Edit | null) => void; onSaved: (opened: Text) => void }) {
+  const { pc, pane, path, ends, again } = given, narrow = useNarrow();
   const [state, setState] = useState<"saving" | { why: string } | null>(null), [theirs, setTheirs] = useState<Text | null>(null);
   const changed = edit.text !== opened.text, { editing } = ends;
   useEffect(() => { editing?.(true); return () => editing?.(false); }, [editing]);
@@ -164,17 +168,19 @@ function Editor({ opened, edit, write, settle, setEdit, onSaved, ...given }: Giv
       setState(now?.kind === "text" ? null : result);
     } catch { setState({ why: "connection" }); }
   }
-  const drop = (): void => { setEdit(null); settle(edit.text); };
+  // what stands there may have changed without a word since
+  const drop = (): void => { setEdit(null); settle(edit.text); again(); };
 
   return <Frame icon={Pencil} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
     <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { if (!changed || confirm(t.dropEdit)) drop(); }}>{t.cancel}</button>
-    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
+    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed || (gone !== undefined && !opened.editable)} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
   </>}>
-    {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
+    {state && state !== "saving" ? <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>
+      : gone !== undefined && <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.noFile[gone as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { drop(); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
     <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-field/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
       value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
-      onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed) void store(edit.tag); } }} />
+      onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed && (gone === undefined || opened.editable)) void store(edit.tag); } }} />
   </Frame>;
 }
 
