@@ -79,7 +79,7 @@ export function StoppedAll({ pcs }: { pcs: readonly PcView[] }) {
     </span>
     {said && <p className="basis-full text-blocked" role="alert">{said}</p>}
     {choosing && <ul className="max-h-[40vh] basis-full overflow-y-auto overscroll-contain" aria-label={WORDS.list}>{offers.map((one) => <li key={`${one.pc.address}|${one.pane}`} className="flex flex-wrap items-center gap-x-2 py-0.5">
-      <Mark agent={one.agent} /><span className="min-w-40 flex-1 truncate">{many && `${one.pc.name} · `}{WORDS.in(one.agent.name, nameOf(paneOf(one.pc, one.pane)!.folder))}<small className="ml-2 text-xs text-dim">{WORDS.about(clock(one.at))}</small></span>
+      <Mark agent={one.agent} /><span className="flex min-w-40 flex-1 flex-wrap items-baseline gap-x-2"><span>{many && `${one.pc.name} · `}{WORDS.in(one.agent.name, nameOf(paneOf(one.pc, one.pane)!.folder))}</span><small className="text-xs text-dim">{WORDS.about(clock(one.at))}</small></span>
       <Earlier {...one} /><button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", [one])}>{WORDS.restore}</button>
     </li>)}</ul>}
   </Line>;

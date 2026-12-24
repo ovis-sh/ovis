@@ -72,7 +72,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
-    {!narrow && <Restarted pcs={pcs} />}
+    {!narrow && shown?.Screen !== PaneScreen && <Restarted pcs={pcs} />}
     {shown || !narrow ? <div className="min-h-0 flex-1">{screen}</div> : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
   </div></Beside>;
