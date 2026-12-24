@@ -952,6 +952,32 @@ export const WAYS: Ways = {
     await see(page.locator(".composer").getByRole("button", { name: "Plan: 1 of 2 done · Lock up" }));
   } },
 
+  "the pages Claude put on the web are a button of the box for who turned that on, and each opens in a tab of its own": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.work.set("pay", { tasks: [], plan: [], pages: [{ url: "https://claude.ai/code/artifact/a-1", title: "The plan", at: Date.now() - 3.5 * 3_600_000 }, { url: "https://claude.ai/artifact/b_2", title: null, at: null }] });
+    await open();
+    await see(box(page));
+    const chip = page.locator(".composer").getByRole("button", { name: "2 artifacts" }), all = page.getByRole("dialog", { name: "Artifacts" });
+    await until(() => pc.worked > 0);
+    await Bun.sleep(300);
+    equal(await chip.count(), 0);
+    await page.addInitScript(`localStorage["ovis:composer-artifacts"] = "true"`);
+    await page.reload();
+    await tap(chip);
+    await see(all.getByText("3h ago"));
+    const link = all.getByRole("link", { name: "The plan" });
+    deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], ["https://claude.ai/code/artifact/a-1", "_blank"]);
+    await see(all.getByRole("link", { name: "https://claude.ai/artifact/b_2" }));
+    await page.keyboard.press("Escape");
+    await gone(all);
+    // with something beside the answer there are two
+    pc.work.set("pay", { tasks: [], plan: [{ title: "Sweep", state: "now", began: null, ended: null }], pages: [{ url: "https://claude.ai/artifact/b_2", title: "The till", at: null }] });
+    pc.change("pay", { status: "working" });
+    await see(page.locator(".composer").getByRole("button", { name: "Plan: 0 of 1 done · Sweep" }));
+    await tap(page.locator(".composer").getByRole("button", { name: "1 artifact" }));
+    await see(all.getByRole("link", { name: "The till" }));
+  } },
+
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const names = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.5", "gpt-5.4", "gpt-5.3", "anthropic/claude-opus-5-6"], models = names.map((id) => ({ id, name: id, efforts: ["low", "high"], usual: null }));
     pc.gone("question:q1");

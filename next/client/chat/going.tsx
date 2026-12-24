@@ -1,13 +1,14 @@
-/** What an agent works through beside its answer, at the message box: the plan it keeps, and what it started in the background. The looks are the old client's. */
+/** What an agent works through beside its answer, at the message box: the plan it keeps, what it started in the background, and the pages it put on the web. The looks are the old client's. */
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, type LucideIcon } from "lucide-react";
-import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { type Pane, type Step, type Task, Work } from "../../protocol/v1.ts";
+import { AppWindow, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, ExternalLink, Layers, ListChecks, type LucideIcon } from "lucide-react";
+import { type ReactNode, type Ref, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type Page, type Pane, type Step, type Task, Work } from "../../protocol/v1.ts";
 import { within } from "../outbox.ts";
 import { StatusSign, useNarrow, useNow } from "../parts.tsx";
+import { settings } from "../settings.ts";
 import { Sheet } from "../sheet.tsx";
 import { fetch } from "../way.ts";
-import { spent } from "../words.ts";
+import { since, spent } from "../words.ts";
 import { more } from "./more-words.ts";
 import { t } from "./words.ts";
 
@@ -51,43 +52,54 @@ const SIGNS: Readonly<Record<State, [LucideIcon, string]>> = {
   failed: [CircleX, "text-blocked"], lost: [CircleAlert, "text-blocked"], cancelled: [CircleSlash, "text-dim"],
 };
 
-/** How far the plan is and how many run in the background. A press shows all of it. `seen`: this chat is on the screen. `live`: its PC is there. */
+/** How far the plan is and how many run in the background, and beside it how many pages were put on the web, for who wants to know. A press shows all of it. `seen`: this chat is on the screen. `live`: its PC is there. */
 export function Going({ at, pane, seen, live }: { at: string; pane: Pane; seen: boolean; live: boolean }) {
-  const work = useWork(at, pane, useShown() && seen && live), narrow = useNarrow(), [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
-  const { tasks, plan } = work ?? { tasks: [], plan: [] }, none = tasks.length + plan.length === 0;
-  useEffect(() => { if (none || !seen) setOpen(false); }, [none, seen]);
-  if (none) return null;
+  const { tasks, plan, pages = [] } = useWork(at, pane, useShown() && seen && live) ?? { tasks: [], plan: [] };
+  return <>
+    {tasks.length + plan.length > 0 && <Beside tasks={tasks} plan={plan} pane={pane} seen={seen} />}
+    {settings.artifacts && pages.length > 0 && <Chip label={more.pages} says={more.pagesOf(pages.length)} look="text-dim hover:bg-hover" seen={seen} inside={(ref) => <Pages ref={ref} pages={pages} />}>
+      <AppWindow size={14} className="flex-none" /><span><span className="@min-[28rem]:hidden">{pages.length}</span><span className="hidden @min-[28rem]:inline">{more.pagesOf(pages.length)}</span></span></Chip>}
+  </>;
+}
+
+function Beside({ tasks, plan, pane, seen }: Pick<Work, "tasks" | "plan"> & { pane: Pane; seen: boolean }) {
   const run = tasks.filter(({ state }) => state === "runs").length, done = plan.filter(({ state }) => state === "done").length, current = plan.find(({ state }) => state === "now")?.title;
   const works = pane.status === "working" && !pane.background, goesOn = run > 0 || done < plan.length;
   const label = plan.length === 0 ? more.behind : tasks.length === 0 ? more.plan : more.planAndBehind;
   const says = [...plan.length > 0 ? [`${more.plan}: ${more.doneOf(done, plan.length)}`] : [], ...current ? [current] : [], ...run > 0 ? [more.run(run)] : plan.length === 0 ? [more.behind] : []].join(" · ");
-  const inside = <All ref={list} tasks={tasks} plan={plan} done={done} />;
+  return <Chip label={label} says={says} look={!goesOn ? "text-dim hover:bg-hover" : pane.status === "blocked" ? "bg-blocked-soft text-blocked" : works ? "bg-working-soft text-working" : "bg-pill text-text"} seen={seen} inside={(ref) => <All ref={ref} tasks={tasks} plan={plan} done={done} />}>
+    {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[24rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className="hidden max-w-56 truncate @min-[40rem]:block">· {current}</span>}</>}
+    {plan.length > 0 && run > 0 && <i className="hidden h-4 w-px flex-none bg-current opacity-40 @min-[24rem]:block" />}
+    {(run > 0 || plan.length === 0) && <>{run > 0 ? <StatusSign status="working" background={!works} /> : <Layers size={14} className="flex-none" />}
+      <span className={`flex-none ${plan.length > 0 ? "hidden @min-[24rem]:block" : ""}`}>{run > 0 && <span className={plan.length > 0 ? "" : "@min-[28rem]:hidden"}>{run}</span>}{plan.length === 0 && <span className="hidden @min-[28rem]:inline">{run > 0 ? more.run(run) : more.behind}</span>}</span></>}
+  </Chip>;
+}
+
+/** A chip in the row of the box, whose press opens what is `inside`: over the box, or from below in a narrow window. */
+function Chip({ label, says, look, seen, inside, children }: { label: string; says: string; look: string; seen: boolean; inside: (list: Ref<HTMLDivElement>) => ReactNode; children: ReactNode }) {
+  const narrow = useNarrow(), [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!seen) setOpen(false); }, [seen]);
   return <>
     <Popover.Root open={open && !narrow} onOpenChange={setOpen}>
-      <Popover.Trigger ref={button} aria-label={says} title={says} className={`relative flex h-8.5 flex-none items-center gap-1.5 rounded-full px-2.5 text-xs tabular-nums touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 ${!goesOn ? "text-dim hover:bg-hover" : pane.status === "blocked" ? "bg-blocked-soft text-blocked" : works ? "bg-working-soft text-working" : "bg-pill text-text"}`}>
-        {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[24rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className="hidden max-w-56 truncate @min-[40rem]:block">· {current}</span>}</>}
-        {plan.length > 0 && run > 0 && <i className="hidden h-4 w-px flex-none bg-current opacity-40 @min-[24rem]:block" />}
-        {(run > 0 || plan.length === 0) && <>{run > 0 ? <StatusSign status="working" background={!works} /> : <Layers size={14} className="flex-none" />}
-          <span className={`flex-none ${plan.length > 0 ? "hidden @min-[24rem]:block" : ""}`}>{run > 0 && <span className={plan.length > 0 ? "" : "@min-[28rem]:hidden"}>{run}</span>}{plan.length === 0 && <span className="hidden @min-[28rem]:inline">{run > 0 ? more.run(run) : more.behind}</span>}</span></>}
-      </Popover.Trigger>
+      <Popover.Trigger ref={button} aria-label={says} title={says} className={`relative flex h-8.5 flex-none items-center gap-1.5 rounded-full px-2.5 text-xs tabular-nums touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 ${look}`}>{children}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner anchor={() => button.current?.closest("form") ?? null} side="top" align="start" sideOffset={8} collisionPadding={8} className="z-10">
-          <Popover.Popup initialFocus={list} aria-label={label} className="flex max-h-[min(var(--available-height),26rem)] w-(--anchor-width) flex-col overflow-hidden rounded-lg border border-hair-strong bg-pop text-text shadow-menu outline-none">{inside}</Popover.Popup>
+          <Popover.Popup initialFocus={list} aria-label={label} className="flex max-h-[min(var(--available-height),26rem)] w-(--anchor-width) flex-col overflow-hidden rounded-lg border border-hair-strong bg-pop text-text shadow-menu outline-none">{inside(list)}</Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-    {open && narrow && <Sheet label={label} open onClose={() => { setOpen(false); button.current?.focus({ preventScroll: true }); }} focus={() => list.current}>{inside}</Sheet>}
+    {open && narrow && <Sheet label={label} open onClose={() => { setOpen(false); button.current?.focus({ preventScroll: true }); }} focus={() => list.current}>{inside(list)}</Sheet>}
   </>;
 }
 
-const HEAD = "flex items-baseline gap-2 px-2 pt-2 pb-1 text-xs font-medium text-dim";
+const HEAD = "flex items-baseline gap-2 px-2 pt-2 pb-1 text-xs font-medium text-dim", LIST = "min-h-0 overflow-y-auto overscroll-contain p-1 outline-none max-wide:px-2 max-wide:pb-4 [scrollbar-width:thin]";
 
-function All({ ref, tasks, plan, done }: Work & { ref: Ref<HTMLDivElement>; done: number }) {
+function All({ ref, tasks, plan, done }: Pick<Work, "tasks" | "plan"> & { ref: Ref<HTMLDivElement>; done: number }) {
   const run = tasks.filter(({ state }) => state === "runs"), ended = tasks.filter(({ state }) => state !== "runs"), failed = ended.filter(({ state }) => state === "failed" || state === "lost").length;
   const [unfolded, unfold] = useState(run.length + plan.length === 0), Fold = unfolded ? ChevronDown : ChevronRight;
   return (
     // its beginning is what whoever opens it reads first, and not what could be pressed at its end
-    <div ref={ref} tabIndex={-1} className="min-h-0 overflow-y-auto overscroll-contain p-1 outline-none max-wide:px-2 max-wide:pb-4 [scrollbar-width:thin]">
+    <div ref={ref} tabIndex={-1} className={LIST}>
       {plan.length > 0 && <section aria-label={more.plan}>
         <h3 className={HEAD}>{more.plan}<span className="font-normal tabular-nums">{more.doneOf(done, plan.length)}</span></h3>
         <i className="mx-2 mb-1.5 block h-1 overflow-hidden rounded-full bg-key"><i className={`block h-full rounded-full ${done === plan.length ? "bg-done" : "bg-working"}`} style={{ width: `${done / plan.length * 100}%` }} /></i>
@@ -109,6 +121,16 @@ function Row({ title, state, began, ended }: Pick<Task, "title" | "began" | "end
   return <li className="flex gap-2 px-2 py-1" data-state={state}><Sign size={14} className={`mt-0.75 flex-none ${tint}`} aria-hidden />
     <span className="flex min-w-0 flex-col text-sm"><span className={`wrap-anywhere ${state === "open" ? "text-dim" : ""}`}>{title}</span>
       <span className="text-xs text-dim tabular-nums">{more.states[state]}{began !== null && state !== "lost" && (goesOn ? <Since at={began} /> : ended !== null && <> · {spent(ended - began)}</>)}</span></span></li>;
+}
+
+/** Each by its title, with when it was put there last. */
+function Pages({ ref, pages }: { ref: Ref<HTMLDivElement>; pages: readonly Page[] }) {
+  const now = useNow(60_000);
+  return <div ref={ref} tabIndex={-1} className={LIST}>
+    <h3 className={HEAD}>{more.pages}</h3>
+    <ul>{pages.map(({ url, title, at }) => <li key={url}><a href={url} target="_blank" rel="noreferrer" className="flex gap-2 rounded-md px-2 py-1 hover:bg-hover touch:min-h-11">
+      <AppWindow size={14} className="mt-0.75 flex-none text-dim" aria-hidden /><span className="flex min-w-0 flex-1 flex-col text-sm"><span className="wrap-anywhere">{title ?? url}</span>{at !== null && <span className="text-xs text-dim">{since(at, now)}</span>}</span><ExternalLink size={14} className="flex-none self-center text-dim" aria-hidden /></a></li>)}</ul>
+  </div>;
 }
 
 /** How long it goes on by now. */

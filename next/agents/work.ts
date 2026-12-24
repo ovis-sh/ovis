@@ -1,4 +1,4 @@
-import type { Step, Task } from "../protocol/v1.ts";
+import type { Page, Step, Task } from "../protocol/v1.ts";
 import type { Told } from "./jsonl.ts";
 import { summaryOf } from "./summary.ts";
 
@@ -10,8 +10,8 @@ export interface GoesOn {
   wakes?: number;
 }
 
-/** So many steps of a plan are kept, and so many things that have ended. */
-const STEPS = 100, ENDED = 10;
+/** So many steps of a plan are kept, so many things that have ended, and so many pages. */
+const STEPS = 100, ENDED = 10, PAGES = 100;
 
 type Call = Extract<Told, { type: "call" }>;
 type Kind = Pick<Call, "apart" | "until">;
@@ -21,7 +21,9 @@ export class Work {
   /** By its name, with the turn that started it. The one that began or ended last stands last. */
   readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
-  readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
+  readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "page"> & Kind>();
+  /** By its address, each page that was put on the web. The one of the last time stands last. */
+  readonly #pages = new Map<string, Page>();
   #plan = new Map<string, Step>();
   #turn = 0;
   #wakes: number | undefined;
@@ -37,7 +39,7 @@ export class Work {
     if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
     if (item.type === "call") {
       this.#over = false;
-      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, apart: item.apart, until: item.until });
+      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, page: item.page, apart: item.apart, until: item.until });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
     else if (item.type === "began") for (const { id, title } of item.tasks) this.#began(id, title, item.at);
@@ -57,9 +59,15 @@ export class Work {
     }
   }
 
-  #answered({ call, background, waits }: Extract<Told, { type: "answer" }>): void {
-    const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
+  #answered({ call, background, waits, page }: Extract<Told, { type: "answer" }>): void {
+    const { title, at = null, page: file, ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
+    if (page && file !== undefined) {
+      const { url } = page, named = page.title ?? this.#pages.get(url)?.title ?? (file || null);
+      this.#pages.delete(url);
+      this.#pages.set(url, { url, title: named?.slice(0, 300) ?? null, at });
+      if (this.#pages.size > PAGES) this.#pages.delete([...this.#pages.keys()][0]!);
+    }
     if (waits) this.#waits = { began: at };
     if (background) this.#began(background, title ?? background, at, kind);
   }
@@ -104,6 +112,8 @@ export class Work {
       .map(({ turn: _turn, apart: _apart, until: _until, ...task }) => task);
   }
   get plan(): Step[] { return [...this.#plan.values()]; }
+  /** The pages it has put on the web, the last one first. */
+  get pages(): Page[] { return [...this.#pages.values()].reverse(); }
 }
 
 const runs = ({ state, until = Infinity }: Pick<Task, "state"> & Kind): boolean => state === "runs" && until > Date.now();

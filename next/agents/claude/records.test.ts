@@ -62,6 +62,23 @@ it("shows the files that Claude handed over among its words, and none that did n
   ]);
 });
 
+it("lists the pages that Claude put on the web, each once with its last name", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = "https://claude.ai/code/artifact/a-1";
+  const puts = (id: string, input: Json): Json => line({ type: "assistant", timestamp: `2026-12-24T03:00:0${id}Z`, message: { content: [{ type: "tool_use", id, name: "Artifact", input }] } });
+  const says = (id: string, toolUseResult: unknown, content = "", more: Json = {}): Json => line({ type: "user", toolUseResult, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...more }] } });
+  writeFileSync(file, [
+    puts("1", { file_path: "/shop/plan.html" }), says("1", { url: at, title: "The plan" }),
+    // its address stands only in the words of the answer, and nobody named it
+    puts("2", { action: "publish", file_path: "/shop/till.html" }), says("2", "Published", "It is at https://claude.ai/artifact/b_2, for you only"),
+    // put there again, under a name that it had before
+    puts("3", { file_path: "/shop/plan.html" }), says("3", { url: `${at}?from=shop` }),
+    // none of these puts one there
+    puts("4", { action: "read", url: at }), says("4", { url: "https://claude.ai/artifact/c" }), puts("5", { asset: true, file_path: "/shop/a.png" }), says("5", { url: "https://claude.ai/artifact/d" }),
+    puts("6", { file_path: "/shop/e.html" }), says("6", { url: "https://claude.ai/artifact/e" }, "", { is_error: true }), puts("7", { file_path: "/shop/f.html" }), says("7", { url: "https://example.com/artifact/f" }),
+  ].map((value) => `${JSON.stringify(value)}\n`).join(""));
+  expect((await records.work!(file, true)).pages).toEqual([{ url: at, title: "The plan", at: Date.parse("2026-12-24T03:00:03Z") }, { url: "https://claude.ai/artifact/b_2", title: "till.html", at: Date.parse("2026-12-24T03:00:02Z") }]);
+});
+
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
 const body = "[Subagent hand-back] The text below is the final report of a subagent.\n  **No.** The path is not cheaper.";
 const handback = (): Json => user(`Another Claude session sent a message:\n${body}`, { isMeta: true, origin: { kind: "peer", from: "a1", senderTaskId: "a1", name: "general-purpose", body } });

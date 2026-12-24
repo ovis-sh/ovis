@@ -433,8 +433,11 @@ export type Task = z.infer<typeof Task>;
 /** A step of the plan an agent keeps: still open, what it does now, or done. */
 export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
 export type Step = z.infer<typeof Step>;
-/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
-export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+/** A page that an agent has put on the web. */
+export const Page = z.object({ url: z.string(), title: z.nullable(z.string()), at: z.nullable(time) });
+export type Page = z.infer<typeof Page>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; and the pages it has put on the web, the last one first. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step), pages: z.optional(z.array(Page)) });
 export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */

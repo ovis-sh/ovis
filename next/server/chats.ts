@@ -112,7 +112,7 @@ export class Chats {
     const { pids, chat } = await this.find(pane), told = await chat?.records.work?.(chat.record, true), now = Date.now();
     if (!told) return { tasks: [], plan: [] };
     const tasks = told.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, pids) : 0);
-    return { plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
+    return { ...told.pages.length > 0 && { pages: told.pages }, plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
   }
 
   /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */
