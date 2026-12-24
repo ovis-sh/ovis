@@ -170,7 +170,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     async state(pane) {
       const isIt = (agent: z.infer<typeof Agent>): boolean => ids.told(agent) === pane;
       const one = await ask("agent.get", { target: ids.own(pane) }).then((said) => OneAgent.parse(said).agent, (error: unknown) => { if (error instanceof Refusal && error.kind === "agent_not_found") return null; throw error; });
-      // none is there, or it went to another workspace since all panes were read: then herdr knows it by another id, and its terminal tells which it is
+      // none is there, or another one by now, as herdr gives ids again; or it went to another workspace since all panes were read: then herdr knows it by another id, and its terminal tells which it is
       const found = one && isIt(one) ? one : Agents.parse(await ask("agent.list")).agents.find(isIt);
       return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: markOf(found), since: null } : null;
     },

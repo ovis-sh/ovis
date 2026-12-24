@@ -103,10 +103,11 @@ describe("the list of a real runtime", () => {
     await furnish(live);
     const { panes } = await live.runtime.read(), of = (there: boolean): string => panes.find(({ agent }) => Boolean(agent) === there)!.id;
     const asked: string[] = [], path = join(live.root, "between");
+    let heard = (said: string): string => said;
     using _between = Bun.listen({ unix: path, socket: { data(socket, line) {
       const { method, params } = JSON.parse(line.toString()) as { method: string; params: object };
       asked.push(method);
-      void ask(live.socket, method, params).then((result) => ({ result }), ({ message, kind }: Refusal) => ({ error: { message, code: kind } })).then((said) => socket.end(`${JSON.stringify(said)}\n`));
+      void ask(live.socket, method, params).then((result) => ({ result }), ({ message, kind }: Refusal) => ({ error: { message, code: kind } })).then((said) => socket.end(`${heard(JSON.stringify(said))}\n`));
     } } });
     const runtime = connect(path);
     await runtime.read();
@@ -116,7 +117,12 @@ describe("the list of a real runtime", () => {
     expect(await runtime.state(of(false))).toBeNull();
     await ask(live.socket, "pane.move", { pane_id: of(true), destination: { type: "new_workspace" } });
     expect((await runtime.state(of(true)))?.status).toBe("blocked");
-  });
+    // herdr gives ids again: another pane has the first one by now, and its agent is not the one that was asked for
+    await runtime.read();
+    const { agents: [moved] } = await ask(live.socket, "agent.list") as { agents: { pane_id: string; terminal_id: string }[] };
+    heard = (said) => said.replaceAll(`"${moved!.pane_id}"`, JSON.stringify(of(true))).replaceAll(moved!.terminal_id, "another");
+    expect(await runtime.state(of(true))).toBeNull();
+  }, 60_000);
 
   it.skipIf(!herdr!.here)("herdr: says of which agent nothing is above what shows, as of one that takes the whole screen", async () => {
     await using live = await herdr!.start();
