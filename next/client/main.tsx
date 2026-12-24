@@ -131,6 +131,7 @@ function followKeyboard(): void {
 /** Without a chat on the screen it comes after the list, for the first tap on a row, and to be there while the PC is off. */
 const fetchChat = (): void => { useChat.get().catch(() => {}); };
 
+const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
@@ -173,12 +174,12 @@ async function start(): Promise<void> {
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
   const news = new News(all, outbox);
-  createRoot(document.getElementById("root")!).render(<StrictMode><Held instead={pageBroke}><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
+  root.render(<StrictMode><Held instead={(_, error) => pageBroke(error)}><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-void start();
+start().catch((error: unknown) => { console.error(error); root.render(pageBroke(error)); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
 setTimeout(() => {

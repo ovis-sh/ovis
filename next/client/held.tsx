@@ -31,7 +31,7 @@ export const Broken = ({ again, error, children }: { again: () => void; error: u
 </div>;
 
 /** Nothing of the page is left: it is loaded anew, or the earlier screens are there. */
-export const pageBroke = (_: () => void, error: unknown): ReactNode => <main className="flex h-full flex-col bg-panel">
+export const pageBroke = (error: unknown): ReactNode => <main className="flex h-full flex-col bg-panel">
   <Broken again={() => location.reload()} error={error}><h1 className="font-semibold text-strong">{t.pageBroke}</h1></Broken>
   <a className="mx-auto mb-[calc(2rem+env(safe-area-inset-bottom,0px))] flex min-h-11 items-center px-3 text-sm text-accent" href={today()}>{t.openInOld}</a>
 </main>;
