@@ -46,9 +46,9 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
           <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{workspace ? t.newIn(workspace.name) : t.newWork}</h1>
         </div>
       </header>
-      {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered}>{choice}</Form>
+      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
-        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
+        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
   );
 }
