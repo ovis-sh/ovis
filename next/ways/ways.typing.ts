@@ -6,7 +6,7 @@ import { type Device, until, type Ways } from "./ways.ts";
 type Edit = [type: string, data: string, back: number];
 /** One recorded key with its edits; Safari makes them before it tells of the key. A keydown the terminal cancels makes none. */
 interface Key { key: string; keyCode: number; press?: string; edits: Edit[]; first?: "edits" }
-type Step = string | Key | { edits: Edit[] } | { compose: string[]; commit: string | null } | { again: string };
+type Step = string | Key | { edits: Edit[] } | { compose: string[]; commit?: string | null } | { again: string };
 
 // Safari on a Mac: the edit first, then its keydown 229; no composition events
 const safari = (...parts: string[]): Step[] => parts.map((part, at) => ({ key: part, keyCode: 229, first: "edits", edits: [[at === 0 ? "insertText" : "insertReplacementText", part, at === 0 ? 0 : 1]] }));
@@ -21,6 +21,7 @@ const pick = (key: string, keyCode: number, candidate: string): Step => ({ key, 
 const letters = (text: string): Step => ({ edits: Array.from(text).map((letter): Edit => ["insertText", letter, 0]) });
 const HAN = ["ㅎ", "하", "한"], GEUL = ["ㄱ", "그", "글"];
 const composed: Step[] = [{ compose: HAN, commit: "한" }, { compose: GEUL, commit: "글" }];
+const open: Step[] = [{ compose: HAN, commit: "한" }, { compose: GEUL }];
 
 const mac = (version: string): string => `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${version} Safari/605.1.15`;
 const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device; size: { width: number; height: number }; types: Record<string, [steps: Step[], line: string]> }> = {
@@ -44,12 +45,12 @@ const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device; size:
   } },
   "Android Chrome": { on: "chromium", device: { platform: "Linux armv81", touch: 5, userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36" }, size: { width: 390, height: 760 }, types: {
     "한글, space": [[...composed, "Space"], "한글 "],
-    "한글, Enter with the syllable open": [[...composed, "Enter"], "한글⏎"],
+    "한글, Enter with the syllable open": [[...open, "Enter"], "한글⏎"],
     "a suggestion replaces the word typed": [[{ compose: ["t", "te", "teh"], commit: "the" }, "Space"], "the "],
     "SwiftKey: tes, test, test, space": [[letters("tes"), { again: "test" }, { again: "test" }, letters(" ")], "test "],
   } },
   "Desktop Chrome": { on: "chromium", device: { platform: "Linux x86_64", touch: 0 }, size: { width: 1000, height: 640 }, types: {
-    "한글, Enter with the syllable open": [[...composed, "Enter"], "한글⏎"],
+    "한글, Enter with the syllable open": [[...open, "Enter"], "한글⏎"],
     "Japanese: にほんご to 日本語": [[{ compose: ["に", "にほ", "にほんご", "日本語"], commit: "日本語" }, "Enter"], "日本語⏎"],
     "Chinese: nihao to 你好": [[{ compose: ["n", "ni", "ni h", "ni hao"], commit: "你好" }, "Enter"], "你好⏎"],
     "a composition given up": [[{ compose: ["ㅎ", "하"], commit: null }, "a"], "a"],
@@ -108,7 +109,7 @@ async function type(page: Page, steps: readonly Step[]): Promise<void> {
         await page.waitForTimeout(20);
       }
       if (step.commit === null) await composes!.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
-      else await composes!.send("Input.insertText", { text: step.commit });
+      else if (step.commit !== undefined) await composes!.send("Input.insertText", { text: step.commit });
       await page.waitForTimeout(20);
     } else {
       if ("again" in step) await composeAgain(page, step.again); else for (const one of "key" in step ? [step] : step.edits.map((edit) => ({ edits: [edit] }))) { await replay(page, one); await frame(page); }
