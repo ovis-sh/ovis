@@ -1,4 +1,4 @@
-import { ClipboardCheck, ClipboardPaste, TextSelect, X } from "lucide-react";
+import { ClipboardCheck, ClipboardPaste, Quote, TextSelect, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
@@ -10,7 +10,7 @@ const Act = ({ icon: Icon, act, children }: { icon: typeof X; act: () => void; c
   <button type="button" className="flex min-h-11 items-center gap-2 px-3 text-sm font-medium" onClick={act}><Icon size={16} />{children}</button>;
 
 /** The two ends of what a finger marked, which is copied already, and what else can be done there. `into`: where a paste goes; null where none may. */
-export function Marks({ box, marks: { text, at }, room, into, paste, read }: { box: TerminalBox; marks: NonNullable<Shown["marks"]>; room: { current: HTMLDivElement | null }; into: string | null; paste: () => void; read: () => void }) {
+export function Marks({ box, marks: { text, at }, room, into, paste, quote, read }: { box: TerminalBox; marks: NonNullable<Shown["marks"]>; room: { current: HTMLDivElement | null }; into: string | null; paste: () => void; quote: ((text: string) => void) | null; read: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
   const { start, end } = at!;
   // above the mark, or under it, or on it: wherever there is room
@@ -28,6 +28,7 @@ export function Marks({ box, marks: { text, at }, room, into, paste, read }: { b
     {text && <div ref={menu} role="group" aria-label={t.selectText} className="absolute z-10 flex w-max max-w-full divide-x divide-hair-strong rounded-lg border border-hair-strong bg-raised shadow-menu" onMouseDown={(event) => event.preventDefault()}>
       <Act icon={ClipboardCheck} act={() => void box.copy(text)}>{t.copy}</Act>
       {into !== null && <Act icon={ClipboardPaste} act={then(paste)}><span className="flex flex-col leading-tight">{t.paste}<span className="text-xs font-normal text-dim">{into}</span></span></Act>}
+      {quote && <Act icon={Quote} act={() => quote(text)}>{t.quote}</Act>}
       <Act icon={TextSelect} act={then(read)}>{t.selectText}</Act>
     </div>}
   </>;
