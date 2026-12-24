@@ -9,6 +9,45 @@ import { push, talk } from "./shop.ts";
 /** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it. */
 export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; walk(way: Way): Promise<void> }>;
 export interface Device { userAgent?: string; platform: string; touch: number }
+/** The last words of a chat, looked at after every frame: before it is drawn they may still be put back. */
+async function still({ page, pc, open }: Way): Promise<void> {
+  pc.gone("question:q1");
+  pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+  const words = (i: number): string => `Line ${i}. ${"More words of it. ".repeat(i % 9)}`, news = (i: number): void => pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` });
+  pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: words(i) }))));
+  await open();
+  await see(page.getByText("Working…"));
+  const up = (by: number): Promise<void> => page.locator(".chat .scroller").evaluate((box, by) => { (box as unknown as { scrollBy(x: number, y: number): void }).scrollBy(0, by); }, by);
+  const last = page.getByRole("log").getByText("Line 39.");
+  // the row that comes into sight above has its own height only then, and takes nobody back
+  const first = await rest(last);
+  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); equal(Math.round((await last.boundingBox())!.y), first + by); }
+  await up(10_000);
+  const looks = async (what: Locator, change: () => Promise<void>): Promise<number> => {
+    const before = await rest(what);
+    await what.evaluate((element) => { const all: number[] = [], after = new MessageChannel(), look = (): void => { requestAnimationFrame(() => { after.port2.postMessage(0); }); };
+      after.port1.onmessage = () => { all.push(element.getBoundingClientRect().top); look(); };
+      look();
+      Object.assign(globalThis, { tops: all }); });
+    await change();
+    await rest(what);
+    // one look may come between what came in and the frame that shows it
+    const off = (await page.evaluate<number[]>("tops")).map((top) => Math.abs(top - before));
+    return Math.max(...off.map((by, i) => Math.min(by, off[i + 1] ?? by)));
+  };
+  const drops = await looks(last, async () => { pc.change("pay", { status: "idle", since: Date.now() }); await gone(page.getByText("Working…")); });
+  // nor when it works again, but for the line with the copies: with a mouse it has room of its own
+  const rises = await looks(last, async () => { pc.change("pay", { status: "working", since: Date.now() }); await see(page.getByText("Working…")); });
+  ok(drops <= 1 && rises <= (page.viewportSize()!.width > 1_000 ? 33 : 1), `They moved by ${drops} and ${rises} px`);
+  await up(-12);
+  const moved = await looks(last, async () => { for (let i = 0; i < 4; i++) { news(i); await page.getByText(`News ${i}`).waitFor({ state: "attached" }); if (i === 0) await see(page.getByRole("button", { name: "New below" })); } });
+  ok(moved <= 2, `It was taken along by ${moved} px`);
+  // at the very end it goes on
+  await up(10_000);
+  news(4);
+  await until(() => inView(page.getByText("News 4")));
+}
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -377,9 +416,13 @@ export const WAYS: Ways = {
     equal(await page.evaluate<number>("history.length"), entries);
   } },
 
-  "a page opened at a chat asks for its words and for what draws them beside its own start, also in an old browser": { async walk({ page, open }) {
-    // Safari before 16 has none
-    await page.addInitScript(() => { Reflect.deleteProperty(AbortSignal, "timeout"); });
+  ...Object.fromEntries((["modulepreload", "preload"] as const).map((rel) => [`a page opened at a chat asks for its words and for what draws them beside its own start${rel === "preload" ? ", also in an old browser" : ""}`, { async walk({ page, open }: Way) {
+    // Safari has the one only from 16 on, and the other from 17 on
+    if (rel === "preload") await page.addInitScript(`{
+      delete AbortSignal.timeout;
+      const { supports } = DOMTokenList.prototype;
+      DOMTokenList.prototype.supports = function (name) { return name !== "modulepreload" && supports.call(this, name); };
+    }`);
     const asked: string[] = [];
     for (const what of ["request", "websocket"] as const) page.on(what as "request", (asks: { url(): string }) => { asked.push(new URL(asks.url()).pathname); });
     await open();
@@ -387,10 +430,12 @@ export const WAYS: Ways = {
     await see(page.locator(".chat .row"));
     const [words, list] = ["/v1/panes/pay/chat", "/v1/events"].map((path) => asked.indexOf(path)) as [number, number];
     ok(words >= 0 && words < list);
-    ok(await page.locator("link[rel=modulepreload][href*='/face-']").count() > 0);
-    // the chat's, and not the terminal's
-    equal(new Set(asked.filter((path) => /\/face-.*\.js$/.test(path))).size, 1);
-  } },
+    ok(await page.locator(`link[rel=${rel}][href*='/face-']`).count() > 0);
+    // each file once, and what draws a chat, not a terminal
+    const files = asked.filter((path) => path.endsWith(".js"));
+    equal(new Set(files).size, files.length);
+    equal(files.filter((path) => path.includes("/face-")).length, 1);
+  } }])),
 
   "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
     pc.lacks = /\/face-/;
@@ -2115,6 +2160,9 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("Written 59.")));
   } },
 
+  "nobody's words move when a turn ends, and who goes up a little is not taken along": { walk: still },
+  "nobody's words move when a turn ends, and who goes up a little is not taken along, on a PC": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, walk: still },
+
   "a page that nobody sees asks for no words, and has them all when it is seen again": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
@@ -2355,7 +2403,7 @@ export const WAYS: Ways = {
     }
   } },
 
-  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, open }) {
+  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, pc, open }) {
     const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
     const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
     const rows = (more: object): string => JSON.stringify({ dark: { id: "custom:0123abcd", mode: "dark", vars: { ...vars, ...more }, terminal } });
@@ -2365,6 +2413,12 @@ export const WAYS: Ways = {
     await terminalIs("rgb(17, 34, 51)");
     equal(await page.evaluate("getComputedStyle(document.querySelector('.pane')).backgroundColor"), "rgb(32, 48, 64)");
     equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#0d1a27");
+    // until another is chosen, on whichever device
+    const kept = pc.entities.get("pc") as Pc;
+    pc.put({ ...kept, settings: { darkTheme: "tokyo-night", customThemes: { dark: null, light: null } } });
+    await see(page.locator('html[data-palette="tokyo-night"]'));
+    await until(async () => await page.locator("section.terminal").evaluate((box) => getComputedStyle(box).backgroundColor) !== "rgb(17, 34, 51)");
+    pc.put(kept);
     // one with something else than a colour in it is not drawn at all
     await page.evaluate((rows) => { localStorage.setItem("ovis:custom-theme-rows", rows); }, rows({ text: "url(https://example.invalid/)" }));
     await page.reload();
@@ -3687,6 +3741,60 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("button", { name: "Codex" }).tap();
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/새 가게/api", start: { agent: "codex" } }));
+  } },
+
+  "the theme, the language and the quick replies chosen on another device are here on a new phone, and later ones come too": { async walk({ page, pc, open }) {
+    const chosen = (settings: NonNullable<Pc["settings"]>): void => { pc.put({ ...pc.entities.get("pc") as Pc, settings }); }, looks = (lang: string, theme: string, palette: string) => see(page.locator(`html[lang="${lang}"][data-theme="${theme}"][data-palette="${palette}"]`));
+    const here = { theme: "light", darkTheme: "tokyo-night", lightTheme: "catppuccin-latte", language: "ko", quickReplies: ["continue", "yes", "no", "commit and push", "retry"] };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    chosen(here);
+    // whatever Playwright asks a page counts as somebody's touch of it
+    await page.addInitScript(`{ let touched = false; for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => { touched = true; }, true); Object.defineProperty(navigator, "userActivation", { value: { get hasBeenActive() { return touched; } } }); }`);
+    await open();
+    await looks("ko", "light", "catppuccin");
+    // five in English that nobody chose stand in every record of today's client
+    await see(page.getByRole("button", { name: "계속", exact: true }));
+    // the next page has them from the first thing it draws, also while the PC is away
+    await page.addInitScript(`new MutationObserver((_, seen) => { if (document.getElementById("root")?.firstChild) { const { lang, dataset } = document.documentElement; window.first = [lang, dataset.theme, dataset.palette].join(" "); seen.disconnect(); } }).observe(document, { childList: true, subtree: true })`);
+    await page.reload();
+    await see(page.getByRole("button", { name: "계속", exact: true }));
+    equal(await page.evaluate("window.first"), "ko light catppuccin");
+
+    // what this phone kept holds until the PC answers, whatever that said the last time; then its word does
+    const keeps = (theme: string) => page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), theme: "${theme}" }))`);
+    pc.off = true;
+    for (const does of [() => keeps("dark"), () => looks("ko", "dark", "tokyo-night")]) {
+      await page.reload();
+      await page.getByText(/^대답이 없어요/).first().waitFor({ state: "attached" });
+      await does();
+    }
+    pc.off = false;
+    await looks("ko", "light", "catppuccin");
+    // another window of this phone may have kept it before this one hears of it
+    await keeps("dark");
+    chosen({ ...here, theme: "dark" });
+    await looks("ko", "dark", "tokyo-night");
+
+    // one is chosen elsewhere while somebody writes here: nothing of theirs is lost to it
+    await box(page).fill("반쯤 쓴 말");
+    await box(page).tap();
+    await page.evaluate("window.same = true");
+    chosen({ ...here, theme: "light", lightTheme: "amber", language: "en", quickReplies: ["ship it"] });
+    await looks("ko", "light", "amber");
+    await box(page).fill("");
+    await see(page.getByRole("button", { name: "ship it" }));
+    equal(await page.evaluate("window.same"), true);
+    await page.reload();
+    await looks("en", "light", "amber");
+  } },
+
+  "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { showThinking: true } });
+    await open();
+    await until(() => page.evaluate<boolean>(`!!JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").showThinking`));
+    await page.emulateMedia({ colorScheme: "dark" });
+    await see(page.locator('html[data-theme="dark"][data-palette="codex"]'));
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {

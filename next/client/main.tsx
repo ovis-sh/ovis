@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, isLeaving, led, onNavigate } from "./go.ts";
+import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -89,6 +89,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
     if (came && missing) go(`${HOME}/`, true);
+    // the list has gone without a PC that was removed here: before that its panes are still among what was looked at last. Whoever comes to one later is told that it is gone
+    for (const address of removed) if (!views.some((one) => one.address === address)) {
+      removed.delete(address);
+      if (shown?.at["pc"] !== address) continue;
+      remember(LAST, null);
+      if (here) go(`${HOME}/`, true, true); else again((n) => n + 1);
+    }
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
@@ -113,7 +120,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
     go(HOME + next, true, !mine);
   });
-  useEffect(() => { if (here && !gone) remember(LAST, path); });
+  useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
@@ -209,15 +216,18 @@ async function start(): Promise<void> {
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined;
+  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
-    const pcs = all.views();
+    const pcs = all.views(), own = ownOf(pcs);
+    // until it answers there is only what it said the last time
+    const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
+    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
-    const waiting = inNeed(pcs), own = ownOf(pcs);
+    const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
     // as the page found it: whoever closes the last one later is at work

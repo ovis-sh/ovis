@@ -3,7 +3,7 @@ import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { fetch } from "../way.ts";
 
-/** What a page needs of files before a box is open: how they are named, and what changed. It comes with the first picture; files.ts, which has the rest of them, with the first box. */
+/** What a page needs of files before a box is open: how they are named, and what changed. It comes with the first picture; files.ts, which has the rest of them, with the first chat, terminal or window for new work. */
 export const WHOLE = /^(?:[\\/]|~(?:[\\/]|$)|[a-z]:(?:[\\/]|$))/i;
 
 /** A part of an address. A page cannot write half a letter into one. */

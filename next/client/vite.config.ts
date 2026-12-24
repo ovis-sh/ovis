@@ -3,8 +3,12 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, minifySync, type Plugin } from "vite";
 import { ONE_SIDED } from "./one-sided.ts";
 
-/** Asks for a file of a link ahead. Safari before 17 knows no modulepreload and takes a preload for it, as Vite does for its own; so nothing in the entry stands in for it. */
-const AHEAD = `const ahead = (link) => { link.as = "script"; link.crossOrigin = ""; link.rel = link.relList.supports("modulepreload") ? "modulepreload" : "preload"; };\n`;
+/**
+ * Asks for a file of a link ahead. Safari before 17 knows no modulepreload and takes a preload for it, as Vite does for its own; so nothing in the entry stands in for it.
+ * There it turns the page's own modulepreloads too, once all of the page is read: the hosted shell names what reaches a PC with them (scripts/next-shell-build.ts).
+ */
+const AHEAD = `const knows = document.createElement("link").relList.supports("modulepreload"), ahead = (link) => { link.as = "script"; link.crossOrigin = ""; link.rel = knows ? "modulepreload" : "preload"; };
+if (!knows) document.onreadystatechange = () => { for (const link of document.querySelectorAll("link[rel=modulepreload]")) ahead(link); };\n`;
 /**
  * Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style.
  * The colours of another theme than Codex and the words of the page's language (words.ts) come beside the entry: the page names all of them.
@@ -35,7 +39,11 @@ const facesEarly: Plugin = {
   name: "next-faces-early", apply: "build",
   // the hosted shell and the phone apps have it elsewhere (scripts/next-shell-build.ts)
   configResolved(config) { base = config.base; },
-  buildStart() { this.emitFile({ type: "asset", name: "early.js", source: minifySync("early.js", AHEAD + KEPT + EARLY, { compress: { target: "safari14" } }).code }); },
+  buildStart() {
+    const { code, errors } = minifySync("early.js", AHEAD + KEPT + EARLY, { compress: { target: "safari14" } });
+    if (errors.length) throw new Error(`the early script: ${errors.map(({ message }) => message).join()}`);
+    this.emitFile({ type: "asset", name: "early.js", source: code });
+  },
   transformIndexHtml: { order: "post", handler(html, { bundle }) {
     const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk");
     const partOf = (path: string) => parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${path}`)), assetOf = (name: string) => files.find((file) => file.type === "asset" && file.names.includes(name))?.fileName;

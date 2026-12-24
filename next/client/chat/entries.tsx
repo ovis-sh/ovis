@@ -8,7 +8,7 @@ import { Held } from "../held.tsx";
 import { later } from "../later.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
-import { settings } from "../settings.ts";
+import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
