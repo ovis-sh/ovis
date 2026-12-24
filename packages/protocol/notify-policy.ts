@@ -68,7 +68,7 @@ export const ERROR_NOTIFICATION_BODY = "stopped on an error";
 /** herdr-core's holder died and took every terminal's program with it (apps/host/herdr-host/collector.ts onHolderLost): one alert for the PC */
 export const TERMINALS_LOST_NOTIFICATION_BODY = "all terminals stopped, likely out of memory";
 
-const isAlertLanguage = (value: unknown): value is AlertLanguage => value === "en" || value === "ko" || value === "ja" || value === "zh";
+export const isAlertLanguage = (value: unknown): value is AlertLanguage => value === "en" || value === "ko" || value === "ja" || value === "zh";
 
 /** An alert's words in the other languages, by the English ones: the states in the words the app's lists use for them. */
 const ALERT_BODIES: Readonly<Record<Exclude<AlertLanguage, "en">, Readonly<Record<string, string>>>> = {
