@@ -64,7 +64,7 @@ export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance:
   const worth = ({ problem, read, off, windows, extra, spare }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 || extra || spare?.count ? 1e15 : 0) + (off ? 0 : 1);
   // a change of the order comes as a change of each account: they stay where they were in what is known of the PC
   for (const pc of pcs) for (const entity of [...pc.entities.values()].filter((entity) => entity.kind === "limit").sort((a, b) => (a.place ?? 0) - (b.place ?? 0))) {
-    read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.address === "" ? null : pc.name, off: pc.connection !== "live" && !pc.brief }]);
+    read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.id === null ? null : pc.name, off: pc.connection !== "live" && !pc.brief }]);
   }
   const services = new Map<string, Account[]>();
   for (const readings of read.values()) {

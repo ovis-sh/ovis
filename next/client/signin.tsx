@@ -7,7 +7,7 @@ import { copy } from "./copy.ts";
 import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
-import { fetch, HOME } from "./way.ts";
+import { fetch, HOME, ownAddress } from "./way.ts";
 import { t } from "./words.ts";
 
 // The old host runs the program's own sign-in, where no terminal shows it, and ties it to this browser by a cookie
@@ -111,7 +111,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
       const { pane_id: pane } = z.object({ pane_id: z.string() }).parse(await ask("", { provider: agent, account }));
       if (run.closed) return;
       close();
-      go(`${HOME}/pane/${encodeURIComponent(pane)}/terminal`);
+      go(`${HOME}${ownAddress()}/pane/${encodeURIComponent(pane)}/terminal`);
     } catch (error) { setMoving(false); setFailed(error instanceof Refused ? error.message : t.signInFailed); }
   };
   const send = async (field: HTMLInputElement): Promise<void> => {

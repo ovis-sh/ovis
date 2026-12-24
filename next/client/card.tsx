@@ -1,10 +1,11 @@
 import { Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { grants } from "../protocol/plain.ts";
 import type { Question } from "../protocol/v1.ts";
 import { Drawing } from "./chat/drawing.tsx";
 import { isOpen, isTrouble, type Sent } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
-import { grants, t } from "./words.ts";
+import { t } from "./words.ts";
 
 /** So long a new card takes no tap: nobody has read it, and the thumb may have meant what stood there before. */
 export const FRESH_MS = 600;

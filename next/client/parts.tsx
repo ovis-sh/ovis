@@ -12,6 +12,12 @@ import { t } from "./words.ts";
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
 export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
 
+/** A tool in a row that is not as high as a button. */
+export const SMALL = "relative grid size-6.5 flex-none place-items-center rounded-sm text-dim hover:bg-hover hover:text-strong touch:size-11";
+
+/** On a PC each pane, and each box beside them, is a card. */
+export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
+
 /** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. */
 export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
   onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;

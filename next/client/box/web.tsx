@@ -1,9 +1,8 @@
 import { ExternalLink, Globe, RotateCw } from "lucide-react";
 import { useState } from "react";
-import { TOOL } from "../parts.tsx";
 import { SERVED } from "../way.ts";
 import { t } from "../words.ts";
-import { type BoxProps, Frame, Note } from "./frame.tsx";
+import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
 import { NO_PAGE, pageTyped, reached } from "./pages.ts";
 
 /** A page that a program on the PC serves, such as the site an agent works on. */

@@ -54,6 +54,8 @@ body {
 button { touch-action: manipulation; cursor: pointer; }
 [aria-disabled="true"], :disabled { cursor: default; }
 code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
+/* a finger that rests on a row asks for its menu, and marks or drags nothing */
+[data-menu]:not([data-menu^="pane:"]) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 /* weighs nothing, so that a class can take it away */
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::placeholder { color: var(--dim); opacity: 1; }
