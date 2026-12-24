@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { pdfjsAssets } from "../../scripts/pdfjs-assets.ts";
 import { ONE_SIDED } from "./one-sided.ts";
 
 /** Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style. */
@@ -38,7 +39,7 @@ const chatEarly: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [tailwindcss(), react(), chatEarly],
+  plugins: [tailwindcss(), react(), pdfjsAssets(), chatEarly],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today

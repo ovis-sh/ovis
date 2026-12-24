@@ -47,7 +47,7 @@ export function nextShell(): Plugin {
       const built = await build({
         configFile: join(CLIENT, "vite.config.ts"), base: "/", publicDir: false, logLevel: "warn",
         plugins: [{ name: "next-shell-entry", transformIndexHtml: { order: "pre", handler: (html) => nextIndexHtml(html, process.env) } }, { name: "next-shell-connection", transformIndexHtml: { order: "post", handler: nameConnection } }],
-        build: { write: false, rollupOptions: { output: SHELL_FILE_NAMES } },
+        build: { write: false, rollupOptions: { output: SHELL_FILE_NAMES } }, worker: { rollupOptions: { output: SHELL_FILE_NAMES } },
       });
       files = ([built].flat() as { output: readonly Built[] }[]).flatMap(({ output }) => output);
     },

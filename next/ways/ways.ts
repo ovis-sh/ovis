@@ -1992,6 +1992,31 @@ export const WAYS: Ways = {
     await see(page.getByRole("alertdialog").getByText("four"));
   } },
 
+  "files: a phone shows every page of a PDF, with its words to select and its links": { async walk({ page, pc, open }) {
+    const at = (n: number): number => 4 + 2 * n, content = (words: string): string => `<</Length ${words.length + 34}>>stream\nBT /F 24 Tf 40 300 Td (${words}) Tj ET\nendstream`, count = 12;
+    const link = (more: string, y: number): string => `<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[40 ${y} 200 ${y + 30}]${more}>>`;
+    const parts = ["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Count ${count}/Kids[${Array.from({ length: count }, (_, n) => `${at(n)} 0 R`).join(" ")}]>>`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", ...Array.from({ length: count }, (_, n) => [
+      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Resources<</Font<</F 3 0 R>>>>/Contents ${at(n) + 1} 0 R${n === 0 ? `/Annots[${link(`/Dest[${at(count - 1)} 0 R/Fit]`, 200)}${link("/A<</S/URI/URI(https://ovis.sh/)>>", 100)}]` : ""}>>`, content(`This is page ${n + 1}`),
+    ]).flat()];
+    pc.files.set("/home/me/shop/guide.pdf", `%PDF-1.4\n${parts.map((part, n) => `${n + 1} 0 obj\n${part}\nendobj\n`).join("")}trailer<</Root 1 0 R>>\n%%EOF`);
+    pc.files.set("/home/me/shop/broken.pdf", "this is none");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/guide.pdf")}`);
+    const document = page.getByRole("document", { name: "guide.pdf" }), sheet = (n: number) => document.getByRole("group", { name: `Page ${n} of ${count}`, exact: true }), drawn = () => document.locator("canvas").evaluateAll((all) => all.flatMap((canvas, n) => (canvas as unknown as { width: number }).width > 0 ? [n + 1] : []));
+    await see(sheet(1).getByText("This is page 1"));
+    equal(await document.getByRole("group").count(), count);
+    // something stands on the paper, and only on those near what is in sight
+    await until(() => sheet(1).locator("canvas").evaluate((canvas) => { const { width, height } = canvas as unknown as { width: number; height: number }; return (canvas as unknown as { getContext: (kind: "2d") => { getImageData: (x: number, y: number, width: number, height: number) => { data: Uint8ClampedArray } } }).getContext("2d").getImageData(0, 0, width, height).data.some((value, i) => i % 4 < 3 && value < 100); }));
+    ok(!(await drawn()).includes(count));
+    equal(await sheet(1).getByRole("link", { name: "https://ovis.sh/" }).getAttribute("href"), "https://ovis.sh/");
+    await sheet(1).getByRole("button", { name: `Go to page ${count}` }).tap();
+    await see(sheet(count).getByText(`This is page ${count}`));
+    await until(async () => { const now = await drawn(); return now.includes(count) && !now.includes(1); });
+    // one that is none says so, and can be had all the same
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/broken.pdf")}`);
+    await see(page.getByText("Ovis cannot show this file."));
+    await see(page.getByRole("link", { name: "Download" }));
+  } },
+
   "files: of a text that is very long its beginning is shown, and how much that is": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/shop/build.log", Array.from({ length: 200_000 }, (_, i) => `${String(i + 1).padStart(6, "0")} ${"built ".repeat(8)}\n`).join(""));
     await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/build.log")}`);

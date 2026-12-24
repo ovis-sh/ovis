@@ -1,8 +1,10 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateCw, WrapText } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Awaited } from "../awaited.tsx";
 import { copy } from "../copy.ts";
 import { BoxAddress, Markdown, PictureAddress } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
+import { later } from "../later.ts";
 import { type Choice, More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
@@ -29,6 +31,14 @@ function useAddress(url: string, read: Opened): string | null | undefined {
     return () => { over.abort(); setMade(undefined); };
   }, [url, tries]);
   return address ? made : url;
+}
+
+const usePdf = later(() => import("./pdf.tsx"));
+/** In a frame Android's browsers show nothing of a PDF, and an iPhone or iPad its first page alone. */
+const showsPdf = (): boolean => navigator.pdfViewerEnabled !== false && !matchMedia("(pointer: coarse)").matches;
+function Pages(given: { url: string; name: string; otherwise: ReactNode }) {
+  const part = usePdf();
+  return part ? <part.Pdf {...given} /> : <div className="m-auto"><Awaited part={usePdf} /></div>;
 }
 
 /** A file that the browser shows by itself. */
@@ -94,6 +104,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
         {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.maybeMore}</p>}</div>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
+      : opened.kind === "pdf" && !showsPdf() ? <Pages url={shown!} name={name} otherwise={fetched} />
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
