@@ -14,6 +14,9 @@ export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
 /** The name of the app, for dark and for light. */
 export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
 
+/** What an agent is called in its own chat, where "Code" says nothing more. */
+export const shortOf = ({ id, name }: { id: string; name: string }): string => id === "claude" ? "Claude" : name;
+
 /** The marks of the agents: a new one is its file, named by the agent's id. */
 const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
   .map(([path, svg]) => [path.slice("./marks/".length, -".svg".length), svg]));

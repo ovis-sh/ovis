@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEf
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
-import { Mark } from "../parts.tsx";
+import { Mark, shortOf } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 import { Drawing } from "./drawing.tsx";
@@ -18,6 +18,8 @@ const EARLY = 400;
 const NONE: readonly Entry[] = [];
 /** Whether a person said it, or ran it. */
 const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
+/** What nobody of this chat said: after it the agent's name stands anew. */
+const isOutside = (row: Row | undefined): boolean => row?.kind === "entry" && row.begins === true;
 const touch = matchMedia("(pointer: coarse)");
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
@@ -83,9 +85,9 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              if (mine || first) part = row.id;
+              if (mine || first || (isOutside(rows[i - 1]) && !isOutside(row))) part = row.id;
               return <div key={`${conversation}|${row.id}`} data-part={part} data-over={over === part || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
-                {!mine && first && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{pane.agent.name}</p>}
+                {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} />}
               </div>;
