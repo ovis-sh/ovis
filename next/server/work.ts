@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { locate } from "../agents/homes.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
+import { Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
@@ -68,7 +69,8 @@ async function begin(runtime: Runtime, pane: string, command: (shell: string) =>
     await runtime.type(pane, input, access);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    throw new Error(typing && error !== access.reason ? `The new terminal is open, and the agent may have started in it or not: ${why}` : `The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
+    if (typing && error !== access.reason) throw new Refusal(`The new terminal is open, and the agent may have started in it or not: ${why}`, "unsure");
+    throw new Error(`The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
   }
 }
 
